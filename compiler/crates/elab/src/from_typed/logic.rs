@@ -23,6 +23,7 @@ use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::layout;
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::tree as t_;
 use proverb_core::shared::SharedTm;
 use proverb_typed as t;
@@ -12205,7 +12206,7 @@ impl Types<'_> {
     /// by the argument's (`Kernel.modelOfTy`).
     fn own_model_type(&self, node: t::NodeId, path: &str, args: &[t::TyId]) -> R<c::TmTree> {
         let own = &self.env.own_models[path];
-        let Some(d) = self.env.adts.0.iter().find(|d| d.name == path) else {
+        let Some(d) = declared(&self.env.adts.0, path) else {
             return unsupported(node, "a struct's own model before its declaration");
         };
         let mut sigma = vec![];

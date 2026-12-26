@@ -1,88 +1,63 @@
-//! Shared ORC images pinned to immutable snapshots with one disposable Linux process per test.
-//! This confines crashes and mutable state. All inputs must still be trusted.
-mod cache;
+//! Runs functions of an immutable program, each in a process of its own.
+//! That confines crashes and state. The program must still be trusted.
+//!
+//! A run starts before its functions are compiled. Where it calls one that
+//! has no address yet, it waits while the compiler links it into memory that
+//! all runs share, so each body is compiled and linked once. The next image
+//! of the same [`ImageFactory`] finds what was linked for this one.
 mod factory;
-pub use cache::{ImageCache, ImageFactory};
-use factory::{Factory, Process, Template};
-mod promotion;
-use promotion::Promoter;
-pub use promotion::Promotions;
+use factory::Worker;
+pub use factory::{ImageFactory, WorkerUse};
 mod wire;
 mod worker;
-use crate::{Bytes, Client, Origin, Priority, Snapshot, Timing, Timings};
-use anyhow::{Context, Result, bail, ensure};
+use crate::link::Object;
+use crate::space::{Body, Slots};
+use crate::{Client, Function, Origin, Snapshot, Timing, Timings};
+use anyhow::{Context, Result};
 use rustix::process::{Signal, pidfd_send_signal};
 use std::{
-    os::{fd::OwnedFd, unix::net::UnixStream as Socket},
-    path::PathBuf,
-    sync::Arc,
+    collections::HashMap,
+    os::fd::{AsFd, OwnedFd},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
-use tokio::{
-    io::{AsyncWriteExt, Interest, unix::AsyncFd},
-    net::UnixStream,
-    sync::Semaphore,
-    time::timeout,
-};
-use wire::{Call, Event, Header, Init};
+use wire::{Event, Socket};
 #[doc(hidden)]
 pub use worker::worker_main;
 
-/// Clones and all images built through this pool share the same concurrency limit.
-#[derive(Clone)]
-pub struct Pool {
-    client: Client,
-    executable: PathBuf,
-    slots: Arc<Semaphore>,
-    promote: bool,
-}
-#[derive(Clone, Debug)]
-pub struct Limits {
-    pub prepare: Duration,
-    /// Includes fork, lazy artifact requests and linking. Excludes waiting for a slot.
-    pub test: Duration,
-    /// Address space the template and each child may map beyond what the
-    /// process starts with, including LLVM mappings (RLIMIT_AS).
-    pub memory_bytes: u64,
-}
-impl Limits {
-    fn validate(&self) -> Result<()> {
-        ensure!(
-            !self.test.is_zero() && !self.prepare.is_zero() && self.memory_bytes > 0,
-            "invalid image limits"
-        );
-        Ok(())
-    }
-}
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            prepare: Duration::from_secs(120),
-            test: Duration::from_secs(30),
-            memory_bytes: 1024 * 1024 * 1024,
-        }
+/// The process of a run, by a descriptor that never means another one.
+struct Running(OwnedFd);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // It has nothing left to do, or is to stop.
+        let _ = pidfd_send_signal(&self.0, Signal::KILL);
     }
 }
 
-struct Running(AsyncFd<OwnedFd>);
-impl Drop for Running {
-    fn drop(&mut self) {
-        // A pidfd cannot be recycled to refer to an unrelated process.
-        let _ = pidfd_send_signal(self.0.get_ref(), Signal::KILL);
-    }
+/// How many bodies of an image were linked for it, and how many it took
+/// over from an earlier one.
+#[derive(Debug, Default)]
+pub struct Links {
+    pub linked: AtomicU64,
+    pub taken_over: AtomicU64,
 }
 
 pub struct Image {
-    pool: Pool,
+    client: Client,
+    worker: Arc<Worker>,
     program: Snapshot,
-    control: Arc<UnixStream>,
-    promoter: Option<Promoter>,
-    template: Template,
-    timeout: Duration,
-    /// Initial prelinks only. See flush_promotions for subsequent additions.
-    pub linked: Vec<String>,
+    slots: Slots,
+    /// Where the storage is that some body of this image reads.
+    data: Mutex<HashMap<String, u64>>,
+    pub links: Links,
+    /// The times of the roots.
     pub timings: Vec<Timing>,
 }
+
 /// The admitted test exhausted its budget. Distinct from image startup,
 /// linking and compiler failures so an embedding harness can report the
 /// same test outcome as an eager child.
@@ -115,299 +90,247 @@ impl std::error::Error for TestAbort {}
 #[derive(Debug, serde::Serialize)]
 pub struct TestRun {
     pub value: u64,
-    /// Bodies linked privately on this path, beyond the shared image.
+    /// The functions that got their address in this image for this run.
     pub materialized: Vec<String>,
     pub timings: Vec<Timing>,
-    pub queue_ns: u64,
     pub elapsed_ns: u64,
 }
-enum Operation<'a> {
-    Prelink,
-    Test(Option<&'a Promoter>),
-    Promote(&'a str, &'a Bytes),
-}
-impl Pool {
-    /// Use the matching jitter executable, which implements --image-worker.
-    pub fn new(client: Client, executable: impl Into<PathBuf>, jobs: usize) -> Result<Self> {
-        ensure!(
-            (1..=Semaphore::MAX_PERMITS).contains(&jobs),
-            "invalid test concurrency"
-        );
-        Ok(Self {
-            client,
-            executable: executable.into(),
-            slots: Arc::new(Semaphore::new(jobs)),
-            promote: true,
-        })
-    }
 
-    /// Default on. Disable to keep the initial image fixed across tests.
-    pub fn with_promotion(mut self, enabled: bool) -> Self {
-        self.promote = enabled;
-        self
-    }
-
-    /// Link the named bodies once, leaving all other symbols lazy. Building
-    /// another image never retargets calls in an existing snapshot.
-    pub async fn prepare(
-        &self,
-        program: impl Into<Snapshot>,
-        roots: &[String],
-        limits: Limits,
-    ) -> Result<Arc<Image>> {
-        self.prepare_with(program.into(), roots, &limits, None)
-            .await
-    }
-
-    async fn prepare_with(
-        &self,
-        program: Snapshot,
-        roots: &[String],
-        limits: &Limits,
-        factory: Option<Arc<Factory>>,
-    ) -> Result<Arc<Image>> {
-        limits.validate()?;
-        let (template, control, linked, timings) = timeout(limits.prepare, async {
-            let gates = program.check_initializers().await?;
-            for name in roots {
-                program.get(name).await?;
-            }
-            let (template, mut control) = match factory {
-                Some(factory) => factory.fork(roots).await?,
-                None => {
-                    let (worker, socket) = Process::start(
-                        self,
-                        Init {
-                            factory: false,
-                            roots: roots.to_vec(),
-                            timed: self.client.timings.is_some(),
-                            memory_bytes: limits.memory_bytes,
-                        },
-                    )
-                    .await?;
-                    (Template::Direct(worker), socket)
-                }
-            };
-            // Prebind only over-aligned tables. All table bytes and
-            // offsets follow the first import, including during promotion.
-            wire::write(&mut control, &(program.zeroed(), gates)).await?;
-            let (_, linked, timings) = self
-                .serve(&program, &mut control, Operation::Prelink)
-                .await?;
-            Ok::<_, anyhow::Error>((template, control, linked, timings))
-        })
-        .await
-        .context("image preparation timed out")??;
-        let control = Arc::new(control);
-        let promoter = self.promote.then(|| {
-            Promoter::start(
-                self.clone(),
-                program.clone(),
-                control.clone(),
-                limits.prepare,
-            )
-        });
-        Ok(Arc::new(Image {
-            promoter,
-            pool: self.clone(),
-            program,
-            control,
-            template,
-            timeout: limits.test,
-            linked,
-            timings,
-        }))
-    }
-
-    async fn serve(
-        &self,
-        program: &Snapshot,
-        socket: &mut UnixStream,
-        op: Operation<'_>,
-    ) -> Result<(wire::Outcome, Vec<String>, Vec<Timing>)> {
-        let mut pending = None;
-        let log = self.client.timings.as_ref().map(|_| Timings::default());
-        let client = match &log {
-            Some(t) => self.client.with_timings(t.clone()),
-            None => self.client.clone(),
-        };
-        loop {
-            match wire::read(socket)
-                .await
-                .context("worker stopped before returning a result")?
-            {
-                Event::Data(name) => {
-                    let data = program
-                        .initialized()
-                        .get(&name)
-                        .context("unknown image data")?;
-                    let bytes = data.bytes()?;
-                    wire::write(socket, &(bytes.len(), data.align, &data.functions)).await?;
-                    socket.write_all(bytes).await?;
-                }
-                Event::Need(name) => {
-                    let result = async {
-                        let bytes = match op {
-                            Operation::Promote(expected, bytes) => {
-                                // This exact object was admitted before its private link.
-                                ensure!(expected == name, "unexpected promotion dependency");
-                                return Ok(bytes.clone());
-                            }
-                            _ => {
-                                client
-                                    .request(program.get(&name).await?, Priority::Demand)
-                                    .await?
-                            }
-                        };
-                        ensure!(bytes.len() <= wire::MAX, "object exceeds transport limit");
-                        program.check_imports(&bytes).await?;
-                        Ok::<_, anyhow::Error>(bytes)
-                    }
-                    .await;
-                    let stage = log.as_ref().and_then(|t| t.take().pop());
-                    let (bytes, error) = match result {
-                        Ok(b) => (b, None),
-                        Err(e) => (Default::default(), Some(e.to_string())),
-                    };
-                    wire::write(
-                        socket,
-                        &Header {
-                            size: bytes.len(),
-                            stage,
-                            error,
-                        },
-                    )
-                    .await?;
-                    socket.write_all(&bytes).await?;
-                    if matches!(op, Operation::Test(Some(_))) && !bytes.is_empty() {
-                        ensure!(pending.is_none(), "overlapping lazy materializations");
-                        pending = Some((name, bytes));
-                    }
-                }
-                Event::Ready => {
-                    let Operation::Test(Some(promoter)) = op else {
-                        bail!("unexpected ready notification")
-                    };
-                    let (name, bytes) =
-                        pending.take().context("ready without a matching object")?;
-                    promoter.ready(name, bytes).await?;
-                }
-                Event::Done {
-                    value,
-                    loaded,
-                    mut events,
-                } => {
-                    for row in &mut events {
-                        row.origin = match op {
-                            Operation::Prelink => Origin::Prelink,
-                            Operation::Promote(..) => Origin::Promotion,
-                            Operation::Test(_) => Origin::Lazy,
-                        };
-                    }
-                    if let Some(t) = &self.client.timings {
-                        t.append(&events);
-                    }
-                    let value = value.map_err(anyhow::Error::msg)?;
-                    ensure!(
-                        matches!(op, Operation::Test(_))
-                            || matches!(value, wire::Outcome::Return(_)),
-                        "abort outside a test"
-                    );
-                    return Ok((value, loaded, events));
-                }
-            }
-        }
-    }
+/// What one run, or the preparation of an image, made the compiler do.
+struct Work {
+    origin: Origin,
+    materialized: Vec<String>,
+    log: Option<Timings>,
 }
 
 impl Image {
-    /// Barrier for completed requests. Later forks inherit all reported links.
-    pub async fn flush_promotions(&self) -> Result<Promotions> {
-        match &self.promoter {
-            Some(p) => p.flush().await,
-            None => Ok(Promotions::default()),
+    fn new(
+        client: Client,
+        worker: Arc<Worker>,
+        program: Snapshot,
+        roots: &[String],
+    ) -> Result<Self> {
+        program.check_storage()?;
+        let mut image = Self {
+            client,
+            worker,
+            program,
+            slots: Slots::new()?,
+            data: Mutex::default(),
+            links: Links::default(),
+            timings: vec![],
+        };
+        let mut work = image.work(Origin::Prelink);
+        for name in roots {
+            image.demand(image.worker.space.number(name)?, &mut work)?;
+        }
+        image.timings = image.timed(&work);
+        Ok(image)
+    }
+
+    /// Whether it can still run something.
+    pub fn is_live(&self) -> bool {
+        self.worker.live()
+    }
+
+    /// The process that forks the runs.
+    pub fn pid(&self) -> u32 {
+        self.worker.pid()
+    }
+
+    fn work(&self, origin: Origin) -> Work {
+        Work {
+            origin,
+            materialized: vec![],
+            log: (self.client.timings.as_ref()).map(|_| Timings::default()),
         }
     }
-    fn is_live(&self) -> bool {
-        self.template.live() && self.promoter.as_ref().is_none_or(|p| !p.stopped())
+
+    fn timed(&self, work: &Work) -> Vec<Timing> {
+        let rows = work.log.as_ref().map(Timings::take).unwrap_or_default();
+        if let Some(log) = &self.client.timings {
+            log.append(&rows);
+        }
+        rows
     }
-    pub fn pid(&self) -> u32 {
-        self.template.pid()
+
+    /// The address of a function's body, compiled and linked if need be.
+    fn demand(&self, number: u32, work: &mut Work) -> Result<u64> {
+        let space = &self.worker.space;
+        let at = self.slots.get(number);
+        if at != 0 && at != space.missing() {
+            return Ok(at);
+        }
+        let name = space.name(number).context("unknown function number")?;
+        let f = self.program.get(&name)?;
+        let trace = (work.log.as_ref()).map(|log| log.start(&name, work.origin));
+        let result = self.link(number, &f, &trace);
+        if let Some(probe) = trace {
+            probe.finish(result.as_ref().err().map(|e| format!("{e:#}")));
+        }
+        let (body, first) = result?;
+        if first {
+            work.materialized.push(name.to_string());
+        }
+        self.take_over(&body.calls)?;
+        Ok(body.address)
     }
-    pub async fn run(&self, entry: &str, arg: u64) -> Result<TestRun> {
-        self.run_with_timeout(entry, arg, self.timeout).await
-    }
-    /// Dropping this future closes the admission channel or kills the current
-    /// child. The template and other tests remain usable after a guest crash.
-    pub async fn run_with_timeout(
+
+    /// Returns whether the function had no address before, so that nothing
+    /// else gave it one meanwhile.
+    fn link(
         &self,
-        entry: &str,
-        arg: u64,
-        budget: Duration,
-    ) -> Result<TestRun> {
-        ensure!(!budget.is_zero(), "invalid timeout");
-        let queued = Instant::now();
-        let _slot = self.pool.slots.acquire().await?;
-        let queue_ns = queued.elapsed().as_nanos() as u64;
-        let start = Instant::now();
-        let result = timeout(budget, async {
-            self.program.get(entry).await?;
-            let (socket, peer) = Socket::pair()?;
-            socket.set_nonblocking(true)?;
-            let mut io = UnixStream::from_std(socket)?;
-            self.control
-                .async_io(Interest::WRITABLE, || {
-                    wire::pass(&*self.control, &peer, wire::FORK)
-                })
-                .await
-                .context("image process unavailable")?;
-            drop(peer);
-            // Until the pidfd is held the child can only wait for a call.
-            let (tag, fd) = io
-                .async_io(Interest::READABLE, || wire::receive(&io))
-                .await
-                .context("fork failed")?;
-            ensure!(tag == wire::PID, "expected child pidfd");
-            // SAFETY: AsyncFd exclusively owns this stable pidfd until deregistration.
-            let child = Running(unsafe { AsyncFd::register(fd)? });
-            wire::write(
-                &mut io,
-                &Call {
-                    entry: entry.into(),
-                    arg,
-                    promote: self.promoter.is_some(),
-                },
-            )
-            .await?;
-            let (value, materialized, timings) = self
-                .pool
-                .serve(
-                    &self.program,
-                    &mut io,
-                    Operation::Test(self.promoter.as_ref()),
-                )
-                .await?;
-            let _exit = child.0.readable().await?;
-            let value = match value {
-                wire::Outcome::Return(n) => n,
-                wire::Outcome::Abort(payload) => return Err(TestAbort(payload).into()),
+        number: u32,
+        f: &Function,
+        trace: &crate::timing::Trace,
+    ) -> Result<(Arc<Body>, bool)> {
+        let (space, client) = (&self.worker.space, &self.client);
+        let key = client.key(f);
+        if let Some(body) = space.find(number, key, |name| self.address(name).ok()) {
+            let first = self.publish(number, &body)?;
+            (self.links.taken_over).fetch_add(first.into(), Ordering::Relaxed);
+            return Ok((body, first));
+        }
+        let made = client.object(f, key, trace)?;
+        if let Some(probe) = trace {
+            probe.object();
+        }
+        let object = Object::parse(&made.bytes, &f.body())?;
+        let (body, new) = space.link(number, key, &object, |name| self.address(name))?;
+        let first = self.publish(number, &body)?;
+        (self.links.linked).fetch_add(new.into(), Ordering::Relaxed);
+        Ok((body, first))
+    }
+
+    /// Let runs call a linked body. The functions that it calls have to be in
+    /// the program, as a run could reach any of them, and ask for their
+    /// address until they have one. Returns whether the body is the first
+    /// that this function has in this image.
+    fn publish(&self, number: u32, body: &Body) -> Result<bool> {
+        let space = &self.worker.space;
+        for &callee in &body.calls {
+            if self.slots.get(callee) == 0 {
+                let name = space.name(callee).context("unknown function number")?;
+                self.program.check_function(&name)?;
+                self.slots.expect(callee, space.missing());
+            }
+        }
+        let before = self.slots.publish(number, body.address);
+        Ok(before == 0 || before == space.missing())
+    }
+
+    /// Give functions their address that an earlier image left, and in turn
+    /// those that they call, so that a run need not ask for each.
+    fn take_over(&self, functions: &[u32]) -> Result<()> {
+        const MOST: usize = 256;
+        let (space, client) = (&self.worker.space, &self.client);
+        let mut open = functions.to_vec();
+        let mut count = 0;
+        while let Some(number) = open.pop()
+            && count < MOST
+        {
+            if self.slots.get(number) != space.missing() {
+                continue;
+            }
+            let name = space.name(number).context("unknown function number")?;
+            let Some(f) = self.program.retained(&name) else {
+                continue;
             };
-            Ok(TestRun {
-                value,
-                materialized,
-                timings,
-                queue_ns,
-                elapsed_ns: start.elapsed().as_nanos() as u64,
-            })
-        })
-        .await;
-        match result {
-            Ok(run) => run,
-            Err(_) => Err(TestTimeout {
+            if let Some(body) = space.find(number, client.key(&f), |name| self.address(name).ok()) {
+                let first = self.publish(number, &body)?;
+                (self.links.taken_over).fetch_add(first.into(), Ordering::Relaxed);
+                open.extend(&body.calls);
+                count += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Where storage of this image is. It is placed when a body reads it.
+    fn address(&self, name: &str) -> Result<u64> {
+        let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&address) = data.get(name) {
+            return Ok(address);
+        }
+        let space = &self.worker.space;
+        let address = match self.program.initialized().get(name) {
+            Some(init) => {
+                let address = space.table(name, init.align, init.bytes()?, &init.functions)?;
+                for (_, function) in &init.functions {
+                    self.slots.expect(space.number(function)?, space.missing());
+                }
+                address
+            }
+            None => {
+                let zeroed = self.program.zeroed().iter().find(|d| d.name == name);
+                let zeroed = zeroed.with_context(|| format!("undeclared image data {name}"))?;
+                space.zeroed(name, zeroed.bytes, zeroed.align)?
+            }
+        };
+        data.insert(name.to_owned(), address);
+        Ok(address)
+    }
+
+    /// Call a function in a process of its own, on whose behalf this thread
+    /// compiles what it needs. The time for all that is limited. Runs of
+    /// other threads go on, also after one crashed.
+    pub fn run(&self, entry: &str, arg: u64, budget: Duration) -> Result<TestRun> {
+        let start = Instant::now();
+        let mut work = self.work(Origin::Lazy);
+        let result = self.fork(entry, arg, start + budget, &mut work);
+        let timings = self.timed(&work);
+        let Some(value) = result? else {
+            return Err(TestTimeout {
                 entry: entry.into(),
                 budget,
             }
-            .into()),
+            .into());
+        };
+        Ok(TestRun {
+            value,
+            materialized: work.materialized,
+            timings,
+            elapsed_ns: start.elapsed().as_nanos() as u64,
+        })
+    }
+
+    /// Nothing if it is not done in time.
+    fn fork(
+        &self,
+        entry: &str,
+        arg: u64,
+        deadline: Instant,
+        work: &mut Work,
+    ) -> Result<Option<u64>> {
+        // What took too long to compile is late however soon the rest is done.
+        let mut demand = |function| -> Result<Option<u64>> {
+            let address = self.demand(function, work)?;
+            Ok((Instant::now() < deadline).then_some(address))
+        };
+        let Some(address) = demand(self.worker.space.number(entry)?)? else {
+            return Ok(None);
+        };
+        let (socket, peer) = Socket::pair()?;
+        let worker = &self.worker.socket;
+        let sent = worker.send(&[address, arg], &[peer.as_fd(), self.slots.fd().as_fd()]);
+        sent.context("the worker stopped")?;
+        drop(peer);
+        // A process that this one could not end must not go on.
+        let (_, [pid]) = socket.recv::<1, 1>().context("fork failed")?;
+        let _process = Running(pid);
+        while socket.wait(deadline)? {
+            let (event, []) = socket
+                .recv()
+                .context("worker stopped before returning a result")?;
+            match Event::read(event)? {
+                Event::Need(function) => match demand(function)? {
+                    Some(address) => socket.send(&[address], &[])?,
+                    None => return Ok(None),
+                },
+                Event::Return(value) => return Ok(Some(value)),
+                Event::Abort(payload) => return Err(TestAbort(payload).into()),
+            }
         }
+        Ok(None)
     }
 }

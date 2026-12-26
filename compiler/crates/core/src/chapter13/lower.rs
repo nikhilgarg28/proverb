@@ -13,6 +13,7 @@
 //! [`Info`]: proverb_store::terms::Info
 
 use super::kernel::{is_model_fn_name, model_fn_name};
+use super::lookup::{declared, position};
 use super::snaps::{self, SnapDecl};
 use super::terms::{
     Parts, ShapeView, Terms, TmId as Tm, View, instantiate, map_free, mk, shift, unshift,
@@ -46,7 +47,7 @@ pub struct SnapAt<'a> {
 
 impl<'a> TypeDecls<'a> {
     pub fn snap(&self, name: &str) -> Option<&'a SnapDecl> {
-        self.snaps.iter().find(|d| d.name == name)
+        declared(self.snaps, name)
     }
 
     /// The declaration of the named shape `s`, with its variants there; none
@@ -607,7 +608,7 @@ impl<'a> Lo<'a> {
             return None;
         };
         let name = self.st.name(name);
-        let decl = (self.scope.types.snaps.iter()).position(|d| d.name == name)?;
+        let decl = position(self.scope.types.snaps, name)?;
         let named = Named {
             decl,
             variants: Rc::new(self.scope.types.snap_at(self.st, s)?.variants),
@@ -1194,7 +1195,7 @@ impl Lo<'_> {
             ShapeView::Record { fields, .. } => self.part_holds_own_model(fields),
             ShapeView::Named { name, .. } => {
                 let name = self.st.name(name);
-                let modeled = match types.structs.iter().find(|d| d.name == name) {
+                let modeled = match declared(types.structs, name) {
                     Some(d) if d.own.is_some() => Some(true),
                     // seen by its snapshot, whatever it holds
                     Some(d) => d.model.is_none().then_some(false),
