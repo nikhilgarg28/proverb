@@ -13358,8 +13358,9 @@ impl<'a> Body<'a> {
 
     /// What a join point after here lists of the locals `xs`: each part that
     /// the paths to it, which have `written`, wrote since here, with a name
-    /// for its value, which for the whole of a local `head` may give. A local that is not whole here is listed as all
-    /// of it: a part keeps the rest as it is.
+    /// for its value, which for the whole of a local `head` may give. A local
+    /// that is not whole here is listed as all of it: a part keeps the rest as
+    /// it is.
     fn listed<'x>(
         &mut self,
         xs: impl Iterator<Item = &'x String>,
