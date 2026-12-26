@@ -41,10 +41,15 @@ only the current rules; the history lives here.
 - So `!(a || b)` is known after `while a || b`, and in its `else` block, unless a `break` or the `else`
   loses it (`logic.facts.loop-exit`). Chapters 5 and 40 no longer disagree.
 
-### `x & y` is at most each operand (RFC 0156, accepted, not on main yet)
+### `x & y` is at most each operand (RFC 0156, accepted, built)
 
 - An unsigned `r = x & y` gives the one fact `r <= x && r <= y` (`ops.result-facts`), so `xs[h & 15]` is
   proved for an array of 16.
+
+### `linear` counts only facts that can help (RFC 0165, accepted, not on main yet)
+
+- A fact that holds for some value of an unknown, whatever the others say, no longer counts towards the
+  limit of 64 facts (`logic.hole.linear.facts`). A function can mask one variable many times.
 
 ### Parts of registers and addresses as arguments (RFC 0153, accepted, not built)
 
