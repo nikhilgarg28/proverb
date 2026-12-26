@@ -1,6 +1,6 @@
 # RFC 0151: Runtimes, std's I/O and simulation
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/runtimes-io-and-simulation.md
 - **Supersedes:** none
 

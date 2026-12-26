@@ -1,6 +1,6 @@
 # RFC 0134: Threads and shared memory
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/threads-and-shared-memory.md
 - **Supersedes:** none
 
