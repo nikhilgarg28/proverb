@@ -24,7 +24,7 @@ impl Definitions {
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Definition> {
         self.0.iter().map(AsRef::as_ref)
     }
-    pub(crate) fn iter_after(&self, count: usize) -> impl Iterator<Item = &Definition> {
+    pub fn iter_after(&self, count: usize) -> impl Iterator<Item = &Definition> {
         self.0.iter().skip(count).map(AsRef::as_ref)
     }
     pub fn push(&mut self, d: Definition) {

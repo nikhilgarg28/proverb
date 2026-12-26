@@ -53,6 +53,11 @@ pub fn owner(c: &str) -> Option<&str> {
     (rest.is_empty() || rest.starts_with('.')).then_some(name)
 }
 
+/// The declaration whose snapshot type the kernel names `c`.
+pub fn declared_as<'a>(snaps: &'a LayeredVec<SnapDecl>, c: &str) -> Option<&'a SnapDecl> {
+    declared(snaps, owner(c).filter(|name| type_name(name) == c)?)
+}
+
 /// The kernel's name of the definition that reads the field `f` of the
 /// struct `name`.
 pub fn get_name(name: &str, f: &str) -> String {

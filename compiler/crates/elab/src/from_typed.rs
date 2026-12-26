@@ -2375,10 +2375,10 @@ impl Env {
                 self.env.scalar_align
             }
             fn r#struct(&self, name: &str) -> Option<&'a c::StructDecl> {
-                self.env.adts.0.iter().find(|d| d.name == name)
+                declared(&self.env.adts.0, name)
             }
             fn r#enum(&self, name: &str) -> Option<&'a c::EnumDecl> {
-                self.env.adts.1.iter().find(|d| d.name == name)
+                declared(&self.env.adts.1, name)
             }
             fn normal(&mut self, t: c::Ty) -> c::Ty {
                 t
@@ -5587,7 +5587,7 @@ fn fill_definitions(
     }
     for i in &waiting {
         // a term names a snapshot type by its struct, enum or union
-        let of = p.snaps.iter().find(|d| d.type_name() == i.name);
+        let of = c::snaps::declared_as(&p.snaps, &i.name);
         let names = [i.name.as_str()].into_iter();
         let names = names.chain(of.map(|d| d.name.as_str()));
         items.push(order::Item::new(names, inductive_uses(i)));
@@ -5645,7 +5645,7 @@ fn fill_definitions(
         }
         if i >= first_declared {
             let i = i - first_declared;
-            for d in p.definitions.iter().skip(placed) {
+            for d in p.definitions.iter_after(placed) {
                 places.define(&d.name);
             }
             placed = p.definitions.len();
@@ -5654,7 +5654,7 @@ fn fill_definitions(
                 places.declare(&mut ind);
                 k.admit_inductive(st, ind.clone())
                     .map_err(|error| sources.not_admitted(&ind.name, error, None))?;
-                if let Some(d) = p.snaps.iter().find(|d| d.type_name() == ind.name) {
+                if let Some(d) = c::snaps::declared_as(&p.snaps, &ind.name) {
                     let made = snaps::definitions(st, k.view(), d, search.types());
                     let made = made.map_err(|why| {
                         sources.not_admitted(
@@ -11745,7 +11745,7 @@ impl<'a> Body<'a> {
         let c::Ty::Named { name, .. } = &of else {
             return Ok(None);
         };
-        let Some(decl) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
+        let Some(decl) = declared(&self.tys.env.adts.0, name) else {
             return Ok(None);
         };
         let written = decl.fields.iter().find(|(f, _)| f == field);
@@ -11813,7 +11813,7 @@ impl<'a> Body<'a> {
             return Ok(None);
         };
         let name = self.tys.path(path);
-        let Some(decl) = self.tys.env.adts.0.iter().find(|d| d.name == name).cloned() else {
+        let Some(decl) = declared(&self.tys.env.adts.0, &name).cloned() else {
             return Ok(None);
         };
         if decl.indices.len() != indices.len() {
