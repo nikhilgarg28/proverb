@@ -6,6 +6,7 @@
 //! are checked in parallel. What this stage does and leaves to later
 //! stages is written out in `TYPES.md`.
 
+mod arithmetic;
 mod associated;
 mod births;
 mod check;
