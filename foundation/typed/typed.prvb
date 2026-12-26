@@ -27,7 +27,7 @@ use foundation::logical::{
 };
 use foundation::marker::{Copy, Logical, TypeId};
 use foundation::option::Option;
-use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
+use foundation::bytes::{BlockAddr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;
 use foundation::mem::{
     layout_size,
@@ -44,12 +44,12 @@ use foundation::mem::{
 // zero-sized cells side by side are distinct.
 #[derive(Logical, Copy)]
 pub struct Loc {
-    addr: Addr,
+    addr: BlockAddr,
     cell: Nat,
 }
 
 impl Loc {
-    pub logic fn addr(self) -> Addr {
+    pub logic fn block_addr(self) -> BlockAddr {
         self.addr
     }
 
@@ -75,7 +75,7 @@ impl Loc {
     // distinct.
     pub logic fn elem<T: ?Discard>(self, i: Nat) -> Loc {
         Loc {
-            addr: Addr { blk: self.addr.blk, off: self.addr.off + i * layout_size<T>() },
+            addr: BlockAddr { blk: self.addr.blk, off: self.addr.off + i * layout_size<T>() },
             cell: self.cell + i,
         }
     }
@@ -85,10 +85,10 @@ impl Loc {
         let z: @(0 * layout_size<T>() === 0) = zero_mul(layout_size<T>());
         let m: @(
             Loc {
-                addr: Addr { blk: a.addr.blk, off: a.addr.off + 0 * layout_size<T>() },
+                addr: BlockAddr { blk: a.addr.blk, off: a.addr.off + 0 * layout_size<T>() },
                 cell: a.cell + 0,
             }
-                === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+                === Loc { addr: BlockAddr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
         ) =
             loc_parts(
                 a.addr.blk,
@@ -125,13 +125,14 @@ impl Loc {
     // as a number.
     pub logic fn step(self, size: Nat, k: Nat) -> Loc {
         Loc {
-            addr: Addr { blk: self.addr.blk, off: self.addr.off + k * size },
+            addr: BlockAddr { blk: self.addr.blk, off: self.addr.off + k * size },
             cell: self.cell + k,
         }
     }
 
     pub logic fn step_addr(a: Loc, size: Nat, k: Nat) -> @(
-        a.step(size, k).addr() === Addr { blk: a.addr().blk, off: a.addr().off + k * size }
+        a.step(size, k).block_addr()
+            === BlockAddr { blk: a.block_addr().blk, off: a.block_addr().off + k * size }
     ) {
         _
     }
@@ -176,7 +177,8 @@ impl Loc {
     }
 
     pub logic fn byte_addr(a: Loc, k: Nat) -> @(
-        a.byte(k).addr() === Addr { blk: a.addr().blk, off: a.addr().off + k }
+        a.byte(k).block_addr()
+            === BlockAddr { blk: a.block_addr().blk, off: a.block_addr().off + k }
     ) {
         let one: @(k * 1 === k) = _;
         let known = Loc::step_addr(a, 1, k);
@@ -186,8 +188,11 @@ impl Loc {
     pub logic fn step_zero(a: Loc, size: Nat) -> @(a.step(size, 0) === a) {
         let z: @(0 * size === 0) = zero_mul(size);
         let m: @(
-            Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off + 0 * size }, cell: a.cell + 0 }
-                === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+            Loc {
+                addr: BlockAddr { blk: a.addr.blk, off: a.addr.off + 0 * size },
+                cell: a.cell + 0,
+            }
+                === Loc { addr: BlockAddr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
         ) =
             loc_parts(a.addr.blk, a.addr.off + 0 * size, a.addr.off, a.cell + 0, a.cell, _, _);
         trans(m, sym(loc_eta(a)))
@@ -210,8 +215,8 @@ logic fn loc_parts(
     e1: @(o1 === o2),
     e2: @(c1 === c2),
 ) -> @(
-    Loc { addr: Addr { blk: b, off: o1 }, cell: c1 }
-        === Loc { addr: Addr { blk: b, off: o2 }, cell: c2 }
+    Loc { addr: BlockAddr { blk: b, off: o1 }, cell: c1 }
+        === Loc { addr: BlockAddr { blk: b, off: o2 }, cell: c2 }
 ) {
     _
 }
@@ -219,18 +224,18 @@ logic fn loc_parts(
 // Cell `k` of block `blk` cut into cells of `size` bytes from offset 0:
 // `k` sizes in, and cell `k`, as `Loc.elem` counts from the block's start.
 pub logic fn cell_at(blk: Nat, size: Nat, k: Nat) -> Loc {
-    Loc { addr: Addr { blk: blk, off: k * size }, cell: k }
+    Loc { addr: BlockAddr { blk: blk, off: k * size }, cell: k }
 }
 
 // The block, offset and cell of a carved cell.
 pub logic fn cell_at_blk(blk: Nat, size: Nat, k: Nat) -> @(
-    cell_at(blk, size, k).addr().blk === blk
+    cell_at(blk, size, k).block_addr().blk === blk
 ) {
     _
 }
 
 pub logic fn cell_at_off(blk: Nat, size: Nat, k: Nat) -> @(
-    cell_at(blk, size, k).addr().off === k * size
+    cell_at(blk, size, k).block_addr().off === k * size
 ) {
     _
 }
@@ -250,14 +255,14 @@ impl Loc {
 }
 
 // Locations in different blocks are not the same.
-pub logic fn same_blocks(a: Loc, b: Loc, d: @(a.addr().blk !== b.addr().blk)) -> @(
+pub logic fn same_blocks(a: Loc, b: Loc, d: @(a.block_addr().blk !== b.block_addr().blk)) -> @(
     same(a, b) === false
 ) {
     same_other(
         a,
         b,
         |e: @(a === b)| {
-            let k: @(a.addr().blk !== b.addr().blk) = d;
+            let k: @(a.block_addr().blk !== b.block_addr().blk) = d;
             unreachable(prove!(_) by |g: Goal| g.search(names!()))
         },
     )
@@ -882,9 +887,9 @@ pub logic fn fits_of<T: ?Discard>(
     m: Mem,
     a: Loc,
     h: @(
-        match (m.raw.blocks)(a.addr().blk) {
-            Option::Some(b) => b.live === true && a.addr().off + layout_size<T>() <= b.size
-                && multiple(a.addr().off, layout_align<T>())
+        match (m.raw.blocks)(a.block_addr().blk) {
+            Option::Some(b) => b.live === true && a.block_addr().off + layout_size<T>() <= b.size
+                && multiple(a.block_addr().off, layout_align<T>())
                 && block_aligned(b.align, layout_align<T>()),
             Option::None => true === false,
         }
@@ -917,7 +922,7 @@ logic fn overlaps(left: Nat, size: Nat, right: Nat, width: Nat) -> bool {
 
 // Is `b` one of the `width` bytes from `a`? A range of no bytes covers the
 // one address it is at, as it does for `store_hits`.
-pub logic fn covers(a: Addr, width: Nat, b: Addr) -> bool {
+pub logic fn covers(a: BlockAddr, width: Nat, b: BlockAddr) -> bool {
     if decide!(a.blk === b.blk) {
         if decide!(a.off <= b.off) {
             decide!(b.off < a.off + span(width))
@@ -930,9 +935,9 @@ pub logic fn covers(a: Addr, width: Nat, b: Addr) -> bool {
 }
 
 pub logic fn covers_of(
-    a: Addr,
+    a: BlockAddr,
     width: Nat,
-    b: Addr,
+    b: BlockAddr,
     blk: @(a.blk === b.blk),
     from: @(a.off <= b.off),
     to: @(b.off < a.off + span(width)),
@@ -940,9 +945,12 @@ pub logic fn covers_of(
     prove!(_) by |g: Goal| g.search(names!(covers))
 }
 
-pub logic fn covers_is(a: Addr, width: Nat, b: Addr, h: @(covers(a, width, b) === true)) -> @(
-    a.blk === b.blk && a.off <= b.off && b.off < a.off + span(width)
-) {
+pub logic fn covers_is(
+    a: BlockAddr,
+    width: Nat,
+    b: BlockAddr,
+    h: @(covers(a, width, b) === true),
+) -> @(a.blk === b.blk && a.off <= b.off && b.off < a.off + span(width)) {
     prove!(_) by |g: Goal| g.search(names!(covers))
 }
 
@@ -955,7 +963,7 @@ pub logic fn span_some(width: Nat, z: @(width !== 0)) -> @(span(width) === width
 }
 
 // A range covers the address it is at.
-pub logic fn covers_start(a: Addr, width: Nat) -> @(covers(a, width, a) === true) {
+pub logic fn covers_start(a: BlockAddr, width: Nat) -> @(covers(a, width, a) === true) {
     if decide!(width === 0) {
         let s = span_none(width, _);
         covers_of(a, width, a, _, _, _)
@@ -976,15 +984,15 @@ logic fn overlap_is(
 }
 
 logic fn ranges_apart(
-    a: Addr,
+    a: BlockAddr,
     size: Nat,
-    b: Addr,
+    b: BlockAddr,
     width: Nat,
     blk: @(a.blk === b.blk),
-    apart: @(forall |c: Addr| covers(a, size, c) === true ==> covers(b, width, c) === false),
+    apart: @(forall |c: BlockAddr| covers(a, size, c) === true ==> covers(b, width, c) === false),
 ) -> @(overlaps(a.off, size, b.off, width) === false) {
     let no: @(
-        forall |c: Addr| covers(a, size, c) === true ==> covers(b, width, c) === false
+        forall |c: BlockAddr| covers(a, size, c) === true ==> covers(b, width, c) === false
     ) = apart;
     if overlaps(a.off, size, b.off, width) {
         let over = overlap_is(a.off, size, b.off, width, _);
@@ -1014,24 +1022,27 @@ pub logic fn apart_misses(
     b: Loc,
     width: Nat,
     apart: @(
-        forall |c: Addr| covers(a.addr(), size, c) === true ==> covers(b.addr(), width, c) === false
+        forall |c: BlockAddr|
+            covers(a.block_addr(), size, c) === true ==> covers(b.block_addr(), width, c) === false
     ),
 ) -> @(store_hits(a, size, b, width) === false) {
     let no: @(
-        forall |c: Addr| covers(a.addr(), size, c) === true ==> covers(b.addr(), width, c) === false
+        forall |c: BlockAddr|
+            covers(a.block_addr(), size, c) === true ==> covers(b.block_addr(), width, c) === false
     ) = apart;
-    let mine = covers_start(a.addr(), size);
+    let mine = covers_start(a.block_addr(), size);
     if same(a, b) {
-        let theirs = covers_start(b.addr(), width);
-        let n: @(covers(b.addr(), width, a.addr()) === false) = no(a.addr())(mine);
+        let theirs = covers_start(b.block_addr(), width);
+        let n: @(covers(b.block_addr(), width, a.block_addr()) === false) =
+            no(a.block_addr())(mine);
         let known3 = same_eq(a, b, _);
         unreachable(prove!(_) by |g: Goal| g.search(names!()))
     } else {
         let known: @(store_hits(a, size, b, width) === unfold!(store_hits(a, size, b, width))) = _;
         let known2: @(same(a, b) === false) = _;
         if decide!(a.addr.blk === b.addr.blk) {
-            let clear: @(overlaps(a.addr().off, size, b.addr().off, width) === false) =
-                ranges_apart(a.addr(), size, b.addr(), width, _, no);
+            let clear: @(overlaps(a.block_addr().off, size, b.block_addr().off, width) === false) =
+                ranges_apart(a.block_addr(), size, b.block_addr(), width, _, no);
             _
         } else {
             _
@@ -1255,8 +1266,8 @@ pub logic fn birth(m: Mem, n: Nat, al: Nat, tag: TypeId) -> Mem {
 }
 
 // The base address of the next block to be born.
-pub logic fn next_block(m: Mem) -> Addr {
-    Addr { blk: m.raw.next, off: 0 }
+pub logic fn next_block(m: Mem) -> BlockAddr {
+    BlockAddr { blk: m.raw.next, off: 0 }
 }
 
 // Block `i` is retired; nothing changes if it is not live.
@@ -1302,11 +1313,11 @@ pub logic fn same_refl(a: Loc) -> @(same(a, a) === true) {
 
 // A location is built from its parts.
 logic fn loc_eta(a: Loc) -> @(
-    a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+    a === Loc { addr: BlockAddr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
 ) {
     match a {
         Loc { addr: x, cell: _i } => match x {
-            Addr { blk: _p, off: _o } => _,
+            BlockAddr { blk: _p, off: _o } => _,
         },
     }
 }
@@ -1323,8 +1334,8 @@ logic fn loc_mk_eq(
     f2: @(o === r),
     f3: @(i === j),
 ) -> @(
-    Loc { addr: Addr { blk: p, off: o }, cell: i }
-        === Loc { addr: Addr { blk: q, off: r }, cell: j }
+    Loc { addr: BlockAddr { blk: p, off: o }, cell: i }
+        === Loc { addr: BlockAddr { blk: q, off: r }, cell: j }
 ) {
     _
 }
@@ -1338,11 +1349,11 @@ pub logic fn same_eq(a: Loc, b: Loc, h: @(same(a, b) === true)) -> @(a === b) {
             if decide!(a.cell === b.cell) {
                 let e3: @(a.cell === b.cell) = _;
                 let la: @(
-                    a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+                    a === Loc { addr: BlockAddr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
                 ) =
                     loc_eta(a);
                 let lb: @(
-                    b === Loc { addr: Addr { blk: b.addr.blk, off: b.addr.off }, cell: b.cell }
+                    b === Loc { addr: BlockAddr { blk: b.addr.blk, off: b.addr.off }, cell: b.cell }
                 ) =
                     loc_eta(b);
                 let found =
@@ -1423,7 +1434,7 @@ pub logic fn alive_of(
     m: Mem,
     a: Loc,
     b: Block,
-    e: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)),
+    e: @((m.raw.blocks)(a.block_addr().blk) === Option::Some(b)),
     l: @(b.live === true),
 ) -> @(alive(m, a) === true) {
     let e2: @((m.raw.blocks)(a.addr.blk) === Option::Some(b)) = e;
@@ -1601,7 +1612,7 @@ pub logic fn misses_block(
     size: Nat,
     b: Loc,
     width: Nat,
-    d: @(a.addr().blk !== b.addr().blk),
+    d: @(a.block_addr().blk !== b.block_addr().blk),
 ) -> @(store_hits(a, size, b, width) === false) {
     let off = same_blocks(a, b, d);
     let diff: @(a.addr.blk !== b.addr.blk) = d;
@@ -1636,17 +1647,17 @@ pub logic fn neighbors(
     size: Nat,
     b: Loc,
     width: Nat,
-    first: @(a === cell_at(a.addr().blk, size, a.cell())),
-    next: @(b === cell_at(b.addr().blk, size, b.cell())),
+    first: @(a === cell_at(a.block_addr().blk, size, a.cell())),
+    next: @(b === cell_at(b.block_addr().blk, size, b.cell())),
     equal: @(width === size),
     different: @(a !== b),
 ) -> @(store_hits(a, size, b, width) === false) {
-    if decide!(a.addr().blk === b.addr().blk) {
-        let blk: @(a.addr().blk === b.addr().blk) = _;
-        let addr: @(a === cell_at(b.addr().blk, size, a.cell())) = prove!(_)
+    if decide!(a.block_addr().blk === b.block_addr().blk) {
+        let blk: @(a.block_addr().blk === b.block_addr().blk) = _;
+        let addr: @(a === cell_at(b.block_addr().blk, size, a.cell())) = prove!(_)
             by |g: Goal| g.substitute().check();
         let found =
-            indexed_miss(a, b, b.addr().blk, size, a.cell(), b.cell(), addr, next, different);
+            indexed_miss(a, b, b.block_addr().blk, size, a.cell(), b.cell(), addr, next, different);
         prove!(_) by |g: Goal| g.search(names!())
     } else {
         misses_block(a, size, b, width, _)

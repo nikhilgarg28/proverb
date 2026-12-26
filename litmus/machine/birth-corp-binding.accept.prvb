@@ -11,18 +11,18 @@ pub struct Pool { _seal: () }
 impl Corp for Pool {
     type Stake = Owned;
     logic fn books(m: Snap<Mem<Self>>, x: Owned) -> Prop { Owned::covers(m, x) }
-    logic fn born(a: Addr, n: Nat, al: Nat) -> Owned { Owned::range(a, n) }
+    logic fn born(a: BlockAddr, n: Nat, al: Nat) -> Owned { Owned::range(a, n) }
     logic fn books_empty() -> @(Self::books(Mem::empty(), Owned::empty())) { Owned::covers_empty() }
     logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
     { Owned::covers_valid(m, x) }
-    logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+    logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: BlockAddr, n: Nat, al: Nat)
         -> @(Self::books(m, x) && m.fresh(a, n, al)
              ==> Self::books(m.birth(a, n, al), Owned::join(x, Self::born(a, n, al))))
     { Owned::covers_birth(m, x, a, n, al) }
-    logic fn retire_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+    logic fn retire_ok(m: Snap<Mem<Self>>, x: Owned, a: BlockAddr, n: Nat, al: Nat)
         -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> Self::books(m.retire(a), x))
     { Owned::covers_retire(m, x, a, n, al) }
-    logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+    logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: BlockAddr, n: Nat, al: Nat)
         -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> m.live(a))
     { Owned::covers_live(m, x, a, n, al) }
     logic fn owns(x: Owned, l: Loc) -> Prop { Owned::has(x, l) }
@@ -36,7 +36,7 @@ impl Corp for Pool {
 }
 
 #[derive(Phantom, !Discard)]
-pub struct Chunk<a: Addr> {
+pub struct Chunk<a: BlockAddr> {
     c: Asset<Owned>, ct: @(c === corp_asset<Pool>()),
     s: Owned,        st: @(s === Owned::range(a, 64)),
     share: Share<Owned, c, s>,
@@ -44,9 +44,9 @@ pub struct Chunk<a: Addr> {
 
 use "pool.h" {
     trusted "pool_get: 64 bytes from the C pool, born into Pool"
-    fn pool_get() -> (a: Addr, p: Ptr<u8>, k: Chunk<a>) gives(@(p.addr === a));
+    fn pool_get() -> (a: BlockAddr, p: Ptr<u8>, k: Chunk<a>) gives(@(p.addr === a));
     trusted "pool_put: returns a chunk with its whole stake, retiring it"
-    fn pool_put<a: Addr>(p: Ptr<u8>, k: Chunk<a>) needs(@(p.addr === a));
+    fn pool_put<a: BlockAddr>(p: Ptr<u8>, k: Chunk<a>) needs(@(p.addr === a));
 }
 
 pub fn cycle() -> u32 {

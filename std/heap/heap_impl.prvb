@@ -905,7 +905,7 @@ struct Terms {
 // block in place of its own: `stands` says which.
 struct Receipt<a: Loc, n: Nat> {
     w: Terms,
-    start: @(w.root.addr().off === 0),
+    start: @(w.root.block_addr().off === 0),
     born: Born<
         Heap,
         {
@@ -957,8 +957,8 @@ logic fn stands(w: Terms, a: Loc, n: Nat) -> Prop {
 // block that stands in, all of it.
 logic fn record(w: Terms) -> HeapStake {
     match w.issuer {
-        Issuer::Direct(_d) => token(w.root.addr().blk, w.width, w.al),
-        Issuer::Ledger(_k) => hborn(w.root.addr().blk, w.width, w.al),
+        Issuer::Direct(_d) => token(w.root.block_addr().blk, w.width, w.al),
+        Issuer::Ledger(_k) => hborn(w.root.block_addr().blk, w.width, w.al),
         Issuer::Nobody => <HeapStake as Charter>::empty(),
     }
 }
@@ -1104,12 +1104,12 @@ logic fn record_direct(
     here: @(w.root === a),
     size: @(w.width === n),
     align: @(w.al === al),
-) -> @(record(w) === token(a.addr().blk, n, al)) {
+) -> @(record(w) === token(a.block_addr().blk, n, al)) {
     prove!(_) by |g: Goal| g.search(names!(record))
 }
 
 logic fn record_ledger(w: Terms, k: Asset<Loans>, is: @(w.issuer === Issuer::Ledger(k))) -> @(
-    record(w) === hborn(w.root.addr().blk, w.width, w.al)
+    record(w) === hborn(w.root.block_addr().blk, w.width, w.al)
 ) {
     prove!(_) by |g: Goal| g.search(names!(record))
 }
@@ -1170,13 +1170,13 @@ fn end_empty<a: Loc, n: Nat, al: Nat, from: AllocId>(
         HeapStake,
         Heap,
         {
-            hborn(a.addr().blk, n, al)
+            hborn(a.block_addr().blk, n, al)
         },
     >,
     none: @(n === 0),
 ) {
-    let made = born_clean(a.addr().blk, n, al);
-    let f = release(born, whole) # (stake_sym(Heap::born_at(a.addr().blk, n, al)), made);
+    let made = born_clean(a.block_addr().blk, n, al);
+    let f = release(born, whole) # (stake_sym(Heap::born_at(a.block_addr().blk, n, al)), made);
     corp::forget_empty(f)
 }
 
@@ -1205,10 +1205,10 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
             0,
             al,
             SYS,
-            hborn(root.addr().blk, 0, al),
+            hborn(root.block_addr().blk, 0, al),
             fresh,
         )
-            # (stake_sym(Heap::born_at(root.addr().blk, 0, al)));
+            # (stake_sym(Heap::born_at(root.block_addr().blk, 0, al)));
         let w: Terms = loan_terms(root, al, k, i);
         let is = loan_is(w, root, al, k, i, _);
         let lent: @(w.issuer === Issuer::Ledger(k)) = _;
@@ -1217,7 +1217,7 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
                 whole,
                 record(w),
                 exchanges_equal<Heap>(
-                    hborn(root.addr().blk, 0, al),
+                    hborn(root.block_addr().blk, 0, al),
                     record(w),
                     stake_sym(loan_record(w, root, al, k, lent, _, _, _)),
                 ),
@@ -1250,10 +1250,10 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
         let whole =
             Holding::exchange(
                 token,
-                hborn(w.root.addr().blk, w.width, w.al),
+                hborn(w.root.block_addr().blk, w.width, w.al),
                 exchanges_equal<Heap>(
                     record(w),
-                    hborn(w.root.addr().blk, w.width, w.al),
+                    hborn(w.root.block_addr().blk, w.width, w.al),
                     record_ledger(w, k, lent),
                 ),
             );
@@ -1339,7 +1339,7 @@ logic fn loan_record(
     here: @(w.root === root),
     none: @(w.width === 0),
     align: @(w.al === al),
-) -> @(record(w) === hborn(root.addr().blk, 0, al)) {
+) -> @(record(w) === hborn(root.block_addr().blk, 0, al)) {
     prove!(_) by |g: Goal| g.search(names!(record_ledger))
 }
 
@@ -1367,7 +1367,7 @@ impl State<HeapStake, (Loc, Nat, Nat)> for Unused {
     }
 
     logic fn stake(self: Snap<Self>, i: (Loc, Nat, Nat)) -> HeapStake {
-        fill(i.0.addr(), i.1, i.2, Carve::Raw)
+        fill(i.0.block_addr(), i.1, i.2, Carve::Raw)
     }
 }
 
@@ -1378,7 +1378,7 @@ impl Unused {
 
     logic fn stake_is(s: Snap<Self>, a: Loc, n: Nat, al: Nat) -> @(
         Self::holds(s, (a, n, al))
-            && Self::stake(s, (a, n, al)) === fill(a.addr(), n, al, Carve::Raw)
+            && Self::stake(s, (a, n, al)) === fill(a.block_addr(), n, al, Carve::Raw)
     ) {
         _
     }
@@ -1390,7 +1390,7 @@ impl Unused {
             HeapStake,
             Heap,
             {
-                fill(a.addr(), n, al, Carve::Raw)
+                fill(a.block_addr(), n, al, Carve::Raw)
             },
         >,
     ) -> (
@@ -1411,7 +1411,7 @@ impl Unused {
             (Loc, Nat, Nat),
             Unused,
             {
-                fill(a.addr(), n, al, Carve::Raw)
+                fill(a.block_addr(), n, al, Carve::Raw)
             },
             {
                 (a, n, al)
@@ -1433,7 +1433,7 @@ impl Unused {
             HeapStake,
             Heap,
             {
-                fill(a.addr(), n, al, Carve::Raw)
+                fill(a.block_addr(), n, al, Carve::Raw)
             },
         >,
     ) {
@@ -1444,7 +1444,7 @@ impl Unused {
             (Loc, Nat, Nat),
             Unused,
             {
-                fill(a.addr(), n, al, Carve::Raw)
+                fill(a.block_addr(), n, al, Carve::Raw)
             },
             {
                 (a, n, al)
@@ -1457,7 +1457,7 @@ logic fn bytes_of(x: Span) -> HeapStake {
     if decide!(x.len === 0) {
         hempty()
     } else {
-        fill(x.at.addr(), x.len, x.align, Carve::Raw)
+        fill(x.at.block_addr(), x.len, x.align, Carve::Raw)
     }
 }
 
@@ -1468,7 +1468,7 @@ logic fn bytes_none(x: Span, none: @(x.len === 0)) -> @(
 }
 
 logic fn bytes_some(x: Span, some: @(x.len > 0)) -> @(
-    bytes_of(x) === fill(x.at.addr(), x.len, x.align, Carve::Raw)
+    bytes_of(x) === fill(x.at.block_addr(), x.len, x.align, Carve::Raw)
 ) {
     prove!(_) by |g: Goal| g.search(names!(bytes_of))
 }
@@ -1483,7 +1483,7 @@ logic fn bytes_at(
     len: @(x.len === n),
     align: @(x.align === al),
     some: @(n > 0),
-) -> @(bytes_of(x) === fill(a.addr(), n, al, Carve::Raw)) {
+) -> @(bytes_of(x) === fill(a.block_addr(), n, al, Carve::Raw)) {
     let found = bytes_some(x, _);
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -1496,12 +1496,15 @@ logic fn bytes_cut(
     next: @(r.at === x.at.byte(l.len) && r.align === x.align),
     total: @(l.len + r.len === x.len),
 ) -> @(bytes_of(x) === <HeapStake as Charter>::join(bytes_of(l), bytes_of(r))) {
-    let there: @(r.at.addr() === Addr { blk: x.at.addr().blk, off: x.at.addr().off + l.len }) =
+    let there: @(
+        r.at.block_addr()
+            === BlockAddr { blk: x.at.block_addr().blk, off: x.at.block_addr().off + l.len }
+    ) =
         following(x.at, r.at, l.len, _);
     if decide!(l.len === 0) {
         let none: @(l.len === 0) = _;
-        let same: @(r.at.addr() === x.at.addr()) =
-            begins_same(x.at.addr(), r.at.addr(), l.len, there, none);
+        let same: @(r.at.block_addr() === x.at.block_addr()) =
+            begins_same(x.at.block_addr(), r.at.block_addr(), l.len, there, none);
         let whole: @(bytes_of(r) === bytes_of(x)) = bytes_same(r, x, same, _, _);
         let known2: @(bytes_of(x) === <HeapStake as Charter>::join(bytes_of(l), bytes_of(x))) = {
             let found =
@@ -1536,10 +1539,10 @@ logic fn bytes_cut(
             prove!(_) by |g: Goal| g.search(names!(bytes_none))
         } else {
             let known4: @(
-                fill(x.at.addr(), x.len, x.align, Carve::Raw)
+                fill(x.at.block_addr(), x.len, x.align, Carve::Raw)
                     === <HeapStake as Charter>::join(
-                        fill(x.at.addr(), l.len, x.align, Carve::Raw),
-                        fill(r.at.addr(), r.len, x.align, Carve::Raw),
+                        fill(x.at.block_addr(), l.len, x.align, Carve::Raw),
+                        fill(r.at.block_addr(), r.len, x.align, Carve::Raw),
                     )
             ) =
                 fill_cut(x.at, r.at, x.len, l.len, r.len, x.align, there, _, _, _);
@@ -1549,16 +1552,16 @@ logic fn bytes_cut(
 }
 
 logic fn begins_same(
-    a: Addr,
-    b: Addr,
+    a: BlockAddr,
+    b: BlockAddr,
     k: Nat,
-    there: @(b === Addr { blk: a.blk, off: a.off + k }),
+    there: @(b === BlockAddr { blk: a.blk, off: a.off + k }),
     none: @(k === 0),
 ) -> @(b === a) {
     prove!(_) by |g: Goal| g.search(names!())
 }
 
-logic fn same_addr(a: Loc, b: Loc, same: @(a === b)) -> @(a.addr() === b.addr()) {
+logic fn same_addr(a: Loc, b: Loc, same: @(a === b)) -> @(a.block_addr() === b.block_addr()) {
     _
 }
 
@@ -1571,7 +1574,7 @@ logic fn span_pow2(x: Span, al: Nat, same: @(x.align === al), power: @(is_pow2(a
 logic fn bytes_same(
     x: Span,
     y: Span,
-    at: @(x.at.addr() === y.at.addr()),
+    at: @(x.at.block_addr() === y.at.block_addr()),
     len: @(x.len === y.len),
     align: @(x.align === y.align),
 ) -> @(bytes_of(x) === bytes_of(y)) {
@@ -1579,11 +1582,11 @@ logic fn bytes_same(
 }
 
 logic fn first_align(x: Span) -> Nat {
-    typed::common_align(x.align, x.at.addr().off)
+    typed::common_align(x.align, x.at.block_addr().off)
 }
 
 logic fn first_align_is(x: Span) -> @(
-    first_align(x) === typed::common_align(x.align, x.at.addr().off)
+    first_align(x) === typed::common_align(x.align, x.at.block_addr().off)
 ) {
     prove!(first_align(x) === unfold!(first_align(x)))
 }
@@ -1599,15 +1602,27 @@ logic fn first_align_least(
     m: @(typed::multiple(k, d)),
     at: @(x.at === page.at.byte(k) && x.align === page.align),
 ) -> @(d <= first_align(x)) {
-    let there: @(x.at.addr() === Addr { blk: page.at.addr().blk, off: page.at.addr().off + k }) =
+    let there: @(
+        x.at.block_addr()
+            === BlockAddr { blk: page.at.block_addr().blk, off: page.at.block_addr().off + k }
+    ) =
         following(page.at, x.at, k, _);
     let of_page = first_align_is(page);
-    let own: @(d <= typed::common_align(page.align, page.at.addr().off)) = _;
+    let own: @(d <= typed::common_align(page.align, page.at.block_addr().off)) = _;
     let same: @(x.align === page.align) = _;
     let known: @(x.at === page.at.byte(k) && page.align === page.align) = prove!(_)
         by |g: Goal| g.search(names!());
     let found =
-        typed::common_align_further(page.align, page.at.addr().off, k, d, whole, power, own, m);
+        typed::common_align_further(
+            page.align,
+            page.at.block_addr().off,
+            k,
+            d,
+            whole,
+            power,
+            own,
+            m,
+        );
     prove!(_) by |g: Goal| g.search(names!(first_align_is))
 }
 
@@ -1618,7 +1633,7 @@ logic fn first_align_at(
     got: Nat,
     at: @(x.at === a),
     align: @(x.align === al),
-    is: @(got === typed::common_align(al, a.addr().off)),
+    is: @(got === typed::common_align(al, a.block_addr().off)),
 ) -> @(first_align(x) === got) {
     prove!(_) by |g: Goal| g.search(names!(first_align_is))
 }
@@ -1645,7 +1660,7 @@ struct Spent<a: Loc, n: Nat> {
         HeapStake,
         Heap,
         {
-            fill(a.addr(), n, al, Carve::Cells(a, sz, cnt))
+            fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt))
         },
     >,
 }
@@ -1653,13 +1668,14 @@ struct Spent<a: Loc, n: Nat> {
 impl<a: Loc, n: Nat> Bytes<a, n> {
     // What its alignments are.
     logic fn parts(s: Snap<Self>) -> @(
-        Self::block_align(s) === s.al && Self::align(s) === typed::common_align(s.al, a.addr().off)
+        Self::block_align(s) === s.al
+            && Self::align(s) === typed::common_align(s.al, a.block_addr().off)
     ) {
         _
     }
 
     logic fn align(self: Snap<Self>) -> Nat {
-        typed::common_align(self.al, a.addr().off)
+        typed::common_align(self.al, a.block_addr().off)
     }
 
     logic fn block_align(self: Snap<Self>) -> Nat {
@@ -1667,11 +1683,11 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
     }
 
     logic fn align_at(self: Snap<Self>, k: Nat) -> Nat {
-        typed::common_align(self.al, a.addr().off + k)
+        typed::common_align(self.al, a.block_addr().off + k)
     }
 
     logic fn at_parts(s: Snap<Self>, k: Nat) -> @(
-        Self::align_at(s, k) === typed::common_align(s.al, a.addr().off + k)
+        Self::align_at(s, k) === typed::common_align(s.al, a.block_addr().off + k)
     ) {
         prove!(Self::align_at(s, k) === unfold!(Self::align_at(s, k)))
     }
@@ -1685,7 +1701,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         m: @(typed::multiple(k, d)),
     ) -> @(d <= Self::align_at(s, k)) {
         let own = Self::parts(s);
-        typed::common_align_further(s.al, a.addr().off, k, d, s.power, power, _, m)
+        typed::common_align_further(s.al, a.block_addr().off, k, d, s.power, power, _, m)
     }
 
     fn split_at(self, k: Nat) -> (b: Loc, m: Nat, l: Bytes<a, k>, r: Bytes<b, m>)
@@ -1719,11 +1735,15 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let total: @(m + k === n) = _;
         let b: Loc = a.byte(k);
         let next: @(b === a.byte(k)) = _;
-        let at: @(b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + k }) =
+        let at: @(
+            b.block_addr() === BlockAddr { blk: a.block_addr().blk, off: a.block_addr().off + k }
+        ) =
             following(a, b, k, next);
-        let x = fill(a.addr(), k, al, Carve::Raw);
-        let y = fill(b.addr(), m, al, Carve::Raw);
-        let whole: @(fill(a.addr(), n, al, Carve::Raw) === <HeapStake as Charter>::join(x, y)) =
+        let x = fill(a.block_addr(), k, al, Carve::Raw);
+        let y = fill(b.block_addr(), m, al, Carve::Raw);
+        let whole: @(
+            fill(a.block_addr(), n, al, Carve::Raw) === <HeapStake as Charter>::join(x, y)
+        ) =
             fill_cut(a, b, n, k, m, al, at, total, _, _);
         let (first, second) = Holding::split(x, y, claim);
         let l: Bytes<a, k> = Bytes {
@@ -1760,18 +1780,21 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let right = Bytes::parts(snap!(r));
         let further: @(Bytes::align(snap!(r)) === Bytes::align_at(s0, k)) = {
             let second_part = snap!(r);
-            let moved: @(Bytes::align(second_part) === typed::common_align(al, a.addr().off + k)) =
+            let moved: @(
+                Bytes::align(second_part) === typed::common_align(al, a.block_addr().off + k)
+            ) =
                 logical::subst(
                     at,
-                    |x: Addr| Bytes::align(second_part) === typed::common_align(al, x.off),
+                    |x: BlockAddr| Bytes::align(second_part) === typed::common_align(al, x.off),
                     _,
                 );
             let in_s0: @(
-                Bytes::align(second_part) === typed::common_align(s0.al, a.addr().off + k)
+                Bytes::align(second_part) === typed::common_align(s0.al, a.block_addr().off + k)
             ) =
                 logical::subst(
                     link,
-                    |x: Nat| Bytes::align(second_part) === typed::common_align(x, a.addr().off + k),
+                    |x: Nat| Bytes::align(second_part)
+                        === typed::common_align(x, a.block_addr().off + k),
                     moved,
                 );
             logical::trans(in_s0, logical::sym(Bytes::at_parts(s0, k)))
@@ -1817,21 +1840,25 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             >(right);
         let link: @(al === l0.al) = _;
         let next: @(b === a.byte(n)) = _;
-        let at: @(b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + n }) =
+        let at: @(
+            b.block_addr() === BlockAddr { blk: a.block_addr().blk, off: a.block_addr().off + n }
+        ) =
             following(a, b, n, next);
         let (both, is, whole) = Holding::join(first, second);
         let ok = join_exchange(both, a, b, n, m, al, other, at, _, _, is);
-        let long: @(fill(a.addr(), n + m, al, Carve::Raw) === fill(a.addr(), k, al, Carve::Raw)) = {
+        let long: @(
+            fill(a.block_addr(), n + m, al, Carve::Raw) === fill(a.block_addr(), k, al, Carve::Raw)
+        ) = {
             _
         };
-        let joined = Holding::exchange(whole, fill(a.addr(), n + m, al, Carve::Raw), ok);
+        let joined = Holding::exchange(whole, fill(a.block_addr(), n + m, al, Carve::Raw), ok);
         let claim =
             Holding::exchange(
                 joined,
-                fill(a.addr(), k, al, Carve::Raw),
+                fill(a.block_addr(), k, al, Carve::Raw),
                 exchanges_equal<Heap>(
-                    fill(a.addr(), n + m, al, Carve::Raw),
-                    fill(a.addr(), k, al, Carve::Raw),
+                    fill(a.block_addr(), n + m, al, Carve::Raw),
+                    fill(a.block_addr(), k, al, Carve::Raw),
                     long,
                 ),
             );
@@ -1894,7 +1921,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             claim,
             bytes_of(x),
             exchanges_equal<Heap>(
-                fill(a.addr(), n, al, Carve::Raw),
+                fill(a.block_addr(), n, al, Carve::Raw),
                 bytes_of(x),
                 stake_sym(bytes_at(x, a, n, al, at, len, same, some)),
             ),
@@ -1920,10 +1947,10 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let claim =
             Holding::exchange(
                 h,
-                fill(a.addr(), n, al, Carve::Raw),
+                fill(a.block_addr(), n, al, Carve::Raw),
                 exchanges_equal<Heap>(
                     bytes_of(x),
-                    fill(a.addr(), n, al, Carve::Raw),
+                    fill(a.block_addr(), n, al, Carve::Raw),
                     bytes_at(x, a, n, al, at, len, al_is, some),
                 ),
             );
@@ -2013,7 +2040,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             >(cover);
         let shape = Bytes::parts(s0);
         let link: @(al === s0.al) = _;
-        let enough: @(layout_align<T>() <= typed::common_align(al, a.addr().off)) = _;
+        let enough: @(layout_align<T>() <= typed::common_align(al, a.block_addr().off)) = _;
         let fits: @(layout_size<T>() * total === n) = {
             let step: @(layout_size<T>() * total === total * layout_size<T>()) =
                 logical::mul_comm(layout_size<T>(), total);
@@ -2023,7 +2050,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let spec = logical::repeat_spec(total, emptied<T>());
         let length: @(len(slots) === total) = _;
         let empty: @(every_is(slots, emptied<T>())) = _;
-        let under = fill(a.addr(), n, al, Carve::Cells(a, layout_size<T>(), total));
+        let under = fill(a.block_addr(), n, al, Carve::Cells(a, layout_size<T>(), total));
         let cut =
             Holding::exchange(
                 claim,
@@ -2085,7 +2112,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             j
                 === <HeapStake as Charter>::join(
                     run_of<T>(a, g0.slots()),
-                    fill(a.addr(), n, r0.al, Carve::Cells(a, r0.sz, r0.cnt)),
+                    fill(a.block_addr(), n, r0.al, Carve::Cells(a, r0.sz, r0.cnt)),
                 )
         ) = jt;
         let ok =
@@ -2105,7 +2132,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
                 empty,
                 joined,
             );
-        let claim = Holding::exchange(both, fill(a.addr(), n, r0.al, Carve::Raw), ok);
+        let claim = Holding::exchange(both, fill(a.block_addr(), n, r0.al, Carve::Raw), ok);
         let b = Bytes {
             al,
             power,
@@ -2131,7 +2158,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
 
 // Where the bytes after the first `k` start.
 logic fn following(a: Loc, b: Loc, k: Nat, next: @(b === a.byte(k))) -> @(
-    b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + k }
+    b.block_addr() === BlockAddr { blk: a.block_addr().blk, off: a.block_addr().off + k }
 ) {
     let found = Loc::byte_addr(a, k);
     prove!(_) by |g: Goal| g.search(names!())
@@ -2145,27 +2172,30 @@ logic fn fill_cut(
     k: Nat,
     m: Nat,
     al: Nat,
-    at: @(b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + k }),
+    at: @(b.block_addr() === BlockAddr { blk: a.block_addr().blk, off: a.block_addr().off + k }),
     total: @(m + k === n),
     left: @(0 < k),
     right: @(0 < m),
 ) -> @(
-    fill(a.addr(), n, al, Carve::Raw)
+    fill(a.block_addr(), n, al, Carve::Raw)
         === <HeapStake as Charter>::join(
-            fill(a.addr(), k, al, Carve::Raw),
-            fill(b.addr(), m, al, Carve::Raw),
+            fill(a.block_addr(), k, al, Carve::Raw),
+            fill(b.block_addr(), m, al, Carve::Raw),
         )
 ) {
     let count: @(n === k + m) = _;
-    let found = stake_sym(fill_split(a.addr(), b.addr(), k, m, al, Carve::Raw, at, left, right));
+    let found =
+        stake_sym(
+            fill_split(a.block_addr(), b.block_addr(), k, m, al, Carve::Raw, at, left, right),
+        );
     prove!(_) by |g: Goal| g.search(names!(HeapStake::join_is, fill))
 }
 
 // Two ranges in one block know the same alignment of it: the block's.
 logic fn fills_agree(
     v: View,
-    a: Addr,
-    b: Addr,
+    a: BlockAddr,
+    b: BlockAddr,
     n: Nat,
     m: Nat,
     al: Nat,
@@ -2198,34 +2228,34 @@ logic fn join_exchange(
     m: Nat,
     al: Nat,
     other: Nat,
-    at: @(b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + n }),
+    at: @(b.block_addr() === BlockAddr { blk: a.block_addr().blk, off: a.block_addr().off + n }),
     left: @(0 < n),
     right: @(0 < m),
     joined: @(
         j
             === <HeapStake as Charter>::join(
-                fill(a.addr(), n, al, Carve::Raw),
-                fill(b.addr(), m, other, Carve::Raw),
+                fill(a.block_addr(), n, al, Carve::Raw),
+                fill(b.block_addr(), m, other, Carve::Raw),
             )
     ),
-) -> @(exchanges<Heap>(j, fill(a.addr(), n + m, al, Carve::Raw))) {
-    let x = fill(a.addr(), n, al, Carve::Raw);
-    let y = fill(b.addr(), m, other, Carve::Raw);
+) -> @(exchanges<Heap>(j, fill(a.block_addr(), n + m, al, Carve::Raw))) {
+    let x = fill(a.block_addr(), n, al, Carve::Raw);
+    let y = fill(b.block_addr(), m, other, Carve::Raw);
     let is: @(j === hjoin(x, y)) = stake_trans(joined, HeapStake::join_is(x, y));
-    let here: @(b.addr().blk === a.addr().blk) = {
+    let here: @(b.block_addr().blk === a.block_addr().blk) = {
         _
     };
-    let found: @(exchanges<Heap>(hjoin(x, y), fill(a.addr(), n + m, al, Carve::Raw))) =
+    let found: @(exchanges<Heap>(hjoin(x, y), fill(a.block_addr(), n + m, al, Carve::Raw))) =
         exchanges_by<Heap>(
             hjoin(x, y),
-            fill(a.addr(), n + m, al, Carve::Raw),
+            fill(a.block_addr(), n + m, al, Carve::Raw),
             |v: View| |rest: HeapStake| |h: @(hbooks(v, hjoin(hjoin(x, y), rest)))| {
                 let books: @(hbooks(v, hjoin(hjoin(x, y), rest))) = h;
                 let same: @(other === al) =
                     fills_agree(
                         v,
-                        a.addr(),
-                        b.addr(),
+                        a.block_addr(),
+                        b.block_addr(),
                         n,
                         m,
                         al,
@@ -2235,13 +2265,23 @@ logic fn join_exchange(
                         agrees_of(v, hjoin(hjoin(x, y), rest), books),
                     );
                 let one: @(
-                    hjoin(x, fill(b.addr(), m, al, Carve::Raw))
-                        === hjoin(x, fill(b.addr(), m, other, Carve::Raw))
+                    hjoin(x, fill(b.block_addr(), m, al, Carve::Raw))
+                        === hjoin(x, fill(b.block_addr(), m, other, Carve::Raw))
                 ) = prove!(_) by |g: Goal| g.substitute().check();
-                let split: @(fill(a.addr(), n + m, al, Carve::Raw) === hjoin(x, y)) =
+                let split: @(fill(a.block_addr(), n + m, al, Carve::Raw) === hjoin(x, y)) =
                     stake_trans(
                         stake_sym(
-                            fill_split(a.addr(), b.addr(), n, m, al, Carve::Raw, at, left, right),
+                            fill_split(
+                                a.block_addr(),
+                                b.block_addr(),
+                                n,
+                                m,
+                                al,
+                                Carve::Raw,
+                                at,
+                                left,
+                                right,
+                            ),
                         ),
                         one,
                     );
@@ -2254,7 +2294,8 @@ logic fn join_exchange(
 impl<a: Loc, n: Nat> Spent<a, n> {
     // What its alignments are.
     logic fn parts(s: Snap<Self>) -> @(
-        Self::block_align(s) === s.al && Self::align(s) === typed::common_align(s.al, a.addr().off)
+        Self::block_align(s) === s.al
+            && Self::align(s) === typed::common_align(s.al, a.block_addr().off)
     ) {
         _
     }
@@ -2273,7 +2314,7 @@ impl<a: Loc, n: Nat> Spent<a, n> {
     }
 
     logic fn align(self: Snap<Self>) -> Nat {
-        typed::common_align(self.al, a.addr().off)
+        typed::common_align(self.al, a.block_addr().off)
     }
 
     logic fn block_align(self: Snap<Self>) -> Nat {
@@ -2577,7 +2618,7 @@ logic fn run_blocks<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, i: Nat) -> 
 }
 
 // A range claims cells only: the bytes under them stay with Spent.
-logic fn run_bytes<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, b: Addr) -> @(
+logic fn run_bytes<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, b: BlockAddr) -> @(
     (run_of<T>(a, slots).byte)(b) === BytePart::Nothing
 ) {
     match slots {
@@ -2820,8 +2861,8 @@ logic fn run_empties<T: ?Discard>(
 ) -> @(empties(run_of<T>(a, slots), a, layout_size<T>(), len(slots), layout_align<T>())) {
     let blocks: @(forall |i: Nat| (run_of<T>(a, slots).blk)(i) === BlkPart::Nothing) =
         |i: Nat| run_blocks<T>(a, slots, i);
-    let bytes: @(forall |b: Addr| (run_of<T>(a, slots).byte)(b) === BytePart::Nothing) =
-        |b: Addr| run_bytes<T>(a, slots, b);
+    let bytes: @(forall |b: BlockAddr| (run_of<T>(a, slots).byte)(b) === BytePart::Nothing) =
+        |b: BlockAddr| run_bytes<T>(a, slots, b);
     let hits: @(
         forall |l: Loc|
             in_run(l, a, layout_size<T>(), len(slots)) === true
@@ -3308,33 +3349,44 @@ fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1,
 #[attr(Lang { item: "mem.fresh_empty" })]
 fn fresh_empty(al: Nat, from: AllocId) -> (a: Loc, p: Ptr<u8>, fresh: Fresh<a, 0, al, from>)
     needs(@(is_pow2(al)))
-    gives(@(p.loc() === a), @(same(cell_at(a.addr().blk, 0, 0), a) === true));
+    gives(@(p.loc() === a), @(same(cell_at(a.block_addr().blk, 0, 0), a) === true));
 
 // What a block is born with: its token, and each of its bytes unused.
-logic fn born_is(a: Loc, n: Nat, al: Nat, start: @(a.addr().off === 0)) -> @(
-    <HeapStake as Charter>::join(token(a.addr().blk, n, al), fill(a.addr(), n, al, Carve::Raw))
-        === hborn(a.addr().blk, n, al)
+logic fn born_is(a: Loc, n: Nat, al: Nat, start: @(a.block_addr().off === 0)) -> @(
+    <HeapStake as Charter>::join(
+        token(a.block_addr().blk, n, al),
+        fill(a.block_addr(), n, al, Carve::Raw),
+    )
+        === hborn(a.block_addr().blk, n, al)
 ) {
-    let at: @(a.addr() === Addr { blk: a.addr().blk, off: 0 }) = start_addr(a.addr())(start);
+    let at: @(a.block_addr() === BlockAddr { blk: a.block_addr().blk, off: 0 }) =
+        start_addr(a.block_addr())(start);
     let same: @(
-        fill(a.addr(), n, al, Carve::Raw)
-            === fill(Addr { blk: a.addr().blk, off: 0 }, n, al, Carve::Raw)
+        fill(a.block_addr(), n, al, Carve::Raw)
+            === fill(BlockAddr { blk: a.block_addr().blk, off: 0 }, n, al, Carve::Raw)
     ) =
-        fill_at(a.addr(), Addr { blk: a.addr().blk, off: 0 }, n, al, Carve::Raw, at);
+        fill_at(
+            a.block_addr(),
+            BlockAddr { blk: a.block_addr().blk, off: 0 },
+            n,
+            al,
+            Carve::Raw,
+            at,
+        );
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn start_addr(a: Addr) -> @(a.off === 0 ==> a === Addr { blk: a.blk, off: 0 }) {
+logic fn start_addr(a: BlockAddr) -> @(a.off === 0 ==> a === BlockAddr { blk: a.blk, off: 0 }) {
     prove!(_) by |g: Goal| g.search(names!())
 }
 
-logic fn fill_at(a: Addr, b: Addr, n: Nat, al: Nat, c: Carve, e: @(a === b)) -> @(
+logic fn fill_at(a: BlockAddr, b: BlockAddr, n: Nat, al: Nat, c: Carve, e: @(a === b)) -> @(
     fill(a, n, al, c) === fill(b, n, al, c)
 ) {
     prove!(_) by |g: Goal| g.search(names!())
 }
 
-logic fn fill_as(a: Addr, n: Nat, x: Nat, y: Nat, c: Carve, e: @(x === y)) -> @(
+logic fn fill_as(a: BlockAddr, n: Nat, x: Nat, y: Nat, c: Carve, e: @(x === y)) -> @(
     fill(a, n, x, c) === fill(a, n, y, c)
 ) {
     prove!(_) by |g: Goal| g.search(names!())
@@ -3342,18 +3394,18 @@ logic fn fill_as(a: Addr, n: Nat, x: Nat, y: Nat, c: Carve, e: @(x === y)) -> @(
 
 impl Heap {
     logic fn born_at(i: Nat, n: Nat, al: Nat) -> @(
-        <Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al) === hborn(i, n, al)
+        <Heap as Corp>::born(BlockAddr { blk: i, off: 0 }, n, al) === hborn(i, n, al)
     ) {
         prove!(
-            <Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al)
-                === unfold!(<Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al))
+            <Heap as Corp>::born(BlockAddr { blk: i, off: 0 }, n, al)
+                === unfold!(<Heap as Corp>::born(BlockAddr { blk: i, off: 0 }, n, al))
         )
     }
 }
 
 // The start of a block is aligned like the block.
-logic fn start_align(a: Loc, al: Nat, start: @(a.addr().off === 0)) -> @(
-    typed::common_align(al, a.addr().off) === al
+logic fn start_align(a: Loc, al: Nat, start: @(a.block_addr().off === 0)) -> @(
+    typed::common_align(al, a.block_addr().off) === al
 ) {
     let found = typed::common_align_start(al);
     prove!(_) by |g: Goal| g.substitute().check()
@@ -3371,13 +3423,13 @@ logic fn born_clean(i: Nat, n: Nat, al: Nat) -> @(corp::clean_on_return<Heap>(i,
             let books: @(hbooks(v, hjoin(rest, x))) = {
                 h
             };
-            |l: Loc| |same: @(l.addr().blk === i)| {
+            |l: Loc| |same: @(l.block_addr().blk === i)| {
                 let free =
                     vacant(
                         (v.recs)(l),
                         (rest.cell)(l),
                         |z: Nat| if used((v.recs)(l), (rest.cell)(l), z) {
-                            let d: @(l.addr().blk !== i) =
+                            let d: @(l.block_addr().blk !== i) =
                                 unused_block(
                                     v,
                                     rest,
@@ -3407,10 +3459,10 @@ fn direct_receipt<a: Loc, n: Nat, al: Nat, from: AllocId>(
         HeapStake,
         Heap,
         {
-            token(a.addr().blk, n, al)
+            token(a.block_addr().blk, n, al)
         },
     >,
-    start: @(a.addr().off === 0),
+    start: @(a.block_addr().off === 0),
 ) -> (ticket: Receipt<a, n>)
     gives(@(ticket.issuer() === Issuer::Direct(from) && ticket.align() === al))
 {
@@ -3434,7 +3486,7 @@ fn direct_receipt<a: Loc, n: Nat, al: Nat, from: AllocId>(
             mine,
             record(w),
             exchanges_equal<Heap>(
-                token(a.addr().blk, n, al),
+                token(a.block_addr().blk, n, al),
                 record(w),
                 stake_sym(record_direct(w, a, n, al, from, own, _, _, _)),
             ),
@@ -3464,11 +3516,18 @@ fn take_in<a: Loc, n: Nat, al: Nat, from: AllocId>(f: Fresh<a, n, al, from>) -> 
         @(ticket.align() === al && ticket.issuer() === Issuer::Direct(from)),
     )
 {
-    let (born, whole, start) = adopt<HeapStake, Heap>(a, n, al, from, hborn(a.addr().blk, n, al), f)
-        # (stake_sym(Heap::born_at(a.addr().blk, n, al)));
+    let (born, whole, start) = adopt<HeapStake, Heap>(
+        a,
+        n,
+        al,
+        from,
+        hborn(a.block_addr().blk, n, al),
+        f,
+    )
+        # (stake_sym(Heap::born_at(a.block_addr().blk, n, al)));
     let (mine, claim) = Holding::split(
-        token(a.addr().blk, n, al),
-        fill(a.addr(), n, al, Carve::Raw),
+        token(a.block_addr().blk, n, al),
+        fill(a.block_addr(), n, al, Carve::Raw),
         whole,
     )
         # (stake_sym(born_is(a, n, al, start)));
@@ -3526,11 +3585,11 @@ fn give_back<a: Loc, n: Nat, by: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>)
     let bytes =
         Holding::exchange(
             claim,
-            fill(a.addr(), n, al, Carve::Raw),
+            fill(a.block_addr(), n, al, Carve::Raw),
             exchanges_equal<Heap>(
-                fill(a.addr(), n, own_al, Carve::Raw),
-                fill(a.addr(), n, al, Carve::Raw),
-                fill_as(a.addr(), n, own_al, al, Carve::Raw, exact),
+                fill(a.block_addr(), n, own_al, Carve::Raw),
+                fill(a.block_addr(), n, al, Carve::Raw),
+                fill_as(a.block_addr(), n, own_al, al, Carve::Raw, exact),
             ),
         );
     let own: @(w.issuer === Issuer::Direct(by)) = _;
@@ -3540,20 +3599,22 @@ fn give_back<a: Loc, n: Nat, by: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>)
     let mine =
         Holding::exchange(
             held,
-            token(a.addr().blk, n, al),
+            token(a.block_addr().blk, n, al),
             exchanges_equal<Heap>(
                 record(w),
-                token(a.addr().blk, n, al),
+                token(a.block_addr().blk, n, al),
                 record_direct(w, a, n, al, by, own, root_is, _, al_is),
             ),
         );
     let (j, jt, whole) = Holding::join(mine, bytes);
-    let begins: @(a.addr().off === 0) = begins_as(w.root, a, root_is, start);
-    let is: @(j === hborn(a.addr().blk, n, al)) = stake_trans(jt, born_is(a, n, al, begins));
-    let born_as: @(j === <Heap as Corp>::born(Addr { blk: a.addr().blk, off: 0 }, n, al)) =
-        stake_trans(is, stake_sym(Heap::born_at(a.addr().blk, n, al)));
-    let made = born_clean(a.addr().blk, n, al);
-    let clean: @(corp::clean_on_return<Heap>(a.addr().blk, j)) = prove!(_)
+    let begins: @(a.block_addr().off === 0) = begins_as(w.root, a, root_is, start);
+    let is: @(j === hborn(a.block_addr().blk, n, al)) = stake_trans(jt, born_is(a, n, al, begins));
+    let born_as: @(
+        j === <Heap as Corp>::born(BlockAddr { blk: a.block_addr().blk, off: 0 }, n, al)
+    ) =
+        stake_trans(is, stake_sym(Heap::born_at(a.block_addr().blk, n, al)));
+    let made = born_clean(a.block_addr().blk, n, al);
+    let clean: @(corp::clean_on_return<Heap>(a.block_addr().blk, j)) = prove!(_)
         by |g: Goal| g.substitute().check();
     let birth: Born<Heap, a, n, al, by> = born
         by (root_is, prove!(w.width === n), al_is, prove!(w.from === by));
@@ -3561,9 +3622,12 @@ fn give_back<a: Loc, n: Nat, by: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>)
     (al, f)
 }
 
-logic fn begins_as(root: Loc, a: Loc, same: @(root === a), start: @(root.addr().off === 0)) -> @(
-    a.addr().off === 0
-) {
+logic fn begins_as(
+    root: Loc,
+    a: Loc,
+    same: @(root === a),
+    start: @(root.block_addr().off === 0),
+) -> @(a.block_addr().off === 0) {
     prove!(_) by |g: Goal| g.search(names!())
 }
 
@@ -3678,7 +3742,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
                     al
                 },
             >(cover);
-        let x: HeapStake = fill(a.addr(), n, al, Carve::Raw);
+        let x: HeapStake = fill(a.block_addr(), n, al, Carve::Raw);
         let (own, none) = Holding::split(x, <HeapStake as Charter>::empty(), claim)
             # (stake_sym(<HeapStake as Charter>::unit(x)));
         let b: Bytes<a, n> = Bytes {
@@ -3726,7 +3790,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
                     al
                 },
             >(cover);
-        let x: HeapStake = fill(a.addr(), n, al, Carve::Raw);
+        let x: HeapStake = fill(a.block_addr(), n, al, Carve::Raw);
         let (j, joined, whole) = Holding::join(claim, none);
         let same: @(j === x) = stake_trans(joined, <HeapStake as Charter>::unit(x));
         let own = Holding::exchange(whole, x, exchanges_equal<Heap>(j, x, same));
@@ -5566,9 +5630,9 @@ logic fn contained(ob: Option<Block>, off: Nat, sz: Nat) -> @(
 
 // The first byte claimed is inside its block.
 logic fn fill_extent(a: Loc, n: Nat, al: Nat, some: @(n > 0)) -> @(
-    corp::within<Heap>(fill(a.addr(), n, al, Carve::Raw), a, 1)
+    corp::within<Heap>(fill(a.block_addr(), n, al, Carve::Raw), a, 1)
 ) {
-    let x = fill(a.addr(), n, al, Carve::Raw);
+    let x = fill(a.block_addr(), n, al, Carve::Raw);
     corp::within_of<Heap>(
         x,
         a,
@@ -5582,14 +5646,19 @@ logic fn fill_extent(a: Loc, n: Nat, al: Nat, some: @(n > 0)) -> @(
             let facts =
                 fill_block(
                     v,
-                    a.addr(),
+                    a.block_addr(),
                     n,
                     al,
                     Carve::Raw,
                     rest,
                     agrees_of(v, hjoin(x, rest), books),
                 );
-            corp::contains_of(v, a, 1, contained((v.blocks)(a.addr().blk), a.addr().off, 1)(_))
+            corp::contains_of(
+                v,
+                a,
+                1,
+                contained((v.blocks)(a.block_addr().blk), a.block_addr().off, 1)(_),
+            )
         },
     )
 }
@@ -6092,15 +6161,15 @@ impl CellSides {
 // The Heap's stake: a part for every block, every byte and every cell.
 struct HeapStake {
     blk: Nat -> BlkPart,
-    byte: Addr -> BytePart,
+    byte: BlockAddr -> BytePart,
     cell: Loc -> CellSides,
 }
 
 logic fn mk_eq(
     a: Nat -> BlkPart,
     b: Nat -> BlkPart,
-    c: Addr -> BytePart,
-    d: Addr -> BytePart,
+    c: BlockAddr -> BytePart,
+    d: BlockAddr -> BytePart,
     e: Loc -> CellSides,
     f: Loc -> CellSides,
     e1: @(a === b),
@@ -6120,7 +6189,7 @@ logic fn hext(
     s: HeapStake,
     t: HeapStake,
     hb: @(forall |i: Nat| (s.blk)(i) === (t.blk)(i)),
-    hy: @(forall |b: Addr| (s.byte)(b) === (t.byte)(b)),
+    hy: @(forall |b: BlockAddr| (s.byte)(b) === (t.byte)(b)),
     hc: @(forall |l: Loc| (s.cell)(l) === (t.cell)(l)),
 ) -> @(s === t) {
     let m: @(
@@ -6144,7 +6213,7 @@ logic fn hext(
 logic fn hjoin(x: HeapStake, y: HeapStake) -> HeapStake {
     HeapStake {
         blk: |i: Nat| BlkPart::join((x.blk)(i), (y.blk)(i)),
-        byte: |b: Addr| BytePart::join((x.byte)(b), (y.byte)(b)),
+        byte: |b: BlockAddr| BytePart::join((x.byte)(b), (y.byte)(b)),
         cell: |l: Loc| CellSides::join((x.cell)(l), (y.cell)(l)),
     }
 }
@@ -6155,7 +6224,7 @@ logic fn hblk(x: HeapStake, y: HeapStake, i: Nat) -> @(
     _
 }
 
-logic fn hbyte(x: HeapStake, y: HeapStake, b: Addr) -> @(
+logic fn hbyte(x: HeapStake, y: HeapStake, b: BlockAddr) -> @(
     (hjoin(x, y).byte)(b) === BytePart::join((x.byte)(b), (y.byte)(b))
 ) {
     _
@@ -6174,7 +6243,7 @@ logic fn hcomm(x: HeapStake, y: HeapStake) -> @(hjoin(x, y) === hjoin(y, x)) {
         |i: Nat| {
             BlkPart::comm((x.blk)(i), (y.blk)(i))
         },
-        |b: Addr| {
+        |b: BlockAddr| {
             BytePart::comm((x.byte)(b), (y.byte)(b))
         },
         |l: Loc| {
@@ -6192,7 +6261,7 @@ logic fn hassoc(x: HeapStake, y: HeapStake, z: HeapStake) -> @(
         |i: Nat| {
             BlkPart::assoc((x.blk)(i), (y.blk)(i), (z.blk)(i))
         },
-        |b: Addr| {
+        |b: BlockAddr| {
             BytePart::assoc((x.byte)(b), (y.byte)(b), (z.byte)(b))
         },
         |l: Loc| {
@@ -6204,7 +6273,7 @@ logic fn hassoc(x: HeapStake, y: HeapStake, z: HeapStake) -> @(
 logic fn hempty() -> HeapStake {
     HeapStake {
         blk: |_i: Nat| BlkPart::empty(),
-        byte: |_b: Addr| BytePart::empty(),
+        byte: |_b: BlockAddr| BytePart::empty(),
         cell: |_l: Loc| CellSides::empty(),
     }
 }
@@ -6213,7 +6282,7 @@ logic fn hempty_blk(i: Nat) -> @((hempty().blk)(i) === BlkPart::empty()) {
     _
 }
 
-logic fn hempty_byte(b: Addr) -> @((hempty().byte)(b) === BytePart::empty()) {
+logic fn hempty_byte(b: BlockAddr) -> @((hempty().byte)(b) === BytePart::empty()) {
     _
 }
 
@@ -6228,7 +6297,7 @@ logic fn hunit(x: HeapStake) -> @(hjoin(x, hempty()) === x) {
         |i: Nat| {
             BlkPart::unit((x.blk)(i))
         },
-        |b: Addr| {
+        |b: BlockAddr| {
             BytePart::unit((x.byte)(b))
         },
         |l: Loc| {
@@ -6238,7 +6307,8 @@ logic fn hunit(x: HeapStake) -> @(hjoin(x, hempty()) === x) {
 }
 
 logic fn hvalid(x: HeapStake) -> Prop {
-    (forall |i: Nat| BlkPart::valid((x.blk)(i))) && (forall |b: Addr| BytePart::valid((x.byte)(b)))
+    (forall |i: Nat| BlkPart::valid((x.blk)(i)))
+        && (forall |b: BlockAddr| BytePart::valid((x.byte)(b)))
         && (forall |l: Loc| CellSides::valid((x.cell)(l)))
 }
 
@@ -6246,15 +6316,15 @@ logic fn hvalid_part(x: HeapStake, y: HeapStake, v: @(hvalid(hjoin(x, y)))) -> @
     let known: @(hvalid(hjoin(x, y)) <==> unfold!(hvalid(hjoin(x, y)))) = _;
     let known2: @(hvalid(x) <==> unfold!(hvalid(x))) = _;
     let vb: @(forall |i: Nat| BlkPart::valid((hjoin(x, y).blk)(i))) = _;
-    let vy: @(forall |b: Addr| BytePart::valid((hjoin(x, y).byte)(b))) = _;
+    let vy: @(forall |b: BlockAddr| BytePart::valid((hjoin(x, y).byte)(b))) = _;
     let vc: @(forall |l: Loc| CellSides::valid((hjoin(x, y).cell)(l))) = _;
     let ob: @(forall |i: Nat| BlkPart::valid((x.blk)(i))) =
         |i: Nat| {
             let w: @(BlkPart::valid((hjoin(x, y).blk)(i))) = vb(i);
             BlkPart::valid_part((x.blk)(i), (y.blk)(i), w)
         };
-    let oy: @(forall |b: Addr| BytePart::valid((x.byte)(b))) =
-        |b: Addr| {
+    let oy: @(forall |b: BlockAddr| BytePart::valid((x.byte)(b))) =
+        |b: BlockAddr| {
             let w: @(BytePart::valid((hjoin(x, y).byte)(b))) = vy(b);
             BytePart::valid_part((x.byte)(b), (y.byte)(b), w)
         };
@@ -6271,8 +6341,8 @@ logic fn hvalid_empty() -> @(hvalid(hempty())) {
         |_i: Nat| {
             BlkPart::valid_empty()
         };
-    let oy: @(forall |b: Addr| BytePart::valid((hempty().byte)(b))) =
-        |_b: Addr| {
+    let oy: @(forall |b: BlockAddr| BytePart::valid((hempty().byte)(b))) =
+        |_b: BlockAddr| {
             BytePart::valid_empty()
         };
     let oc: @(forall |l: Loc| CellSides::valid((hempty().cell)(l))) =
@@ -6577,15 +6647,16 @@ logic fn inside(v: View, cells: Loc -> CellSides) -> Prop {
     forall |l: Loc|
         forall |w: Nat|
             used((v.recs)(l), cells(l), w) === true
-                ==> holds_byte((v.blocks)(l.addr().blk), l.addr().off)
+                ==> holds_byte((v.blocks)(l.block_addr().blk), l.block_addr().off)
 }
 
-logic fn placed(v: View, cells: Loc -> CellSides, bytes: Addr -> BytePart) -> Prop {
+logic fn placed(v: View, cells: Loc -> CellSides, bytes: BlockAddr -> BytePart) -> Prop {
     forall |l: Loc|
         forall |w: Nat|
-            forall |b: Addr|
+            forall |b: BlockAddr|
                 used((v.recs)(l), cells(l), w) === true
-                    ==> typed::covers(l.addr(), w, b) === true ==> allows(bytes(b), l, w) === true
+                    ==> typed::covers(l.block_addr(), w, b) === true
+                        ==> allows(bytes(b), l, w) === true
 }
 
 logic fn apart(v: View, cells: Loc -> CellSides) -> Prop {
@@ -6601,10 +6672,15 @@ logic fn apart(v: View, cells: Loc -> CellSides) -> Prop {
 // What the claims say of memory is so, and nothing is in use twice.
 logic fn agrees(v: View, x: HeapStake) -> Prop {
     (forall |i: Nat| blk_ok((v.blocks)(i), (x.blk)(i)))
-        && (forall |b: Addr| byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b)))
+        && (forall |b: BlockAddr| byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b)))
         && (
             forall |l: Loc|
-                cell_ok((v.blocks)(l.addr().blk), (v.recs)(l), l.addr().off, (x.cell)(l))
+                cell_ok(
+                    (v.blocks)(l.block_addr().blk),
+                    (v.recs)(l),
+                    l.block_addr().off,
+                    (x.cell)(l),
+                )
         )
         && inside(v, x.cell)
         && placed(v, x.cell, x.byte)
@@ -7136,17 +7212,22 @@ logic fn rooted(v: View, w: View, c1: Loc -> CellSides) -> Prop {
     forall |l: Loc|
         forall |z: Nat|
             used((w.recs)(l), c1(l), z) === true
-                ==> holds_byte((v.blocks)(l.addr().blk), l.addr().off)
-                    ==> holds_byte((w.blocks)(l.addr().blk), l.addr().off)
+                ==> holds_byte((v.blocks)(l.block_addr().blk), l.block_addr().off)
+                    ==> holds_byte((w.blocks)(l.block_addr().blk), l.block_addr().off)
 }
 
 // Bytes under what is in use after allow it if they did before.
-logic fn kept(w: View, c1: Loc -> CellSides, b0: Addr -> BytePart, b1: Addr -> BytePart) -> Prop {
+logic fn kept(
+    w: View,
+    c1: Loc -> CellSides,
+    b0: BlockAddr -> BytePart,
+    b1: BlockAddr -> BytePart,
+) -> Prop {
     forall |l: Loc|
         forall |z: Nat|
-            forall |b: Addr|
+            forall |b: BlockAddr|
                 used((w.recs)(l), c1(l), z) === true
-                    ==> typed::covers(l.addr(), z, b) === true
+                    ==> typed::covers(l.block_addr(), z, b) === true
                         ==> allows(b0(b), l, z) === true ==> allows(b1(b), l, z) === true
 }
 
@@ -7165,10 +7246,10 @@ logic fn inside_from(
 logic fn placed_from(
     v: View,
     c0: Loc -> CellSides,
-    b0: Addr -> BytePart,
+    b0: BlockAddr -> BytePart,
     w: View,
     c1: Loc -> CellSides,
-    b1: Addr -> BytePart,
+    b1: BlockAddr -> BytePart,
     known: @(placed(v, c0, b0)),
     less: @(fewer(v, c0, w, c1)),
     keep: @(kept(w, c1, b0, b1)),
@@ -7199,10 +7280,15 @@ logic fn agrees_drop(v: View, x: HeapStake, y: HeapStake, h: @(agrees(v, hjoin(x
     let known2: @(agrees(v, x) <==> unfold!(agrees(v, x))) = prove!(_)
         by |g: Goal| g.substitute().check();
     let bk: @(forall |i: Nat| blk_ok((v.blocks)(i), (hjoin(x, y).blk)(i))) = _;
-    let by: @(forall |b: Addr| byte_ok((v.blocks)(b.blk), b.off, (hjoin(x, y).byte)(b))) = _;
+    let by: @(forall |b: BlockAddr| byte_ok((v.blocks)(b.blk), b.off, (hjoin(x, y).byte)(b))) = _;
     let ce: @(
         forall |l: Loc|
-            cell_ok((v.blocks)(l.addr().blk), (v.recs)(l), l.addr().off, (hjoin(x, y).cell)(l))
+            cell_ok(
+                (v.blocks)(l.block_addr().blk),
+                (v.recs)(l),
+                l.block_addr().off,
+                (hjoin(x, y).cell)(l),
+            )
     ) = _;
     let less: @(fewer(v, hjoin(x, y).cell, v, x.cell)) = {
         let known3: @((unfold!(fewer(v, hjoin(x, y).cell, v, x.cell)))) =
@@ -7217,7 +7303,7 @@ logic fn agrees_drop(v: View, x: HeapStake, y: HeapStake, h: @(agrees(v, hjoin(x
     };
     let keep: @(kept(v, x.cell, hjoin(x, y).byte, x.byte)) = {
         let opened: @(unfold!(kept(v, x.cell, hjoin(x, y).byte, x.byte))) =
-            |l: Loc| |z: Nat| |b: Addr| |_u| |_c| {
+            |l: Loc| |z: Nat| |b: BlockAddr| |_u| |_c| {
                 BytePart::allows_part((x.byte)(b), (y.byte)(b), l, z)
             };
         opened
@@ -7227,23 +7313,29 @@ logic fn agrees_drop(v: View, x: HeapStake, y: HeapStake, h: @(agrees(v, hjoin(x
             let k: @(blk_ok((v.blocks)(i), (hjoin(x, y).blk)(i))) = bk(i);
             BlkPart::ok_part((v.blocks)(i), (x.blk)(i), (y.blk)(i))(k)
         };
-    let two: @(forall |b: Addr| byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b))) =
-        |b: Addr| {
+    let two: @(forall |b: BlockAddr| byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b))) =
+        |b: BlockAddr| {
             let k: @(byte_ok((v.blocks)(b.blk), b.off, (hjoin(x, y).byte)(b))) = by(b);
             BytePart::ok_part((v.blocks)(b.blk), b.off, (x.byte)(b), (y.byte)(b))(k)
         };
     let three: @(
-        forall |l: Loc| cell_ok((v.blocks)(l.addr().blk), (v.recs)(l), l.addr().off, (x.cell)(l))
+        forall |l: Loc|
+            cell_ok((v.blocks)(l.block_addr().blk), (v.recs)(l), l.block_addr().off, (x.cell)(l))
     ) =
         |l: Loc| {
             let k: @(
-                cell_ok((v.blocks)(l.addr().blk), (v.recs)(l), l.addr().off, (hjoin(x, y).cell)(l))
+                cell_ok(
+                    (v.blocks)(l.block_addr().blk),
+                    (v.recs)(l),
+                    l.block_addr().off,
+                    (hjoin(x, y).cell)(l),
+                )
             ) =
                 ce(l);
             CellSides::ok_part(
-                (v.blocks)(l.addr().blk),
+                (v.blocks)(l.block_addr().blk),
                 (v.recs)(l),
-                l.addr().off,
+                l.block_addr().off,
                 (x.cell)(l),
                 (y.cell)(l),
             )(k)
@@ -7262,20 +7354,21 @@ logic fn books_blk(v: View, x: HeapStake, h: @(agrees(v, x)), i: Nat) -> @(
     prove!(_) by |g: Goal| g.search(names!(agrees))
 }
 
-logic fn books_byte(v: View, x: HeapStake, h: @(agrees(v, x)), b: Addr) -> @(
+logic fn books_byte(v: View, x: HeapStake, h: @(agrees(v, x)), b: BlockAddr) -> @(
     byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b))
 ) {
     prove!(_) by |g: Goal| g.search(names!(agrees))
 }
 
 logic fn books_cells(v: View, x: HeapStake, h: @(agrees(v, x))) -> @(
-    forall |l: Loc| cell_ok((v.blocks)(l.addr().blk), (v.recs)(l), l.addr().off, (x.cell)(l))
+    forall |l: Loc|
+        cell_ok((v.blocks)(l.block_addr().blk), (v.recs)(l), l.block_addr().off, (x.cell)(l))
 ) {
     prove!(_) by |g: Goal| g.learn(names!(agrees)).check()
 }
 
 logic fn books_cell(v: View, x: HeapStake, h: @(agrees(v, x)), at: Loc) -> @(
-    cell_ok((v.blocks)(at.addr().blk), (v.recs)(at), at.addr().off, (x.cell)(at))
+    cell_ok((v.blocks)(at.block_addr().blk), (v.recs)(at), at.block_addr().off, (x.cell)(at))
 ) {
     books_cells(v, x, h)(at)
 }
@@ -7296,9 +7389,10 @@ logic fn books_of(
     v: View,
     x: HeapStake,
     blk: @(forall |i: Nat| blk_ok((v.blocks)(i), (x.blk)(i))),
-    byte: @(forall |b: Addr| byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b))),
+    byte: @(forall |b: BlockAddr| byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b))),
     cell: @(
-        forall |l: Loc| cell_ok((v.blocks)(l.addr().blk), (v.recs)(l), l.addr().off, (x.cell)(l))
+        forall |l: Loc|
+            cell_ok((v.blocks)(l.block_addr().blk), (v.recs)(l), l.block_addr().off, (x.cell)(l))
     ),
     all: @(inside(v, x.cell)),
     fit: @(placed(v, x.cell, x.byte)),
@@ -7315,7 +7409,7 @@ logic fn lives(
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), c(l), z) === true),
-) -> @(holds_byte((v.blocks)(l.addr().blk), l.addr().off)) {
+) -> @(holds_byte((v.blocks)(l.block_addr().blk), l.block_addr().off)) {
     prove!(_) by |g: Goal| g.search(names!(inside))
 }
 
@@ -7338,10 +7432,10 @@ logic fn real(n: Nat) -> Nat {
 }
 
 // The `n` bytes from `a`, of a block aligned to `al`, all used like `c`.
-logic fn fill(a: Addr, n: Nat, al: Nat, c: Carve) -> HeapStake {
+logic fn fill(a: BlockAddr, n: Nat, al: Nat, c: Carve) -> HeapStake {
     HeapStake {
         blk: |_i: Nat| BlkPart::Nothing,
-        byte: |b: Addr| if typed::covers(a, n, b) {
+        byte: |b: BlockAddr| if typed::covers(a, n, b) {
             BytePart::Held(al, real(n), c)
         } else {
             BytePart::Nothing
@@ -7350,13 +7444,13 @@ logic fn fill(a: Addr, n: Nat, al: Nat, c: Carve) -> HeapStake {
     }
 }
 
-logic fn fill_blk(a: Addr, n: Nat, al: Nat, c: Carve, i: Nat) -> @(
+logic fn fill_blk(a: BlockAddr, n: Nat, al: Nat, c: Carve, i: Nat) -> @(
     (fill(a, n, al, c).blk)(i) === BlkPart::Nothing
 ) {
     _
 }
 
-logic fn fill_byte(a: Addr, n: Nat, al: Nat, c: Carve, b: Addr) -> @(
+logic fn fill_byte(a: BlockAddr, n: Nat, al: Nat, c: Carve, b: BlockAddr) -> @(
     (fill(a, n, al, c).byte)(b)
         === if typed::covers(a, n, b) {
             BytePart::Held(al, real(n), c)
@@ -7368,28 +7462,28 @@ logic fn fill_byte(a: Addr, n: Nat, al: Nat, c: Carve, b: Addr) -> @(
 }
 
 logic fn fill_in(
-    a: Addr,
+    a: BlockAddr,
     n: Nat,
     al: Nat,
     c: Carve,
-    b: Addr,
+    b: BlockAddr,
     h: @(typed::covers(a, n, b) === true),
 ) -> @((fill(a, n, al, c).byte)(b) === BytePart::Held(al, real(n), c)) {
     prove!(_) by |g: Goal| g.search(names!(fill_byte))
 }
 
 logic fn fill_out(
-    a: Addr,
+    a: BlockAddr,
     n: Nat,
     al: Nat,
     c: Carve,
-    b: Addr,
+    b: BlockAddr,
     h: @(typed::covers(a, n, b) === false),
 ) -> @((fill(a, n, al, c).byte)(b) === BytePart::Nothing) {
     prove!(_) by |g: Goal| g.open(names!(fill_byte)).check()
 }
 
-logic fn fill_cell(a: Addr, n: Nat, al: Nat, c: Carve, l: Loc) -> @(
+logic fn fill_cell(a: BlockAddr, n: Nat, al: Nat, c: Carve, l: Loc) -> @(
     (fill(a, n, al, c).cell)(l) === CellSides::nothing()
 ) {
     _
@@ -7403,7 +7497,7 @@ logic fn token(i: Nat, n: Nat, al: Nat) -> HeapStake {
         } else {
             BlkPart::Nothing
         },
-        byte: |_b: Addr| BytePart::Nothing,
+        byte: |_b: BlockAddr| BytePart::Nothing,
         cell: |_l: Loc| CellSides::nothing(),
     }
 }
@@ -7431,7 +7525,7 @@ logic fn token_other(i: Nat, n: Nat, al: Nat, j: Nat, d: @(j !== i)) -> @(
     prove!(_) by |g: Goal| g.open(names!(token_blk, ne_decide)).check()
 }
 
-logic fn token_byte(i: Nat, n: Nat, al: Nat, b: Addr) -> @(
+logic fn token_byte(i: Nat, n: Nat, al: Nat, b: BlockAddr) -> @(
     (token(i, n, al).byte)(b) === BytePart::Nothing
 ) {
     _
@@ -7445,7 +7539,7 @@ logic fn token_cell(i: Nat, n: Nat, al: Nat, l: Loc) -> @(
 
 // What the machine hands over for a new block: its token and its bytes.
 logic fn hborn(i: Nat, n: Nat, al: Nat) -> HeapStake {
-    hjoin(token(i, n, al), fill(Addr { blk: i, off: 0 }, n, al, Carve::Raw))
+    hjoin(token(i, n, al), fill(BlockAddr { blk: i, off: 0 }, n, al, Carve::Raw))
 }
 
 impl BlkPart {
@@ -7561,8 +7655,8 @@ logic fn hborn_blk(i: Nat, n: Nat, al: Nat, j: Nat) -> @(
     BlkPart::none_right((token(i, n, al).blk)(j))
 }
 
-logic fn hborn_byte(i: Nat, n: Nat, al: Nat, b: Addr) -> @(
-    (hborn(i, n, al).byte)(b) === (fill(Addr { blk: i, off: 0 }, n, al, Carve::Raw).byte)(b)
+logic fn hborn_byte(i: Nat, n: Nat, al: Nat, b: BlockAddr) -> @(
+    (hborn(i, n, al).byte)(b) === (fill(BlockAddr { blk: i, off: 0 }, n, al, Carve::Raw).byte)(b)
 ) {
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -7677,7 +7771,7 @@ logic fn gone_byte(
     v: View,
     x: HeapStake,
     h: @(agrees(v, x)),
-    b: Addr,
+    b: BlockAddr,
     f: @((v.blocks)(b.blk) === Option::None),
 ) -> @((x.byte)(b) === BytePart::Nothing) {
     BytePart::ok_out((v.blocks)(b.blk), b.off, (x.byte)(b), no_block((v.blocks)(b.blk), f, b.off))(
@@ -7693,12 +7787,12 @@ logic fn birth_byte(
     al: Nat,
     h: @(agrees(v, x)),
     f: @((v.blocks)(i) === Option::None),
-    b: Addr,
+    b: BlockAddr,
 ) -> @(
     byte_ok((put_fresh(v, i, n, al).blocks)(b.blk), b.off, (hjoin(x, hborn(i, n, al)).byte)(b))
 ) {
     let old: @(byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b))) = books_byte(v, x, h, b);
-    let start = Addr { blk: i, off: 0 };
+    let start = BlockAddr { blk: i, off: 0 };
     let known = hbyte(x, hborn(i, n, al), b);
     let known2 = hborn_byte(i, n, al, b);
     let found: @(
@@ -7738,7 +7832,7 @@ logic fn birth_byte(
 }
 
 // A range has no byte in another block.
-logic fn other_block(a: Addr, n: Nat, b: Addr, d: @(b.blk !== a.blk)) -> @(
+logic fn other_block(a: BlockAddr, n: Nat, b: BlockAddr, d: @(b.blk !== a.blk)) -> @(
     typed::covers(a, n, b) === false
 ) {
     if typed::covers(a, n, b) {
@@ -7760,29 +7854,31 @@ logic fn birth_cell(
     l: Loc,
 ) -> @(
     cell_ok(
-        (put_fresh(v, i, n, al).blocks)(l.addr().blk),
+        (put_fresh(v, i, n, al).blocks)(l.block_addr().blk),
         (put_fresh(v, i, n, al).recs)(l),
-        l.addr().off,
+        l.block_addr().off,
         (x.cell)(l),
     )
 ) {
-    let old: @(cell_ok((v.blocks)(l.addr().blk), (v.recs)(l), l.addr().off, (x.cell)(l))) =
+    let old: @(
+        cell_ok((v.blocks)(l.block_addr().blk), (v.recs)(l), l.block_addr().off, (x.cell)(l))
+    ) =
         books_cell(v, x, h, l);
-    if decide!(l.addr().blk === i) {
-        let e: @(l.addr().blk === i) = _;
-        let none: @((v.blocks)(l.addr().blk) === Option::None) = prove!(_)
+    if decide!(l.block_addr().blk === i) {
+        let e: @(l.block_addr().blk === i) = _;
+        let none: @((v.blocks)(l.block_addr().blk) === Option::None) = prove!(_)
             by |g: Goal| g.substitute().check();
         let gone =
             logical::subst(
                 none,
-                |q: Option<Block>| cell_ok(q, (v.recs)(l), l.addr().off, (x.cell)(l)),
+                |q: Option<Block>| cell_ok(q, (v.recs)(l), l.block_addr().off, (x.cell)(l)),
                 old,
             );
         CellSides::ok_gone(
-            (put_fresh(v, i, n, al).blocks)(l.addr().blk),
+            (put_fresh(v, i, n, al).blocks)(l.block_addr().blk),
             (v.recs)(l),
             (v.recs)(l),
-            l.addr().off,
+            l.block_addr().off,
             (x.cell)(l),
         )(gone)
     } else {
@@ -7800,13 +7896,14 @@ logic fn use_elsewhere(
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), c(l), z) === true),
-) -> @(l.addr().blk !== i) {
-    let on: @(holds_byte((v.blocks)(l.addr().blk), l.addr().off)) = lives(v, c, h, l, z, u);
-    |e: @(l.addr().blk === i)| {
-        let none: @((v.blocks)(l.addr().blk) === Option::None) = prove!(_)
+) -> @(l.block_addr().blk !== i) {
+    let on: @(holds_byte((v.blocks)(l.block_addr().blk), l.block_addr().off)) =
+        lives(v, c, h, l, z, u);
+    |e: @(l.block_addr().blk === i)| {
+        let none: @((v.blocks)(l.block_addr().blk) === Option::None) = prove!(_)
             by |g: Goal| g.search(names!());
-        let no: @(!holds_byte((v.blocks)(l.addr().blk), l.addr().off)) =
-            no_block((v.blocks)(l.addr().blk), none, l.addr().off);
+        let no: @(!holds_byte((v.blocks)(l.block_addr().blk), l.block_addr().off)) =
+            no_block((v.blocks)(l.block_addr().blk), none, l.block_addr().off);
         unreachable(_)
     }
 }
@@ -7832,10 +7929,10 @@ logic fn agrees_born(
         let known6: @((unfold!(rooted(v, put_fresh(v, i, n, al), x.cell)))) = {
             |l: Loc| |z: Nat| |u: @(used((v.recs)(l), (x.cell)(l), z) === true)| {
                 let far = use_elsewhere(v, x.cell, old, i, f, l, z, u);
-                let known8 = put_fresh_other(v, i, n, al, l.addr().blk, _);
+                let known8 = put_fresh_other(v, i, n, al, l.block_addr().blk, _);
                 let known9: @(
-                    holds_byte((v.blocks)(l.addr().blk), l.addr().off)
-                        ==> holds_byte((v.blocks)(l.addr().blk), l.addr().off)
+                    holds_byte((v.blocks)(l.block_addr().blk), l.block_addr().off)
+                        ==> holds_byte((v.blocks)(l.block_addr().blk), l.block_addr().off)
                 ) =
                     |on| on;
                 prove!(_) by |g: Goal| g.substitute().check()
@@ -7848,11 +7945,11 @@ logic fn agrees_born(
         let opened: @(
             unfold!(kept(put_fresh(v, i, n, al), x.cell, x.byte, hjoin(x, hborn(i, n, al)).byte))
         ) =
-            |l: Loc| |z: Nat| |b: Addr| |u: @(used((v.recs)(l), (x.cell)(l), z) === true)| |
-                c: @(typed::covers(l.addr(), z, b) === true),
+            |l: Loc| |z: Nat| |b: BlockAddr| |u: @(used((v.recs)(l), (x.cell)(l), z) === true)| |
+                c: @(typed::covers(l.block_addr(), z, b) === true),
             | {
                 let far = use_elsewhere(v, x.cell, old, i, f, l, z, u);
-                let on = typed::covers_is(l.addr(), z, b, c);
+                let on = typed::covers_is(l.block_addr(), z, b, c);
                 let known8 = born_away(x, i, n, al, b, _);
                 let known9: @(
                     allows((x.byte)(b), l, z) === true ==> allows((x.byte)(b), l, z) === true
@@ -7865,18 +7962,18 @@ logic fn agrees_born(
     let three: @(
         forall |l: Loc|
             cell_ok(
-                (put_fresh(v, i, n, al).blocks)(l.addr().blk),
+                (put_fresh(v, i, n, al).blocks)(l.block_addr().blk),
                 (put_fresh(v, i, n, al).recs)(l),
-                l.addr().off,
+                l.block_addr().off,
                 (hjoin(x, hborn(i, n, al)).cell)(l),
             )
     ) = {
         let known7: @(
             forall |l: Loc|
                 cell_ok(
-                    (put_fresh(v, i, n, al).blocks)(l.addr().blk),
+                    (put_fresh(v, i, n, al).blocks)(l.block_addr().blk),
                     (put_fresh(v, i, n, al).recs)(l),
-                    l.addr().off,
+                    l.block_addr().off,
                     (x.cell)(l),
                 )
         ) =
@@ -7918,7 +8015,7 @@ logic fn agrees_born(
         put_fresh(v, i, n, al),
         hjoin(x, hborn(i, n, al)),
         |k: Nat| birth_blk(v, x, i, n, al, h, f, k),
-        |b: Addr| birth_byte(v, x, i, n, al, h, f, b),
+        |b: BlockAddr| birth_byte(v, x, i, n, al, h, f, b),
         three,
         four,
         five,
@@ -7927,7 +8024,7 @@ logic fn agrees_born(
 }
 
 // Outside block `i` the born stake claims no byte.
-logic fn born_away(x: HeapStake, i: Nat, n: Nat, al: Nat, b: Addr, d: @(b.blk !== i)) -> @(
+logic fn born_away(x: HeapStake, i: Nat, n: Nat, al: Nat, b: BlockAddr, d: @(b.blk !== i)) -> @(
     (hjoin(x, hborn(i, n, al)).byte)(b) === (x.byte)(b)
 ) {
     let found = BytePart::none_right((x.byte)(b));
@@ -7975,11 +8072,11 @@ logic fn block_here(
 logic fn covers_block(
     n: Nat,
     i: Nat,
-    b: Addr,
+    b: BlockAddr,
     e: @(b.blk === i),
     h: @(b.off < typed::span(n)),
-) -> @(typed::covers(Addr { blk: i, off: 0 }, n, b) === true) {
-    typed::covers_of(Addr { blk: i, off: 0 }, n, b, sym(e), _, _)
+) -> @(typed::covers(BlockAddr { blk: i, off: 0 }, n, b) === true) {
+    typed::covers_of(BlockAddr { blk: i, off: 0 }, n, b, sym(e), _, _)
 }
 
 // The bytes of a new block are its owner's alone.
@@ -7990,8 +8087,8 @@ logic fn byte_here(
     n: Nat,
     al: Nat,
     h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
-    b: Addr,
-    c: @(typed::covers(Addr { blk: i, off: 0 }, n, b) === true),
+    b: BlockAddr,
+    c: @(typed::covers(BlockAddr { blk: i, off: 0 }, n, b) === true),
 ) -> @((x.byte)(b) === BytePart::Nothing) {
     let k: @(byte_ok((v.blocks)(b.blk), b.off, (hjoin(x, hborn(i, n, al)).byte)(b))) =
         books_byte(v, hjoin(x, hborn(i, n, al)), h, b);
@@ -8013,7 +8110,7 @@ logic fn no_byte(
     n: Nat,
     al: Nat,
     h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
-    b: Addr,
+    b: BlockAddr,
     e: @(b.blk === i),
 ) -> @((x.byte)(b) === BytePart::Nothing) {
     let facts = block_here(v, x, i, n, al, h);
@@ -8047,11 +8144,11 @@ logic fn unused_block(
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), (x.cell)(l), z) === true),
-) -> @(l.addr().blk !== i) {
-    let start = Addr { blk: i, off: 0 };
+) -> @(l.block_addr().blk !== i) {
+    let start = BlockAddr { blk: i, off: 0 };
     let facts = block_here(v, x, i, n, al, h);
     let old = agrees_drop(v, x, hborn(i, n, al), h);
-    let on: @(holds_byte((v.blocks)(l.addr().blk), l.addr().off)) =
+    let on: @(holds_byte((v.blocks)(l.block_addr().blk), l.block_addr().off)) =
         lives(v, x.cell, books_inside(v, x, old), l, z, u);
     let cells: @(hjoin(x, hborn(i, n, al)).cell === x.cell) =
         quiet(x, hborn(i, n, al), |l: Loc| hborn_cell(i, n, al, l));
@@ -8063,7 +8160,7 @@ logic fn unused_block(
             |q: Loc -> CellSides| placed(v, q, hjoin(x, hborn(i, n, al)).byte),
             fit,
         );
-    let ok: @(allows((hjoin(x, hborn(i, n, al)).byte)(l.addr()), l, z) === true) =
+    let ok: @(allows((hjoin(x, hborn(i, n, al)).byte)(l.block_addr()), l, z) === true) =
         allowed(
             v,
             x.cell,
@@ -8071,27 +8168,29 @@ logic fn unused_block(
             fit2,
             l,
             z,
-            l.addr(),
+            l.block_addr(),
             u,
-            typed::covers_start(l.addr(), z),
+            typed::covers_start(l.block_addr(), z),
         );
-    |e: @(l.addr().blk === i)| {
-        let e2: @(l.addr().blk === i) = e;
-        let under: @(l.addr().off < typed::span(n)) = prove!(_)
+    |e: @(l.block_addr().blk === i)| {
+        let e2: @(l.block_addr().blk === i) = e;
+        let under: @(l.block_addr().off < typed::span(n)) = prove!(_)
             by |g: Goal| g.search(names!(holds_byte));
-        let c = covers_block(n, i, l.addr(), e2, under);
-        let known = hbyte(x, hborn(i, n, al), l.addr());
-        let known2 = hborn_byte(i, n, al, l.addr());
-        let known3 = fill_in(start, n, al, Carve::Raw, l.addr(), c);
-        let known4 = byte_here(v, x, i, n, al, h, l.addr(), c);
+        let c = covers_block(n, i, l.block_addr(), e2, under);
+        let known = hbyte(x, hborn(i, n, al), l.block_addr());
+        let known2 = hborn_byte(i, n, al, l.block_addr());
+        let known3 = fill_in(start, n, al, Carve::Raw, l.block_addr(), c);
+        let known4 = byte_here(v, x, i, n, al, h, l.block_addr(), c);
         let known5 = BytePart::none_left(BytePart::Held(al, real(n), Carve::Raw));
         let known6 = BytePart::allows_raw(al, real(n), l, z);
         let held = BytePart::Held(al, real(n), Carve::Raw);
         let one: @(
-            (hjoin(x, hborn(i, n, al)).byte)(l.addr()) === BytePart::join(BytePart::Nothing, held)
+            (hjoin(x, hborn(i, n, al)).byte)(l.block_addr())
+                === BytePart::join(BytePart::Nothing, held)
         ) = prove!(_) by |g: Goal| g.substitute().substitute().substitute().check();
         let gone: @(BytePart::join(BytePart::Nothing, held) === held) = known5;
-        let two: @((hjoin(x, hborn(i, n, al)).byte)(l.addr()) === held) = logical::trans(one, gone);
+        let two: @((hjoin(x, hborn(i, n, al)).byte)(l.block_addr()) === held) =
+            logical::trans(one, gone);
         let bad = logical::subst(two, |q: BytePart| allows(q, l, z) === true, ok);
         unreachable(_)
     }
@@ -8101,13 +8200,13 @@ logic fn unused_block(
 logic fn allowed(
     v: View,
     c: Loc -> CellSides,
-    bytes: Addr -> BytePart,
+    bytes: BlockAddr -> BytePart,
     h: @(placed(v, c, bytes)),
     l: Loc,
     z: Nat,
-    b: Addr,
+    b: BlockAddr,
     u: @(used((v.recs)(l), c(l), z) === true),
-    o: @(typed::covers(l.addr(), z, b) === true),
+    o: @(typed::covers(l.block_addr(), z, b) === true),
 ) -> @(allows(bytes(b), l, z) === true) {
     prove!(_) by |g: Goal| g.search(names!(placed))
 }
@@ -8120,13 +8219,13 @@ logic fn no_cell(
     al: Nat,
     h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
     l: Loc,
-    e: @(l.addr().blk === i),
+    e: @(l.block_addr().blk === i),
 ) -> @((x.cell)(l) === CellSides::nothing()) {
     CellSides::unused(
         (x.cell)(l),
         |z: Nat| if sides_have((x.cell)(l), z) {
             let u = used_claim((v.recs)(l), (x.cell)(l), z, _);
-            let d: @(l.addr().blk !== i) = unused_block(v, x, i, n, al, h, l, z, u);
+            let d: @(l.block_addr().blk !== i) = unused_block(v, x, i, n, al, h, l, z, u);
             unreachable(_)
         } else {
             _
@@ -8146,7 +8245,7 @@ logic fn agrees_retire(
     let facts = block_here(v, x, i, n, al, h);
     let less: @(fewer(v, x.cell, drop_block(v, i), x.cell)) = {
         let opened: @(unfold!(fewer(v, x.cell, drop_block(v, i), x.cell))) =
-            |l: Loc| |z: Nat| if decide!(l.addr().blk === i) {
+            |l: Loc| |z: Nat| if decide!(l.block_addr().blk === i) {
                 let known = drop_block_in(v, i, l, _);
                 let found = used_gone((v.recs)(l), (x.cell)(l), z);
                 prove!(_) by |g: Goal| g.substitute().check()
@@ -8174,10 +8273,10 @@ logic fn agrees_retire(
         let opened: @(unfold!(rooted(v, drop_block(v, i), x.cell))) =
             |l: Loc| |z: Nat| |u: @(used((drop_block(v, i).recs)(l), (x.cell)(l), z) === true)| {
                 let far = unused_block(v, x, i, n, al, h, l, z, le(l)(z)(u));
-                let known8 = drop_block_other(v, i, l.addr().blk, _);
+                let known8 = drop_block_other(v, i, l.block_addr().blk, _);
                 let known9: @(
-                    holds_byte((v.blocks)(l.addr().blk), l.addr().off)
-                        ==> holds_byte((v.blocks)(l.addr().blk), l.addr().off)
+                    holds_byte((v.blocks)(l.block_addr().blk), l.block_addr().off)
+                        ==> holds_byte((v.blocks)(l.block_addr().blk), l.block_addr().off)
                 ) =
                     |on| on;
                 prove!(_) by |g: Goal| g.substitute().check()
@@ -8186,7 +8285,7 @@ logic fn agrees_retire(
     };
     let keep: @(kept(drop_block(v, i), x.cell, x.byte, x.byte)) = {
         let known: @((unfold!(kept(drop_block(v, i), x.cell, x.byte, x.byte)))) =
-            |_l: Loc| |_z: Nat| |_b: Addr| |_u| |_c| |ok| ok;
+            |_l: Loc| |_z: Nat| |_b: BlockAddr| |_u| |_c| |ok| ok;
         known
     };
     books_of(
@@ -8202,7 +8301,7 @@ logic fn agrees_retire(
             let known7: @(blk_ok((v.blocks)(k), (x.blk)(k))) = books_blk(v, x, old, k);
             prove!(_) by |g: Goal| g.substitute().check()
         },
-        |b: Addr| if decide!(b.blk === i) {
+        |b: BlockAddr| if decide!(b.blk === i) {
             let known = no_byte(v, x, i, n, al, h, b, _);
             let found = BytePart::ok_none((drop_block(v, i).blocks)(b.blk), b.off);
             prove!(_) by |g: Goal| g.substitute().check()
@@ -8212,18 +8311,23 @@ logic fn agrees_retire(
                 books_byte(v, x, old, b);
             prove!(_) by |g: Goal| g.substitute().check()
         },
-        |l: Loc| if decide!(l.addr().blk === i) {
+        |l: Loc| if decide!(l.block_addr().blk === i) {
             let known = no_cell(v, x, i, n, al, h, l, _);
             let found =
                 CellSides::ok_none(
-                    (drop_block(v, i).blocks)(l.addr().blk),
+                    (drop_block(v, i).blocks)(l.block_addr().blk),
                     (drop_block(v, i).recs)(l),
-                    l.addr().off,
+                    l.block_addr().off,
                 );
             prove!(_) by |g: Goal| g.substitute().check()
         } else {
             let known3: @(
-                cell_ok((v.blocks)(l.addr().blk), (v.recs)(l), l.addr().off, (x.cell)(l))
+                cell_ok(
+                    (v.blocks)(l.block_addr().blk),
+                    (v.recs)(l),
+                    l.block_addr().off,
+                    (x.cell)(l),
+                )
             ) =
                 books_cell(v, x, old, l);
             prove!(_) by |g: Goal| g.open(names!(drop_block_other, drop_block_out)).check()
@@ -8282,21 +8386,24 @@ logic fn agrees_empty() -> @(agrees(corp::nothing(), hempty())) {
         |i: Nat| {
             BlkPart::ok_none((corp::nothing().blocks)(i))
         },
-        |b: Addr| {
+        |b: BlockAddr| {
             BytePart::ok_none((corp::nothing().blocks)(b.blk), b.off)
         },
         |l: Loc| {
             CellSides::ok_none(
-                (corp::nothing().blocks)(l.addr().blk),
+                (corp::nothing().blocks)(l.block_addr().blk),
                 (corp::nothing().recs)(l),
-                l.addr().off,
+                l.block_addr().off,
             )
         },
         {
             let known2: @((unfold!(inside(corp::nothing(), hempty().cell)))) =
                 |l: Loc| |_z: Nat| {
                     |h: @(false === true)| denied(
-                        holds_byte((corp::nothing().blocks)(l.addr().blk), l.addr().off),
+                        holds_byte(
+                            (corp::nothing().blocks)(l.block_addr().blk),
+                            l.block_addr().off,
+                        ),
                         h,
                     )
                 };
@@ -8304,9 +8411,9 @@ logic fn agrees_empty() -> @(agrees(corp::nothing(), hempty())) {
         },
         {
             let opened: @(unfold!(placed(corp::nothing(), hempty().cell, hempty().byte))) =
-                |l: Loc| |z: Nat| |b: Addr| {
+                |l: Loc| |z: Nat| |b: BlockAddr| {
                     |h: @(false === true)| denied(
-                        typed::covers(l.addr(), z, b) === true
+                        typed::covers(l.block_addr(), z, b) === true
                             ==> allows((hempty().byte)(b), l, z) === true,
                         h,
                     )
@@ -8398,13 +8505,18 @@ impl CellSides {
 logic fn agrees_valid(v: View, x: HeapStake, h: @(agrees(v, x))) -> @(hvalid(x)) {
     let one: @(forall |i: Nat| BlkPart::valid((x.blk)(i))) =
         |i: Nat| BlkPart::ok_valid((v.blocks)(i), (x.blk)(i), books_blk(v, x, h, i));
-    let two: @(forall |b: Addr| BytePart::valid((x.byte)(b))) =
-        |b: Addr| BytePart::ok_valid((v.blocks)(b.blk), b.off, (x.byte)(b), books_byte(v, x, h, b));
+    let two: @(forall |b: BlockAddr| BytePart::valid((x.byte)(b))) =
+        |b: BlockAddr| BytePart::ok_valid(
+            (v.blocks)(b.blk),
+            b.off,
+            (x.byte)(b),
+            books_byte(v, x, h, b),
+        );
     let three: @(forall |l: Loc| CellSides::valid((x.cell)(l))) =
         |l: Loc| CellSides::ok_valid(
-            (v.blocks)(l.addr().blk),
+            (v.blocks)(l.block_addr().blk),
             (v.recs)(l),
-            l.addr().off,
+            l.block_addr().off,
             (x.cell)(l),
             books_cell(v, x, h, l),
         );
@@ -8418,13 +8530,13 @@ logic fn agrees_valid(v: View, x: HeapStake, h: @(agrees(v, x))) -> @(hvalid(x))
 // Whoever holds a range holds each of its bytes alone.
 logic fn fill_alone(
     v: View,
-    a: Addr,
+    a: BlockAddr,
     n: Nat,
     al: Nat,
     c: Carve,
     rest: HeapStake,
     h: @(agrees(v, hjoin(fill(a, n, al, c), rest))),
-    b: Addr,
+    b: BlockAddr,
     o: @(typed::covers(a, n, b) === true),
 ) -> @((rest.byte)(b) === BytePart::Nothing) {
     let k: @(byte_ok((v.blocks)(b.blk), b.off, (hjoin(fill(a, n, al, c), rest).byte)(b))) =
@@ -8441,13 +8553,13 @@ logic fn fill_alone(
 
 logic fn filled_in(
     v: View,
-    a: Addr,
+    a: BlockAddr,
     n: Nat,
     al: Nat,
     c: Carve,
     rest: HeapStake,
     h: @(agrees(v, hjoin(fill(a, n, al, c), rest))),
-    b: Addr,
+    b: BlockAddr,
     o: @(typed::covers(a, n, b) === true),
 ) -> @((hjoin(fill(a, n, al, c), rest).byte)(b) === BytePart::Held(al, real(n), c)) {
     let found = BytePart::none_right(BytePart::Held(al, real(n), c));
@@ -8455,24 +8567,24 @@ logic fn filled_in(
 }
 
 logic fn filled_out(
-    a: Addr,
+    a: BlockAddr,
     n: Nat,
     al: Nat,
     c: Carve,
     rest: HeapStake,
-    b: Addr,
+    b: BlockAddr,
     o: @(typed::covers(a, n, b) === false),
 ) -> @((hjoin(fill(a, n, al, c), rest).byte)(b) === (rest.byte)(b)) {
     prove!(_) by |g: Goal| g.simplify(names!(hbyte, fill, fill_out)).check()
 }
 
-logic fn filled_blk(a: Addr, n: Nat, al: Nat, c: Carve, rest: HeapStake, i: Nat) -> @(
+logic fn filled_blk(a: BlockAddr, n: Nat, al: Nat, c: Carve, rest: HeapStake, i: Nat) -> @(
     (hjoin(fill(a, n, al, c), rest).blk)(i) === (rest.blk)(i)
 ) {
     BlkPart::none_left((rest.blk)(i))
 }
 
-logic fn filled_cell(a: Addr, n: Nat, al: Nat, c: Carve, rest: HeapStake, l: Loc) -> @(
+logic fn filled_cell(a: BlockAddr, n: Nat, al: Nat, c: Carve, rest: HeapStake, l: Loc) -> @(
     (hjoin(fill(a, n, al, c), rest).cell)(l) === (rest.cell)(l)
 ) {
     CellSides::none_left((rest.cell)(l))
@@ -8488,7 +8600,7 @@ logic fn held_facts(b: Option<Block>, off: Nat, al: Nat, r: Nat, c: Carve) -> @(
 // The range lies in one live block, whose alignment its owner knows.
 logic fn fill_block(
     v: View,
-    a: Addr,
+    a: BlockAddr,
     n: Nat,
     al: Nat,
     c: Carve,
@@ -8501,16 +8613,21 @@ logic fn fill_block(
 ) {
     let some: @(1 <= typed::span(n)) = span_pos(n);
     let more: Nat = typed::span(n) - 1;
-    let o: @(typed::covers(a, n, Addr { blk: a.blk, off: a.off + more }) === true) =
-        typed::covers_of(a, n, Addr { blk: a.blk, off: a.off + more }, _, _, _);
+    let o: @(typed::covers(a, n, BlockAddr { blk: a.blk, off: a.off + more }) === true) =
+        typed::covers_of(a, n, BlockAddr { blk: a.blk, off: a.off + more }, _, _, _);
     let k: @(
         byte_ok(
             (v.blocks)(a.blk),
             a.off + more,
-            (hjoin(fill(a, n, al, c), rest).byte)(Addr { blk: a.blk, off: a.off + more }),
+            (hjoin(fill(a, n, al, c), rest).byte)(BlockAddr { blk: a.blk, off: a.off + more }),
         )
     ) =
-        books_byte(v, hjoin(fill(a, n, al, c), rest), h, Addr { blk: a.blk, off: a.off + more });
+        books_byte(
+            v,
+            hjoin(fill(a, n, al, c), rest),
+            h,
+            BlockAddr { blk: a.blk, off: a.off + more },
+        );
     let known2: @(
         byte_ok((v.blocks)(a.blk), a.off + more, BytePart::Held(al, real(n), c))
     ) = prove!(_) by |g: Goal| g.search(names!(filled_in));
@@ -8605,16 +8722,16 @@ logic fn span_cells(k: Nat, cnt: Nat, sz: Nat, n: Nat, fits: @(sz * cnt === n), 
 
 // The bytes of a run's cell are the run's.
 logic fn step_covers(
-    a: Addr,
+    a: BlockAddr,
     sz: Nat,
     k: Nat,
     n: Nat,
     end: @(k * sz + typed::span(sz) <= typed::span(n)),
-    b: Addr,
-    o: @(typed::covers(Addr { blk: a.blk, off: a.off + k * sz }, sz, b) === true),
+    b: BlockAddr,
+    o: @(typed::covers(BlockAddr { blk: a.blk, off: a.off + k * sz }, sz, b) === true),
 ) -> @(typed::covers(a, n, b) === true) {
     let fits: @(k * sz + typed::span(sz) <= typed::span(n)) = end;
-    let on = typed::covers_is(Addr { blk: a.blk, off: a.off + k * sz }, sz, b, o);
+    let on = typed::covers_is(BlockAddr { blk: a.blk, off: a.off + k * sz }, sz, b, o);
     let low: @(a.off + k * sz <= b.off) = _;
     let high: @(b.off < a.off + k * sz + typed::span(sz)) = _;
     typed::covers_of(a, n, b, _, _, _)
@@ -8628,23 +8745,30 @@ logic fn run_covers(
     n: Nat,
     fits: @(sz * cnt === n),
     h: @(in_run(l, a, sz, cnt) === true),
-    b: Addr,
-    o: @(typed::covers(l.addr(), sz, b) === true),
-) -> @(typed::covers(a.addr(), n, b) === true) {
+    b: BlockAddr,
+    o: @(typed::covers(l.block_addr(), sz, b) === true),
+) -> @(typed::covers(a.block_addr(), n, b) === true) {
     let at: @(
-        l.addr() === Addr { blk: a.addr().blk, off: a.addr().off + minus(l.cell(), a.cell()) * sz }
+        l.block_addr()
+            === BlockAddr {
+                blk: a.block_addr().blk,
+                off: a.block_addr().off + minus(l.cell(), a.cell()) * sz,
+            }
     ) =
         cell_step_at(l, a, sz, minus(l.cell(), a.cell()), in_run_at(l, a, sz, cnt, h));
     let on: @(
         typed::covers(
-            Addr { blk: a.addr().blk, off: a.addr().off + minus(l.cell(), a.cell()) * sz },
+            BlockAddr {
+                blk: a.block_addr().blk,
+                off: a.block_addr().off + minus(l.cell(), a.cell()) * sz,
+            },
             sz,
             b,
         )
             === true
     ) = prove!(_) by |g: Goal| g.search(names!());
     step_covers(
-        a.addr(),
+        a.block_addr(),
         sz,
         minus(l.cell(), a.cell()),
         n,
@@ -8655,7 +8779,7 @@ logic fn run_covers(
 }
 
 logic fn cell_step_at(l: Loc, a: Loc, sz: Nat, k: Nat, e: @(l === a.step(sz, k))) -> @(
-    l.addr() === Addr { blk: a.addr().blk, off: a.addr().off + k * sz }
+    l.block_addr() === BlockAddr { blk: a.block_addr().blk, off: a.block_addr().off + k * sz }
 ) {
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -8663,7 +8787,7 @@ logic fn cell_step_at(l: Loc, a: Loc, sz: Nat, k: Nat, e: @(l === a.step(sz, k))
 // What is in use over a byte of a range is one of the range's own cells.
 logic fn use_inside(
     v: View,
-    a: Addr,
+    a: BlockAddr,
     n: Nat,
     al: Nat,
     c: Carve,
@@ -8672,8 +8796,8 @@ logic fn use_inside(
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), (rest.cell)(l), z) === true),
-    b: Addr,
-    o: @(typed::covers(l.addr(), z, b) === true),
+    b: BlockAddr,
+    o: @(typed::covers(l.block_addr(), z, b) === true),
     in_it: @(typed::covers(a, n, b) === true),
 ) -> @(allows(BytePart::Held(al, real(n), c), l, z) === true) {
     let fit: @(
@@ -8701,7 +8825,7 @@ logic fn use_inside(
 // Nothing in use covers a raw byte.
 logic fn raw_clean(
     v: View,
-    a: Addr,
+    a: BlockAddr,
     n: Nat,
     al: Nat,
     rest: HeapStake,
@@ -8709,8 +8833,8 @@ logic fn raw_clean(
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), (rest.cell)(l), z) === true),
-    b: Addr,
-    o: @(typed::covers(l.addr(), z, b) === true),
+    b: BlockAddr,
+    o: @(typed::covers(l.block_addr(), z, b) === true),
 ) -> @(typed::covers(a, n, b) === false) {
     if typed::covers(a, n, b) {
         let ok = use_inside(v, a, n, al, Carve::Raw, rest, h, l, z, u, b, o, _);
@@ -8731,20 +8855,30 @@ logic fn raw_vacant(
     cnt: Nat,
     rest: HeapStake,
     fits: @(sz * cnt === n),
-    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     i: @(in_run(l, a, sz, cnt) === true),
 ) -> @((v.recs)(l) === Option::None && (rest.cell)(l) === CellSides::nothing()) {
-    let on: @(typed::covers(a.addr(), n, l.addr()) === true) =
-        run_covers(l, a, sz, cnt, n, fits, i, l.addr(), typed::covers_start(l.addr(), sz));
+    let on: @(typed::covers(a.block_addr(), n, l.block_addr()) === true) =
+        run_covers(
+            l,
+            a,
+            sz,
+            cnt,
+            n,
+            fits,
+            i,
+            l.block_addr(),
+            typed::covers_start(l.block_addr(), sz),
+        );
     vacant(
         (v.recs)(l),
         (rest.cell)(l),
         |z: Nat| if used((v.recs)(l), (rest.cell)(l), z) {
-            let off: @(typed::covers(a.addr(), n, l.addr()) === false) =
+            let off: @(typed::covers(a.block_addr(), n, l.block_addr()) === false) =
                 raw_clean(
                     v,
-                    a.addr(),
+                    a.block_addr(),
                     n,
                     al,
                     rest,
@@ -8752,8 +8886,8 @@ logic fn raw_vacant(
                     l,
                     z,
                     _,
-                    l.addr(),
-                    typed::covers_start(l.addr(), z),
+                    l.block_addr(),
+                    typed::covers_start(l.block_addr(), z),
                 );
             unreachable(_)
         } else {
@@ -8765,7 +8899,7 @@ logic fn raw_vacant(
 // `r` claims exactly the cells of a run, whole and empty.
 logic fn empties(r: HeapStake, a: Loc, sz: Nat, cnt: Nat, alt: Nat) -> Prop {
     (forall |i: Nat| (r.blk)(i) === BlkPart::Nothing)
-        && (forall |b: Addr| (r.byte)(b) === BytePart::Nothing)
+        && (forall |b: BlockAddr| (r.byte)(b) === BytePart::Nothing)
         && (
             forall |l: Loc|
                 in_run(l, a, sz, cnt) === true
@@ -8800,10 +8934,10 @@ logic fn empties_byte(
     alt: Nat,
     h: @(empties(r, a, sz, cnt, alt)),
     y: HeapStake,
-    b: Addr,
+    b: BlockAddr,
 ) -> @((hjoin(r, y).byte)(b) === (y.byte)(b)) {
     let known: @(empties(r, a, sz, cnt, alt) <==> unfold!(empties(r, a, sz, cnt, alt))) = _;
-    let none: @(forall |b: Addr| (r.byte)(b) === BytePart::Nothing) = _;
+    let none: @(forall |b: BlockAddr| (r.byte)(b) === BytePart::Nothing) = _;
     let found = BytePart::none_left((y.byte)(b));
     prove!(_) by |g: Goal| g.search(names!(hbyte))
 }
@@ -8994,14 +9128,14 @@ logic fn recut(b: Option<Block>, off: Nat, al: Nat, r: Nat, c: Carve, d: Carve) 
 
 logic fn refill_byte(
     v: View,
-    a: Addr,
+    a: BlockAddr,
     n: Nat,
     al: Nat,
     c: Carve,
     d: Carve,
     rest: HeapStake,
     h: @(agrees(v, hjoin(fill(a, n, al, c), rest))),
-    b: Addr,
+    b: BlockAddr,
 ) -> @(byte_ok((v.blocks)(b.blk), b.off, (hjoin(fill(a, n, al, d), rest).byte)(b))) {
     let k: @(byte_ok((v.blocks)(b.blk), b.off, (hjoin(fill(a, n, al, c), rest).byte)(b))) =
         books_byte(v, hjoin(fill(a, n, al, c), rest), h, b);
@@ -9020,14 +9154,14 @@ logic fn refill_byte(
 
 logic fn refilled_in(
     v: View,
-    a: Addr,
+    a: BlockAddr,
     n: Nat,
     al: Nat,
     c: Carve,
     d: Carve,
     rest: HeapStake,
     h: @(agrees(v, hjoin(fill(a, n, al, c), rest))),
-    b: Addr,
+    b: BlockAddr,
     o: @(typed::covers(a, n, b) === true),
 ) -> @((hjoin(fill(a, n, al, d), rest).byte)(b) === BytePart::Held(al, real(n), d)) {
     let found = BytePart::none_right(BytePart::Held(al, real(n), d));
@@ -9044,7 +9178,7 @@ logic fn carved(
     r: HeapStake,
     rest: HeapStake,
 ) -> HeapStake {
-    hjoin(r, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest))
+    hjoin(r, hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest))
 }
 
 logic fn carved_byte(
@@ -9057,10 +9191,10 @@ logic fn carved_byte(
     r: HeapStake,
     rest: HeapStake,
     e: @(empties(r, a, sz, cnt, alt)),
-    b: Addr,
+    b: BlockAddr,
 ) -> @(
     (carved(a, n, al, sz, cnt, r, rest).byte)(b)
-        === (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
+        === (hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
 ) {
     empties_byte(
         r,
@@ -9069,7 +9203,7 @@ logic fn carved_byte(
         cnt,
         alt,
         e,
-        hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest),
+        hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest),
         b,
     )
 }
@@ -9086,7 +9220,7 @@ logic fn carved_blk(
     e: @(empties(r, a, sz, cnt, alt)),
     i: Nat,
 ) -> @((carved(a, n, al, sz, cnt, r, rest).blk)(i) === (rest.blk)(i)) {
-    let found = filled_blk(a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, i);
+    let found = filled_blk(a.block_addr(), n, al, Carve::Cells(a, sz, cnt), rest, i);
     prove!(_) by |g: Goal| g.search(names!(carved, empties_blk, hjoin, fill))
 }
 
@@ -9114,11 +9248,11 @@ logic fn carved_hit(
             cnt,
             alt,
             e,
-            hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest),
+            hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest),
             l,
             i,
         );
-    let known5 = filled_cell(a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, l);
+    let known5 = filled_cell(a.block_addr(), n, al, Carve::Cells(a, sz, cnt), rest, l);
     _
 }
 
@@ -9135,7 +9269,7 @@ logic fn carved_miss(
     l: Loc,
     i: @(in_run(l, a, sz, cnt) === false),
 ) -> @((carved(a, n, al, sz, cnt, r, rest).cell)(l) === (rest.cell)(l)) {
-    let found = filled_cell(a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, l);
+    let found = filled_cell(a.block_addr(), n, al, Carve::Cells(a, sz, cnt), rest, l);
     prove!(_) by |g: Goal| g.search(names!(carved, empties_miss, hjoin, fill))
 }
 
@@ -9150,19 +9284,23 @@ logic fn run_fits(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     adequate: @(typed::block_aligned(al, alt)),
-    stride: @(forall |j: Nat| typed::multiple(a.addr().off + j * sz, alt)),
-    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    stride: @(forall |j: Nat| typed::multiple(a.block_addr().off + j * sz, alt)),
+    h: @(agrees(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     i: @(in_run(l, a, sz, cnt) === true),
-) -> @(fits_in((v.blocks)(l.addr().blk), l.addr().off, sz, alt)) {
+) -> @(fits_in((v.blocks)(l.block_addr().blk), l.block_addr().off, sz, alt)) {
     let at: @(
-        l.addr() === Addr { blk: a.addr().blk, off: a.addr().off + minus(l.cell(), a.cell()) * sz }
+        l.block_addr()
+            === BlockAddr {
+                blk: a.block_addr().blk,
+                off: a.block_addr().off + minus(l.cell(), a.cell()) * sz,
+            }
     ) =
         cell_step_at(l, a, sz, minus(l.cell(), a.cell()), in_run_at(l, a, sz, cnt, i));
     let found =
         cell_fits(
-            (v.blocks)(a.addr().blk),
-            a.addr().off,
+            (v.blocks)(a.block_addr().blk),
+            a.block_addr().off,
             n,
             al,
             alt,
@@ -9173,7 +9311,7 @@ logic fn run_fits(
             in_run_under(l, a, sz, cnt, i),
             adequate,
             stride,
-            fill_block(v, a.addr(), n, al, Carve::Raw, rest, h),
+            fill_block(v, a.block_addr(), n, al, Carve::Raw, rest, h),
         );
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -9222,7 +9360,7 @@ logic fn use_new(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     z: Nat,
     i: @(in_run(l, a, sz, cnt) === true),
@@ -9269,32 +9407,34 @@ logic fn carve_placed(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     z: Nat,
-    b: Addr,
+    b: BlockAddr,
     u: @(used((v.recs)(l), (carved(a, n, al, sz, cnt, r, rest).cell)(l), z) === true),
-    o: @(typed::covers(l.addr(), z, b) === true),
+    o: @(typed::covers(l.block_addr(), z, b) === true),
 ) -> @(allows((carved(a, n, al, sz, cnt, r, rest).byte)(b), l, z) === true) {
     let known = carved_byte(a, n, al, alt, sz, cnt, r, rest, e, b);
     let found: @(
-        allows((hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b), l, z)
+        allows((hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b), l, z)
             === true
     ) = if in_run(l, a, sz, cnt) {
         let i: @(in_run(l, a, sz, cnt) === true) = _;
         let w: @(z === sz) = use_new(v, a, n, al, alt, sz, cnt, r, rest, fits, e, h, l, z, i, u);
-        let o2: @(typed::covers(l.addr(), sz, b) === true) = prove!(_)
+        let o2: @(typed::covers(l.block_addr(), sz, b) === true) = prove!(_)
             by |g: Goal| g.search(names!());
         let on = run_covers(l, a, sz, cnt, n, fits, i, b, o2);
         let found = BytePart::allows_cell(al, real(n), a, sz, cnt, l, i);
         prove!(_) by |g: Goal| g.search(names!(refilled_in))
     } else {
         let old = use_old(v, a, n, al, alt, sz, cnt, r, rest, e, l, z, _, u);
-        let off = raw_clean(v, a.addr(), n, al, rest, h, l, z, old, b, o);
-        let ok: @(allows((hjoin(fill(a.addr(), n, al, Carve::Raw), rest).byte)(b), l, z) === true) =
-            rest_allowed(v, a.addr(), n, al, Carve::Raw, rest, h, l, z, old, b, o);
-        let known2 = sym(filled_out(a.addr(), n, al, Carve::Raw, rest, b, off));
-        let known3 = filled_out(a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, b, off);
+        let off = raw_clean(v, a.block_addr(), n, al, rest, h, l, z, old, b, o);
+        let ok: @(
+            allows((hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest).byte)(b), l, z) === true
+        ) =
+            rest_allowed(v, a.block_addr(), n, al, Carve::Raw, rest, h, l, z, old, b, o);
+        let known2 = sym(filled_out(a.block_addr(), n, al, Carve::Raw, rest, b, off));
+        let known3 = filled_out(a.block_addr(), n, al, Carve::Cells(a, sz, cnt), rest, b, off);
         prove!(_) by |g: Goal| g.substitute().check()
     };
     prove!(_) by |g: Goal| g.substitute().check()
@@ -9324,7 +9464,7 @@ impl BytePart {
 
 logic fn rest_allowed(
     v: View,
-    a: Addr,
+    a: BlockAddr,
     n: Nat,
     al: Nat,
     c: Carve,
@@ -9333,8 +9473,8 @@ logic fn rest_allowed(
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), (rest.cell)(l), z) === true),
-    b: Addr,
-    o: @(typed::covers(l.addr(), z, b) === true),
+    b: BlockAddr,
+    o: @(typed::covers(l.block_addr(), z, b) === true),
 ) -> @(allows((hjoin(fill(a, n, al, c), rest).byte)(b), l, z) === true) {
     let us: @(used((v.recs)(l), (hjoin(fill(a, n, al, c), rest).cell)(l), z) === true) = {
         u
@@ -9352,7 +9492,7 @@ logic fn rest_allowed(
     )
 }
 
-logic fn filled_cells(a: Addr, n: Nat, al: Nat, c: Carve, rest: HeapStake) -> @(
+logic fn filled_cells(a: BlockAddr, n: Nat, al: Nat, c: Carve, rest: HeapStake) -> @(
     hjoin(fill(a, n, al, c), rest).cell === rest.cell
 ) {
     funext(
@@ -9387,19 +9527,20 @@ logic fn no_shared(
     cnt: Nat,
     rest: HeapStake,
     fits: @(sz * cnt === n),
-    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     i: @(in_run(l, a, sz, cnt) === true),
     m: Loc,
     w: Nat,
     u: @(used((v.recs)(m), (rest.cell)(m), w) === true),
-    c: Addr,
-    o: @(typed::covers(l.addr(), sz, c) === true),
-) -> @(typed::covers(m.addr(), w, c) === false) {
-    let on: @(typed::covers(a.addr(), n, c) === true) = run_covers(l, a, sz, cnt, n, fits, i, c, o);
-    if typed::covers(m.addr(), w, c) {
-        let off: @(typed::covers(a.addr(), n, c) === false) =
-            raw_clean(v, a.addr(), n, al, rest, h, m, w, u, c, _);
+    c: BlockAddr,
+    o: @(typed::covers(l.block_addr(), sz, c) === true),
+) -> @(typed::covers(m.block_addr(), w, c) === false) {
+    let on: @(typed::covers(a.block_addr(), n, c) === true) =
+        run_covers(l, a, sz, cnt, n, fits, i, c, o);
+    if typed::covers(m.block_addr(), w, c) {
+        let off: @(typed::covers(a.block_addr(), n, c) === false) =
+            raw_clean(v, a.block_addr(), n, al, rest, h, m, w, u, c, _);
         unreachable(_)
     } else {
         _
@@ -9418,7 +9559,7 @@ logic fn carve_apart(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     z: Nat,
     m: Loc,
@@ -9444,7 +9585,7 @@ logic fn carve_apart(
                     sz,
                     m,
                     w,
-                    |c: Addr| |o| no_shared(
+                    |c: BlockAddr| |o| no_shared(
                         v,
                         a,
                         n,
@@ -9478,10 +9619,10 @@ logic fn carve_apart(
                     z,
                     m,
                     sz,
-                    |c: Addr| |o: @(typed::covers(l.addr(), z, c) === true)| {
-                        let on: @(typed::covers(l.addr(), z, c) === true) = o;
-                        if typed::covers(m.addr(), sz, c) {
-                            let off: @(typed::covers(l.addr(), z, c) === false) =
+                    |c: BlockAddr| |o: @(typed::covers(l.block_addr(), z, c) === true)| {
+                        let on: @(typed::covers(l.block_addr(), z, c) === true) = o;
+                        if typed::covers(m.block_addr(), sz, c) {
+                            let off: @(typed::covers(l.block_addr(), z, c) === false) =
                                 no_shared(
                                     v,
                                     a,
@@ -9510,8 +9651,8 @@ logic fn carve_apart(
         } else {
             let om = use_old(v, a, n, al, alt, sz, cnt, r, rest, e, m, w, _, um);
             let far: @(apart(v, rest.cell)) = {
-                let k: @(apart(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest).cell)) =
-                    books_apart(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest), h);
+                let k: @(apart(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest).cell)) =
+                    books_apart(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest), h);
                 k
             };
             misses_other(v, rest.cell, far, l, z, m, w, ol, om, d)
@@ -9531,33 +9672,49 @@ logic fn carve_inside(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), (carved(a, n, al, sz, cnt, r, rest).cell)(l), z) === true),
-) -> @(holds_byte((v.blocks)(l.addr().blk), l.addr().off)) {
+) -> @(holds_byte((v.blocks)(l.block_addr().blk), l.block_addr().off)) {
     if in_run(l, a, sz, cnt) {
-        let on: @(typed::covers(a.addr(), n, l.addr()) === true) =
-            run_covers(l, a, sz, cnt, n, fits, _, l.addr(), typed::covers_start(l.addr(), sz));
+        let on: @(typed::covers(a.block_addr(), n, l.block_addr()) === true) =
+            run_covers(
+                l,
+                a,
+                sz,
+                cnt,
+                n,
+                fits,
+                _,
+                l.block_addr(),
+                typed::covers_start(l.block_addr(), sz),
+            );
         let k: @(
             byte_ok(
-                (v.blocks)(l.addr().blk),
-                l.addr().off,
-                (hjoin(fill(a.addr(), n, al, Carve::Raw), rest).byte)(l.addr()),
+                (v.blocks)(l.block_addr().blk),
+                l.block_addr().off,
+                (hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest).byte)(l.block_addr()),
             )
         ) =
-            books_byte(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest), h, l.addr());
+            books_byte(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest), h, l.block_addr());
         let known2: @(
-            byte_ok((v.blocks)(l.addr().blk), l.addr().off, BytePart::Held(al, real(n), Carve::Raw))
+            byte_ok(
+                (v.blocks)(l.block_addr().blk),
+                l.block_addr().off,
+                BytePart::Held(al, real(n), Carve::Raw),
+            )
         ) = prove!(_) by |g: Goal| g.search(names!(filled_in));
         let facts =
-            held_facts((v.blocks)(l.addr().blk), l.addr().off, al, real(n), Carve::Raw)(known2);
+            held_facts((v.blocks)(l.block_addr().blk), l.block_addr().off, al, real(n), Carve::Raw)(
+                known2,
+            );
         _
     } else {
         let old = use_old(v, a, n, al, alt, sz, cnt, r, rest, e, l, z, _, u);
         let all: @(inside(v, rest.cell)) = {
-            let k: @(inside(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest).cell)) =
-                books_inside(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest), h);
+            let k: @(inside(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest).cell)) =
+                books_inside(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest), h);
             k
         };
         lives(v, rest.cell, all, l, z, old)
@@ -9577,23 +9734,33 @@ logic fn agrees_carve(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     adequate: @(typed::block_aligned(al, alt)),
-    stride: @(forall |j: Nat| typed::multiple(a.addr().off + j * sz, alt)),
+    stride: @(forall |j: Nat| typed::multiple(a.block_addr().off + j * sz, alt)),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
 ) -> @(agrees(v, carved(a, n, al, sz, cnt, r, rest))) {
     books_of(
         v,
         carved(a, n, al, sz, cnt, r, rest),
         |i: Nat| {
             let k: @(
-                blk_ok((v.blocks)(i), (hjoin(fill(a.addr(), n, al, Carve::Raw), rest).blk)(i))
+                blk_ok((v.blocks)(i), (hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest).blk)(i))
             ) =
-                books_blk(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest), h, i);
+                books_blk(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest), h, i);
             prove!(_) by |g: Goal| g.search(names!(carved_blk, filled_blk))
         },
-        |b: Addr| {
+        |b: BlockAddr| {
             let found =
-                refill_byte(v, a.addr(), n, al, Carve::Raw, Carve::Cells(a, sz, cnt), rest, h, b);
+                refill_byte(
+                    v,
+                    a.block_addr(),
+                    n,
+                    al,
+                    Carve::Raw,
+                    Carve::Cells(a, sz, cnt),
+                    rest,
+                    h,
+                    b,
+                );
             prove!(_) by |g: Goal| g.search(names!(carved_byte))
         },
         |l: Loc| if in_run(l, a, sz, cnt) {
@@ -9601,9 +9768,9 @@ logic fn agrees_carve(
             let none = raw_vacant(v, a, n, al, sz, cnt, rest, fits, h, l, i);
             let found =
                 CellSides::whole_ok(
-                    (v.blocks)(l.addr().blk),
+                    (v.blocks)(l.block_addr().blk),
                     Option::None,
-                    l.addr().off,
+                    l.block_addr().off,
                     sz,
                     alt,
                     run_fits(v, a, n, al, alt, sz, cnt, rest, fits, adequate, stride, h, l, i),
@@ -9612,13 +9779,13 @@ logic fn agrees_carve(
         } else {
             let k: @(
                 cell_ok(
-                    (v.blocks)(l.addr().blk),
+                    (v.blocks)(l.block_addr().blk),
                     (v.recs)(l),
-                    l.addr().off,
-                    (hjoin(fill(a.addr(), n, al, Carve::Raw), rest).cell)(l),
+                    l.block_addr().off,
+                    (hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest).cell)(l),
                 )
             ) =
-                books_cell(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest), h, l);
+                books_cell(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest), h, l);
             prove!(_) by |g: Goal| g.search(names!(carved_miss, filled_cell))
         },
         {
@@ -9652,7 +9819,7 @@ logic fn agrees_carve(
                     )
                 )
             ) =
-                |l: Loc| |z: Nat| |b: Addr| |u| |o| carve_placed(
+                |l: Loc| |z: Nat| |b: BlockAddr| |u| |o| carve_placed(
                     v,
                     a,
                     n,
@@ -9719,26 +9886,26 @@ logic fn empty_vacant(
 ) -> @((v.recs)(l) === Option::None && (rest.cell)(l) === CellSides::nothing()) {
     let k: @(
         cell_ok(
-            (v.blocks)(l.addr().blk),
+            (v.blocks)(l.block_addr().blk),
             (v.recs)(l),
-            l.addr().off,
+            l.block_addr().off,
             (carved(a, n, al, sz, cnt, r, rest).cell)(l),
         )
     ) =
         books_cell(v, carved(a, n, al, sz, cnt, r, rest), h, l);
     let known2: @(
         cell_ok(
-            (v.blocks)(l.addr().blk),
+            (v.blocks)(l.block_addr().blk),
             (v.recs)(l),
-            l.addr().off,
+            l.block_addr().off,
             CellSides::join(CellSides::whole(sz, alt, Option::None), (rest.cell)(l)),
         )
     ) = prove!(_) by |g: Goal| g.search(names!(carved_hit));
     let alone: @((rest.cell)(l) === CellSides::nothing()) =
         CellSides::whole_alone(
-            (v.blocks)(l.addr().blk),
+            (v.blocks)(l.block_addr().blk),
             (v.recs)(l),
-            l.addr().off,
+            l.block_addr().off,
             sz,
             alt,
             Option::None,
@@ -9747,24 +9914,24 @@ logic fn empty_vacant(
         );
     let one: @(
         cell_ok(
-            (v.blocks)(l.addr().blk),
+            (v.blocks)(l.block_addr().blk),
             (v.recs)(l),
-            l.addr().off,
+            l.block_addr().off,
             CellSides::whole(sz, alt, Option::None),
         )
     ) =
         CellSides::ok_part(
-            (v.blocks)(l.addr().blk),
+            (v.blocks)(l.block_addr().blk),
             (v.recs)(l),
-            l.addr().off,
+            l.block_addr().off,
             CellSides::whole(sz, alt, Option::None),
             (rest.cell)(l),
         )(known2);
     let says =
         CellSides::whole_says(
-            (v.blocks)(l.addr().blk),
+            (v.blocks)(l.block_addr().blk),
             (v.recs)(l),
-            l.addr().off,
+            l.block_addr().off,
             sz,
             alt,
             Option::None,
@@ -9784,8 +9951,8 @@ logic fn carved_rest(
     r: HeapStake,
     rest: HeapStake,
     h: @(agrees(v, carved(a, n, al, sz, cnt, r, rest))),
-) -> @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest))) {
-    let under = fill(a.addr(), n, al, Carve::Cells(a, sz, cnt));
+) -> @(agrees(v, hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest))) {
+    let under = fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt));
     let whole: @(carved(a, n, al, sz, cnt, r, rest) === hjoin(r, hjoin(under, rest))) =
         carved_is(a, n, al, sz, cnt, r, rest);
     let turned: @(carved(a, n, al, sz, cnt, r, rest) === hjoin(hjoin(under, rest), r)) =
@@ -9810,14 +9977,28 @@ logic fn restore_placed(
     h: @(agrees(v, carved(a, n, al, sz, cnt, r, rest))),
     l: Loc,
     z: Nat,
-    b: Addr,
+    b: BlockAddr,
     u: @(used((v.recs)(l), (rest.cell)(l), z) === true),
-    o: @(typed::covers(l.addr(), z, b) === true),
-) -> @(allows((hjoin(fill(a.addr(), n, al, Carve::Raw), rest).byte)(b), l, z) === true) {
+    o: @(typed::covers(l.block_addr(), z, b) === true),
+) -> @(allows((hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest).byte)(b), l, z) === true) {
     let some = carved_rest(v, a, n, al, sz, cnt, r, rest, h);
-    if typed::covers(a.addr(), n, b) {
+    if typed::covers(a.block_addr(), n, b) {
         let ok =
-            use_inside(v, a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, some, l, z, u, b, o, _);
+            use_inside(
+                v,
+                a.block_addr(),
+                n,
+                al,
+                Carve::Cells(a, sz, cnt),
+                rest,
+                some,
+                l,
+                z,
+                u,
+                b,
+                o,
+                _,
+            );
         let i: @(in_run(l, a, sz, cnt) === true) =
             BytePart::allows_only(al, real(n), a, sz, cnt, l, z)(ok);
         let none = empty_vacant(v, a, n, al, alt, sz, cnt, r, rest, e, h, l, i);
@@ -9828,12 +10009,29 @@ logic fn restore_placed(
         };
         unreachable(_)
     } else {
-        let off: @(typed::covers(a.addr(), n, b) === false) = _;
+        let off: @(typed::covers(a.block_addr(), n, b) === false) = _;
         let ok: @(
-            allows((hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b), l, z)
+            allows(
+                (hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b),
+                l,
+                z,
+            )
                 === true
         ) =
-            rest_allowed(v, a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, some, l, z, u, b, o);
+            rest_allowed(
+                v,
+                a.block_addr(),
+                n,
+                al,
+                Carve::Cells(a, sz, cnt),
+                rest,
+                some,
+                l,
+                z,
+                u,
+                b,
+                o,
+            );
         prove!(_) by |g: Goal| g.search(names!(filled_out))
     }
 }
@@ -9851,40 +10049,57 @@ logic fn agrees_restore(
     rest: HeapStake,
     e: @(empties(r, a, sz, cnt, alt)),
     h: @(agrees(v, carved(a, n, al, sz, cnt, r, rest))),
-) -> @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))) {
+) -> @(agrees(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))) {
     let some = carved_rest(v, a, n, al, sz, cnt, r, rest, h);
-    let here: @(hjoin(fill(a.addr(), n, al, Carve::Raw), rest).cell === rest.cell) =
-        filled_cells(a.addr(), n, al, Carve::Raw, rest);
+    let here: @(hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest).cell === rest.cell) =
+        filled_cells(a.block_addr(), n, al, Carve::Raw, rest);
     let there_too: @(
-        hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).cell === rest.cell
+        hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).cell === rest.cell
     ) =
-        filled_cells(a.addr(), n, al, Carve::Cells(a, sz, cnt), rest);
-    let four: @(inside(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest).cell)) = {
-        let k: @(inside(v, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).cell)) =
-            books_inside(v, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest), some);
+        filled_cells(a.block_addr(), n, al, Carve::Cells(a, sz, cnt), rest);
+    let four: @(inside(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest).cell)) = {
+        let k: @(
+            inside(v, hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).cell)
+        ) =
+            books_inside(
+                v,
+                hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest),
+                some,
+            );
         k
     };
-    let six: @(apart(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest).cell)) = {
-        let k: @(apart(v, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).cell)) =
-            books_apart(v, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest), some);
+    let six: @(apart(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest).cell)) = {
+        let k: @(
+            apart(v, hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).cell)
+        ) =
+            books_apart(
+                v,
+                hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest),
+                some,
+            );
         k
     };
     books_of(
         v,
-        hjoin(fill(a.addr(), n, al, Carve::Raw), rest),
+        hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest),
         |i: Nat| {
             let k: @(
                 blk_ok(
                     (v.blocks)(i),
-                    (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).blk)(i),
+                    (hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).blk)(i),
                 )
             ) =
-                books_blk(v, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest), some, i);
+                books_blk(
+                    v,
+                    hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest),
+                    some,
+                    i,
+                );
             k
         },
-        |b: Addr| refill_byte(
+        |b: BlockAddr| refill_byte(
             v,
-            a.addr(),
+            a.block_addr(),
             n,
             al,
             Carve::Cells(a, sz, cnt),
@@ -9896,15 +10111,15 @@ logic fn agrees_restore(
         |l: Loc| {
             let k: @(
                 cell_ok(
-                    (v.blocks)(l.addr().blk),
+                    (v.blocks)(l.block_addr().blk),
                     (v.recs)(l),
-                    l.addr().off,
-                    (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).cell)(l),
+                    l.block_addr().off,
+                    (hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).cell)(l),
                 )
             ) =
                 books_cell(
                     v,
-                    hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest),
+                    hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest),
                     some,
                     l,
                 );
@@ -9913,9 +10128,11 @@ logic fn agrees_restore(
         four,
         {
             let opened: @(
-                unfold!(placed(v, rest.cell, hjoin(fill(a.addr(), n, al, Carve::Raw), rest).byte))
+                unfold!(
+                    placed(v, rest.cell, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest).byte)
+                )
             ) =
-                |l: Loc| |z: Nat| |b: Addr| |u| |o| restore_placed(
+                |l: Loc| |z: Nat| |b: BlockAddr| |u| |o| restore_placed(
                     v,
                     a,
                     n,
@@ -9996,14 +10213,17 @@ logic fn cut(p: BytePart) -> bool {
 // Byte `b`, claimed as `p`, is under the run of `count` cells of `sz` bytes
 // at `a`. All of the run's bytes are claimed like it, and all its cells are
 // claimed.
-logic fn run_held(x: HeapStake, b: Addr, p: BytePart, a: Loc, sz: Nat, count: Nat) -> Prop {
-    typed::covers(a.addr(), sz * count, b) === true
-        && (forall |c: Addr| typed::covers(a.addr(), sz * count, c) === true ==> (x.byte)(c) === p)
+logic fn run_held(x: HeapStake, b: BlockAddr, p: BytePart, a: Loc, sz: Nat, count: Nat) -> Prop {
+    typed::covers(a.block_addr(), sz * count, b) === true
+        && (
+            forall |c: BlockAddr|
+                typed::covers(a.block_addr(), sz * count, c) === true ==> (x.byte)(c) === p
+        )
         && (forall |l: Loc| in_run(l, a, sz, count) === true ==> cell_held((x.cell)(l)) === true)
 }
 
 // A byte that is not under a run asks for nothing more.
-logic fn run_ok(x: HeapStake, b: Addr, p: BytePart) -> Prop {
+logic fn run_ok(x: HeapStake, b: BlockAddr, p: BytePart) -> Prop {
     match p {
         BytePart::Nothing => true === true,
         BytePart::Held(_, _, c) => match c {
@@ -10017,10 +10237,10 @@ logic fn run_ok(x: HeapStake, b: Addr, p: BytePart) -> Prop {
 logic fn accounted(v: View, x: HeapStake) -> Prop {
     (forall |i: Nat| there((v.blocks)(i)) === true ==> blk_held((x.blk)(i)) === true)
         && (
-            forall |b: Addr|
+            forall |b: BlockAddr|
                 holds_byte((v.blocks)(b.blk), b.off) ==> byte_held((x.byte)(b)) === true
         )
-        && (forall |b: Addr| run_ok(x, b, (x.byte)(b)))
+        && (forall |b: BlockAddr| run_ok(x, b, (x.byte)(b)))
 }
 
 // The books.
@@ -10048,13 +10268,13 @@ logic fn blk_accounted(v: View, x: HeapStake, h: @(accounted(v, x)), i: Nat) -> 
     prove!(_) by |g: Goal| g.search(names!(accounted))
 }
 
-logic fn byte_accounted(v: View, x: HeapStake, h: @(accounted(v, x)), b: Addr) -> @(
+logic fn byte_accounted(v: View, x: HeapStake, h: @(accounted(v, x)), b: BlockAddr) -> @(
     holds_byte((v.blocks)(b.blk), b.off) ==> byte_held((x.byte)(b)) === true
 ) {
     prove!(_) by |g: Goal| g.search(names!(accounted))
 }
 
-logic fn run_accounted(v: View, x: HeapStake, h: @(accounted(v, x)), b: Addr) -> @(
+logic fn run_accounted(v: View, x: HeapStake, h: @(accounted(v, x)), b: BlockAddr) -> @(
     run_ok(x, b, (x.byte)(b))
 ) {
     prove!(_) by |g: Goal| g.search(names!(accounted))
@@ -10065,9 +10285,10 @@ logic fn accounted_from(
     x: HeapStake,
     blk: @(forall |i: Nat| there((v.blocks)(i)) === true ==> blk_held((x.blk)(i)) === true),
     byte: @(
-        forall |b: Addr| holds_byte((v.blocks)(b.blk), b.off) ==> byte_held((x.byte)(b)) === true
+        forall |b: BlockAddr|
+            holds_byte((v.blocks)(b.blk), b.off) ==> byte_held((x.byte)(b)) === true
     ),
-    run: @(forall |b: Addr| run_ok(x, b, (x.byte)(b))),
+    run: @(forall |b: BlockAddr| run_ok(x, b, (x.byte)(b))),
 ) -> @(accounted(v, x)) {
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -10118,7 +10339,9 @@ logic fn cut_apart(
     prove!(_) by |g: Goal| g.search(names!(flip))
 }
 
-logic fn run_uncut(x: HeapStake, b: Addr, p: BytePart) -> @(cut(p) === false ==> run_ok(x, b, p)) {
+logic fn run_uncut(x: HeapStake, b: BlockAddr, p: BytePart) -> @(
+    cut(p) === false ==> run_ok(x, b, p)
+) {
     match p {
         BytePart::Nothing => prove!(_) by |g: Goal| g.search(names!(run_ok, cells_cut)),
         BytePart::Held(_al, _r, c) => match c {
@@ -10130,7 +10353,15 @@ logic fn run_uncut(x: HeapStake, b: Addr, p: BytePart) -> @(cut(p) === false ==>
     }
 }
 
-logic fn run_ok_cells(x: HeapStake, b: Addr, al: Nat, r: Nat, a: Loc, sz: Nat, count: Nat) -> @(
+logic fn run_ok_cells(
+    x: HeapStake,
+    b: BlockAddr,
+    al: Nat,
+    r: Nat,
+    a: Loc,
+    sz: Nat,
+    count: Nat,
+) -> @(
     run_ok(x, b, BytePart::Held(al, r, Carve::Cells(a, sz, count)))
         === run_held(x, b, BytePart::Held(al, r, Carve::Cells(a, sz, count)), a, sz, count)
 ) {
@@ -10142,11 +10373,11 @@ logic fn run_ok_cells(x: HeapStake, b: Addr, al: Nat, r: Nat, a: Loc, sz: Nat, c
 
 // `y` claims all that `x` claims of the runs whose bytes are claimed as `p`.
 logic fn run_stays(x: HeapStake, y: HeapStake, p: BytePart) -> Prop {
-    (forall |c: Addr| cut(p) === true ==> (x.byte)(c) === p ==> (y.byte)(c) === p)
+    (forall |c: BlockAddr| cut(p) === true ==> (x.byte)(c) === p ==> (y.byte)(c) === p)
         && (
             forall |l: Loc|
                 cut(p) === true
-                    ==> (x.byte)(l.addr()) === p
+                    ==> (x.byte)(l.block_addr()) === p
                         ==> cell_held((x.cell)(l)) === true ==> cell_held((y.cell)(l)) === true
         )
 }
@@ -10155,11 +10386,11 @@ logic fn run_stays_of(
     x: HeapStake,
     y: HeapStake,
     p: BytePart,
-    bytes: @(forall |c: Addr| cut(p) === true ==> (x.byte)(c) === p ==> (y.byte)(c) === p),
+    bytes: @(forall |c: BlockAddr| cut(p) === true ==> (x.byte)(c) === p ==> (y.byte)(c) === p),
     cells: @(
         forall |l: Loc|
             cut(p) === true
-                ==> (x.byte)(l.addr()) === p
+                ==> (x.byte)(l.block_addr()) === p
                     ==> cell_held((x.cell)(l)) === true ==> cell_held((y.cell)(l)) === true
     ),
 ) -> @(run_stays(x, y, p)) {
@@ -10169,7 +10400,7 @@ logic fn run_stays_of(
 logic fn run_held_stays(
     x: HeapStake,
     y: HeapStake,
-    b: Addr,
+    b: BlockAddr,
     p: BytePart,
     a: Loc,
     sz: Nat,
@@ -10179,32 +10410,38 @@ logic fn run_held_stays(
     h: @(run_held(x, b, p, a, sz, count)),
 ) -> @(run_held(y, b, p, a, sz, count)) {
     let known: @(run_stays(x, y, p) <==> unfold!(run_stays(x, y, p))) = _;
-    let bytes: @(forall |c: Addr| cut(p) === true ==> (x.byte)(c) === p ==> (y.byte)(c) === p) = _;
+    let bytes: @(
+        forall |c: BlockAddr| cut(p) === true ==> (x.byte)(c) === p ==> (y.byte)(c) === p
+    ) = _;
     let cells: @(
         forall |l: Loc|
             cut(p) === true
-                ==> (x.byte)(l.addr()) === p
+                ==> (x.byte)(l.block_addr()) === p
                     ==> cell_held((x.cell)(l)) === true ==> cell_held((y.cell)(l)) === true
     ) = _;
     let known2: @(
         run_held(x, b, p, a, sz, count) <==> unfold!(run_held(x, b, p, a, sz, count))
     ) = prove!(_) by |g: Goal| g.substitute().check();
-    let on: @(typed::covers(a.addr(), sz * count, b) === true) = _;
+    let on: @(typed::covers(a.block_addr(), sz * count, b) === true) = _;
     let all: @(
-        forall |c: Addr| typed::covers(a.addr(), sz * count, c) === true ==> (x.byte)(c) === p
+        forall |c: BlockAddr|
+            typed::covers(a.block_addr(), sz * count, c) === true ==> (x.byte)(c) === p
     ) = _;
     let full: @(
         forall |l: Loc| in_run(l, a, sz, count) === true ==> cell_held((x.cell)(l)) === true
     ) = _;
     let two: @(
-        forall |c: Addr| typed::covers(a.addr(), sz * count, c) === true ==> (y.byte)(c) === p
+        forall |c: BlockAddr|
+            typed::covers(a.block_addr(), sz * count, c) === true ==> (y.byte)(c) === p
     ) =
-        |d: Addr| |o: @(typed::covers(a.addr(), sz * count, d) === true)| bytes(d)(c)(all(d)(o));
+        |d: BlockAddr| |o: @(typed::covers(a.block_addr(), sz * count, d) === true)| bytes(d)(c)(
+            all(d)(o),
+        );
     let three: @(
         forall |l: Loc| in_run(l, a, sz, count) === true ==> cell_held((y.cell)(l)) === true
     ) =
         |l: Loc| |i: @(in_run(l, a, sz, count) === true)| {
-            let under: @(typed::covers(a.addr(), sz * count, l.addr()) === true) =
+            let under: @(typed::covers(a.block_addr(), sz * count, l.block_addr()) === true) =
                 run_covers(
                     l,
                     a,
@@ -10213,15 +10450,15 @@ logic fn run_held_stays(
                     sz * count,
                     _,
                     i,
-                    l.addr(),
-                    typed::covers_start(l.addr(), sz),
+                    l.block_addr(),
+                    typed::covers_start(l.block_addr(), sz),
                 );
-            cells(l)(c)(all(l.addr())(under))(full(l)(i))
+            cells(l)(c)(all(l.block_addr())(under))(full(l)(i))
         };
     _
 }
 
-logic fn run_kept(x: HeapStake, y: HeapStake, b: Addr, p: BytePart) -> @(
+logic fn run_kept(x: HeapStake, y: HeapStake, b: BlockAddr, p: BytePart) -> @(
     run_stays(x, y, p) ==> run_ok(x, b, p) ==> run_ok(y, b, p)
 ) {
     match p {
@@ -10278,11 +10515,11 @@ logic fn born_byte(
     i: Nat,
     n: Nat,
     al: Nat,
-    b: Addr,
+    b: BlockAddr,
     none: @((x.byte)(b) === BytePart::Nothing),
 ) -> @(
     (hjoin(x, hborn(i, n, al)).byte)(b)
-        === (fill(Addr { blk: i, off: 0 }, n, al, Carve::Raw).byte)(b)
+        === (fill(BlockAddr { blk: i, off: 0 }, n, al, Carve::Raw).byte)(b)
 ) {
     prove!(_) by |g: Goal| g.simplify(names!(hbyte, hborn, hborn_byte)).check()
 }
@@ -10292,10 +10529,10 @@ logic fn born_uncut(
     i: Nat,
     n: Nat,
     al: Nat,
-    b: Addr,
+    b: BlockAddr,
     none: @((x.byte)(b) === BytePart::Nothing),
 ) -> @(cut((hjoin(x, hborn(i, n, al)).byte)(b)) === false) {
-    let start = Addr { blk: i, off: 0 };
+    let start = BlockAddr { blk: i, off: 0 };
     let known = born_byte(x, i, n, al, b, none);
     let found: @(cut((fill(start, n, al, Carve::Raw).byte)(b)) === false) = if typed::covers(
         start,
@@ -10316,7 +10553,7 @@ logic fn born_byte_held(
     i: Nat,
     n: Nat,
     al: Nat,
-    b: Addr,
+    b: BlockAddr,
     none: @((x.byte)(b) === BytePart::Nothing),
     e: @(b.blk === i),
     in_it: @(b.off < typed::span(n)),
@@ -10349,8 +10586,8 @@ logic fn accounted_born(
     k: @(accounted(v, x)),
 ) -> @(accounted(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)))) {
     let y = hjoin(x, hborn(i, n, al));
-    let gone: @(forall |b: Addr| b.blk === i ==> (x.byte)(b) === BytePart::Nothing) =
-        |b: Addr| |e: @(b.blk === i)| {
+    let gone: @(forall |b: BlockAddr| b.blk === i ==> (x.byte)(b) === BytePart::Nothing) =
+        |b: BlockAddr| |e: @(b.blk === i)| {
             let none: @((v.blocks)(b.blk) === Option::None) = prove!(_)
                 by |g: Goal| g.search(names!());
             gone_byte(v, x, h, b, none)
@@ -10377,7 +10614,7 @@ logic fn accounted_born(
             let found = blk_accounted(v, x, k, j);
             prove!(_) by |g: Goal| g.substitute().check()
         },
-        |b: Addr| if decide!(b.blk === i) {
+        |b: BlockAddr| if decide!(b.blk === i) {
             let e: @(b.blk === i) = _;
             let none: @((x.byte)(b) === BytePart::Nothing) = gone(b)(e);
             let here: @((put_fresh(v, i, n, al).blocks)(b.blk) === fresh_block(n, al)) = {
@@ -10405,7 +10642,7 @@ logic fn accounted_born(
             let found = byte_accounted(v, x, k, b);
             prove!(_) by |g: Goal| g.substitute().check()
         },
-        |b: Addr| if decide!(b.blk === i) {
+        |b: BlockAddr| if decide!(b.blk === i) {
             run_uncut(y, b, (y.byte)(b))(born_uncut(x, i, n, al, b, gone(b)(_)))
         } else {
             let known6: @((y.byte)(b) === (x.byte)(b)) = born_away(x, i, n, al, b, _);
@@ -10415,7 +10652,7 @@ logic fn accounted_born(
                     x,
                     y,
                     p,
-                    |c: Addr| |t: @(cut(p) === true)| |q: @((x.byte)(c) === p)| if decide!(
+                    |c: BlockAddr| |t: @(cut(p) === true)| |q: @((x.byte)(c) === p)| if decide!(
                         c.blk === i
                     ) {
                         let none: @(cut((x.byte)(c)) === false) = {
@@ -10469,7 +10706,7 @@ logic fn accounted_retire(
             let found = blk_accounted(v, y, k, j);
             prove!(_) by |g: Goal| g.substitute().check()
         },
-        |b: Addr| if decide!(b.blk === i) {
+        |b: BlockAddr| if decide!(b.blk === i) {
             let e: @(b.blk === i) = _;
             let none: @((drop_block(v, i).blocks)(b.blk) === Option::None) = {
                 let found = corp::drop_block_same(v, i);
@@ -10485,7 +10722,7 @@ logic fn accounted_retire(
             let found = byte_accounted(v, y, k, b);
             prove!(_) by |g: Goal| g.substitute().check()
         },
-        |b: Addr| if decide!(b.blk === i) {
+        |b: BlockAddr| if decide!(b.blk === i) {
             let none: @(cut((x.byte)(b)) === false) = {
                 let found = none_uncut();
                 prove!(_) by |g: Goal| g.search(names!(no_byte))
@@ -10500,7 +10737,7 @@ logic fn accounted_retire(
                         y,
                         x,
                         p,
-                        |c: Addr| |t: @(cut(p) === true)| |q: @((y.byte)(c) === p)| if decide!(
+                        |c: BlockAddr| |t: @(cut(p) === true)| |q: @((y.byte)(c) === p)| if decide!(
                             c.blk === i
                         ) {
                             let raw: @(cut((y.byte)(c)) === false) =
@@ -10535,11 +10772,11 @@ logic fn accounted_empty() -> @(accounted(corp::nothing(), hempty())) {
         |i: Nat| {
             |t: @(false === true)| denied(blk_held((hempty().blk)(i)) === true, t)
         },
-        |b: Addr| |on: @(holds_byte((corp::nothing().blocks)(b.blk), b.off))| {
+        |b: BlockAddr| |on: @(holds_byte((corp::nothing().blocks)(b.blk), b.off))| {
             let no = no_block((corp::nothing().blocks)(b.blk), corp::nothing_blocks(b.blk), b.off);
             unreachable(_)
         },
-        |b: Addr| {
+        |b: BlockAddr| {
             let none: @(cut((hempty().byte)(b)) === false) = {
                 none_uncut()
             };
@@ -10561,19 +10798,21 @@ logic fn accounted_carve(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
-    k: @(accounted(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
+    k: @(accounted(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
 ) -> @(accounted(v, carved(a, n, al, sz, cnt, r, rest))) {
-    let x = hjoin(fill(a.addr(), n, al, Carve::Raw), rest);
+    let x = hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest);
     let y = carved(a, n, al, sz, cnt, r, rest);
     let under = BytePart::Held(al, real(n), Carve::Cells(a, sz, cnt));
-    let on: @(forall |b: Addr| typed::covers(a.addr(), n, b) === true ==> (y.byte)(b) === under) =
-        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === true)| {
+    let on: @(
+        forall |b: BlockAddr| typed::covers(a.block_addr(), n, b) === true ==> (y.byte)(b) === under
+    ) =
+        |b: BlockAddr| |o: @(typed::covers(a.block_addr(), n, b) === true)| {
             let known2 = carved_byte(a, n, al, alt, sz, cnt, r, rest, e, b);
             let found =
                 refilled_in(
                     v,
-                    a.addr(),
+                    a.block_addr(),
                     n,
                     al,
                     Carve::Raw,
@@ -10586,20 +10825,21 @@ logic fn accounted_carve(
             prove!(_) by |g: Goal| g.substitute().check()
         };
     let off: @(
-        forall |b: Addr| typed::covers(a.addr(), n, b) === false ==> (y.byte)(b) === (x.byte)(b)
+        forall |b: BlockAddr|
+            typed::covers(a.block_addr(), n, b) === false ==> (y.byte)(b) === (x.byte)(b)
     ) =
-        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === false)| {
+        |b: BlockAddr| |o: @(typed::covers(a.block_addr(), n, b) === false)| {
             let known: @(
                 (y.byte)(b)
-                    === (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
+                    === (hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
             ) =
                 carved_byte(a, n, al, alt, sz, cnt, r, rest, e, b);
             let known3: @(
-                (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
+                (hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
                     === (rest.byte)(b)
             ) =
-                filled_out(a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, b, o);
-            let found = sym(filled_out(a.addr(), n, al, Carve::Raw, rest, b, o));
+                filled_out(a.block_addr(), n, al, Carve::Cells(a, sz, cnt), rest, b, o);
+            let found = sym(filled_out(a.block_addr(), n, al, Carve::Raw, rest, b, o));
             prove!(_) by |g: Goal| g.substitute().check()
         };
     let filled: @(
@@ -10624,11 +10864,11 @@ logic fn accounted_carve(
             let known4: @((y.blk)(i) === (rest.blk)(i)) =
                 carved_blk(a, n, al, alt, sz, cnt, r, rest, e, i);
             let known5: @((rest.blk)(i) === (x.blk)(i)) =
-                sym(filled_blk(a.addr(), n, al, Carve::Raw, rest, i));
+                sym(filled_blk(a.block_addr(), n, al, Carve::Raw, rest, i));
             let found = blk_accounted(v, x, k, i);
             prove!(_) by |g: Goal| g.substitute().check()
         },
-        |b: Addr| if typed::covers(a.addr(), n, b) {
+        |b: BlockAddr| if typed::covers(a.block_addr(), n, b) {
             let known9: @(holds_byte((v.blocks)(b.blk), b.off) ==> byte_held(under) === true) =
                 |_o| fill_held(al, real(n), Carve::Cells(a, sz, cnt));
             prove!(_) by |g: Goal| g.search(names!())
@@ -10636,8 +10876,8 @@ logic fn accounted_carve(
             let found = byte_accounted(v, x, k, b);
             prove!(_) by |g: Goal| g.search(names!())
         },
-        |b: Addr| if typed::covers(a.addr(), n, b) {
-            let o: @(typed::covers(a.addr(), n, b) === true) = _;
+        |b: BlockAddr| if typed::covers(a.block_addr(), n, b) {
+            let o: @(typed::covers(a.block_addr(), n, b) === true) = _;
             let known10 = on(b)(o);
             let known11 = run_ok_cells(y, b, al, real(n), a, sz, cnt);
             let found: @(run_held(y, b, under, a, sz, cnt)) = prove!(_)
@@ -10651,13 +10891,11 @@ logic fn accounted_carve(
                     x,
                     y,
                     p,
-                    |c: Addr| |t: @(cut(p) === true)| |q: @((x.byte)(c) === p)| if typed::covers(
-                        a.addr(),
-                        n,
-                        c,
-                    ) {
+                    |c: BlockAddr| |t: @(cut(p) === true)| |
+                        q: @((x.byte)(c) === p),
+                    | if typed::covers(a.block_addr(), n, c) {
                         let own: @((x.byte)(c) === BytePart::Held(al, real(n), Carve::Raw)) =
-                            filled_in(v, a.addr(), n, al, Carve::Raw, rest, h, c, _);
+                            filled_in(v, a.block_addr(), n, al, Carve::Raw, rest, h, c, _);
                         let raw: @(cut((x.byte)(c)) === false) =
                             logical::subst(
                                 sym(own),
@@ -10677,7 +10915,7 @@ logic fn accounted_carve(
                         let ey: @((y.cell)(l) === (rest.cell)(l)) =
                             carved_miss(a, n, al, alt, sz, cnt, r, rest, e, l, _);
                         let ex: @((x.cell)(l) === (rest.cell)(l)) =
-                            filled_cell(a.addr(), n, al, Carve::Raw, rest, l);
+                            filled_cell(a.block_addr(), n, al, Carve::Raw, rest, l);
                         |o: @(cell_held((x.cell)(l)) === true)| logical::subst(
                             logical::trans(ex, sym(ey)),
                             |q: CellSides| cell_held(q) === true,
@@ -10709,25 +10947,28 @@ logic fn accounted_restore(
     e: @(empties(r, a, sz, cnt, alt)),
     h: @(agrees(v, carved(a, n, al, sz, cnt, r, rest))),
     k: @(accounted(v, carved(a, n, al, sz, cnt, r, rest))),
-) -> @(accounted(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))) {
+) -> @(accounted(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))) {
     let x = carved(a, n, al, sz, cnt, r, rest);
-    let y = hjoin(fill(a.addr(), n, al, Carve::Raw), rest);
+    let y = hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest);
     let some = carved_rest(v, a, n, al, sz, cnt, r, rest, h);
     let under = BytePart::Held(al, real(n), Carve::Cells(a, sz, cnt));
-    let on: @(forall |b: Addr| typed::covers(a.addr(), n, b) === true ==> (x.byte)(b) === under) =
-        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === true)| {
+    let on: @(
+        forall |b: BlockAddr| typed::covers(a.block_addr(), n, b) === true ==> (x.byte)(b) === under
+    ) =
+        |b: BlockAddr| |o: @(typed::covers(a.block_addr(), n, b) === true)| {
             let known2 = carved_byte(a, n, al, alt, sz, cnt, r, rest, e, b);
-            let found = filled_in(v, a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, some, b, o);
+            let found =
+                filled_in(v, a.block_addr(), n, al, Carve::Cells(a, sz, cnt), rest, some, b, o);
             prove!(_) by |g: Goal| g.substitute().check()
         };
     let raw: @(
-        forall |b: Addr|
-            typed::covers(a.addr(), n, b) === true
+        forall |b: BlockAddr|
+            typed::covers(a.block_addr(), n, b) === true
                 ==> (y.byte)(b) === BytePart::Held(al, real(n), Carve::Raw)
     ) =
-        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === true)| refilled_in(
+        |b: BlockAddr| |o: @(typed::covers(a.block_addr(), n, b) === true)| refilled_in(
             v,
-            a.addr(),
+            a.block_addr(),
             n,
             al,
             Carve::Cells(a, sz, cnt),
@@ -10738,35 +10979,39 @@ logic fn accounted_restore(
             o,
         );
     let off: @(
-        forall |b: Addr| typed::covers(a.addr(), n, b) === false ==> (y.byte)(b) === (x.byte)(b)
+        forall |b: BlockAddr|
+            typed::covers(a.block_addr(), n, b) === false ==> (y.byte)(b) === (x.byte)(b)
     ) =
-        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === false)| {
+        |b: BlockAddr| |o: @(typed::covers(a.block_addr(), n, b) === false)| {
             let known: @(
                 (x.byte)(b)
-                    === (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
+                    === (hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
             ) =
                 carved_byte(a, n, al, alt, sz, cnt, r, rest, e, b);
             let known3: @(
-                (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
+                (hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
                     === (rest.byte)(b)
             ) =
-                filled_out(a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, b, o);
-            let found = filled_out(a.addr(), n, al, Carve::Raw, rest, b, o);
+                filled_out(a.block_addr(), n, al, Carve::Cells(a, sz, cnt), rest, b, o);
+            let found = filled_out(a.block_addr(), n, al, Carve::Raw, rest, b, o);
             prove!(_) by |g: Goal| g.substitute().check()
         };
     // a byte off the run is not claimed as the run's bytes are
     let apart_from: @(
-        forall |b: Addr|
-            typed::covers(a.addr(), n, b) === false ==> (x.byte)(b) === under ==> false === true
+        forall |b: BlockAddr|
+            typed::covers(a.block_addr(), n, b) === false
+                ==> (x.byte)(b) === under ==> false === true
     ) =
-        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === false)| |q: @((x.byte)(b) === under)| {
+        |b: BlockAddr| |o: @(typed::covers(a.block_addr(), n, b) === false)| |
+            q: @((x.byte)(b) === under),
+        | {
             let own: @(run_ok(x, b, (x.byte)(b))) = run_accounted(v, x, k, b);
             let known = run_ok_cells(x, b, al, real(n), a, sz, cnt);
             let run: @(run_ok(x, b, under)) = logical::subst(q, |p: BytePart| run_ok(x, b, p), own);
             let held: @(run_held(x, b, under, a, sz, cnt)) = prove!(_)
                 by |g: Goal| g.learn(names!(run_ok_cells)).check();
             let opened: @(unfold!(run_held(x, b, under, a, sz, cnt))) = held;
-            let c = logical::subst(fits, |w: Nat| typed::covers(a.addr(), w, b) === true, _);
+            let c = logical::subst(fits, |w: Nat| typed::covers(a.block_addr(), w, b) === true, _);
             unreachable(_)
         };
     accounted_from(
@@ -10774,13 +11019,13 @@ logic fn accounted_restore(
         y,
         |i: Nat| {
             let known10: @((y.blk)(i) === (rest.blk)(i)) =
-                filled_blk(a.addr(), n, al, Carve::Raw, rest, i);
+                filled_blk(a.block_addr(), n, al, Carve::Raw, rest, i);
             let known11: @((rest.blk)(i) === (x.blk)(i)) =
                 sym(carved_blk(a, n, al, alt, sz, cnt, r, rest, e, i));
             let found = blk_accounted(v, x, k, i);
             prove!(_) by |g: Goal| g.substitute().substitute().check()
         },
-        |b: Addr| if typed::covers(a.addr(), n, b) {
+        |b: BlockAddr| if typed::covers(a.block_addr(), n, b) {
             let known8: @(
                 holds_byte((v.blocks)(b.blk), b.off)
                     ==> byte_held(BytePart::Held(al, real(n), Carve::Raw)) === true
@@ -10795,20 +11040,23 @@ logic fn accounted_restore(
                 byte_accounted(v, x, k, b);
             prove!(_) by |g: Goal| g.search(names!())
         },
-        |b: Addr| if typed::covers(a.addr(), n, b) {
+        |b: BlockAddr| if typed::covers(a.block_addr(), n, b) {
             let known7: @(run_ok(y, b, BytePart::Held(al, real(n), Carve::Raw))) =
                 run_uncut(y, b, BytePart::Held(al, real(n), Carve::Raw))(raw_uncut(al, real(n)));
             prove!(_) by |g: Goal| g.search(names!())
         } else {
-            let o: @(typed::covers(a.addr(), n, b) === false) = _;
+            let o: @(typed::covers(a.block_addr(), n, b) === false) = _;
             let same: @((y.byte)(b) === (x.byte)(b)) = off(b)(o);
             let p = (x.byte)(b);
             // `b` is not under the run at `a`, so no byte claimed like it is
             let clear: @(
-                forall |c: Addr|
-                    typed::covers(a.addr(), n, c) === true ==> (x.byte)(c) === p ==> false === true
+                forall |c: BlockAddr|
+                    typed::covers(a.block_addr(), n, c) === true
+                        ==> (x.byte)(c) === p ==> false === true
             ) =
-                |c: Addr| |i: @(typed::covers(a.addr(), n, c) === true)| |q: @((x.byte)(c) === p)| {
+                |c: BlockAddr| |i: @(typed::covers(a.block_addr(), n, c) === true)| |
+                    q: @((x.byte)(c) === p),
+                | {
                     let like: @((x.byte)(b) === under) = logical::trans(sym(q), on(c)(i));
                     apart_from(b)(o)(like)
                 };
@@ -10817,17 +11065,21 @@ logic fn accounted_restore(
                     x,
                     y,
                     p,
-                    |c: Addr| |_t| |q: @((x.byte)(c) === p)| if typed::covers(a.addr(), n, c) {
+                    |c: BlockAddr| |_t| |q: @((x.byte)(c) === p)| if typed::covers(
+                        a.block_addr(),
+                        n,
+                        c,
+                    ) {
                         let no = clear(c)(_)(q);
                         unreachable(_)
                     } else {
                         let known6: @((x.byte)(c) === p) = q;
                         prove!(_) by |g: Goal| g.search(names!())
                     },
-                    |l: Loc| |_t| |q: @((x.byte)(l.addr()) === p)| if in_run(l, a, sz, cnt) {
+                    |l: Loc| |_t| |q: @((x.byte)(l.block_addr()) === p)| if in_run(l, a, sz, cnt) {
                         let i: @(in_run(l, a, sz, cnt) === true) = _;
                         let no =
-                            clear(l.addr())(
+                            clear(l.block_addr())(
                                 run_covers(
                                     l,
                                     a,
@@ -10836,14 +11088,14 @@ logic fn accounted_restore(
                                     n,
                                     fits,
                                     i,
-                                    l.addr(),
-                                    typed::covers_start(l.addr(), sz),
+                                    l.block_addr(),
+                                    typed::covers_start(l.block_addr(), sz),
                                 ),
                             )(q);
                         unreachable(_)
                     } else {
                         let ey: @((y.cell)(l) === (rest.cell)(l)) =
-                            filled_cell(a.addr(), n, al, Carve::Raw, rest, l);
+                            filled_cell(a.block_addr(), n, al, Carve::Raw, rest, l);
                         let ex: @((x.cell)(l) === (rest.cell)(l)) =
                             carved_miss(a, n, al, alt, sz, cnt, r, rest, e, l, _);
                         |o: @(cell_held((x.cell)(l)) === true)| logical::subst(
@@ -10892,18 +11144,18 @@ logic fn accounted_swap(
             let found = blk_accounted(v, x, k, i);
             prove!(_) by |g: Goal| g.substitute().check()
         },
-        |b: Addr| {
+        |b: BlockAddr| {
             let found = byte_accounted(v, x, k, b);
             prove!(_) by |g: Goal| g.substitute().check()
         },
-        |b: Addr| {
+        |b: BlockAddr| {
             let p = (x.byte)(b);
             let stays =
                 run_stays_of(
                     x,
                     y,
                     p,
-                    |_c: Addr| |_t| {
+                    |_c: BlockAddr| |_t| {
                         |q| q
                     },
                     |l: Loc| |_t| |_q| if same(a, l) {
@@ -10990,11 +11242,11 @@ logic fn hcarve(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     adequate: @(typed::block_aligned(al, alt)),
-    stride: @(forall |j: Nat| typed::multiple(a.addr().off + j * sz, alt)),
+    stride: @(forall |j: Nat| typed::multiple(a.block_addr().off + j * sz, alt)),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(hbooks(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
 ) -> @(hbooks(v, carved(a, n, al, sz, cnt, r, rest))) {
-    let x = hjoin(fill(a.addr(), n, al, Carve::Raw), rest);
+    let x = hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest);
     let says = agrees_of(v, x, h);
     hbooks_of(
         v,
@@ -11017,12 +11269,12 @@ logic fn hrestore(
     fits: @(sz * cnt === n),
     e: @(empties(r, a, sz, cnt, alt)),
     h: @(hbooks(v, carved(a, n, al, sz, cnt, r, rest))),
-) -> @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))) {
+) -> @(hbooks(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))) {
     let x = carved(a, n, al, sz, cnt, r, rest);
     let says = agrees_of(v, x, h);
     hbooks_of(
         v,
-        hjoin(fill(a.addr(), n, al, Carve::Raw), rest),
+        hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest),
         agrees_restore(v, a, n, al, alt, sz, cnt, r, rest, e, says),
         accounted_restore(v, a, n, al, alt, sz, cnt, r, rest, fits, e, says, accounted_of(v, x, h)),
     )
@@ -11055,7 +11307,7 @@ logic fn swap_books(
 
 // Every record is of a cell that is claimed whole. The byte it starts at is
 // claimed, and lies under a run that the cell is one of.
-logic fn under_claimed(x: HeapStake, b: Addr, l: Loc, w: Nat, p: BytePart) -> @(
+logic fn under_claimed(x: HeapStake, b: BlockAddr, l: Loc, w: Nat, p: BytePart) -> @(
     byte_held(p) === true
         ==> allows(p, l, w) === true ==> run_ok(x, b, p) ==> cell_held((x.cell)(l)) === true
 ) {
@@ -11096,7 +11348,7 @@ logic fn under_claimed(x: HeapStake, b: Addr, l: Loc, w: Nat, p: BytePart) -> @(
 
 logic fn run_cells(
     x: HeapStake,
-    b: Addr,
+    b: BlockAddr,
     p: BytePart,
     a: Loc,
     sz: Nat,
@@ -11122,7 +11374,7 @@ logic fn rec_claimed(
         prove!(_) by |g: Goal| g.substitute().check()
     };
     let on = lives(v, x.cell, books_inside(v, x, says), a, r.width, u);
-    let ok: @(allows((x.byte)(a.addr()), a, r.width) === true) =
+    let ok: @(allows((x.byte)(a.block_addr()), a, r.width) === true) =
         allowed(
             v,
             x.cell,
@@ -11130,13 +11382,13 @@ logic fn rec_claimed(
             books_placed(v, x, says),
             a,
             r.width,
-            a.addr(),
+            a.block_addr(),
             u,
-            typed::covers_start(a.addr(), r.width),
+            typed::covers_start(a.block_addr(), r.width),
         );
-    under_claimed(x, a.addr(), a, r.width, (x.byte)(a.addr()))(
-        byte_accounted(v, x, k, a.addr())(on),
-    )(ok)(run_accounted(v, x, k, a.addr()))
+    under_claimed(x, a.block_addr(), a, r.width, (x.byte)(a.block_addr()))(
+        byte_accounted(v, x, k, a.block_addr())(on),
+    )(ok)(run_accounted(v, x, k, a.block_addr()))
 }
 
 logic fn none_held() -> @(cell_held(CellSides::nothing()) === false) {
@@ -11173,7 +11425,7 @@ impl Corp for Heap {
         hbooks(v, x)
     }
 
-    logic fn born(a: Addr, n: Nat, al: Nat) -> HeapStake {
+    logic fn born(a: BlockAddr, n: Nat, al: Nat) -> HeapStake {
         hborn(a.blk, n, al)
     }
 
@@ -11202,10 +11454,10 @@ impl Corp for Heap {
     ) -> @(
         Self::books(
             put_fresh(v, i, n, al),
-            <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
         )
     ) {
-        let born: @(Self::born(Addr { blk: i, off: 0 }, n, al) === hborn(i, n, al)) = _;
+        let born: @(Self::born(BlockAddr { blk: i, off: 0 }, n, al) === hborn(i, n, al)) = _;
         let joined = HeapStake::join_is(x, hborn(i, n, al));
         let own: @(unfold!(Self::books(v, x))) = h;
         let found = hborn_ok(v, x, i, n, al, own, f);
@@ -11221,14 +11473,14 @@ impl Corp for Heap {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(Self::books(drop_block(v, i), x)) {
-        let born: @(Self::born(Addr { blk: i, off: 0 }, n, al) === hborn(i, n, al)) = _;
+        let born: @(Self::born(BlockAddr { blk: i, off: 0 }, n, al) === hborn(i, n, al)) = _;
         let joined = HeapStake::join_is(x, hborn(i, n, al));
         let whole: @(
-            <HeapStake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al))
+            <HeapStake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al))
                 === hjoin(x, hborn(i, n, al))
         ) = prove!(_) by |g: Goal| g.substitute().check();
         let own: @(hbooks(v, hjoin(x, hborn(i, n, al)))) =
@@ -11246,14 +11498,14 @@ impl Corp for Heap {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(matches!((v.blocks)(i), Option::Some(_))) {
-        let born: @(Self::born(Addr { blk: i, off: 0 }, n, al) === hborn(i, n, al)) = _;
+        let born: @(Self::born(BlockAddr { blk: i, off: 0 }, n, al) === hborn(i, n, al)) = _;
         let joined = HeapStake::join_is(x, hborn(i, n, al));
         let whole: @(
-            <HeapStake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al))
+            <HeapStake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al))
                 === hjoin(x, hborn(i, n, al))
         ) = prove!(_) by |g: Goal| g.substitute().check();
         let own: @(hbooks(v, hjoin(x, hborn(i, n, al)))) =
@@ -11270,7 +11522,7 @@ impl Corp for Heap {
 logic fn one_cell(a: Loc, p: CellSides) -> HeapStake {
     HeapStake {
         blk: |_i: Nat| BlkPart::Nothing,
-        byte: |_b: Addr| BytePart::Nothing,
+        byte: |_b: BlockAddr| BytePart::Nothing,
         cell: |l: Loc| if same(a, l) {
             p
         } else {
@@ -11285,7 +11537,7 @@ logic fn one_cell_blk(a: Loc, p: CellSides, i: Nat) -> @(
     _
 }
 
-logic fn one_cell_byte(a: Loc, p: CellSides, b: Addr) -> @(
+logic fn one_cell_byte(a: Loc, p: CellSides, b: BlockAddr) -> @(
     (one_cell(a, p).byte)(b) === BytePart::Nothing
 ) {
     _
@@ -11330,7 +11582,7 @@ impl BlkPart {
 
 impl BytePart {
     // The bytes of a cell's stake joined to `r` are `r`'s.
-    logic fn oc_byte(a: Loc, p: CellSides, r: HeapStake, b: Addr) -> @(
+    logic fn oc_byte(a: Loc, p: CellSides, r: HeapStake, b: BlockAddr) -> @(
         (hjoin(one_cell(a, p), r).byte)(b) === (r.byte)(b)
     ) {
         BytePart::none_left((r.byte)(b))
@@ -11372,31 +11624,31 @@ logic fn cell_facts(
     rest: HeapStake,
     h: @(agrees(v, hjoin(one_cell(a, CellSides::whole(sz, al, s)), rest))),
 ) -> @(
-    fits_in((v.blocks)(a.addr().blk), a.addr().off, sz, al) && (v.recs)(a) === s
+    fits_in((v.blocks)(a.block_addr().blk), a.block_addr().off, sz, al) && (v.recs)(a) === s
         && (rest.cell)(a) === CellSides::nothing()
 ) {
     let k: @(
         cell_ok(
-            (v.blocks)(a.addr().blk),
+            (v.blocks)(a.block_addr().blk),
             (v.recs)(a),
-            a.addr().off,
+            a.block_addr().off,
             (hjoin(one_cell(a, CellSides::whole(sz, al, s)), rest).cell)(a),
         )
     ) =
         books_cell(v, hjoin(one_cell(a, CellSides::whole(sz, al, s)), rest), h, a);
     let known2: @(
         cell_ok(
-            (v.blocks)(a.addr().blk),
+            (v.blocks)(a.block_addr().blk),
             (v.recs)(a),
-            a.addr().off,
+            a.block_addr().off,
             (<CellSides as Charter>::join(CellSides::whole(sz, al, s), (rest.cell)(a))),
         )
     ) = prove!(_) by |g: Goal| g.learn(names!(oc_at)).check();
     let alone: @((rest.cell)(a) === CellSides::nothing()) =
         CellSides::whole_alone(
-            (v.blocks)(a.addr().blk),
+            (v.blocks)(a.block_addr().blk),
             (v.recs)(a),
-            a.addr().off,
+            a.block_addr().off,
             sz,
             al,
             s,
@@ -11404,17 +11656,32 @@ logic fn cell_facts(
             known2,
         );
     let one: @(
-        cell_ok((v.blocks)(a.addr().blk), (v.recs)(a), a.addr().off, CellSides::whole(sz, al, s))
+        cell_ok(
+            (v.blocks)(a.block_addr().blk),
+            (v.recs)(a),
+            a.block_addr().off,
+            CellSides::whole(sz, al, s),
+        )
     ) =
         CellSides::ok_part(
-            (v.blocks)(a.addr().blk),
+            (v.blocks)(a.block_addr().blk),
             (v.recs)(a),
-            a.addr().off,
+            a.block_addr().off,
             CellSides::whole(sz, al, s),
             (rest.cell)(a),
         )(known2);
-    let says: @(fits_in((v.blocks)(a.addr().blk), a.addr().off, sz, al) && (v.recs)(a) === s) =
-        CellSides::whole_says((v.blocks)(a.addr().blk), (v.recs)(a), a.addr().off, sz, al, s, one);
+    let says: @(
+        fits_in((v.blocks)(a.block_addr().blk), a.block_addr().off, sz, al) && (v.recs)(a) === s
+    ) =
+        CellSides::whole_says(
+            (v.blocks)(a.block_addr().blk),
+            (v.recs)(a),
+            a.block_addr().off,
+            sz,
+            al,
+            s,
+            one,
+        );
     _
 }
 
@@ -11494,7 +11761,7 @@ logic fn rec_width(s: Option<Rec>, sz: Nat, z: Nat) -> @(
 logic fn oc_bytes(a: Loc, p: CellSides, r: HeapStake) -> @(
     hjoin(one_cell(a, p), r).byte === r.byte
 ) {
-    funext(hjoin(one_cell(a, p), r).byte, r.byte, |b: Addr| BytePart::oc_byte(a, p, r, b))
+    funext(hjoin(one_cell(a, p), r).byte, r.byte, |b: BlockAddr| BytePart::oc_byte(a, p, r, b))
 }
 
 // A store or take at a cell a stake holds whole changes no other use.
@@ -11594,8 +11861,11 @@ logic fn agrees_swap(
                 forall |q_l: Loc|
                     forall |q_z: Nat|
                         used((w.recs)(q_l), (y.cell)(q_l), q_z) === true
-                            ==> holds_byte((v.blocks)(q_l.addr().blk), q_l.addr().off)
-                                ==> holds_byte((v.blocks)(q_l.addr().blk), q_l.addr().off)
+                            ==> holds_byte((v.blocks)(q_l.block_addr().blk), q_l.block_addr().off)
+                                ==> holds_byte(
+                                    (v.blocks)(q_l.block_addr().blk),
+                                    q_l.block_addr().off,
+                                )
             )
         ) =
             |_l: Loc| |_z: Nat| |_u| |on| on;
@@ -11603,7 +11873,7 @@ logic fn agrees_swap(
     };
     let keep: @(kept(w, y.cell, x.byte, y.byte)) = {
         let opened: @(unfold!(kept(w, y.cell, x.byte, y.byte))) =
-            |_l: Loc| |_z: Nat| |_b: Addr| |_u| |_o| |ok| ok;
+            |_l: Loc| |_z: Nat| |_b: BlockAddr| |_u| |_o| |ok| ok;
         opened
     };
     books_of(
@@ -11613,31 +11883,43 @@ logic fn agrees_swap(
             let k: @(blk_ok((v.blocks)(i), (x.blk)(i))) = books_blk(v, x, h, i);
             prove!(_) by |g: Goal| g.substitute().check()
         },
-        |b: Addr| {
+        |b: BlockAddr| {
             let k: @(byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b))) = books_byte(v, x, h, b);
             prove!(_) by |g: Goal| g.substitute().check()
         },
         |l: Loc| {
             let ok: @(
-                cell_ok((v.blocks)(l.addr().blk), (w.recs)(l), l.addr().off, (y.cell)(l))
+                cell_ok(
+                    (v.blocks)(l.block_addr().blk),
+                    (w.recs)(l),
+                    l.block_addr().off,
+                    (y.cell)(l),
+                )
             ) = if same(a, l) {
                 let t: @(same(a, l) === true) = _;
                 let found: @(
                     cell_ok(
-                        (v.blocks)(a.addr().blk),
+                        (v.blocks)(a.block_addr().blk),
                         s1,
-                        a.addr().off,
+                        a.block_addr().off,
                         CellSides::whole(sz, al, s1),
                     )
                 ) =
-                    CellSides::whole_ok((v.blocks)(a.addr().blk), s1, a.addr().off, sz, al, _);
+                    CellSides::whole_ok(
+                        (v.blocks)(a.block_addr().blk),
+                        s1,
+                        a.block_addr().off,
+                        sz,
+                        al,
+                        _,
+                    );
                 let one =
                     logical::subst(
                         sym(ea),
                         |q: Option<Rec>| cell_ok(
-                            (v.blocks)(a.addr().blk),
+                            (v.blocks)(a.block_addr().blk),
                             q,
-                            a.addr().off,
+                            a.block_addr().off,
                             CellSides::whole(sz, al, s1),
                         ),
                         found,
@@ -11648,9 +11930,9 @@ logic fn agrees_swap(
                     logical::subst(
                         sym(own),
                         |q: CellSides| cell_ok(
-                            (v.blocks)(a.addr().blk),
+                            (v.blocks)(a.block_addr().blk),
                             (w.recs)(a),
-                            a.addr().off,
+                            a.block_addr().off,
                             q,
                         ),
                         one,
@@ -11658,9 +11940,9 @@ logic fn agrees_swap(
                 logical::subst(
                     same_eq(a, l, t),
                     |q: Loc| cell_ok(
-                        (v.blocks)(q.addr().blk),
+                        (v.blocks)(q.block_addr().blk),
                         (w.recs)(q),
-                        q.addr().off,
+                        q.block_addr().off,
                         (y.cell)(q),
                     ),
                     two,
@@ -11677,9 +11959,9 @@ logic fn agrees_swap(
                     logical::subst(
                         logical::trans(old, sym(new)),
                         |q: CellSides| cell_ok(
-                            (v.blocks)(l.addr().blk),
+                            (v.blocks)(l.block_addr().blk),
                             (v.recs)(l),
-                            l.addr().off,
+                            l.block_addr().off,
                             q,
                         ),
                         k,
@@ -11687,9 +11969,9 @@ logic fn agrees_swap(
                 logical::subst(
                     sym(seen),
                     |q: Option<Rec>| cell_ok(
-                        (v.blocks)(l.addr().blk),
+                        (v.blocks)(l.block_addr().blk),
                         q,
-                        l.addr().off,
+                        l.block_addr().off,
                         (y.cell)(l),
                     ),
                     one,
@@ -11698,9 +11980,9 @@ logic fn agrees_swap(
             logical::subst(
                 sym(eb),
                 |q: Nat -> Option<Block>| cell_ok(
-                    q(l.addr().blk),
+                    q(l.block_addr().blk),
                     (w.recs)(l),
-                    l.addr().off,
+                    l.block_addr().off,
                     (y.cell)(l),
                 ),
                 ok,
@@ -11766,13 +12048,13 @@ logic fn empty_misses_in(
 
 // The claims to two ranges side by side are the claim to both together.
 logic fn fill_split(
-    a: Addr,
-    b: Addr,
+    a: BlockAddr,
+    b: BlockAddr,
     k: Nat,
     m: Nat,
     al: Nat,
     c: Carve,
-    next: @(b === Addr { blk: a.blk, off: a.off + k }),
+    next: @(b === BlockAddr { blk: a.blk, off: a.off + k }),
     left: @(0 < k),
     right: @(0 < m),
 ) -> @(hjoin(fill(a, k, al, c), fill(b, m, al, c)) === fill(a, k + m, al, c)) {
@@ -11785,7 +12067,7 @@ logic fn fill_split(
         |_i: Nat| {
             BlkPart::none_left(BlkPart::Nothing)
         },
-        |d: Addr| {
+        |d: BlockAddr| {
             split_byte(a, b, k, m, al, c, d, next, left, right)
         },
         |_l: Loc| {
@@ -11795,14 +12077,14 @@ logic fn fill_split(
 }
 
 logic fn split_byte(
-    a: Addr,
-    b: Addr,
+    a: BlockAddr,
+    b: BlockAddr,
     k: Nat,
     m: Nat,
     al: Nat,
     c: Carve,
-    d: Addr,
-    next: @(b === Addr { blk: a.blk, off: a.off + k }),
+    d: BlockAddr,
+    next: @(b === BlockAddr { blk: a.blk, off: a.off + k }),
     left: @(0 < k),
     right: @(0 < m),
 ) -> @(
@@ -11852,12 +12134,12 @@ logic fn real_some(n: Nat, h: @(0 < n)) -> @(real(n) === 1) {
 // A byte is in one of two ranges side by side exactly when it is in both
 // together, and never in both of them.
 logic fn split_covers(
-    a: Addr,
-    b: Addr,
+    a: BlockAddr,
+    b: BlockAddr,
     k: Nat,
     m: Nat,
-    d: Addr,
-    next: @(b === Addr { blk: a.blk, off: a.off + k }),
+    d: BlockAddr,
+    next: @(b === BlockAddr { blk: a.blk, off: a.off + k }),
     left: @(0 < k),
     right: @(0 < m),
 ) -> @(
@@ -11987,29 +12269,37 @@ logic fn typed_fit<T: ?Discard>(
     al: Nat,
     width: @(sz === layout_size<T>()),
     align: @(al === layout_align<T>()),
-    own: @((m.tags)(a.addr().blk) === typeid<Heap>()),
-    f: @(fits_in((view(m, typeid<Heap>()).blocks)(a.addr().blk), a.addr().off, sz, al)),
+    own: @((m.tags)(a.block_addr().blk) === typeid<Heap>()),
+    f: @(fits_in((view(m, typeid<Heap>()).blocks)(a.block_addr().blk), a.block_addr().off, sz, al)),
 ) -> @(typed::fits<T>(m, a)) {
-    let here: @(fits_in((m.raw.blocks)(a.addr().blk), a.addr().off, sz, al)) = prove!(_)
+    let here: @(fits_in((m.raw.blocks)(a.block_addr().blk), a.block_addr().off, sz, al)) = prove!(_)
         by |g: Goal| g.search(names!(flip, view_blocks_own));
     let sized =
         logical::subst(
             width,
-            |q: Nat| fits_in((m.raw.blocks)(a.addr().blk), a.addr().off, q, al),
+            |q: Nat| fits_in((m.raw.blocks)(a.block_addr().blk), a.block_addr().off, q, al),
             here,
         );
     let grained =
         logical::subst(
             align,
-            |q: Nat| fits_in((m.raw.blocks)(a.addr().blk), a.addr().off, layout_size<T>(), q),
+            |q: Nat| fits_in(
+                (m.raw.blocks)(a.block_addr().blk),
+                a.block_addr().off,
+                layout_size<T>(),
+                q,
+            ),
             sized,
         );
     typed::fits_of<T>(
         m,
         a,
-        fits_says((m.raw.blocks)(a.addr().blk), a.addr().off, layout_size<T>(), layout_align<T>())(
-            grained,
-        ),
+        fits_says(
+            (m.raw.blocks)(a.block_addr().blk),
+            a.block_addr().off,
+            layout_size<T>(),
+            layout_align<T>(),
+        )(grained),
     )
 }
 
@@ -12053,7 +12343,7 @@ logic fn empty_misses(
     sz: Nat,
     al: Nat,
     rest: HeapStake,
-    g: @((m.tags)(a.addr().blk) === typeid<Heap>()),
+    g: @((m.tags)(a.block_addr().blk) === typeid<Heap>()),
     h: @(
         agrees(
             view(m, typeid<Heap>()),
@@ -12068,8 +12358,8 @@ logic fn empty_misses(
                 (m.recs)(b) === Option::Some(r) ==> store_hits(a, sz, b, r.width) === false
     ) =
         |b: Loc| |r: Rec| |e: @((m.recs)(b) === Option::Some(r))| {
-            if decide!(a.addr().blk === b.addr().blk) {
-                let own: @((m.tags)(b.addr().blk) === typeid<Heap>()) = prove!(_)
+            if decide!(a.block_addr().blk === b.block_addr().blk) {
+                let own: @((m.tags)(b.block_addr().blk) === typeid<Heap>()) = prove!(_)
                     by |g: Goal| g.search(names!());
                 let other: @((v.recs)(b) === Option::Some(r)) = {
                     let known2 = view_recs_own(m, typeid<Heap>(), b, own);
@@ -12158,7 +12448,7 @@ impl Heap {
         rest: HeapStake,
         width: @(sz === layout_size<T>()),
         miss: @(typed::misses(m, a, layout_size<T>())),
-        g: @((m.tags)(a.addr().blk) === typeid<Heap>()),
+        g: @((m.tags)(a.block_addr().blk) === typeid<Heap>()),
         hv: @(
             hbooks(
                 view(m, typeid<Heap>()),
@@ -12235,7 +12525,7 @@ impl Heap {
             )
         ),
     ) -> @(
-        (m.tags)(a.addr().blk) === typeid<Heap>() && store(m, a, v, cp, stored(m, a, v, cp))
+        (m.tags)(a.block_addr().blk) === typeid<Heap>() && store(m, a, v, cp, stored(m, a, v, cp))
             && <Heap as Corp>::books(
                 view(stored(m, a, v, cp), typeid<Heap>()),
                 <HeapStake as Charter>::join(
@@ -12261,12 +12551,17 @@ impl Heap {
             );
         let cf = cell_facts(view(m, typeid<Heap>()), a, sz, al, Option::None, rest, says);
         let fa: @(
-            fits_in((view(m, typeid<Heap>()).blocks)(a.addr().blk), a.addr().off, sz, al)
+            fits_in(
+                (view(m, typeid<Heap>()).blocks)(a.block_addr().blk),
+                a.block_addr().off,
+                sz,
+                al,
+            )
         ) = _;
         let ra: @((view(m, typeid<Heap>()).recs)(a) === Option::None) = _;
-        if id_eq((m.tags)(a.addr().blk), typeid<Heap>()) {
-            let g: @((m.tags)(a.addr().blk) === typeid<Heap>()) =
-                id_eq_sound((m.tags)(a.addr().blk), typeid<Heap>(), _);
+        if id_eq((m.tags)(a.block_addr().blk), typeid<Heap>()) {
+            let g: @((m.tags)(a.block_addr().blk) === typeid<Heap>()) =
+                id_eq_sound((m.tags)(a.block_addr().blk), typeid<Heap>(), _);
             let fit = typed_fit<T>(m, a, sz, al, width, align, g, fa);
             let miss: @(typed::misses(m, a, layout_size<T>())) = {
                 let local: @(typed::misses(m, a, sz)) = empty_misses(m, a, sz, al, rest, g, says);
@@ -12277,13 +12572,13 @@ impl Heap {
             let post = Heap::cell_store_post(m, a, sz, al, v, cp, rest, width, miss, g, h2);
             _
         } else {
-            let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
-            let n: @((view(m, typeid<Heap>()).blocks)(a.addr().blk) === Option::None) =
-                view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
+            let d: @(id_eq((m.tags)(a.block_addr().blk), typeid<Heap>()) === false) = _;
+            let n: @((view(m, typeid<Heap>()).blocks)(a.block_addr().blk) === Option::None) =
+                view_blocks_other(m, typeid<Heap>(), a.block_addr().blk, d);
             let z: @(true === false) =
                 fits_none(
-                    (view(m, typeid<Heap>()).blocks)(a.addr().blk),
-                    a.addr().off,
+                    (view(m, typeid<Heap>()).blocks)(a.block_addr().blk),
+                    a.block_addr().off,
                     sz,
                     al,
                     n,
@@ -12354,7 +12649,7 @@ impl Heap {
             )
         ),
     ) -> @(
-        (m.tags)(a.addr().blk) === typeid<Heap>()
+        (m.tags)(a.block_addr().blk) === typeid<Heap>()
             && typed::take(m, a, v, cp, with_rec(m, a, Option::None))
             && <Heap as Corp>::books(
                 view(with_rec(m, a, Option::None), typeid<Heap>()),
@@ -12388,12 +12683,17 @@ impl Heap {
                 ),
             );
         let fa: @(
-            fits_in((view(m, typeid<Heap>()).blocks)(a.addr().blk), a.addr().off, sz, al)
+            fits_in(
+                (view(m, typeid<Heap>()).blocks)(a.block_addr().blk),
+                a.block_addr().off,
+                sz,
+                al,
+            )
         ) = _;
         let ra: @((view(m, typeid<Heap>()).recs)(a) === Option::Some(rec_of(v, cp))) = _;
-        if id_eq((m.tags)(a.addr().blk), typeid<Heap>()) {
-            let g: @((m.tags)(a.addr().blk) === typeid<Heap>()) =
-                id_eq_sound((m.tags)(a.addr().blk), typeid<Heap>(), _);
+        if id_eq((m.tags)(a.block_addr().blk), typeid<Heap>()) {
+            let g: @((m.tags)(a.block_addr().blk) === typeid<Heap>()) =
+                id_eq_sound((m.tags)(a.block_addr().blk), typeid<Heap>(), _);
             let fit = typed_fit<T>(m, a, sz, al, width, align, g, fa);
             let known2: @((m.recs)(a) === Option::Some(rec_of(v, cp))) = prove!(_)
                 by |g: Goal| g.learn(names!(view_recs_own)).check();
@@ -12438,13 +12738,13 @@ impl Heap {
                 );
             _
         } else {
-            let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
-            let n: @((view(m, typeid<Heap>()).blocks)(a.addr().blk) === Option::None) =
-                view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
+            let d: @(id_eq((m.tags)(a.block_addr().blk), typeid<Heap>()) === false) = _;
+            let n: @((view(m, typeid<Heap>()).blocks)(a.block_addr().blk) === Option::None) =
+                view_blocks_other(m, typeid<Heap>(), a.block_addr().blk, d);
             let z: @(true === false) =
                 fits_none(
-                    (view(m, typeid<Heap>()).blocks)(a.addr().blk),
-                    a.addr().off,
+                    (view(m, typeid<Heap>()).blocks)(a.block_addr().blk),
+                    a.block_addr().off,
                     sz,
                     al,
                     n,
@@ -12520,7 +12820,7 @@ logic fn cells_fit<T: ?Discard>(
 
 logic fn carved_is(a: Loc, n: Nat, al: Nat, sz: Nat, cnt: Nat, r: HeapStake, rest: HeapStake) -> @(
     carved(a, n, al, sz, cnt, r, rest)
-        === hjoin(r, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest))
+        === hjoin(r, hjoin(fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)), rest))
 ) {
     prove!(carved(a, n, al, sz, cnt, r, rest) === unfold!(carved(a, n, al, sz, cnt, r, rest)))
 }
@@ -12532,31 +12832,31 @@ logic fn carve_exchange<T: ?Discard>(
     count: Nat,
     slots: List<Snap<Slot<T>>>,
     power: @(is_pow2(al)),
-    enough: @(layout_align<T>() <= typed::common_align(al, a.addr().off)),
+    enough: @(layout_align<T>() <= typed::common_align(al, a.block_addr().off)),
     size: @(layout_size<T>() * count === n),
     length: @(len(slots) === count),
     empty: @(every_is(slots, emptied<T>())),
 ) -> @(
     exchanges<Heap>(
-        fill(a.addr(), n, al, Carve::Raw),
+        fill(a.block_addr(), n, al, Carve::Raw),
         <HeapStake as Charter>::join(
             run_of<T>(a, slots),
-            fill(a.addr(), n, al, Carve::Cells(a, layout_size<T>(), count)),
+            fill(a.block_addr(), n, al, Carve::Cells(a, layout_size<T>(), count)),
         ),
     )
 ) {
     let fits: @(layout_size<T>() * len(slots) === n) =
         logical::subst(sym(length), |q: Nat| layout_size<T>() * q === n, size);
-    let placed = cells_fit<T>(al, a.addr().off, power, enough);
-    let base: @(typed::multiple(a.addr().off, layout_align<T>())) = _;
+    let placed = cells_fit<T>(al, a.block_addr().off, power, enough);
+    let base: @(typed::multiple(a.block_addr().off, layout_align<T>())) = _;
     let r = run_of<T>(a, slots);
-    let under = fill(a.addr(), n, al, Carve::Cells(a, layout_size<T>(), len(slots)));
-    let done: @(exchanges<Heap>(fill(a.addr(), n, al, Carve::Raw), hjoin(r, under))) =
+    let under = fill(a.block_addr(), n, al, Carve::Cells(a, layout_size<T>(), len(slots)));
+    let done: @(exchanges<Heap>(fill(a.block_addr(), n, al, Carve::Raw), hjoin(r, under))) =
         exchanges_by<Heap>(
-            fill(a.addr(), n, al, Carve::Raw),
+            fill(a.block_addr(), n, al, Carve::Raw),
             hjoin(r, under),
             |v: View| |rest: HeapStake| |
-                h: @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+                h: @(hbooks(v, hjoin(fill(a.block_addr(), n, al, Carve::Raw), rest))),
             | {
                 let cut: @(hbooks(v, carved(a, n, al, layout_size<T>(), len(slots), r, rest))) =
                     hcarve(
@@ -12572,7 +12872,7 @@ logic fn carve_exchange<T: ?Discard>(
                         fits,
                         typed::block_alignment<T>(al, power, _),
                         |j: Nat| typed::multiple_add(
-                            a.addr().off,
+                            a.block_addr().off,
                             j * layout_size<T>(),
                             layout_align<T>(),
                             base,
@@ -12595,10 +12895,10 @@ logic fn carve_exchange<T: ?Discard>(
     logical::subst(
         length,
         |q: Nat| exchanges<Heap>(
-            fill(a.addr(), n, al, Carve::Raw),
+            fill(a.block_addr(), n, al, Carve::Raw),
             <HeapStake as Charter>::join(
                 r,
-                fill(a.addr(), n, al, Carve::Cells(a, layout_size<T>(), q)),
+                fill(a.block_addr(), n, al, Carve::Cells(a, layout_size<T>(), q)),
             ),
         ),
         done,
@@ -12624,10 +12924,10 @@ logic fn restore_exchange<T: ?Discard>(
         j
             === <HeapStake as Charter>::join(
                 run_of<T>(a, slots),
-                fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)),
+                fill(a.block_addr(), n, al, Carve::Cells(a, sz, cnt)),
             )
     ),
-) -> @(exchanges<Heap>(j, fill(a.addr(), n, al, Carve::Raw))) {
+) -> @(exchanges<Heap>(j, fill(a.block_addr(), n, al, Carve::Raw))) {
     let cells: @(cnt === len(slots)) = logical::trans(number, sym(length));
     let width: @(layout_size<T>() * len(slots) === n) =
         logical::subst(
@@ -12636,11 +12936,11 @@ logic fn restore_exchange<T: ?Discard>(
             logical::subst(size, |q: Nat| q * cnt === n, fits),
         );
     let r = run_of<T>(a, slots);
-    let under = fill(a.addr(), n, al, Carve::Cells(a, layout_size<T>(), len(slots)));
-    let done: @(exchanges<Heap>(hjoin(r, under), fill(a.addr(), n, al, Carve::Raw))) =
+    let under = fill(a.block_addr(), n, al, Carve::Cells(a, layout_size<T>(), len(slots)));
+    let done: @(exchanges<Heap>(hjoin(r, under), fill(a.block_addr(), n, al, Carve::Raw))) =
         exchanges_by<Heap>(
             hjoin(r, under),
-            fill(a.addr(), n, al, Carve::Raw),
+            fill(a.block_addr(), n, al, Carve::Raw),
             |v: View| |rest: HeapStake| |h: @(hbooks(v, hjoin(hjoin(r, under), rest)))| {
 
                 let same: @(
@@ -12671,18 +12971,19 @@ logic fn restore_exchange<T: ?Discard>(
     let first =
         logical::subst(
             size,
-            |q: Nat| j === hjoin(r, fill(a.addr(), n, al, Carve::Cells(a, q, cnt))),
+            |q: Nat| j === hjoin(r, fill(a.block_addr(), n, al, Carve::Cells(a, q, cnt))),
             joined,
         );
     let whole: @(j === hjoin(r, under)) =
         logical::subst(
             cells,
-            |q: Nat| j === hjoin(r, fill(a.addr(), n, al, Carve::Cells(a, layout_size<T>(), q))),
+            |q: Nat| j
+                === hjoin(r, fill(a.block_addr(), n, al, Carve::Cells(a, layout_size<T>(), q))),
             first,
         );
     logical::subst(
         stake_sym(whole),
-        |q: HeapStake| exchanges<Heap>(q, fill(a.addr(), n, al, Carve::Raw)),
+        |q: HeapStake| exchanges<Heap>(q, fill(a.block_addr(), n, al, Carve::Raw)),
         done,
     )
 }
@@ -12722,8 +13023,9 @@ fn reserve_system(size: usize, align: usize) -> Option<
         ptr: Ptr<u8>,
         fresh: Fresh<a, n, al, from>,
         h: @(
-            (n === size && al === align && from === SYS) && (ptr.loc() === a && aligned(a, align))
-                && same(cell_at(a.addr().blk, n, 0), a) === true
+            (n === size && al === align && from === SYS)
+                && (ptr.loc() === a && loc_aligned(a, align))
+                && same(cell_at(a.block_addr().blk, n, 0), a) === true
         ),
     ),
 >
@@ -12835,7 +13137,7 @@ logic fn one_cell_join(
         |_i: Nat| {
             _
         },
-        |_b: Addr| {
+        |_b: BlockAddr| {
             _
         },
         |l: Loc| {
@@ -12879,8 +13181,8 @@ logic fn observed_read<T: ?Discard>(
     p: CellSides,
     see: @(
         forall |w: View|
-            cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, p)
-                ==> fits_in((w.blocks)(a.addr().blk), a.addr().off, sz, al)
+            cell_ok((w.blocks)(a.block_addr().blk), (w.recs)(a), a.block_addr().off, p)
+                ==> fits_in((w.blocks)(a.block_addr().blk), a.block_addr().off, sz, al)
                     && (w.recs)(a) === Option::Some(rec_of(v, cp))
     ),
 ) -> @(corp::reads<Heap, T>(one_cell(a, p), a, v, cp)) {
@@ -12900,35 +13202,49 @@ logic fn observed_read<T: ?Discard>(
         | {
             let w = view(m, typeid<Heap>());
             let own: @(agrees(w, x)) = Heap::books_part(w, x, rest, h);
-            let here: @(cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, (x.cell)(a))) =
+            let here: @(
+                cell_ok(
+                    (w.blocks)(a.block_addr().blk),
+                    (w.recs)(a),
+                    a.block_addr().off,
+                    (x.cell)(a),
+                )
+            ) =
                 books_cell(w, x, own, a);
-            let seen: @(cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, p)) =
+            let seen: @(
+                cell_ok((w.blocks)(a.block_addr().blk), (w.recs)(a), a.block_addr().off, p)
+            ) =
                 logical::subst(
                     one_cell_at(a, p),
-                    |q: CellSides| cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, q),
+                    |q: CellSides| cell_ok(
+                        (w.blocks)(a.block_addr().blk),
+                        (w.recs)(a),
+                        a.block_addr().off,
+                        q,
+                    ),
                     here,
                 );
             let observed: @(
-                fits_in((w.blocks)(a.addr().blk), a.addr().off, sz, al)
+                fits_in((w.blocks)(a.block_addr().blk), a.block_addr().off, sz, al)
                     && (w.recs)(a) === Option::Some(rec_of(v, cp))
             ) =
                 see(w)(_);
-            let fa: @(fits_in((w.blocks)(a.addr().blk), a.addr().off, sz, al)) = _;
+            let fa: @(fits_in((w.blocks)(a.block_addr().blk), a.block_addr().off, sz, al)) = _;
             let ra: @((w.recs)(a) === Option::Some(rec_of(v, cp))) = _;
-            if id_eq((m.tags)(a.addr().blk), typeid<Heap>()) {
-                let g: @((m.tags)(a.addr().blk) === typeid<Heap>()) =
-                    id_eq_sound((m.tags)(a.addr().blk), typeid<Heap>(), _);
+            if id_eq((m.tags)(a.block_addr().blk), typeid<Heap>()) {
+                let g: @((m.tags)(a.block_addr().blk) === typeid<Heap>()) =
+                    id_eq_sound((m.tags)(a.block_addr().blk), typeid<Heap>(), _);
                 let fit = typed_fit<T>(m, a, sz, al, width, align, g, fa);
                 let known2: @((m.recs)(a) === Option::Some(rec_of(v, cp))) =
                     logical::trans(sym(view_recs_own(m, typeid<Heap>(), a, g)), ra);
                 let step = take_stored(m, a, v, cp, fit, known2);
                 _
             } else {
-                let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
-                let n: @((w.blocks)(a.addr().blk) === Option::None) =
-                    view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
+                let d: @(id_eq((m.tags)(a.block_addr().blk), typeid<Heap>()) === false) = _;
+                let n: @((w.blocks)(a.block_addr().blk) === Option::None) =
+                    view_blocks_other(m, typeid<Heap>(), a.block_addr().blk, d);
                 let z: @(true === false) =
-                    fits_none((w.blocks)(a.addr().blk), a.addr().off, sz, al, n, fa);
+                    fits_none((w.blocks)(a.block_addr().blk), a.block_addr().off, sz, al, n, fa);
                 unreachable(_)
             }
         },
@@ -13121,8 +13437,18 @@ logic fn portion_reads<T: ?Discard>(
             copyable<T>(),
             p,
             |w: View| |
-                h: @(cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, p)),
-            | part_sees((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, sz, al, r, f, side, h),
+                h: @(cell_ok((w.blocks)(a.block_addr().blk), (w.recs)(a), a.block_addr().off, p)),
+            | part_sees(
+                (w.blocks)(a.block_addr().blk),
+                (w.recs)(a),
+                a.block_addr().off,
+                sz,
+                al,
+                r,
+                f,
+                side,
+                h,
+            ),
         );
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -13751,19 +14077,33 @@ logic fn portion_extent<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Si
             h: @(<Heap as Corp>::books(w, <HeapStake as Charter>::join(x, rest))),
         | {
             let own: @(agrees(w, x)) = Heap::books_part(w, x, rest, h);
-            let here: @(cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, (x.cell)(a))) =
+            let here: @(
+                cell_ok(
+                    (w.blocks)(a.block_addr().blk),
+                    (w.recs)(a),
+                    a.block_addr().off,
+                    (x.cell)(a),
+                )
+            ) =
                 books_cell(w, x, own, a);
-            let seen: @(cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, p)) =
+            let seen: @(
+                cell_ok((w.blocks)(a.block_addr().blk), (w.recs)(a), a.block_addr().off, p)
+            ) =
                 logical::subst(
                     one_cell_at(a, p),
-                    |q: CellSides| cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, q),
+                    |q: CellSides| cell_ok(
+                        (w.blocks)(a.block_addr().blk),
+                        (w.recs)(a),
+                        a.block_addr().off,
+                        q,
+                    ),
                     here,
                 );
             let facts =
                 part_sees(
-                    (w.blocks)(a.addr().blk),
+                    (w.blocks)(a.block_addr().blk),
                     (w.recs)(a),
-                    a.addr().off,
+                    a.block_addr().off,
                     sz,
                     al,
                     r,
@@ -13771,13 +14111,13 @@ logic fn portion_extent<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Si
                     side,
                     _,
                 );
-            let fits: @(fits_in((w.blocks)(a.addr().blk), a.addr().off, sz, al)) = _;
+            let fits: @(fits_in((w.blocks)(a.block_addr().blk), a.block_addr().off, sz, al)) = _;
             corp::contains_of(
                 w,
                 a,
                 sz,
-                extent_of_fit((w.blocks)(a.addr().blk), a.addr().off, sz, al)(
-                    fits_says((w.blocks)(a.addr().blk), a.addr().off, sz, al)(fits),
+                extent_of_fit((w.blocks)(a.block_addr().blk), a.block_addr().off, sz, al)(
+                    fits_says((w.blocks)(a.block_addr().blk), a.block_addr().off, sz, al)(fits),
                 ),
             )
         },

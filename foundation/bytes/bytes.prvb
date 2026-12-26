@@ -12,7 +12,7 @@ use foundation::option::Option;
 
 // An address: a block and a byte offset (`mem.model`).
 #[derive(Logical, Copy)]
-pub struct Addr {
+pub struct BlockAddr {
     pub blk: Nat,
     pub off: Nat,
 }
@@ -24,7 +24,7 @@ pub struct Addr {
 pub enum AByte {
     Uninit,
     Data(u8),
-    Ptr(Addr, Nat),
+    Ptr(BlockAddr, Nat),
 }
 
 // Different numbers decide unequal.
@@ -167,10 +167,10 @@ pub logic fn fresh_bytes() -> Nat -> AByte {
 // access needs, as a number.
 #[derive(Logical, Copy)]
 pub enum Op {
-    Read(Addr, Nat, Nat),
-    Write(Addr, List<AByte>, Nat),
-    Copy(Addr, Addr, Nat),
-    WriteBytes(Addr, Nat, u8),
+    Read(BlockAddr, Nat, Nat),
+    Write(BlockAddr, List<AByte>, Nat),
+    Copy(BlockAddr, BlockAddr, Nat),
+    WriteBytes(BlockAddr, Nat, u8),
     // effects of the environment
     Birth(Nat, Nat),
     Retire(Nat),
@@ -194,7 +194,7 @@ pub logic fn replicate(x: AByte, n: Nat) -> List<AByte> {
 }
 
 // The ranges `[a, a + n)` and `[b, b + n)` do not overlap.
-pub logic fn apart(a: Addr, b: Addr, n: Nat) -> bool {
+pub logic fn apart(a: BlockAddr, b: BlockAddr, n: Nat) -> bool {
     decide!(a.blk !== b.blk || a.off + n <= b.off || b.off + n <= a.off)
 }
 

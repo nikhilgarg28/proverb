@@ -37,7 +37,7 @@ use foundation::mem::{
     is_full,
     Frac,
     Loc,
-    aligned,
+    loc_aligned,
     layout_align,
     layout_align_is_pow2,
     layout_size,
@@ -49,7 +49,7 @@ use std::loans::{Lent, Loans};
 use std::marker::Phantom;
 use std::mem::representation::{Encode, Decode};
 use std::perm::{Asset, Charter, Fungible};
-use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
+use foundation::bytes::{BlockAddr, Block, fresh_bytes, ne_decide};
 use foundation::corp;
 use foundation::corp::{
     Corp,
@@ -265,7 +265,7 @@ impl Corp for Heap {
 
     logic fn books(v: View, x: HeapStake) -> Prop;
 
-    logic fn born(a: Addr, n: Nat, al: Nat) -> HeapStake;
+    logic fn born(a: BlockAddr, n: Nat, al: Nat) -> HeapStake;
 
     logic fn books_empty() -> @(Self::books(corp::nothing(), <Self::Stake as Charter>::empty()));
 
@@ -284,7 +284,7 @@ impl Corp for Heap {
     ) -> @(
         Self::books(
             put_fresh(v, i, n, al),
-            <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
         )
     );
 
@@ -297,7 +297,7 @@ impl Corp for Heap {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(Self::books(drop_block(v, i), x));
@@ -311,7 +311,7 @@ impl Corp for Heap {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(matches!((v.blocks)(i), Option::Some(_)));

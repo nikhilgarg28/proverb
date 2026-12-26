@@ -96,7 +96,7 @@ pub fn align_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_align<T>()));
 
 // An address and a location are layer 0's and layer 1's (RFC 0082
 // `mach.model`).
-pub use foundation::bytes::Addr;
+pub use foundation::bytes::BlockAddr;
 pub use foundation::typed::Loc;
 
 // A fraction of a cell (RFC 0082 `heap.grant`).
@@ -107,14 +107,14 @@ pub struct Frac {
 }
 
 // A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
-// `p.loc.addr() === p.addr()`.
+// `p.loc.block_addr() === p.block_addr()`.
 impl<T: ?Discard> Ptr<T> {
     pub logic fn loc(self) -> Loc {
         ..
     }
 
-    pub logic fn addr(self) -> Addr {
-        self.loc().addr()
+    pub logic fn block_addr(self) -> BlockAddr {
+        self.loc().block_addr()
     }
 }
 
@@ -131,7 +131,7 @@ pub logic fn is_full(f: Frac) -> bool {
 }
 
 // `a` is aligned to `al` (RFC 0082 `mach.model`).
-pub logic fn aligned(a: Loc, al: Nat) -> Prop {
+pub logic fn loc_aligned(a: Loc, al: Nat) -> Prop {
     ..
 }
 

@@ -10561,7 +10561,7 @@ fn step<T: ?Discard, a: Loc, n: Nat>(
     p: Ptr<T>, run: &Grants<T, a, n, FULL>, i: usize,
 ) -> (q: Ptr<T>)
     needs(@(p.loc() === a), @(i < n))
-    gives(@(q.loc() === a.elem<T>(i)), @(q.addr() === a.elem<T>(i).addr()))
+    gives(@(q.loc() === a.elem<T>(i)), @(q.block_addr() === a.elem<T>(i).block_addr()))
 {
     p.add(&run, i)
 }

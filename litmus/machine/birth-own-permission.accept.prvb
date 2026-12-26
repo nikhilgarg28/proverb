@@ -6,11 +6,11 @@
 // no Share, so no memory is born into a Corp: only this module's own
 // trusted declarations can use the register.
 #[derive(Phantom, !Discard)]
-pub struct Reg<a: Addr> { _seal: () }
+pub struct Reg<a: BlockAddr> { _seal: () }
 
 use "uart.h" {
     trusted "returns the device's status register, which only this module uses"
-    fn uart_status() -> (a: Addr, p: Ptr<u32>, r: Reg<a>) gives(@(p.addr === a));
+    fn uart_status() -> (a: BlockAddr, p: Ptr<u32>, r: Reg<a>) gives(@(p.addr === a));
 }
 
 pub fn open() -> u32 {

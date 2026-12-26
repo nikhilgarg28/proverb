@@ -25,7 +25,7 @@ impl<const N: usize, const ALIGN: usize> ScopeMut for MemBlock<N, ALIGN> {
     fn enter(&mut self) -> (a: Loc, p: Ptr<u8>)
         gives(
             Fresh<a, N, ALIGN, INLINE>,
-            @(p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
+            @(p.loc() === a && loc_aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
         )
     {
         let fits = self.fits;
@@ -43,7 +43,7 @@ fn enter_inline<const N: usize, const ALIGN: usize>(place: &mut MemBlock<N, ALIG
     a: Loc,
     p: Ptr<u8>,
     block: Fresh<a, N, ALIGN, INLINE>,
-    at: @(p.loc() === a && aligned(a, ALIGN)),
+    at: @(p.loc() === a && loc_aligned(a, ALIGN)),
 );
 
 #[attr(Lang { item: "mem.leave_inline" })]

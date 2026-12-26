@@ -4,7 +4,7 @@
 
 use foundation::corp::{AllocId, Corp, Fresh, adopt, clean_on_return, release};
 use foundation::logical::Nat;
-use foundation::mem::{Addr, Loc};
+use foundation::mem::{BlockAddr, Loc};
 use foundation::perm::Charter;
 
 #[attr(Erase)]
@@ -12,7 +12,7 @@ fn cycle<S: Charter, K: Corp<Stake = S>, a: Loc, n: Nat, al: Nat, from: AllocId>
     x: S,
     f: Fresh<a, n, al, from>,
 ) -> Fresh<a, n, al, from>
-    needs(@(x === K::born(Addr { blk: a.addr().blk, off: 0 }, n, al)), @(clean_on_return<K>(a.addr().blk, x)))
+    needs(@(x === K::born(BlockAddr { blk: a.block_addr().blk, off: 0 }, n, al)), @(clean_on_return<K>(a.block_addr().blk, x)))
 {
     let (born, claim, _start) = adopt<S, K>(a, n, al, from, x, f);
     release(born, claim)

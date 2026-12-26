@@ -6,7 +6,7 @@
 // its blocks and of the join of the stakes of its live claims.
 
 use foundation::proof::Goal;
-use foundation::bytes::{Addr, Block, fresh_bytes, upd, upd_other, upd_same};
+use foundation::bytes::{BlockAddr, Block, fresh_bytes, upd, upd_other, upd_same};
 use foundation::logical::{Nat, Snap};
 use foundation::mem::layout_size;
 use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, typeid, id_eq, id_eq_of};
@@ -43,7 +43,7 @@ pub logic fn view(m: Mem, t: TypeId) -> View {
         } else {
             Option::None
         },
-        recs: |a: Loc| if id_eq((m.tags)(a.addr().blk), t) {
+        recs: |a: Loc| if id_eq((m.tags)(a.block_addr().blk), t) {
             (m.recs)(a)
         } else {
             Option::None
@@ -65,7 +65,7 @@ pub logic fn view_blocks_at(m: Mem, t: TypeId, i: Nat) -> @(
 
 pub logic fn view_recs_at(m: Mem, t: TypeId, l: Loc) -> @(
     (view(m, t).recs)(l)
-        === if id_eq((m.tags)(l.addr().blk), t) {
+        === if id_eq((m.tags)(l.block_addr().blk), t) {
             (m.recs)(l)
         } else {
             Option::None
@@ -90,9 +90,12 @@ pub logic fn view_blocks_other(
     prove!(_) by |g: Goal| g.search(names!(view_blocks_at))
 }
 
-pub logic fn view_recs_own(m: Mem, t: TypeId, l: Loc, g: @((m.tags)(l.addr().blk) === t)) -> @(
-    (view(m, t).recs)(l) === (m.recs)(l)
-) {
+pub logic fn view_recs_own(
+    m: Mem,
+    t: TypeId,
+    l: Loc,
+    g: @((m.tags)(l.block_addr().blk) === t),
+) -> @((view(m, t).recs)(l) === (m.recs)(l)) {
     prove!(_) by |g: Goal| g.search(names!(view_recs_at, id_eq_of))
 }
 
@@ -121,7 +124,7 @@ pub logic fn view_rec_same(
     a: Loc,
     r: Option<Rec>,
     t: TypeId,
-    g: @((m.tags)(a.addr().blk) === t),
+    g: @((m.tags)(a.block_addr().blk) === t),
 ) -> @((view(with_rec(m, a, r), t).recs)(a) === r) {
     prove!(_)
         by |g: Goal| g.simplify(names!(view_recs_at, with_rec_tags, with_rec_same, id_eq_of))
@@ -149,7 +152,7 @@ pub logic fn put_fresh(v: View, i: Nat, n: Nat, al: Nat) -> View {
 pub logic fn drop_block(v: View, i: Nat) -> View {
     View {
         blocks: upd(v.blocks, i, Option::None),
-        recs: |a: Loc| if decide!(a.addr().blk === i) {
+        recs: |a: Loc| if decide!(a.block_addr().blk === i) {
             Option::None
         } else {
             (v.recs)(a)
@@ -206,24 +209,24 @@ pub logic fn drop_block_other(v: View, i: Nat, j: Nat, d: @(i !== j)) -> @(
     upd_other(v.blocks, i, Option::None, j, d)
 }
 
-pub logic fn drop_block_in(v: View, i: Nat, l: Loc, e: @(l.addr().blk === i)) -> @(
+pub logic fn drop_block_in(v: View, i: Nat, l: Loc, e: @(l.block_addr().blk === i)) -> @(
     (drop_block(v, i).recs)(l) === Option::None
 ) {
     prove!(_) by |g: Goal| g.simplify(names!(drop_block)).check()
 }
 
-pub logic fn drop_block_out(v: View, i: Nat, l: Loc, d: @(l.addr().blk !== i)) -> @(
+pub logic fn drop_block_out(v: View, i: Nat, l: Loc, d: @(l.block_addr().blk !== i)) -> @(
     (drop_block(v, i).recs)(l) === (v.recs)(l)
 ) {
     let known: @(
         (drop_block(v, i).recs)(l)
-            === if decide!(l.addr().blk === i) {
+            === if decide!(l.block_addr().blk === i) {
                 Option::None
             } else {
                 (v.recs)(l)
             }
     ) = prove!(_) by |g: Goal| g.substitute().check();
-    let known2: @(decide!(l.addr().blk === i) === false) = prove!(_)
+    let known2: @(decide!(l.block_addr().blk === i) === false) = prove!(_)
         by |g: Goal| g.substitute().check();
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -240,7 +243,7 @@ pub trait Corp: Typed where Self::Stake: Charter {
     logic fn books(v: View, x: Self::Stake) -> Prop;
 
     // The stake a birth of `n` bytes aligned to `al` at `a` hands out.
-    logic fn born(a: Addr, n: Nat, al: Nat) -> Self::Stake;
+    logic fn born(a: BlockAddr, n: Nat, al: Nat) -> Self::Stake;
 
     // The laws (the Lean model's `Corp`; RFC 0082 `corp.trait`). None says
     // that the books hold with a stake missing: a `Holding` is linear, and
@@ -266,7 +269,7 @@ pub trait Corp: Typed where Self::Stake: Charter {
     ) -> @(
         Self::books(
             put_fresh(v, i, n, al),
-            <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
         )
     );
 
@@ -280,7 +283,7 @@ pub trait Corp: Typed where Self::Stake: Charter {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(Self::books(drop_block(v, i), x));
@@ -296,7 +299,7 @@ pub trait Corp: Typed where Self::Stake: Charter {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(matches!((v.blocks)(i), Option::Some(_)));
@@ -461,7 +464,7 @@ pub logic fn stores<K: Corp, T: ?Discard>(
         forall |rest: <K as Corp>::Stake|
             K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                 ==> (
-                    (m.tags)(a.addr().blk) === typeid<K>()
+                    (m.tags)(a.block_addr().blk) === typeid<K>()
                         && store(m, a, v, cp, stored(m, a, v, cp))
                         && K::books(
                             view(stored(m, a, v, cp), typeid<K>()),
@@ -485,7 +488,7 @@ pub logic fn takes<K: Corp, T: ?Discard>(
         forall |rest: <K as Corp>::Stake|
             K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                 ==> (
-                    (m.tags)(a.addr().blk) === typeid<K>()
+                    (m.tags)(a.block_addr().blk) === typeid<K>()
                         && take(m, a, v, cp, with_rec(m, a, Option::None))
                         && K::books(
                             view(with_rec(m, a, Option::None), typeid<K>()),
@@ -507,7 +510,7 @@ pub logic fn reads<K: Corp, T: ?Discard>(
         forall |rest: <K as Corp>::Stake|
             K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                 ==> (
-                    (m.tags)(a.addr().blk) === typeid<K>()
+                    (m.tags)(a.block_addr().blk) === typeid<K>()
                         && take(m, a, v, cp, with_rec(m, a, Option::None))
                 )
 }
@@ -527,7 +530,7 @@ pub logic fn writes<K: Corp, T: ?Discard>(
         forall |rest: <K as Corp>::Stake|
             K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                 ==> (
-                    (m.tags)(a.addr().blk) === typeid<K>()
+                    (m.tags)(a.block_addr().blk) === typeid<K>()
                         && take(m, a, old, cp, with_rec(m, a, Option::None))
                         && store(
                             with_rec(m, a, Option::None),
@@ -554,7 +557,7 @@ pub logic fn reads_of<K: Corp, T: ?Discard>(
             forall |rest: <K as Corp>::Stake|
                 K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        (m.tags)(a.addr().blk) === typeid<K>()
+                        (m.tags)(a.block_addr().blk) === typeid<K>()
                             && take(m, a, v, cp, with_rec(m, a, Option::None))
                     )
     ),
@@ -574,7 +577,7 @@ pub logic fn writes_of<K: Corp, T: ?Discard>(
             forall |rest: <K as Corp>::Stake|
                 K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        (m.tags)(a.addr().blk) === typeid<K>()
+                        (m.tags)(a.block_addr().blk) === typeid<K>()
                             && take(m, a, old, cp, with_rec(m, a, Option::None))
                             && store(
                                 with_rec(m, a, Option::None),
@@ -606,7 +609,7 @@ pub logic fn reads_from_take<K: Corp, T: ?Discard>(
             forall |rest: <K as Corp>::Stake|
                 K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        (m.tags)(a.addr().blk) === typeid<K>()
+                        (m.tags)(a.block_addr().blk) === typeid<K>()
                             && take(m, a, v, cp, with_rec(m, a, Option::None))
                             && K::books(
                                 view(with_rec(m, a, Option::None), typeid<K>()),
@@ -634,7 +637,7 @@ pub logic fn replaces<K: Corp, T: ?Discard, U: ?Discard>(
         forall |rest: <K as Corp>::Stake|
             K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                 ==> (
-                    (m.tags)(a.addr().blk) === typeid<K>()
+                    (m.tags)(a.block_addr().blk) === typeid<K>()
                         && take(m, a, old, before, with_rec(m, a, Option::None))
                         && store(
                             with_rec(m, a, Option::None),
@@ -669,7 +672,7 @@ pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
             forall |rest: <K as Corp>::Stake|
                 K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        (m.tags)(a.addr().blk) === typeid<K>()
+                        (m.tags)(a.block_addr().blk) === typeid<K>()
                             && take(m, a, old, before, with_rec(m, a, Option::None))
                             && K::books(
                                 view(with_rec(m, a, Option::None), typeid<K>()),
@@ -682,7 +685,7 @@ pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
             forall |rest: <K as Corp>::Stake|
                 K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(mid, rest))
                     ==> (
-                        (m.tags)(a.addr().blk) === typeid<K>()
+                        (m.tags)(a.block_addr().blk) === typeid<K>()
                             && store(m, a, v, after, stored(m, a, v, after))
                             && K::books(
                                 view(stored(m, a, v, after), typeid<K>()),
@@ -695,7 +698,7 @@ pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
             ok: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
         | {
             let removed: @(
-                (m.tags)(a.addr().blk) === typeid<K>()
+                (m.tags)(a.block_addr().blk) === typeid<K>()
                     && take(m, a, old, before, with_rec(m, a, Option::None))
                     && K::books(
                         view(with_rec(m, a, Option::None), typeid<K>()),
@@ -710,7 +713,7 @@ pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
                 )
             ) = _;
             let installed: @(
-                (with_rec(m, a, Option::None).tags)(a.addr().blk) === typeid<K>()
+                (with_rec(m, a, Option::None).tags)(a.block_addr().blk) === typeid<K>()
                     && store(
                         with_rec(m, a, Option::None),
                         a,
@@ -791,7 +794,7 @@ pub logic fn takes_frame<K: Corp, T: ?Discard>(
             forall |rest: <K as Corp>::Stake|
                 K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        (m.tags)(a.addr().blk) === typeid<K>()
+                        (m.tags)(a.block_addr().blk) === typeid<K>()
                             && take(m, a, v, cp, with_rec(m, a, Option::None))
                             && K::books(
                                 view(with_rec(m, a, Option::None), typeid<K>()),
@@ -841,7 +844,7 @@ pub logic fn takes_frame<K: Corp, T: ?Discard>(
                 )
             };
             let after: @(
-                (m.tags)(a.addr().blk) === typeid<K>()
+                (m.tags)(a.block_addr().blk) === typeid<K>()
                     && take(m, a, v, cp, with_rec(m, a, Option::None))
                     && K::books(
                         view(with_rec(m, a, Option::None), typeid<K>()),
@@ -854,7 +857,7 @@ pub logic fn takes_frame<K: Corp, T: ?Discard>(
                 access(m)(<<K as Corp>::Stake as Charter>::join(frame, rest))(before);
             foundation::logical::subst(
                 foundation::logical::sym(<<K as Corp>::Stake as Charter>::assoc(y, frame, rest)),
-                |q: <K as Corp>::Stake| (m.tags)(a.addr().blk) === typeid<K>()
+                |q: <K as Corp>::Stake| (m.tags)(a.block_addr().blk) === typeid<K>()
                     && take(m, a, v, cp, with_rec(m, a, Option::None))
                     && K::books(view(with_rec(m, a, Option::None), typeid<K>()), q),
                 after,
@@ -885,7 +888,7 @@ pub logic fn stores_frame<K: Corp, T: ?Discard>(
             forall |rest: <K as Corp>::Stake|
                 K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        (m.tags)(a.addr().blk) === typeid<K>()
+                        (m.tags)(a.block_addr().blk) === typeid<K>()
                             && store(m, a, v, cp, stored(m, a, v, cp))
                             && K::books(
                                 view(stored(m, a, v, cp), typeid<K>()),
@@ -935,7 +938,8 @@ pub logic fn stores_frame<K: Corp, T: ?Discard>(
                 )
             };
             let after: @(
-                (m.tags)(a.addr().blk) === typeid<K>() && store(m, a, v, cp, stored(m, a, v, cp))
+                (m.tags)(a.block_addr().blk) === typeid<K>()
+                    && store(m, a, v, cp, stored(m, a, v, cp))
                     && K::books(
                         view(stored(m, a, v, cp), typeid<K>()),
                         <<K as Corp>::Stake as Charter>::join(
@@ -947,7 +951,7 @@ pub logic fn stores_frame<K: Corp, T: ?Discard>(
                 access(m)(<<K as Corp>::Stake as Charter>::join(frame, rest))(before);
             foundation::logical::subst(
                 foundation::logical::sym(<<K as Corp>::Stake as Charter>::assoc(y, frame, rest)),
-                |q: <K as Corp>::Stake| (m.tags)(a.addr().blk) === typeid<K>()
+                |q: <K as Corp>::Stake| (m.tags)(a.block_addr().blk) === typeid<K>()
                     && store(m, a, v, cp, stored(m, a, v, cp))
                     && K::books(view(stored(m, a, v, cp), typeid<K>()), q),
                 after,
@@ -968,7 +972,7 @@ pub logic fn stores_of<K: Corp, T: ?Discard>(
             forall |rest: <K as Corp>::Stake|
                 K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        (m.tags)(a.addr().blk) === typeid<K>()
+                        (m.tags)(a.block_addr().blk) === typeid<K>()
                             && store(m, a, v, cp, stored(m, a, v, cp))
                             && K::books(
                                 view(stored(m, a, v, cp), typeid<K>()),
@@ -992,7 +996,7 @@ pub logic fn takes_of<K: Corp, T: ?Discard>(
             forall |rest: <K as Corp>::Stake|
                 K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        (m.tags)(a.addr().blk) === typeid<K>()
+                        (m.tags)(a.block_addr().blk) === typeid<K>()
                             && take(m, a, v, cp, with_rec(m, a, Option::None))
                             && K::books(
                                 view(with_rec(m, a, Option::None), typeid<K>()),
@@ -1038,8 +1042,8 @@ pub fn take_at<T: ?Discard, S: Charter, K: Corp<Stake = S>, x: S, v: Snap<T>, y:
 // Pointer arithmetic needs a live extent. It does not need an initialized
 // value. A zero-width element may lie exactly at the end of the block.
 pub logic fn contains(v: View, a: Loc, size: Nat) -> Prop {
-    match (v.blocks)(a.addr().blk) {
-        Option::Some(b) => b.live === true && a.addr().off + size <= b.size,
+    match (v.blocks)(a.block_addr().blk) {
+        Option::Some(b) => b.live === true && a.block_addr().off + size <= b.size,
         Option::None => true === false,
     }
 }
@@ -1049,8 +1053,8 @@ pub logic fn contains_of(
     a: Loc,
     size: Nat,
     h: @(
-        match (v.blocks)(a.addr().blk) {
-            Option::Some(b) => b.live === true && a.addr().off + size <= b.size,
+        match (v.blocks)(a.block_addr().blk) {
+            Option::Some(b) => b.live === true && a.block_addr().off + size <= b.size,
             Option::None => true === false,
         }
     ),
@@ -1139,7 +1143,7 @@ pub logic fn clean_on_return<K: Corp>(i: Nat, x: <K as Corp>::Stake) -> Prop {
     forall |v: View|
         forall |rest: <K as Corp>::Stake|
             K::books(v, <<K as Corp>::Stake as Charter>::join(rest, x))
-                ==> forall |l: Loc| l.addr().blk === i ==> (v.recs)(l) === Option::None
+                ==> forall |l: Loc| l.block_addr().blk === i ==> (v.recs)(l) === Option::None
 }
 
 pub logic fn clean_on_return_of<K: Corp>(
@@ -1149,7 +1153,7 @@ pub logic fn clean_on_return_of<K: Corp>(
         forall |v: View|
             forall |rest: <K as Corp>::Stake|
                 K::books(v, <<K as Corp>::Stake as Charter>::join(rest, x))
-                    ==> forall |l: Loc| l.addr().blk === i ==> (v.recs)(l) === Option::None
+                    ==> forall |l: Loc| l.block_addr().blk === i ==> (v.recs)(l) === Option::None
     ),
 ) -> @(clean_on_return<K>(i, x)) {
     h
@@ -1183,8 +1187,8 @@ fn adopt<S: Charter, K: Corp<Stake = S>>(
     from: AllocId,
     x: S,
     f: Fresh<a, n, al, from>,
-) -> (born: Born<K, a, n, al, from>, claim: Holding<S, K, x>, start: @(a.addr().off === 0))
-    needs(@(x === K::born(Addr { blk: a.addr().blk, off: 0 }, n, al)));
+) -> (born: Born<K, a, n, al, from>, claim: Holding<S, K, x>, start: @(a.block_addr().off === 0))
+    needs(@(x === K::born(BlockAddr { blk: a.block_addr().blk, off: 0 }, n, al)));
 
 // Takes a block back from `K`, given the whole stake it was born with and
 // that no record is left in it.
@@ -1195,8 +1199,8 @@ fn release<S: Charter, K: Corp<Stake = S>, x: S, a: Loc, n: Nat, al: Nat, from: 
     claim: Holding<S, K, x>,
 ) -> Fresh<a, n, al, from>
     needs(
-        @(x === K::born(Addr { blk: a.addr().blk, off: 0 }, n, al)),
-        @(clean_on_return<K>(a.addr().blk, x)),
+        @(x === K::born(BlockAddr { blk: a.block_addr().blk, off: 0 }, n, al)),
+        @(clean_on_return<K>(a.block_addr().blk, x)),
     );
 
 // An empty block goes back to nobody.
@@ -1219,7 +1223,7 @@ pub logic fn reads_frame<K: Corp, T: ?Discard>(
             forall |rest: <K as Corp>::Stake|
                 K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        (m.tags)(a.addr().blk) === typeid<K>()
+                        (m.tags)(a.block_addr().blk) === typeid<K>()
                             && take(m, a, v, cp, with_rec(m, a, Option::None))
                     )
     ) = ok;
