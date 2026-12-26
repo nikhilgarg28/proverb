@@ -80,7 +80,7 @@ value.
 r[asm.arch]
 `foundation`, the crate below `std` (RFC 0082), has all that asm code is made of, so `std` uses asm
 code as any package does. `foundation::arch` has one module for each architecture that asm code can
-be written for: `x86_64`, and `aarch64` for little-endian targets. It declares the registers and
+be written for: `x86_64`, `aarch64` for little-endian targets, and `riscv64`. It declares the registers and
 their types, the instructions, and the logic fns that their contracts use. Its general registers are
 8 bytes wide, as `usize` is. The module exists only in a build for that architecture whose `usize`
 has 8 bytes.
@@ -189,6 +189,11 @@ other. Asm code declares such a name only for an alias that is this register.
 A register that asm code may not use has no name: the stack pointer, the program counter, segment
 and control registers, and any register that the platform reserves, such as `x18` on aarch64.
 
+On riscv64 the general registers have the names of the calling convention, as the assembler prints
+them: `ra`, `t0` to `t6`, `a0` to `a7`, and `s0` to `s11`. `x10` and `fp` are no names of a register
+there. `zero`, `sp`, `gp` and `tp` have none in asm code. There is no place `flags`, since the
+architecture has no flags, and no vector or float register yet.
+
 r[asm.reg.only]
 The compiler has to know at each point which register is meant. So a place of a register type that
 exists at run time is a register of an `asm` block, a part of `flags`, a parameter of an
@@ -239,6 +244,10 @@ mov32(&mut rdx, rcx);         // reject: nothing proves that this number fits in
 mov32(&mut rdx, rcx.u32());   // accept: its low half
 add(&mut rcx, r9);            // reject: nothing proves that r9 is `Set`
 ```
+
+On riscv64 no part of a register has a name. An instruction whose input is a `u32`, a `u16` or a
+`u8` reads the lowest bits of the register and ignores those above, so `a1.u32()` stands there as
+`a1`. An instruction that reads all 8 bytes takes a `u64`.
 
 r[asm.reg.facts]
 What a register holds is a value of an ordinary type, so facts about it follow the ordinary rules. A
@@ -671,13 +680,18 @@ for `p.ptr().addr()`. The sum is computed modulo 2^64, and `.at(-n)` adds `2^64 
 register, which is then `Set` to it. The access is at the old address for `.post`, and at the new
 one for `.pre`.
 
+On riscv64 an address is a register and at most one `.at(n)`, with `n` from -2048 to 2047. It has no
+`.index`, and no static as its base. A frame place is a base only for an instruction that takes an
+`Address`.
+
 An address that the instruction cannot encode, such as a scale that the architecture lacks or a
 constant out of its range, is an error where it is written.
 
 An instruction that uses an address without a right to the memory there, such as `lea`, takes it as
 a parameter of type `Address`, which is this sum in its contract. On aarch64 these are
 `add_address`, one `add`, for a frame place, and `adrp` and then `add_lo12`, which give the two
-halves, for a static. An address in a register is a
+halves, for a static. On riscv64 it is `add_address`, one `addi`, for a frame place. The address of a
+static comes in as an input there, `[a0 = TABLE.ptr()]`. An address in a register is a
 number like any other. It becomes a pointer again only by `r.ptr(p)` (`asm.reg.read`).
 
 r[asm.mem.right]
@@ -862,6 +876,8 @@ input or call but these:
     br(x9, ops[k]);                             // asks for x9 === Set(ops[k].addr())
 ```
 
+On riscv64 a table of labels is an error, since no instruction gives its address yet.
+
 `k` is logical, and has to be less than the length of the table (`asm.mem.right`). An element of a
 table is an operand of `ldr` and `jmp_mem`, or the logical second argument of `br`, and of nothing
 else. Such a jump is a way into each label of the table. Into the one at place `j` it knows that `k
@@ -886,6 +902,10 @@ compiler adds no other, and replaces, merges, reorders and drops none. The assem
 among the encodings of one instruction that have the same operands in the same places. Where the
 machine has no encoding for what is written, as for a frame place too far from the stack pointer or
 a jump too long, the program is refused and the error names the instruction.
+
+An assembler for riscv64 writes a conditional jump that is too long as two instructions. So the
+compiler refuses a jump there whose label could be out of its reach, counting 4 bytes for each
+instruction between and all the padding that `asm.label.align` may add.
 
 Before the first and after the last instruction of a block the compiler places what the surrounding
 code needs: the block's inputs and its value, saved registers, the frame, and state that an
