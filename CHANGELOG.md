@@ -3,6 +3,15 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-26
+
+### Memory behind a borrow in asm code (RFC 0149, accepted, not built)
+
+- `p.addr()` is the virtual address of a pointer, a `u64` (`mem.addr`). The pair of allocation and offset
+  that had the name becomes `p.block_addr()`, of type `BlockAddr`.
+- An instruction reads and writes memory behind a borrow, as in `rdi.at(8).mem(&n)`, with a proof that
+  the address is that of the place ([chapter 149](spec/149-proposed-asm-borrowed-memory.md)).
+
 ## 2026-12-25
 
 ### Following a type to its value (RFC 0148, accepted, not on main yet)
@@ -63,6 +72,20 @@ only the current rules; the history lives here.
 - An entry may be a type: `[r, &Alive<k>, @(i < n)] |x| ..`. A permission listed
   as `&T` is held while the closure lives, like any borrow, and a fact is proved
   where the closure is written.
+
+### `static mut` for every type (RFC 0128, accepted, being built)
+
+- `COUNT.acquire()` returns an `Option<StaticCell<T>>`, one linear value that
+  reads and writes the storage in place, and `COUNT.release(cell)` takes it back
+  ([chapter 128](spec/128-proposed-static-mut.md)). Before, `acquire` put a
+  permission in scope that no program could name.
+- The name of a static is a `StaticMut<T>`, so a function can take any by `&`.
+- A page is a `static mut` of type `MemBlock` that starts as `MemBlock::UNINIT`,
+  and `into_raw` and `from_raw` exchange its cell for a `Fresh` and back.
+- An initializer is a constant expression and calls no function (P0330).
+- A union may declare `Literal` if every payload has it; RFC 0052 allowed none.
+- A program with a static aligned to more than 4096, or one that hands out the
+  bytes of an empty `MemBlock`, is not built.
 
 ### Asm code in the core (RFC 0140, accepted, not built)
 

@@ -12,7 +12,8 @@
     "asm.proof",
     "asm.reg.facts",
     "asm.label.facts",
-    "asm.jump"
+    "asm.jump",
+    "core.rval.addr"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
