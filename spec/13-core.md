@@ -268,8 +268,9 @@ static X: T = t;                              t a constant term
 static mut X: T = t;
 ```
 
-Where `t` has a part of type `static U`, that part is `&static Y`, with `Y` a static declared before
-`X` that a handle may lead to ([core.check.static-addr](#checking-statements)). The type of `Y` is `U`, or `[V; n]` where `U` is `[V]`. The part's
+Where `t` has a part of type `static U`, that part is `&static Y`, with `Y` a static that a handle may
+lead to ([core.check.static-addr](#checking-statements)). Statics may stand in any order, but none leads
+back to itself through such parts. The type of `Y` is `U`, or `[V; n]` where `U` is `[V]`. The part's
 snapshot is that of `Y`'s initializer, or for a slice that of the range `Y[0..n]`. A static that a text constant is placed in has the type `str`.
 
 r[core.check.bound]

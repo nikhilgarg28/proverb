@@ -78,12 +78,12 @@ exact types of `u32` and `Static<u32>` differ (`mach.type`).
 `StaticAt` fact. Here the rule for `&static p` checks the root of `p` and nothing else has to be proved or kept. The
 fact comes only with `as_ptr`, where code asks for the address.
 
-**A static that holds handles.** The part of a static's data that is a handle is `&static Y`. `Y` is declared before
-the static, so no static leads back to itself. The compiler puts them in such an order. A circle in
-the source is the error that RFC 0138 has for a constant that needs its own value. A constant's value may hold a handle
-too, by RFC 0138, which also says when a handle may lead to a constant of a type parameter, such as `C::NAME`. A type
-may lead to itself through a handle, as a list's node does. Proofs about it follow RFC 0108, and RFC 0127 where several
-types lead to each other.
+**A static that holds handles.** The part of a static's data that is a handle is `&static Y`. Statics may stand in any
+order, but none may lead back to itself, because its value in proofs would then contain itself. The core checks that.
+A circle in the source is the error that RFC 0138 has for a constant that needs its own value. A constant's value may
+hold a handle too, by RFC 0138, which also says when a handle may lead to a constant of a type parameter, such as
+`C::NAME`. A type may lead to itself through a handle, as a list's node does. Proofs about it follow RFC 0108, and RFC
+0127 where several types lead to each other.
 
 **A handle to a part.** The core forms a handle to a field or an element. No program can write one, since
 `types.static.form` takes a whole static or constant.
