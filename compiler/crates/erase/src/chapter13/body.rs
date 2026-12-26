@@ -222,13 +222,11 @@ impl Fx<'_, '_> {
                 "a primitive operation used as a function value",
             ));
         }
-        let rts = types
-            .iter()
-            .map(|t| self.rty(t))
-            .collect::<Result<Vec<_>>>()?;
+        let (arguments, chosen) = self.cx.instance_at(&types, &evidence)?;
         let key = InstanceKey::Function {
             name: name.to_string(),
-            arguments: rts,
+            arguments,
+            chosen,
         };
         if let Some(id) = self.callee_ids.get(&key) {
             return Ok(*id);
@@ -817,7 +815,7 @@ impl Fx<'_, '_> {
 
     /// The instance of the drop glue of the closed type `t`.
     fn glue(&mut self, t: &Ty) -> Result<usize> {
-        let key = InstanceKey::Glue(self.rty(t)?);
+        let key = InstanceKey::Glue(self.cx.closed_type(t, &[])?);
         if let Some(id) = self.callee_ids.get(&key) {
             return Ok(*id);
         }
@@ -2626,12 +2624,12 @@ impl<'a, 'p> Fx<'a, 'p> {
 
 /// The name of a function at type arguments.
 pub(crate) fn instance_name(inst: &Instance) -> String {
-    let types = inst.key.displayed_arguments();
+    let (types, chosen) = inst.key.displayed_arguments();
     if types.is_empty() {
         inst.name.clone()
     } else {
-        let args: Vec<String> = types.iter().map(|t| t.to_string()).collect();
-        format!("{}<{}>", inst.name, args.join(", "))
+        let shown = std::fmt::from_fn(|f| super::ty::arguments(f, types, chosen));
+        format!("{}<{shown}>", inst.name)
     }
 }
 

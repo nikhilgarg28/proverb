@@ -8,7 +8,7 @@ use proverb_core::intern::FxMap;
 
 use super::body::{LocalSlots, Lowered, lower, thunk_abi};
 use super::data::{self, Recipe};
-use super::ty::RTy;
+use super::ty::{ClosedType, RTy};
 use super::{
     Compile, Cx, Instance, InstanceKey, Specialization, Table, runtime_members, trait_decl,
     unsupported,
@@ -128,7 +128,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     let mut sources = FxMap::default();
     // Compare complete bounds within a receiver/trait bucket. Printed names
     // omit logical indices and are not evidence of equal declarations.
-    type TableSlots = FxMap<(RTy, Option<String>), Vec<(Table, usize)>>;
+    type TableSlots = FxMap<(ClosedType, Option<String>), Vec<(Table, usize)>>;
     let mut tables = TableSlots::default();
     plan.schedule.discover(
         instances.into_iter(),
@@ -148,24 +148,24 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
             let map: Vec<_> = l.callees.iter().map(&mut register).collect();
             let mut table_map = Vec::with_capacity(l.tables.len());
             for (table, t, evidence) in &l.tables {
-                let rt = cx.rty(t)?;
+                let at = cx.closed_type(t, evidence)?;
                 let family = match table {
                     Table::Record => None,
                     Table::Members(b) => Some(b.r#trait.clone()),
                 };
-                let bucket = tables.entry((rt.clone(), family)).or_default();
+                let bucket = tables.entry((at.clone(), family)).or_default();
                 let slot = if let Some((_, slot)) = bucket.iter().find(|(b, _)| b == table) {
                     *slot
                 } else {
                     let key = match table {
-                        Table::Record => super::DataKey::Record(rt.clone()),
-                        Table::Members(b) => super::DataKey::members(cx.st, rt.clone(), b)?,
+                        Table::Record => super::DataKey::Record(at.clone()),
+                        Table::Members(b) => super::DataKey::members(cx.st, at.clone(), b)?,
                     };
                     types
                         .program
                         .generated_data
                         .insert(data.len(), key.symbol());
-                    let mut recipe = data::table(cx, table, t, evidence, rt)?;
+                    let mut recipe = data::table(cx, table, t, evidence, &at)?;
                     for word in &mut recipe.item.init {
                         if let Operand::Function(i) = word {
                             *i = register(&recipe.imports[*i]);
