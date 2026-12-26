@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -18,10 +18,10 @@ struct LinTok { _seal: () }
 struct StaticMut<T> { key: Nat, storage: Slot<T>, mark: Slot<bool> }
 
 #[plain]
-struct Turn<; k> {  }
+struct Turn<; k: Nat> {  }
 
 #[linear]
-struct Held<; k> {  }
+struct Held<; k: Nat> {  }
 
 #[linear]
 struct Limits { low: u8, high: u8 }

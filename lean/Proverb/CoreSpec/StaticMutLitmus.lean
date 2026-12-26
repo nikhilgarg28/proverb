@@ -40,8 +40,8 @@ def staticMutDecl : StructDecl :=
   { name := "StaticMut", typeParams := [{ name := "T" }]
     fields := [("key", .logical (.ty nat)), ("storage", slot T), ("mark", slot .bool)] }
 
-def turnDecl : StructDecl := { name := "Turn", indices := ["k"], fields := [], phantom := true, plain := true }
-def heldDecl : StructDecl := { name := "Held", indices := ["k"], fields := [], linear := true, phantom := true }
+def turnDecl : StructDecl := { name := "Turn", indices := [("k", .ty nat)], fields := [], phantom := true, plain := true }
+def heldDecl : StructDecl := { name := "Held", indices := [("k", .ty nat)], fields := [], linear := true, phantom := true }
 
 /-- `enum Maybe<T: ?Discard> { Some(T), None }` -/
 def maybeDecl : EnumDecl :=

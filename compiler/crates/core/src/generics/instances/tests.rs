@@ -26,7 +26,7 @@ fn the_check_agrees_with_the_model_on_every_program() {
     for path in paths {
         let text = read(&path);
         let fixture: Fixture = terms::with_store(&mut st, || serde_json::from_str(&text).unwrap());
-        let whole = fixture.program.after(&prelude);
+        let whole = fixture.program.complete_after(&mut st, &prelude);
         let found = check(&whole).map(Rejected::error);
         // a program that the rest of Core refuses may be refused here too
         let model = fixture.error.filter(|e| RULES.contains(&e.rule));

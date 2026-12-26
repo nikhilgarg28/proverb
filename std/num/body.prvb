@@ -1,3 +1,4 @@
+use std::proof::Goal;
 use std::logical::{
     to_nat,
     drop_length,
@@ -43,62 +44,28 @@ logic fn decimal_digit(b: Nat, d: Nat, e: @(d + 48 === b), lo: @(48 <= b), hi: @
     digit_value(b) === d
 ) {
     let _m: @(b % 48 === d) = _;
-    rewrite digit_value(b) => unfold!(digit_value(b));
-    if decide!(b < 58) {
-        if decide!(48 <= b) {
-            _
-        } else {
-            unreachable(_)
-        }
-    } else {
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(digit_value))
 }
 
 logic fn capital_digit(b: Nat, d: Nat, e: @(d + 55 === b), lo: @(65 <= b), hi: @(b < 91)) -> @(
     digit_value(b) === d
 ) {
     let _m: @(b % 65 + 10 === d) = _;
-    rewrite digit_value(b) => unfold!(digit_value(b));
-    if decide!(b < 58) {
-        unreachable(_)
-    } else if decide!(b < 91) {
-        if decide!(65 <= b) {
-            _
-        } else {
-            unreachable(_)
-        }
-    } else {
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(digit_value))
 }
 
 logic fn small_digit(b: Nat, d: Nat, e: @(d + 87 === b), lo: @(97 <= b), hi: @(b < 123)) -> @(
     digit_value(b) === d
 ) {
     let _m: @(b % 97 + 10 === d) = _;
-    rewrite digit_value(b) => unfold!(digit_value(b));
-    if decide!(b < 58) {
-        unreachable(_)
-    } else if decide!(b < 91) {
-        unreachable(_)
-    } else if decide!(b < 123) {
-        if decide!(97 <= b) {
-            _
-        } else {
-            unreachable(_)
-        }
-    } else {
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(digit_value))
 }
 
 logic fn no_digit(
     b: Nat,
     h: @(b < 48 || (58 <= b && b < 65) || (91 <= b && b < 97) || 123 <= b),
 ) -> @(digit_value(b) === 36) {
-    rewrite digit_value(b) => unfold!(digit_value(b));
-    if decide!(b < 58) {
+    let read: @(unfold!(digit_value(b)) === 36) = if decide!(b < 58) {
         if decide!(48 <= b) {
             unreachable(_)
         } else {
@@ -118,7 +85,8 @@ logic fn no_digit(
         }
     } else {
         _
-    }
+    };
+    prove!(_) by |g: Goal| g.open(names!(digit_value)).check()
 }
 
 fn digit(b: u8) -> (d: u8) gives(@(digit_value(b) === d)) {
@@ -159,13 +127,12 @@ logic fn split(r: Nat, ok: @(1 <= r), h: @(0 <= r - 1)) -> @(r === (to_nat(r - 1
 
 logic fn grow(a: Nat, k: Nat) -> @(a <= a * (k + 1)) {
     let e: @(a * (k + 1) === a * k + a) = _;
-    rewrite a * (k + 1) => a * k + a by e;
     _
 }
 
 logic fn grow_by(a: Nat, r: Nat, k: Nat, e: @(r === k + 1)) -> @(a <= a * r) {
-    rewrite r => k + 1 by e;
-    grow(a, k)
+    let h = grow(a, k);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn product_grows(a: Nat, r: Nat, ok: @(1 <= r)) -> @(a <= a * r) {
@@ -200,23 +167,13 @@ logic fn at_least(o: Option<Nat>, a: Nat, c: Nat, k: @(a <= c)) -> @(
 logic fn digit_added(n: Nat, radix: Nat, d: Nat, h: @(d < radix)) -> @(
     with_digit(Some(n), radix, d) === Some(n * radix + d)
 ) {
-    rewrite with_digit(Some(n), radix, d) => unfold!(with_digit(Some(n), radix, d));
-    if decide!(d < radix) {
-        _
-    } else {
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(with_digit))
 }
 
 logic fn digit_refused(n: Nat, radix: Nat, d: Nat, h: @(radix <= d)) -> @(
     with_digit(Some(n), radix, d) === None
 ) {
-    rewrite with_digit(Some(n), radix, d) => unfold!(with_digit(Some(n), radix, d));
-    if decide!(d < radix) {
-        unreachable(_)
-    } else {
-        _
-    }
+    prove!(_) by |g: Goal| g.search(names!(with_digit))
 }
 
 logic fn still_refused(radix: Nat, d: Nat) -> @(with_digit(None, radix, d) === None) {
@@ -229,12 +186,9 @@ logic fn refused_stays(xs: List<Nat>, radix: Nat) -> @(digits_value(xs, radix, N
             digits_value(List::Nil, radix, None) === unfold!(digits_value(List::Nil, radix, None))
         ),
         List::Cons(b, rest) => {
-            rewrite digits_value(List::Cons(b, rest), radix, None)
-                => unfold!(digits_value(List::Cons(b, rest), radix, None));
-            rewrite with_digit(None, radix, digit_value(b))
-                => None
-                by still_refused(radix, digit_value(b));
-            refused_stays(rest, radix)
+            let next = still_refused(radix, digit_value(b));
+            let stays = refused_stays(rest, radix);
+            prove!(_) by |g: Goal| g.open(names!(digits_value)).substitute().check()
         },
     }
 }
@@ -247,13 +201,9 @@ logic fn grows(xs: List<Nat>, radix: Nat, acc: Nat) -> @(
 ) {
     match xs {
         List::Nil => {
-            rewrite digits_value(List::Nil, radix, Some(acc))
-                => unfold!(digits_value(List::Nil, radix, Some(acc)));
-            _
+            prove!(_) by |g: Goal| g.open(names!(digits_value)).check()
         },
         List::Cons(b, rest) => {
-            rewrite digits_value(List::Cons(b, rest), radix, Some(acc))
-                => unfold!(digits_value(List::Cons(b, rest), radix, Some(acc)));
             if decide!(digit_value(b) < radix) {
                 let ih: @(
                     match digits_value(rest, radix, Some(acc * radix + digit_value(b))) {
@@ -264,21 +214,20 @@ logic fn grows(xs: List<Nat>, radix: Nat, acc: Nat) -> @(
                     grows(rest, radix, acc * radix + digit_value(b));
                 let p: @(acc <= acc * radix) = product_grows(acc, radix, _);
                 let q: @(acc <= acc * radix + digit_value(b)) = _;
-                rewrite with_digit(Some(acc), radix, digit_value(b))
-                    => Some(acc * radix + digit_value(b))
-                    by digit_added(acc, radix, digit_value(b), _);
-                at_least(
-                    digits_value(rest, radix, Some(acc * radix + digit_value(b))),
-                    acc,
-                    acc * radix + digit_value(b),
-                    q,
-                )(ih)
+                let next = digit_added(acc, radix, digit_value(b), _);
+                let grown =
+                    at_least(
+                        digits_value(rest, radix, Some(acc * radix + digit_value(b))),
+                        acc,
+                        acc * radix + digit_value(b),
+                        q,
+                    )(ih);
+                prove!(_) by |g: Goal| g.open(names!(digits_value)).substitute().check()
             } else {
-                rewrite with_digit(Some(acc), radix, digit_value(b))
-                    => None
-                    by digit_refused(acc, radix, digit_value(b), _);
-                rewrite digits_value(rest, radix, None) => None by refused_stays(rest, radix);
-                _
+                let next = digit_refused(acc, radix, digit_value(b), _);
+                let none = refused_stays(rest, radix);
+                prove!(_)
+                    by |g: Goal| g.open(names!(digits_value)).substitute().substitute().check()
             }
         },
     }
@@ -377,9 +326,7 @@ logic fn above_none<xs: List<Nat>, radix: Nat>(
     most: Nat,
     h: @(digits_value(xs, radix, Some(0)) === None),
 ) -> @(above(digits_value(xs, radix, Some(0)), most)) {
-    rewrite digits_value(xs, radix, Some(0)) => None by h;
-    rewrite above(None, most) => unfold!(above(None, most));
-    _
+    prove!(_) by |g: Goal| g.substitute().open(names!(above)).check()
 }
 
 logic fn too_large<rest: List<Nat>, whole: List<Nat>, radix: Nat, n: Nat, most: Nat>(
@@ -400,11 +347,8 @@ logic fn too_large<rest: List<Nat>, whole: List<Nat>, radix: Nat, n: Nat, most: 
         }
     ) =
         at_least(digits_value(rest, radix, Some(n)), most + 1, n, _)(g);
-    let there: @(above(digits_value(rest, radix, Some(n)), most)) = {
-        rewrite above(digits_value(rest, radix, Some(n)), most)
-            => unfold!(above(digits_value(rest, radix, Some(n)), most));
-        l
-    };
+    let there: @(above(digits_value(rest, radix, Some(n)), most)) = prove!(_)
+        by |g: Goal| g.open(names!(above)).check();
     subst(after, |p: Option<Nat>| above(p, most), there)
 }
 
@@ -426,10 +370,7 @@ logic fn advances<
     l: @(last === d),
     e: @(v === acc * base + last),
 ) -> @(digits_value(rest, radix, Some(v)) === digits_value(whole, radix, Some(0))) {
-    rewrite v => acc * base + last by e;
-    rewrite base => radix by r;
-    rewrite last => d by l;
-    next
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn no_room<most: Nat, acc: Nat, base: Nat, last: Nat, radix: Nat, d: Nat>(
@@ -437,9 +378,7 @@ logic fn no_room<most: Nat, acc: Nat, base: Nat, last: Nat, radix: Nat, d: Nat>(
     r: @(base === radix),
     l: @(last === d),
 ) -> @(most < acc * radix + d) {
-    rewrite radix => base by sym(r);
-    rewrite d => last by sym(l);
-    h
+    subst(l, |x: Nat| most < acc * radix + x, subst(r, |x: Nat| most < acc * x + last, h))
 }
 
 logic fn starts<rest: List<Nat>, whole: List<Nat>, acc: Nat>(
@@ -447,9 +386,7 @@ logic fn starts<rest: List<Nat>, whole: List<Nat>, acc: Nat>(
     e: @(rest === whole),
     z: @(acc === 0),
 ) -> @(digits_value(rest, radix, Some(acc)) === digits_value(whole, radix, Some(0))) {
-    rewrite acc => 0 by z;
-    rewrite rest => whole by e;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn no_more(rest: List<Nat>, radix: Nat, o: Option<Nat>) -> @(
@@ -638,11 +575,7 @@ logic fn numeral_opens<b: Nat, rest: List<Nat>, text: List<Nat>>(
     radix: Nat,
     e: @(text === List::Cons(b, rest)),
 ) -> @(numeral_value(text, radix) === digits_value(text, radix, Some(0))) {
-    rewrite text => List::Cons(b, rest) by e;
-    prove!(
-        numeral_value(List::Cons(b, rest), radix)
-            === unfold!(numeral_value(List::Cons(b, rest), radix))
-    )
+    prove!(_) by |g: Goal| g.substitute().open(names!(numeral_value)).check()
 }
 
 logic fn none_left<rest: List<Nat>>(radix: Nat, n: @(length(rest) === 0)) -> @(
@@ -655,9 +588,7 @@ logic fn no_numeral<rest: List<Nat>, radix: Nat>(
     most: Nat,
     h: @(numeral_value(rest, radix) === None),
 ) -> @(above(numeral_value(rest, radix), most)) {
-    rewrite numeral_value(rest, radix) => None by h;
-    rewrite above(None, most) => unfold!(above(None, most));
-    _
+    prove!(_) by |g: Goal| g.substitute().open(names!(above)).check()
 }
 
 logic fn unsigned_empty(text: List<Nat>, radix: Nat) -> @(
@@ -679,14 +610,7 @@ logic fn unsigned_plus<b: Nat, rest: List<Nat>, text: List<Nat>>(
     e: @(List::Cons(b, rest) === text),
     p: @(b === 43),
 ) -> @(unsigned_value(text, radix) === numeral_value(rest, radix)) {
-    rewrite text => List::Cons(b, rest) by sym(e);
-    rewrite unsigned_value(List::Cons(b, rest), radix)
-        => unfold!(unsigned_value(List::Cons(b, rest), radix));
-    if decide!(b === 43) {
-        _
-    } else {
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(unsigned_value))
 }
 
 logic fn unsigned_plain<b: Nat, rest: List<Nat>, text: List<Nat>>(
@@ -694,14 +618,7 @@ logic fn unsigned_plain<b: Nat, rest: List<Nat>, text: List<Nat>>(
     e: @(List::Cons(b, rest) === text),
     p: @(!(b === 43)),
 ) -> @(unsigned_value(text, radix) === numeral_value(text, radix)) {
-    rewrite text => List::Cons(b, rest) by sym(e);
-    rewrite unsigned_value(List::Cons(b, rest), radix)
-        => unfold!(unsigned_value(List::Cons(b, rest), radix));
-    if decide!(b === 43) {
-        unreachable(_)
-    } else {
-        _
-    }
+    prove!(_) by |g: Goal| g.search(names!(unsigned_value))
 }
 
 logic fn unsigned_whole<b: Nat, rest: List<Nat>, text: List<Nat>>(
@@ -709,8 +626,9 @@ logic fn unsigned_whole<b: Nat, rest: List<Nat>, text: List<Nat>>(
     e: @(List::Cons(b, rest) === text),
     p: @(!(b === 43)),
 ) -> @(unsigned_value(text, radix) === numeral_value(drop_list(0, text), radix)) {
-    rewrite drop_list(0, text) => text by drop_zero(text);
-    unsigned_plain(radix, e, p)
+    let whole = drop_zero(text);
+    let plain = unsigned_plain(radix, e, p);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // Reads the digits from `from` on, at least one.
@@ -789,9 +707,8 @@ fn whole_empty<T: ?Discard + Model>(s: &[T])
 logic fn no_unsigned<text: List<Nat>>(radix: Nat, most: Nat, n: @(length(text) === 0)) -> @(
     above(unsigned_value(text, radix), most)
 ) {
-    rewrite unsigned_value(text, radix) => None by unsigned_empty(text, radix)(n);
-    rewrite above(None, most) => unfold!(above(None, most));
-    _
+    let none = unsigned_empty(text, radix)(n);
+    prove!(_) by |g: Goal| g.substitute().open(names!(above)).check()
 }
 
 // Reads digits that may follow a `+`.
@@ -851,14 +768,7 @@ logic fn signed_minus<b: Nat, rest: List<Nat>, text: List<Nat>>(
     e: @(List::Cons(b, rest) === text),
     p: @(b === 45),
 ) -> @(signed_value(text, radix) === minus(numeral_value(rest, radix))) {
-    rewrite text => List::Cons(b, rest) by sym(e);
-    rewrite signed_value(List::Cons(b, rest), radix)
-        => unfold!(signed_value(List::Cons(b, rest), radix));
-    if decide!(b === 45) {
-        _
-    } else {
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(signed_value))
 }
 
 logic fn signed_plain<b: Nat, rest: List<Nat>, text: List<Nat>>(
@@ -866,14 +776,7 @@ logic fn signed_plain<b: Nat, rest: List<Nat>, text: List<Nat>>(
     e: @(List::Cons(b, rest) === text),
     p: @(!(b === 45)),
 ) -> @(signed_value(text, radix) === plus(unsigned_value(text, radix))) {
-    rewrite text => List::Cons(b, rest) by sym(e);
-    rewrite signed_value(List::Cons(b, rest), radix)
-        => unfold!(signed_value(List::Cons(b, rest), radix));
-    if decide!(b === 45) {
-        unreachable(_)
-    } else {
-        _
-    }
+    prove!(_) by |g: Goal| g.search(names!(signed_value))
 }
 
 logic fn signed_empty(text: List<Nat>, radix: Nat) -> @(
@@ -891,8 +794,7 @@ logic fn signed_empty(text: List<Nat>, radix: Nat) -> @(
 }
 
 logic fn none_outside(least: Int, most: Int) -> @(outside(None, least, most)) {
-    rewrite outside(None, least, most) => unfold!(outside(None, least, most));
-    _
+    prove!(_) by |g: Goal| g.open(names!(outside)).check()
 }
 
 logic fn no_signed<text: List<Nat>>(
@@ -901,46 +803,54 @@ logic fn no_signed<text: List<Nat>>(
     most: Int,
     n: @(length(text) === 0),
 ) -> @(outside(signed_value(text, radix), -least, most)) {
-    rewrite signed_value(text, radix) => None by signed_empty(text, radix)(n);
-    none_outside(-least, most)
+    let none = signed_empty(text, radix)(n);
+    let out = none_outside(-least, most);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn past_most(n: Nat, least: Int, most: Nat, h: @(most < n)) -> @(
     outside(Some(widen<Nat, Int>(n)), least, most)
 ) {
     let _big: @(most < widen<Nat, Int>(n)) = _;
-    rewrite outside(Some(widen<Nat, Int>(n)), least, most)
-        => unfold!(outside(Some(widen<Nat, Int>(n)), least, most));
-    _
+    prove!(_) by |g: Goal| g.open(names!(outside)).check()
 }
 
 logic fn past_least(n: Nat, least: Nat, most: Int, h: @(least < n)) -> @(
     outside(Some(-n), -least, most)
 ) {
     let _low: @(-n < -least) = _;
-    rewrite outside(Some(-n), -least, most) => unfold!(outside(Some(-n), -least, most));
-    _
+    prove!(_) by |g: Goal| g.open(names!(outside)).check()
 }
 
 logic fn above_plus(v: Option<Nat>, least: Int, most: Nat) -> @(
     above(v, most) ==> outside(plus(v), least, most)
 ) {
-    rewrite above(v, most) => unfold!(above(v, most));
-    rewrite plus(v) => unfold!(plus(v));
     match v {
-        Some(n) => |h| past_most(n, least, most, h),
-        None => |_h| none_outside(least, most),
+        Some(n) => {
+            let out: @(most < n ==> outside(Some(widen<Nat, Int>(n)), least, most)) =
+                |h| past_most(n, least, most, h);
+            prove!(_) by |g: Goal| g.search(names!(above, plus))
+        },
+        None => {
+            let out = none_outside(least, most);
+            prove!(_) by |g: Goal| g.search(names!(above, plus))
+        },
     }
 }
 
 logic fn above_minus(v: Option<Nat>, least: Nat, most: Int) -> @(
     above(v, least) ==> outside(minus(v), -least, most)
 ) {
-    rewrite above(v, least) => unfold!(above(v, least));
-    rewrite minus(v) => unfold!(minus(v));
     match v {
-        Some(n) => |h| past_least(n, least, most, h),
-        None => |_h| none_outside(-least, most),
+        Some(n) => {
+            let out: @(least < n ==> outside(Some(-n), -least, most)) =
+                |h| past_least(n, least, most, h);
+            prove!(_) by |g: Goal| g.search(names!(above, minus))
+        },
+        None => {
+            let out = none_outside(-least, most);
+            prove!(_) by |g: Goal| g.search(names!(above, minus))
+        },
     }
 }
 
@@ -1055,9 +965,8 @@ logic fn bounds<text: List<Nat>, radix: Nat, sl: Nat, sm: Nat, least: Nat, most:
     em: @(sm === most),
     h: @(outside(signed_value(text, radix), -sl, sm)),
 ) -> @(outside(signed_value(text, radix), -least, most)) {
-    rewrite least => sl by sym(el);
-    rewrite most => sm by sym(em);
-    h
+    let low = subst(el, |x: Nat| outside(signed_value(text, radix), -x, sm), h);
+    subst(em, |x: Nat| outside(signed_value(text, radix), -least, x), low)
 }
 
 fn read_unsigned<T: Model, W: Copy + Reads<T>>(text: &[u8], radix: u32) -> (

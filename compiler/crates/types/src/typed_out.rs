@@ -3147,7 +3147,18 @@ impl<'a> Emit<'a> {
                     Some(&ty) => self.ty(n, ty)?,
                     None => self.ty_in(n, e.ty, Some(types))?,
                 };
-                let explicit = written.map(|arg| self.permission_local(arg)).transpose()?;
+                let explicit = written.and_then(|arg| self.permission_local(arg));
+                if let (Some(arg), None) = (written, explicit) {
+                    let passed = self.argument(arg, e.mode)?;
+                    let mut paths = vec![];
+                    if e.mode == Mode::Shr && entry.label.is_none() {
+                        self.shared_parts(e.ty, ty, &mut vec![], &mut |ty, path| {
+                            paths.push((ty, path.to_vec()))
+                        });
+                    }
+                    self.pass_parts(passed, &paths, &mut out)?;
+                    continue;
+                }
                 let mut emit = |ty, path: &[(t::TyId, u32)]| {
                     out.push(t::Entry::Perm {
                         ty,
@@ -3166,20 +3177,68 @@ impl<'a> Emit<'a> {
         Ok(out)
     }
 
-    fn permission_local(&self, arg: Node<'a>) -> R<t::LocalId> {
+    /// The local that the written entry `arg` passes, by itself or by a
+    /// borrow of it.
+    fn permission_local(&self, arg: Node<'a>) -> Option<t::LocalId> {
         let mut place = arg;
         while matches!(place.kind(), K::RefExpr | K::ParenExpr) {
-            let Some(inner) = place.children().find(|c| !c.is_token()) else {
-                return unsupported(arg, "a permission argument without a place");
-            };
-            place = inner;
+            place = place.children().find(|c| !c.is_token())?;
         }
-        if let Some(Def::Local(local)) = self.def_of_path(place)
-            && let Some(&id) = self.local_index.get(&local.decl)
-        {
-            return Ok(id);
+        let Some(Def::Local(local)) = self.def_of_path(place) else {
+            return None;
+        };
+        self.local_index.get(&local.decl).copied()
+    }
+
+    /// Pass the written entry `arg`, or, where the callee takes the parts
+    /// of a shared tuple, the part at each of `paths`.
+    fn pass_parts(
+        &self,
+        arg: t::Expr,
+        paths: &[(t::TyId, Vec<(t::TyId, u32)>)],
+        out: &mut Vec<t::Entry>,
+    ) -> R<()> {
+        if paths.iter().all(|(_, path)| path.is_empty()) {
+            out.push(t::Entry::Passed(Box::new(arg)));
+            return Ok(());
         }
-        unsupported(arg, "a permission argument other than a local")
+        let t::ExprKind::Borrow { mode, place } = &arg.kind else {
+            unreachable!("a shared entry is passed by a borrow")
+        };
+        let mut root = &**place;
+        while let t::ExprKind::Field { base, .. } = &root.kind {
+            root = base;
+        }
+        if !matches!(root.kind, t::ExprKind::Local(_)) {
+            return Err(Unsupported::new(
+                arg.node.0,
+                "a tuple of permissions passed from the call that makes it",
+            ));
+        }
+        for (leaf, path) in paths {
+            let mut part = (**place).clone();
+            for (i, &(_, field)) in path.iter().enumerate() {
+                part = t::Expr {
+                    node: arg.node,
+                    ty: path.get(i + 1).map_or(*leaf, |p| p.0),
+                    role: part.role,
+                    kind: t::ExprKind::Field {
+                        base: Box::new(part),
+                        field: field.to_string(),
+                    },
+                };
+            }
+            out.push(t::Entry::Passed(Box::new(t::Expr {
+                node: arg.node,
+                ty: part.ty,
+                role: arg.role,
+                kind: t::ExprKind::Borrow {
+                    mode: *mode,
+                    place: Box::new(part),
+                },
+            })));
+        }
+        Ok(())
     }
 
     /// An argument passed in mode `m`: by value, a move or a copy; by `&`
@@ -6037,11 +6096,14 @@ impl<'a> Emit<'a> {
                 Some(a) if entry.proof_annotation().is_some() => {
                     t::Entry::Given(Box::new(self.expr(a)?))
                 }
-                Some(a) => t::Entry::Perm {
-                    ty: self.given_tys[i],
-                    mode: t::Mode::Val,
-                    explicit: Some(self.permission_local(a)?),
-                    projection: None,
+                Some(a) => match self.permission_local(a) {
+                    explicit @ Some(_) => t::Entry::Perm {
+                        ty: self.given_tys[i],
+                        mode: t::Mode::Val,
+                        explicit,
+                        projection: None,
+                    },
+                    None => t::Entry::Passed(Box::new(self.value(a)?)),
                 },
             });
         }
