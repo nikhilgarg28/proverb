@@ -55,6 +55,7 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .number n => some (.node s!"number:{n}" [])
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
+  | .static t => do return .node "Static" [← headPattern w t]
   -- one implementation for `fn(&P)` and one for `fn() needs(&P)` would be
   -- for one type of the core, whose pointers have the entries as their last
   -- parameters and results
@@ -162,7 +163,7 @@ partial def constArguments (w : World) : Ty → List Ty
     ts.zipIdx.flatMap fun (t, i) =>
       if gs[i]?.any (·.kind == .const) then [t] else constArguments w t
   | .tuple ts | .assoc _ _ ts => ts.flatMap (constArguments w)
-  | .array t _ | .slice t | .ptr t => constArguments w t
+  | .array t _ | .slice t | .ptr t | .static t => constArguments w t
   | .arrow a b => constArguments w a ++ constArguments w b
   | .fnPtr ps r _ => (ps ++ [r]).flatMap (constArguments w)
   | _ => []

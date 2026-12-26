@@ -43,6 +43,8 @@ inductive Ty where
   not represented as ordinary types by this frontend slice. -/
   | assoc (traitKey member : String) (arguments : List Ty)
   | ptr (target : Ty)
+  /-- `Static<T>`, a handle to a `T` in the compiled program (`types.static`) -/
+  | static (target : Ty)
   /-- `Snap<T>`, a snapshot of a `T` value (`logic.capture`), logical and
   apart from its model -/
   | snap (of : Ty)
@@ -154,6 +156,7 @@ partial def Ty.text : Ty → String
   | .adt k as => k ++ "<" ++ ", ".intercalate (as.map Ty.text) ++ ">"
   | .assoc k m as => "assoc " ++ k ++ "::" ++ m ++ "<" ++ ", ".intercalate (as.map Ty.text) ++ ">"
   | .ptr t => s!"Ptr<{t.text}>"
+  | .static t => s!"Static<{t.text}>"
   | .snap t => s!"Snap<{t.text}>"
   | .param i => s!"param {i}"
   | .never => "!"
@@ -191,6 +194,7 @@ partial def Ty.subst (args : Array Ty) : Ty → Ty
   | .adt k as => .adt k (as.map (Ty.subst args))
   | .assoc k m as => .assoc k m (as.map (Ty.subst args))
   | .ptr t => .ptr (t.subst args)
+  | .static t => .static (t.subst args)
   | .snap t => .snap (t.subst args)
   | .arrow a b => .arrow (a.subst args) (b.subst args)
   | .any bs body => .any (bs.map (Ty.subst args)) (body.subst args)
@@ -213,6 +217,7 @@ partial def Ty.shift (by_ : Nat) (cutoff : Nat := 0) : Ty → Ty
   | .adt k as => .adt k (as.map (Ty.shift by_ cutoff))
   | .assoc k m as => .assoc k m (as.map (Ty.shift by_ cutoff))
   | .ptr t => .ptr (t.shift by_ cutoff)
+  | .static t => .static (t.shift by_ cutoff)
   | .snap t => .snap (t.shift by_ cutoff)
   | .arrow a b => .arrow (a.shift by_ cutoff) (b.shift by_ cutoff)
   | .any bs body => .any (bs.map (Ty.shift by_ (cutoff + 1))) (body.shift by_ (cutoff + 1))
@@ -237,6 +242,7 @@ partial def Ty.instantiate (witnesses : Array Ty) (depth : Nat := 0) : Ty → Ty
   | .adt k as => .adt k (as.map (Ty.instantiate witnesses depth))
   | .assoc k m as => .assoc k m (as.map (Ty.instantiate witnesses depth))
   | .ptr t => .ptr (t.instantiate witnesses depth)
+  | .static t => .static (t.instantiate witnesses depth)
   | .snap t => .snap (t.instantiate witnesses depth)
   | .arrow a b => .arrow (a.instantiate witnesses depth) (b.instantiate witnesses depth)
   | .any bs body => .any (bs.map (Ty.instantiate witnesses (depth + 1))) (body.instantiate witnesses (depth + 1))
@@ -256,7 +262,7 @@ partial def Ty.occurrences (depth i : Nat) (inside : Bool := false) : Ty → Boo
   | .bound d j => if d == depth && j == i then (if inside then (false, true, false) else (true, false, false)) else (false, false, false)
   | .tuple ts | .adt _ ts | .trait _ ts | .hidden ts _ => all ts depth inside
   | .assoc _ _ ts => all ts depth true
-  | .array t _ | .slice t | .hiddenValue t | .ptr t | .snap t | .lent t _ | .entry t _ => t.occurrences depth i inside
+  | .array t _ | .slice t | .hiddenValue t | .ptr t | .static t | .snap t | .lent t _ | .entry t _ => t.occurrences depth i inside
   | .arrow a b | .equal a b => all [a, b] depth inside
   | .fnPtr ps r _ => all (ps ++ [r]) depth inside
   | .any bs body => all (bs ++ [body]) (depth + 1) inside
@@ -498,6 +504,10 @@ structure World where
   comparisonIfaces : Std.HashMap String (Array (String × TraitInstance)) := {}
   ptrMethods : Array Nat := #[]
   ptrIfaceMethods : Array Nat := #[]
+  /-- the functions of `Static`, and those of its implementations of traits
+  that the program does not have -/
+  staticMethods : Array Nat := #[]
+  staticIfaceMethods : Array Nat := #[]
   /-- Implementation blocks whose heads are declared in a paired spec. -/
   completions : Std.HashMap (Nat × Nat) Unit := {}
   sequenceMethods : Std.HashMap (Bool × String) (Array Nat) := {}
@@ -593,7 +603,7 @@ partial def typedParts (w : World) : Ty → Option (List Ty)
   | t@(.param _) | t@(.assoc ..) => some [t]
   | .tuple ts => ts.foldlM (fun acc u => (acc ++ ·) <$> typedParts w u) []
   | .number _ => some []
-  | .array e (.number _) | .slice e | .ptr e => typedParts w e
+  | .array e (.number _) | .slice e | .ptr e | .static e => typedParts w e
   | .adt k ts => do
     let a ← w.adts[k]?
     guard (a.indices.isEmpty && ts.length == a.generics.size)
@@ -632,7 +642,7 @@ partial def unrepresentedIndices (w : World) (scope : Array Generic) : Ty → Bo
       args.any (unrepresentedIndices w scope)
   | .tuple parts | .hidden parts _ | .trait _ parts => parts.any (unrepresentedIndices w scope)
   | .any parts body => parts.any (unrepresentedIndices w scope) || unrepresentedIndices w scope body
-  | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t | .lent t _ | .entry t _ => unrepresentedIndices w scope t
+  | .array t _ | .slice t | .ptr t | .static t | .snap t | .hiddenValue t | .lent t _ | .entry t _ => unrepresentedIndices w scope t
   | .assoc key member args => associatedHasIndices w key member || args.any (unrepresentedIndices w scope)
   | .equal a b => unrepresentedIndices w scope a || unrepresentedIndices w scope b
   | .fnPtr ps r _ => ps.any (unrepresentedIndices w scope) || unrepresentedIndices w scope r
@@ -890,8 +900,15 @@ def snapReduce (w : World) (fi : Nat) (gens : Array Generic) (t : Ty) : Option T
   | .assoc k _ _ => if w.lang.get? "model" == some k then some t else none
   | _ => none
 
+/-- What logical code sees of a value of a type: a handle is the value that it
+leads to (`types.static`). -/
+def Ty.led : Ty → Ty
+  | .static t => t.led
+  | t => t
+
 /-- `Snap<t>`, reduced where it is not a type of its own. -/
 def snapOf (w : World) (fi : Nat) (gens : Array Generic) (t : Ty) : Ty :=
+  let t := t.led
   (snapReduce w fi gens t).getD (.snap t)
 
 def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
@@ -1529,6 +1546,7 @@ where
           | "f32" => .float 32 | "f64" => .float 64
           | _ => .unknown
       | .builtin "mem" "Ptr" => .ptr ((fit 1).head!)
+      | .builtin "mem" "Static" => .static ((fit 1).head!)
       | .builtin "logical" "Nat" => .nat
       | .builtin "logical" "Int" => .logicInt
       | .builtin "logical" "Prop" => .prop
@@ -1736,7 +1754,7 @@ def unsupportedShortAssociated (w : World) (sc : TyScope) (root : Nat) : Bool :=
 partial def hasInvalidAssociated (w : World) : Ty → Bool
   | .assoc key _ args => w.invalidAssociated.any (·.contains key) || args.any (hasInvalidAssociated w)
   | .adt _ args | .tuple args => args.any (hasInvalidAssociated w)
-  | .ptr t | .snap t | .slice t | .array t _ => hasInvalidAssociated w t
+  | .ptr t | .static t | .snap t | .slice t | .array t _ => hasInvalidAssociated w t
   | .arrow a b => hasInvalidAssociated w a || hasInvalidAssociated w b
   | _ => false
 
@@ -1873,7 +1891,7 @@ def boundApplication (w : World) (sc : TyScope) (receiver : Ty) (b : Nat) : Opti
 partial def parameterNames : Ty → List Nat
   | .param i => [i]
   | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.flatMap parameterNames
-  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => parameterNames e
+  | .array e _ | .slice e | .ptr e | .static e | .snap e | .lent e _ => parameterNames e
   | .arrow a b => parameterNames a ++ parameterNames b
   | .fnPtr ps r _ => ps.flatMap parameterNames ++ parameterNames r
   | _ => []
@@ -1982,6 +2000,7 @@ partial def equalitiesApplied (eqs : Array Equality) (t : Ty) : Ty :=
     | .array e n => .array (go e) n
     | .slice e => .slice (go e)
     | .ptr e => .ptr (go e)
+    | .static e => .static (go e)
     | .snap e => .snap (go e)
     | .arrow a b => .arrow (go a) (go b)
     | t => t
@@ -2322,6 +2341,11 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               w := { w with ptrIfaceMethods := w.ptrIfaceMethods.push id }
             else
               w := { w with ptrMethods := w.ptrMethods.push id }
+          if let .static _ := selfTy then
+            if iface then
+              w := { w with staticIfaceMethods := w.staticIfaceMethods.push id }
+            else
+              w := { w with staticMethods := w.staticMethods.push id }
           if !iface then
             if [.nat, .logicInt, .bool, .char].contains selfTy then
               let k := selfTy.text

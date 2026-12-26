@@ -30,7 +30,7 @@ def primitives : List String :=
 /-- `mod.std.builtin`: a name, and its module of `std`. -/
 def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
-  [("Ptr", "mem"),
+  [("Ptr", "mem"), ("Static", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
    ("Literal", "marker"), ("Phantom", "marker"), ("Ambient", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
@@ -43,7 +43,7 @@ def prelude : List (String × String) :=
   [("Option", "option"), ("Some", "option"), ("None", "option"),
    ("Result", "result"), ("Ok", "result"), ("Err", "result"),
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
-   ("Malloc", "alloc"), ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
+   ("Malloc", "alloc"), ("Ptr", "mem"), ("Static", "mem"), ("size_of", "mem"), ("align_of", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Drop", "marker"), ("Logical", "marker"),
    ("Literal", "marker"), ("Phantom", "marker"), ("Closed", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
@@ -618,7 +618,7 @@ def argumentSpaces (w : World) (d : Def) : Array Bool :=
     match f.child it.node "Generics" with
     | none => #[]
     | some g => (f.nodes g).map (fun p => w.genericType it.file g p)
-  | .builtin _ "Ptr" | .builtin _ "Snap" | .planned _ "ModelOf" => #[true]
+  | .builtin _ "Ptr" | .builtin _ "Static" | .builtin _ "Snap" | .planned _ "ModelOf" => #[true]
   | .planned _ "Ref" | .planned _ "RefMut" | .planned _ "VecIn" => #[false, true]
   | .planned _ "Lent" | .planned _ "Alive" | .planned _ "Dead" | .planned _ "Allocator" | .planned _ "Raw" | .planned _ "StringIn" => #[false]
   | _ => #[]
