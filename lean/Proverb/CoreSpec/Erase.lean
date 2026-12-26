@@ -833,18 +833,63 @@ def glue (t : Kernel.Ty) : FxM String := do
 /-- The function of the `Drop` implementation of a struct or enum type,
 with the type's arguments (`core.check.drop-def`). -/
 def dropFn : Kernel.Ty → Option (String × List Kernel.Ty × List Kernel.Ev)
-  | .named n ts _ es =>
-    match (P.structs.find? (·.name == n)).map (·.drop), (P.enums.find? (·.name == n)).map (·.drop) with
-    -- the type's own evidence for its bounds, which its drop function's
-    -- match (`core.check.drop-def`)
-    | some (some f), _ | _, some (some f) => some (f, ts, es)
-    | _, _ => none
+  | .named n ts _ es => do
+    let (f, ps) ← ((P.structs.find? (·.name == n)).bind fun d => d.drop.map (·, d.typeParams)) <|>
+      ((P.enums.find? (·.name == n)).bind fun d => d.drop.map (·, d.typeParams))
+    return (f, ts, Kernel.dropEvidence ps ts es (← P.fnSig f))
   | _ => none
 
-/-- `f(&mut q)` into a fresh unit local. -/
-def glueCall (f : String) (q : IPlace) : FxM IStmt := do
+/-- A signature's parameters and result (`closeSig`) with the evidence `evs`
+for the bounds of the type parameters `params` that `types` replaces, by which its associated types
+close (`core.check.evidence`). -/
+def closeSigEv (sig : FnSig KTm KTy) (params : List Kernel.TyParam) (types : List (String × Kernel.Ty))
+    (evs : List (String × List Kernel.Ev)) (scope : List Kernel.TyParam := []) :
+    List (String × Mode × Kernel.Ty) × Result KTm KTy :=
+  let c := fun (t : Kernel.Ty) => normTy { P with scope } (P.substTyEv types [] evs params t)
+  (sig.params.map fun (x, m, t) => (x, m, c t),
+   match sig.ret with
+   | .owned t => .owned (c t)
+   | .places cs => .places (cs.map fun (m, t) => (m, c t)))
+
+/-- A type without parts lends and gives nothing (`perm.tuple.parts`). -/
+partial def partless : Kernel.Ty → Bool
+  | .tuple ts .. => ts.all partless
+  | _ => false
+
+/-- What a type's own `drop`, which `dropFn` names, borrows besides the value,
+if it borrows no permission and gives none, so that a value goes without a
+call in the source (`values.drop.discard`); none for any other `drop`. -/
+def dropsFreely (f : String) (args : List Kernel.Ty) (es : List Kernel.Ev)
+    (scope : List Kernel.TyParam := []) : Option (List (Mode × Kernel.Ty)) := do
+  let sig ← P.fnSig f
+  let s ← (bindTypes' sig.typeParams args).toOption
+  let (params, ret) := closeSigEv P sig sig.typeParams s (evidenceFor sig.typeParams es) scope
+  let .owned R := ret | none
+  let lent := (params.drop 1).map (·.2)
+  guard (partless R && lent.all (partless ·.2))
+  return lent
+
+/-- `f(&mut q, with..)` into a fresh unit local. -/
+def glueCall (f : String) (q : IPlace) (with' : List IArg := []) : FxM IStmt := do
   let u ← newLocal s!"$u{(← get).locals.size}" (.tuple [])
-  pure (.assign ⟨u, []⟩ (.call f [.mutable q]))
+  pure (.assign ⟨u, []⟩ (.call f (.mutable q :: with')))
+
+/-- The arguments that lend a value of the type `t`, which has no parts, and
+what makes them first. -/
+partial def lendNothing (mode : Mode) : Kernel.Ty → FxM (List IStmt × List IArg)
+  | .tuple [] .. => pure ([], [])
+  | .tuple ts .. => do
+    let mut out := ([], [])
+    for t in ts do
+      let (pre, args) ← match t with
+        | .tuple [] .. => do
+          let u ← temp (.tuple [])
+          let arg := if mode == .mut then IArg.mutable ⟨u, []⟩ else .shared ⟨u, []⟩
+          pure ([IStmt.assign ⟨u, []⟩ (.use .unit)], [arg])
+        | t => lendNothing mode t
+      out := (out.1 ++ pre, out.2 ++ args)
+    pure out
+  | _ => throw (EraseError.of (unsupported "a permission where there is none"))
 
 /-- The glue of each of the parts `ts` of the value at `p` that has
 cleanup, with the projection of each part's runtime position. -/
@@ -865,7 +910,13 @@ else the glue of each field or element that has cleanup, in order; for an
 enum, that of the fields of the variant it holds. -/
 def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
   if let some (f, args, es) := dropFn P t then
-    return ← glueCall (← callee P f args es) p
+    -- Nothing calls the glue of a type whose `drop` borrows or gives
+    -- something (`values.drop.discard`), so that has no work.
+    let some lent := dropsFreely P f args es (← get).scope | return .block []
+    let made ← lent.mapM fun (mode, t) => lendNothing mode t
+    let call ← glueCall (← callee P f args es) p (made.flatMap (·.2))
+    let pre := made.flatMap (·.1)
+    return if pre.isEmpty then call else .block (pre ++ [call])
   if let .array elem len := t then
     -- Each element's glue, first to last, in a loop over the index.
     let .lit n := len | throw (EraseError.of (unsupported "an unsubstituted const parameter"))
@@ -1018,6 +1069,25 @@ def fitsShared (params : List Kernel.TyParam) (types : List Kernel.Ty)
           d.maybeLinearAssocs.all fun a =>
             !hasDescriptor P (normTy P (.assoc b.trait a (t :: b.args) [] e.toList))
 
+/-- Whether an instance borrows a tuple of places that its caller may hold
+apart (the compiler's `Cx::lends_apart`): a `Merged`, or what an implementation
+says that a member borrows (`gen.trait.perm.modes`). A shared body takes the
+address of one tuple, and copying the places into one would make two places of
+each. -/
+def lendsApart (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evidence : List Kernel.Ev) : Bool :=
+  match bindTypes' sig.typeParams types with
+  | .error _ => false
+  | .ok s =>
+    let at' (P : Kernel.Program) := (closeSigEv P sig sig.typeParams s (evidenceFor sig.typeParams evidence)).1
+    let merged : Kernel.Ty → Bool
+      | .named n .. => (P.structs.find? (·.name == n)).any (·.merged)
+      | _ => false
+    let parts := (sig.params.zip (at' P)).any fun ((_, mode, t), (_, _, u)) =>
+      t matches .assoc .. && mode != .val && match u with
+        | .tuple ts .. => ts.any fun t => (rty P t).toOption.any (·.isRuntime)
+        | _ => false
+    parts || (at' { P with lentAsTuple := false }).any (anyComponent merged ·.2.2)
+
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/
 def traitSubst (I : String) (ts : List Kernel.Ty) : Except String (List (String × Kernel.Ty)) := do
@@ -1166,7 +1236,9 @@ partial def dropTargets (t : Kernel.Ty) : List (Target KTm KTy) :=
   let t := normTy P t
   if isPlain P t then [] else
   match dropFn P t, t with
-  | some (f, types, evidence), _ => [{ callee := .fn f, types, evidence }]
+  | some (f, types, evidence), _ =>
+    -- a `drop` that asks or gives runs only where it is called
+    if (dropsFreely P f types evidence).isSome then [{ callee := .fn f, types, evidence }] else []
   | none, .array u _ | none, .any _ _ u => dropTargets u
   | none, .tuple ts .. => ts.flatMap dropTargets
   | none, .named .. =>
@@ -1191,7 +1263,9 @@ def hasAccessorTable (sig : FnSig KTm KTy) : Bool :=
 
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`), and so does a const parameter: a shared body is not
-given its value. A declaration without a body has only its declared
+given its value. What a type's `drop` asks and gives is known only at the
+type, so a function that ends values of any type is specialized too. A
+declaration without a body has only its declared
 ABI, so there is no shared definition to call. A body that writes a type
 which is refused (`rty`) is specialized too, since a shared one need not
 lay it out. Intrinsics lower directly.
@@ -1209,7 +1283,8 @@ partial def forcedSpecialize : List String :=
     if more.isEmpty then forced else go (forced ++ more)
   let required := P.fns.filterMap fun (n, sig) =>
     if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
-    else if hasAccessorTable P sig || returnsDescriptor P sig.ret ||
+    else if sig.typeParams.any (·.bounds.any fun b => P.dropTrait.any (·.name == b.trait)) ||
+        hasAccessorTable P sig || returnsDescriptor P sig.ret ||
         sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) then some n
     else match P.bodies.lookup n with
       | none => some n
@@ -2152,18 +2227,6 @@ def closeSig (sig : FnSig KTm KTy) (types : List (String × Kernel.Ty))
    | .owned t => .owned (c t)
    | .places cs => .places (cs.map fun (m, t) => (m, c t)))
 
-/-- [`closeSig`] with the evidence `evs` for the bounds of the type
-parameters `params` that `types` replaces, by which its associated types
-close (`core.check.evidence`). -/
-def closeSigEv (sig : FnSig KTm KTy) (params : List Kernel.TyParam) (types : List (String × Kernel.Ty))
-    (evs : List (String × List Kernel.Ev)) (scope : List Kernel.TyParam := []) :
-    List (String × Mode × Kernel.Ty) × Result KTm KTy :=
-  let c := fun (t : Kernel.Ty) => normTy { P with scope } (P.substTyEv types [] evs params t)
-  (sig.params.map fun (x, m, t) => (x, m, c t),
-   match sig.ret with
-   | .owned t => .owned (c t)
-   | .places cs => .places (cs.map fun (m, t) => (m, c t)))
-
 /-- The ABI of a shared function is chosen in its own declaration
 scope. A projection fixed by the bounds has the same representation
 for every caller. An unfixed projection still travels by address. -/
@@ -2831,7 +2894,7 @@ type `t`: its `Drop` implementation's function, through its shared body;
 else the end of each part that may have cleanup, in order; for an enum,
 those of the variant it holds. -/
 def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
-  if let some (f, args, _) := dropFn P t then
+  if let some (f, args, es) := dropFn P t then
     let some sig := runtimeSig P f
       | throwE (unsupported "a call of a function the program does not declare")
     let mut out := []
@@ -2848,9 +2911,13 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
           | throwE (unsupported "a bound the caller does not have")
         out := out ++ [.value (.read ⟨table, []⟩)]
     out := out ++ [.value (.read ⟨x, []⟩)]
+    let some lent := dropsFreely P f args es (← getThe Fx).scope | return .block []
+    let made ← lent.mapM fun (mode, t) => liftM (lendNothing mode t)
     let g ← liftM (sharedCallee f)
     let u ← liftM (temp (.tuple []))
-    return .assign ⟨u, []⟩ (.call g out)
+    let call := IStmt.assign ⟨u, []⟩ (.call g (out ++ made.flatMap (·.2)))
+    let pre := made.flatMap (·.1)
+    return if pre.isEmpty then call else .block (pre ++ [call])
   let ly ← liftM (layout P t)
   match t with
   | .tuple ts .. => return .block (← dropParts P x ts ly.fields)
@@ -3010,13 +3077,20 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
   if let some v ← callShared P f as none then return some v
   let some (g, types, evs, params, ret, i) ← targetEv P f | pure none
   -- `drop<T>(move p)` at a concrete `T` (`core.ctx.drop`): a call of `T`'s
-  -- drop glue on `p`, or nothing for a type with no cleanup.
-  if i == some .drop then
-    let ([t], [.val (.move p)]) := (types, as)
+  -- drop glue on `p`, or nothing for a type with no cleanup. The `drop` of a
+  -- type that is `Discard` is that too: what it is lent has no parts, and it
+  -- gives as many units as the member's result has parts.
+  if i == some .drop || g == Kernel.discardDropName then
+    let ([t], .val (.move p) :: _) := (types, as)
       | throwE (unsupported "a drop of something other than a moved place")
-    if !(← liftM (cleanup P t)) then return some (.use .unit)
-    let .whole path _ ← place P p | throwE (unsupported "a drop of a place that is not whole")
-    return some (.call (← liftM (glue P t)) [.mutable path.ir])
+    let value ← if !(← liftM (cleanup P t)) then pure (.use .unit) else do
+      let .whole path _ ← place P p | throwE (unsupported "a drop of a place that is not whole")
+      pure (.call (← liftM (glue P t)) [.mutable path.ir])
+    let .owned R := ret | throwE (unsupported "a drop that yields a place")
+    let .tuple us@(_ :: _) .. := R | return some value
+    let done ← liftM (temp (.tuple []))
+    emit (.assign ⟨done, []⟩ value)
+    return some (.struct (← liftE (rty P R)).show (us.map fun _ => .unit))
   -- `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
   -- layout; a type with no runtime part has size 0 and alignment 1.
   if let some (.mem op) := i then
@@ -4210,7 +4284,8 @@ def lower (inst : Instance) (policy : Specialization) (forced : List String) (wo
   | .sharedGlue => lowerSharedGlue P word inst
   | .inst =>
     let fits := (runtimeSig P inst.name).any fun sig =>
-      fitsShared P (sig.typeParams.take inst.types.length) inst.types inst.evidence
+      fitsShared P (sig.typeParams.take inst.types.length) inst.types inst.evidence &&
+        !lendsApart P sig inst.types inst.evidence
     if !inst.types.isEmpty && fits && policy.shares P forced inst.name then lowerAdapter P word inst
     else lowerSpecialized P word inst
 

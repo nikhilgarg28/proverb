@@ -329,7 +329,10 @@ partial def member (scope : List TyParam) (I : String) (args : List Ty) (m : Str
   match evs with
   | .impl .. :: _ =>
     if let .ok (g, types, evs) := Erase.memberFn { P with scope } I args m types evs then
-      ask P g types evs scope
+      -- the `drop` of a type that is `Discard` is the primitive one
+      if g == discardDropName then
+        for t in types do ends P scope t
+      else ask P g types evs scope
   | _ =>
     unless args.head?.any isHidden do return
     let some d := P.traits.find? (·.name == I) | return

@@ -972,9 +972,9 @@ impl Fx<'_, '_> {
     }
 
     /// The call that ends the value at `p` by `f`, the `drop` of its type, at
-    /// the type's own parameters `own`, its arguments and its evidence. Nothing calls the glue of a type
-    /// whose `drop` borrows or gives something (`values.drop.discard`), so
-    /// that has no work.
+    /// the type's own parameters `own`, its arguments and its evidence.
+    /// Nothing calls the glue of a type whose `drop` borrows or gives
+    /// something (`values.drop.discard`), so that has no work.
     fn own_drop(
         &mut self,
         p: Place,
@@ -1009,7 +1009,11 @@ impl Fx<'_, '_> {
         let ret = self.rty(given)?;
         let id = self.callee(f, args.to_vec(), evs)?;
         let u = self.new_local(&format!("$u{}", self.locals.len()), ret);
-        self.emit(Stmt::Assign(Place::local(u), Value::Call(id, with)));
+        let call = self.emit(Stmt::Assign(Place::local(u), Value::Call(id, with)));
+        // the call alone, unless what it lends had to be made first
+        if self.stmts.len() == start + 1 {
+            return Ok(call);
+        }
         let mut out = vec![];
         self.flush(start, &mut out);
         Ok(self.emit(Stmt::Block(out)))

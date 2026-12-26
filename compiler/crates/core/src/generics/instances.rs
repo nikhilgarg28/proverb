@@ -264,6 +264,9 @@ struct Kept {
     by_head: FxMap<(Sym, Head), Vec<u32>>,
     scope_trait: Option<Sym>,
     drop_trait: Option<Sym>,
+    /// The implementation of it that a type which is `Discard` has, once one
+    /// is asked for.
+    drop_of_discard: Option<u32>,
 
     scopes: Vec<Arc<[Unknown]>>,
     scope_ids: FxMap<Arc<[Unknown]>, Scope>,
@@ -475,6 +478,7 @@ impl<'p> Follow<'p> {
             by_head: FxMap::default(),
             scope_trait,
             drop_trait,
+            drop_of_discard: None,
             scopes: vec![none.clone()],
             scope_ids: [(none, EMPTY)].into_iter().collect(),
             chosen: FxMap::default(),
@@ -1167,32 +1171,26 @@ impl<'p> Follow<'p> {
                 .len();
             if n >= 2 {
                 let imp = Arc::new(self.scope_of_tuples(i, n));
-                let c = self.provide(i, head, imp);
+                let c = self.kept.implementations.len() as u32;
+                self.kept.implementations.push(Some(imp));
+                self.kept.by_head.entry((i, head)).or_default().push(c);
                 found = self.applies(c, args, scope).map(|env| (c, env));
             }
         }
         // a checked program asks for the `drop` of a type without one only
         // where the type is `Discard`
         if found.is_none() && Some(i) == self.kept.drop_trait {
-            let imp = Arc::new(self.drop_of_discard(i));
-            let c = self.provide(i, head, imp);
+            let c = self.kept.drop_of_discard.unwrap_or_else(|| {
+                let imp = Arc::new(self.drop_of_discard(i));
+                self.kept.implementations.push(Some(imp));
+                self.kept.implementations.len() as u32 - 1
+            });
+            self.kept.drop_of_discard = Some(c);
+            self.kept.by_head.entry((i, head)).or_default().push(c);
             found = self.applies(c, args, scope).map(|env| (c, env));
         }
         self.kept.chosen.insert(key, found);
         found
-    }
-
-    /// Adds the built-in implementation `imp` of a trait, for receivers with
-    /// this head.
-    fn provide(&mut self, r#trait: Sym, head: Head, imp: Arc<Implementation>) -> u32 {
-        let c = self.kept.implementations.len() as u32;
-        self.kept.implementations.push(Some(imp));
-        self.kept
-            .by_head
-            .entry((r#trait, head))
-            .or_default()
-            .push(c);
-        c
     }
 
     /// The types of an implementation's type parameters at `args`, if it is
@@ -1423,6 +1421,11 @@ impl<'p> Follow<'p> {
             f.kept.types.list(&all)
         };
         if let Some((imp, env)) = self.implementation(i, args, scope) {
+            if Some(imp) == self.kept.drop_of_discard {
+                // the primitive `drop`, which ends the value
+                let recv = self.kept.types.parts(args)[0];
+                return self.ends(recv, scope, 0);
+            }
             let imp = self.implementation_at(imp);
             let (g, types) = match imp.members.iter().find(|m| m.0 == name) {
                 Some(&(_, g)) => (g, all(self, env)),

@@ -2254,7 +2254,11 @@ impl Fx<'_, '_> {
             let g = self.shared_callee(f);
             let ret = self.rty(given)?;
             let u = self.temp(ret);
-            self.emit(Stmt::Assign(Place::local(u), Value::Call(g, out)));
+            let call = self.emit(Stmt::Assign(Place::local(u), Value::Call(g, out)));
+            // the call alone, unless what it lends had to be made first
+            if self.stmts.len() == start + 1 {
+                return Ok(call);
+            }
             let mut block = vec![];
             self.flush(start, &mut block);
             return Ok(self.emit(Stmt::Block(block)));

@@ -559,8 +559,8 @@ impl<'p> Follow<'p> {
     }
 
     /// The built-in implementation of `Drop` for a type that is `Discard`
-    /// (`values.drop.discard`): it asks for nothing and gives nothing, and
-    /// ends the value.
+    /// (`values.drop.discard`): it asks for nothing and gives nothing. Its
+    /// member is the primitive `drop`, so there is no function to name.
     pub(super) fn drop_of_discard(&mut self, r#trait: Sym) -> Implementation {
         let types = &mut self.kept.types;
         let of = types.leaf(Head::Param(0));
@@ -572,20 +572,14 @@ impl<'p> Follow<'p> {
         }]);
         let head = types.list(&[of]);
         let unit = types.of(Head::Tuple, &[]);
-        let function = types.sym(c::kernel::DISCARD_DROP);
         let declared = self.declared_trait(r#trait);
         let assocs = declared.iter().flat_map(|t| &t.assocs);
         let assocs = assocs.map(|&a| (a, unit)).collect();
-        let body = Body {
-            opened: vec![],
-            needs: vec![Need::End(head)],
-        };
-        let drop = self.kept.types.sym("drop");
         Implementation {
-            params: params.clone(),
+            params,
             head,
             assocs,
-            members: vec![(drop, Some(self.built_in(function, params, body)))],
+            members: vec![],
         }
     }
 
