@@ -3,7 +3,7 @@
   "paths": [
     "named_arms::Shape"
   ],
-  "file": 65,
+  "file": 67,
   "module": "named_arms",
   "node": 1,
   "tys": [
@@ -44,7 +44,7 @@
   "paths": [
     "named_arms::P"
   ],
-  "file": 65,
+  "file": 67,
   "module": "named_arms",
   "node": 18,
   "tys": [
@@ -86,7 +86,7 @@
   "paths": [
     "named_arms::zero"
   ],
-  "file": 65,
+  "file": 67,
   "module": "named_arms",
   "node": 37,
   "tys": [
@@ -208,7 +208,7 @@
     "named_arms::Shape",
     "foundation::logical::Model"
   ],
-  "file": 65,
+  "file": 67,
   "module": "named_arms",
   "node": 79,
   "tys": [
@@ -382,7 +382,7 @@
     "named_arms::P",
     "foundation::logical::Model"
   ],
-  "file": 65,
+  "file": 67,
   "module": "named_arms",
   "node": 140,
   "tys": [
@@ -572,7 +572,7 @@
     "named_arms::lit",
     "named_arms::zero"
   ],
-  "file": 65,
+  "file": 67,
   "module": "named_arms",
   "node": 202,
   "tys": [
@@ -771,7 +771,7 @@
     "named_arms::Shape",
     "named_arms::line"
   ],
-  "file": 65,
+  "file": 67,
   "module": "named_arms",
   "node": 261,
   "tys": [
@@ -1036,7 +1036,7 @@
     "named_arms::P",
     "named_arms::point"
   ],
-  "file": 65,
+  "file": 67,
   "module": "named_arms",
   "node": 332,
   "tys": [

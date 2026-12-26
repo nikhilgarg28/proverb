@@ -3,7 +3,7 @@
   "paths": [
     "proof_apply::small"
   ],
-  "file": 65,
+  "file": 67,
   "module": "proof_apply",
   "node": 1,
   "tys": [
@@ -84,7 +84,7 @@
     "proof_apply::use_it",
     "proof_apply::small"
   ],
-  "file": 65,
+  "file": 67,
   "module": "proof_apply",
   "node": 32,
   "tys": [
@@ -255,7 +255,7 @@
     "proof_apply::app",
     "proof_apply::small"
   ],
-  "file": 65,
+  "file": 67,
   "module": "proof_apply",
   "node": 96,
   "tys": [
@@ -428,7 +428,7 @@
   "paths": [
     "proof_apply::literal"
   ],
-  "file": 65,
+  "file": 67,
   "module": "proof_apply",
   "node": 173,
   "tys": [
@@ -655,7 +655,7 @@
   "paths": [
     "proof_apply::twice"
   ],
-  "file": 65,
+  "file": 67,
   "module": "proof_apply",
   "node": 251,
   "tys": [
