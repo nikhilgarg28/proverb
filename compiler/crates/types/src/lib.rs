@@ -2170,7 +2170,7 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 13] = [
+    const PASSES: [Pass; 14] = [
         classes,
         growth::check,
         own_clashes,
@@ -2182,6 +2182,7 @@ fn declaration_reports(
         defaults::check,
         foreign::trusted_roots,
         births::check,
+        births::current,
         contract_permissions,
         send::check,
     ];

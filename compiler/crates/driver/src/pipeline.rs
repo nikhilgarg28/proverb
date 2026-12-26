@@ -251,7 +251,7 @@ struct PackageInterface {
     imports: Vec<(String, String)>,
     foreign: proverb_erase::chapter13::Foreign,
     main: Option<String>,
-    start: Option<String>,
+    start: Option<proverb_elab::entry::Start>,
 }
 
 struct InterfaceRevision {
@@ -284,11 +284,7 @@ fn package_interface(
     let main = root_main(resolved, checked)
         .map(|(id, _)| proverb_types::typed_out::fn_path(resolved, &checked.sigs, id));
     // std's grant of the roots to the entry (`fn.entry.roots`)
-    let start = resolved
-        .world
-        .lang_item("start")
-        .and_then(|item| checked.sigs.fn_of_item.get(&item))
-        .map(|&id| proverb_types::typed_out::fn_path(resolved, &checked.sigs, id));
+    let start = proverb_elab::entry::Start::new(resolved, &checked.sigs);
     Ok(PackageInterface {
         headers,
         imports,
@@ -348,6 +344,40 @@ fn root_main<'r>(
     Some((id, item))
 }
 
+/// Whether an entry of `needs` is `&Current<..>` (`thread.current`).
+fn is_current(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+    entry: &proverb_types::items::RecordEntry,
+) -> bool {
+    let current = resolved.world.lang_item("current");
+    entry.mode == proverb_types::items::Mode::Shr
+        && matches!(
+            checked.sigs.interner.global_kind(entry.ty),
+            proverb_types::Kind::Adt(id, _) if Some(id) == current
+        )
+}
+
+/// Whether the parameters of `f`, which the host calls, are the one that
+/// names the thread it runs on: `<t: ThreadId>` with `needs(&Current<t>)`
+/// (`thread.current`).
+pub(crate) fn takes_thread(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+    f: &proverb_types::FnSig,
+) -> bool {
+    let interner = &checked.sigs.interner;
+    let own = |entry: &&proverb_types::items::RecordEntry| {
+        let proverb_types::Kind::Adt(_, args) = interner.global_kind(entry.ty) else {
+            return false;
+        };
+        let of =
+            |&ty: &proverb_types::Ty| interner.global_kind(ty) == proverb_types::Kind::Param(0);
+        is_current(resolved, checked, entry) && interner.global_list(args).iter().all(of)
+    };
+    f.generics.len() == 1 && f.contract_tys.iter().filter(own).count() == 1
+}
+
 fn source_entry(
     resolved: &proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
@@ -368,10 +398,11 @@ fn source_entry(
             f.name_span,
             "executable main must be an ordinary function with a checked body",
         ))
-    } else if !f.params.is_empty() || !f.generics.is_empty() {
+    } else if !f.params.is_empty() || !(f.generics.is_empty() || takes_thread(resolved, checked, f))
+    {
         Some((
             f.name_span,
-            "executable main must have no arguments or generic parameters",
+            "executable main must have no arguments, and no parameters but the thread it runs on",
         ))
     } else if !match checked.sigs.interner.global_kind(f.ret) {
         proverb_types::Kind::Int(proverb_types::IntTy::U32) => true,
@@ -390,7 +421,10 @@ fn source_entry(
                 {
                     // EntrySource13 checks the resolved root identities, modes
                     // and uniqueness. The legacy launcher supplies no roots.
-                    Some((c.span(), "an entry may need only root permissions"))
+                    Some((
+                        c.span(),
+                        "an entry may need only root permissions and `&Current<t>`",
+                    ))
                 } else {
                     None
                 }
@@ -405,7 +439,9 @@ fn source_entry(
             .filter_map(|slot| Some((slot.span, f.contract_tys.get(slot.permission?)?)))
             .collect();
         entries.iter().enumerate().find_map(|(i, (span, entry))| {
-            if entry.mode != proverb_types::items::Mode::Val {
+            if is_current(resolved, checked, entry) {
+                None
+            } else if entry.mode != proverb_types::items::Mode::Val {
                 Some((*span, "an entry takes its roots by value"))
             } else if entries[..i].iter().any(|(_, e)| e.ty == entry.ty) {
                 Some((*span, "an entry may list each root once"))
@@ -874,7 +910,7 @@ impl FrontendSession {
 /// root gets none: validation reports the function itself.
 struct HostCalls<'a> {
     main: Option<&'a str>,
-    start: Option<&'a str>,
+    grants: Option<proverb_elab::entry::Grants<'a>>,
     tests: &'a [crate::testing::Test],
     by_path: std::cell::OnceCell<std::collections::HashMap<&'a str, &'a crate::testing::Test>>,
 }
@@ -886,11 +922,11 @@ impl HostCalls<'_> {
         name: &str,
     ) -> Result<Option<proverb_elab::entry::Entry>> {
         use proverb_elab::entry::{HOST_ENTRY, host_entry};
-        let Some(start) = self.start else {
+        let Some(grants) = &self.grants else {
             return Ok(None);
         };
         if self.main == Some(name) {
-            let entry = host_entry(functions, name, start, false).map_err(|roots| {
+            let entry = host_entry(functions, name, grants, false).map_err(|roots| {
                 Failure::new(902, roots.message("an entry"), crate::testing::ROOTS_HELP)
             })?;
             return Ok(entry.map(|(sig, body)| (HOST_ENTRY.to_owned(), sig, body)));
@@ -900,7 +936,7 @@ impl HostCalls<'_> {
         }
         let index = || self.tests.iter().map(|t| (t.path.as_str(), t)).collect();
         match self.by_path.get_or_init(index).get(name) {
-            Some(test) => crate::testing::host_entry(functions, test, start),
+            Some(test) => crate::testing::host_entry(functions, test, grants),
             None => Ok(None),
         }
     }
@@ -1441,7 +1477,7 @@ pub fn load_in(
     let mut invalid_entry = None;
     let calls = HostCalls {
         main: main.as_deref(),
-        start: start.as_deref(),
+        grants: start.as_ref().map(|start| start.grants(st)),
         tests: &tests,
         by_path: Default::default(),
     };

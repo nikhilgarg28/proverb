@@ -181,27 +181,23 @@ fn declared(
     typed: proverb_types::Checked,
     workers: usize,
 ) -> Result<Elaborated, Rejection> {
-    // `main` and std's grant of the roots (`fn.entry.roots`), as the
+    // `main` and what std can grant it (`fn.entry.roots`), as the
     // driver finds them, for the host entry below.
     let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
     let main = format!("{}::main", resolved.world.module(root).path.join("::"));
-    let start = resolved
-        .world
-        .lang_item("start")
-        .and_then(|item| typed.sigs.fn_of_item.get(&item))
-        .map(|&id| proverb_types::typed_out::fn_path(resolved, &typed.sigs, id));
-    let (store, mut program, origins) = elaborate(lib, resolved, typed, workers)
+    let start = proverb_elab::entry::Start::new(resolved, &typed.sigs);
+    let (mut store, mut program, origins) = elaborate(lib, resolved, typed, workers)
         .map_err(|e| Rejection::Elaboration(Box::new(e)))?;
     // When `main` takes roots, the host calls an entry that has `start`
     // grant them (RFC 0080 D7), as the driver adds it; it is checked with
     // the rest, and `host_root` names it.
     if let Some((sig, body)) = start
-        .as_deref()
+        .as_ref()
         // a root taken otherwise than once by value leaves `main` itself the
         // entry, which entry validation rejects
         .and_then(|s| {
             let functions = proverb_elab::entry::Functions::of(&program);
-            proverb_elab::entry::host_entry(&functions, &main, s, false)
+            proverb_elab::entry::host_entry(&functions, &main, &s.grants(&mut store), false)
                 .ok()
                 .flatten()
         })

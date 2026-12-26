@@ -90,6 +90,8 @@ pub mod option;
 
 pub mod perm;
 
+pub mod thread;
+
 pub mod proof;
 
 pub mod result;
