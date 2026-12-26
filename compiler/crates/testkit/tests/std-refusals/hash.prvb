@@ -1,4 +1,4 @@
-use std::hash::Hasher;
+use std::hash::{Hasher, feed};
 use std::logical::{List, ModelOf};
 
 struct Key {}
@@ -9,7 +9,7 @@ impl Hash for Key {
     }
 
     fn hash<H: Hasher>(&self, state: &mut H)
-        gives(@(final!(state) === std::hash::feed<H>(state, unfold!(Self::trace(self)))))
+        gives(@(final!(state) === feed<H>(state, unfold!(Self::trace(self)))))
     { //~ error[P0312]
         state.write_u64(1);
     }
