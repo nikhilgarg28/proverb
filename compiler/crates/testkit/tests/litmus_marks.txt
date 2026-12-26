@@ -822,6 +822,11 @@ ops-precedence/subtraction-groups-left.reject.prvb:5 P0312: reported
 ops-reachable/after-return.reject.prvb:5 P0255: reported
 ops-split/divide-without-fact.reject.prvb:5 P0312: reported
 ops-split/index-without-fact.reject.prvb:5 P0312: reported
+ops-statement/ignored-if.reject.prvb:6 P0289: reported
+ops-statement/ignored-in-generic-code.reject.prvb:8 P0289: reported
+ops-statement/ignored-result.reject.prvb:10 P0289: reported
+ops-statement/ignored-variable.reject.prvb:7 P0289: reported
+ops-statement/let-underscore-linear.reject.prvb:11 P0245: reported
 ops-try/block-as-result-end.reject.prvb:7 P0312: reported
 ops-try/block-as-result.reject.prvb:5 P0312: reported
 ops-try/block-not-a-carrier.reject.prvb:5 P0225: reported
