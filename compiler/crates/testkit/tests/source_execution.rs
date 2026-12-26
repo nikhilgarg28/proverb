@@ -1614,8 +1614,8 @@ fn f(cpu: &mut Cpu, len: u64) needs(@(0 < len)) {
         if n == 0 { break; }
         e = _;
     }
-    get(&cpu.rax);
-    get(&cpu.rcx);
+    let _ = get(&cpu.rax);
+    let _ = get(&cpu.rcx);
 }
 fn main() {}
 ";

@@ -12,6 +12,7 @@
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::apps;
+use std::sync::Arc;
 
 use super::holes::{instantiate, unshift};
 use super::{Env, LogicalAdt};
@@ -58,8 +59,8 @@ fn beta_head(mut t: c::TmTree) -> c::TmTree {
     loop {
         t = match t {
             c::TmTree::App { f, a } => {
-                args.push(*a);
-                *f
+                args.push(Arc::unwrap_or_clone(a));
+                Arc::unwrap_or_clone(f)
             }
             c::TmTree::Lam { domain, body } => match args.pop() {
                 Some(a) => instantiate(&body, &a),
@@ -155,7 +156,7 @@ fn fold(t: &c::TmTree, f: &c::TmTree, body: &c::TmTree, arity: u32) -> c::TmTree
         // `found[i]` is binder `i` counted from the innermost.
         return apps(f.clone(), xs.into_iter().rev());
     }
-    let go = |u: &c::TmTree| Box::new(fold(u, f, body, arity));
+    let go = |u: &c::TmTree| Arc::new(fold(u, f, body, arity));
     match t {
         c::TmTree::App { f: g, a } => c::TmTree::App { f: go(g), a: go(a) },
         c::TmTree::Lam { domain, body: b } => c::TmTree::Lam {
@@ -453,25 +454,25 @@ impl Opening {
         } else {
             (
                 Pi {
-                    domain: Box::new(Bound { i: 1 }),
-                    body: Box::new(shift(&self.call, 3)),
+                    domain: Arc::new(Bound { i: 1 }),
+                    body: Arc::new(shift(&self.call, 3)),
                 },
                 Lam {
-                    domain: Box::new(self.call.clone()),
-                    body: Box::new(Bound { i: 0 }),
+                    domain: Arc::new(self.call.clone()),
+                    body: Arc::new(Bound { i: 0 }),
                 },
             )
         };
         let universe = Sort { u: 0 };
         let motive = Lam {
-            domain: Box::new(universe.clone()),
-            body: Box::new(Lam {
-                domain: Box::new(c::tree::eq(
+            domain: Arc::new(universe.clone()),
+            body: Arc::new(Lam {
+                domain: Arc::new(c::tree::eq(
                     universe.clone(),
                     shift(&self.call, 1),
                     Bound { i: 0 },
                 )),
-                body: Box::new(body),
+                body: Arc::new(body),
             }),
         };
         let rec = apps(

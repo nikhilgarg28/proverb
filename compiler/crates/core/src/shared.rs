@@ -267,7 +267,8 @@ mod tests {
             SharedTerm::alone(&st, id).unwrap()
         };
         let term = alone(&whole);
-        assert_eq!(term.0.stored.as_ref().unwrap().0.len(), 13);
+        // a constant says itself what it is
+        assert_eq!(term.0.stored.as_ref().unwrap().0.len(), 12);
         assert_eq!(term.constants(), whole.constants());
         assert!(term == alone(&whole) && term != alone(&twice(whole.clone())));
 
@@ -287,7 +288,7 @@ mod tests {
         let core = mk::var(&mut st, "x").0;
         let part = st.app(core, core);
         let st = Arc::new(st);
-        for n in [core.0, part.0, st.len()] {
+        for n in [core.0, part.0, u32::MAX] {
             let text = serde_json::to_string(&n).unwrap();
             let read = with_stored(&st, || serde_json::from_str::<SharedTerm>(&text));
             assert!(read.is_err(), "{n}");

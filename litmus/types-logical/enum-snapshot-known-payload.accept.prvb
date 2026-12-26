@@ -37,7 +37,7 @@ fn capture_across_join(change: bool) {
 }
 
 fn main() -> (r: u32) gives(@(r === 42)) {
-    start(255u8);
+    let _ = start(255u8);
     capture_across_join(true);
     capture_across_join(false);
     42

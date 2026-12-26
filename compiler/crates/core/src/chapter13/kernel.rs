@@ -458,12 +458,13 @@ pub fn embed(st: &mut Store, t: &Term) -> Tm {
 /// A kernel term in the scope of `names` as a term of the logic: each
 /// variable is the name at its level. A part the term repeats is read once.
 fn embed_named_id(st: &mut Store, t: Id, names: &[String]) -> Tm {
-    use proverb_store::terms::tag::{LOCAL, LOCAL_LET};
+    use proverb_store::terms::View::Local;
     let id = st.rewrite(
         t,
         &|i| !i.has_local(),
-        &mut |st, n| {
-            matches!(n.tag, LOCAL | LOCAL_LET).then(|| mk::var(st, &names[n.ops[0] as usize]).0)
+        &mut |st, i| match st.kernel_view(i) {
+            Some(Local { level, .. }) => Some(mk::var(st, &names[level as usize]).0),
+            _ => None,
         },
         &mut Default::default(),
     );
@@ -618,18 +619,8 @@ pub fn seq_ty(st: &mut Store, e: Tm, r: Tm) -> Tm {
 
 /// The two parts of a sequence's snapshot written as a pair.
 fn seq_pair(st: &Store, x: Tm) -> Option<(Tm, Tm)> {
-    let app = |t: Tm| match st.tm_view(t) {
-        View::App { f, a } => Some((f, a)),
-        _ => None,
-    };
-    let (f, h) = app(x)?;
-    let (f, l) = app(f)?;
-    let (f, _) = app(f)?;
-    let (f, _) = app(f)?;
-    match st.tm_view(f) {
-        View::Const { name, .. } if st.name(name) == "PSigma.mk" => Some((l, h)),
-        _ => None,
-    }
+    let [_, _, l, h] = mk::args_of(st, x, "PSigma.mk")?;
+    Some((l, h))
 }
 
 /// The list of a sequence's snapshot `x`: of a pair its first part, so that
@@ -689,20 +680,9 @@ pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
 /// An index model as written: of a constant's, `PSigma.fst (PSigma.mk n _)`,
 /// the numeral `n` (`indexNumeral`).
 fn index_numeral(st: &Store, t: Tm) -> Tm {
-    let app = |t: Tm| match st.tm_view(t) {
-        View::App { f, a } => Some((f, a)),
-        _ => None,
-    };
-    let value = || {
-        let (f, pair) = app(t)?;
-        let (f, _) = app(f)?;
-        let (f, _) = app(f)?;
-        match st.tm_view(f) {
-            View::Const { name, .. } if st.name(name) == "PSigma.fst" => seq_pair(st, pair),
-            _ => None,
-        }
-    };
-    value().map_or(t, |(n, _)| n)
+    let pair = mk::args_of(st, t, "PSigma.fst");
+    let value = pair.and_then(|[_, _, pair]| seq_pair(st, pair));
+    value.map_or(t, |(n, _)| n)
 }
 
 /// The range `lo..hi` covers an array of length `n` (`rangeCovers`,
@@ -2042,9 +2022,9 @@ impl LibraryKernel {
         })
     }
 
-    /// How many nodes of the store are the library's.
-    pub(super) fn nodes(&self) -> u32 {
-        self.lineage.last().map_or(0, |layer| layer.counts.0)
+    /// How many places of the store hold the library's nodes.
+    pub(super) fn places(&self) -> u32 {
+        self.lineage.last().map_or(0, |layer| layer.counts.places)
     }
 
     /// Return the library declarations only for an exact extension in
@@ -2186,7 +2166,17 @@ pub struct Kernel<'p> {
     kept: RefCell<Kept>,
     /// What the types met so far are in the logic.
     types: Known,
+    /// The type and const parameters this kernel is under.
     scope: Vec<TyParam>,
+    /// [`Self::scope_context`] of `scope`, once asked for.
+    context: RefCell<Option<ScopeContext>>,
+}
+
+/// The logical variables of a kernel's `scope`, and the store that their
+/// types were made in.
+struct ScopeContext {
+    lineage: Vec<proverb_store::terms::Layer>,
+    variables: Rc<[(String, LogicalTy)]>,
 }
 
 /// Answers by the hash of their question, so that asking again does not
@@ -2393,6 +2383,7 @@ impl<'p> Shared<'_, 'p> {
             found: RefCell::default(),
             kept: RefCell::default(),
             types: Known::default(),
+            context: RefCell::default(),
             scope: vec![],
         }
     }
@@ -4707,6 +4698,7 @@ impl<'p> Kernel<'p> {
             found: RefCell::default(),
             kept: RefCell::default(),
             types: Known::default(),
+            context: RefCell::default(),
             scope: vec![],
         }
     }
@@ -4744,7 +4736,7 @@ impl<'p> Kernel<'p> {
             copy: false,
             phantom: false,
         }])
-        .scope_context(st)
+        .find_scope_context(st)
     }
 
     /// Keep the admitted declarations, with a fresh telescope. No
@@ -4795,6 +4787,7 @@ impl<'p> Kernel<'p> {
             found: RefCell::default(),
             kept: RefCell::default(),
             types: self.types.rescoped(),
+            context: RefCell::default(),
             scope,
         }
     }
@@ -4803,6 +4796,7 @@ impl<'p> Kernel<'p> {
     pub fn rescope(&mut self, scope: Vec<TyParam>) {
         self.scope = scope;
         self.types.scoped = RefCell::default();
+        self.context.take();
     }
 
     /// `search`, which fills one hole, with a table for what it finds. A
@@ -5799,7 +5793,7 @@ impl<'p> Kernel<'p> {
             }
             variants
         };
-        let mut context = k.scope_context(st);
+        let mut context = k.scope_context(st).to_vec();
         context.extend(logical.iter().cloned());
         let mut used = BTreeSet::new();
         for (_, s) in &variants {
@@ -6606,8 +6600,22 @@ impl<'p> Kernel<'p> {
     /// then those of every type parameter and its bounds' associated types;
     /// and then the bounds' dictionaries, whose types may name any of them
     /// (`Kernel.scopeContext`). What is asked in a context is asked with
-    /// these before it.
-    pub fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
+    /// these before it. They are found once for a store and those over it.
+    pub fn scope_context(&self, st: &mut Store) -> Rc<[(String, LogicalTy)]> {
+        if let Some(kept) = &*self.context.borrow()
+            && proverb_store::terms::keeps_all(&kept.lineage, &st.lineage())
+        {
+            return Rc::clone(&kept.variables);
+        }
+        let variables: Rc<[_]> = self.find_scope_context(st).into();
+        *self.context.borrow_mut() = Some(ScopeContext {
+            lineage: st.lineage(),
+            variables: Rc::clone(&variables),
+        });
+        variables
+    }
+
+    fn find_scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in self.scope.iter().filter(|a| a.r#const) {
             out.extend(const_var_context(st, self.usize(), &a.name));
@@ -6756,10 +6764,10 @@ impl<'p> Kernel<'p> {
         tele.cut(p, keep);
         if !proverb_store::terms::grown(&tele.lineage, &lineage) {
             // what the store's new lineage keeps of the old keeps its id
-            let (nodes, ..) = proverb_store::terms::kept(&tele.lineage, &lineage);
+            let kept = proverb_store::terms::kept(&tele.lineage, &lineage);
             let memo = Memo::default();
             for (_, ids) in &mut tele.ids {
-                ids.taken.retain(|t, id| t.0.0 < nodes && id.0 < nodes);
+                (ids.taken).retain(|t, id| t.0.reach().within(kept) && id.reach().within(kept));
                 ids.memo = memo.beside();
             }
         }
@@ -8917,7 +8925,8 @@ mod graph_tests {
         let n = mk::var(&mut lib, "n");
         let lib = std::sync::Arc::new(lib);
         let mut ids = vec![];
-        for value in ["17", "23"] {
+        // large, so that each is a symbol of its store
+        for value in ["17000000000", "23000000000"] {
             let st = &mut Store::over_sealed(lib.clone());
             let value = mk::nat(st, value);
             let l = [(
@@ -8933,8 +8942,8 @@ mod graph_tests {
         assert_eq!(ids[0], ids[1], "the test needs one id for both values");
         // under the first body's `n` the second's value is another number
         let st = &mut Store::over_sealed(lib);
-        let first = mk::nat(st, "17");
-        let second = mk::nat(st, "23");
+        let first = mk::nat(st, "17000000000");
+        let second = mk::nat(st, "23000000000");
         let l = [(
             "n".to_string(),
             LogicalTy::Defined {

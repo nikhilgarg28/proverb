@@ -29,7 +29,7 @@ use eliminate::Number;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use c::terms::{Terms, View, mk};
+use c::terms::{Terms, TmIds, View, mk};
 use num_bigint::BigInt;
 use num_traits::Zero;
 use proverb_core::chapter13 as c;
@@ -124,7 +124,7 @@ fn refl_nat(st: &mut Store, x: Tm) -> Tm {
 }
 
 /// The head constant of `t` and its arguments.
-fn spine(st: &Store, t: Tm) -> Option<(&str, Vec<Tm>)> {
+fn spine(st: &Store, t: Tm) -> Option<(&str, TmIds)> {
     term::spine(st, t).map(|(head, _, args)| (head, args))
 }
 
@@ -133,7 +133,10 @@ fn spine(st: &Store, t: Tm) -> Option<(&str, Vec<Tm>)> {
 /// projection of a constructor (the kernel converts the two).
 fn numeral(st: &Store, t: Tm) -> Option<Z> {
     match st.tm_view(t) {
-        View::Nat { n } => return st.name(n).parse().ok(),
+        View::Nat { n } => {
+            let small = n.number().map(Z::from);
+            return small.or_else(|| st.digits(n).parse().ok());
+        }
         View::Const { name, .. } => return (st.name(name) == "Nat.zero").then(Z::zero),
         View::App { .. } => {}
         _ => return None,
@@ -428,7 +431,8 @@ fn comparisons(st: &mut Store, h: Tm, prop: Tm) -> Vec<Fact> {
     let no = refuted.is_some();
     // a range the prelude names: that a const parameter fits `usize`
     if !no
-        && let View::App { f, a } = st.tm_view(prop)
+        && let (f, args) = mk::spine(st, prop)
+        && let [a] = args[..]
         && let Some(bound) = unsigned_range_bound(st, f)
     {
         return vec![Fact::Le(a, bound, h)];
@@ -522,22 +526,24 @@ impl Names {
         names
     }
 
-    /// Goes through the applications `t` is made of, each once and before its
-    /// parts, from left to right.
+    /// Goes through the calls `t` is made of, each once and before its parts,
+    /// from left to right.
     fn walk(&mut self, st: &Store, t: Tm, seen: &mut FxMap<Tm, ()>) {
-        let View::App { f, a } = st.tm_view(t) else {
+        let View::App { f, args } = st.tm_view(t) else {
             return;
         };
         if seen.insert(t, ()).is_some() {
             return;
         }
-        if let View::App { f: head, a: of } = st.tm_view(f)
-            && is_const(st, head, "Nat.sub")
+        let args = st.args_items(args);
+        if let [of, a] = args[..]
+            && is_const(st, f, "Nat.sub")
         {
             self.subtractions.push((of, a));
         }
-        self.walk(st, f, seen);
-        self.walk(st, a, seen);
+        for part in [f].into_iter().chain(args) {
+            self.walk(st, part, seen);
+        }
     }
 }
 
@@ -819,17 +825,18 @@ impl<'a, 'k> Scope<'a, 'k> {
             return r;
         }
         let r = match st.tm_view(t) {
-            View::App { f, a } => {
+            View::App { f, args } => {
                 let f = self.normal(st, f);
-                let a = self.normal(st, a);
+                let args = st.args_items(args).into_iter();
+                let args: TmIds = args.map(|a| self.normal(st, a)).collect();
+                let t = mk::apps(st, f, args);
                 // A redex reads as what it reduces to, so that one value is
                 // one atom however a contract instantiated it:
                 // `(fun x => model x) v` is the model of `v`.
-                if let View::Lam { body, .. } = st.tm_view(f) {
-                    let t = c::terms::instantiate(st, body, a);
+                if let View::Lam { .. } = st.tm_view(f) {
+                    let t = term::beta_head(st, t);
                     self.normal(st, t)
                 } else {
-                    let t = mk::app(st, f, a);
                     self.computed(st, t)
                 }
             }
@@ -871,8 +878,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         // ops.by.prop allows pow2 at a numeral, including the public std
         // wrapper. Its name only selects a candidate. Require conversion in
         // this context, without opening arbitrary client definitions.
-        if let View::App { f, a } = st.tm_view(t)
-            && is_const(st, f, "foundation::logical::pow2")
+        if let Some([a]) = term::args_of(st, t, "foundation::logical::pow2")
             && let Some(value) = power_of_two(st, a)
         {
             let value = num(st, value);
@@ -891,14 +897,16 @@ impl<'a, 'k> Scope<'a, 'k> {
     /// directly. `None` where the model of `x` is not written out there, as
     /// for an enum.
     fn model_field(&mut self, st: &mut Store, t: Tm) -> Option<Tm> {
-        let (f, a) = term::app(st, t)?;
-        if !matches!(st.tm_view(a), View::Model { .. })
-            || !term::head_const(st, f)?.ends_with(".rec")
-        {
+        let is_model = |a: &Tm| matches!(st.tm_view(*a), View::Model { .. });
+        let (f, mut args) = mk::spine(st, t);
+        let name = mk::as_const(st, f)?;
+        if !name.ends_with(".rec") || !args.iter().any(is_model) {
             return None;
         }
-        let model = self.as_read(st, a);
-        let field = mk::app(st, f, model);
+        let of = Eliminator::named(self.k, st, name)?.of();
+        let model = args.get_mut(of).filter(|a| is_model(a))?;
+        *model = self.as_read(st, *model);
+        let field = mk::apps(st, f, args);
         projected(self.k, st, field)
     }
 
@@ -1049,6 +1057,60 @@ fn quotient_facts(st: &mut Store, a: Tm, own: &mut Vec<Fact>) {
     }
 }
 
+/// How a constant takes a value apart.
+pub(super) enum Eliminator<'p> {
+    /// The first or the second part of a pair.
+    Part(usize),
+    /// The field at a place of a struct's snapshot.
+    Field(&'p c::snaps::SnapDecl, usize),
+    /// A match on a value of the type: its recursor, or for a snapshot type
+    /// that mentions itself (`cases`) a definition by that.
+    Match { of: &'p Inductive, cases: bool },
+}
+
+impl<'p> Eliminator<'p> {
+    pub(super) fn named(k: &c::kernel::Kernel<'p>, st: &Store, name: &str) -> Option<Self> {
+        if let Some(part) = ["PSigma.fst", "PSigma.snd"].iter().position(|p| *p == name) {
+            return Some(Self::Part(part));
+        }
+        let decl = c::snaps::owner(name).and_then(|name| k.types().snap(name));
+        if let Some(d) = decl
+            && let Some(i) = d.read_by(st, name)
+        {
+            return Some(Self::Field(d, i));
+        }
+        let cases = decl.filter(|d| d.cases_by(name)).map(|d| d.type_name());
+        let of = match &cases {
+            Some(name) => name,
+            None => name.strip_suffix(".rec")?,
+        };
+        let of = k.inductive(of)?;
+        // a type with indices is matched on after its value's
+        (!indexed(of)).then_some(Self::Match {
+            of,
+            cases: cases.is_some(),
+        })
+    }
+
+    /// Which argument the value is.
+    pub(super) fn of(&self) -> usize {
+        match self {
+            Self::Part(_) => 2,
+            Self::Field(d, _) => d.params.len(),
+            Self::Match { of, .. } => of.params as usize + 1 + of.ctors.len(),
+        }
+    }
+}
+
+/// Whether the type `ind` has arguments that its constructors choose.
+fn indexed(ind: &Inductive) -> bool {
+    let (mut ty, mut taken): (&Term, u32) = (&ind.r#type, 0);
+    while let Term::Pi { body, .. } = ty {
+        (ty, taken) = (body, taken + 1);
+    }
+    taken > ind.params
+}
+
 /// `t` one projection step on: `fst (mk x y)` is `x` and `snd (mk x y)` is
 /// `y`, and a recursor at a constructor of an inductive type of the program
 /// is that constructor's case at its fields (iota, which the kernel's
@@ -1059,41 +1121,33 @@ fn quotient_facts(st: &mut Store, a: Tm, own: &mut Vec<Fact>) {
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
     let (head, args) = spine(st, t)?;
-    let major = *args.last()?;
-    let (inner, inner_args) = spine(st, major)?;
-    if let Some(part) = ["PSigma.fst", "PSigma.snd"].iter().position(|p| *p == head) {
-        return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2 + part]);
-    }
-    let decl = c::snaps::owner(head).and_then(|name| k.types().snap(name));
-    if let Some(d) = decl
-        && let Some(i) = d.read_by(st, head)
-    {
-        let params = d.params.len();
-        let whole = args.len() == params + 1 && inner == d.ctor("mk");
-        return whole.then(|| inner_args.get(params + i).copied()).flatten();
-    }
-    let cases = decl.filter(|d| d.cases_by(head)).map(|d| d.type_name());
-    let name = match &cases {
-        Some(name) => name,
-        None => head.strip_suffix(".rec")?,
+    let by = Eliminator::named(k, st, head)?;
+    let (ctor, fields) = spine(st, *args.get(by.of())?)?;
+    let read = match by {
+        Eliminator::Part(part) => {
+            (ctor == "PSigma.mk" && fields.len() == 4).then(|| fields[2 + part])?
+        }
+        Eliminator::Field(d, i) => {
+            (ctor == d.ctor("mk")).then(|| fields.get(d.params.len() + i).copied())??
+        }
+        Eliminator::Match { of, cases } => {
+            let j = of.ctors.iter().position(|c| c.name == ctor)?;
+            let params = of.params as usize;
+            if fields.len() < params || !cases && recursive(of, j) {
+                return None;
+            }
+            let mut case = args[params + 1 + j];
+            for field in &fields[params..] {
+                let View::Lam { body, .. } = st.tm_view(case) else {
+                    return None;
+                };
+                case = c::terms::instantiate(st, body, *field);
+            }
+            case
+        }
     };
-    let ind = k.inductive(name)?;
-    let j = ind.ctors.iter().position(|c| c.name == inner)?;
-    let params = ind.params as usize;
-    if args.len() != params + 1 + ind.ctors.len() + 1
-        || inner_args.len() < params
-        || cases.is_none() && recursive(ind, j)
-    {
-        return None;
-    }
-    let mut case = args[params + 1 + j];
-    for field in &inner_args[params..] {
-        let View::Lam { body, .. } = st.tm_view(case) else {
-            return None;
-        };
-        case = c::terms::instantiate(st, body, *field);
-    }
-    Some(case)
+    // what is read may be a function, and applied at once
+    Some(mk::apps(st, read, args[by.of() + 1..].iter().copied()))
 }
 
 /// What the variable `x` is defined as, where its definition is a path:
@@ -1159,7 +1213,10 @@ fn sequence_length_facts(st: &mut Store, a: Tm, out: &mut Vec<Fact>) {
             if matches!(xs[..], [_, l] if is_bound_0(st, l)))
     };
     match st.tm_view(body) {
-        View::App { f: fits, a: len } if of_bound(st, len) => {
+        View::App { f: fits, args }
+            if let [len] = st.args_items(args)[..]
+                && of_bound(st, len) =>
+        {
             if let Some(bound) = unsigned_range_bound(st, fits) {
                 let snd = second(st, s, [ty, fam, r]);
                 out.push(Fact::Le(a, bound, snd));
@@ -1379,8 +1436,9 @@ fn open_subtraction(st: &mut Store, named: &mut Named, facts: &[Fact]) -> Option
 }
 
 /// `x <= y` for the `goal`, whose denial is the first of the facts, or
-/// `False` without one. Splits on `Nat` subtractions and on the `!=` facts it
-/// takes (at most `SPLITS` deep).
+/// `False` without one. Where the facts do not show it as they are, splits on
+/// a `Nat` subtraction or else on a `!=` fact (at most `SPLITS` deep): most
+/// proofs need no split, and each doubles the work.
 fn cases(
     st: &mut Store,
     named: &mut Named,
@@ -1389,15 +1447,14 @@ fn cases(
     splits: usize,
     fresh: &mut usize,
 ) -> Result<Tm, GaveUp> {
+    let given = &facts[usize::from(goal.is_some())..];
+    let stopped = match certificate::prove(st, given, goal) {
+        Ok(proof) => return Ok(proof),
+        Err(stopped) => stopped,
+    };
     let body = if let Some(open) = open_subtraction(st, named, &facts) {
         split_subtraction(st, named, facts, open, splits, fresh)?
     } else {
-        // Most proofs need no `!=` fact, and each split doubles the work.
-        let given = &facts[usize::from(goal.is_some())..];
-        let stopped = match certificate::prove(st, given, goal) {
-            Ok(proof) => return Ok(proof),
-            Err(stopped) => stopped,
-        };
         let ne = next_ne(st, &facts).ok_or(stopped)?;
         split_unequal(st, named, facts, ne, splits, fresh)?
     };
@@ -1453,8 +1510,13 @@ fn split_subtraction(
     *fresh += 1;
     let (h1, e1) = (format!("$lin.h{fresh}"), format!("$lin.e{fresh}"));
     let (h, e) = (mk::var(st, &h1), mk::var(st, &e1));
+    let known = (facts.iter())
+        .find(|f| matches!(f, Fact::Le(s, t, _) if (*s, *t) == (b, a)))
+        .copied();
     let mut fs = facts.clone();
-    fs.push(Fact::Le(b, a, h));
+    if known.is_none() {
+        fs.push(Fact::Le(b, a, h));
+    }
     eq_facts(st, sum, a, e, &mut fs);
     let body = cases(st, named, fs, None, splits + 1, fresh)?;
     let (above, equal) = (le(st, b, a), tm!(st, ["Eq" @[1] ["Nat"] sum a]));
@@ -1464,10 +1526,13 @@ fn split_subtraction(
     let (h2, e2) = (format!("$lin.h{fresh}"), format!("$lin.e{fresh}"));
     let (h, e) = (mk::var(st, &h2), mk::var(st, &e2));
     let below = succ(st, a);
-    let mut fs = facts;
+    // a fact `b <= a` alone refutes this case
+    let mut fs = known.map_or(facts, |known| vec![known]);
     fs.push(Fact::Le(below, b, h));
-    let at_most = tm!(st, ["Nat.le_of_eq'" diff zero e]);
-    fs.push(Fact::Le(diff, zero, at_most));
+    if known.is_none() {
+        let at_most = tm!(st, ["Nat.le_of_eq'" diff zero e]);
+        fs.push(Fact::Le(diff, zero, at_most));
+    }
     let body = cases(st, named, fs, None, splits + 1, fresh)?;
     let (below, equal) = (le(st, below, b), tm!(st, ["Eq" @[1] ["Nat"] diff zero]));
     let body = lam(st, equal, &e2, body)?;
@@ -1713,7 +1778,7 @@ mod written {
 mod tests {
     use super::super::trees::prop;
     use super::written::*;
-    use super::{Fact, GaveUp, Named, Scope, c, certificate, mk, reading};
+    use super::{Fact, GaveUp, Named, Scope, Store, c, certificate, mk, reading};
 
     #[test]
     fn equations_solved_one_after_another_do_not_use_up_the_rows() {
@@ -1829,6 +1894,37 @@ mod tests {
         let (equal, absurd) = (id(st, &equal), id(st, &konst("False")));
         let goal = mk::pi(st, equal, absurd);
         assert!(super::prove(&k, st, &l, goal).is_ok());
+    }
+
+    /// A subtraction is split into its cases only where the proof needs one.
+    #[test]
+    fn a_subtraction_is_split_only_where_the_proof_needs_its_cases() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let (a, b, d) = (var("a"), var("b"), var("d"));
+        let diff = apps(konst("Nat.sub"), [a.clone(), b.clone()]);
+        let mut l: Vec<_> = ["a", "b", "d"]
+            .map(|x| (x.to_owned(), prop(st, &nat_ty())))
+            .into();
+        l.push(("small".into(), prop(st, &le(diff.clone(), d.clone()))));
+        l.push(("far".into(), prop(st, &le(d, nat(9)))));
+        let splits = |st: &mut Store, l: &[(String, c::LogicalTy)], goal: c::TmTree| {
+            let goal = id(st, &goal);
+            let proof = super::prove(&k, st, l, goal).unwrap();
+            assert!(k.has_type(st, l, &proof, &c::LogicalTy::Ty { r#type: goal }));
+            names(st, proof, "Lin.split_sub")
+        };
+        // these follow for any `a - b`
+        assert!(!splits(st, &l, le(diff.clone(), nat(9))));
+        let more = add(diff.clone(), b.clone());
+        assert!(!splits(st, &l, le(more.clone(), add(nat(9), b.clone()))));
+        // these need the cases
+        assert!(splits(st, &l, le(diff, a.clone())));
+        assert!(splits(st, &l, le(a.clone(), more.clone())));
+        // and this also a fact, which refutes one of them
+        let within = le(b, a.clone());
+        l.push(("within".into(), prop(st, &within)));
+        assert!(splits(st, &l, le(more, a)));
     }
 
     /// A term that uses each of its 200 levels twice has 400 nodes and

@@ -46,7 +46,7 @@ def answer (combined : IO.Ref Store) (line : String) : IO Json := do
     match read (← IO.FS.readBinFile path) with
     | .error e => return Json.mkObj [("accept", false), ("error", .str e)]
     | .ok store =>
-      match roots.mapM (Proverb.CoreSpec.TermStore.unfoldTm store) with
+      match roots.mapM (Proverb.CoreSpec.TermStore.unfoldTm store ·.toUInt32) with
       | some terms => return Json.mkObj [("accept", true), ("terms", toJson terms)]
       | none => return Json.mkObj [("accept", true), ("error", "a root is not a term of the store")]
   let .ok path := json.getObjValAs? String "read" | return Json.mkObj [("error", "no request")]
@@ -54,7 +54,7 @@ def answer (combined : IO.Ref Store) (line : String) : IO Json := do
   match read (← IO.FS.readBinFile path) with
   | .error e => return Json.mkObj [("accept", false), ("error", .str e)]
   | .ok store =>
-    match roots.mapM (unfold store) with
+    match roots.mapM (unfold store ·.toUInt32) with
     | some terms => return Json.mkObj [("accept", true), ("terms", toJson terms)]
     | none => return Json.mkObj [("accept", true), ("error", "a root is not in the store")]
 
