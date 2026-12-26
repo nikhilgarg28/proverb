@@ -179,6 +179,15 @@ inductive Chain (c : Nat) : Nat → Prop
   | refl : Chain c c
   | next {w e} : Chain c w → F.takes e → F.sees e = some w → Chain c e
 
+/-- The same along steps that are not plain: a release sequence. -/
+inductive Sequence (c : Nat) : Nat → Prop
+  | refl : Sequence c c
+  | next {w e} : Sequence c w → F.takes e → ¬ F.plain e → F.sees e = some w → Sequence c e
+
+/-- `q` writes over what `w` left: a step that reads `w` and writes in one, or a plain use of the place later on. -/
+def Over (X : Exec A) (q w : Nat) : Prop :=
+  F.plain q ∧ X.hb w q ∧ F.place q = F.place w ∨ ¬ F.plain q ∧ F.takes q ∧ F.sees q = some w
+
 /-- What C++20 says of the execution, and that the nodes are as described. -/
 structure Fits (X : Exec A) (P : Rights R A) : Prop where
   src_lt : ∀ m s, m < F.M → F.src m = some s → s < X.N
@@ -199,26 +208,28 @@ structure Fits (X : Exec A) (P : Rights R A) : Prop where
   only_step : ∀ e, F.leaves e ∨ F.takes e → F.step e
   sees_lt : ∀ e w, F.sees e = some w → w < e
   sees_at : ∀ e w, F.sees e = some w → F.leaves w ∧ F.step w ∧ F.place w = F.place e
-  /-- A release happens before the acquire that begins to use what came along a chain from it. -/
-  sync : ∀ c w e m a, F.Chain c w → F.Sends c → F.sees e = some w → m < F.M → F.src m = some e →
+  /-- A release happens before the acquire that begins to use what came along a release sequence from it. -/
+  sync : ∀ c w e m a, F.Sequence c w → F.Sends c → F.sees e = some w → m < F.M → F.src m = some e →
     F.pending m → F.dst m = some a → X.hb (F.rel c) a
-  /-- No two steps that write read from one write. -/
-  once : ∀ e e' w, F.sees e = some w → F.sees e' = some w → F.takes e → F.takes e' → e = e'
+  /-- No two steps that read and write in one read from one write. -/
+  once : ∀ e e' w, F.sees e = some w → F.sees e' = some w → F.takes e → F.takes e' → ¬ F.plain e → ¬ F.plain e' →
+    e = e'
+  /-- Who knows that a write is written over does not see it. -/
+  coherent : ∀ q e w, F.Over X q w → X.hb q e → F.sees e ≠ some w
   /-- A plain access of a place conflicts with every other use of it that is not by the same thread. -/
   plain_conflict : ∀ p e, p < X.N → e < X.N → F.plain p → F.step e → F.place p = F.place e → p < e →
     X.hb p e ∨ X.Conflict P.clash p e
   conflict_plain : ∀ p e, p < X.N → e < X.N → F.plain p → F.step e → F.leaves e → F.place p = F.place e → e < p →
     X.hb e p ∨ X.Conflict P.clash e p
-  /-- Nobody sees a write from before a plain one that has already happened. -/
-  plain_sees : ∀ p e w, F.plain p → F.step e → F.place p = F.place e → p < e → F.sees e = some w → p ≤ w
-  /-- A place is first written plainly. -/
-  base : ∀ e, e < X.N → F.step e → ¬ F.plain e → ∃ b, b < e ∧ F.plain b ∧ F.leaves b ∧ F.place b = F.place e ∧
-    ∀ p, p < e → F.plain p → F.place p = F.place e → p ≤ b
 
 /-- What the proofs of the steps show: each is an exchange that the Corps allow. -/
 structure Exchanges (X : Exec A) (P : Rights R A) : Prop where
   start : P.ok (F.over fun m => F.src m = none)
   accesses : ∀ e a, e < X.N → X.acc e a → P.allows (F.over (F.usable e)) a
+  /-- What a claim to a step says of the place: it was made, with a plain write, and is not ended. No C++ rule gives
+  this. It comes from the Corp, whose books have the place. -/
+  base : ∀ e, e < X.N → F.step e → ¬ F.plain e → ∃ b, b < e ∧ F.plain b ∧ F.leaves b ∧ F.place b = F.place e ∧
+    ∀ p, p < e → F.plain p → F.place p = F.place e → p ≤ b
   local_ : ∀ e, e < X.N → ¬ F.step e → P.Exch (F.own e) (F.out e)
   brought : ∀ e, e < X.N → F.leaves e → F.brings (F.place e) (F.dep e)
   copy : ∀ e, e < X.N → F.leaves e → join (F.dep e) (F.core e) = F.dep e ∧ join (F.core e) (F.core e) = F.core e
@@ -345,6 +356,52 @@ theorem Early.made (fx : F.Fits X P) {e : Nat} (h : Early X e1 e) : Made F X e1 
 variable {e2 : Nat} (ih : ∀ a b, a < b → b < e2 → X.Conflict P.clash a b → X.hb a b)
 include ih
 
+omit ih in
+/-- A chain is a release sequence, or goes through a plain access. -/
+theorem Flow.Chain.sequence (fx : F.Fits X P) {c w : Nat} (h : F.Chain c w) (lw : F.leaves w) :
+    F.Sequence c w ∨ ∃ q, c < q ∧ q ≤ w ∧ F.plain q ∧ F.step q ∧ F.place q = F.place w := by
+  induction h with
+  | refl => exact .inl .refl
+  | @next u e h t s ih =>
+    obtain ⟨lu, _, pu⟩ := fx.sees_at _ _ s
+    have ue := fx.sees_lt _ _ s
+    by_cases pl : F.plain e
+    · exact .inr ⟨e, Nat.lt_of_le_of_lt (h.at fx lu).1 ue, Nat.le_refl _, pl, fx.plain_step _ pl, rfl⟩
+    · rcases ih lu with q | ⟨q, a, b, c, d, f⟩
+      · exact .inl (.next q t pl s)
+      · exact .inr ⟨q, a, by omega, c, d, f.trans pu⟩
+
+/-- The same for a plain access after a write of its place. -/
+theorem hb_plain (fx : F.Fits X P) (hN : e2 ≤ X.N) {c q : Nat} (lt : q < e2) (pl : F.plain q) (lc : F.leaves c)
+    (pc : F.place c = F.place q) (cq : c < q) : X.hb c q :=
+  (fx.conflict_plain q c (by omega) (by omega) pl (fx.only_step _ (.inl lc)) lc pc.symm cq).elim id (ih _ _ cq lt)
+
+theorem plain_hb (fx : F.Fits X P) (hN : e2 ≤ X.N) {p e : Nat} (lt : e < e2) (pl : F.plain p) (st : F.step e)
+    (pe : F.place p = F.place e) (h : p < e) : X.hb p e :=
+  (fx.plain_conflict p e (by omega) (by omega) pl st pe h).elim id (ih _ _ h lt)
+
+/-- Nobody sees a write from before a plain one. -/
+theorem plain_sees (fx : F.Fits X P) (hN : e2 ≤ X.N) {p e w : Nat} (lt : e < e2) (pl : F.plain p) (st : F.step e)
+    (pe : F.place p = F.place e) (h : p < e) (s : F.sees e = some w) : p ≤ w := by
+  refine Nat.le_of_not_lt fun wp => ?_
+  obtain ⟨lw, _, pw⟩ := fx.sees_at _ _ s
+  have := pw.trans pe.symm
+  exact fx.coherent p e w (.inl ⟨pl, hb_plain ih fx hN (by omega) pl lw this wp, this.symm⟩)
+    (plain_hb ih fx hN lt pl st pe h) s
+
+/-- One deposit is taken once. -/
+theorem taken_once (fx : F.Fits X P) (jx : F.Justified X P) (hN : e2 ≤ X.N) {a b w : Nat} (ab : a < b)
+    (lb : b < e2) (sa : F.sees a = some w) (sb : F.sees b = some w) (ta : F.takes a) (tb : F.takes b) : False := by
+  have pab : F.place a = F.place b := (fx.sees_at _ _ sa).2.2.symm.trans (fx.sees_at _ _ sb).2.2
+  by_cases pa : F.plain a
+  · have := plain_sees ih fx hN lb pa (fx.only_step _ (.inr tb)) pab ab sb
+    have := fx.sees_lt _ _ sa
+    omega
+  · by_cases pb : F.plain b
+    · have lv := (jx.rmw a w (by omega) (fx.only_step _ (.inr ta)) pa sa ta).1
+      exact fx.coherent a b w (.inr ⟨pa, ta, sa⟩) (hb_plain ih fx hN lb pb lv pab ab) sb
+    · exact Nat.ne_of_lt ab (fx.once _ _ _ sa sb ta tb pa pb)
+
 /-- What waits for an acquire that is not left out came with a deposit that is known. -/
 theorem not_lost (fx : F.Fits X P) (hN : e2 ≤ X.N) {m s a : Nat} (hm : m < F.M) (pm : F.pending m)
     (hs : F.src m = some s) (ha : F.dst m = some a) (le : a ≤ e2) (past : ∀ x, X.hb x a → Early X e1 x) :
@@ -363,7 +420,13 @@ theorem not_lost (fx : F.Fits X P) (hN : e2 ≤ X.N) {m s a : Nat} (hm : m < F.M
       · exact h
       · exact ih _ _ cs sl h
     exact past _ (X.hb_trans this sa)
-  · exact fun hS => past _ (fx.sync _ _ _ _ _ hc hS hw hm hs pm ha)
+  · intro hS
+    rcases hc.sequence fx lw with sq | ⟨q, cq, qw, pq, _, pp⟩
+    · exact past _ (fx.sync _ _ _ _ _ sq hS hw hm hs pm ha)
+    · have ws := fx.sees_lt _ _ hw
+      have h1 := hb_plain ih fx hN (by omega) pq (hc.at fx lw).2.1 (pc.trans pp.symm) cq
+      have h2 := plain_hb ih fx hN sl pq (fx.pending_step _ _ hm hs pm).1 (pp.trans pw) (by omega)
+      exact (past _ (X.hb_trans h1 (X.hb_trans h2 sa))).rel fx
 
 /-- Who writes a place plainly knows the deposit there. -/
 theorem plain_clean (fx : F.Fits X P) (hN : e2 ≤ X.N) {p w : Nat} (lt : p < e2) (pl : F.plain p)
@@ -383,7 +446,7 @@ takes. Where nobody uses `store`, nobody will. -/
 theorem known_at (fx : F.Fits X P) (jx : F.Justified X P) (hN : e2 ≤ X.N) {n w : Nat} (lt : n < e2)
     (hn : Early X e1 n) (st : F.step n) (np : ¬ F.plain n) (hw : F.sees n = some w) (nc : ¬ Clean F X e1 w) :
     ∃ u, Lies F X e1 n u ∧ F.place u = F.place n ∧ (¬ F.stores (F.place n) → Stale F X e1 n u) := by
-  obtain ⟨b, bn, pb, lb, plb, top⟩ := fx.base n (by omega) st np
+  obtain ⟨b, bn, pb, lb, plb, top⟩ := jx.base n (by omega) st np
   have hb : X.hb b n := by
     rcases fx.plain_conflict b n (by omega) (by omega) pb st plb bn with h | h
     · exact h
@@ -426,16 +489,19 @@ theorem known_at (fx : F.Fits X P) (jx : F.Justified X P) (hN : e2 ≤ X.N) {n w
           have tx : F.takes x := Classical.byContradiction fun nt => (jx.load x u (by omega) sx npx hs nt).1 lx
           obtain ⟨lu, _, pu⟩ := fx.sees_at _ _ hs
           have ux := fx.sees_lt _ _ hs
-          have bu := fx.plain_sees b x u pb sx (plb.trans px.symm) bx' hs
+          have bu := plain_sees ih fx hN (by omega) pb sx (plb.trans px.symm) bx' hs
           by_cases cu : Clean F X e1 u
           · have nm : ¬ Made F X e1 x := fun m => ncx (.mk m fun u' _ s => by rw [hs] at s; cases s; exact cu)
             refine ⟨u, ⟨⟨by omega, lu, cu⟩, ?_⟩, pu.trans px, x, xn, tx, hs, nm⟩
             rintro ⟨c, _, tc, sc, mc⟩
-            exact nm (fx.once c x u sc hs tc tx ▸ mc)
+            rcases Nat.lt_trichotomy c x with h | h | h
+            · exact taken_once ih fx jx hN h (by omega) sc hs tc tx
+            · exact nm (h ▸ mc)
+            · exact taken_once ih fx jx hN h (by omega) hs sc tx tc
           · exact ihx u ux (by omega) lu (pu.trans px) bu cu
     obtain ⟨lw, _, pw⟩ := fx.sees_at _ _ hw
     obtain ⟨u, h1, h2, h3⟩ := down w (fx.sees_lt _ _ hw) lw pw
-      (fx.plain_sees b n w pb st plb bn hw) nc
+      (plain_sees ih fx hN lt pb st plb bn hw) nc
     exact ⟨u, h1, h2, fun _ => h3⟩
 
 /-! ### One node of the run -/
@@ -655,12 +721,11 @@ omit ih in
 theorem total_eq (n : Nat) (now : Nat → R) : total F X e1 n now =
     join (F.over (Here F X e1 n)) (join (deposits F X e1 n now) (copies F X e1 n)) := rfl
 
-omit ih in
 /-- The step takes the deposit it sees. -/
-theorem lies_seen (fx : F.Fits X P) {n u : Nat} (h3 : F.takes n) (hu : F.sees n = some u) (c : Clean F X e1 u) :
+theorem lies_seen (fx : F.Fits X P) (jx : F.Justified X P) (hN : e2 ≤ X.N) {n u : Nat} (ln : n < e2) (h3 : F.takes n) (hu : F.sees n = some u) (c : Clean F X e1 u) :
     Lies F X e1 n u ∧ ¬ Stale F X e1 n u := by
   refine ⟨⟨⟨fx.sees_lt _ _ hu, (fx.sees_at _ _ hu).1, c⟩, fun ⟨d, lt, td, sd, _⟩ => ?_⟩, fun ⟨d, lt, td, sd, _⟩ => ?_⟩ <;>
-    exact Nat.ne_of_lt lt (fx.once _ _ _ sd hu td h3)
+    exact taken_once ih fx jx hN lt ln sd hu td h3
 
 /-- **One node.** The stakes that are out in the run still fit together after it. -/
 theorem Good.step (fx : F.Fits X P) (jx : F.Justified X P) (hN : e2 ≤ X.N) {n : Nat} (lt : n < e2)
@@ -725,7 +790,7 @@ theorem Good.step (fx : F.Fits X P) (jx : F.Justified X P) (hN : e2 ≤ X.N) {n 
           · rw [deposits_same fx now (fun c => lv c.1) (fun w c => absurd c nt), ite_eq_right lv, unit_left]
         | some w =>
           have tn := tk.mpr ⟨w, hs⟩
-          obtain ⟨l, ns⟩ := lies_seen fx tn hs (cs w hs)
+          obtain ⟨l, ns⟩ := lies_seen ih fx jx hN lt tn hs (cs w hs)
           refine ⟨besides F X e1 n w now, ?_, ?_⟩
           · rw [deposits_of (by have := fx.sees_lt _ _ hs; omega) l, g.same _ ns]
             simp [Flow.found, hs]
@@ -821,7 +886,7 @@ theorem Good.step (fx : F.Fits X P) (jx : F.Justified X P) (hN : e2 ≤ X.N) {n 
       · by_cases md : Made F X e1 n
         · have cn : Clean F X e1 n := .mk md fun u _ h => by rw [hs] at h; cases h; exact cw
           have cp := (jx.copy n hn lv).1
-          obtain ⟨l, ns⟩ := lies_seen fx tn hs cw
+          obtain ⟨l, ns⟩ := lies_seen ih fx jx hN lt tn hs cw
           rw [deposits_of (by omega) l, g.same _ ns] at h0
           have fin : ∀ E, P.ok (join (join (join E (F.sends n)) S)
                 (join (join (F.dep w) (besides F X e1 n w now)) (copies F X e1 n))) →

@@ -31,7 +31,8 @@ def P : Rights Nat Bool where
 
 /-! ### Taking twice without an acquire
 
-At the place `false` a deposit of at least one token lies. The rule once asked only that what is taken is valid
+At the place `false` a deposit of at least one token lies, and the value there says how many. Thread 2 has 2 tokens and
+takes one with `compare_exchange(3, 2)` and one more with `compare_exchange(2, 1)`, both `Relaxed`. The rule once asked only that what is taken is valid
 together with all that some deposit there is valid with. One token more says nothing new then, since one always lies
 there. But after a second one the thread has two more, and still nobody has told it that they were free. -/
 namespace Twice
@@ -86,21 +87,21 @@ def F : Flow Nat Bool where
 macro "nodes " e:ident : tactic => `(tactic|
   rcases $e:ident with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | $e:ident)
 
-theorem chain6 {c : Nat} (h : F.Chain c 6) : c = 6 ∨ c = 1 := by
+theorem sequence6 {c : Nat} (h : F.Sequence c 6) : c = 6 ∨ c = 1 := by
   cases h with
   | refl => exact .inl rfl
-  | next h _ s =>
+  | next h _ _ s =>
     cases s
     cases h with
     | refl => exact .inr rfl
-    | next _ _ s => cases s
+    | next _ _ _ s => cases s
 
 theorem fits : F.Fits X P := by
   constructor
   case sync =>
     intro c w e m a hc hs he hm hsrc pm hd
     cases (pm : m = 8); cases hsrc; cases hd; cases he
-    rcases chain6 hc with rfl | rfl
+    rcases sequence6 hc with rfl | rfl
     · show (6, 8) ∈ before; decide
     · obtain ⟨m, hm, hd, st⟩ := hs
       rcases (st : m = 2 ∨ m = 6) with rfl | rfl <;> cases hd
@@ -119,7 +120,7 @@ theorem fits : F.Fits X P := by
   case plain_step | only_step => all_goals (intro e; simp [F]; omega)
   case sees_lt => intro e w h; nodes e <;> cases h <;> decide
   case sees_at => intro e w h; nodes e <;> cases h <;> simp [F]
-  case once => intro e e' w h1 h2 _ _; nodes e <;> nodes e' <;> cases h1 <;> cases h2 <;> rfl
+  case once => intro e e' w h1 h2 _ _ _ _; nodes e <;> nodes e' <;> cases h1 <;> cases h2 <;> rfl
   case plain_conflict =>
     intro p e _ _ h1 h2 _ lt
     have : ∀ p ∈ [0, 1], ∀ e ∈ [0, 1, 3, 4, 5, 6, 7], p < e → (p, e) ∈ before := by decide
@@ -129,21 +130,15 @@ theorem fits : F.Fits X P := by
     have : ∀ p ∈ [0, 1], ∀ e ∈ [0, 1, 3, 4, 5, 6, 7], e < p → decide (p ∈ [1, 6, 7]) ≠ decide (e ∈ [1, 6, 7]) := by
       decide
     exact absurd (by simpa [F] using h3) (this p h1 e h2 lt)
-  case plain_sees =>
-    intro p e w h1 _ h3 _ h5
-    have h1 : p = 0 ∨ p = 1 := by simpa [F] using h1
-    rcases h1 with rfl | rfl
-    · exact Nat.zero_le _
-    · nodes e <;> cases h5 <;> simp_all [F]
-  case base =>
-    intro e _ h1 h2
-    by_cases c : e ∈ [6, 7]
-    · refine ⟨1, ?_⟩
-      have : e = 6 ∨ e = 7 := by simpa using c
-      rcases this with rfl | rfl <;> simp [F] <;> omega
-    · refine ⟨0, ?_⟩
-      have : e = 3 ∨ e = 4 ∨ e = 5 := by simp [F] at h1 h2 c; omega
-      rcases this with rfl | rfl | rfl <;> simp [F] <;> omega
+  case coherent =>
+    rintro q e w (⟨h1, h2, _⟩ | ⟨h1, _, h2⟩) h3 h4
+    · have : ∀ q ∈ [0, 1], ∀ w ∈ [0, 1, 3, 4, 6], (w, q) ∈ before → w = 0 ∧ q = 1 := by decide
+      have := this q h1 w (by nodes e <;> cases h4 <;> decide) h2
+      obtain ⟨rfl, rfl⟩ := this
+      nodes e <;> cases h4
+      rename_i h; revert h; exact fun _ => by simp_all [F]
+    · have : e = q := by nodes q <;> nodes e <;> cases h2 <;> cases h4 <;> rfl
+      exact Nat.lt_irrefl _ (this ▸ X.hb_lt h3)
 
 open Classical in
 theorem over_eq (p : Nat → Prop) : F.over p =
@@ -181,6 +176,15 @@ theorem old_rule : TakesNothingNew := by
 
 theorem exchanges : F.Exchanges X P := by
   constructor
+  case base =>
+    intro e _ h1 h2
+    by_cases c : e ∈ [6, 7]
+    · refine ⟨1, ?_⟩
+      have : e = 6 ∨ e = 7 := by simpa using c
+      rcases this with rfl | rfl <;> simp [F] <;> omega
+    · refine ⟨0, ?_⟩
+      have : e = 3 ∨ e = 4 ∨ e = 5 := by simp [F] at h1 h2 c; omega
+      rcases this with rfl | rfl | rfl <;> simp [F] <;> omega
   case start => rw [over_eq]; simp [F, P]
   case accesses =>
     intro e a _ h
