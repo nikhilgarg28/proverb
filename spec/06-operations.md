@@ -102,20 +102,6 @@ that every other valid index stays valid and observes the same value
 when the loan ends. A type that maps unequal indices to the same
 writable element cannot in general provide this guarantee.
 
-r[ops.deref]
-Dereference is prefix `*r`, for a type that implements `Deref`.
-
-r[ops.deref.dot]
-`r.f` means `(*r).f` when the type of `r` has no field `f` and implements
-`Deref`. `r.m(..)` means `(*r).m(..)` when the type of `r` has no method
-`m` and implements `Deref`, or `DerefMut` if `m` takes `&mut self`. A
-member of the type itself is always preferred. The rule is applied again
-if the target has no such member and implements `Deref`. It applies only
-to the left of a dot: an argument or an operand is written `*r`. The
-permissions that `deref` needs are found as for any call.
-
-## The order of an assignment
-
 r[ops.assign.order]
 An assignment `p = e;` and a compound assignment such as `p += e;` evaluate
 `e` first. Then the indices in `p` and the arguments of calls in it are
@@ -141,6 +127,18 @@ let mut a = [1u32, 2];
 a[i] += { i = 1; 5 };               // a is [1, 7]: `i` is read after the right side has written it
 let y = x + { x = 0; 1 };           // y is 103: the left operand is read first
 ```
+
+r[ops.deref]
+Dereference is prefix `*r`, for a type that implements `Deref`.
+
+r[ops.deref.dot]
+`r.f` means `(*r).f` when the type of `r` has no field `f` and implements
+`Deref`. `r.m(..)` means `(*r).m(..)` when the type of `r` has no method
+`m` and implements `Deref`, or `DerefMut` if `m` takes `&mut self`. A
+member of the type itself is always preferred. The rule is applied again
+if the target has no such member and implements `Deref`. It applies only
+to the left of a dot: an argument or an operand is written `*r`. The
+permissions that `deref` needs are found as for any call.
 
 ## Integers and bits
 

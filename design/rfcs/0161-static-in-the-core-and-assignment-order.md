@@ -127,6 +127,7 @@ argument, and [chapter 166](../../spec/166-proposed-exact-types.md) the exact ty
 | `core.syntax.decls` | `litmus/core-static/handle-in-a-static.accept.prvb`, `litmus/core-static/list-of-handles.accept.prvb`, `litmus/core-static/handle-to-a-static-mut.reject.prvb`, `litmus-packages/core-static/handle-to-itself.reject.json` |
 | `core.dyn.static` | `litmus/core-static/handle-in-a-static.accept.prvb` |
 | `types.static` | `litmus/types-static/value-in-logic.accept.prvb`, `litmus/core-static/number-read-as-a-handle.reject.prvb` |
+| `types.static.form` | `litmus/core-static/handle-in-a-static.accept.prvb`, `litmus/types-static/form-static-mut.reject.prvb` |
 | `types.static.read` | `litmus/types-static/value-in-logic.accept.prvb`, `litmus/types-static/read-not-written.reject.prvb` |
 | `core.check.static` | `litmus/core-static/place-of-a-handle.accept.prvb` |
 | `core.check.accessor-def` | `litmus/core-static/place-of-a-handle.accept.prvb` |
