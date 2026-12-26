@@ -1604,7 +1604,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 return self.error(
                     Diagnostic::new(codes::TRAIT_VALUE_TYPE, what, body.span(), "the body")
                         .note("a trait value is a value of its body with each hidden type replaced; a type the body does not hold could be anything, so its implementations could not be found")
-                        .help(format!("make the body hold `{name}`, as in `Box<{name}>`")),
+                        .help(format!("make the body hold `{name}`, as in `Box<{name}, Malloc>`")),
                 );
             }
         }
@@ -1981,6 +1981,68 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
 
     /// The error for a reference with too few or too many arguments.
     fn wrong_count(&mut self, name: &str, params: &[Generic], given: usize, at: Span) {
+        let d = Self::count_error(name, params, given, at);
+        self.diags.push((self.file, d));
+    }
+
+    /// The error for a data type written with too few arguments. It names
+    /// the parameters left out, and says how to accept any argument there
+    /// before naming one, since a signature that names one takes no other.
+    fn missing_arguments(
+        &mut self,
+        id: ItemId,
+        params: &[Generic],
+        written: Option<Node<'r>>,
+        given: usize,
+        at: Span,
+    ) {
+        let item = self.reader.item(id);
+        let d = Self::count_error(&item.name, params, given, at);
+        let missing: Vec<&Generic> = params[given..]
+            .iter()
+            .filter(|p| p.default.is_none())
+            .collect();
+        // only a type parameter stands for any type
+        if missing.iter().any(|p| p.kind != GenericKind::Type) {
+            self.diags.push((self.file, d));
+            return;
+        }
+        let source = self.reader.text(item.file);
+        let declared: Vec<String> = missing
+            .iter()
+            .map(|p| {
+                let bounds: Vec<&str> = p
+                    .bound_nodes
+                    .iter()
+                    .map(|&n| self.reader.node(item.file, n).text(source).trim())
+                    .collect();
+                if bounds.is_empty() {
+                    p.name.clone()
+                } else {
+                    format!("{}: {}", p.name, bounds.join(" + "))
+                }
+            })
+            .collect();
+        let mut arguments: Vec<&str> = match written {
+            Some(list) => (list.children())
+                .filter(|c| !c.is_token() && c.kind() != K::TypeBinding)
+                .map(|n| n.text(self.reader.text(self.file)).trim())
+                .collect(),
+            None => vec![],
+        };
+        arguments.extend(missing.iter().map(|p| p.name.as_str()));
+        let d = d
+            .note(format!("left out: `{}`", declared.join("`, `")))
+            .help(format!(
+                "To accept any type there, declare `<{}>` on the function or type this is in, and write `{}<{}>`. To accept one only, write that type instead.",
+                declared.join(", "),
+                item.name,
+                arguments.join(", "),
+            ));
+        self.diags.push((self.file, d));
+    }
+
+    fn count_error(name: &str, params: &[Generic], given: usize, at: Span) -> Diagnostic {
         let wanted = params.iter().filter(|p| p.default.is_none()).count();
         let all = params.len();
         let takes = if wanted == all {
@@ -1988,7 +2050,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         } else {
             format!("{wanted} to {all} generic arguments")
         };
-        let d = Diagnostic::new(
+        Diagnostic::new(
             codes::WRONG_COUNT,
             format!(
                 "`{name}` takes {takes}, and {given} {} given",
@@ -1996,8 +2058,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             ),
             at,
             format!("{given} here"),
-        );
-        self.diags.push((self.file, d));
+        )
     }
 
     pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
@@ -2016,7 +2077,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             .fill_defaults(id, &parameters, &mut args, None)
             .is_some()
         {
-            self.wrong_count(&item.name, &parameters, given, list);
+            self.missing_arguments(id, &parameters, written, given, list);
         }
         args.resize_with(wanted, || self.interner.mk(Kind::Unknown));
         let l = self.interner.mk_list(&args);

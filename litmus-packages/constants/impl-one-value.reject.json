@@ -1,0 +1,16 @@
+{
+  "question": "Is an implementation for arrays of one length rejected?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Name { fn name(&self) -> u32; }\nimpl Name for [u16; 4] { fn name(&self) -> u32 { 1 } }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "for one value of a const parameter"
+  }
+}
