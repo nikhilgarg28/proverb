@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, is an address an input of `mov`, which takes a number?",
+  "spec": [
+    "core.asm.addr",
+    "asm.mem.address.number"
+  ],
+  "rfc": "0153",
+  "issue": "issues/asm-parts-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov;\nfn next(p: u64) -> u64 {\n    asm x86_64 [rdi = p] {\n        mov(&mut rax, rdi.at(8));\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`mov` reads a `u64`, and `rdi.at(8)` is an address"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

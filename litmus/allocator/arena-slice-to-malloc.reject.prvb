@@ -1,0 +1,19 @@
+//~ question: May memory that an arena lent go back to the C allocator that the arena's page is from?
+//~ spec: heap.bytes
+//~ rfc: 0152
+
+use foundation::logical::Nat;
+use foundation::mem::Loc;
+use std::alloc::{Allocator, Arena, ArenaKey, Raw};
+
+fn misplace<k: ArenaKey, a: Loc, n: Nat>(
+    slice: Raw<a, n>,
+    lent: @(n > 0 && slice.ticket.issuer() === Arena<k, Malloc>::id()),
+    malloc: &mut Malloc,
+) {
+    malloc.free(slice) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the C allocator would receive a pointer into the middle of a block

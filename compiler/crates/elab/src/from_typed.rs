@@ -78,6 +78,7 @@ mod telescope;
 mod term;
 mod trees;
 mod unused;
+mod used_params;
 mod writes;
 
 use conditions::Knows;
@@ -311,6 +312,10 @@ pub struct Env {
     /// their models (`core.check.trait`). A parameter that is logical, or
     /// has bounds, stays one variable standing for its model.
     pub runtime_params: LayeredMap<String, Vec<String>>,
+    /// What a logic fn uses of its run-time type parameters, where it does
+    /// not use all of them: it takes no more of their variables
+    /// ([`used_params`]).
+    pub used_params: LayeredMap<String, used_params::UsedParams>,
     /// How each parameter's declared type fixes its indices, by logic fn
     /// path (`ParamIndices`). A snapshot has no indices, so a call checks
     /// them against its arguments' types here.
@@ -695,6 +700,7 @@ impl Env {
         self.impl_members.freeze();
         self.impl_indices.freeze();
         self.runtime_params.freeze();
+        self.used_params.freeze();
         self.param_indices.freeze();
         self.dependent_results.freeze();
         self.result_tuples.freeze();
@@ -1377,6 +1383,7 @@ impl Env {
             impl_members: LayeredMap::new(),
             impl_indices: LayeredMap::new(),
             runtime_params: LayeredMap::new(),
+            used_params: LayeredMap::new(),
             param_indices: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
             result_tuples: LayeredMap::new(),
@@ -1417,6 +1424,35 @@ impl Env {
     /// `st`, the store of the programs elaborated with it.
     pub fn with(self, st: &mut Store, decls: &[t::TypedDecl]) -> Env {
         self.with_inputs(st, decls, 1)
+    }
+
+    /// Fills [`Env::used_params`] for the logic fns of `inputs`. A trait's
+    /// members, and an implementation's of one, take what the trait's
+    /// interface gives them, which is all of their parameters.
+    fn read_used_params(
+        &mut self,
+        inputs: &DeclarationIndex<'_>,
+        implementations: &[(&t::TypedDecl, &t::ImplDecl, &t::TraitRef)],
+    ) {
+        let members: BTreeSet<&str> = (implementations.iter())
+            .flat_map(|(d, i, _)| i.members.iter().map(|(_, f)| d.path_of(*f)))
+            .collect();
+        let fns: Vec<used_params::LogicFn<'_>> = (inputs.dependency_rounds().into_iter().flatten())
+            .map(|(d, f)| (d.path_of(d.path), d, f))
+            .filter(|(path, ..)| {
+                self.runtime_params.contains_key(*path)
+                    && !self.members.contains_key(*path)
+                    && !members.contains(path)
+            })
+            .collect();
+        let found = used_params::of(&fns, |path, i| {
+            let used = || {
+                let name = &self.logic_generics.get(path)?.get(i)?.name;
+                self.used_params.get(path)?.get(name)
+            };
+            used().copied().unwrap_or(used_params::Used::All)
+        });
+        self.used_params.extend(found);
     }
 
     /// [`Self::with`], on up to `threads` workers, which never change the
@@ -1810,6 +1846,7 @@ impl Env {
                 env.runtime_params.insert(path, runtime);
             }
         }
+        env.read_used_params(&inputs, &implementations);
         let mut with_args = vec![];
         for &(d, tr) in &traits {
             // where an argument does not lower, the declaration reports why
@@ -7788,6 +7825,15 @@ impl Types<'_> {
         id: t::TyId,
         interface: t::PathId,
     ) -> R<c::Ty> {
+        // an implementation for the structural model of `S<..>` is chosen by
+        // `S<..>`, whatever its trait (RFC 0072)
+        if let t::Ty::Assoc { r#trait, args, .. } = self.d.ty(id)
+            && self.path(*r#trait) == MODEL
+            && args.len() == 1
+            && matches!(self.d.ty(args[0]), t::Ty::Adt { .. })
+        {
+            return self.ty(st, node, args[0]);
+        }
         if self.d.langs.iter().any(|(id, name)| {
             *id == interface
                 && matches!(
@@ -7798,32 +7844,23 @@ impl Types<'_> {
                         | "logic.total_order"
                 )
         }) {
-            match self.d.ty(id) {
-                t::Ty::Assoc { r#trait, args, .. }
-                    if self.path(*r#trait) == MODEL
-                        && args.len() == 1
-                        && matches!(self.d.ty(args[0]), t::Ty::Adt { .. }) =>
-                {
-                    return self.ty(st, node, args[0]);
-                }
-                // The model of [T] is List<ModelOf<T>> (RFC 0031).
-                t::Ty::Adt {
-                    path,
-                    args,
-                    indices,
-                } if self
+            // The model of [T] is List<ModelOf<T>> (RFC 0031).
+            if let t::Ty::Adt {
+                path,
+                args,
+                indices,
+            } = self.d.ty(id)
+                && self
                     .env
                     .bound
                     .get(self.d.path_of(*path))
                     .is_some_and(|n| n == "List")
-                    && indices.is_empty()
-                    && args.len() == 1 =>
-                {
-                    return Ok(c::Ty::Slice {
-                        elem: Box::new(self.ty(st, node, args[0])?),
-                    });
-                }
-                _ => {}
+                && indices.is_empty()
+                && args.len() == 1
+            {
+                return Ok(c::Ty::Slice {
+                    elem: Box::new(self.ty(st, node, args[0])?),
+                });
             }
         }
         self.ty(st, node, id)
