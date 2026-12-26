@@ -1,0 +1,159 @@
+//! What the search reads from the facts in scope, kept from one goal to the
+//! next. The goals of a function are asked in scopes that share most of their
+//! entries, and what is read from an entry depends on that entry, on those
+//! before it and on the kernel alone.
+
+use super::linear;
+use super::search::{Facts, defined_value, facts_of_entry, with_laws};
+use super::term::Tm;
+use proverb_core::chapter13 as c;
+use proverb_store::fx::FxMap;
+use proverb_store::terms::{Layer, Store, keeps_all};
+use std::hash::Hash;
+
+type Entry = (String, c::LogicalTy);
+
+/// What was read in the last scope asked for.
+#[derive(Default)]
+pub(super) struct Readings {
+    scope: Vec<Entry>,
+    /// What the terms here are of.
+    lineage: Vec<Layer>,
+    /// The definitions in scope that the search reads through, each after how
+    /// many entries.
+    definitions: Vec<(String, Tm)>,
+    defined_at: Vec<usize>,
+    /// By entry, the facts it states.
+    facts: Vec<Box<Facts>>,
+    pub linear: linear::Kept,
+}
+
+/// `f` with the readings of the scope `l`.
+pub(super) fn reading<R>(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[Entry],
+    f: impl FnOnce(&mut Readings, &mut Store) -> R,
+) -> R {
+    k.keeping(|kept: &mut Readings| {
+        kept.enter(k, st, l);
+        let out = f(kept, st);
+        kept.lineage = st.lineage();
+        out
+    })
+}
+
+impl Readings {
+    /// Forgets what the entries that are not in `l` said, and reads the new
+    /// ones.
+    fn enter(&mut self, k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[Entry]) {
+        if !keeps_all(&self.lineage, &st.lineage()) {
+            *self = Readings::default();
+        }
+        let shared = self.scope.iter().zip(l).take_while(|(a, b)| a == b).count();
+        self.scope.truncate(shared);
+        self.facts.truncate(shared);
+        let defined = self.defined_at.partition_point(|at| *at < shared);
+        self.defined_at.truncate(defined);
+        self.definitions.truncate(defined);
+        self.linear.leave(shared);
+        for (at, (x, a)) in l.iter().enumerate().skip(shared) {
+            if let Some(value) = defined_value(k, st, a, &self.definitions) {
+                self.definitions.push((x.clone(), value));
+                self.defined_at.push(at);
+            }
+            let facts = facts_of_entry(k, st, x, a, &self.definitions);
+            self.facts.push(facts.into());
+            self.scope.push((x.clone(), a.clone()));
+        }
+    }
+
+    /// The facts that the entries from the `from`th on state, newest first,
+    /// and what the laws of `==` add to them (`logic.hole.laws`).
+    pub fn facts(&self, st: &mut Store, from: usize) -> Vec<(Tm, Tm)> {
+        let stated = self.facts[from..].iter().rev().flat_map(|f| f.iter());
+        with_laws(st, &self.scope, stated.copied().collect())
+    }
+}
+
+/// What was worked out for each key, forgotten with the scope it was worked
+/// out in.
+pub(super) struct Scoped<K, V> {
+    of: FxMap<K, V>,
+    /// The keys in the order they came, each with the length of the scope.
+    order: Vec<(usize, K)>,
+}
+
+impl<K, V> Default for Scoped<K, V> {
+    fn default() -> Self {
+        Scoped {
+            of: FxMap::default(),
+            order: vec![],
+        }
+    }
+}
+
+impl<K: Copy + Eq + Hash, V: Clone> Scoped<K, V> {
+    pub fn get(&self, key: K) -> Option<V> {
+        self.of.get(&key).cloned()
+    }
+
+    /// Keeps the `value` worked out for `key` in a scope of `len` entries.
+    pub fn insert(&mut self, len: usize, key: K, value: V) {
+        self.of.insert(key, value);
+        self.order.push((len, key));
+    }
+
+    /// Forgets what was worked out in a scope of more than `len` entries.
+    pub fn leave(&mut self, len: usize) {
+        while let Some((_, key)) = self.order.pop_if(|(at, _)| *at > len) {
+            self.of.remove(&key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::linear::prove;
+    use super::super::trees::prop;
+    use super::*;
+    use c::tree::{apps, c as konst, id, nat, var};
+
+    /// A goal in scopes that differ in one entry, asked one after another and
+    /// each of a new kernel: with `v` defined, a fact about `v` is one about
+    /// its value, and with other facts of the same names there is no proof.
+    #[test]
+    fn a_scope_is_read_as_if_it_were_the_first() {
+        let st = &mut c::new_store();
+        let le = |a, b| apps(konst("Nat.le", &[]), [a, b]);
+        let mut entry = |x: &str, a: c::TmTree| (x.to_owned(), prop(st, &a));
+        let [x, y, v] = ["x", "y", "v"].map(|x| entry(x, konst("Nat", &[])));
+        let below = entry("p", le(var("x"), var("v")));
+        let under = entry("q", le(var("v"), var("y")));
+        let other = entry("q", le(var("v"), nat(3)));
+        let [is_x, is_y] = ["x", "y"].map(|value| {
+            let r#type = std::sync::Arc::new(v.1.clone());
+            let value = id(st, &var(value));
+            ("v".to_owned(), c::LogicalTy::Defined { r#type, value })
+        });
+        let scopes = [
+            (vec![&x, &y, &v, &below, &under], true),
+            (vec![&x, &y, &v, &below, &other], false),
+            (vec![&x, &y, &v, &below, &under], true),
+            (vec![&x, &y, &v, &under], false),
+            (vec![&x, &y, &is_x, &under], true),
+            (vec![&x, &y, &is_y, &below], true),
+            (vec![&x, &y, &is_y, &under], false),
+            (vec![&x, &y, &v, &below], false),
+        ];
+        let goal = id(st, &le(var("x"), var("y")));
+        let kept = c::kernel::Kernel::new(st, c::prelude());
+        for (l, proved) in scopes {
+            let l: Vec<Entry> = l.into_iter().cloned().collect();
+            let new = c::kernel::Kernel::new(st, c::prelude());
+            let found = prove(&kept, st, &l, goal);
+            assert_eq!(found, prove(&new, st, &l, goal));
+            assert_eq!(found.is_ok(), proved);
+        }
+    }
+}

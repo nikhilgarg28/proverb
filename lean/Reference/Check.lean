@@ -969,10 +969,13 @@ def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty)
   let offset := s.generics.size - own
   let some written := written | return ← callDefaults n s vs offset
   let given := f.nodes written
+  -- no list writes the types of closures, which come last
+  let closures := (s.generics.toList.reverse.takeWhile (isClosureGeneric ·.name)).length
+  let own := own - closures
   -- a logic call's list may stop early, the rest found from its proof
   -- arguments (`logic.call.infer`)
   let missingDefault := !s.logic &&
-    (s.generics.extract (offset + min given.size own) s.generics.size).any (·.default.isNone)
+    (s.generics.extract (offset + min given.size own) (offset + own)).any (·.default.isNone)
   if given.size > own || (given.size < own && missingDefault) then report "P0201" written
   for i in [:min given.size own] do
     let g := given[i]!
@@ -1007,6 +1010,17 @@ def checkBuiltinArgs (n : Nat) : B Unit := do
   let written := if f.kind n == "MethodCall" then f.child n "GenericArgs"
     else (f.nodes n)[0]?.bind fun callee => (segments f callee).2
   if let some written := written then report "P0201" written
+
+/-- How many arguments a closure takes. -/
+def closureArity (f : SFile) (n : Nat) : Nat :=
+  match f.child n "Params" with
+  | some ps => (f.nodes ps).foldl (fun k p => if f.kind p == "ClosureParam" then k + 1 else k) 0
+  | none => 0
+
+/-- Whether no closure has a type. A closure has none of its own here. -/
+def neverAClosure : Ty → Bool
+  | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array .. | .slice _ | .adt .. => true
+  | _ => false
 
 /-- The tokens of an operator between the parts of an expression. -/
 def operator (f : SFile) (n : Nat) : String := Id.run do
@@ -2635,14 +2649,24 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       modify fun st => { st with hypotheses := outer }
       return .proof
     -- A runtime statement can pass a logical function to a proof.
+    -- Any other closure there is not typed here, but only what is expected
+    -- says how it is called (`fn.capture.call`): a function pointer is what
+    -- it becomes, and a type that no closure has is an error.
     if !(← get).logic then
       let some e := exp | return .unknown
-      -- it gives the address of a function with no contract
-      -- (`fn.pointer.from`)
-      if let .fnPtr ps .. ← shallow e then
-        if ps.any (· matches .entry ..) then report "P0226" n
+      match ← shallow e with
+      | .arrow .. => pure ()
+      | .fnPtr ps .. =>
+        -- its entries are no arguments, and a closure has none
+        -- (`fn.pointer.from`)
+        let (entries, params) := ps.partition (· matches .entry ..)
+        if closureArity f n != params.length then report "P0201" n
+        if !entries.isEmpty then report "P0226" n
         return e
-      let .arrow .. ← shallow e | return .unknown
+      | known =>
+        if !neverAClosure known then return .unknown
+        report "P0200" n
+        return .error
     if let some needs := f.child n "Needs" then report "P0200" needs
     logical do
       let mut expected := exp
@@ -3420,6 +3444,14 @@ partial def letStmt (n : Nat) : B Bool := do
     else
       let found ← expr e annTy
       diverges := (← shallow found) == .never
+      -- a closure type is not one of the types here: the value is compared
+      -- with what is written
+      if let some form := ann then
+        if f.kind form == "ClosureType" then
+          let params := (f.nodes form).foldl (fun k c => if f.kind c == "Param" then k + 1 else k) 0
+          if f.kind e == "ClosureExpr" then
+            if closureArity f e != params then report "P0201" e
+          else if neverAClosure (← shallow found) then report "P0200" e
       t := annTy.getD found
       -- a pattern that takes apart a place reached through a local held
       -- by `&` or `&mut` matches it in that mode, as `match` does

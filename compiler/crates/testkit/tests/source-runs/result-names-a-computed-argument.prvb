@@ -1,0 +1,39 @@
+//~ exit 42
+// A result whose type names an argument, where the argument's value is in a
+// temporary: it is computed, or a later argument is.
+use foundation::logical::{Nat, pow2};
+
+fn same(x: u32, _more: i32) -> Option<(n: Nat, y: u32, at: @(y === n && n === x))> {
+    let n: Nat = x;
+    Some((n, x, _))
+}
+
+fn power<k: Nat>(x: u32, _k: i32) -> Option<(n: Nat, y: u32, at: @(y === x && n === pow2(k)))> {
+    let n: Nat = pow2(k);
+    Some((n, x, _))
+}
+
+fn computed(x: u32) -> (r: u32) needs(@(x < 100)) gives(@(r === x + 1 || r === 0)) {
+    match same(x + 1, 3) {
+        None => 0,
+        Some((_n, y, _at)) => y,
+    }
+}
+
+fn before_a_computed_one(x: u32, lg: u32) -> (r: u32)
+    needs(@(lg < 64))
+    gives(@(r === x || r === 0))
+{
+    match power<
+        {
+            lg
+        },
+    >(x, lg as i32) {
+        None => 0,
+        Some((_n, y, _at)) => y,
+    }
+}
+
+fn main() -> u32 {
+    computed(20).wrapping_add(before_a_computed_one(21, 3))
+}

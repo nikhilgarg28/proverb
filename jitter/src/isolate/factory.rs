@@ -1,143 +1,183 @@
-//! One blank, single-threaded ORC process per resident cache.
-use super::{Init, Limits, Pool, Running, wire};
+//! Starts workers and keeps one for as long as its space has room.
+use super::{Image, wire::Socket};
+use crate::link::RUNTIME;
+use crate::space::{Addresses, Space};
+use crate::{Client, Snapshot};
 use anyhow::{Context, Result, ensure};
 use std::{
-    os::{
-        fd::{AsRawFd, OwnedFd},
-        unix::net::UnixStream as Socket,
-    },
+    os::fd::{AsFd, OwnedFd},
+    path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
-};
-use tokio::{
-    io::{Interest, unix::AsyncFd},
-    net::UnixStream,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
 
-pub(super) struct Process(Mutex<Child>);
+/// A worker that may not be ready yet.
+struct Starting {
+    process: Process,
+    socket: Socket,
+    space: Space,
+    at: Instant,
+}
+
+struct Process(Mutex<Child>);
+
 impl Process {
-    pub(super) async fn start(pool: &Pool, init: Init) -> Result<(Self, UnixStream)> {
-        let (socket, peer) = Socket::pair()?;
-        socket.set_nonblocking(true)?;
-        let mut control = UnixStream::from_std(socket)?;
-        let child = Command::new(&pool.executable)
-            .arg("--image-worker")
-            .stdin(Stdio::from(OwnedFd::from(peer)))
-            .stdout(Stdio::null())
-            .spawn()
-            .context("starting Jitter worker")?;
-        let process = Self(Mutex::new(child));
-        wire::write(&mut control, &init).await?;
-        Ok((process, control))
-    }
-    fn live(&self) -> bool {
-        matches!(self.0.lock().unwrap().try_wait(), Ok(None))
+    fn child(&self) -> MutexGuard<'_, Child> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
+
 impl Drop for Process {
     fn drop(&mut self) {
-        let child = self.0.get_mut().unwrap_or_else(|e| e.into_inner());
+        let mut child = self.child();
         let _ = child.kill();
         let _ = child.wait();
     }
 }
 
-pub(super) enum Template {
-    Direct(Process),
-    Forked {
-        pid: u32,
-        child: Running,
-        owner: Arc<Factory>,
-    },
+/// A process that forks one for each run, and the memory that they share.
+pub(super) struct Worker {
+    process: Process,
+    pub socket: Socket,
+    pub space: Space,
 }
-impl Template {
-    pub(super) fn pid(&self) -> u32 {
-        match self {
-            Self::Direct(p) => p.0.lock().unwrap().id(),
-            Self::Forked { pid, .. } => *pid,
-        }
+
+impl Worker {
+    pub fn live(&self) -> bool {
+        matches!(self.process.child().try_wait(), Ok(None))
     }
-    pub(super) fn live(&self) -> bool {
-        match self {
-            Self::Direct(p) => p.live(),
-            Self::Forked { child, owner, .. } => {
-                let mut fd = libc::pollfd {
-                    fd: child.0.as_raw_fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                };
-                // An exited process makes its pidfd readable even after auto-reap.
-                owner.live() && unsafe { libc::poll(&mut fd, 1, 0) == 0 }
-            }
-        }
+
+    pub fn pid(&self) -> u32 {
+        self.process.child().id()
     }
 }
 
-pub(super) struct Factory {
-    executable: std::path::PathBuf,
-    memory_bytes: u64,
-    timed: bool,
-    process: Process,
-    control: UnixStream,
+/// How an image came to its worker.
+#[derive(Debug, Default)]
+pub struct WorkerUse {
+    /// An earlier image had it already, with all that was linked for it.
+    pub reused: bool,
+    /// It was started before it was needed.
+    pub prestarted: bool,
+    /// How long the image waited for it.
+    pub acquire: Duration,
+    /// How long it took to start, for the first image that uses it. Part of
+    /// that can be before anything waited for it.
+    pub start: Option<Duration>,
 }
-impl Factory {
-    pub(super) async fn start(pool: &Pool, limits: &Limits) -> Result<Self> {
-        let (process, mut control) = Process::start(
-            pool,
-            Init {
-                factory: true,
-                roots: vec![],
-                timed: pool.client.timings.is_some(),
-                memory_bytes: limits.memory_bytes,
-            },
-        )
-        .await?;
-        ensure!(
-            wire::read::<bool>(&mut control).await?,
-            "worker initialization failed"
-        );
-        Ok(Self {
-            executable: pool.executable.clone(),
-            memory_bytes: limits.memory_bytes,
-            timed: pool.client.timings.is_some(),
+
+/// Runs images on one worker, so that each finds the bodies and tables that
+/// were linked for the ones before it.
+pub struct ImageFactory {
+    executable: PathBuf,
+    memory_bytes: u64,
+    slot: Mutex<Slot>,
+}
+
+#[derive(Default)]
+enum Slot {
+    #[default]
+    Empty,
+    Starting(Box<Starting>),
+    Ready(Arc<Worker>),
+}
+
+impl ImageFactory {
+    /// The executable has to call [`worker_main`](super::worker_main) first
+    /// of all when started with `--image-worker`, and to stay as it is. A run
+    /// can map that much memory beyond what the process starts with.
+    pub fn new(executable: impl Into<PathBuf>, memory_bytes: u64) -> Self {
+        Self {
+            executable: executable.into(),
+            memory_bytes,
+            slot: Mutex::default(),
+        }
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn start(&self) -> Result<Starting> {
+        let at = Instant::now();
+        let space = Space::new()?;
+        let (socket, peer) = Socket::pair()?;
+        let child = Command::new(&self.executable)
+            .arg("--image-worker")
+            .stdin(Stdio::from(OwnedFd::from(peer)))
+            .stdout(Stdio::null())
+            .spawn()
+            .context("starting Jitter worker")?;
+        let process = Process(Mutex::new(child));
+        socket.send(&[self.memory_bytes], &[space.fd().as_fd()])?;
+        Ok(Starting {
             process,
-            control,
+            socket,
+            space,
+            at,
         })
     }
-    pub(super) fn matches(&self, pool: &Pool, limits: &Limits) -> bool {
-        self.executable == pool.executable
-            && self.memory_bytes == limits.memory_bytes
-            && self.timed == pool.client.timings.is_some()
+
+    /// Start the worker while there is no program yet. Nothing runs in it.
+    /// Returns whether it did.
+    pub fn prestart(&self) -> Result<bool> {
+        let mut slot = self.slot();
+        let empty = matches!(*slot, Slot::Empty);
+        if empty {
+            *slot = Slot::Starting(Box::new(self.start()?));
+        }
+        Ok(empty)
     }
-    pub(super) fn live(&self) -> bool {
-        self.process.live()
+
+    fn acquire(&self) -> Result<(Arc<Worker>, WorkerUse)> {
+        const PATIENCE: Duration = Duration::from_secs(30);
+        let waited = Instant::now();
+        let mut work = WorkerUse::default();
+        let mut slot = self.slot();
+        let starting = match std::mem::take(&mut *slot) {
+            Slot::Ready(worker) if !worker.space.worn() && worker.live() => {
+                *slot = Slot::Ready(worker.clone());
+                work.reused = true;
+                work.acquire = waited.elapsed();
+                return Ok((worker, work));
+            }
+            Slot::Starting(starting) => {
+                work.prestarted = true;
+                *starting
+            }
+            _ => self.start()?,
+        };
+        ensure!(
+            starting.socket.wait(waited + PATIENCE)?,
+            "the Jitter worker does not start"
+        );
+        let words = starting.socket.recv();
+        let (words, []) = words.context("worker initialization failed")?;
+        let words: [u64; 1 + RUNTIME.len()] = words;
+        let [missing, runtime @ ..] = words;
+        starting.space.started(Addresses { missing, runtime })?;
+        work.start = Some(starting.at.elapsed());
+        work.acquire = waited.elapsed();
+        let worker = Arc::new(Worker {
+            process: starting.process,
+            socket: starting.socket,
+            space: starting.space,
+        });
+        *slot = Slot::Ready(worker.clone());
+        Ok((worker, work))
     }
-    pub(super) async fn fork(self: Arc<Self>, roots: &[String]) -> Result<(Template, UnixStream)> {
-        let (socket, peer) = Socket::pair()?;
-        socket.set_nonblocking(true)?;
-        let mut io = UnixStream::from_std(socket)?;
-        self.control
-            .async_io(Interest::WRITABLE, || {
-                wire::pass(&self.control, &peer, wire::IMAGE)
-            })
-            .await?;
-        drop(peer);
-        // Each request uses its own channel. Until its host has the pidfd the
-        // template can only wait for roots, so cancellation closes that channel.
-        let (tag, fd) = io
-            .async_io(Interest::READABLE, || wire::receive(&io))
-            .await?;
-        ensure!(tag == wire::PID, "expected template pidfd");
-        let child = Running(unsafe { AsyncFd::register(fd)? });
-        let pid = wire::read(&mut io).await?;
-        wire::write(&mut io, &roots).await?;
-        Ok((
-            Template::Forked {
-                pid,
-                child,
-                owner: self,
-            },
-            io,
-        ))
+
+    /// Prepare a program to run. The bodies of `roots` are linked at once,
+    /// all others when a run calls them.
+    pub fn prepare(
+        &self,
+        client: &Client,
+        program: impl Into<Snapshot>,
+        roots: &[String],
+    ) -> Result<(Image, WorkerUse)> {
+        let (worker, work) = self.acquire()?;
+        let image = Image::new(client.clone(), worker, program.into(), roots)?;
+        Ok((image, work))
     }
 }

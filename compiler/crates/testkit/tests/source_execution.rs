@@ -293,6 +293,11 @@ fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
 }
 
 #[test]
+fn a_vector_is_read_written_and_extended_through_slices() {
+    assert_source_returns_42(include_str!("source-runs/vec-slices.prvb"));
+}
+
+#[test]
 fn a_whole_empty_run_can_change_stride_and_count() {
     proverb_testkit::checked::with_program(
         include_str!("recarve-run.prvb"),
@@ -452,6 +457,11 @@ fn several_places_are_passed_as_one_argument() {
     assert_source_returns_42(include_str!("source-runs/places-as-one-argument.prvb"));
 }
 
+#[test]
+fn places_are_passed_in_nested_tuples() {
+    assert_source_returns_42(include_str!("source-runs/places-in-nested-tuples.prvb"));
+}
+
 /// What a fact fixes a run-time number to is read into products and
 /// predicates, as it is for a logical variable.
 #[test]
@@ -531,6 +541,23 @@ fn conditions_state_what_they_read_of_elements() {
         }";
     let error = check(open).unwrap_err();
     assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
+/// Proofs read `v[i][j]` as the code does, and need `j` in bounds.
+#[test]
+fn proofs_read_elements_of_elements() {
+    assert_source_returns_42(include_str!("source-runs/elements-of-elements.prvb"));
+    let f = |j: u32| {
+        format!(
+            "fn f(v: &[[u32; 3]], i: usize) needs(@(i < v.len()), @(v[i][{j}] < 5)) {{ }}
+            fn main() -> u32 {{ 42 }}"
+        )
+    };
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    check(&f(2)).unwrap();
+    assert!(check(&f(3)).is_err());
 }
 
 /// A contract that fixes a slice's length to a number leaves the bounds of

@@ -1,0 +1,14 @@
+{
+  "question": "Does dropping a vector of vectors in one arena need the arena once?",
+  "spec": [
+    "mem.containers.drop",
+    "perm.merged"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::{Arena, ArenaKey, Malloc};\n\npub fn close<k: ArenaKey>(v: Vec<Vec<u8, Arena<k, Malloc>>, Arena<k, Malloc>>) needs(&mut Arena<k, Malloc>) {}\n"
+  }
+}

@@ -1,0 +1,12 @@
+fn call(f: fn(u32, u32) -> u32) -> u32 { f(1u32, 2u32) }
+
+fn main() -> i32 {
+    let _a = call(|x, _| x == x);
+    let _b = call(|x: u32, y: bool| -> u32 { x });
+    let _c = call(|_, _| {
+        let wrong: u32 = 'c';
+        wrong
+    });
+    let _d: bool = 5u32;
+    0i32
+}

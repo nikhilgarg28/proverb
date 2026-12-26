@@ -1,0 +1,17 @@
+{
+  "question": "Can a `write` take nothing and call that a success?",
+  "spec": [
+    "std.io.read"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::io::{IoError, Write};\n\nstruct Full {}\nimpl Write for Full {\n    type Needs = ();\n    type NeedsMut = ();\n    fn write(&mut self, buf: &[u8]) -> (r: Result<usize, IoError>)\n        needs(&Needs, &mut NeedsMut)\n        gives(@(forall |n: usize| r === Ok(n) ==> n <= buf.len() && (n == 0 ==> buf.len() == 0)))\n    {\n        Ok(0)                                      // `write_all` would never end\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "buf.len()"
+  }
+}

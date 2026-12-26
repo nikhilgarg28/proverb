@@ -1080,7 +1080,7 @@ mod tests {
                 tree["elems"].as_array().unwrap().len(),
                 file.parsed.tree.len() * 4
             );
-            assert_eq!(tree["text"], file.text);
+            assert_eq!(tree["text"], file.text.as_str());
 
             // The shared std tree is serialized separately from each
             // client. Closure bounds add tokens before later declarations.
@@ -1098,7 +1098,7 @@ mod tests {
                 .iter()
                 .find(|f| f["path"] == path)
                 .unwrap();
-            assert_eq!(shared["text"], expanded.text);
+            assert_eq!(shared["text"], expanded.text.as_str());
             assert_eq!(
                 shared["elems"].as_array().unwrap().len(),
                 expanded.parsed.tree.len() * 4
