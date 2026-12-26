@@ -228,9 +228,11 @@ impl<'a, 'p> Logic<'a, 'p> {
         self.k.type_of(self.st, l, &t)
     }
 
-    /// The type an equation of the value `t` is at.
+    /// The type an equation of the value `t` is at. That of a field, which
+    /// its motive gives, is evaluated.
     pub fn at(&mut self, l: &Context, t: Tm) -> Option<At> {
         let (ty, level) = self.type_of(l, t)?;
+        let ty = beta_head(self.st, ty);
         (level != 0).then_some(At { ty, level })
     }
 
