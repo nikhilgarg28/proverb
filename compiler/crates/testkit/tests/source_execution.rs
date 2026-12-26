@@ -493,6 +493,13 @@ fn main() -> u32 {{ 42 }}"
     assert!(borrowed("i <= j").is_err());
 }
 
+/// A fact on the elements of an array that was written to leaves the proofs
+/// after it alone: its condition stays the bounds proof of the elements.
+#[test]
+fn a_fact_on_all_elements_keeps_the_condition_they_rely_on() {
+    assert_source_returns_42(include_str!("source-runs/lengths-in-conditions.prvb"));
+}
+
 /// A contract that fixes a slice's length to a number leaves the bounds of
 /// `s[k..]` provable, and still refuses one past the end.
 #[test]
