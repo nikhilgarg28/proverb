@@ -13,6 +13,8 @@
 //!   stable under checking the body;
 //! - the holds an accessor passes to its caller are released innermost first.
 
+mod readers;
+
 use super::context::{
     Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep, Shared, State,
 };
@@ -22,6 +24,7 @@ use super::snaps::SnapDecl;
 use super::terms::{Terms, View, mk};
 use crate::layered::LayeredVec;
 use proverb_store::terms::Store;
+use readers::Readers;
 use std::borrow::Cow;
 use std::sync::Arc;
 type TT = super::TmTree;
@@ -8160,7 +8163,7 @@ impl EnvironmentChanges {
         self.signatures.is_empty() && self.statics.is_empty() && !self.definitions
     }
 
-    fn affects(&self, job: &Body<'_>, reads: &Dependencies) -> bool {
+    fn affects(&self, job: &Body<'_>, reads: &Readers) -> bool {
         if self.definitions || (self.unchanged() && self.edited.is_empty()) {
             return self.definitions;
         }
@@ -8181,7 +8184,7 @@ struct Snapshot {
     // Body presence matters to primitive signatures and logical results
     // even when all declaration rows are identical.
     defined: std::sync::Arc<super::functions::Directory>,
-    reads: Dependencies,
+    reads: Readers,
     bodies: crate::intern::FxMap<String, super::SharedBody>,
     // Sparse. Store only solutions that escaped checking, keyed by
     // declaration name. Hole numbers and body positions are both local.
@@ -8365,7 +8368,7 @@ impl Snapshot {
             environment,
             admission,
             defined,
-            reads: Dependencies::default(),
+            reads: Readers::default(),
             bodies,
             solutions: Default::default(),
         }
@@ -9077,18 +9080,13 @@ impl Session {
             named: signatures.named,
         };
         if !read.is_empty() || !statics.is_empty() || !names.is_empty() {
-            let ran = |name: &String| names.contains(name.as_str());
-            for (name, reads) in &old.reads {
-                if read.affects(&reads.signatures)
-                    || statics.affects(&reads.statics)
-                    || reads.ran.iter().any(ran)
-                {
-                    match body(name) {
-                        Some(b) => drop(checks.entry(b).or_insert(false)),
-                        // an erased function's, which has its own table
-                        None if !gone.contains(&name.as_str()) => return None,
-                        None => {}
-                    }
+            let ran = names.iter().map(|name| &**name);
+            for name in old.reads.affected(&read, &statics, ran) {
+                match body(name.as_str()) {
+                    Some(b) => drop(checks.entry(b).or_insert(false)),
+                    // an erased function's, which has its own table
+                    None if !gone.contains(&name.as_str()) => return None,
+                    None => {}
                 }
             }
         }
