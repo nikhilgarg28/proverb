@@ -18459,8 +18459,20 @@ impl<'a> Body<'a> {
             return unsupported(node, "a generic call with a dependent result");
         }
         let types: Vec<(String, c::Ty)> = names.iter().cloned().zip(types).collect();
-        let mut values: Vec<(String, c::Tm)> =
-            generic.into_iter().zip(f.indices.iter().copied()).collect();
+        // An index that reads a local, as `f<{x}>(..)` does, is named before
+        // the call like the arguments below: the type of the result's place
+        // is read after it (`logic.capture`).
+        let mut values: Vec<(String, c::Tm)> = vec![];
+        for (x, index) in generic.into_iter().zip(f.indices.iter().copied()) {
+            let read = !index.holes(self.st).is_empty() && ret.any_name(self.st, &|y| y == x);
+            let index = if read {
+                let index = self.capture_now(&c::tree::tree(self.st, index), node)?;
+                self.id(&index)
+            } else {
+                index
+            };
+            values.push((x, index));
+        }
         // a type parameter given another one stands for it in the terms
         // too: its snapshot type, model type, model function and layout,
         // and, for
