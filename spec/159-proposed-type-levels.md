@@ -61,6 +61,13 @@ and the type of a static. Otherwise the program is rejected with P0336 at that t
 at a closure the error names the captured variable. Inside a definition, a parameter
 that takes types of any level is not known to be ordinary.
 
+Such a type also *names* only ordinary types: each type among its arguments, at any
+depth, is ordinary, and each value there is of an ordinary type. So
+`Holding<HeapStake, Heap, x>` is rejected with P0336, although its fields are
+ordinary. A type parameter that takes types of any level is not known to be such an
+argument either ([RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md),
+proposed).
+
 r[core.level]
 `D` marks each type parameter and each associated type that takes types of any
 level. The variables of the logic that a marked one brings
@@ -83,7 +90,9 @@ address of a function, a type's arguments, evidence, an implementation's
 associated types, the types that a trait value hides), the snapshot type and the
 model type of each type put in for an unmarked one are of `Type 0` under the
 context of the use, and those put in for a marked one are of `Type l` for some
-level `l`. A proof type counts as one of `Type 0`.
+level `l`. A proof type counts as one of `Type 0`. The type put in for an unmarked one
+has an exact type ([mach.type](82-proposed-machine-model.md)) under that context,
+which the use puts in as well (RFC 0166, proposed).
 
 r[core.kernel.level]
 A definition, an inductive type and the constructors, projections and recursors

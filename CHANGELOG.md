@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### A memory cell records the exact type of its value (RFC 0166, proposed, not built)
+
+- The record of a stored value also says which type it was stored with, logical arguments included (`mach.type`). This
+  closes a soundness hole: a claim to a cell of one type could become one to a cell of another.
+- A type whose arguments name typed records, such as `Holding<HeapStake, Heap, x>`, is refused for an ordinary type
+  parameter (`logic.level.arg`, P0336).
+
 ### Generic code works at `Heap` (RFC 0159, accepted, not built)
 
 - A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes

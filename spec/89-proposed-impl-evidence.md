@@ -54,7 +54,11 @@ An associated type at a receiver other than a type parameter or an
 associated type of one is written `<X as I<B..>>::N[e]`. With `e` naming
 an implementation it normalizes to that implementation's definition of
 `N` at `e`'s arguments; Core normalizes associated types this way only.
-Type equality ignores evidence.
+Two types of one declaration are equal only if their evidence names the same
+implementations at equal arguments, and the same type parameter where it names a
+bound; the path of supertraits doesn't matter
+([RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md), proposed; until it
+is built, type equality ignores evidence).
 
 ### Where evidence is written
 

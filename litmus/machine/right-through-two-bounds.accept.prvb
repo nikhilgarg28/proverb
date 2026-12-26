@@ -1,0 +1,43 @@
+//~ question: Is a type one type when its argument gets the bound's implementation in two ways?
+//~ spec: core.check.evidence, mach.type
+//~ rfc: 0166
+
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::typed::rec_of;
+
+trait Says: Logical {
+    logic fn says() -> Nat;
+}
+
+trait Loud: Says {
+    logic fn volume() -> Nat;
+}
+
+trait Quiet: Says {
+    logic fn pause() -> Nat;
+}
+
+// A right to the number that `A` says.
+#[derive(Phantom, !Discard)]
+struct Right<A: Logical + Copy + Says> {
+    ..,
+}
+
+fn first<A: Logical + Copy + Loud + Quiet>(r: Right<A>) -> Right<A> {
+    r
+}
+
+fn second<A: Logical + Copy + Quiet + Loud>(r: Right<A>) -> Right<A> {
+    first<A>(r)
+}
+
+logic fn same<A: Logical + Copy + Quiet + Loud>(v: Snap<Right<A>>) -> @(
+    rec_of<Right<A>>(v, false) === rec_of<Right<A>>(v, false)
+) {
+    _
+}
+
+fn main() -> u32 {
+    0
+}

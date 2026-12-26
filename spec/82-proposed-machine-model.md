@@ -7,7 +7,9 @@
 [RFC 0112](../design/rfcs/0112-sizes-known-to-proofs.md) changes `mach.value`
 and adds `mach.value.size`, and
 [RFC 0118](../design/rfcs/0118-a-corp-says-who-owns-each-value.md) adds
-`corp.owns`.** Until they are
+`corp.owns`, and
+[RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md) (proposed) adds
+`mach.type` and has `mach.model` name it.** Until they are
 built, chapter 9 stays in force.
 
 r[mach.model]
@@ -21,8 +23,8 @@ its range leaves the block, its address is not aligned as the operation
 says, or, for a copy, its ranges overlap. Layer 0 knows no types, logical
 data or Corps. Layer 1, typed memory, adds to each block the Corp it
 belongs to and a ghost record holding, for each location where a value was
-stored, that value's logical part; the ghost record erases, and the
-records are shared by every Corp. Records are keyed by location: `Loc`
+stored, that value's logical part and its exact type ([mach.type]); the
+ghost record erases, and the records are shared by every Corp. Records are keyed by location: `Loc`
 pairs an address (`mem.model`, a block and an offset) with the cell
 identity a pointer carries (`mem.cell.identity`), and `p.loc` is a
 pointer's location. Distinct zero-sized cells have equal addresses and
@@ -72,6 +74,31 @@ from memory's ghost record, never from the permission it is made through,
 so the permissions inside a stored value are held by the cell exactly
 once. No other fact
 about a type's bytes is available.
+
+r[mach.type]
+The *exact type* of a value is a logical value that says which type `T` of
+values that run it has. A record holds it, so two records are equal only if
+the exact types are. The exact types of two types are equal when both are the
+same built-in form or the same declaration, with equal arguments: for an
+argument that is a type of values that run, its exact types are equal; for one
+that is a type of the logic, it is one type to proofs, and each bound that the
+declaration puts on that parameter is given by the same implementation at equal
+arguments; for one that is a value, a length among them, the values are equal
+(`===`). Arguments that are proofs don't count. The parts of a tuple type and
+the parameters and the result of a function pointer type are such arguments; where
+a part of a tuple names an earlier part, the later ones are equal for every
+value of it. The bounds, binders and body of a trait value type are arguments
+too, whatever a value of it hides. No two other types have exact types that are
+provably equal. A type parameter, an associated type of one and a type that a
+trait value hides have an exact type that is not known, one for each, but for an
+associated type that a bound fixes, which has that of the type it is fixed to. A
+type made of these has one computed from theirs.
+
+A type has an exact type if each type and each value among its arguments, at any
+depth, is of an ordinary type ([logic.level]). Its fields don't matter. The types
+that a type parameter takes that takes ordinary types all have one
+([logic.level.arg]). `foundation::typed::copyable<T>()` is a function of `T`'s
+exact type. The exact type is erased, and no program and no proof can write it.
 
 r[mach.value.size]
 A type with no run-time representation, that is a logical type or a
