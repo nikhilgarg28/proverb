@@ -2194,7 +2194,7 @@ fn shelve<B: ?Discard + Allocator>(
             let mut list: Vec<Page, B> = Vec::from_parts(left, from, kept, named);
             let before: List<Snap<Page>> = Vec::elems(snap!(list));
             let alike: @(before === l) = _;
-            match list.try_push(page) {
+            match list.push(page) {
                 Ok(_) => {
                     let m: List<Snap<Page>> = Vec::elems(snap!(list));
                     let pushed = pushed_same(before, l, p, m, alike, _);
