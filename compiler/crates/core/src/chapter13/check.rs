@@ -8242,17 +8242,18 @@ impl Snapshot {
     }
 }
 
-/// Validate the complete type, including fields that erasure removes.
-/// The memo also rejects a by-value cycle without revisiting a subtree.
+/// A plain value of the C ABI (`foreign.value`). Validate the complete type,
+/// including fields that erasure removes. A pointer is an address and no
+/// right, so foreign code may pass one to anything. The memo also rejects a by-value cycle without revisiting a subtree.
 pub(super) fn foreign_value(
     p: &Program,
     t: &Ty,
     known: &mut std::collections::HashMap<String, bool>,
 ) -> bool {
     match t {
-        Ty::Int { width, .. } => matches!(width, 8 | 16 | 32 | 64 | 128),
+        Ty::Int { width, .. } => matches!(width, 8 | 16 | 32 | 64),
         Ty::Float { width } => matches!(width, 32 | 64),
-        Ty::Bool => true,
+        Ty::Bool | Ty::Char | Ty::Ptr { .. } => true,
         Ty::Named {
             name,
             args,
@@ -8281,6 +8282,75 @@ pub(super) fn foreign_value(
     }
 }
 
+/// A right that foreign code may lend (`foreign.roots`): a `Phantom` struct
+/// sealed by its module, as the roots are. It has no parameters and its
+/// fields hold only `()`, so having one claims nothing that a proof could use.
+fn foreign_right(p: &Program, t: &Ty) -> bool {
+    let Ty::Named {
+        name,
+        args,
+        indices,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    args.is_empty()
+        && indices.is_empty()
+        && p.structs.iter().find(|s| &s.name == name).is_some_and(|s| {
+            s.phantom
+                && s.sealed.is_some()
+                && s.type_params.is_empty()
+                && s.indices.is_empty()
+                && s.fields
+                    .iter()
+                    .all(|(_, t)| matches!(t, Ty::Tuple { elems, .. } if elems.is_empty()))
+        })
+}
+
+/// A Proverb object (`foreign.object`): a declared struct or enum that is not
+/// `Phantom` and has no parameters. A plain value is one too, which changes
+/// nothing: it may be borrowed anyway.
+fn foreign_object(p: &Program, t: &Ty) -> bool {
+    let Ty::Named {
+        name,
+        args,
+        indices,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    args.is_empty()
+        && indices.is_empty()
+        && match p.structs.iter().find(|s| &s.name == name) {
+            Some(s) => s.type_params.is_empty() && s.indices.is_empty() && !s.phantom,
+            None => p
+                .enums
+                .iter()
+                .find(|e| &e.name == name)
+                .is_some_and(|e| e.type_params.is_empty() && !e.union && !e.phantom),
+        }
+}
+
+/// What a borrow that crosses may cover, in either direction
+/// (`foreign.borrow`, `foreign.borrow.result`).
+fn foreign_loan(
+    p: &Program,
+    exclusive: bool,
+    t: &Ty,
+    known: &mut std::collections::HashMap<String, bool>,
+) -> bool {
+    match t {
+        Ty::Slice { elem } => foreign_value(p, elem, known),
+        Ty::Str => !exclusive,
+        _ => foreign_value(p, t, known) || foreign_object(p, t),
+    }
+}
+
+/// `core.check.foreign`: foreign code gives plain values and borrows, and
+/// lends rights with `&`, each at most once. It gets a plain value, or a
+/// borrow of one place.
 fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     need!(
         sig.type_params.is_empty() && sig.generic.is_empty(),
@@ -8293,29 +8363,67 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
         "defined extern functions cannot have a nonempty needs block"
     );
     let mut known = std::collections::HashMap::new();
-    need!(
-        sig.params
-            .iter()
-            .all(|(_, (m, t))| *m == Mode::Val && foreign_value(k.program, t, &mut known)),
-        Rule::CheckForeign,
-        "an extern parameter is not a conservative by-value type"
-    );
-    let FnResult::Owned { ty } = &sig.ret else {
-        fail!(Rule::CheckForeign, "an extern result cannot be a place")
+    let mut rights: Vec<&Ty> = vec![];
+    for (_, (m, t)) in &sig.params {
+        if *m == Mode::Shr && foreign_right(k.program, t) {
+            need!(
+                !rights.contains(&t),
+                Rule::CheckForeign,
+                "an extern function lists a right twice"
+            );
+            rights.push(t);
+            continue;
+        }
+        need!(
+            match m {
+                Mode::Val => foreign_value(k.program, t, &mut known),
+                Mode::Shr => foreign_loan(k.program, false, t, &mut known),
+                Mode::Mut => foreign_loan(k.program, true, t, &mut known),
+            },
+            Rule::CheckForeign,
+            "an extern parameter has no form that crosses to C"
+        );
+    }
+    let (ty, borrowed) = match &sig.ret {
+        FnResult::Owned { ty } => {
+            need!(
+                matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
+                    || foreign_value(k.program, ty, &mut known),
+                Rule::CheckForeign,
+                "an extern result is not a plain value"
+            );
+            (ty, false)
+        }
+        FnResult::Places { components } => {
+            let [(exclusive, ty)] = &components[..] else {
+                fail!(Rule::CheckForeign, "an extern function returns one place")
+            };
+            need!(
+                foreign_loan(k.program, *exclusive, ty, &mut known),
+                Rule::CheckForeign,
+                "an extern result borrows what has no form that crosses to C"
+            );
+            (ty, true)
+        }
     };
-    need!(
-        matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
-            || foreign_value(k.program, ty, &mut known),
-        Rule::CheckForeign,
-        "an extern result is not a conservative value type"
-    );
     if !sig.gives.is_empty() {
         let mut logic: Vec<_> = sig
             .params
             .iter()
             .map(|(x, (_, t))| (x.clone(), k.snap(st, t)))
             .collect();
+        // what is lent with `&mut` has a value at the return, which `gives`
+        // may name
+        for (x, (m, t)) in &sig.params {
+            if *m == Mode::Mut {
+                logic.push((final_name(x), k.snap(st, t)));
+            }
+        }
         logic.push((sig.result.clone(), k.snap(st, ty)));
+        // the value of a borrowed result when its loan ends
+        if borrowed {
+            logic.push((final_name(&sig.result), k.snap(st, ty)));
+        }
         let prop = LogicalTy::Ty {
             r#type: super::terms::mk::sort(st, 0),
         };

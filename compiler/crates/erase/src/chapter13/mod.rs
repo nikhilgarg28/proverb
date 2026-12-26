@@ -764,6 +764,7 @@ pub struct Foreign {
     /// C layouts, including ones reachable only through a header.
     pub structs: Vec<(String, Option<String>)>,
     pub aliases: Vec<(String, c::Ty)>,
+    pub header: crate::Header,
 }
 
 #[cfg(test)]

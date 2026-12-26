@@ -43,7 +43,15 @@ fn representation(p: &Program, ty: TypeId) -> String {
     }
 }
 
-fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> Result<()> {
+/// The definition of a type and of those it contains. A C header names the
+/// fields as their source does.
+fn declaration(
+    p: &Program,
+    ty: TypeId,
+    header: Option<&Header>,
+    state: &mut [u8],
+    out: &mut String,
+) -> Result<()> {
     if state[ty.0] == 2 {
         return Ok(());
     }
@@ -59,7 +67,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
         Type::Struct(id) => {
             let d = &p.structs[id];
             for f in &d.fields {
-                declaration(p, f.ty, state, out)?;
+                declaration(p, f.ty, header, state, out)?;
             }
             writeln!(out, "struct pv_s{id} {{").unwrap();
             // The struct's own alignment, on its first field. C refuses one
@@ -71,7 +79,10 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
                 .enumerate()
                 .filter(|(_, f)| !p.zero_sized(f.ty))
             {
-                let ty = c_type(f.ty);
+                let ty = match header.and_then(|h| h.fields.get(&d.name)?.get(i)) {
+                    None | Some(CType::Plain) => c_type(f.ty),
+                    Some(of) => foreign::declared_type(p, f.ty, of),
+                };
                 if let Some(n) = align.take() {
                     write!(out, "  _Alignas({ty}) _Alignas({n})").unwrap();
                 }
@@ -83,7 +94,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
             let d = &p.enums[id];
             for v in &d.variants {
                 for t in &v.fields {
-                    declaration(p, *t, state, out)?;
+                    declaration(p, *t, header, state, out)?;
                 }
             }
             writeln!(out, "struct pv_e{id} {{").unwrap();
@@ -119,7 +130,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
             out.push_str("};\n");
         }
         Type::Array(t, n) => {
-            declaration(p, t, state, out)?;
+            declaration(p, t, header, state, out)?;
             writeln!(out, "struct pv_a{} {{ {} data[{n}]; }};", ty.0, c_type(t)).unwrap();
         }
         Type::Slice(t) => {
@@ -331,7 +342,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     if p.uses_slot_stack() {
         slot_stack(&mut out);
     }
-    target_assertions(p, &mut out);
+    target_assertions(p, "_Static_assert", &mut out);
     for i in 0..p.structs.len() {
         if p.types
             .iter()
@@ -382,7 +393,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     }
     let mut state = vec![0; p.types.len()];
     for i in 0..p.types.len() {
-        declaration(p, TypeId(i), &mut state, &mut out)?;
+        declaration(p, TypeId(i), None, &mut state, &mut out)?;
     }
     layout_assertions(p, &mut out)?;
     foreign::type_aliases(p, &mut out);
@@ -1128,11 +1139,13 @@ pub fn emit_executable_prepared(
 }
 
 /// A C translation unit may be compiled later, so check the assumptions there.
-pub(crate) fn target_assertions(p: &Program, out: &mut String) {
+/// `assert` is the name of the static assertion: C++ reads the header and knows
+/// only `static_assert`, which C gets from `<assert.h>`.
+pub(crate) fn target_assertions(p: &Program, assert: &str, out: &mut String) {
     if let Some(t) = p.target {
         writeln!(
             out,
-            "#include <limits.h>\n_Static_assert(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\n_Static_assert(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");",
+            "#include <limits.h>\n{assert}(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\n{assert}(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");",
             t.pointer_width.bits()
         )
         .unwrap();

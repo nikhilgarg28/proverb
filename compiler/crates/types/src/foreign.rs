@@ -1,9 +1,10 @@
 //! Structural admission for defined extern functions and explicitly extern types.
 use crate::codes;
-use crate::items::{AdtKind, FnSig, Mode, Reader, Sigs};
-use crate::ty::{FastMap, Kind, Ty};
+use crate::items::{AdtKind, AdtSig, FnSig, GenericKind, Mode, Reader, Sigs};
+use crate::ty::{FastMap, Kind, Std, Ty};
 use proverb_resolve::{FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
+use std::collections::BTreeMap;
 
 fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diagnostic {
     let d = Diagnostic::new(
@@ -17,17 +18,19 @@ fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diag
             .help("remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types")
     } else {
         d.note("the rule applies to every defined extern function; no validation checks are inserted")
-            .help("use admitted extern input and result types, and establish required facts inside the boundary function")
+            .help("C passes plain values, `extern` structs, borrows and slices of these, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
     }
 }
 pub(crate) struct Values<'a> {
+    reader: Reader<'a>,
     sigs: &'a Sigs,
     // Visiting (None), or the cached first obstruction for the type.
     seen: FastMap<ItemId, Option<Result<(), String>>>,
 }
 impl<'a> Values<'a> {
-    pub(crate) fn new(sigs: &'a Sigs) -> Self {
+    pub(crate) fn new(reader: Reader<'a>, sigs: &'a Sigs) -> Self {
         let mut this = Self {
+            reader,
             sigs,
             seen: FastMap::default(),
         };
@@ -59,24 +62,130 @@ impl<'a> Values<'a> {
             .cloned()
             .unwrap_or_else(|| {
                 Err(match self.sigs.adts.get(&id) {
-                    Some(d) if !d.foreign => format!("type `{}` is not declared `extern`", d.name),
+                    Some(d) if !d.foreign => undeclared(&d.name),
                     _ => "unknown type".into(),
                 })
             })
     }
+    /// `foreign.value`: a value that crosses as itself.
     fn cached_value(&self, t: Ty) -> Result<(), String> {
         match self.sigs.interner.global_kind(t) {
-            Kind::Int(_) | Kind::Float(_) | Kind::Bool => Ok(()),
             Kind::Adt(id, _) => self.cached_adt(id),
-            _ => Err("this type has no admitted extern value representation".into()),
+            _ => self.scalar(t),
         }
     }
     fn value(&mut self, t: Ty) -> Result<(), String> {
         match self.sigs.interner.global_kind(t) {
-            Kind::Int(_) | Kind::Float(_) | Kind::Bool => Ok(()),
             Kind::Adt(id, _) => self.adt(id),
-            _ => Err("this type has no admitted extern value representation".into()),
+            _ => self.scalar(t),
         }
+    }
+    /// Standard C has no 128-bit integer. A pointer is an address and no
+    /// right, whatever it points to.
+    fn scalar(&self, t: Ty) -> Result<(), String> {
+        match self.sigs.interner.global_kind(t) {
+            Kind::Int(i) if i.bits(self.sigs.target) <= 64 => Ok(()),
+            Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Std(Std::Ptr, _) => Ok(()),
+            _ => Err(format!("`{}` cannot cross to foreign code", self.show(t))),
+        }
+    }
+    fn show(&self, t: Ty) -> String {
+        crate::show(&self.reader, self.sigs, &[], t)
+    }
+    /// What crosses in a mode, as a parameter (`foreign.borrow`) or a result
+    /// (`foreign.borrow.result`), and `foreign.value.phantom` in every mode.
+    fn crosses(&self, mode: Mode, t: Ty) -> Result<(), String> {
+        let interner = &self.sigs.interner;
+        let kind = interner.global_kind(t);
+        if let Kind::Adt(id, _) = kind
+            && let Some(d) = self.sigs.adts.get(&id)
+            && d.phantom
+        {
+            return Err(format!(
+                "`{}` has no counterpart in C; list it in `needs`",
+                d.name
+            ));
+        }
+        match (mode, kind) {
+            (Mode::Val, Kind::Adt(id, _)) => match self.sigs.adts.get(&id) {
+                Some(d) if object(d) => Err(format!(
+                    "`{}` crosses only behind a pointer: it is not declared `extern`",
+                    d.name
+                )),
+                _ => self.cached_adt(id),
+            },
+            (Mode::Val, _) => self.cached_value(t),
+            (Mode::Shr, Kind::Str) => Ok(()),
+            (Mode::Mut, Kind::Str) => Err("a text crosses only behind `&`".into()),
+            (_, Kind::Slice(e)) => self.cached_value(e).map_err(|_| {
+                format!(
+                    "the elements of a slice that crosses are plain values, and `{}` is not one",
+                    self.show(e)
+                )
+            }),
+            (_, Kind::Adt(id, _)) => match self.sigs.adts.get(&id) {
+                Some(d) if object(d) => Ok(()),
+                Some(d) if !d.foreign && !d.logical && d.kind != AdtKind::Union => {
+                    Err(format!("`{}` has no name in C", self.show(t)))
+                }
+                _ => self.cached_adt(id),
+            },
+            _ => self.cached_value(t),
+        }
+    }
+    /// What the generated header calls a plain value's type inside a longer
+    /// name, and what tells it from another type of that name
+    /// (`foreign.names`).
+    fn c_name(&self, t: Ty) -> (String, String) {
+        match self.sigs.interner.global_kind(t) {
+            Kind::Std(Std::Ptr, args) => {
+                let target = self.sigs.interner.global_list(args)[0];
+                // C sees a `void *` where the target has no C type
+                let (name, which) = if self.cached_value(target).is_ok() {
+                    self.c_name(target)
+                } else {
+                    ("void".into(), "void".into())
+                };
+                (format!("Ptr_{name}"), format!("Ptr_{which}"))
+            }
+            Kind::Adt(id, _) => {
+                let name = self.sigs.adts.get(&id).map_or("", |d| &d.name);
+                (name.into(), format!("{name}#{}", id.0))
+            }
+            _ => (self.show(t), self.show(t)),
+        }
+    }
+    /// The name of the struct that holds a borrowed slice or text as a result
+    /// (`foreign.borrow.result`, `foreign.names`).
+    fn view(&self, mode: Mode, t: Ty) -> Option<(String, String)> {
+        match self.sigs.interner.global_kind(t) {
+            Kind::Str if mode != Mode::Val => Some(("Str".into(), "Str".into())),
+            Kind::Slice(e) if mode != Mode::Val => {
+                let slice = if mode == Mode::Mut {
+                    "SliceMut"
+                } else {
+                    "Slice"
+                };
+                let (name, which) = self.c_name(e);
+                Some((format!("{slice}_{name}"), format!("{slice}_{which}")))
+            }
+            _ => None,
+        }
+    }
+    /// `foreign.roots`: foreign code lends the entries of `needs`.
+    fn right(&self, mode: Mode, t: Ty) -> Result<(), String> {
+        let root = matches!(self.sigs.interner.global_kind(t), Kind::Adt(id, _)
+            if roots(&self.reader, self.sigs).any(|(root, _)| root == id));
+        if !root {
+            return Err(format!(
+                "foreign code can lend only roots, and `{}` is not one",
+                self.show(t)
+            ));
+        }
+        if mode != Mode::Shr {
+            return Err("a defined extern function borrows a root with `&`".into());
+        }
+        Ok(())
     }
     fn adt(&mut self, id: ItemId) -> Result<(), String> {
         if let Some(r) = self.seen.get(&id) {
@@ -90,7 +199,7 @@ impl<'a> Values<'a> {
         self.seen.insert(id, None);
         let result = (|| {
             if !d.foreign {
-                return Err(format!("type `{}` is not declared `extern`", d.name));
+                return Err(undeclared(&d.name));
             }
             if d.kind != AdtKind::Struct {
                 return Err("extern enum and union representations are not supported yet".into());
@@ -117,8 +226,30 @@ impl<'a> Values<'a> {
         result
     }
 }
-fn contract_has_entries(n: Node<'_>) -> bool {
-    n.children().any(|x| x.kind() == K::ContractItem)
+fn undeclared(name: &str) -> String {
+    format!("`{name}` cannot cross to foreign code by value: it is not declared `extern`")
+}
+/// The type of a Proverb object (`foreign.object`): C holds a pointer to one,
+/// calls it `struct Name` and never looks inside. A type with parameters has
+/// no name in C.
+fn object(d: &AdtSig) -> bool {
+    matches!(d.kind, AdtKind::Struct | AdtKind::Enum)
+        && !d.foreign
+        && !d.logical
+        && !d.phantom
+        && d.generics.is_empty()
+        && d.indices.is_empty()
+}
+/// The root permissions (`perm.root`) that the program's `std` declares.
+fn roots<'a>(
+    reader: &'a Reader<'_>,
+    sigs: &'a Sigs,
+) -> impl Iterator<Item = (ItemId, &'a crate::AdtSig)> {
+    let world = &reader.resolved().world;
+    ["root.abort", "root.heap", "root.globals"]
+        .into_iter()
+        .filter_map(|lang| world.lang_item(lang))
+        .filter_map(|id| Some((id, sigs.adts.get(&id)?)))
 }
 fn proof_gives(n: Node<'_>) -> bool {
     n.children()
@@ -146,19 +277,32 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                 "logical functions have no runtime C ABI".into(),
             ));
         }
-        if !f.generics.is_empty() {
+        if let Some(first) = f.generics.first() {
             return Err((
                 keyword.span(),
-                "defined extern functions cannot have generic parameters".into(),
+                match first.kind {
+                    GenericKind::Logical => "an exported function has no logical parameters",
+                    _ => "an exported function has no type parameters",
+                }
+                .into(),
             ));
         }
-        if let Some(n) = decl.child(K::Needs)
-            && contract_has_entries(n)
-        {
-            return Err((
-                n.span(),
-                "defined extern functions cannot have a nonempty needs block".into(),
-            ));
+        let mut lent = vec![];
+        for need in &f.needs {
+            let entry = need.permission.map(|i| &f.contract_tys[i]);
+            let Some(entry) = entry.filter(|_| !need.conditional) else {
+                return Err((
+                    need.span,
+                    "foreign code cannot give a proof, so test the condition in the body".into(),
+                ));
+            };
+            values
+                .right(entry.mode, entry.ty)
+                .map_err(|why| (need.span, why))?;
+            if lent.contains(&entry.ty) {
+                return Err((need.span, "each root is listed at most once".into()));
+            }
+            lent.push(entry.ty);
         }
         if let Some(n) = decl.child(K::Gives)
             && !proof_gives(n)
@@ -168,19 +312,7 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                 "only pure propositions may be returned in gives".into(),
             ));
         }
-        if f.ret_mode != Mode::Val {
-            return Err((
-                keyword.span(),
-                "extern inputs and results must be by value".into(),
-            ));
-        }
         if let Some((mode, _)) = f.receiver {
-            if mode != Mode::Val {
-                return Err((
-                    keyword.span(),
-                    "extern receiver must be passed by value".into(),
-                ));
-            }
             let Some(owner) = f.owner else {
                 return Err((
                     keyword.span(),
@@ -188,24 +320,24 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                 ));
             };
             values
-                .cached_value(sigs.impls[owner.0 as usize].self_ty)
+                .crosses(mode, sigs.impls[owner.0 as usize].self_ty)
                 .map_err(|why| (keyword.span(), format!("receiver: {why}")))?;
         }
         for a in &f.params {
-            if a.mode != Mode::Val {
-                return Err((
-                    a.span,
-                    format!("parameter `{}` must be passed by value", a.name),
-                ));
-            }
             values
-                .cached_value(a.ty)
+                .crosses(a.mode, a.ty)
                 .map_err(|why| (a.span, format!("parameter `{}`: {why}", a.name)))?;
         }
         let unit = matches!(sigs.interner.global_kind(f.ret), Kind::Tuple(l) if sigs.interner.global_list(l).is_empty());
-        if !unit {
+        if !f.ret_places.is_empty() {
+            return Err((
+                f.ret_span.unwrap_or(f.name_span),
+                "an extern function returns at most one borrow".into(),
+            ));
+        }
+        if !unit || f.ret_mode != Mode::Val {
             values
-                .cached_value(f.ret)
+                .crosses(f.ret_mode, f.ret)
                 .map_err(|why| (f.ret_span.unwrap_or(f.name_span), format!("result: {why}")))?;
         }
         Ok(())
@@ -274,6 +406,98 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
             ));
         }
     }
+    out.extend(names(reader, values));
+    out
+}
+
+/// The names that the generated header gives to borrowed results.
+pub struct ViewNames<'a>(Values<'a>);
+impl<'a> ViewNames<'a> {
+    pub fn new(resolved: &'a proverb_resolve::Resolved, sigs: &'a Sigs) -> Self {
+        Self(Values::new(Reader::new(resolved), sigs))
+    }
+    /// The struct of the pointer and the length, where `f` returns a borrowed
+    /// slice or text.
+    pub fn result(&self, f: &FnSig) -> Option<String> {
+        self.0.view(f.ret_mode, f.ret).map(|(name, _)| name)
+    }
+}
+
+/// One C name for two things in the generated header is an error
+/// (`foreign.names`). A type of either kind is known by its tag, and one with
+/// a layout by a typedef as well, which shares its names with functions.
+fn names(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Diagnostic)> {
+    let sigs = values.sigs;
+    let world = &reader.resolved().world;
+    let mut out = vec![];
+    let mut types: BTreeMap<String, String> = BTreeMap::new();
+    let mut plain: BTreeMap<String, String> = BTreeMap::new();
+    let mut take = |file, span, name: &str, which: &str, is_type: bool, layout: bool| {
+        let clash = |known: &mut BTreeMap<String, String>| match known.get(name) {
+            Some(other) => other != which,
+            None => {
+                known.insert(name.into(), which.into());
+                false
+            }
+        };
+        let why = if is_type && clash(&mut types) {
+            format!("two types would be `struct {name}` in C")
+        } else if (layout || !is_type) && clash(&mut plain) {
+            format!("two declarations would be `{name}` in C")
+        } else {
+            return;
+        };
+        out.push((
+            file,
+            Diagnostic::new(
+                codes::FOREIGN_NAME,
+                format!("the C header has one name, `{name}`, for two things"),
+                span,
+                why,
+            )
+            .help("rename one of them"),
+        ));
+    };
+    for (n, item) in world.items.iter().enumerate() {
+        let id = ItemId(n as u32);
+        if item.vis != proverb_resolve::Vis::Public
+            || reader.node(item.file, item.node).child(K::Extern).is_none()
+        {
+            continue;
+        }
+        let own = format!("{}#{n}", item.name);
+        match item.kind {
+            proverb_resolve::ItemKind::Struct | proverb_resolve::ItemKind::Type => {
+                take(item.file, item.name_span, &item.name, &own, true, true);
+            }
+            proverb_resolve::ItemKind::Fn => {
+                take(item.file, item.name_span, &item.name, &own, false, false);
+                let Some(f) = sigs.fn_of_item.get(&id) else {
+                    continue;
+                };
+                let f = &sigs.fns[f.0 as usize];
+                let result = (f.ret_mode, f.ret, f.ret_span.unwrap_or(f.name_span));
+                for (mode, ty, span) in f
+                    .params
+                    .iter()
+                    .map(|p| (p.mode, p.ty, p.span))
+                    .chain([result])
+                {
+                    if let Kind::Adt(id, _) = sigs.interner.global_kind(ty)
+                        && mode != Mode::Val
+                        && let Some(d) = sigs.adts.get(&id).filter(|d| object(d))
+                    {
+                        let which = format!("{}#{}", d.name, id.0);
+                        take(item.file, span, &d.name, &which, true, false);
+                    }
+                }
+                if let Some((name, which)) = values.view(result.0, result.1) {
+                    take(item.file, result.2, &name, &which, true, true);
+                }
+            }
+            _ => (),
+        }
+    }
     out
 }
 
@@ -283,12 +507,8 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
 /// entry receives the sealed roots once from the standard library's
 /// `start` declaration (RFC 0080 D7, D19).
 pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let roots: Vec<_> = roots(reader, sigs).collect();
     let world = &reader.resolved().world;
-    let roots: Vec<(ItemId, &crate::AdtSig)> = ["root.abort", "root.heap", "root.globals"]
-        .into_iter()
-        .filter_map(|lang| world.lang_item(lang))
-        .filter_map(|id| Some((id, sigs.adts.get(&id)?)))
-        .collect();
     // Heap is declared in its own module. Identify the single entry
     // grant by declaration, independently of where the roots are defined.
     let start = world.lang_item("start").map(|id| {

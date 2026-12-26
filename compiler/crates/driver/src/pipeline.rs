@@ -209,6 +209,65 @@ fn referenced_import(resolved: &proverb_resolve::Resolved) -> Option<(usize, Spa
         })
 }
 
+/// What C calls a plain value (`foreign.value`).
+fn c_value(sigs: &proverb_types::Sigs, ty: proverb_types::Ty) -> proverb_erase::CType {
+    use proverb_erase::CType;
+    use proverb_types::{IntTy, Kind};
+    match sigs.interner.global_kind(ty) {
+        Kind::Int(IntTy::Usize | IntTy::Isize) => CType::Size,
+        Kind::Std(proverb_types::Std::Ptr, to) => {
+            match c_value(sigs, sigs.interner.global_list(to)[0]) {
+                CType::Plain => CType::Plain,
+                of => CType::Pointer(Box::new(of)),
+            }
+        }
+        _ => CType::Plain,
+    }
+}
+
+/// How C declares an exported function, with the names of its source
+/// (`foreign.names`).
+fn export_signature(
+    sigs: &proverb_types::Sigs,
+    names: &proverb_types::ViewNames<'_>,
+    f: &proverb_types::FnSig,
+) -> proverb_erase::ExportSignature {
+    use proverb_erase::{CType, ExportParam, ExportResult, ExportSignature, Mode};
+    use proverb_types::Kind;
+    let of = |mode, ty| match sigs.interner.global_kind(ty) {
+        _ if mode == proverb_types::Mode::Val => c_value(sigs, ty),
+        Kind::Str => CType::Text,
+        Kind::Slice(element) => c_value(sigs, element),
+        Kind::Adt(id, _) => match sigs.adts.get(&id) {
+            Some(d) if !d.foreign => CType::Object(d.name.clone()),
+            _ => CType::Plain,
+        },
+        _ => c_value(sigs, ty),
+    };
+    let receiver = f.receiver.map(|(mode, _)| ExportParam {
+        name: "self".into(),
+        of: f
+            .owner
+            .map_or(CType::Plain, |i| of(mode, sigs.impls[i.0 as usize].self_ty)),
+    });
+    let params = f.params.iter().map(|p| ExportParam {
+        name: p.name.clone(),
+        of: of(p.mode, p.ty),
+    });
+    ExportSignature {
+        params: receiver.into_iter().chain(params).collect(),
+        result: ExportResult {
+            mode: match f.ret_mode {
+                proverb_types::Mode::Val => Mode::Value,
+                proverb_types::Mode::Shr => Mode::Shared,
+                proverb_types::Mode::Mut => Mode::Mutable,
+            },
+            of: of(f.ret_mode, f.ret),
+            view: names.result(f),
+        },
+    }
+}
+
 fn foreign_interface(
     resolved: &proverb_resolve::Resolved,
     sigs: &proverb_types::Sigs,
@@ -216,12 +275,23 @@ fn foreign_interface(
 ) -> Result<proverb_erase::chapter13::Foreign> {
     use proverb_elab::from_source::{ForeignDecl, foreign_declarations};
     let mut out = proverb_erase::chapter13::Foreign::default();
+    let names = proverb_types::ViewNames::new(resolved, sigs);
     foreign_declarations(resolved, sigs, |decl| match decl {
-        ForeignDecl::Function(path, name) => {
+        ForeignDecl::Function(path, name, f) => {
+            let signature = export_signature(sigs, &names, f);
+            out.header.functions.insert(name.clone(), signature);
             out.functions.insert(path, name);
         }
-        ForeignDecl::Struct(path, name) => out.structs.push((path, name)),
-        ForeignDecl::Alias(name, ty) => out.aliases.push((name, ty)),
+        ForeignDecl::Struct(path, name, d) => {
+            let fields = d.fields.iter().map(|f| c_value(sigs, f.ty)).collect();
+            out.header.fields.insert(path.clone(), fields);
+            out.structs.push((path, name));
+        }
+        ForeignDecl::Alias(name, ty, target) => {
+            let of = c_value(sigs, target);
+            out.header.aliases.insert(name.clone(), of);
+            out.aliases.push((name, ty));
+        }
     })
     .map_err(|error| {
         let (file, diagnostic) = *error;

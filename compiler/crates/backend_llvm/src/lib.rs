@@ -349,6 +349,7 @@ const MESSAGES: &[&str] = &[
     "proverb: integer shift overflow\n",
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
+    "proverb: a slice from foreign code has more bytes than any object can\n",
 ];
 
 #[cfg(test)]

@@ -31,6 +31,10 @@ pub(crate) enum Pass {
     /// A borrowed slice: the address of its elements, then its length and
     /// what [`length_end`] says of it.
     Slice(Option<i64>),
+    /// A borrowed slice in C: the address of its elements, then its length as
+    /// a `size_t`. Two arguments (`foreign.borrow`), or a struct as the result
+    /// (`foreign.borrow.result`).
+    ForeignSlice,
     /// A small value between Proverb functions.
     Words(Vec<Word>),
     Chunks(usize),
@@ -83,12 +87,15 @@ pub(crate) fn together(words: &[Word]) -> String {
     }
 }
 impl Abi {
+    /// `exported`: C calls it, so a borrow is an address even where the type
+    /// has no bytes (`foreign.borrow`).
     pub fn new(
         p: &Program,
         layouts: &[Layout],
         params: &[(Mode, TypeId)],
         result: TypeId,
         foreign: bool,
+        exported: bool,
     ) -> Self {
         let extension = |t: TypeId| {
             if foreign {
@@ -115,6 +122,8 @@ impl Abi {
             Pass::Void
         } else if let Some(s) = scalar(p, result) {
             Pass::Scalar(s)
+        } else if foreign && matches!(p.types[result.0], Type::Slice(_)) {
+            Pass::ForeignSlice
         } else if foreign && size <= 16 {
             Pass::Chunks(size.div_ceil(8) as usize)
         } else if foreign {
@@ -122,18 +131,21 @@ impl Abi {
         } else {
             small(p, layouts, result)
         };
-        let borrowed_slice = |mode, t: TypeId| {
-            !foreign && mode != Mode::Value && matches!(p.types[t.0], Type::Slice(_))
-        };
+        let borrowed_slice =
+            |mode, t: TypeId| mode != Mode::Value && matches!(p.types[t.0], Type::Slice(_));
         let mut gprs = usize::from(matches!(result, Pass::Pointer));
         let args: Vec<Pass> = params
             .iter()
             .map(|&(mode, t)| {
-                if p.zero_sized(t) {
+                if p.zero_sized(t) && !(exported && mode != Mode::Value) {
                     return Pass::Void;
                 }
                 if borrowed_slice(mode, t) {
-                    return Pass::Slice(length_end(p, layouts, t));
+                    if !foreign {
+                        return Pass::Slice(length_end(p, layouts, t));
+                    }
+                    gprs = (gprs + 2).min(6);
+                    return Pass::ForeignSlice;
                 }
                 if mode != Mode::Value || scalar(p, t).is_some() {
                     gprs = (gprs + 1).min(6);
@@ -212,6 +224,7 @@ impl Abi {
                 .collect::<Vec<_>>(),
             passed(Mode::Value, f.result),
             foreign,
+            foreign && f.body.is_some(),
         );
         if !foreign {
             for (a, ext) in f.params.iter().zip(&mut abi.arg_ext) {
@@ -234,6 +247,7 @@ impl Abi {
             Pass::Scalar(s) => format!("{}{s}", self.ret_ext),
             Pass::Chunks(1) => "i64".into(),
             Pass::Chunks(2) => "{ i64, i64 }".into(),
+            Pass::ForeignSlice => "{ ptr, i64 }".into(),
             Pass::Words(words) => together(words),
             Pass::Void | Pass::Pointer => "void".into(),
             _ => unreachable!(),
@@ -260,6 +274,7 @@ impl Abi {
                         None => "i64".into(),
                     });
                 }
+                Pass::ForeignSlice => ps.extend(["ptr".into(), "i64".into()]),
                 Pass::Words(words) => ps.extend(words.iter().map(|w| w.ty.clone())),
                 Pass::Chunks(n) => ps.extend((0..*n).map(|_| "i64".into())),
                 Pass::Stack(n) => ps.push(format!("ptr byval([{n} x i8]) align 8")),
@@ -268,14 +283,9 @@ impl Abi {
         ps
     }
 }
-/// One more than the most elements a slice can have, as LLVM's ranges end. No
-/// object has more than `isize::MAX` bytes, so neither do a slice's elements.
-/// Only `usize` limits the number of elements that have no bytes.
+/// One more than the most elements a slice can have, as LLVM's ranges end.
 pub fn length_end(p: &Program, layouts: &[Layout], slice: TypeId) -> Option<i64> {
-    let Type::Slice(element) = p.types[slice.0] else {
-        unreachable!("the length of a slice")
-    };
-    let most = i64::MAX.checked_div(layouts[element.0].size.into())?;
+    let most = native_layout::most_elements(p, layouts, slice)?;
     // After `i64::MAX` comes the same bits as 2^63, which LLVM takes unsigned.
     Some(most.wrapping_add(1))
 }

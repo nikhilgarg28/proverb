@@ -11653,6 +11653,66 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
     );
 }
 
+/// RFC 0115 is built in steps. These examples use nothing but plain values,
+/// borrows, objects and roots of functions that Proverb defines; the others
+/// wait for a later step and are listed with what they need.
+#[test]
+fn foreign_boundary_packages_reach_their_verdicts() {
+    // `Box` in a signature, foreign objects in `Foreign`, and a root by value
+    let objects = [
+        "box-may-be-null.accept.json",
+        "foreign-in-generic-code.reject.json",
+        "foreign-of-a-proverb-object.reject.json",
+        "proverb-object.accept.json",
+        "right-from-an-export.reject.json",
+        "roots-taken.accept.json",
+    ];
+    // `Option` and `Result` as results, `extern enum`, `CStr`
+    let results = [
+        "c-string-lent-to-be-changed.reject.json",
+        "c-string-with-a-zero-inside.reject.json",
+        "enum-with-ordinary-payload.reject.json",
+        "enum-with-tag.accept.json",
+        "enum-without-tag.reject.json",
+        "extern-tests-a-condition.accept.json",
+        "names-in-c.accept.json",
+        "option-as-parameter.reject.json",
+        "option-behind-a-borrow.reject.json",
+        "plain-values.accept.json",
+        "result-with-error.accept.json",
+    ];
+    let threads = [
+        "closure-with-a-current.accept.json",
+        "current-behind-a-ref.reject.json",
+        "current-behind-an-associated-type.reject.json",
+        "current-lent-to-be-changed.reject.json",
+        "current-taken.reject.json",
+        "current-to-generic-code.reject.json",
+        "current-to-marked-code.accept.json",
+        "exported-index.reject.json",
+        "exported-thread-that-nothing-names.reject.json",
+        "mark-beside-an-unmarked-trait.reject.json",
+        "permission-of-a-job.accept.json",
+        "two-threads-at-once.reject.json",
+    ];
+    // `[native.<name>]`, which the manifest reader ignores, and `import c`
+    let declarations = [
+        "language-as-a-name.accept.json",
+        "native-absolute-path.reject.json",
+        "native-library.accept.json",
+        "native-named-twice.accept.json",
+        "native-outside-the-package.reject.json",
+        "native-two-providers.reject.json",
+        "native-without-link.reject.json",
+        "use-a-header.reject.json",
+    ];
+    let pending = [&objects[..], &results, &threads, &declarations].concat();
+    assert_eq!(
+        packages_reach_their_verdicts("foreign-boundary", &pending),
+        20
+    );
+}
+
 #[test]
 fn changing_the_type_of_an_empty_cell_requires_the_whole_grant() {
     let w = Workspace::new();

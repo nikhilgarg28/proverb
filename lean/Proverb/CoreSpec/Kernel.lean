@@ -4636,12 +4636,13 @@ where
     | a :: b :: rest => a < b && sorted (b :: rest)
     | _ => true
 
-/-- The conservative by-value fragment of `core.check.foreign`. A
-recursive path cannot describe a finite by-value layout. -/
+/-- The plain values of `core.check.foreign` (`foreign.value`). A recursive
+path cannot describe a finite by-value layout. A pointer is an address and
+no right, so foreign code may pass one to anything. -/
 private def foreignValue (P : Program) : Nat → Ty → Bool
-  | _, .int w _ _ => [8, 16, 32, 64, 128].contains w
+  | _, .int w _ _ => [8, 16, 32, 64].contains w
   | _, .float w => w == 32 || w == 64
-  | _, .bool => true
+  | _, .bool | _, .char | _, .ptr _ => true
   | fuel + 1, .named name [] [] _ =>
     match P.structs.find? (·.name == name) with
     | some s => s.cAbi && s.typeParams.isEmpty && s.indices.isEmpty &&
@@ -4649,6 +4650,28 @@ private def foreignValue (P : Program) : Nat → Ty → Bool
         s.fields.all fun (_, t) => foreignValue P fuel t
     | none => false
   | _, _ => false
+
+/-- A right that foreign code may lend (`foreign.roots`): a `Phantom` struct
+sealed by its module, as the roots are. It has no parameters and its fields
+hold only `()`, so having one claims nothing that a proof could use. -/
+private def foreignRight (P : Program) : Ty → Bool
+  | .named name [] [] _ =>
+    match P.structs.find? (·.name == name) with
+    | some s => s.phantom && s.sealed.isSome && s.typeParams.isEmpty && s.indices.isEmpty &&
+        s.fields.all fun (_, t) => t == .tuple []
+    | none => false
+  | _ => false
+
+/-- A Proverb object (`foreign.object`). A plain value is one too, which
+changes nothing: it may be borrowed anyway. -/
+private def foreignObject (P : Program) : Ty → Bool
+  | .named name [] [] _ =>
+    match P.structs.find? (·.name == name) with
+    | some s => s.typeParams.isEmpty && s.indices.isEmpty && !s.phantom
+    | none => match P.enums.find? (·.name == name) with
+      | some e => e.typeParams.isEmpty && !e.union && !isPhantom P (.named name [] [] [])
+      | none => false
+  | _ => false
 
 /-- Destruction needs an aggregate whose fields are visible from the
 lexical module of the body, including when the body is generic. -/
@@ -4795,6 +4818,8 @@ def decls (P : Program) : Decls KTm KTy where
   exitOf f k := scopeExitOf P f k
   usize := P.usize
   complete T := foreignValue P P.structs.length T = true
+  lendable T := foreignRight P T = true
+  object T := foreignObject P T = true
   erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
@@ -4820,6 +4845,8 @@ def oracle (P : Program) : Oracle KTm KTy where
   linear := isLinearStruct P
   dropImpl := hasDropImpl P
   complete := foreignValue P P.structs.length
+  lendable := foreignRight P
+  object := foreignObject P
   erasable := isPhantom P
   sealedFrom := isSealedFrom P
   phantom := isPhantom P
@@ -5614,13 +5641,36 @@ private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : C
   unless sig.needs.isEmpty do
     failAt "defined extern functions cannot have a nonempty needs block"
   let ok := (oracle P).complete
-  unless sig.params.all (fun (_, m, t) => m == .val && ok t) do
-    failAt "an extern parameter is not a conservative by-value type"
-  let .owned result := sig.ret | failAt "an extern result cannot be a place"
-  unless result == .tuple [] || ok result do
-    failAt "an extern result is not a conservative value type"
+  let lent := (oracle P).lendable
+  let loan (exclusive : Bool) : Ty → Bool
+    | .slice e => ok e
+    | .str => !exclusive
+    | t => ok t || (oracle P).object t
+  let param : Mode × Ty → Bool
+    | (.val, t) => ok t
+    | (.mut, t) => loan true t
+    | (.shr, t) => loan false t || lent t
+  unless sig.params.all (fun (_, q) => param q) do
+    failAt "an extern parameter has no form that crosses to C"
+  let rights := sig.params.filterMap fun (_, _, t) => if lent t then some t else none
+  unless rights.eraseDups.length == rights.length do
+    failAt "an extern function lists a right twice"
   let K := logic P
-  let mut L := sig.params.map (fun (x, _, t) => (x, K.snap t)) ++ [(sig.result, K.snap result)]
+  let results ← match sig.ret with
+    | .owned t => do
+      unless t == .tuple [] || ok t do
+        failAt "an extern result is not a plain value"
+      pure [(sig.result, K.snap t)]
+    | .places [(exclusive, t)] => do
+      unless loan exclusive t do
+        failAt "an extern result borrows what has no form that crosses to C"
+      -- its value at the call, and when the loan ends
+      pure [(sig.result, K.snap t), (finalName sig.result, K.snap t)]
+    | .places _ => failAt "an extern function returns one place"; pure []
+  -- what is lent with `&mut` has a value at the return, which `gives` may name
+  let finals := sig.params.filterMap fun (x, m, t) =>
+    if m == .mut then some (finalName x, K.snap t) else none
+  let mut L := sig.params.map (fun (x, _, t) => (x, K.snap t)) ++ finals ++ results
   for (x, A) in sig.gives do
     let .ty prop := A | failAt "an extern function gives only propositions"
     unless accepted (Kernel.check P L prop (.ty (.sort 0))) do

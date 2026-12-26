@@ -352,6 +352,11 @@ impl Lower<'_> {
             })
             .collect()
     }
+    /// The address and the length by which C knows a slice.
+    fn foreign_parts(&mut self, slice: &Val) -> [String; 2] {
+        let elements = self.expr(format!("load ptr, ptr {}, align 1", slice.v));
+        [elements, self.length(&slice.v, slice.ty)]
+    }
     /// The words of a small value, each read whole. Every byte that means
     /// nothing is zero or left unwritten, never part of a `poison` number,
     /// which would spoil the rest of its word: a new value starts as zeros, and
@@ -409,6 +414,7 @@ impl Lower<'_> {
                     args.push(self.expr(format!("load ptr, ptr {}, align 1", v.v)));
                     args.push(self.length(&v.v, v.ty));
                 }
+                Pass::ForeignSlice => args.extend(self.foreign_parts(v)),
                 Pass::Words(words) => args.extend(self.words(v, words)),
                 Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
             }
@@ -426,7 +432,13 @@ impl Lower<'_> {
             out.unwrap_or_else(|| "null".into())
         } else {
             let returned = self.expr(call);
-            if let Pass::Words(words) = &abi.result {
+            if matches!(abi.result, Pass::ForeignSlice) {
+                let ptr = self.stack(result);
+                let elements = self.expr(format!("extractvalue {{ ptr, i64 }} {returned}, 0"));
+                let len = self.expr(format!("extractvalue {{ ptr, i64 }} {returned}, 1"));
+                self.foreign_slice(&ptr, result, &elements, &len);
+                ptr
+            } else if let Pass::Words(words) = &abi.result {
                 let ptr = self.stack(result);
                 let values = match &words[..] {
                     [_] => vec![returned],
@@ -496,6 +508,14 @@ impl Lower<'_> {
                     ));
                     self.ins(format!("ret {{ i64, i64 }} {b}"));
                 }
+            }
+            Pass::ForeignSlice => {
+                let [elements, len] = self.foreign_parts(&v);
+                let a = self.expr(format!(
+                    "insertvalue {{ ptr, i64 }} zeroinitializer, ptr {elements}, 0"
+                ));
+                let b = self.expr(format!("insertvalue {{ ptr, i64 }} {a}, i64 {len}, 1"));
+                self.ins(format!("ret {{ ptr, i64 }} {b}"));
             }
             Pass::Stack(_) | Pass::Slice(_) => unreachable!(),
         }
@@ -619,7 +639,7 @@ impl Lower<'_> {
                     unreachable!()
                 };
                 let t = *t;
-                let abi = Abi::new(self.p, self.layouts, ps, t, false);
+                let abi = Abi::new(self.p, self.layouts, ps, t, false, false);
                 let args = self.args(args);
                 self.call(&p.v, &abi, t, &args)
             }
@@ -1182,6 +1202,11 @@ impl Lower<'_> {
                     next += 1;
                     self.ins(format!("store i64 %a{next}, ptr {len}, align 8"));
                     ptr
+                } else if matches!(pass, Pass::ForeignSlice) {
+                    let (elements, len) = (format!("%a{next}"), format!("%a{}", next + 1));
+                    self.foreign_slice(&ptr, ty, &elements, &len);
+                    next += 1;
+                    ptr
                 } else {
                     format!("%a{next}")
                 };
@@ -1219,9 +1244,30 @@ impl Lower<'_> {
                     }
                     next += n;
                 }
-                Pass::Void | Pass::Slice(_) => unreachable!(),
+                Pass::Void | Pass::Slice(_) | Pass::ForeignSlice => unreachable!(),
             }
         }
+    }
+    /// The slice that C passes as an address and a length. C may
+    /// pass null for an empty one (`foreign.borrow.empty`), and no Proverb
+    /// pointer is null. The code after this relies on [`length_end`], so a
+    /// longer one stops here.
+    fn foreign_slice(&mut self, slice: &str, ty: TypeId, elements: &str, len: &str) {
+        let Type::Slice(element) = self.p.types[ty.0] else {
+            unreachable!()
+        };
+        if let Some(end) = length_end(self.p, self.layouts, ty) {
+            let fits = self.expr(format!("icmp ult i64 {len}, {end}"));
+            self.require(&fits, 15);
+        }
+        let null = self.expr(format!("icmp eq ptr {elements}, null"));
+        let elements = self.expr(format!(
+            "select i1 {null}, ptr inttoptr (i64 {} to ptr), ptr {elements}",
+            self.layouts[element.0].align
+        ));
+        self.ins(format!("store ptr {elements}, ptr {slice}, align 8"));
+        let place = self.offset(slice, 8);
+        self.ins(format!("store i64 {len}, ptr {place}, align 8"));
     }
     /// Tells LLVM that every element of a borrowed slice can be read, so that
     /// it may load several elements before a loop knows it needs them all.

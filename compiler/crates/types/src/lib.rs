@@ -31,6 +31,7 @@ pub mod record;
 mod recursive;
 pub mod replay;
 mod specs;
+pub use foreign::ViewNames;
 pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
@@ -248,7 +249,7 @@ impl TypesPrefix {
         let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
         derive(&reader, &mut sigs);
-        let foreign = foreign::Values::new(&sigs);
+        let foreign = foreign::Values::new(reader, &sigs);
         let reports = reports(&reader, &sigs, &foreign);
         TypesPrefix {
             end: DeclStart {
@@ -433,7 +434,7 @@ pub struct SourceReuse {
 /// Recover a single body omitted by prefix checking for a provisional
 /// source transformation. The expanded program still requires a full check.
 pub fn provisional_body(resolved: &Resolved, checked: &Checked, id: FnId) -> Option<Body> {
-    let foreign = foreign::Values::new(&checked.sigs);
+    let foreign = foreign::Values::new(Reader::new(resolved), &checked.sigs);
     let cx = body_context(Reader::new(resolved), &checked.sigs, &foreign, true);
     check::check_fn(&cx, id).body
 }
@@ -512,7 +513,7 @@ fn run(
     sigs.target = target;
     let reader = Reader::new(resolved);
     derive(&reader, &mut sigs);
-    let foreign = foreign::Values::new(&sigs);
+    let foreign = foreign::Values::new(reader, &sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
     let current = incremental.map(|(_, revisions)| {

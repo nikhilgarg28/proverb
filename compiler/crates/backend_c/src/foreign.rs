@@ -1,11 +1,18 @@
 //! Foreign wrappers contain only ABI adaptation, never synthesized validation.
 use super::*;
+use std::collections::BTreeSet;
 
 fn abi_type(p: &Program, t: TypeId) -> String {
     match p.types[t.0] {
-        Type::U32 => "uint32_t".into(),
+        Type::U32 | Type::Char => "uint32_t".into(),
+        Type::Integer { bits, signed } => {
+            format!("{}int{bits}_t", if signed { "" } else { "u" })
+        }
         Type::Bool => "bool".into(),
         Type::Unit => "void".into(),
+        Type::Pointer(to) if crosses(p, to) => format!("{} *", abi_type(p, to)),
+        // C does not see what it points to
+        Type::Pointer(_) => "void *".into(),
         Type::Struct(s) => {
             if let Linkage::Export(n) = &p.structs[s].linkage {
                 n.clone()
@@ -16,15 +23,124 @@ fn abi_type(p: &Program, t: TypeId) -> String {
         _ => unreachable!("core checked the foreign signature"),
     }
 }
-fn signature(p: &Program, f: &Function, name: &str) -> String {
+/// The C type that the header `declares`, where it differs from this one's.
+pub(super) fn declared_type(p: &Program, t: TypeId, declares: &CType) -> String {
+    match (&p.types[t.0], declares) {
+        (Type::Integer { signed: true, .. }, CType::Size) => "ptrdiff_t".into(),
+        (_, CType::Size) => "size_t".into(),
+        (Type::Pointer(to), CType::Pointer(of)) => format!("{} *", declared_type(p, *to, of)),
+        _ => abi_type(p, t),
+    }
+}
+/// A type that has a C type of its own in the header.
+fn crosses(p: &Program, t: TypeId) -> bool {
+    match p.types[t.0] {
+        Type::U32 | Type::Bool | Type::Char | Type::Pointer(_) => true,
+        Type::Integer { bits, .. } => bits <= 64,
+        Type::Struct(s) => !p.structs[s].linkage.is_internal(),
+        _ => false,
+    }
+}
+/// How the definition calls a parameter.
+fn local(a: &Param) -> String {
+    format!("pv_l{}", a.local.0)
+}
+/// How the header calls each parameter of an exported function: as its
+/// source does, with `_` behind a name that is taken (`foreign.names`).
+fn declared_names(p: &Program, f: &Function, symbol: &str) -> Vec<String> {
+    let mut taken = BTreeSet::new();
+    let declared = p.header.functions.get(symbol);
+    let slice = |a: &Param| matches!(p.types[f.locals[a.local.0].ty.0], Type::Slice(_));
+    f.params
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            // C reserves names that start with `_`
+            let mut name = declared
+                .and_then(|d| d.params.get(i))
+                .map_or("", |d| d.name.trim_start_matches('_'))
+                .to_string();
+            if name.is_empty() {
+                name = format!("arg{i}");
+            }
+            let free = |name: &str, taken: &BTreeSet<String>| {
+                proverb_codegen::c_identifier(name)
+                    && !taken.contains(name)
+                    && !(slice(a) && taken.contains(&format!("{name}_len")))
+            };
+            while !free(&name, &taken) {
+                name.push('_');
+            }
+            if slice(a) {
+                taken.insert(format!("{name}_len"));
+            }
+            taken.insert(name.clone());
+            name
+        })
+        .collect()
+}
+/// A C pointer to what a borrow covers, `const` for a shared one.
+fn borrow(p: &Program, exclusive: bool, ty: TypeId, of: &CType) -> String {
+    let lent = if exclusive { "" } else { "const " };
+    match (&p.types[ty.0], of) {
+        // `const` after a pointer type is the pointer's own
+        (Type::Pointer(_), _) => format!("{} {lent}*", declared_type(p, ty, of)),
+        (_, CType::Text) => format!("{lent}char *"),
+        (_, CType::Object(name)) => format!("{lent}struct {name} *"),
+        _ if crosses(p, ty) => format!("{lent}{} *", declared_type(p, ty, of)),
+        // in the definition, an object has its own layout
+        _ => format!("{lent}{} *", c_type(ty)),
+    }
+}
+/// The C result. The definition returns a slice as a `pv_view`, which is laid
+/// out as the struct that the header names (`foreign.borrow.result`).
+fn result(p: &Program, f: &Function, declared: Option<&ExportSignature>) -> String {
+    match (&p.types[f.result.0], declared.map(|d| &d.result)) {
+        (Type::Slice(_), Some(ExportResult { view: Some(v), .. })) => v.clone(),
+        (Type::Slice(_), _) => "pv_view".into(),
+        (Type::Pointer(to), Some(r)) if r.mode != Mode::Value => {
+            borrow(p, r.mode == Mode::Mutable, *to, &r.of)
+        }
+        (_, Some(r)) => declared_type(p, f.result, &r.of),
+        _ => abi_type(p, f.result),
+    }
+}
+/// The C prototype (`foreign.value`, `foreign.borrow`), its parameters called
+/// `names`. The header gives what it `declared`; the definition names types by
+/// their own layouts.
+fn signature(
+    p: &Program,
+    f: &Function,
+    name: &str,
+    names: &[String],
+    declared: Option<&ExportSignature>,
+) -> String {
     let args = f
         .params
         .iter()
-        .map(|a| format!("{} pv_l{}", abi_type(p, f.locals[a.local.0].ty), a.local.0))
+        .zip(names)
+        .enumerate()
+        .map(|(i, (a, x))| {
+            let ty = f.locals[a.local.0].ty;
+            let of = declared
+                .and_then(|d| d.params.get(i))
+                .map_or(&CType::Plain, |d| &d.of);
+            if a.mode == Mode::Value {
+                return format!("{} {x}", declared_type(p, ty, of));
+            }
+            let exclusive = a.mode == Mode::Mutable;
+            match p.types[ty.0] {
+                Type::Slice(element) => {
+                    format!("{}{x}, size_t {x}_len", borrow(p, exclusive, element, of))
+                }
+                _ => format!("{}{x}", borrow(p, exclusive, ty, of)),
+            }
+        })
         .collect::<Vec<_>>();
+    let result = result(p, f, declared);
+    let space = if result.ends_with('*') { "" } else { " " };
     format!(
-        "{} {name}({})",
-        abi_type(p, f.result),
+        "{result}{space}{name}({})",
         if args.is_empty() {
             "void".into()
         } else {
@@ -41,16 +157,19 @@ pub(super) fn type_aliases(p: &Program, out: &mut String) {
 }
 pub(super) fn published_aliases(p: &Program, out: &mut String) {
     for (name, ty) in &p.type_exports {
-        writeln!(
-            out,
-            "typedef {} {name};",
-            c_type(ty.expect("backend validated alias target"))
-        )
+        writeln!(out, "typedef {} {name};", {
+            let ty = ty.expect("backend validated alias target");
+            match p.header.aliases.get(name) {
+                Some(CType::Plain) | None => c_type(ty),
+                Some(of) => declared_type(p, ty, of),
+            }
+        })
         .unwrap();
     }
 }
 pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut String) {
     let p = prepared.program();
+    let mut views = false;
     for (id, f) in p.functions.iter().enumerate() {
         if !prepared.emits(id) || f.body.is_none() || f.linkage.is_internal() {
             continue;
@@ -59,15 +178,62 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
             Linkage::Export(n) => ("", n.clone()),
             _ => ("static inline ", format!("pv_c{id}")),
         };
-        writeln!(out, "{prefix}{} {{", signature(p, f, &name)).unwrap();
+        if matches!(p.types[f.result.0], Type::Slice(_)) && !std::mem::replace(&mut views, true) {
+            out.push_str("typedef struct { const void *ptr; size_t len; } pv_view;\n");
+        }
+        let names: Vec<_> = f.params.iter().map(local).collect();
+        writeln!(out, "{prefix}{} {{", signature(p, f, &name, &names, None)).unwrap();
+        for (a, x) in f.params.iter().zip(&names) {
+            let ty = f.locals[a.local.0].ty;
+            if p.zero_sized(ty) {
+                // the function itself takes nothing for a type without bytes
+                writeln!(out, "  (void){x};").unwrap();
+            }
+            if a.mode != Mode::Value
+                && let Type::Slice(element) = p.types[ty.0]
+            {
+                // C may pass null for an empty slice (`foreign.borrow.empty`),
+                // and no Proverb pointer is null.
+                let bytes = !p.zero_sized(element);
+                let (slice, element) = (c_type(ty), c_type(element));
+                if bytes {
+                    writeln!(
+                        out,
+                        "  if ({x}_len > PTRDIFF_MAX / sizeof({element})) pv_abort(\"a slice from foreign code has more bytes than any object can\");"
+                    )
+                    .unwrap();
+                }
+                writeln!(
+                    out,
+                    "  {slice} {x}_slice = {{{x} ? ({element} *){x} : ({element} *)_Alignof({element}), {x}_len}};"
+                )
+                .unwrap();
+            }
+        }
         let args = f
             .params
             .iter()
-            .map(|a| format!("pv_l{}", a.local.0))
+            .zip(&names)
+            .filter(|(a, _)| !p.zero_sized(f.locals[a.local.0].ty))
+            .map(|(a, x)| {
+                let ty = f.locals[a.local.0].ty;
+                match (a.mode, &p.types[ty.0]) {
+                    (Mode::Value, _) => x.clone(),
+                    (_, Type::Slice(_)) => format!("&{x}_slice"),
+                    _ => format!("({} *){x}", c_type(ty)),
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         if p.types[f.result.0] == Type::Unit {
             writeln!(out, "  (void){}({args});", c_function(id)).unwrap();
+        } else if let Type::Slice(_) = p.types[f.result.0] {
+            let (slice, call) = (c_type(f.result), c_function(id));
+            writeln!(
+                out,
+                "  {slice} pv_result = {call}({args});\n  return (pv_view){{pv_result.data, pv_result.len}};"
+            )
+            .unwrap();
         } else {
             writeln!(out, "  return {}({args});", c_function(id)).unwrap();
         }
@@ -79,9 +245,61 @@ fn mark(p: &Program, t: TypeId, used: &mut [bool]) {
         return;
     }
     used[t.0] = true;
-    if let Type::Struct(s) = p.types[t.0] {
-        for f in &p.structs[s].fields {
-            mark(p, f.ty, used);
+    match p.types[t.0] {
+        Type::Struct(s) => {
+            for f in &p.structs[s].fields {
+                mark(p, f.ty, used);
+            }
+        }
+        Type::Pointer(to) if crosses(p, to) => mark(p, to, used),
+        _ => {}
+    }
+}
+/// What a borrow covers, as far as C sees it: an object has no layout there.
+fn mark_borrowed(p: &Program, t: TypeId, used: &mut [bool]) {
+    if crosses(p, t) {
+        mark(p, t, used);
+    }
+}
+/// Whether a type's C name contains built-in types only (`foreign.names`).
+fn built_in(p: &Program, t: TypeId) -> bool {
+    match p.types[t.0] {
+        Type::Struct(_) => false,
+        Type::Pointer(to) => !crosses(p, to) || built_in(p, to),
+        _ => true,
+    }
+}
+/// The objects that exported functions borrow, which C declares and never
+/// defines, and the structs that hold a borrowed slice as a result.
+fn borrowed_types(p: &Program, out: &mut String) {
+    let mut objects = BTreeSet::new();
+    let mut views = BTreeSet::new();
+    for f in &p.functions {
+        let Linkage::Export(name) = &f.linkage else {
+            continue;
+        };
+        let Some(s) = p.header.functions.get(name) else {
+            continue;
+        };
+        for of in s.params.iter().map(|a| &a.of).chain([&s.result.of]) {
+            if let CType::Object(name) = of
+                && objects.insert(name)
+            {
+                writeln!(out, "struct {name};").unwrap();
+            }
+        }
+        if let (Type::Slice(element), Some(view)) = (&p.types[f.result.0], &s.result.view)
+            && views.insert(view)
+        {
+            let ptr = borrow(p, s.result.mode == Mode::Mutable, *element, &s.result.of);
+            let view = format!("typedef struct {view} {{ {ptr}ptr; size_t len; }} {view};");
+            if built_in(p, *element) {
+                // the header of another package may define it too
+                let guard = format!("PROVERB_{}", s.result.view.as_deref().unwrap_or_default());
+                writeln!(out, "#ifndef {guard}\n#define {guard}\n{view}\n#endif").unwrap();
+            } else {
+                writeln!(out, "{view}").unwrap();
+            }
         }
     }
 }
@@ -165,10 +383,18 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     for f in &p.functions {
         if matches!(f.linkage, Linkage::Export(_)) {
             for a in &f.params {
-                mark(p, f.locals[a.local.0].ty, &mut used);
+                let ty = f.locals[a.local.0].ty;
+                match p.types[ty.0] {
+                    Type::Slice(element) => mark(p, element, &mut used),
+                    _ if a.mode != Mode::Value => mark_borrowed(p, ty, &mut used),
+                    _ => mark(p, ty, &mut used),
+                }
             }
-            if p.types[f.result.0] != Type::Unit {
-                mark(p, f.result, &mut used);
+            match p.types[f.result.0] {
+                Type::Unit => (),
+                Type::Slice(element) => mark(p, element, &mut used),
+                Type::Pointer(to) => mark_borrowed(p, to, &mut used),
+                _ => mark(p, f.result, &mut used),
             }
         }
     }
@@ -176,9 +402,10 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
         mark(p, ty.expect("backend validated alias target"), &mut used);
     }
     let guard = format!("PROVERB_{:X}_H", tag(p).unwrap_or(0));
-    let mut out =
-        format!("#ifndef {guard}\n#define {guard}\n#include <stdint.h>\n#include <stdbool.h>\n");
-    crate::target_assertions(p, &mut out);
+    let mut out = format!(
+        "#ifndef {guard}\n#define {guard}\n#include <assert.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\n"
+    );
+    crate::target_assertions(p, "static_assert", &mut out);
     for (i, t) in p.types.iter().enumerate() {
         if used[i]
             && let Type::Struct(s) = t
@@ -191,7 +418,10 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
             writeln!(
                 out,
                 "typedef {} {};",
-                representation(p, TypeId(i)),
+                match p.types[i] {
+                    Type::Pointer(to) if !crosses(p, to) => "void *".into(),
+                    _ => representation(p, TypeId(i)),
+                },
                 c_type(TypeId(i))
             )
             .unwrap();
@@ -200,15 +430,22 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     let mut state = vec![0; p.types.len()];
     for (i, selected) in used.iter().enumerate() {
         if *selected {
-            declaration(p, TypeId(i), &mut state, &mut out)?;
+            declaration(p, TypeId(i), Some(&p.header), &mut state, &mut out)?;
         }
     }
     type_aliases(p, &mut out);
     published_aliases(p, &mut out);
+    borrowed_types(p, &mut out);
     out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
     for f in &p.functions {
         if let Linkage::Export(name) = &f.linkage {
-            writeln!(out, "{};", signature(p, f, name)).unwrap();
+            let names = declared_names(p, f, name);
+            writeln!(
+                out,
+                "{};",
+                signature(p, f, name, &names, p.header.functions.get(name))
+            )
+            .unwrap();
         }
     }
     out.push_str("#ifdef __cplusplus\n}\n#endif\n#endif\n");

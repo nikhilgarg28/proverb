@@ -603,8 +603,16 @@ structure Decls (Tm LT : Type) where
   exitOf : Target Tm LT → Tm → Option (Target Tm LT)
   /-- The width of `usize` on the target (`core.syntax.types`). -/
   usize : Nat
-  /-- A complete type for the C ABI (`core.check.foreign`). -/
+  /-- A plain value of the C ABI, which crosses by value
+  (`core.check.foreign`, `foreign.value`). -/
   complete : CTy Tm LT → Prop
+  /-- A right that foreign code may lend (`core.check.foreign`,
+  `foreign.roots`): a sealed permission that claims nothing beyond itself. -/
+  lendable : CTy Tm LT → Prop := fun _ => False
+  /-- A Proverb object (`foreign.object`): a declared struct or enum that is
+  not `Phantom` and has no parameters. Foreign code holds a pointer to one
+  and never looks inside. -/
+  object : CTy Tm LT → Prop := fun _ => False
   /-- A value of the type exists only in checking: a Phantom type
   (`fn.erase.body`, `types.class.phantom`). -/
   erasable : CTy Tm LT → Prop

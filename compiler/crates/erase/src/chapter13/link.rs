@@ -371,6 +371,7 @@ impl<'a, 'p> Types<'a, 'p> {
                 "an exported function without a runtime definition",
             ));
         }
+        self.program.header = foreign.header.clone();
         for (name, export) in &foreign.structs {
             // Publication chooses the external name, never the layout.
             // Core files may supply this map independently of the source.

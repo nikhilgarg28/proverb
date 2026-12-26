@@ -15,19 +15,22 @@ use crate::from_typed::{
 
 /// A checked source declaration for the target's C interface. Layouts
 /// can be required by a public signature even without a public name.
-pub enum ForeignDecl {
-    Function(String, String),
-    Struct(String, Option<String>),
-    Alias(String, c::Ty),
+pub enum ForeignDecl<'a> {
+    /// Its path, its C name and its signature.
+    Function(String, String, &'a proverb_types::FnSig),
+    /// Its path, its C name if it has one, and its declaration.
+    Struct(String, Option<String>, &'a proverb_types::AdtSig),
+    /// Its C name and its target.
+    Alias(String, c::Ty, proverb_types::Ty),
 }
 
 /// Keep publication outside Core. Type checking already establishes the
 /// permitted C value shapes. Diagnose backend limitations at the declaring
 /// source, including unused layouts and transparent aliases.
-pub fn foreign_declarations(
+pub fn foreign_declarations<'a>(
     resolved: &Resolved,
-    sigs: &proverb_types::Sigs,
-    mut emit: impl FnMut(ForeignDecl),
+    sigs: &'a proverb_types::Sigs,
+    mut emit: impl FnMut(ForeignDecl<'a>),
 ) -> Result<(), Box<(proverb_resolve::FileId, proverb_syntax::Diagnostic)>> {
     use proverb_core::chapter13::Ty;
     use proverb_resolve::{ItemId, ItemKind, Vis};
@@ -59,9 +62,13 @@ pub fn foreign_declarations(
                     continue;
                 };
                 let f = &sigs.fns[fid.0 as usize];
+                let float = |ty| match kind(ty) {
+                    Kind::Slice(element) => matches!(kind(element), Kind::Float(_)),
+                    other => matches!(other, Kind::Float(_)),
+                };
                 if std::iter::once(f.ret)
                     .chain(f.params.iter().map(|p| p.ty))
-                    .any(|ty| matches!(kind(ty), Kind::Float(_)))
+                    .any(float)
                 {
                     return Err(unsupported(item.name_span, "extern signature"));
                 }
@@ -69,6 +76,7 @@ pub fn foreign_declarations(
                     emit(ForeignDecl::Function(
                         item_path(resolved, sigs, id),
                         item.name.clone(),
+                        f,
                     ));
                 }
             }
@@ -89,13 +97,14 @@ pub fn foreign_declarations(
                 emit(ForeignDecl::Struct(
                     item_path(resolved, sigs, id),
                     public.then(|| item.name.clone()),
+                    adt,
                 ));
             }
             ItemKind::Type => {
-                let Some(ty) = sigs.foreign_aliases.get(&id) else {
+                let Some(target) = sigs.foreign_aliases.get(&id) else {
                     continue;
                 };
-                let ty = match kind(*ty) {
+                let ty = match kind(*target) {
                     Kind::Float(_) => {
                         return Err(unsupported(
                             item.name_span,
@@ -127,7 +136,7 @@ pub fn foreign_declarations(
                     }
                 };
                 if public {
-                    emit(ForeignDecl::Alias(item.name.clone(), ty));
+                    emit(ForeignDecl::Alias(item.name.clone(), ty, *target));
                 }
             }
             _ => {}

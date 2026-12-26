@@ -139,8 +139,9 @@ pub struct Local {
 /// How a parameter is passed. A borrowed place is exclusive for the whole
 /// call, as Core checked (`core.check.call`): no other argument overlaps it,
 /// unless both are `Shared`. A backend may rely on that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Mode {
+    #[default]
     Value,
     Shared,
     Mutable,
@@ -196,6 +197,55 @@ impl Function {
         )
     }
 }
+/// What C calls a type in the header, where the type here does not say
+/// (`foreign.value`, `foreign.borrow`, `foreign.object`). For a slice it is
+/// what C calls an element.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CType {
+    /// The type here says it.
+    #[default]
+    Plain,
+    /// A `usize` or `isize`, which is `size_t` or `ptrdiff_t`.
+    Size,
+    /// A pointer to a type of this name.
+    Pointer(Box<CType>),
+    /// A `str`, whose bytes C calls `char`.
+    Text,
+    /// A type of this name that C never looks inside.
+    Object(String),
+}
+/// A parameter of an exported function as its source declares it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportParam {
+    pub name: String,
+    pub of: CType,
+}
+/// The result of an exported function as its source declares it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportResult {
+    /// A borrowed result is a pointer or a slice in the function itself.
+    pub mode: Mode,
+    pub of: CType,
+    /// The struct that holds a borrowed slice or text (`foreign.names`).
+    pub view: Option<String>,
+}
+/// How C declares an exported function.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportSignature {
+    pub params: Vec<ExportParam>,
+    pub result: ExportResult,
+}
+/// What the C header takes from the source of a program's exports. Nothing
+/// else depends on it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Header {
+    /// Exported functions, by their C names.
+    pub functions: std::collections::BTreeMap<String, ExportSignature>,
+    /// The fields of the structs that C sees, by the names of [`Struct`]s.
+    pub fields: std::collections::BTreeMap<String, Vec<CType>>,
+    /// The targets of published aliases, by their C names.
+    pub aliases: std::collections::BTreeMap<String, CType>,
+}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Program {
     /// The target the program is for; a program with none is for a 64-bit
@@ -203,6 +253,8 @@ pub struct Program {
     pub target: Option<proverb_target::Target>,
     pub statics: Vec<Static>,
     pub type_exports: Vec<(String, Option<TypeId>)>,
+    #[serde(default)]
+    pub header: Header,
     pub types: Vec<Type>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,

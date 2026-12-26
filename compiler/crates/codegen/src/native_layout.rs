@@ -17,6 +17,15 @@ pub struct Layout {
 pub fn no_bytes_address(p: &Program) -> u64 {
     1 << (p.pointer_bits() - 1)
 }
+/// The most elements that the memory of one slice can hold: no object has more
+/// than `isize::MAX` bytes. `None` for elements without bytes, whose number
+/// only `usize` limits.
+pub fn most_elements(p: &Program, layouts: &[Layout], slice: TypeId) -> Option<i64> {
+    let Type::Slice(element) = p.types[slice.0] else {
+        unreachable!("the length of a slice")
+    };
+    i64::MAX.checked_div(layouts[element.0].size.into())
+}
 pub fn align(size: u32, alignment: u32) -> Result<u32> {
     size.checked_add(alignment - 1)
         .map(|n| n & !(alignment - 1))

@@ -3,6 +3,7 @@ use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
+use proverb_codegen::native_layout::most_elements;
 use proverb_codegen::{Binding, Result};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
@@ -825,6 +826,7 @@ impl Lower<'_, '_> {
             match pass {
                 Pass::Scalar(_) | Pass::Pointer => args.push(value.value),
                 Pass::Chunks(n) => args.extend(self.chunks(*value, *n)?),
+                Pass::ForeignSlice => args.extend(self.foreign_parts(*value)),
                 Pass::Stack(_) => args.push(self.padded(*value)?),
                 Pass::Void => (),
             }
@@ -849,9 +851,20 @@ impl Lower<'_, '_> {
                 }
                 self.load(ptr, result)
             }
+            Pass::ForeignSlice => {
+                let ptr = self.stack(result)?;
+                self.foreign_slice(ptr, result, returned[0], returned[1]);
+                self.load(ptr, result)
+            }
             Pass::Stack(_) => unreachable!(),
         };
         Ok(value)
+    }
+    /// The address and the length by which C knows a slice.
+    fn foreign_parts(&mut self, slice: Value) -> [ir::Value; 2] {
+        let (flags, ptr) = (MemFlagsData::new(), slice.value);
+        let elements = self.b.ins().load(types::I64, flags, ptr, 0);
+        [elements, self.b.ins().load(types::I64, flags, ptr, 8)]
     }
     fn return_(&mut self, value: Value) -> Result<()> {
         let returned = match self.abi.result {
@@ -862,10 +875,29 @@ impl Lower<'_, '_> {
             }
             Pass::Chunks(n) => self.chunks(value, n)?,
             Pass::Void => vec![],
+            Pass::ForeignSlice => self.foreign_parts(value).to_vec(),
             Pass::Stack(_) => unreachable!(),
         };
         self.b.ins().return_(&returned);
         Ok(())
+    }
+    /// The slice that C passes as an address and a length. C may pass null for
+    /// an empty one (`foreign.borrow.empty`), and no Proverb pointer is null.
+    /// One with more bytes than an object can have stops here.
+    fn foreign_slice(&mut self, slice: ir::Value, ty: TypeId, elements: ir::Value, len: ir::Value) {
+        let Type::Slice(element) = self.shared.p.types[ty.0] else {
+            unreachable!()
+        };
+        if let Some(most) = most_elements(self.shared.p, self.shared.layouts, ty) {
+            let most = self.b.ins().iconst(types::I64, most);
+            let fits = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, len, most);
+            self.require(fits, 15);
+        }
+        let align = i64::from(self.shared.layouts[element.0].align);
+        let aligned = self.b.ins().iconst(types::I64, align);
+        let elements = self.b.ins().select(elements, elements, aligned);
+        self.b.ins().store(MemFlagsData::new(), elements, slice, 0);
+        self.b.ins().store(MemFlagsData::new(), len, slice, 8);
     }
     fn arguments(&mut self) -> Vec<Value> {
         self.f
@@ -1635,6 +1667,11 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         }
         let ptr = lower.locals[a.local.0];
         let ty = f.locals[a.local.0].ty;
+        if matches!(pass, Pass::ForeignSlice) {
+            lower.foreign_slice(ptr, ty, params[next], params[next + 1]);
+            next += 2;
+            continue;
+        }
         if a.mode != Mode::Value {
             lower.locals[a.local.0] = params[next];
             next += 1;
@@ -1664,7 +1701,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 }
                 next += n;
             }
-            Pass::Void => unreachable!(),
+            Pass::Void | Pass::ForeignSlice => unreachable!(),
         }
     }
     match job.kind {

@@ -3732,19 +3732,89 @@ def foreignCases : List TraitCase :=
     fields := [("left", .bool), ("right", .bool)] }
   let wire : Ty := .named "Wire" [] [] []
   let externalSig : Sig := { params := [("arg", .val, wire)], ret := .owned .bool, cAbi := true }
-  let case_ (name : String) (sig : Sig) (record := pair) (expect := "core.check.foreign") : TraitCase :=
-    { name, sig := freshMainSig, body := retBool true, structs := [record],
+  let u8 : Ty := .int 8 false false
+  -- rights of `std`, `Rights` and one with something to claim
+  let right (name : String) (fields : List (String × Ty)) : StructDecl :=
+    { name, fields, plain := true, phantom := true, sealed := some "std" }
+  let rights : List StructDecl :=
+    [right "Abort" [("_seal", .tuple [])], right "Heap" [("_seal", .tuple [])],
+     { right "Open" [("_open", .tuple [])] with sealed := none },
+     { right "Claim" [("claim", .logical (.ty (c "False")))] with proofs := ["claim"] },
+     { name := "Table", fields := [("first", .bool), ("other", .bool), ("group", .tuple [.bool])] }]
+  let named (name : String) : Ty := .named name [] [] []
+  let taking (ps : List (Mode × Ty)) : Sig :=
+    { externalSig with params := ps.mapIdx fun i p => (s!"a{i}", p) }
+  let case_ (name : String) (sig : Sig) (record := pair) (expect := "core.check.foreign")
+      (ends : S := retBool true) : TraitCase :=
+    { name, sig := freshMainSig, body := retBool true, structs := record :: rights,
       fns := [("pair_get", pairGetSig), ("external", sig)],
-      bodies := [("pair_get", pairGetBody), ("external", retBool true)], expect }
+      bodies := [("pair_get", pairGetBody), ("external", ends)], expect }
+  -- a Proverb object, and one with a type parameter
+  let table : Ty := named "Table"
+  let field (x : String) : List (Place KTm KTy) := [.field (loc x) "first"]
+  let returning (name : String) (ps : List (Mode × Ty)) (places : List (Bool × Ty))
+      (what : List (Place KTm KTy)) (expect := "core.check.foreign") : TraitCase :=
+    case_ name { taking ps with ret := .places places } pair expect (.retPlaces what [])
   [ case_ "copyable external struct" externalSig pair "ok",
     case_ "plain struct without external declaration" externalSig { pair with cAbi := false },
     case_ "logical field in an external struct" externalSig
       { pair with fields := pair.fields ++ [("hidden", .logical (.ty boolTy))] },
     case_ "caller obligation" { externalSig with needs := [{ name := "proof", ty := .ty (c "True") }] },
-    case_ "borrowed parameter" { externalSig with params := [("arg", .shr, .bool)] },
+    case_ "borrowed plain values" (taking [(.shr, .bool), (.mut, u8), (.shr, wire)]) pair "ok",
+    case_ "borrowed slices and a text"
+      (taking [(.shr, .slice u8), (.mut, .slice u8), (.shr, .slice wire), (.shr, .str)]) pair "ok",
+    case_ "a text lent to be changed" (taking [(.mut, .str)]),
+    case_ "a slice by value" (taking [(.val, .slice u8)]),
+    case_ "a slice of what C cannot see" (taking [(.shr, .slice (.tuple [.bool]))]),
+    case_ "a borrow of what C cannot see" (taking [(.shr, .tuple [.bool])]),
+    case_ "a slice of slices" (taking [(.shr, .slice (.slice u8))]),
+    case_ "characters and pointers" (taking [(.val, .char), (.val, .ptr wire), (.shr, .ptr u8)])
+      pair "ok",
+    case_ "a 128-bit integer" (taking [(.val, .int 128 false false)]),
+    case_ "lent rights" (taking [(.shr, .slice u8), (.shr, named "Abort"), (.shr, named "Heap")])
+      pair "ok",
+    case_ "a right lent twice" (taking [(.shr, named "Abort"), (.shr, named "Abort")]),
+    case_ "a right lent with `&mut`" (taking [(.mut, named "Abort")]),
+    case_ "a right given away" (taking [(.val, named "Abort")]),
+    case_ "a right that anyone can build" (taking [(.shr, named "Open")]),
+    case_ "a right that holds a claim" (taking [(.shr, named "Claim")]),
+    case_ "a fact about what a borrow holds at the end"
+      { externalSig with
+        params := [("arg", .mut, .bool)],
+        gives := [("kept", .ty (apps (c "Eq" [1]) [boolTy, v (finalName "arg"), v "arg"]))] }
+      pair "ok" (.ret (.const (.bool true)) [.term (refl boolTy (v "arg"))]),
     case_ "nonpropositional result" { externalSig with gives := [("value", .ty boolTy)] },
     case_ "generic entry" { externalSig with typeParams := [{name := "T"}] },
-    case_ "nonportable return" { externalSig with ret := .owned (.tuple [.bool]) } ]
+    case_ "nonportable return" { externalSig with ret := .owned (.tuple [.bool]) },
+    case_ "borrowed objects" (taking [(.shr, table), (.mut, table), (.shr, named "Opt")]) pair "ok",
+    case_ "an object by value" (taking [(.val, table)]),
+    case_ "a slice of objects" (taking [(.shr, .slice table)]),
+    case_ "an object with a type argument" (taking [(.shr, .named "Table" [.bool] [] [])]),
+    case_ "a borrowed `Phantom` value" (taking [(.shr, named "Claim")]),
+    case_ "a borrowed tuple" (taking [(.shr, .tuple [table])]),
+    returning "a borrowed field" [(.shr, table)] [(false, .bool)] (field "a0") "ok",
+    returning "a field that may be changed" [(.mut, table)] [(true, .bool)] (field "a0") "ok",
+    returning "a borrowed object as the result" [(.shr, table)] [(false, table)] [loc "a0"] "ok",
+    returning "a slice given back" [(.shr, .slice u8)] [(false, .slice u8)] [loc "a0"] "ok",
+    returning "a slice given back to be changed" [(.mut, .slice u8)] [(true, .slice u8)]
+      [loc "a0"] "ok",
+    returning "a text given back" [(.shr, .str)] [(false, .str)] [loc "a0"] "ok",
+    -- the ordinary rule of an accessor
+    returning "what was lent with `&` given back to be changed" [(.shr, table)] [(true, .bool)]
+      (field "a0") "core.check.accessor-def",
+    returning "two places" [(.mut, table)] [(true, .bool), (true, .bool)]
+      (field "a0" ++ [.field (loc "a0") "other"]),
+    returning "a borrowed tuple as the result" [(.shr, table)] [(false, .tuple [.bool])]
+      [.field (loc "a0") "group"],
+    returning "a borrowed right as the result" [(.shr, named "Abort")] [(false, named "Abort")]
+      [loc "a0"],
+    { returning "a fact about a borrowed result" [(.shr, table)] [(false, .bool)] (field "a0") "ok" with
+      fns := [("pair_get", pairGetSig), ("external",
+        { taking [(.shr, table)] with
+          ret := .places [(false, .bool)]
+          gives := [("same", .ty (eq boolTy (v "result") (.field (v "a0") "first")))] })]
+      bodies := [("pair_get", pairGetBody),
+        ("external", .retPlaces (field "a0") [.term (refl boolTy (.field (v "a0") "first"))])] } ]
 
 def cases : List Case := [
   ⟨"a field's value is proved at return", firstSig "a", firstBody, "ok"⟩,

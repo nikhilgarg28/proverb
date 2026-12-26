@@ -150,7 +150,7 @@ pub fn declaration_errors(
         })
         .peekable();
     if values.peek().is_some() || associated.peek().is_some() {
-        let foreign = crate::foreign::Values::new(sigs);
+        let foreign = crate::foreign::Values::new(crate::Reader::new(resolved), sigs);
         let cx = crate::body_context(crate::Reader::new(resolved), sigs, &foreign, false);
         let mut settle = |file, name, diagnostics: Vec<(FileId, Diagnostic)>, value| {
             if diagnostics.iter().all(|(_, d)| d.is_warning())
