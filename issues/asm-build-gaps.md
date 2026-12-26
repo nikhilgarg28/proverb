@@ -53,6 +53,15 @@ and falls short of a rule or an example.
    - A part of a variable or an element of stack data can't be the first thing written, since the core
      does not follow an array by its elements.
    - A closure whose block has instructions that write the flags is refused with P0225.
+8. **Memory behind a borrow** (`asm.mem.address`, `asm.mem.right`, the build of RFC 0149). A block takes
+   `p.ptr()` as an input, and an instruction takes `rdi.index(rcx, 8).at(16).mem(&xs[i])`.
+   - `p.ptr()` stands only in a block's inputs. `.ptr()` and `.addr()` in contracts and other logical
+     code, a pointer value as an input (`[rdi = p]`), a parameter `ptr x.w` and a grant's memory are not
+     built. The first two wait for the heap's pair to be renamed to `block_addr()`.
+   - An operand holds a `u64` where the instruction does. A `usize`, a pointer or eight bytes of a slice
+     is refused with P0200.
+   - Cranelift builds refuse a block that names a variable and also reaches it by its address, with
+     P0901. They copy a named variable into the block, so the two would not be one place.
 
 ## Verification
 
@@ -76,3 +85,6 @@ The owner wants blocks to run in development builds before asm code counts as do
 
 ### 2026-12-25, operands in memory
 Variables and stack data of the function are operands, in every backend. What is missing is in 7.
+
+### 2026-12-26, memory behind a borrow
+Loads and stores through an address run in every backend. What is missing is in 8.

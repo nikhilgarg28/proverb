@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::{
     Body, Closed, Dest, Frame, LogicalParams, R, SourceError, SourceMessage, Unsupported, close,
-    listed_core, payload_place, unsupported,
+    listed_core, payload_place, root, unsupported,
 };
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
@@ -99,6 +99,10 @@ fn writes(asm: &t::Asm, locals: &[t::LocalDecl], s: &t::Stmt, out: &mut Vec<t::L
         return;
     };
     for a in args {
+        let a = match &a.kind {
+            t::ExprKind::Memory(memory) => &memory.operand,
+            _ => a,
+        };
         if let t::ExprKind::Borrow {
             mode: t::Mode::Mut,
             place,
@@ -171,6 +175,10 @@ pub(super) fn operands<E: std::borrow::Borrow<t::Expr>>(
             c::Arg::Val {
                 o: c::Operand::Const { .. },
             } => continue,
+            c::Arg::MemAt { .. } => {
+                in_memory += 1;
+                continue;
+            }
             c::Arg::Mut { p } => (c::Mode::Mut, p),
             c::Arg::Shr { p } => (c::Mode::Shr, p),
             c::Arg::Val {
@@ -190,14 +198,14 @@ pub(super) fn operands<E: std::borrow::Borrow<t::Expr>>(
         let p = p.clone();
         *a = c::Arg::Mem { m, p };
         in_memory += 1;
-        if in_memory > 1 {
-            return unsupported(
-                e.borrow().node,
-                "an instruction with two operands in memory",
-            );
-        }
     }
-    Ok(())
+    match es.last() {
+        Some(e) if in_memory > 1 => unsupported(
+            e.borrow().node,
+            "an instruction with two operands in memory",
+        ),
+        _ => Ok(()),
+    }
 }
 
 impl Body<'_> {
@@ -704,5 +712,56 @@ impl Body<'_> {
         });
         self.at = at;
         Ok(payload_place(&p, SET, 0))
+    }
+
+    /// Name the pointer of the place `p` (`core.place.ptr`). What is known
+    /// of its address is known from here on.
+    pub(super) fn pointer(&mut self, node: t::NodeId, p: c::Place) -> String {
+        let (q, h) = (self.fresh("ptr"), self.fresh("address"));
+        let at = std::mem::replace(&mut self.at, node);
+        self.push(Frame::Address { q: q.clone(), h, p });
+        self.at = at;
+        q
+    }
+
+    /// The operand `a.mem(&p)` (`core.asm.mem.at`): search proves that `a`
+    /// is the address of `p`.
+    pub(super) fn memory_at(&mut self, node: t::NodeId, memory: &t::Memory) -> R<c::Arg> {
+        let base = self.operand(&memory.base)?;
+        let index = match &memory.index {
+            Some((register, scale)) => Some((self.operand(register)?, *scale)),
+            None => None,
+        };
+        let (m, place) = match &memory.operand.kind {
+            t::ExprKind::Use { place, .. } => (c::Mode::Val, place),
+            t::ExprKind::Borrow { mode, place } => match mode {
+                t::Mode::Shr => (c::Mode::Shr, place),
+                t::Mode::Mut => (c::Mode::Mut, place),
+                t::Mode::Val => return unsupported(node, "a borrow by value"),
+            },
+            _ => return unsupported(node, "a memory operand that lends no place"),
+        };
+        // Its indices are terms, so to read the place twice runs nothing
+        // twice. The bounds are proved at each use.
+        let named = self.place(place)?;
+        self.pointer(node, named);
+        let p = self.place(place)?;
+        if m == c::Mode::Mut
+            && let Some(x) = root(&p)
+        {
+            self.wrote(x.to_string());
+        }
+        self.addresses.insert(self.next_id, memory.operand.node);
+        let proof = self.hole();
+        Ok(c::Arg::MemAt {
+            m,
+            p,
+            at: c::MemAddr {
+                base,
+                index,
+                disp: memory.offset,
+                proof,
+            },
+        })
     }
 }

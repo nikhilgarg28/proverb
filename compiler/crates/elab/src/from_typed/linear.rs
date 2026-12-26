@@ -1313,6 +1313,9 @@ impl<'a, 'k> Scope<'a, 'k> {
         if let Some(held) = register_read(self.k, st, self.l, t) {
             return self.normal(st, held);
         }
+        if let Some(value) = layout_number(self.k, st, self.l, t) {
+            return value;
+        }
         match projected(self.k, st, t).or_else(|| self.model_field(st, t)) {
             Some(u) => self.normal(st, u),
             None => t,
@@ -2082,6 +2085,22 @@ fn powers(st: &mut Store, facts: &[Fact]) -> Vec<Fact> {
         out.extend([Fact::Le(t, v, refl), Fact::Le(v, t, refl)]);
     }
     out
+}
+
+/// The number of bytes or the alignment `t` of a type whose layout is known
+/// (`mach.value`), as the kernel computes it.
+fn layout_number(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: Tm,
+) -> Option<Tm> {
+    let (name, args) = spine(st, t)?;
+    if !matches!(name, "Layout.size" | "Layout.align") || args.len() != 2 {
+        return None;
+    }
+    let value = k.whnf(st, l, &t)?;
+    numeral(st, value).map(|n| num(st, n))
 }
 
 /// What the read `r.get()` of a register or flag gives where `r` is `Set(e)`

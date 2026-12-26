@@ -233,6 +233,30 @@ pub fn rejection<'a>(
         ));
         return Ok((f.file, d));
     }
+    if let Some(Cause::Hole(id)) = &e.cause
+        && let Some(node) = f.origins.addresses.get(id)
+    {
+        let at = tree.node(node.0);
+        let operand = at.text(text);
+        let (address, lent) = operand.rsplit_once(".mem(").unwrap_or((operand, operand));
+        let place = lent
+            .trim_end_matches(')')
+            .trim_start_matches('&')
+            .trim_start_matches("mut ");
+        let mut d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!("cannot prove that `{address}` is the address of `{place}`"),
+            at.span(),
+            "not known to be at that address",
+        );
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        let d = d.help(
+            "Name the pointer in the block's inputs, as in `[rdi = xs.ptr()]`, and add the place's distance from it with `.at(n)` or `.index(r, size)`.",
+        );
+        return Ok((f.file, d));
+    }
     if matches!(e.cause, Some(Cause::BindingType))
         && let Some(range) = f.origins.node_at(&e.path)
         && f.origins.ranges.contains(&range)

@@ -75,7 +75,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let (Some(name), Some(value)) = (input.child(K::Ident), first_expr(input)) else {
             return;
         };
-        let found = self.check(value, None);
+        let pointer = self.asm_pointer(value);
+        let found = if pointer {
+            self.mk(Kind::Int(IntTy::U64))
+        } else {
+            self.check(value, None)
+        };
         let register = self.register_local(arch, name);
         let holds = self.register_holds(register);
         let Some(holds) = holds else { return };
@@ -227,7 +232,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Whether an expression is the name of a register, or of an alias of
     /// one.
-    fn names_register(&mut self, e: Node<'r>) -> bool {
+    pub(super) fn names_register(&mut self, e: Node<'r>) -> bool {
         e.kind() == K::PathExpr
             && match self.root(e).map(|(_, local)| local.ty) {
                 Some(ty) => self.register_holds(ty).is_some(),
@@ -511,7 +516,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return actual;
         }
         self.require_mutable(e, "borrowed by `&mut`");
-        self.in_the_frame(e, ty);
+        self.in_the_frame(e, ty, "&mut ");
         if !self.unify(ty, actual) {
             let (ty, actual) = (self.show(ty), self.show(actual));
             self.report(Diagnostic::new(
@@ -525,8 +530,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// An operand of an instruction that is a place, and no register, is one
-    /// of the function's own (`asm.operand`).
-    pub(super) fn in_the_frame(&mut self, e: Node<'r>, ty: Ty) {
+    /// of the function's own (`asm.operand`). `lend`: how an instruction that
+    /// reaches it by its address lends it.
+    pub(super) fn in_the_frame(&mut self, e: Node<'r>, ty: Ty, lend: &str) {
         let own = self
             .root(e)
             .is_none_or(|(_, local)| local.mode == Mode::Val || local.origin == Origin::Register);
@@ -541,7 +547,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 e.span(),
                 "not in the frame of this function",
             )
-            .help("give its value to the block as an input, as in `asm x86_64 [rax = x]`"),
+            .help(format!(
+                "give the block its address, as in `[rdi = {shown}.ptr()]`, and write `rdi.mem({lend}{shown})`"
+            )),
         );
     }
 

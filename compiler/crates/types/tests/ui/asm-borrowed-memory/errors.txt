@@ -1,0 +1,59 @@
+error[P0299]: `none` has no bytes, so nothing points to it
+ --> app/main.prvb:7:48
+  |
+7 |     asm x86_64 [rdi = xs.ptr(), rcx = 0, rsi = none.ptr()] {
+  |                                                ^^^^ has no address
+
+error[P0299]: this address gives no right to its memory: lend the place with `.mem(&..)`
+ --> app/main.prvb:9:23
+  |
+9 |         mov(&mut rax, rdi.at(8));
+  |                       ^^^^^^^^^ whose memory is this?
+
+error[P0299]: a memory operand takes no `&mut`: its borrow says it
+  --> app/main.prvb:11:17
+   |
+11 |         mov_mem(&mut rdi.mem(&mut out), 1);
+   |                 ^^^^^^^^^^^^^^^^^^^^^^ marked twice
+help: write the address first, as in `rdi.mem(&mut x)`
+
+error[P0299]: `mov_mem` writes this place: lend it as `&mut out`
+  --> app/main.prvb:12:26
+   |
+12 |         mov_mem(rdi.mem(&out), 1);
+   |                          ^^^ lent in another way
+
+error[P0299]: `mov` only reads this place: lend it as `&out`
+  --> app/main.prvb:13:36
+   |
+13 |         mov(&mut rax, rdi.mem(&mut out));
+   |                                    ^^^ lent in another way
+
+error[P0200]: `small` has 4 bytes, and `mov` reads 8
+  --> app/main.prvb:15:32
+   |
+15 |         mov(&mut rax, rdi.mem(&small));
+   |                                ^^^^^ this is `u32`
+
+error[P0299]: an index counts in steps of 1, 2, 4 or 8 bytes, not `3`
+  --> app/main.prvb:17:38
+   |
+17 |         mov(&mut rax, rdi.index(rcx, 3).mem(&xs[0]));
+   |                                      ^ no part of an address
+
+error[P0299]: 4294967304 does not fit in an address
+  --> app/main.prvb:18:30
+   |
+18 |         mov(&mut rax, rdi.at(4294967304).mem(&xs[0]));
+   |                              ^^^^^^^^^^ no part of an address
+
+error[P0210]: `xs` is held by `&`, so `xs[0]` cannot be borrowed by `&mut`
+  --> app/main.prvb:20:30
+   |
+ 5 | fn loads(xs: &[u64], small: &u32, none: &Empty, out: &mut u64) -> u64 needs(@(0 < xs.len())) {
+   |          -- taken by `&`
+...
+20 |         mov_mem(rdi.mem(&mut xs[0]), 1);
+   |                              ^^^^^ borrowed by `&mut` here
+help: take `xs` by `&mut` to change it
+

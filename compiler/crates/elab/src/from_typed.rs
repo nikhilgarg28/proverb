@@ -3061,6 +3061,7 @@ fn elaborate_with_reads(
                             strategies: body.strategies,
                             returned: body.returned,
                             registers: body.registers,
+                            addresses: body.addresses,
                             guarantees: body.guarantees,
                         },
                         prims,
@@ -8816,6 +8817,9 @@ pub struct Origins {
     /// The holes that say a register holds a value, each at the register it
     /// reads (`asm.reg.read`).
     pub registers: BTreeMap<u32, t::NodeId>,
+    /// The place each memory operand of asm code lends, by the hole of the
+    /// proof that its address is that place's.
+    pub addresses: BTreeMap<u32, t::NodeId>,
     /// Where the strategy that fills a hole is written.
     pub strategies: BTreeMap<u32, t::NodeId>,
     /// The holes of written proofs a return compares with the declared
@@ -8911,6 +8915,13 @@ enum Frame {
         arch: String,
         inputs: Vec<String>,
         new: Vec<String>,
+    },
+    /// `q`, the pointer of a place, and what is known of its address
+    /// (`core.place.ptr`).
+    Address {
+        q: String,
+        h: String,
+        p: c::Place,
     },
     /// The end of asm code, and of the registers `gone`.
     EndAsm {
@@ -9232,6 +9243,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
                 Frame::Bind { x, p } => (c::Stmt::Bind { x, p, rest }, vec![], chain),
+                Frame::Address { q, h, p } => (c::Stmt::Address { q, h, p, rest }, vec![], chain),
                 Frame::Asm { arch, inputs, new } => {
                     let start = c::Stmt::Asm {
                         arch,
@@ -10075,6 +10087,8 @@ struct Body<'a> {
     guarantees: BTreeSet<u32>,
     /// The holes that say a register holds a value.
     registers: BTreeMap<u32, t::NodeId>,
+    /// See [`Origins::addresses`].
+    addresses: BTreeMap<u32, t::NodeId>,
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
@@ -10307,6 +10321,7 @@ fn root(p: &c::Place) -> Option<&str> {
         c::Place::Stat { .. } => None,
         c::Place::Field { p, .. }
         | c::Place::Elem { p, .. }
+        | c::Place::ElemAt { p, .. }
         | c::Place::Range { p, .. }
         | c::Place::Payload { p, .. }
         | c::Place::AnyPayload { p } => root(p),
@@ -10339,7 +10354,9 @@ struct Reserved {
 fn lent_roots(a: &c::Arg) -> Vec<String> {
     let ps = match a {
         c::Arg::Val { .. } => &[],
-        c::Arg::Shr { p } | c::Arg::Mut { p } | c::Arg::Mem { p, .. } => std::slice::from_ref(p),
+        c::Arg::Shr { p } | c::Arg::Mut { p } | c::Arg::Mem { p, .. } | c::Arg::MemAt { p, .. } => {
+            std::slice::from_ref(p)
+        }
         c::Arg::Shrs { ps } | c::Arg::Muts { ps } | c::Arg::Group { ps, .. } => &ps[..],
     };
     ps.iter().filter_map(root).map(str::to_string).collect()
@@ -10920,6 +10937,7 @@ impl<'a> Body<'a> {
             returned: BTreeSet::new(),
             guarantees: BTreeSet::new(),
             registers: BTreeMap::new(),
+            addresses: BTreeMap::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
@@ -16364,6 +16382,14 @@ impl<'a> Body<'a> {
                     return unsupported(e.node, "an index into this type");
                 }
                 let p = self.place(base)?;
+                if index.role == t::Role::Term {
+                    let index = self.logic_term(index)?;
+                    return Ok(c::Place::ElemAt {
+                        p: Box::new(p),
+                        index: self.id(&index),
+                        proof: self.bounds_slot(e.node, proof.as_ref())?,
+                    });
+                }
                 let index = self.operand(index)?;
                 let proof = self.bounds_slot(e.node, proof.as_ref())?;
                 Ok(c::Place::Elem {
@@ -18439,6 +18465,7 @@ impl<'a> Body<'a> {
                         t::Mode::Val => return unsupported(e.node, "a borrow by value"),
                     }
                 }
+                t::ExprKind::Memory(memory) => self.memory_at(e.node, memory)?,
                 _ => c::Arg::Val {
                     o: self.operand_before(e, i < last && !direct)?,
                 },
@@ -18449,6 +18476,9 @@ impl<'a> Body<'a> {
                 asm::operands(registers, es, &mut args)?;
                 for a in &args {
                     if let c::Arg::Mem {
+                        m: c::Mode::Mut, p, ..
+                    }
+                    | c::Arg::MemAt {
                         m: c::Mode::Mut, p, ..
                     } = a
                         && let Some(x) = root(p)
@@ -18490,7 +18520,7 @@ impl<'a> Body<'a> {
                 c::Arg::Shr { p } => moved && overlaps(p),
                 c::Arg::Shrs { ps } | c::Arg::Group { ps, .. } => moved && ps.iter().any(overlaps),
                 // only an instruction has one, and it reads before it writes
-                c::Arg::Val { .. } | c::Arg::Mem { .. } => false,
+                c::Arg::Val { .. } | c::Arg::Mem { .. } | c::Arg::MemAt { .. } => false,
             }) {
                 continue;
             }
@@ -19019,6 +19049,12 @@ impl<'a> Body<'a> {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             // the length of a built-in array or slice place
+            K::Address { place } => {
+                let p = self.place(place)?;
+                c::RVal::Addr {
+                    q: self.pointer(e.node, p),
+                }
+            }
             K::Len { base } => c::RVal::Len {
                 p: self.place(base)?,
             },
@@ -21795,7 +21831,7 @@ fn apart_pairs(args: &[c::Arg]) -> usize {
             c::Arg::Val { .. } => {}
             c::Arg::Shr { p } => uses.push((p, false)),
             c::Arg::Mut { p } => uses.push((p, true)),
-            c::Arg::Mem { m, p } => uses.push((p, *m == c::Mode::Mut)),
+            c::Arg::Mem { m, p } | c::Arg::MemAt { m, p, .. } => uses.push((p, *m == c::Mode::Mut)),
             c::Arg::Group { ps, .. } | c::Arg::Shrs { ps } => {
                 uses.extend(ps.iter().map(|p| (p, false)))
             }
@@ -21832,6 +21868,7 @@ fn separation(p: &c::Place, q: &c::Place) -> Separation {
             c::Place::Loc { .. } | c::Place::Stat { .. } => return p,
             c::Place::Field { p: b, .. }
             | c::Place::Elem { p: b, .. }
+            | c::Place::ElemAt { p: b, .. }
             | c::Place::Range { p: b, .. }
             | c::Place::Payload { p: b, .. }
             | c::Place::AnyPayload { p: b } => b,
@@ -21848,6 +21885,7 @@ fn separation(p: &c::Place, q: &c::Place) -> Separation {
     // evaluated steps.
     let same = |a: &c::Place, b: &c::Place| match (a, b) {
         (c::Place::Elem { index: i, .. }, c::Place::Elem { index: j, .. }) => i == j,
+        (c::Place::ElemAt { index: i, .. }, c::Place::ElemAt { index: j, .. }) => i == j,
         (c::Place::Range { lo: l1, hi: h1, .. }, c::Place::Range { lo: l2, hi: h2, .. }) => {
             l1 == l2 && h1 == h2
         }
@@ -21856,7 +21894,12 @@ fn separation(p: &c::Place, q: &c::Place) -> Separation {
         (c::Place::AnyPayload { .. }, c::Place::AnyPayload { .. }) => true,
         _ => false,
     };
-    let sequence = |a: &c::Place| matches!(a, c::Place::Elem { .. } | c::Place::Range { .. });
+    let sequence = |a: &c::Place| {
+        matches!(
+            a,
+            c::Place::Elem { .. } | c::Place::ElemAt { .. } | c::Place::Range { .. }
+        )
+    };
     match ps.into_iter().zip(qs).find(|(a, b)| !same(a, b)) {
         Some((c::Place::Field { .. }, c::Place::Field { .. })) => Separation::Disjoint,
         Some((a, b)) if sequence(a) && sequence(b) => Separation::AtElements,

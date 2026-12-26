@@ -13,6 +13,7 @@ use crate::queries::ScopeEntry;
 
 pub(crate) mod asm;
 pub(crate) mod asm_jump;
+pub(crate) mod asm_memory;
 mod by;
 pub(crate) mod chain;
 mod decided;
@@ -768,6 +769,9 @@ struct Fcx<'c, 'r> {
     asm_code: bool,
     /// Its architecture.
     asm_arch: Option<&'static str>,
+    /// checking the place that a memory operand lends: its indices are
+    /// logical (`asm.mem.right`)
+    asm_place: bool,
     /// the types of the parameters written without one of each proof closure
     /// being checked (`logic.prop.forall`)
     hypotheses: Vec<Ty>,
@@ -1156,6 +1160,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             logic: false,
             asm_code: false,
             asm_arch: None,
+            asm_place: false,
             hypotheses: Vec::new(),
             logic_literals: Vec::new(),
             open_holes: Vec::new(),
@@ -10872,6 +10877,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         (pname, mode, span, file): (&'r str, Mode, Span, FileId),
         exp: Option<&Exp<'r>>,
     ) -> Ty {
+        if let Some(m) = self.memory_operand(a) {
+            return self.asm_memory_operand(a, &m, fname, mode, exp);
+        }
         let expected = exp.map(|e| e.ty);
         // the place in memory that an instruction writes (`asm.operand`)
         let in_memory = match self.asm_code && !self.logic {
@@ -10915,7 +10923,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && let Some(ty) = expected
             && self.is_place(e)
         {
-            self.in_the_frame(e, ty);
+            self.in_the_frame(e, ty, "&");
         }
         let Some(e) = inner else {
             return self.unknown();
@@ -12276,7 +12284,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let bty = self.check_place(base, None, mutable);
         // Element brackets are accessor calls. Bounds on abstract
         // receivers supply their index type, as with method syntax.
-        if !self.logic && idx.kind() != K::RangeExpr {
+        let logic = self.logic || self.asm_place;
+        if !logic && idx.kind() != K::RangeExpr {
             let (interface, member) = if mutable {
                 ("IndexMut", "index_mut")
             } else {
@@ -12319,7 +12328,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // in logical code an array, a slice or std's `List` is indexed by
         // a `Nat`, as `List`'s `get` (`logic.index`)
-        if self.logic && idx.kind() != K::RangeExpr {
+        if logic && idx.kind() != K::RangeExpr {
             let elem = match self.kind(bty) {
                 Kind::Array(e, _) | Kind::Slice(e) => Some(e),
                 Kind::Adt(id, l) if self.cx.reader.is_lang(id, "list") => match self.tys.list(l) {
@@ -12339,7 +12348,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Reason::Said("an index in logical code is a `Nat`"),
                     ),
                 };
-                self.check(idx, Some(&exp));
+                self.logical(|this| this.check(idx, Some(&exp)));
                 return e;
             }
         }

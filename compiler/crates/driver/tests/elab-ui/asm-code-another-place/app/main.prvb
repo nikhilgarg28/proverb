@@ -1,0 +1,8 @@
+use foundation::arch::x86_64::mov_mem;
+
+// two places that hold one value
+fn twins(a: &mut u64, b: &mut u64) needs(@(a === b)) {
+    asm x86_64 [rdi = a.ptr()] { mov_mem(rdi.mem(&mut b), 5); }
+}
+
+fn main() {}

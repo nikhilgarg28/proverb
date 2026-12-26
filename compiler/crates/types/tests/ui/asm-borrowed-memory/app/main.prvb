@@ -1,0 +1,25 @@
+use foundation::arch::x86_64::{mov, mov_mem};
+
+struct Empty {}
+
+fn loads(xs: &[u64], small: &u32, none: &Empty, out: &mut u64) -> u64 needs(@(0 < xs.len())) {
+    // nothing points to a value with no bytes
+    asm x86_64 [rdi = xs.ptr(), rcx = 0, rsi = none.ptr()] {
+        // an address gives no right
+        mov(&mut rax, rdi.at(8));
+        // the borrow says whether it is written
+        mov_mem(&mut rdi.mem(&mut out), 1);
+        mov_mem(rdi.mem(&out), 1);
+        mov(&mut rax, rdi.mem(&mut out));
+        // of another size
+        mov(&mut rax, rdi.mem(&small));
+        // no such scale, and an offset that does not fit
+        mov(&mut rax, rdi.index(rcx, 3).mem(&xs[0]));
+        mov(&mut rax, rdi.at(4294967304).mem(&xs[0]));
+        // held by `&`
+        mov_mem(rdi.mem(&mut xs[0]), 1);
+        rax.get()
+    }
+}
+
+fn main() {}

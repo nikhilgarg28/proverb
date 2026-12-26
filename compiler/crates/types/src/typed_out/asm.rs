@@ -160,7 +160,10 @@ impl<'a> Emit<'a> {
             let (Some(name), Some(value)) = (input.child(K::Ident), first_expr(input)) else {
                 return unsupported(input, "an input with a part missing");
             };
-            let value = self.value(value)?;
+            let value = match self.pointer_input(value)? {
+                Some(address) => address,
+                None => self.value(value)?,
+            };
             let register = self.register_local(name)?;
             let ty = self.locals[register.0 as usize].ty;
             let set = t::ExprKind::Variant {

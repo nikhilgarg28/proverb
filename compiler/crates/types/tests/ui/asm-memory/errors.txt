@@ -27,14 +27,14 @@ error[P0299]: `q` is borrowed, and an instruction names only the function's own 
    |
 19 |         mov_mem(&mut q, rax);
    |                      ^ not in the frame of this function
-help: give its value to the block as an input, as in `asm x86_64 [rax = x]`
+help: give the block its address, as in `[rdi = q.ptr()]`, and write `rdi.mem(&mut q)`
 
 error[P0299]: `p.a` is borrowed, and an instruction names only the function's own variables
   --> app/main.prvb:20:23
    |
 20 |         add(&mut rax, p.a);
    |                       ^^^ not in the frame of this function
-help: give its value to the block as an input, as in `asm x86_64 [rax = x]`
+help: give the block its address, as in `[rdi = p.a.ptr()]`, and write `rdi.mem(&p.a)`
 
 error[P0202]: `mov_mem` takes `d` by `&mut`, and the argument is passed by value
    --> app/main.prvb:21:17

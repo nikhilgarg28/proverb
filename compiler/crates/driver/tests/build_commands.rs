@@ -11826,6 +11826,78 @@ fn main() -> u32 {
     }
 }
 
+/// Memory behind a borrow as an operand (`asm.mem.right`, `asm.mem.address`):
+/// at a pointer, at a distance from it and at a register's multiple, read and
+/// written, and what is known of it after the block.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_reads_and_writes_behind_a_borrow() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{mov, mov_mem};
+
+struct Pair { a: u64, b: u64 }
+
+fn field(p: &Pair) -> (r: u64) gives(@(r === p.b)) {
+    asm x86_64 [rdi = p.b.ptr()] { mov(&mut rax, rdi.mem(&p.b)); rax.get() }
+}
+
+fn second(xs: &[u64]) -> (r: u64) needs(@(1 < xs.len())) gives(@(r === xs[1])) {
+    asm x86_64 [rdi = xs.ptr()] { mov(&mut rax, rdi.at(8).mem(&xs[1])); rax.get() }
+}
+
+fn nth(xs: &[u64], i: u64) -> (r: u64) needs(@(i < xs.len())) gives(@(r === xs[i])) {
+    asm x86_64 [rdi = xs.ptr(), rcx = i] {
+        mov(&mut rax, rdi.index(rcx, 8).mem(&xs[i]));
+        rax.get()
+    }
+}
+
+fn set(y: &mut u64) gives(@(final!(y) === 5)) {
+    asm x86_64 [rdi = y.ptr()] { mov_mem(rdi.mem(&mut y), 5); }
+}
+
+fn put(xs: &mut [u64], i: u64, v: u64) needs(@(i < xs.len())) {
+    asm x86_64 [rdi = xs.ptr(), rcx = i, rdx = v] {
+        mov_mem(rdi.index(rcx, 8).mem(&mut xs[i]), rdx);
+    }
+}
+
+fn main() -> u32 {
+    let p = Pair { a: 3, b: 9 };
+    if field(&p) != 9 { return 1; }
+    let mut xs: [u64; 3] = [1, 2, 3];
+    if second(&xs[..]) != 2 { return 2; }
+    if nth(&xs[..], 2) != 3 { return 3; }
+    let mut y: u64 = 7;
+    set(&mut y);
+    if y != 5 { return 4; }
+    put(&mut xs[..], 2, 40);
+    if xs[2] != 40 { return 5; }
+    if xs[1] != 2 { return 6; }
+    if p.a != 3 { return 7; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// A block may stand in a branch and in a loop, whose other path or next turn
 /// has none of its registers. A variable that only one way into a label writes
 /// has no value there. A part of a variable of a generic type is at another

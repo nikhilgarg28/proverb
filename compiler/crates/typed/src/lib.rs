@@ -622,6 +622,21 @@ impl Expr {
     }
 }
 
+/// An operand of an instruction that is memory at an address
+/// (`asm.mem.address`). Indices in its place are terms.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Memory {
+    /// What the base register holds.
+    pub base: Expr,
+    /// What another register holds, and the scale it counts in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<(Expr, u64)>,
+    #[serde(default)]
+    pub offset: i64,
+    /// The use or the borrow of the place.
+    pub operand: Expr,
+}
+
 /// A literal, typed after literal fallback.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1043,6 +1058,14 @@ pub enum ExprKind {
     Held {
         register: Box<Expr>,
     },
+    /// `p.ptr()` as an input of an `asm` block (`asm.input`): the address of
+    /// the place, a `u64`.
+    Address {
+        place: Box<Expr>,
+    },
+    /// `b.index(r, k).at(n).mem(&p)` (`asm.mem.right`): `operand`, which
+    /// reads or lends a place, reached by an address in registers.
+    Memory(Box<Memory>),
     If {
         cond: Box<Expr>,
         then: Block,
