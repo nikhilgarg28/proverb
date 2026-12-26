@@ -1,0 +1,21 @@
+# Parts of registers and addresses as arguments in the core
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** the build of `asm.operand` for smaller types, and of `lea`
+- **Rules:** `core.asm.part`, `core.asm.addr`, `asm.instr.text`, `core.asm.part.code`, `asm.mem.address.number`, `asm.operand`, `asm.reg.read`
+
+## Question
+
+RFC 0140 says that the parts of a register have no form in the core. How does the core write
+`rcx.u32()` as an input of an instruction, and the address that `lea` takes?
+
+The owner chose, on a card of 2026-12-26, a new kind of argument, against instructions that take whole
+registers only, and against a conversion before the instruction.
+
+[RFC 0153](../design/rfcs/0153-parts-of-registers-and-addresses-as-arguments.md) writes that down as
+rules. Are they the ones that were meant? The recommendation is to accept.
+
+## Log
+
+- 2026-12-26: opened, with the owner's choice of the form. RFC 0153 drafted.

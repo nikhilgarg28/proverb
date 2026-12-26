@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### Parts of registers and addresses as arguments (RFC 0153, proposed)
+
+- The core gets a form for `rcx.u32()` as an input of an instruction, and for the address that `lea` takes
+  ([chapter 153](spec/153-proposed-asm-parts.md)). The text of an instruction names a part as `{d:32}`.
+
 ### Memory behind a borrow in asm code (RFC 0149, accepted, not built)
 
 - `p.addr()` is the virtual address of a pointer, a `u64` (`mem.addr`). The pair of allocation and offset
