@@ -178,6 +178,11 @@ wait borrows `&mut Suspend`, as one that may end the program borrows `&Abort`, a
 that can hold a lock while it waits also borrows `&Deadlock`. RFC 0134 defines both
 permissions.
 
+Agreed there as well (01:12Z): a fiber that calls an imported function which may wait
+has it run on a helper thread, unless the function borrows a `Current`. That rule is RFC
+0134's. `foreign.frame` now says which functions have to borrow one: those that depend on
+the thread that calls them.
+
 ### 2026-12-26, project thread "Migrate large C++ codebases gradually"
 
 Two changes from building it. An imported function may return a `Box`: `foreign.frame`
