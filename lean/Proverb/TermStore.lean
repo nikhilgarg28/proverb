@@ -229,6 +229,10 @@ def constantIn (name levels : UInt32) : Bool :=
 pairs preceded by a constant lower bound from an immediate number. -/
 def symbolic : Nat := 2 ^ 27
 
+/-- Bound expansion into nested maxima and successors, including on
+damaged input. This is the depth limit in the Rust reader. -/
+private def maxLevelDepth : Nat := 1024
+
 def readLevel (s : Store) (u : Nat) : Option Univ := do
   if u < symbolic then return .num u
   guard (u < 2 * symbolic)
@@ -241,7 +245,7 @@ def readLevel (s : Store) (u : Nat) : Option Univ := do
   for i in [1:w.size:2] do
     let p := w[i]!.toNat
     let k := w[i+1]!.toNat
-    guard (next ≤ p && p < 4294967295 && k < symbolic && (least == 0 || least > k+1))
+    guard (next ≤ p && p < 4294967295 && k + w.size / 2 ≤ maxLevelDepth && (least == 0 || least > k+1))
     next := p+1
     let x := Nat.repeat Univ.succ k (.param p)
     result := some (result.elim x (fun a => .max a x))
@@ -266,6 +270,8 @@ private def normal (least : Nat) (xs : List (Nat × Nat)) : M Nat := do
     if w.size > 1 && w[w.size-2]! == p.toUInt32 then
       w := w.set! (w.size-1) k.toUInt32
     else w := (w.push p.toUInt32).push k.toUInt32
+  for i in [2:w.size:2] do
+    if w[i]!.toNat + w.size / 2 > maxLevelDepth then throw "universe level overflow"
   let l ← list (w.set! 0 lower.toUInt32)
   if l.toNat ≥ symbolic then throw "too many level lists"
   return symbolic + l.toNat

@@ -5,6 +5,10 @@
 use super::{List, Store};
 
 pub const OPEN: u32 = 1 << 27;
+// The portable form expands offsets to nested successors and the
+// parameter list to nested maxima. A damaged word must not expand to
+// millions of constructors when either reader unfolds a term.
+const MAX_DEPTH: u32 = 1024;
 const OVERFLOW: &str = "universe level overflow";
 
 #[derive(Default)]
@@ -44,12 +48,24 @@ impl Normal {
                 words.extend([p, offset]);
             }
         }
+        if !valid_depth(&words) {
+            return Err(OVERFLOW.into());
+        }
         let id = st.list(&words).0;
         if id >= OPEN {
             return Err(OVERFLOW.into());
         }
         Ok(OPEN + id)
     }
+}
+
+fn valid_depth(words: &[u32]) -> bool {
+    let n = (words.len() / 2) as u32;
+    n <= MAX_DEPTH
+        && words[2..]
+            .iter()
+            .step_by(2)
+            .all(|&offset| offset <= MAX_DEPTH - n)
 }
 
 impl Store {
@@ -61,14 +77,13 @@ impl Store {
             return None;
         }
         let w = self.items(List(i));
-        if w.len() < 3 || w.len() % 2 == 0 || w[0] >= OPEN {
+        if w.len() < 3 || w.len() % 2 == 0 || w[0] >= OPEN || !valid_depth(w) {
             return None;
         }
         let mut prev = None;
         for p in w[1..].chunks_exact(2) {
             if prev.is_some_and(|n| n >= p[0])
                 || p[0] == u32::MAX
-                || p[1] >= OPEN
                 || (w[0] != 0 && w[0] <= p[1] + 1)
             {
                 return None;

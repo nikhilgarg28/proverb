@@ -709,7 +709,10 @@ impl Kernel {
                 ));
             };
             // Each field's universe.
-            let mut context = Context {level_params:i.level_params,..Default::default()};
+            let mut context = Context {
+                level_params: i.level_params,
+                ..Default::default()
+            };
             for p in param_types {
                 let p = self.open(&context, *p)?;
                 self.bind(&mut context, p, None)?;

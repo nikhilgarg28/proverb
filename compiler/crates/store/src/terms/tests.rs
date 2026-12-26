@@ -673,34 +673,43 @@ fn copies_a_declarations_terms_into_the_program() {
 
 #[test]
 fn symbolic_levels_normalize_substitute_and_survive_copying() {
-    let mut s=Store::new();
-    let p=s.level_param(0).unwrap();
-    let q=s.level_param(1).unwrap();
-    assert_eq!(s.level_max(1,p),Ok(p));
-    let next=s.level_succ(p).unwrap();
-    let both=s.level_max(q,next).unwrap();
-    assert_eq!(s.level_max(both,p),Ok(both));
-    assert_eq!(s.level_max(next,q),Ok(both));
-    assert!(s.level_le(2,both));
-    assert!(!s.level_le(3,both));
-    assert!(!s.level_le(both,q));
-    let args=s.list(&[3,2]);
-    assert_eq!(s.level_at(both,args),Ok(4));
-    let args=s.list(&[q,p]);
-    let swapped=s.level_at(both,args).unwrap();
-    assert_ne!(swapped,both);
-    let f=s.constant("f",&[both,p]);
-    let t=s.lam(s.sort(next),f);
-    let bytes=s.write();
-    let s=Store::read(&bytes).unwrap();
-    let mut other=Store::new();
-    other.list(&[91,92]);
-    let mut copying=Copying::new(&s,&other);
-    let copied=other.copy(&s,t,&mut copying);
-    let mut back=Copying::new(&other,&s);
-    let mut original=s;
-    assert_eq!(original.copy(&other,copied,&mut back),t);
-    let mut old=bytes;
+    let mut s = Store::new();
+    let p = s.level_param(0).unwrap();
+    let q = s.level_param(1).unwrap();
+    assert_eq!(s.level_max(1, p), Ok(p));
+    let next = s.level_succ(p).unwrap();
+    let both = s.level_max(q, next).unwrap();
+    assert_eq!(s.level_max(both, p), Ok(both));
+    assert_eq!(s.level_max(next, q), Ok(both));
+    assert!(s.level_le(2, both));
+    assert!(!s.level_le(3, both));
+    assert!(!s.level_le(both, q));
+    let args = s.list(&[3, 2]);
+    assert_eq!(s.level_at(both, args), Ok(4));
+    let args = s.list(&[q, p]);
+    let swapped = s.level_at(both, args).unwrap();
+    assert_ne!(swapped, both);
+    let f = s.constant("f", &[both, p]);
+    let t = s.lam(s.sort(next), f);
+    let bytes = s.write();
+    let s = Store::read(&bytes).unwrap();
+    let mut other = Store::new();
+    other.list(&[91, 92]);
+    let mut copying = Copying::new(&s, &other);
+    let copied = other.copy(&s, t, &mut copying);
+    let mut back = Copying::new(&other, &s);
+    let mut original = s;
+    assert_eq!(original.copy(&other, copied, &mut back), t);
+    let mut old = bytes;
     old[20..24].fill(0);
     assert!(Store::read(&old).is_err());
+}
+
+#[test]
+fn a_damaged_offset_cannot_expand_to_a_million_successors() {
+    let mut s = Store::new();
+    let i = s.list(&[0, 0, 1 << 20]);
+    let bad = levels::OPEN + i.0;
+    let _ = s.lam(s.sort(bad), s.bound(0));
+    assert!(Store::read(&s.write()).is_err());
 }
