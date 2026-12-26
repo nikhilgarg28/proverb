@@ -10,6 +10,7 @@
 use foundation::logical::{List, Nat, Snap, append, get, len, set, snapshots};
 use foundation::mem::{layout_align, layout_size};
 use std::alloc::{Allocator, Issuer};
+use std::ops::{Deref, DerefMut};
 use std::perm::Heap;
 
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` drops the
@@ -145,6 +146,30 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
 impl<T, A: ?Discard + Allocator> Vec<T, A> {
     // Drops every element; the block stays.
     pub fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil));
+}
+
+// `v.*` is the elements as a slice.
+impl<T: ?Discard, A: ?Discard + Allocator> Deref for Vec<T, A> {
+    type Target = [T];
+
+    type Needs = ();
+
+    logic fn shows(p: Snap<Self>, v: Snap<[T]>) -> Prop {
+        snapshots<T>(v) === Vec::elems(p)
+    }
+
+    fn deref(&self) -> (r: &[T])
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))));
+}
+
+impl<T: ?Discard, A: ?Discard + Allocator> DerefMut for Vec<T, A> {
+    fn deref_mut(&mut self) -> (r: &mut [T])
+        needs(&<Self as Deref>::Needs)
+        gives(
+            @(unfold!(<Self as Deref>::shows(snap!(self), snap!(r)))),
+            @(unfold!(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r))))),
+        );
 }
 
 // A vector whose type does not say which allocator its block is from. A
