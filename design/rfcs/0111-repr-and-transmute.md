@@ -448,9 +448,19 @@ In the machine model a view is a part of the viewed place, as a field is. A
 read through it converts what is read, and a write leaves the value that has the new bytes.
 Only the bytes of the accessed part are touched, so two halves of a view may be written by two
 threads. Memory keeps its record of the
-place's own type, so no rule of the model changes. Lean proofs exist for a view of one
-size (`lean/Proverb/Machine/Reinterpret.lean`), and not yet for one whose elements are
-split or joined.
+place's own type, so no rule of the model changes.
+
+The Lean proofs that exist (`lean/Proverb/Machine/Reinterpret.lean`) are not enough for this. They
+hold for a view of one size whose bytes can be written back exactly, so they leave out a type with
+padding and an enum with a payload. The build proves these first:
+
+- Valid bytes decode to exactly one snapshot, and it satisfies `reads`. This is what `transmute` and
+  shared views need, and it asks nothing about padding. That encoding gives the same bytes again is
+  asked only of a target that has `IntoBytes` too, as for `view_mut`.
+- The same for a view whose elements are split or joined.
+- A write through a part of a view changes the bytes of that part and no others, and the value of the
+  whole place is put together only in the proof, when the loan ends. So two parts may be written in
+  any order, or by two threads.
 
 The alignment is compared between types, because no proof can speak of a
 borrow's address (`mem.no-local-ptr`). A buffer that will be viewed as
@@ -636,7 +646,7 @@ let n = u32::from_be_bytes(r.count);
 |---|---|
 | The layout rule, now with `repr`, that both proofs and backends use | one definition in Lean, compared with each backend's layout on every target; the C backend asserts the size, alignment and offsets of every type it lays out |
 | `bytes`, `valid` and `reads` for the scalars | the round-trip laws in Lean; runs on a little-endian and a big-endian target |
-| `transmute`, `zeroed` | one Lean theorem: when `valid` holds of the source's bytes, `decode` of `encode` (`mach.value`) is defined and is the value stated |
+| `transmute`, `zeroed` | one Lean theorem: when `valid` holds of the source's bytes, `decode` of `encode` (`mach.value`) is defined and is the one value that `reads` states, for a target with padding too |
 | `view`, `view_mut`, `try_view`, `align_to`, `common` | the same theorem at a borrowed place, for elements that are split or joined too |
 | `recast`, `coerce_cells` | in Lean, equal to a take of every cell, the conversion of the values, and an `init` of every new cell |
 | `coerce`, `coerce_ref`, `coerce_mut`, and the laws of `coerce.match` | in Lean: the laws are proved from what the four functions mean, and where `coerces<A, B>()` holds, the bytes and the logical fields of an `A` decode to the `B` with the same parts |
@@ -669,14 +679,14 @@ by byte unless it asks to.
 | `layout.repr.common` | `litmus/layout-repr/union-common-enum.reject.prvb`, `litmus/layout-repr/union-common-pointer.reject.prvb`, `litmus/layout-repr/union-common.accept.prvb`, `litmus/layout-repr/union-word.accept.prvb` |
 | `bytes.class` | `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb` |
 | `bytes.class.derive` | `litmus-packages/bytes-class/proof-field-any-bytes.reject.json`, `litmus-packages/bytes-class/proof-field-checked.accept.json`, `litmus-packages/bytes-class/proof-field-wrong-check.reject.json`, `litmus-packages/bytes-class/token-field.reject.json`, `litmus/bytes-class/align-parameter-padding.reject.prvb`, `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/drop.reject.prvb`, `litmus/bytes-class/enum-payload-into.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus/bytes-class/generic-aligned.reject.prvb`, `litmus/bytes-class/generic-one-type.accept.prvb`, `litmus/bytes-class/generic-padding.reject.prvb`, `litmus/bytes-class/generic-without-bound.reject.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/payload-proof.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/bytes-class/proof-field.reject.prvb`, `litmus/bytes-class/without-repr.reject.prvb`, `litmus/bytes-class/written-by-hand.reject.prvb` |
-| `bytes.value` | `litmus-packages/bytes-class/proof-field-checked.accept.json`, `litmus-packages/transmute/enum-value.accept.json`, `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/parts-make-it.accept.prvb`, `litmus/bytes-class/round-trip-over-limit.reject.prvb`, `litmus/bytes-class/round-trip.accept.prvb`, `litmus/bytes-class/same-model-same-bytes.reject.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/view-no-bytes.reject.prvb` |
+| `bytes.value` | `litmus-packages/bytes-class/proof-field-checked.accept.json`, `litmus-packages/transmute/enum-value.accept.json`, `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/parts-make-it.accept.prvb`, `litmus/bytes-class/round-trip-over-limit.reject.prvb`, `litmus/bytes-class/round-trip.accept.prvb`, `litmus/bytes-class/same-model-same-bytes.reject.prvb`, `litmus/transmute/try-enum.accept.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/view-no-bytes.reject.prvb` |
 | `bytes.order` | `litmus/bytes-class/byte-order-other.reject.prvb`, `litmus/bytes-class/byte-order.accept.prvb` |
 | `transmute.value` | `litmus-packages/transmute/enum-value.accept.json`, `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/copy-unaligned.accept.prvb`, `litmus/transmute/generic-size-unknown.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/target-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb` |
-| `transmute.try` | `litmus/transmute/try-bool.accept.prvb`, `litmus/transmute/try-sizes-differ.reject.prvb` |
+| `transmute.try` | `litmus/transmute/try-bool.accept.prvb`, `litmus/transmute/try-enum.accept.prvb`, `litmus/transmute/try-sizes-differ.reject.prvb` |
 | `transmute.proof` | `litmus-packages/transmute/enum-not-a-tag.reject.json`, `litmus-packages/transmute/enum-signed-tag.accept.json`, `litmus-packages/transmute/enum-tag.accept.json`, `litmus-packages/transmute/enum-tags-to-the-end.accept.json`, `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/char-above-surrogates.accept.prvb`, `litmus/transmute/char-known.accept.prvb`, `litmus/transmute/char-surrogate.reject.prvb`, `litmus/transmute/enum-tags-in-a-row.accept.prvb`, `litmus/transmute/generic-any-bytes.accept.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/signed-to-bool.reject.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/two-bools.reject.prvb`, `litmus/transmute/view-bools.reject.prvb`, `litmus/transmute/view-larger-elements.accept.prvb` |
-| `transmute.view` | `litmus/transmute/copy-unaligned.accept.prvb`, `litmus/transmute/view-as-bytes.accept.prvb`, `litmus/transmute/view-bools.reject.prvb`, `litmus/transmute/view-holds-the-place.reject.prvb`, `litmus/transmute/view-larger-elements.accept.prvb`, `litmus/transmute/view-larger-elements.reject.prvb`, `litmus/transmute/view-no-bytes.reject.prvb`, `litmus/transmute/view-over-limit.reject.prvb`, `litmus/transmute/view-page.accept.prvb`, `litmus/transmute/view-part.accept.prvb`, `litmus/transmute/view-slice.accept.prvb`, `litmus/transmute/view-unaligned.reject.prvb` |
-| `transmute.view.mut` | `litmus/transmute/view-mut-bool.reject.prvb`, `litmus/transmute/view-mut-checked.accept.prvb`, `litmus/transmute/view-mut-row.accept.prvb`, `litmus/transmute/view-mut-unchecked.reject.prvb` |
-| `transmute.view.try` | `litmus/transmute/align-to-bool.reject.prvb`, `litmus/transmute/view-try-none.reject.prvb`, `litmus/transmute/view-try-slice.accept.prvb`, `litmus/transmute/view-try.accept.prvb` |
+| `transmute.view` | `litmus/transmute/copy-unaligned.accept.prvb`, `litmus/transmute/view-as-bytes.accept.prvb`, `litmus/transmute/view-bools.reject.prvb`, `litmus/transmute/view-holds-the-place.reject.prvb`, `litmus/transmute/view-larger-elements.accept.prvb`, `litmus/transmute/view-larger-elements.reject.prvb`, `litmus/transmute/view-mut-parts.accept.prvb`, `litmus/transmute/view-no-bytes.reject.prvb`, `litmus/transmute/view-over-limit.reject.prvb`, `litmus/transmute/view-page.accept.prvb`, `litmus/transmute/view-part.accept.prvb`, `litmus/transmute/view-slice.accept.prvb`, `litmus/transmute/view-unaligned.reject.prvb` |
+| `transmute.view.mut` | `litmus/transmute/view-mut-bool.reject.prvb`, `litmus/transmute/view-mut-checked.accept.prvb`, `litmus/transmute/view-mut-parts.accept.prvb`, `litmus/transmute/view-mut-row.accept.prvb`, `litmus/transmute/view-mut-unchecked.reject.prvb` |
+| `transmute.view.try` | `litmus/transmute/align-to-bool.reject.prvb`, `litmus/transmute/view-try-after-end.reject.prvb`, `litmus/transmute/view-try-none.reject.prvb`, `litmus/transmute/view-try-returned.accept.prvb`, `litmus/transmute/view-try-slice.accept.prvb`, `litmus/transmute/view-try.accept.prvb` |
 | `transmute.zeroed` | `litmus-packages/transmute/zeroed-no-tag.reject.json`, `litmus/transmute/zeroed-pointer.accept.prvb`, `litmus/transmute/zeroed-present-pointer.reject.prvb`, `litmus/transmute/zeroed-proof.reject.prvb`, `litmus/transmute/zeroed.accept.prvb` |
 | `coerce.match` | `litmus-packages/coerce/private-field.reject.json`, `litmus/coerce/drop.reject.prvb`, `litmus/coerce/empty-arrays-say-nothing.reject.prvb`, `litmus/coerce/empty-vec-size.reject.prvb`, `litmus/coerce/generic-pair.accept.prvb`, `litmus/coerce/newtype-generic-proof.accept.prvb`, `litmus/coerce/newtype-mut-proof.reject.prvb`, `litmus/coerce/newtype-shared-proof.accept.prvb`, `litmus/coerce/newtype.accept.prvb`, `litmus/coerce/other-type.reject.prvb`, `litmus/coerce/permission.reject.prvb`, `litmus/coerce/regroup-arrays.accept.prvb`, `litmus/coerce/regroup-count.reject.prvb`, `litmus/coerce/regroup-empty.reject.prvb`, `litmus/coerce/regroup-inner-empty.reject.prvb`, `litmus/coerce/regroup-proofs.reject.prvb`, `litmus/coerce/regroup-rest.reject.prvb`, `litmus/coerce/regroup.accept.prvb`, `litmus/coerce/same-type-untested.reject.prvb`, `litmus/coerce/same-type.accept.prvb`, `litmus/coerce/slice.accept.prvb`, `litmus/coerce/whole-vec.reject.prvb` |
 | `coerce.value` | `litmus/coerce/newtype-mut-proof.reject.prvb`, `litmus/coerce/newtype-shared-proof.accept.prvb`, `litmus/coerce/newtype-without-proof.reject.prvb`, `litmus/coerce/newtype.accept.prvb`, `litmus/coerce/regroup-proofs.reject.prvb`, `litmus/coerce/regroup.accept.prvb`, `litmus/coerce/slice.accept.prvb`, `litmus/coerce/text.accept.prvb` |
@@ -813,7 +823,8 @@ None is open for the design. The build, in order:
 It needs the computed sizes of RFC 0112. The branch that builds them has
 `std::mem::representation` (`Encode`, `Decode`, `convert`) and the Heap's
 `convert_at`, which build the new value through a representation the caller
-chooses. They are removed if `transmute` covers their uses.
+chooses. They stay for values that have more than bytes, such as a linear packet with a logical
+history that becomes a checked one. `transmute` is for the physical step.
 
 Verification: random types laid out by the Lean rule, the C compiler,
 Cranelift and LLVM must agree, on 32-bit x86, 32-bit Arm and s390x too;

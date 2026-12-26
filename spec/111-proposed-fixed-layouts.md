@@ -294,6 +294,8 @@ trait IntoBytes {
 trait TryFromBytes {
     logic fn valid(b: List<Snap<u8>>) -> Prop;                      // `b` is a value
     logic fn reads(b: List<Snap<u8>>, x: Snap<Self>) -> Prop;       // `b` is the value `x`
+    fn check(b: &[u8]) -> (ok: bool)                                // tests `valid` at run time
+        gives(@(ok <==> Self::valid(<[u8]>::bytes(snap!(b)))));
 }
 trait FromBytes: TryFromBytes {
     logic fn any(b: List<Snap<u8>>, n: @(fits<Self>(len(b)))) -> @(Self::valid(b));
@@ -468,6 +470,12 @@ fn try_transmute<B: TryFromBytes>(self) -> (r: Result<B, Self>)
     }));
 ```
 
+It is not trusted. Its body is written in Proverb: it calls `B::check` on `self.view<[u8]>()`, and then
+`transmute`, or gives `self` back. `check` (`bytes.value`) is the one run-time test that a type has. The
+derive writes it from those of the parts, with the tests of `#[check(c)]`, and it is checked like any
+other function. It ignores the bytes that are data of no field: padding, and the bytes of an enum's
+payload that its variant does not use.
+
 r[transmute.proof]
 `logic.hole.laws` gains two steps, which apply only to a goal of the form
 `B::valid(A::bytes(x))`, or of `valid` with a part of these bytes or with those of `common`:
@@ -582,7 +590,10 @@ fn try_view<B: IntoBytes + TryFromBytes>(self) -> (r: Result<RefMut<k, B>, Self>
 ```
 
 They take and give a `Ref`, since an `Option` holds no borrow
-(`values.second-class`). A `Ref` keeps the model of its place and not the
+(`values.second-class`). They are trusted rules of lifetimes (`life.rules`, as amended below): the
+result refers to the very bytes whose address and content were tested, and the loan that `self` came from
+keeps them live and unchanged but through the result. So it may outlive the call, and is used only with
+`&Alive<k>`. The content is tested with `B::check`. A `Ref` keeps the model of its place and not the
 snapshot. So `reads_model<A, B>(a, b)` is the proposition that some `x: Snap<A>` with the
 model `a` and some `y: Snap<B>` with the model `b` have `B::reads(A::bytes(x), y)`, and which
 bits a NaN has is not known. A slice of elements without bytes is viewed
@@ -1012,7 +1023,7 @@ every value what it is (`coerce.value`)", and
 may be viewed at another type (`transmute.view`)".
 
 `trust.base` and `mod.std.trusted`: the lists of what is trusted gain "`transmute`,
-`try_transmute`, `view`, `view_mut`, `try_view`, `align_to` and `zeroed`; the bytes of the scalars
+`view`, `view_mut`, `try_view`, `align_to` and `zeroed`; the bytes of the scalars
 and of `str` (`bytes.value`), and that zeros are the value `zero()` (`transmute.zeroed`); the laws
 of `coerce.match`, with `coerce`, `coerce_ref`, `coerce_mut`, `coerce_cells` and `same_type`; the
 method `common` of a union; `Tagged` and `Ptr::address`; and `recast`". The other functions of
@@ -1020,6 +1031,11 @@ this chapter are ordinary code over these.
 
 `fn.contract.find`: gains "An entry that ends in `coerces`, `takes` or `returns` of two types is proved
 by comparing them (`coerce.match`)".
+
+`life.rules`: "eleven" becomes "twelve", and the table gains "| View | A `Ref<k, A>` with
+`&Alive(k)` gives a `Ref<k, B>` to exactly the bytes of its referent, or to a run of them, where their
+address is a multiple of `B`'s alignment and they are a value of `B`, and a `RefMut<k, A>` becomes a
+`RefMut<k, B>` in the same way, if any bytes are an `A` |" (`transmute.view.try`).
 
 `trust.layout`: "Ordinary user-defined types have implementation-defined layout
 and no promised C ABI" gains "except as their `repr` says (`layout.repr`). A `repr`

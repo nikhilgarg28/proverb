@@ -303,3 +303,9 @@ regrouped arrays of a type with a proof, and the contracts of `coerce_inner`. Al
 A fourth, by a new reviewer, found 10 points: two laws read in both directions proved something false
 about empty arrays, and a type inside two newtypes lost its proof. The parts of a type are defined more
 simply now, and each column of the table says in which direction it holds.
+
+An architecture review on the pull request, 2026-12-26, led to four changes: `try_transmute` is ordinary
+code over one run-time test, `check`, that the derive writes; `try_view` is a trusted rule of
+lifetimes with its own entry; the build has to prove reads of padded types and writes through parts of
+a view, which today's Lean file leaves out; and `Encode`, `Decode` and `convert` stay for values that
+have more than bytes.
