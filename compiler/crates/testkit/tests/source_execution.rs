@@ -29,6 +29,36 @@ fn a_box_conversion_restores_a_proof_after_checking_the_layout() {
 }
 
 #[test]
+fn an_enum_s_own_drop_takes_its_payload() {
+    assert_source_returns_42(include_str!("source-runs/drop-of-an-enum.prvb"));
+}
+
+#[test]
+fn what_a_drop_gives_is_found_at_each_way_out() {
+    assert_source_returns_42(include_str!("source-runs/drop-gives.prvb"));
+}
+
+#[test]
+fn vectors_and_boxes_are_dropped() {
+    assert_source_returns_42(include_str!("source-runs/dropped-vectors.prvb"));
+}
+
+#[test]
+fn a_using_block_drops_what_it_declares_under_its_permission() {
+    assert_source_returns_42(include_str!("source-runs/drops-inside-using.prvb"));
+}
+
+#[test]
+fn a_value_is_dropped_early() {
+    assert_source_returns_42(include_str!("source-runs/drop-early.prvb"));
+}
+
+#[test]
+fn derived_drops_borrow_what_their_parts_need() {
+    assert_source_returns_42(include_str!("source-runs/drop-with-permissions.prvb"));
+}
+
+#[test]
 fn word_codecs_keep_nan_payloads_and_negative_zero() {
     assert_source_returns_42(include_str!("source-runs/word-codecs.prvb"));
 }
@@ -84,8 +114,8 @@ fn an_index_written_as_a_term_is_the_index_it_names() {
     let first = text.find("let named").unwrap();
     assert_eq!(text[first..].matches(term).count(), 3);
     for (nth, says) in [
-        (0, "no local of type `Claim`"),
-        (1, "no local of type `Claim`"),
+        (0, "no local of type `Claim<"),
+        (1, "no local of type `Claim<"),
         (2, "the argument for f has another type"),
     ] {
         let (at, _) = text[first..].match_indices(term).nth(nth).unwrap();

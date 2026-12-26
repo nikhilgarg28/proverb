@@ -1,0 +1,25 @@
+// `std::mem::drop` ends a value before its scope does.
+use std::mem;
+
+pub struct Entry {
+    n: u32,
+}
+
+impl Drop for Entry {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+
+fn main() -> u32 needs(Heap) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    let _ = v.push(3);
+    mem::drop(v);
+    mem::drop(5u32);
+    mem::drop(Entry { n: 1 });
+    42
+}

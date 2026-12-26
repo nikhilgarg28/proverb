@@ -36,4 +36,15 @@ impl<A> Drop for Repeated<A, A> { type Needs = (); type NeedsMut = (); type Give
 struct Where<T> { t: T }
 impl<T> Drop for Where<T> where T: Show { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
 
+// accepted: what a part's `drop` leaves behind may be fixed
+struct Holding<T: ?Discard> { t: T }
+impl<T: ?Discard + Drop<Gives = ()>> Drop for Holding<T> { type Needs = T::Needs; type NeedsMut = T::NeedsMut; type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+
+struct Fixed<T: ?Discard> { t: T }
+impl<T: ?Discard + Drop<NeedsMut = ()>> Drop for Fixed<T> { type Needs = T::Needs; type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+
+// refused: the list of a derived drop belongs to the type, not to a value
+#[derive(Drop)]
+struct Own { k: std::alloc::ArenaKey, v: Vec<u8, std::alloc::Arena<k, Malloc>> }
+
 fn main() { }

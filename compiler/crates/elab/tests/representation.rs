@@ -158,13 +158,15 @@ fn word_codecs() {
 // need, each by an item in it. Its primitive trait impls are then checked
 // once, at their real std paths, alongside the client.
 fn check_codec(text: &str) -> Result<(), c::error::CoreError> {
-    const USED: [&str; 6] = [
+    const USED: [&str; 8] = [
         "::representation::Encode",
         "foundation::proof::Goal",
         "foundation::logical::List",
         "foundation::option::Option",
         "foundation::cmp::PartialEq",
         "foundation::ops::unreachable",
+        "marker::Drop",
+        "perm::Fungible",
     ];
     let resolved = resolve(PackageSource::from_example(text));
     let checked = check_with_locals(&resolved, 1);

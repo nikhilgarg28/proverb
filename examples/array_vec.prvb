@@ -69,8 +69,11 @@ impl<T, const N: usize> ArrayVec<T, N> {
 
 impl<T, const N: usize> Drop for ArrayVec<T, N> {
     type Needs = ();
+
     type NeedsMut = ();
+
     type Gives = ();
+
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
         while self.len > 0 {
             self.pop();

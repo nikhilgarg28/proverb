@@ -1,0 +1,32 @@
+// A `Vec` and a `Box` give their memory back when they go out of scope, are
+// written over or are ignored (`mem.containers.drop`).
+use std::boxed::Box;
+use std::vec::Vec;
+use std::perm::{Abort, Heap};
+
+fn sum(n: u32) -> u32 needs(&Heap, &Abort, &mut Malloc) {
+    let mut v: Vec<Box<u32, Malloc>, Malloc> = Vec::new();
+    v.push(Box::new(n).or_abort()).or_abort();
+    v.push(Box::new(n).or_abort()).or_abort();
+    n
+}
+
+fn over(n: u32) -> u32 needs(&Heap, &Abort) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    v.push(n).or_abort();
+    v = Vec::new();
+    v.push(n).or_abort();
+    v.clear();
+    let _ = Box<u32, Malloc>::new(n).or_abort();
+    n
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut i: u32 = 0;
+    while i < 1000 {
+        let _ = sum(i);
+        let _ = over(i);
+        i += 1;
+    }
+    42
+}

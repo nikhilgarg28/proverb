@@ -65,8 +65,11 @@ impl<T: Model> Stack<T> {
 // Without this, the derived destructor recurses once per node.
 impl<T> Drop for Stack<T> {
     type Needs = ();
+
     type NeedsMut = ();
+
     type Gives = ();
+
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
         let mut cur = self.head;
         loop {

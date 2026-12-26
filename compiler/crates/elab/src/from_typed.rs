@@ -9776,13 +9776,14 @@ impl Types<'_> {
         e
     }
 
-    /// A logical argument of a type, for a message: a local by its name.
+    /// A logical argument of a type, for a message: a local by its name, a
+    /// number as it is.
     fn written_index(&self, term: t::TermId) -> String {
-        let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.d.kind else {
-            return "_".into();
-        };
-        match self.d.term(term).kind {
-            t::ExprKind::Local(l) => f.locals[l.0 as usize].name.clone(),
+        match (&self.d.term(term).kind, &self.d.kind) {
+            (t::ExprKind::Lit(t::Lit::Int(n)), _) => n.clone(),
+            (t::ExprKind::Local(l), t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) => {
+                f.locals[l.0 as usize].name.clone()
+            }
             _ => "_".into(),
         }
     }
@@ -11473,7 +11474,22 @@ impl<'a> Body<'a> {
             None => None,
         };
         let kept: Vec<String> = slots.iter().filter_map(|(_, g)| g.kept(self)).collect();
-        let dropped = self.drop_but(&kept)?;
+        let dropped = match self.drop_but(&kept) {
+            Ok(dropped) => dropped,
+            // an entry of `gives` that nothing met is why a value is left
+            Err(e) => {
+                for (ty, given) in slots {
+                    if matches!(given, GivenValue::Later) {
+                        self.given_value(t::Entry::Perm {
+                            ty,
+                            mode: t::Mode::Val,
+                            explicit: None,
+                        })?;
+                    }
+                }
+                return Err(e);
+            }
+        };
         let o = self.with_value_gives(o, ty, slots)?;
         self.let_go(dropped)?;
         let mut gives = mem::take(&mut self.result_terms);
@@ -12997,6 +13013,21 @@ impl<'a> Body<'a> {
         !self.is_drop_self(p) && self.own_drop(ty)
     }
 
+    /// Whether a value around the place `p` is [`Self::kept_whole`].
+    fn in_kept_whole(&mut self, p: &c::Place) -> bool {
+        let mut inner = p;
+        while let c::Place::Field { p, .. }
+        | c::Place::Elem { p, .. }
+        | c::Place::Payload { p, .. } = inner
+        {
+            inner = p;
+            if (self.place_core_ty(inner)).is_some_and(|ty| self.kept_whole(inner, &ty)) {
+                return true;
+            }
+        }
+        false
+    }
+
     fn payload_moved(&self, node: t::NodeId) -> Unsupported {
         Unsupported {
             node,
@@ -13341,7 +13372,24 @@ impl<'a> Body<'a> {
                         help: "Every function that names the static reads it. Take it by `&`, or copy what is `Copy`.".into(),
                     }),
                 }),
-                c::Place::Payload { .. } => Err(self.payload_moved(node)),
+                c::Place::Payload { .. } if self.in_kept_whole(p) => {
+                    Err(self.payload_moved(node))
+                }
+                // read in place until the arm commits
+                c::Place::Payload { .. } => Err(Unsupported {
+                    node,
+                    file: None,
+                    construct: "a payload moved out by a guard".into(),
+                    internal: false,
+                    diagnostic: Some(SourceError {
+                        file: self.tys.d.file,
+                        code: crate::codes::MOVED_FROM_SHARED.0,
+                        message: SourceMessage::Plain(
+                            "a guard moves a value out of the matched place, which it holds by `&`",
+                        ),
+                        help: "A later arm may still match the whole value. Borrow it in the guard, or move it in the arm's body.".into(),
+                    }),
+                }),
                 _ => unsupported(node, "moving out of this place"),
             };
         };
@@ -14527,7 +14575,11 @@ impl<'a> Body<'a> {
             Some(from) if from != exit.place => Some(self.take_held(from, &exit)?),
             _ => None,
         };
-        self.drop_inside(&exit.place, returned)?;
+        let dropped = self.drop_inside(&exit.place, returned);
+        if from.is_none() && self.held_at_exit(&exit).is_none() {
+            return Err(self.no_held(&exit.place));
+        }
+        dropped?;
         let held = match (from, self.held_at_exit(&exit)) {
             (Some(held), _) => held,
             (None, Some(from)) => self.take_held(from, &exit)?,
@@ -18559,22 +18611,20 @@ impl<'a> Body<'a> {
             };
             out.push((ty, given));
         }
-        if drops {
-            for (ty, given) in &mut out {
-                match given {
-                    GivenValue::Written(o) => {
-                        let core = self.body_ty(self.at, *ty)?;
-                        let core = self.at_given_results(core);
-                        *o = self.read_out(o.clone(), core);
-                    }
-                    GivenValue::Later => {
-                        if let Some(held) = self.find_entry(self.at, *ty, t::Mode::Val, &used)? {
-                            *given = GivenValue::Kept(held.local);
-                            used.entries.push((held, t::Mode::Val));
-                        }
-                    }
-                    GivenValue::Kept(_) => {}
+        for (ty, given) in &mut out {
+            match given {
+                GivenValue::Written(o) if drops => {
+                    let core = self.body_ty(self.at, *ty)?;
+                    let core = self.at_given_results(core);
+                    *o = self.read_out(o.clone(), core);
                 }
+                GivenValue::Later => {
+                    if let Some(held) = self.find_entry(self.at, *ty, t::Mode::Val, &used)? {
+                        *given = GivenValue::Kept(held.local);
+                        used.entries.push((held, t::Mode::Val));
+                    }
+                }
+                GivenValue::Written(_) | GivenValue::Kept(_) => {}
             }
         }
         Ok(out)
@@ -21328,13 +21378,7 @@ impl<'a> Body<'a> {
                 self.aliases.insert(*x, place.clone());
                 continue;
             } else {
-                let (mut inner, mut kept) = (place, false);
-                while let c::Place::Field { p, .. } | c::Place::Payload { p, .. } = inner {
-                    inner = p;
-                    kept |=
-                        (self.place_core_ty(inner)).is_some_and(|ty| self.kept_whole(inner, &ty));
-                }
-                if kept {
+                if self.in_kept_whole(place) {
                     return Err(self.payload_moved(node));
                 }
                 return unsupported(node, "moving a value out of a matched place");

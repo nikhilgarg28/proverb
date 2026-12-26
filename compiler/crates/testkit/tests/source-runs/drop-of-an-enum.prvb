@@ -1,0 +1,100 @@
+// `values.drop.self`: an enum's own `drop` takes the payload, and a match on
+// the whole value copies what is `Copy` and drops the value at its end.
+pub struct Ticket {
+    id: u32,
+}
+
+impl Drop for Ticket {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+
+pub enum Seat {
+    Taken(Ticket, u32),
+    Free,
+}
+
+impl Drop for Seat {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+
+fn number(s: Seat) -> u32 {
+    match s {
+        Seat::Taken(_, n) => n,
+        Seat::Free => 7,
+    }
+}
+
+fn guarded(s: Seat) -> u32 {
+    match s {
+        Seat::Taken(_, n) if n > 3 => n,
+        _ => 1,
+    }
+}
+
+#[derive(!Discard)]
+pub struct Stub {
+    id: u32,
+}
+
+fn retire(t: Stub) {
+    let Stub { id: _id } = t;
+}
+
+pub enum Row {
+    Kept(Stub),
+    Gone,
+}
+
+impl Drop for Row {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {
+        match self {
+            Row::Kept(t) => {
+                retire(t);
+            },
+            Row::Gone => {},
+        }
+    }
+}
+
+fn last(n: u32) -> u32 {
+    let _a = Row::Kept(Stub { id: n });
+    let _b = Row::Gone;
+    if n == 4 {
+        5
+    } else {
+        1
+    }
+}
+
+fn main() -> u32 {
+    let x = number(Seat::Taken(Ticket { id: 1 }, 5));
+    let y = guarded(Seat::Free);
+    let z = guarded(Seat::Taken(Ticket { id: 2 }, 4));
+    if x == 5 && y == 1 && z == 4 {
+        if last(4) == 5 {
+            42
+        } else {
+            2
+        }
+    } else {
+        3
+    }
+}
