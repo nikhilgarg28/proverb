@@ -1779,9 +1779,9 @@ pub struct Program {
     /// The traits that are `std`'s language items `during` and
     /// `during_mut`: scopes entered for a key that already exists
     /// (`core.check.enter.key`), if the program has them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub during_trait: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub during_trait_mut: Option<String>,
 }
 

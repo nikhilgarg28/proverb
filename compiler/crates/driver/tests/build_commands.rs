@@ -202,7 +202,7 @@ fn float_bit_conversions_preserve_nan_payloads_and_signed_zero() {
 }
 
 #[test]
-fn checked_lending_builds_report_the_three_admitted_assumptions() {
+fn checked_lending_builds_report_their_admitted_assumptions() {
     let w = Workspace::new();
     let source = "fn main() -> u32 { let n = 42u32; using n.lend() as r { r.get() } }";
     w.write("main.prvb", source);
@@ -223,7 +223,7 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
             serde_json::from_slice(&fs::read(w.0.join("assumptions.json")).unwrap()).unwrap();
         let entries = report["assumptions"].as_array().unwrap();
         assert_eq!(report["scope"], "all-declarations");
-        for role in ["read", "begin_shared", "end_shared"] {
+        for role in ["read", "new", "end", "lend_shared"] {
             let name = format!("std::lifetime::{role}");
             let bindings: Vec<_> = entries.iter().filter(|f| f["name"] == name).collect();
             assert_eq!(bindings.len(), 1, "{name}");
