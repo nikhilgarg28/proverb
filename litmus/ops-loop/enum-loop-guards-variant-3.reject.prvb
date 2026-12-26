@@ -13,8 +13,8 @@ use std::proof::Goal;
         fn bad(x:Choice)->u32 {
             loop {
                 match x {
-                    Choice::One(n) => { learn(); break; },
-                    Choice::Other(n) => { learn(); break; },
+                    Choice::One(n) => { let _ = learn(); break; },
+                    Choice::Other(n) => { let _ = learn(); break; },
                 };
             }
             prove(P()); //~ error[P0312]: cannot prove `(P())`
