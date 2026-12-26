@@ -170,3 +170,17 @@ concurrency design (RFC 0134) lets a program duplicate these roots, so two of on
 normal. With it a foreign caller also promises not to cancel a thread inside a Proverb
 function, not to unload the library while its threads run, and to call no Proverb function
 in a child that `fork` made. `ThreadLocal<T>` works on foreign threads.
+
+### 2026-12-26, project thread "Design concurrency for Proverb"
+
+A line added to `foreign.frame`, agreed there (00:18Z): an imported function that may
+wait borrows `&mut Suspend`, as one that may end the program borrows `&Abort`, and one
+that can hold a lock while it waits also borrows `&Deadlock`. RFC 0134 defines both
+permissions.
+
+### 2026-12-26, project thread "Migrate large C++ codebases gradually"
+
+Two changes from building it. An imported function may return a `Box`: `foreign.frame`
+says that it gives back one that it was given, but `env.birth` named only `Own`. And the
+examples name the allocator of each `Box`, since RFC 0139 removed the default one; any
+allocator may be used, because only Proverb code frees the box.

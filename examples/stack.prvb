@@ -1,14 +1,14 @@
 struct Node<T> {
     elem: T,
-    next: Option<Box<Node<T>>>,
+    next: Option<Box<Node<T>, Malloc>>,
 }
 
 struct Stack<T> {
-    head: Option<Box<Node<T>>>,
+    head: Option<Box<Node<T>, Malloc>>,
 }
 
 // The model of a stack is the sequence of its elements, top first.
-logic fn elems<T: Model>(n: Snap<Option<Box<Node<T>>>>) -> Seq<ModelOf<T>> {
+logic fn elems<T: Model>(n: Snap<Option<Box<Node<T>, Malloc>>>) -> Seq<ModelOf<T>> {
     match n {
         None => Seq::empty(),
         Some(b) => elems(b.contents().next).push_front(model_of(b.contents().elem)),

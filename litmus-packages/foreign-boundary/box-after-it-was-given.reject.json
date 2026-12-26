@@ -8,7 +8,7 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/keep.h": "struct Parser;\nvoid keep(struct Parser *p);\n",
-    "app/src/lib.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\npub struct Parser { depth: u32, seen: usize }\n\nimport c \"keep.h\" {\n    trusted \"keeps the parser for the life of the program\"\n    fn keep(p: Box<Parser>);\n}\n\npub fn give(p: Box<Parser>) -> u32 { keep(p); p.get().depth }\n"
+    "app/src/lib.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\npub struct Parser { depth: u32, seen: usize }\n\nimport c \"keep.h\" {\n    trusted \"keeps the parser for the life of the program\"\n    fn keep(p: Box<Parser, Malloc>);\n}\n\npub fn give(p: Box<Parser, Malloc>) -> u32 { keep(p); p.get().depth }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

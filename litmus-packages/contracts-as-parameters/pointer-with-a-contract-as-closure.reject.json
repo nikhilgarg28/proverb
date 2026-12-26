@@ -1,0 +1,20 @@
+{
+  "question": "Is a pointer with a contract refused where a closure is expected?",
+  "spec": [
+    "fn.pointer.closure"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\nfn tick(n: u32) -> u32 needs(&Abort) { n }\nfn ap(n: u32, k: |u32| -> u32) -> u32 { k(n) }\nfn f() -> u32 {\n    let t: fn(u32) -> u32 needs(&Abort) = tick;\n    ap(1, t)\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "needs `&Abort`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "A pointer type has no contract in the parser yet (RFC 0135); this is paper source."
+  },
+  "issue": "issues/contracts-differ-from-parameters.md"
+}

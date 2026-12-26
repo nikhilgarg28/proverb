@@ -1,0 +1,14 @@
+//~ question: Does a value assigned later say which `Option` a `None` is?
+//~ spec: gen.infer.known
+//~ rfc: 0139
+
+fn main() -> u32 {
+    let mut found = None;
+    if found.is_none() {
+        found = Some(3u32);
+    }
+    match found {
+        Some(_) => 0,
+        None => 1,
+    }
+}

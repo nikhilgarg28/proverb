@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant that takes more than 256 MiB an error?",
+  "spec": [
+    "const.eval"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const HUGE: [u8; 268435457] = [0; 268435457];\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "256 MiB"
+  }
+}
