@@ -1,0 +1,33 @@
+//~ question: Is a fact known after an `if`, a `match`, a `loop` and a `for` when every path that arrives has it?
+//~ rfc: 0155
+//~ spec: logic.facts.exits
+
+fn after_if(n: u32, c: bool) {
+    let mut x = 0;
+    if c { x = n; } else { x = n; }
+    prove!(x === n);
+}
+
+fn after_match(n: u32, o: Option<u32>) {
+    match o {
+        Some(_) => { if n >= 5 { return; } }
+        None => { if n >= 5 { return; } }
+    }
+    prove!(!(n >= 5));
+}
+
+fn after_loop(n: u32, c: bool) {
+    loop {
+        if c { if n < 5 { break; } } else { if n < 5 { break; } }
+    }
+    prove!(n < 5);
+}
+
+fn after_for(n: u32) {
+    for i in 0..10 {
+        if n < 5 { break; }
+    } else {
+        if n < 5 {} else { return; }
+    }
+    prove!(n < 5);
+}

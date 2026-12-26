@@ -293,6 +293,11 @@ fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
 }
 
 #[test]
+fn a_vector_is_read_written_and_extended_through_slices() {
+    assert_source_returns_42(include_str!("source-runs/vec-slices.prvb"));
+}
+
+#[test]
 fn a_whole_empty_run_can_change_stride_and_count() {
     proverb_testkit::checked::with_program(
         include_str!("recarve-run.prvb"),
@@ -450,6 +455,11 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
 #[test]
 fn several_places_are_passed_as_one_argument() {
     assert_source_returns_42(include_str!("source-runs/places-as-one-argument.prvb"));
+}
+
+#[test]
+fn places_are_passed_in_nested_tuples() {
+    assert_source_returns_42(include_str!("source-runs/places-in-nested-tuples.prvb"));
 }
 
 /// What a fact fixes a run-time number to is read into products and

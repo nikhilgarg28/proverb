@@ -1,0 +1,16 @@
+//~ question: Is the negated condition known in a loop's `else` block, and after it when the block writes something else?
+//~ rfc: 0155
+//~ spec: logic.facts.exits, logic.facts.loop-exit
+
+fn f(start: bool, b: bool) -> u32 {
+    let mut a = start;
+    let mut done = 0;
+    while a || b {
+        a = b;
+    } else {
+        prove!(!(a || b));
+        done = 1;
+    }
+    prove!(!(a || b));
+    done
+}

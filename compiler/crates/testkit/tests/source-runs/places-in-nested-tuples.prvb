@@ -1,0 +1,98 @@
+//~ exit 42
+// The places of a borrowed tuple may lie apart at every depth. A wrapper
+// lends what it was lent as one part of a tuple of its own.
+use std::mem::replace;
+
+trait Step {
+    type State;
+
+    fn step(&self, state: &mut State, by: u32) -> u32;
+}
+
+struct Add {}
+
+impl Step for Add {
+    type State = u32;
+
+    fn step(&self, state: &mut u32, by: u32) -> u32 {
+        state = state.wrapping_add(by);
+        state
+    }
+}
+
+struct Counted<F> {
+    inner: F,
+}
+
+impl<F: Step> Step for Counted<F> {
+    type State = (u32, F::State);
+
+    fn step(&self, state: &mut (u32, F::State), by: u32) -> u32 {
+        state.0 = state.0.wrapping_add(1);
+        self.inner.step(&mut state.1, by)
+    }
+}
+
+fn twice<F: Step>(f: &F, state: &mut F::State) -> u32 {
+    f.step(&mut state, 1).wrapping_add(f.step(&mut state, 2))
+}
+
+/// Counts the steps `twice` takes.
+fn counted<F: Step>(f: F, count: &mut u32, state: &mut F::State) -> u32 {
+    let f = Counted { inner: f };
+    twice(&f, (&mut count, &mut state))
+}
+
+/// Counts them twice.
+fn recounted<F: Step>(f: F, a: &mut u32, b: &mut u32, state: &mut F::State) -> u32 {
+    counted(Counted { inner: f }, &mut a, (&mut b, &mut state))
+}
+
+fn whole(p: &mut (u32, (u32, bool))) gives(@(final!(p) === (5, (6, true)))) {
+    p = (5, (6, true));
+}
+
+fn inner(p: &mut (u32, (u32, bool))) {
+    p.1 = (7, false);
+}
+
+fn exchange(p: &mut (u32, (u32, bool)), by: (u32, (u32, bool))) -> (u32, (u32, bool)) {
+    replace(&mut p, by)
+}
+
+fn second<T: Copy>(p: &mut (u32, T), by: T) -> T {
+    let old = p.1;
+    p.1 = by;
+    old
+}
+
+fn main() -> u32 {
+    let mut a = 0u32;
+    let mut b = 0u32;
+    let mut n = 10u32;
+    let sum = recounted(Add {}, &mut a, &mut b, &mut n);
+    if sum != 24 || a != 2 || b != 2 || n != 13 {
+        return 1;
+    }
+
+    let mut x = 1u32;
+    let mut y = (2u32, false);
+    whole((&mut x, &mut y));
+    if x != 5 || y.0 != 6 || !y.1 {
+        return 2;
+    }
+    inner((&mut x, &mut y));
+    if x != 5 || y.0 != 7 || y.1 {
+        return 3;
+    }
+    let old = exchange((&mut x, &mut y), (8, (9, true)));
+    let part = old.1;
+    if old.0 != 5 || part.0 != 7 || part.1 || x != 8 || y.0 != 9 || !y.1 {
+        return 4;
+    }
+    let old = second((&mut x, &mut y), (30, false));
+    if old.0 != 9 || !old.1 || x != 8 || y.1 {
+        return 5;
+    }
+    x.wrapping_add(y.0).wrapping_add(4)
+}

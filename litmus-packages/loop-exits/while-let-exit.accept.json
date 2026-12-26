@@ -1,5 +1,5 @@
 {
-  "question": "Does `while h: let p = e` name the body's fact, with the negation leaving the loop only through its `gives`?",
+  "question": "Does `while h: let p = e` name the body's fact, with the negation bound by the loop's `gives`?",
   "spec": [
     "ops.loop.named"
   ],

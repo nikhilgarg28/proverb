@@ -67,7 +67,7 @@ when it is out of date.
 | [Closure-typed parameters guarantee immediate use and generic values may escape](closure-parameter-escape.md) | 2026-12-21 | fn.closure.second-class, fn.capture.storage | — |
 | [A closure lists everything it uses; an entry is a mode and a local or a fungible type](closures-list-everything.md) | 2026-12-25 | fn.closure, fn.capture, syntax.expr | — |
 | [The compiler allocates with mimalloc](compiler-allocates-with-mimalloc.md) | 2026-12-23 05:56Z | compiler speed | — |
-| [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) | 2026-12-15 20:47Z | ch40 | D97 |
+| [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) (superseded by [facts-every-exit-has-are-known-after](facts-every-exit-has-are-known-after.md)) | 2026-12-15 20:47Z | ch40 | D97 |
 | [Constants follow one set of rules in modules, functions, impls and traits, and call no function](constants-follow-one-set-of-rules.md) | 2026-12-25 09:09Z | `const.item`, `const.expr`, `const.local`, `const.impl`, `const.trait`, `const.proof`, `types.arg.const`, `gen.compile.const` (proposed) | — |
 | [Decision 3: constructed receivers and termination; reject cycles; explain the call chain](constructed-receivers-reject-cycles.md) | 2026-12-15 | ch44 | D89 |
 | [One `Box`/`Vec` stores no allocator; allocating calls and `Drop` take `needs(&mut A)`, allocators are `Fungible`, and `Global` is ambient](containers-take-allocator-through-needs.md) | 2026-12-19 21:32Z | `mem.containers`, `mem.alloc.trait`, `fn.contract.ambient` | — |
@@ -107,7 +107,7 @@ when it is out of date.
 | [Runtime closures list direct captures explicitly, including mutable owned state with `[mut x]`](direct-captures.md) | 2026-12-20 | fn.closure, syntax.expr | — |
 | [`Drop` impl bounds equal the type's](drop-impl-bounds-equal-type.md) | 2026-12-09 | Core | D21 |
 | [`drop` may take `needs`; all collections generic on allocator from day 0](drop-needs-collections-take-allocator.md) | 2026-12-10 06:00Z | ch03, mem | D45 |
-| [**Drop the unnamed post-loop `!C`** (built a88e29f4)](drop-unnamed-post-loop-negation.md) | 2026-12-09 20:10Z | ch40 | D35 |
+| [**Drop the unnamed post-loop `!C`** (built a88e29f4)](drop-unnamed-post-loop-negation.md) (superseded by [facts-every-exit-has-are-known-after](facts-every-exit-has-are-known-after.md)) | 2026-12-09 20:10Z | ch40 | D35 |
 | [Each type states what `?` proves of it: `Try` has logic members `took` and `made`, which `branch` and the two constructors prove, in place of `view`](each-type-states-what-try-proves.md) | 2026-12-23 01:21Z | `ops.try.fact`, `ops.try.trait`, `ops.try.laws`, `ops.try.standard` | — |
 | [Elaboration does proof search and hole filling; the checker only checks; never run a costly analysis twice](elaboration-searches-checker-only-checks.md) | 2026-12-09 | elab, Core | D16 |
 | [Entry kind (perm or logical) computed after substitution; unknown kinds opaque (RFC 0071)](entry-kind-after-substitution.md) | 2026-12-13 01:32Z | Core | D70 |
@@ -134,6 +134,7 @@ when it is out of date.
 | [Decision 8: explicit model relation for handwritten and derived `PartialEq`](explicit-model-relation-for-partial-eq.md) | 2026-12-15 | ch07 | D92 |
 | [Only the programmer introduces a case split on an enum or struct value](explicit-value-cases.md) | 2026-12-19 | search, Core | — |
 | [Statement facts end with their block; tail-expression facts go where the value goes; join and exit facts scoped to the join's block](fact-scopes-at-blocks-and-joins.md) | 2026-12-15 21:12Z | ch14 | D98 |
+| [A fact that every path out of a construct has is known after it, and no other](facts-every-exit-has-are-known-after.md) | 2026-12-26 07:02Z, 07:07Z | `logic.facts.exits`, `logic.facts.loop-exit`, `ops.loop.named`, `ops.match.while-let`, `elab.join` | — |
 | [fd24ae: migrate the program; no search change, no richer primitive fact](fd24ae-migrate-program.md) | 2026-12-15 23:49Z | search | D101 |
 | [Agent, on Nikhil's deferral: a struct's argument is never taken for one of its fields; outside its struct, a field's type calls an earlier field by a name no local can have](field-names-are-never-captured.md) | 2026-12-23 | `core.syntax.decls`, `core.check.construct` | — |
 | [A field may be read straight off a value that is not a place: `f()?.x` means `let t = f()?; t.x`](field-read-off-a-fresh-value.md) | 2026-12-23 03:14Z | `values.place.fresh` | — |
@@ -211,7 +212,7 @@ when it is out of date.
 | [Logical-ness from `derive(Logical)`, not name lists; later move Nat/Int/Bool to std](logical-ness-from-derive-logical.md) | 2026-12-09 | ch02 | D25 |
 | [Logical results allowed from any fn, bodies included (RFC 0077)](logical-results-from-any-fn.md) | 2026-12-13 02:25Z | Core | D71 |
 | [Logical twins of native types live in the Core prelude and are declared in std by language item; the compiler checks they are identical (reverses [D18](array-model-is-std-list.md))](logical-twins-in-core-prelude.md) | 2026-12-12 06:43Z | Core, std | D57 |
-| [**Decision 11: a lone normal loop exit exports its negated condition**, else keep the 12-09 rule; never special-case breakless loops](lone-loop-exit-exports-negation.md) | 2026-12-15 | ch40 | D95 |
+| [**Decision 11: a lone normal loop exit exports its negated condition**, else keep the 12-09 rule; never special-case breakless loops](lone-loop-exit-exports-negation.md) (superseded by [facts-every-exit-has-are-known-after](facts-every-exit-has-are-known-after.md)) | 2026-12-15 | ch40 | D95 |
 | [RFC 0132 is accepted: a loop forgets only what a path back to its top writes](loop-forgets-only-what-comes-back.md) | 2026-12-25 06:30Z | `elab.loop.writes`, `elab.join`, `ops.loop.gives`, `logic.facts.loop-exit` | — |
 | [Loop names (`h`, `st`) never in scope after the loop; facts leave only via `gives`/`else`](loop-names-not-in-scope-after-loop.md) | 2026-12-09 19:06Z | ch40 | D31 |
 | [M1 exit: every surviving parity-corpus program becomes an ordinary litmus program; legacy harness sources are verified in the corpus before deletion](m1-exit-corpus-programs-become-litmus.md) | 2026-12-16 09:20Z | process | D116 |

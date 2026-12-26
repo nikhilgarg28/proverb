@@ -37,7 +37,7 @@ A page for a diagnostic specific to Chapter 13 adds a line
 uses the same declaration checks, elaborator and growth rule as that path.
 
 ````markdown
-# P0207: an integer literal that is not a value of its type
+# P0207: an integer that is not a value of its type
 
 The number written is outside the range of the type it has: the type its
 suffix gives it, the one its uses fix, or `i32` if nothing fixes one. The
