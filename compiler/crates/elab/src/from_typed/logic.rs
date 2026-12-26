@@ -6520,22 +6520,22 @@ impl Types<'_> {
                     let [_, fits] = const_terms(self.env.pointer_width, &core_len(n));
                     return ArgTerms::Const { fits: Some(fits) };
                 }
-                match self.type_arg_values(node, *a) {
-                    Ok([_, model, reader, layout]) => ArgTerms::Type {
+                ArgTerms::Type(Box::new(match self.type_arg_values(node, *a) {
+                    Ok([_, model, reader, layout]) => TypeTerms {
                         model: Some(model),
                         reader: Some(reader),
                         layout: Some(layout),
                         exact,
                         dicts,
                     },
-                    Err(_) => ArgTerms::Type {
+                    Err(_) => TypeTerms {
                         model: self.image(node, *a).ok(),
                         reader: None,
                         layout: self.layout(node, *a).ok(),
                         exact,
                         dicts,
                     },
-                }
+                }))
             })
             .collect();
         Ok((shapes, models))
@@ -7211,7 +7211,7 @@ impl Types<'_> {
                     // is written, the owner's parameter's own
                     let own = type_vars(name);
                     let bounds = terms.iter().filter(|(x, _)| !own.contains(x));
-                    return ArgTerms::Type {
+                    return ArgTerms::Type(Box::new(TypeTerms {
                         model: lookup(k::model_name(name)),
                         reader: lookup(k::model_fn_name(name)),
                         layout,
@@ -7222,7 +7222,7 @@ impl Types<'_> {
                                 Some((of.to_string(), t.clone()))
                             })
                             .collect(),
-                    };
+                    }));
                 }
                 let snapshot = shape_type(shape.clone());
                 let read = |domain, body| c::TmTree::Lam {
@@ -7249,7 +7249,7 @@ impl Types<'_> {
                         (m, value.map(|value| read(domain, value)))
                     }
                 };
-                ArgTerms::Type {
+                ArgTerms::Type(Box::new(TypeTerms {
                     model,
                     reader,
                     layout,
@@ -7258,7 +7258,7 @@ impl Types<'_> {
                         exact.then(|| self.exact_field(node, owner, a, terms, x))?
                     }),
                     dicts: vec![],
-                }
+                }))
             })
             .collect()
     }
@@ -7287,12 +7287,7 @@ impl Types<'_> {
         for (shape, of) in shapes.into_iter().zip(given) {
             xs.push(shape_type(shape));
             match of {
-                ArgTerms::Type {
-                    model,
-                    reader,
-                    layout,
-                    ..
-                } => xs.extend([model?, reader?, layout?]),
+                ArgTerms::Type(of) => xs.extend([of.model?, of.reader?, of.layout?]),
                 ArgTerms::Const { fits } => xs.push(fits?),
             }
         }
@@ -13038,41 +13033,37 @@ enum OwnPart {
 /// What a struct's field may name of an argument besides its first term, a
 /// type's snapshot type or a const argument's number, each where it is known
 /// (`Kernel.fieldsAt`).
-// one for each argument of the type at hand: not worth an allocation each
-#[expect(clippy::large_enum_variant)]
 enum ArgTerms {
-    /// a type's model type, model function and layout, and what its
-    /// parameter's bounds stand for, each by the end of its variable's name
-    /// ([`k::dict_name`]): a dictionary by its trait, an associated type's
-    /// model by the trait and its name
-    Type {
-        model: Option<c::TmTree>,
-        reader: Option<c::TmTree>,
-        layout: Option<c::TmTree>,
-        /// by [`ExactAs::ALL`]
-        exact: [Option<c::TmTree>; 4],
-        dicts: Vec<(String, c::TmTree)>,
-    },
+    Type(Box<TypeTerms>),
     /// the proof that a const argument fits `usize`
-    Const { fits: Option<c::TmTree> },
+    Const {
+        fits: Option<c::TmTree>,
+    },
+}
+
+/// A type's model type, model function, layout and exact types.
+struct TypeTerms {
+    model: Option<c::TmTree>,
+    reader: Option<c::TmTree>,
+    layout: Option<c::TmTree>,
+    /// By [`ExactAs::ALL`].
+    exact: [Option<c::TmTree>; 4],
+    /// What its parameter's bounds stand for, each by the end of its
+    /// variable's name ([`k::dict_name`]): a dictionary by its trait, an
+    /// associated type's model by the trait and its name.
+    dicts: Vec<(String, c::TmTree)>,
 }
 
 impl ArgTerms {
     /// Each term by the variable the parameter `q` has for it.
     fn named(&self, q: &str) -> Vec<(String, Option<&c::TmTree>)> {
         match self {
-            ArgTerms::Type {
-                model,
-                reader,
-                layout,
-                exact,
-                ..
-            } => {
-                let exact = ExactAs::ALL.iter().zip(exact);
+            ArgTerms::Type(of) => {
+                let exact = ExactAs::ALL.iter().zip(&of.exact);
                 let mut out = vec![
-                    (k::model_name(q), model.as_ref()),
-                    (k::model_fn_name(q), reader.as_ref()),
-                    (k::layout_name(q), layout.as_ref()),
+                    (k::model_name(q), of.model.as_ref()),
+                    (k::model_fn_name(q), of.reader.as_ref()),
+                    (k::layout_name(q), of.layout.as_ref()),
                 ];
                 out.extend(exact.map(|(x, t)| (x.name(q), t.as_ref())));
                 out
@@ -13084,7 +13075,7 @@ impl ArgTerms {
     /// What the parameter's bounds stand for; a const parameter has none.
     fn dicts(&self) -> &[(String, c::TmTree)] {
         match self {
-            ArgTerms::Type { dicts, .. } => dicts,
+            ArgTerms::Type(of) => &of.dicts,
             ArgTerms::Const { .. } => &[],
         }
     }
