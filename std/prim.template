@@ -21,6 +21,7 @@ use std::num::{
     above,
     outside,
 };
+use std::proof::Goal;
 use std::logical::{
     TotalOrder,
     pow,

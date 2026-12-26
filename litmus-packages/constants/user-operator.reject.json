@@ -1,0 +1,16 @@
+{
+  "question": "Is an operator that a type implements in a trait rejected in an initializer?",
+  "spec": [
+    "const.eval.supplied"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::logical::{PartialEquiv, Equiv};\n\n#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Copy, Literal)]\nstruct Meters { v: u32 }\nconst A: Meters = Meters { v: 1 };\nconst SAME: bool = A == A;\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "a constant cannot call a function"
+  }
+}

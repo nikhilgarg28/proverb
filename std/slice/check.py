@@ -20,12 +20,15 @@ logical = (ROOT / "std/logical.prvb").read_text()
 laws = logical.split("// Direct views of the prelude operations", 1)[1]
 declarations = re.findall(r"^pub logic fn .*?(?= \{\n)", laws, re.M | re.S)
 signatures = re.findall(r"^pub logic fn .*?(?=;)", index_spec, re.M | re.S)
-if len(signatures) != 22 or "".join(declarations).split() != "".join(signatures).split():
-    sys.exit("spec/index.md and std::logical snapshot signatures differ")
+# std also has lemmas of its own there, which the specification doesn't list.
+declared = {"".join(d.split()) for d in declarations}
+missing = [s for s in signatures if "".join(s.split()) not in declared]
+if not signatures or missing:
+    sys.exit("std::logical lacks signatures of spec/index.md:\n" + "\n".join(missing))
 
 IMPORT = """
 use std::logical::{
-    List, Model, ModelOf, kept, length, modify, read_at, snapshots, sym, take_list, written,
+    List, Model, ModelOf, kept, length, modify, read_at, snapshots, subst, sym, take_list, written,
 };
 use std::ops::{Assurance, Index, IndexMut};
 use std::result::Result::{Err, Ok};
@@ -176,11 +179,7 @@ impl Index<usize> for Cell {
         needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
         gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)))
     {
-        let h = prove!(Self::in_bounds(self, i) === unfold!(Self::in_bounds(self, i)));
-        let ok: @(Self::in_bounds(self, i)) = {
-            rewrite Self::in_bounds(self, i) => unfold!(Self::in_bounds(self, i)) by h;
-            _
-        };
+        let ok: @(Self::in_bounds(self, i)) = prove!(unfold!(Self::in_bounds(self, i)));
         let v = prove!(Self::index_value(self, i, ok) === unfold!(Self::index_value(self, i, ok)));
         self.value # (ok, sym(v))
     }

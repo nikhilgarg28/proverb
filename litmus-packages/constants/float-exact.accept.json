@@ -1,0 +1,13 @@
+{
+  "question": "Does a computed float constant have the bits of the exact result?",
+  "spec": [
+    "ops.float.exact",
+    "const.eval.supplied"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const Q: f32 = 3.0 / 2.0;\nconst ROOT: f64 = 2.0f64.sqrt();\nfn bits() -> (r: u32) gives(@(r === 1069547520)) { Q.to_bits() }\nfn main() {}\n"
+  }
+}

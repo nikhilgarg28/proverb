@@ -1,0 +1,17 @@
+{
+  "question": "May generic code follow any type that implements `Deref`, with the permission it needs?",
+  "spec": [
+    "ops.deref.trait",
+    "ops.deref"
+  ],
+  "rfc": "0148",
+  "issue": "issues/deref.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::logical::Snap;\nuse std::ops::{Deref, DerefMut};\n\npub struct Point { pub x: u32, pub y: u32 }\npub struct Named { id: u32, pub at: Point }\n\nimpl Deref for Named {\n    type Target = Point;\n    type Needs = ();\n    logic fn shows(p: Snap<Self>, v: Snap<Point>) -> Prop { v === p.at }\n    fn deref(&self) -> (r: &Point)\n        needs(&Self::Needs)\n        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))\n    { self.at }\n}\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\n\nfn both<D: Deref<Target = Point>>(d: &D) -> u32 needs(&D::Needs) { width(&d.*) }\nfn main() -> u32 {\n    let n = Named { id: 7, at: Point { x: 3, y: 4 } };\n    if both(&n) == 3 { 0 } else { 1 }\n}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a postfix `.*` awaits its grammar"
+  }
+}

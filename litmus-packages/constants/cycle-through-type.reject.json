@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant that needs its own value through an associated type an error?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait HasLen { const LEN: usize; }\ntrait Family { type Out: HasLen; }\nstruct Buf<const N: usize> { b: [u8; N] }\nstruct Next<F> { f: F }\nstruct Unit {}\nimpl<const N: usize> HasLen for Buf<N> { const LEN: usize = N; }\nimpl<F: Family> HasLen for Next<F> { const LEN: usize = <F::Out as HasLen>::LEN; }\nimpl Family for Unit { type Out = Buf<LIMIT>; }\nconst LIMIT: usize = <Next<Unit> as HasLen>::LEN;\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

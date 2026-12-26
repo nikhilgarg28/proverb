@@ -1,0 +1,12 @@
+{
+  "question": "Is a constant with private fields known as a whole in another module?",
+  "spec": [
+    "const.use"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "mod level {\n    #[derive(Copy, Literal)]\n    pub struct Level { v: u32 }\n    pub const LOW: Level = Level { v: 1 };\n}\nfn low() -> (r: level::Level) gives(@(snap!(r) === snap!(level::LOW))) { level::LOW }\nfn main() {}\n"
+  }
+}

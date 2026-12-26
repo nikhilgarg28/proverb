@@ -1,0 +1,15 @@
+{
+  "question": "May a function, an impl and a trait declare logical constants?",
+  "spec": [
+    "const.logical.place"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Ring {}\ntrait Bounded { const CAP: Nat; }\nimpl Ring { const LIMIT: Nat = 64; }\nimpl Bounded for Ring { const CAP: Nat = Self::LIMIT; }\nfn f() {\n    const DEPTH: Nat = 64;\n    let h = prove!(Ring::LIMIT === DEPTH);\n}\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

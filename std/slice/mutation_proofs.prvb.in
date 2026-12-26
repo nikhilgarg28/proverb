@@ -1,7 +1,6 @@
 
 logic fn flip_bound(n: Nat, i: Nat, m: Nat, e: @(n === m), b: @(i < m)) -> @(i < n) {
-    rewrite n => m by e;
-    b
+    subst(sym(e), |k: Nat| i < k, b)
 }
 
 fn swapped<T: ?Discard + Model>(a: &mut [T], b: &mut [T])

@@ -1,0 +1,19 @@
+{
+  "question": "Is a trait value type rejected whose body has an array of a length that depends on the hidden type?",
+  "spec": [
+    "gen.any.layout"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Cipher { const BLOCK: usize; }\ntype WithBlock = Any<|C: Cipher| -> (Box<C, Malloc>, [u8; C::BLOCK])>;\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "the length depends on the hidden type"
+  }
+}

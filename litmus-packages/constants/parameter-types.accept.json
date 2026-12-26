@@ -1,0 +1,12 @@
+{
+  "question": "May a const parameter be a `bool`, a `char`, any integer or a text?",
+  "spec": [
+    "types.param.const"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Flag<const ON: bool, const C: char, const K: i8> {}\nstruct Named<const NAME: Static<str>> {}\nfn shift<const BITS: u32>(x: u64) -> u64 needs(@(BITS < 64)) { x >> BITS }\nfn f(a: Flag<true, 'x', -1>, b: Named<\"north\">) {}\nfn main() -> u32 { if shift<3>(16) == 2 { 0 } else { 1 } }\n"
+  }
+}

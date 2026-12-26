@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant that needs its own value through the size of a type an error?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct S { b: [u8; C] }\nconst C: usize = size_of<S>();\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`C` needs its own value"
+  }
+}

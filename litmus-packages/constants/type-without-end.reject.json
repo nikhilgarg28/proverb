@@ -1,0 +1,19 @@
+{
+  "question": "Is a declared type rejected that leads to itself at one number after another?",
+  "spec": [
+    "gen.recursion"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Next { const NEXT: usize; }\nstruct Step<const N: usize> {}\nimpl<const N: usize> Next for Step<N> { const NEXT: usize = if N < 1000000 { N + 1 } else { 0 }; }\nstruct Chain<const N: usize> { next: Ptr<Chain<Step<N>::NEXT>> }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "without end"
+  }
+}

@@ -6,8 +6,7 @@ impl TotalOrder for bool {
     logic fn le_decidable(a: bool, b: bool) -> @(
         <bool as TotalOrder>::le(a, b) || !<bool as TotalOrder>::le(a, b)
     ) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        if a {
+        let read: @((a === false || b === true) || !(a === false || b === true)) = if a {
             if b {
                 _
             } else {
@@ -15,31 +14,29 @@ impl TotalOrder for bool {
             }
         } else {
             _
-        }
+        };
+        prove!(_) by |g: Goal| g.open(names!(<bool as TotalOrder>::le)).check()
     }
 
     logic fn le_refl(a: bool) -> @(<bool as TotalOrder>::le(a, a)) {
-        rewrite <bool as TotalOrder>::le(a, a) => unfold!(<bool as TotalOrder>::le(a, a));
         if a {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
         } else {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
         }
     }
 
     logic fn le_total(a: bool, b: bool) -> @(
         <bool as TotalOrder>::le(a, b) || <bool as TotalOrder>::le(b, a)
     ) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        rewrite <bool as TotalOrder>::le(b, a) => unfold!(<bool as TotalOrder>::le(b, a));
         if a {
             if b {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             } else {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             }
         } else {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
         }
     }
 
@@ -50,14 +47,7 @@ impl TotalOrder for bool {
         ab: @(<bool as TotalOrder>::le(a, b)),
         bc: @(<bool as TotalOrder>::le(b, c)),
     ) -> @(<bool as TotalOrder>::le(a, c)) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        rewrite <bool as TotalOrder>::le(b, c) => unfold!(<bool as TotalOrder>::le(b, c));
-        rewrite <bool as TotalOrder>::le(a, c) => unfold!(<bool as TotalOrder>::le(a, c));
-        if b {
-            _
-        } else {
-            _
-        }
+        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
     }
 
     logic fn le_antisym(
@@ -66,39 +56,23 @@ impl TotalOrder for bool {
         ab: @(<bool as TotalOrder>::le(a, b)),
         ba: @(<bool as TotalOrder>::le(b, a)),
     ) -> @(a == b) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        rewrite <bool as TotalOrder>::le(b, a) => unfold!(<bool as TotalOrder>::le(b, a));
-        if a {
-            if b {
-                _
-            } else {
-                _
-            }
-        } else {
-            if b {
-                _
-            } else {
-                _
-            }
-        }
+        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
     }
 
     logic fn le_of_equiv(a: bool, b: bool, eq: @(a == b)) -> @(
         <bool as TotalOrder>::le(a, b) && <bool as TotalOrder>::le(b, a)
     ) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        rewrite <bool as TotalOrder>::le(b, a) => unfold!(<bool as TotalOrder>::le(b, a));
         if a {
             if b {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             } else {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             }
         } else {
             if b {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             } else {
-                _
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
             }
         }
     }
@@ -141,7 +115,6 @@ impl bool {
     logic fn order_le(a: bool, b: bool) -> @(
         <bool as TotalOrder>::le(a, b) <==> (a === false || b === true)
     ) {
-        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
     }
 }

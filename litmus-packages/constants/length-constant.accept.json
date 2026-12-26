@@ -1,0 +1,12 @@
+{
+  "question": "May the length of an array be a computed constant?",
+  "spec": [
+    "types.array"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const BLOCK: usize = 16;\nfn two(a: &[u8; BLOCK * 2]) -> u8 { a[31] }\nfn main() {}\n"
+  }
+}

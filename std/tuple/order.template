@@ -8,20 +8,17 @@ impl TotalOrder for () {
     logic fn le_decidable(a: Self, b: Self) -> @(
         <() as TotalOrder>::le(a, b) || !<() as TotalOrder>::le(a, b)
     ) {
-        rewrite <() as TotalOrder>::le(a, b) => unfold!(<() as TotalOrder>::le(a, b));
-        _
+        prove!(_) by |g: Goal| g.simplify(names!(<() as TotalOrder>::le)).check()
     }
 
     logic fn le_refl(a: Self) -> @(<() as TotalOrder>::le(a, a)) {
-        rewrite <() as TotalOrder>::le(a, a) => unfold!(<() as TotalOrder>::le(a, a));
-        _
+        prove!(_) by |g: Goal| g.simplify(names!(<() as TotalOrder>::le)).check()
     }
 
     logic fn le_total(a: Self, b: Self) -> @(
         <() as TotalOrder>::le(a, b) || <() as TotalOrder>::le(b, a)
     ) {
-        rewrite <() as TotalOrder>::le(a, b) => unfold!(<() as TotalOrder>::le(a, b));
-        _
+        prove!(_) by |g: Goal| g.simplify(names!(<() as TotalOrder>::le)).check()
     }
 
     logic fn le_trans(
@@ -31,8 +28,7 @@ impl TotalOrder for () {
         ab: @(<() as TotalOrder>::le(a, b)),
         bc: @(<() as TotalOrder>::le(b, c)),
     ) -> @(<() as TotalOrder>::le(a, c)) {
-        rewrite <() as TotalOrder>::le(a, c) => unfold!(<() as TotalOrder>::le(a, c));
-        _
+        prove!(_) by |g: Goal| g.simplify(names!(<() as TotalOrder>::le)).check()
     }
 
     logic fn le_antisym(
@@ -47,9 +43,7 @@ impl TotalOrder for () {
     logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
         <() as TotalOrder>::le(a, b) && <() as TotalOrder>::le(b, a)
     ) {
-        rewrite <() as TotalOrder>::le(a, b) => unfold!(<() as TotalOrder>::le(a, b));
-        rewrite <() as TotalOrder>::le(b, a) => unfold!(<() as TotalOrder>::le(b, a));
-        _
+        prove!(_) by |g: Goal| g.simplify(names!(<() as TotalOrder>::le)).check()
     }
 }
 

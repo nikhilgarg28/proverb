@@ -1,0 +1,16 @@
+{
+  "question": "Is a length that is not a `usize` rejected?",
+  "spec": [
+    "types.array"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const W: u32 = 4;\nfn f(a: [u8; W]) {}\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "expected `usize`"
+  }
+}

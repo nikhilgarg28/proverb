@@ -1,0 +1,17 @@
+{
+  "question": "Is generic code rejected that asks for the size of a `Target`, which may be a slice?",
+  "spec": [
+    "ops.deref.trait"
+  ],
+  "rfc": "0148",
+  "issue": "issues/deref.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::mem::size_of;\nuse std::ops::Deref;\nfn size<D: Deref>(d: &D) -> usize { size_of<D::Target>() }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "may be `str` or a slice"
+  }
+}

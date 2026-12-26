@@ -119,8 +119,9 @@ fn tuples(root: &Path) -> Result<String, String> {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::{PartialEquiv, TotalOrder, ModelOf, sym};\n\
-         use std::option::Option;\n",
+         use std::logical::{PartialEquiv, TotalOrder, ModelOf, subst};\n\
+         use std::option::Option;\n\
+         use std::proof::Goal;\n",
     );
     for n in 0..=TUPLE_ARITY {
         out.push('\n');
