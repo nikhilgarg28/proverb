@@ -1,0 +1,163 @@
+# A contract for `drop`, and one permission for two parts
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** acceptance of RFC 0049; a `Drop` for `Vec`, `Box` and whatever holds one; a `Drop` that waits (RFC 0150); handles in the Rust bridge (RFC 0048 draft)
+- **Rules:** `perm.tuple.parts`, `perm.merged`, `core.check.merged`, `gen.trait.perm.modes`, `values.drop.contract`, `values.drop.call`, `values.drop.order`, `values.drop.before-gives`, `values.drop.discard`, `values.drop.fields`, `values.drop.derive`, `values.drop.param`, `mem.containers.drop`, `perm.tuple.mut`, `gen.trait.perm`, `gen.std.iter`, `fn.closure.needs.type`, `mem.containers`, `mem.alloc.heap`, `values.drop.trait`, `values.drop.discharges`, `types.class.discard`, `types.class.discard.fields`, `fn.contract.ambient`
+
+## Question
+
+Should `Drop::drop` have a contract, stated with three associated
+permission types, and should every trait that leaves borrowed
+permissions to its implementations state them as `Needs` and `NeedsMut`,
+as
+[RFC 0049](../design/rfcs/0049-drop-contracts.md) proposes? The table has
+all the choices. N6 and N8 are open.
+
+| # | Question | Options | Recommended |
+|---|---|---|---|
+| N1 | Does a container get a `Drop`? | (a) No: it is ended by a call that takes the allocator. (b) Yes: its `drop` borrows the allocator, found by its type like any entry of a `needs` block | **Decided 2026-12-26: (b)**, `mem.containers.drop`. It replaces (a), decided 2026-12-10 when an entry could not be a run-time value |
+| N2 | May an implementation of `Drop` bound by `Drop` a parameter that the type marks `?Discard`? | (a) Yes, that one addition to the bounds that the type declares, with the parameter's `Needs`, `NeedsMut` and `Gives` constrained to `()` at most. (b) No: such types are declared with `T: ?Discard + Drop`, so they cannot hold a linear value | **Decided 2026-12-10: (a)**, narrowed on 2026-12-26 to `Gives` alone (see the log) |
+| N3 | May a `&mut` tuple of fungible permissions in a `needs` block be discharged from separate permissions, relaxing `perm.tuple.mut`? | (a) Defer. (b) Relax it in this RFC | **Decided 2026-12-10: (b)**, `perm.tuple.parts`, and with it `NeedsMut` on `Iterator` and the closure traits (`gen.trait.perm.modes`) |
+| N4 | Should associated types have defaults, so that an implementation writes only the types that it uses? | (a) Defer to its own proposal. (b) Add here | **Deferred 2026-12-10** |
+| N5 | When are a scope's permissions let go, against the drops of its run-time values? | (a) After them: each drop may use any permission of the scope. (b) In declaration order with everything else: `let e = entry(); let mut j = journal();` is then rejected | **Decided 2026-12-10: (a)**, `values.drop.order` |
+| N6 | Are tuples of permissions equal if their parts are, so that `(A)` is `A` and `((), ())` is `()`? Blocks `perm.tuple.parts` and bounds such as `F::Needs = ()` on adapters | (a) Yes. (b) No: they are compared as written, and an adapter over parts that need nothing does not satisfy `Needs = ()` | (a). It is a type equality that only tuples of permissions have |
+| N7 | Is a container over `Malloc` `Discard`, so that any code may let it go, since anyone may make a `Malloc`? | (a) Yes, as is every type whose `drop` needs only ambient permissions. (b) No: a `Vec` is dropped where its allocator is in scope, whichever that is | **Decided 2026-12-26: (b)** |
+| N8 | Does the compiler go on making a missing `&mut Malloc` at a call (`fn.contract.ambient`, RFC 0090)? Blocks nothing here | (a) Yes. (b) No: `Ambient` is removed, and a function that uses `Malloc` lists it | (b), so that `Malloc` is passed like any other allocator |
+| N9 | May two parts that borrow the same permission mutably be combined? | (a) No, as in the first versions. (b) Yes, by a type `Merged<A, B>` that asks for each side separately. (c) A rule for `drop` alone | **Decided 2026-12-26: (b)**, `perm.merged` |
+
+## Log
+
+### 2026-12-10, RFC 0049 draft
+
+Raised from the review of the Rust interop RFC, where a Rust value held by
+Proverb needs a `drop` that borrows roots and lifetimes. The owner said
+`drop` is to gain permissions for asynchronous drop as well.
+
+Decided by the owner in conversation, and written into the RFC:
+
+- `drop` may have `needs` and `gives`.
+- What `drop` gives is an ordinary associated type. Modes matter only for
+  inputs.
+- A type with no `Drop` is dropped structurally only when nothing is
+  needed. Otherwise its declaration says what it is; a derive writes the
+  list out.
+- A `Drop` implementation may apply to some instances of a generic type,
+  the others being linear (N2 records the exact rule for confirmation).
+- An error where a value is dropped without its needs points at the drop
+  and at where the permission went.
+
+That draft also proposed needs lists, a trait member naming a list of
+borrowed permissions with mixed modes, which the owner had agreed to in
+outline. See the entry below for its withdrawal.
+
+### 2026-12-10, adversarial review
+
+A separate agent read the RFC, chapter 49 and the rules they revise, and
+reported fifteen findings. Nothing was run.
+
+| # | Finding | Answer |
+|---|---|---|
+| 1 | Generic code could abandon a linear `T::Gives` | `values.drop.call`: an `Gives` is declared `?Discard`, so `gen.assoc.discard` applies; `Drop<Gives = ()>` leaves nothing to consume |
+| 2 | `Discard` was not defined for tuples, arrays, closures and unions | `values.drop.discard` now says, by form |
+| 3, 4, 14 | Two lists with a shared `&mut` entry could not be combined; equality depended on order; a duplicate entry had no meaning | Lists only; withdrawn |
+| 5 | An abstract list inside a known list was not held | `fn.needs.list.abstract` |
+| 6 | "Every `Discard` type satisfies `Drop`" had no implementation behind it, and `x.drop()` double-dropped | Compiler-supplied `Drop`, an exception to `gen.impl.no-blanket`; `drop` is not called by name |
+| 7 | The revision table missed four rules | Rows added |
+| 8 | `.same` and `.slot` were unclear at a trait member call; `gives(())` had to be written | Clarified; `gives` may be left out |
+| 9 | `before-gives` did not cover `return` or a written `drop` | Covered |
+| 10, 11 | Three examples did not test their rule | Replaced |
+| 12 | Missing boundary examples | Nine added |
+| 13 | Statics, closure captures, drop order against permission locals, destructuring a conditionally-`Drop` type | Not decided; listed in the RFC's unresolved questions |
+| 15 | A `Discard` permission given by an implicit drop is lost silently | Listed there too |
+
+The review was of the draft with needs lists. Findings 3, 4, 5, 8 (in
+part) and 14 concern lists only and fall away with them.
+
+### 2026-12-10, needs lists withdrawn
+
+Walking through the list decisions, the owner first accepted that a list
+is a set and that list entries carry no names, then asked what lists buy
+over two associated types once they can hold nothing by value. The
+answer: one member where there are two, several `&mut` permissions, and
+merging when lists are combined. The owner decided that is not worth a
+language feature. The RFC was rewritten around `Needs`, `NeedsMut` and
+`Gives`; needs lists are its recorded alternative, with the merging case
+as the reason to return to them. The former N1 to N3, N6 and N7 are gone
+with the feature; the former N4 and N5 are N1 and N2; N3 and N4 are new.
+The former N8 was not a choice: it is `gen.assoc.discard` applied to
+`Gives`.
+
+Nothing changes for `Iterator`, closures or `Allocator`, which keep
+`type Needs` borrowed shared.
+
+### 2026-12-10, one shape for borrowed permissions
+
+The owner asked what stops a `&mut` tuple being assembled from parts and
+whether `Iterator`, closures and `Allocator` should have `NeedsMut` as
+`Drop` does. Decided, and written into the RFC:
+
+- N3: a `&mut` tuple of permissions is found part by part, by distinct
+  permissions (`perm.tuple.parts`, replacing `perm.tuple.mut`).
+- `Iterator`, the closure traits and `Allocator` declare `Needs` and
+  `NeedsMut` (`gen.trait.perm.modes`). A closure may borrow a permission
+  mutably. This revises accepted rules of RFC 0003, RFC 0041 and the
+  closure rules; the migration is expectation changes for the build.
+- N1: containers keep no `Drop` in this RFC. The owner's idea for a
+  later one, `needs` carrying a runtime value found by type, is recorded
+  in the RFC.
+
+Accepted by the owner as a known gap: parts that borrow one permission
+mutably, or one shared and one mutably, cannot be combined.
+
+### 2026-12-10, second adversarial review
+
+A separate agent read the rewritten RFC, chapter 49 and the rules they
+lean on, and reported eleven findings. It ran nothing but
+`cargo xtask context`.
+
+| # | Finding | Answer |
+|---|---|---|
+| 1 | Rules that exclude "linear" types let a type whose drop has needs through: `forget<T>(x: T)` accepted `File` | `values.drop.discard` now reads every such rule as "not `Discard`"; rows added |
+| 2 | An implementation bounded by `Drop<Needs = Fs>` passes `u32` by, and the instance is `Discard` by its fields: selection by an associated type | `values.drop.param`: the added bound constrains the three types to `()` only |
+| 3 | `gen.trait.contract` requires an exact restatement; the draft let implementations omit and flatten entries | Implementations restate `needs(&Needs, &mut NeedsMut)` exactly |
+| 4 | Drop order against permission locals, and where `Gives` lands at a block end or a join, changed verdicts and was unstated | `values.drop.order` (N5) |
+| 5 | No normal form for permission tuples: is `((), ())` the same as `()`? | Equal up to parts (N6) |
+| 6 | `derive(Drop)`: recursive types make a cyclic `Needs`; a parameter inside `Maybe<T>` got no bound; merging is by field type, not permission | Recursive types rejected by the derive; the bound goes on every parameter that occurs in a field type; the last is stated as a limit |
+| 7 | A closure using a permission both ways put it in both types; "the traits closures implement" are not standard traits | In `NeedsMut` only; wording fixed |
+| 8 | RFC 0003 is `draft` in this tree; RFC 0024 is not in it | Said so in the RFC |
+| 9 | `perm.tuple.parts`: `()` components, collisions with other entries, whole places | Rewritten |
+| 10 | Rows missing from the revision table | Added |
+| 11 | Four weak examples and four missing rejected cases | Fixed and added |
+
+N5 and N6 are the consequences that are the owner's to decide.
+
+### 2026-12-10, N2 and N5 decided
+
+The owner agreed to (a) for both. N6 was asked and not answered.
+
+### 2026-12-26, containers, `Merged`, and a `drop` that waits
+
+Raised while the concurrency RFCs (0134, 0150 and 0151) were designed. The owner decided:
+
+- a `drop` may list `&mut Suspend`, like any other permission. Std does not use that where cleanup can fail in a way that matters;
+- `Vec` and `Box` get a `drop` that borrows their allocator (N1). With RFC 0090 an allocator became an ordinary entry of a `needs` block, found by its type, so the reason against it is gone. The owner had decided on 2026-12-19 that a container's `drop` would [take it so](../design/decisions/containers-take-allocator-through-needs.md);
+- two parts that need the same permission can be combined (N9). The gap accepted on 2026-12-10 would now be the normal case, as in a vector of vectors in one arena. The type is called `Merged`. `Union` was considered, but `union` is a keyword.
+
+### 2026-12-26, rewritten for today's rules
+
+The text was from a time before RFCs 0080, 0090, 0123, 0133 and 0139. What changed besides the decisions above:
+
+- **`Merged` is a type of its own.** The first idea was that it stands for the tuple of the distinct parts. Whether two parts are the same can depend on logical arguments, as with `Arena<k, B>` and `Arena<j, B>`. These do not exist at run time, so the number of pointers to pass would not be known.
+- **N2 is narrower.** The answer of 2026-12-10 let an implementation also constrain a parameter's `Needs` and `NeedsMut` to `()`. Since then a type that is passed by could be one that can be dropped, such as a `Vec`. Its container's `drop` would be left out without a word. With `Gives = ()` alone, what is passed by is linear.
+- **`Allocator` is left out.** Its trait has no `Needs` any more.
+- **The derive works for types that contain themselves.** Trees of vectors are common, and each would have to write its `Drop`.
+- **Tuples, arrays and closures get the derived `drop` by themselves.** They were linear if a part was not `Discard`. Then a `Vec` could be dropped, and a tuple with one in it could not. They have no declaration to say what they are, and hide nothing.
+
+The last two follow from the owner's decisions and were not asked separately.
+
+### 2026-12-26, no exception for `Malloc`
+
+`Malloc` is an ambient permission: anyone may make one, and the compiler does so where a call lacks it. It was proposed that a type whose `drop` needs only ambient permissions be `Discard` (N7), so that `fn first<T>(a: T, b: T) -> T` takes a `Vec` over `Malloc`. The owner refused: the compiler should not treat `Malloc` in a special way, and a `Vec` can be dropped as long as what its `drop` needs is in scope.
+
+That raises N8. `Malloc` is the only type in std that is ambient.

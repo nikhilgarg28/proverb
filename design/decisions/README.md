@@ -9,6 +9,7 @@ when it is out of date.
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
 | [A program may write its own Corp, and the Corp says which claim owns each stored value, so that no program loses a value that may not be lost](a-corp-says-who-owns-each-value.md) | 2026-12-24 05:31Z | `corp.trait`, `corp.owns` | — |
+| [A `drop` may list `&mut Suspend`, and std does not use that where cleanup can fail in a way that matters](a-drop-may-wait.md) | 2026-12-26 01:15Z | `values.drop.contract`, `drop.waits` (proposed) | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
@@ -44,6 +45,7 @@ when it is out of date.
 | [A labeled block gives a value, beside the proofs of its `gives`](blocks-give-values.md) | 2026-12-25 04:24Z | `ops.block.label` (proposed) | — |
 | [`trait Corp` has no law that the books hold with a stake missing, and the Heap's books account for all of its live memory](books-account-for-every-claim.md) | 2026-12-24 00:47Z | `corp.trait`, `mach.model`, `env.birth` | — |
 | [Decision 9: borrowed bindings use place syntax; `*` only for dereference](borrowed-bindings-use-place-syntax.md) | 2026-12-15 | ch31 | D93 |
+| [A trait that leaves borrowed permissions to its implementations states them as `Needs` and `NeedsMut`, not as a list with modes, and `Drop` adds `Gives`](borrowed-permissions-are-stated-in-two-types.md) | 2026-12-10 09:10Z | `gen.trait.perm.modes`, `values.drop.contract` (proposed) | — |
 | [Require bounds for Index observations and separate independent cells from general IndexMut](bounded-index-observation.md) | 2026-12-21 | `ops.index`, std | — |
 | [Bounded omega-style `linear` procedure in search with caps; certificate checked by kernel (RFC 0047)](bounded-linear-arithmetic-in-search.md) | 2026-12-10 | search | D41 |
 | [`copy`, `move` and `write_bytes` count elements of `T`, not bytes](bulk-operations-count-elements.md) | 2026-12-18 19:16Z | `mach.model` | D161 |
@@ -100,7 +102,8 @@ when it is out of date.
 | [**Derives go through macros only**; `derive impl` retired once the macro spike shows per-field proofs check once; RFC 0044 rule 4 then goes](derives-through-macros-only.md) | 2026-12-10 07:44Z | derive | D46 |
 | [Where the branches of an `if` or `match` give different permissions, the permissions stay in their branches and are dropped there; it is not an error](differing-branches-drop-permissions.md) | 2026-12-25 07:46Z | `fn.contract.tail.branches` | — |
 | [Runtime closures list direct captures explicitly, including mutable owned state with `[mut x]`](direct-captures.md) | 2026-12-20 | fn.closure, syntax.expr | — |
-| [`Drop` impl bounds equal the type's](drop-impl-bounds-equal-type.md) | 2026-12-09 | Core | D21 |
+| [`Drop` impl bounds equal the type's](drop-impl-bounds-equal-type.md) (superseded by [An implementation of `Drop` may bound a parameter by `Drop`](drop-impls-may-bound-a-parameter-by-drop.md)) | 2026-12-09 | Core | D21 |
+| [An implementation of `Drop` may bound by `Drop` a parameter that its type marks `?Discard`](drop-impls-may-bound-a-parameter-by-drop.md) | 2026-12-10 09:42Z | `values.drop.param` (proposed), `core.check.drop-def` | — |
 | [`drop` may take `needs`; all collections generic on allocator from day 0](drop-needs-collections-take-allocator.md) | 2026-12-10 06:00Z | ch03, mem | D45 |
 | [**Drop the unnamed post-loop `!C`** (built a88e29f4)](drop-unnamed-post-loop-negation.md) | 2026-12-09 20:10Z | ch40 | D35 |
 | [Each type states what `?` proves of it: `Try` has logic members `took` and `made`, which `branch` and the two constructors prove, in place of `view`](each-type-states-what-try-proves.md) | 2026-12-23 01:21Z | `ops.try.fact`, `ops.try.trait`, `ops.try.laws`, `ops.try.standard` | — |
@@ -218,6 +221,7 @@ when it is out of date.
 | [Merges to main by squash or rebase only](merge-by-squash-or-rebase.md) | 2026-12-12 19:18Z | process | D67 |
 | [Agents proceed with the migration without waiting for RFC acceptance or merges; the owner accepts afterwards](migration-proceeds-before-acceptance.md) | 2026-12-17 19:12Z | process | D124 |
 | [An implementation's bound on `ModelOf<T>` is a hidden proof parameter in Core: its witness, stated about the `==` that `T`'s own bounds give](model-bound-as-hidden-proof.md) | 2026-12-23 08:39Z | `core.check.impl.founded`, `core.check.trait` (RFC 0099) | — |
+| [A `&mut` tuple of permissions is found from separate permissions, one for each part](mut-tuples-of-permissions-are-found-by-parts.md) | 2026-12-10 09:10Z | `perm.tuple.mut`, `perm.tuple.parts` (proposed) | — |
 | [A named proof is captured once where written (`logic.capture`) and stays valid after the value moves](named-proof-captured-once.md) | 2026-12-16 07:33Z | ch05 | D111 |
 | [Agent, on Nikhil's deferral: a function's named results are one dependent tuple in every function, so a body returns the whole tuple and no result type is special](named-results-are-one-dependent-tuple.md) | 2026-12-23 | `fn.result.logical`, `fn.contract.return`, `core.check.call`, `core.check.return`, `core.check.trait` | — |
 | [The definitions and lemmas a strategy may use are named at the proof, with `names!`, and not inside a strategy](names-are-given-at-the-proof.md) | 2026-12-23 06:43Z | `logic.strategy.names` (RFC 0101, S5) | — |
@@ -225,6 +229,7 @@ when it is out of date.
 | [Nat `div`/`mod` have real match-based fuel definitions in both kernels; native numeral fast path is the trusted set; `%` carries `r < m` and `n = q*m + r`](nat-div-mod-fuel-definitions.md) | 2026-12-10 | Core prelude | D39 |
 | [`needs` and `gives` are sugar for a longer parameter and result list; their entries must be `Fungible`, and the language treats them consistently with parameters and results in every other regard](needs-gives-are-sugar.md) | 2026-12-25 07:03Z | `fn.contract.entries`, and every rule about an entry of `needs` or `gives` | — |
 | [Blocks hand on entries, `final!` is allowed in results, results may mix places and values, functions with entries have pointers, entries have no condition; `main` alone gets roots only through `needs`](needs-gives-differences-settled.md) | 2026-12-25 07:19Z | `fn.contract.explicit`, `fn.contract.final`, `fn.accessor.one`, `fn.pointer.from`, `syntax.fn`, `fn.entry.roots` | — |
+| [A container is dropped where its allocator is in scope, and `Malloc` is no exception to that](no-allocator-is-an-exception-for-drop.md) | 2026-12-26 04:56Z | `mem.containers.drop`, `values.drop.discard` (proposed) | — |
 | [No loop `invariant` construct; user proof bindings plus RFC 0040 `gives`](no-loop-invariant-construct.md) | 2026-12-09 18:03Z | ch40 | D28 |
 | [Mutually recursive propositions are rejected for now, as mutually recursive logical types are](no-mutual-propositions-yet.md) | 2026-12-13 04:23Z | logic.prop.decl.mutual | — |
 | [No `#[open]` attribute](no-open-attribute.md) | 2026-12-09 | ch22 | D32 |
@@ -234,6 +239,7 @@ when it is out of date.
 | [Numerals are values of bounded integer snapshot types in range (RFC 0068)](numerals-bounded-snapshot-values.md) | 2026-12-12 18:55Z | ch02 | D66 |
 | [`Place` and `Corp` obligations are logic members returning proofs (`load_ok`, `store_ok`, `books_empty`, ...), not contracts on hidden runtime members](obligations-are-logic-members.md) (superseded by [Access through claims](memory-access-goes-through-claims.md) (`Place` only)) | 2026-12-18 20:38Z | `corp.trait` | D165 |
 | [The decision register is one file per decision under `design/decisions/`, named by a descriptive slug instead of a sequential `Dn` number; the index is generated by `cargo xtask decisions` and checked; old numbers stay as aliases](one-file-per-decision.md) | 2026-12-18 20:40Z | process (AGENTS.md rule 10) | — |
+| [Two parts that need the same permission are combined with `Merged<A, B>`, which one permission satisfies](one-permission-may-serve-two-parts.md) | 2026-12-26 01:19Z | `perm.merged`, `core.check.merged` (proposed) | — |
 | [The fields of `Goal` and `Proof` are private: a strategy reads a goal and combines steps, and only steps make a proof (for now)](only-steps-make-goals-and-proofs.md) | 2026-12-23 06:32Z | `logic.strategy.goal` (RFC 0101, S3) | — |
 | [Operator node is an explicit `Prim`](operator-node-is-explicit-prim.md) | 2026-12-09 | Core | D14 |
 | [Generic operators use RHS types to select a unique bound, preserve needs and gives, and bind only outermost proofs. Explicit proof arguments use method syntax.](operator-rhs.md) | 2026-12-19 06:05Z | Generic operators, method contracts | — |
@@ -242,6 +248,7 @@ when it is out of date.
 | [Parity corpus becomes ordinary `litmus/<topic>/*.prvb` files (existing machinery, no new format); files carry no legacy references; programs with `main` get `//~ run:` lines](parity-corpus-as-litmus-files.md) | 2026-12-16 20:09Z-20:12Z | litmus | D120 |
 | [All permission programs in the corpus (deferred and passing) are rewritten now in RFC 0080 syntax as decided examples, recorded as gaps until the build](permission-programs-rewritten-in-rfc-0080.md) | 2026-12-16 20:10Z, 20:41Z | litmus, ch08 | D121 |
 | [PROVISIONAL (agent): RFC 0080 Core build: a permission type's seal covers its declaring module and that module's descendants; a `Phantom` enum has at most one variant; transport proofs pair with the changed indices in pre-order](permission-seal-covers-module-tree.md) | 2026-12-17 21:30Z | ch02 `types.param.index`, ch08 | D127 |
+| [At the end of a scope its values are dropped first, and its permissions are let go after them](permissions-outlive-the-values-of-their-scope.md) | 2026-12-10 09:42Z | `values.drop.order` (proposed) | — |
 | [A function pointer type has the `needs` and `gives` of the function, and a call through it passes entries after `#`](pointer-types-have-contracts.md) | 2026-12-25 08:34Z | `fn.pointer`, `fn.pointer.from`, `fn.pointer.call`, `syntax.type` | — |
 | [A pointer is used only through the built-in `p.via(&g)`/`p.via_mut(&mut g)`; no `*` on `Ptr`](pointers-used-only-through-via.md) (superseded by [Access through claims](memory-access-goes-through-claims.md) (the spelling; `*` on `Ptr` stays rejected)) | 2026-12-18 06:03Z-06:06Z | `ptr.borrow` | D158 |
 | [**Prefer adding knowledge to search over elaboration or Core**; Core's `Lang.pow` removed, search fact `pow(2,n) = pow2(n)`](prefer-knowledge-in-search.md) | 2026-12-12 06:34Z | search | D60 |

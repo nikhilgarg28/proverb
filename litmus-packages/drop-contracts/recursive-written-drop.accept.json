@@ -1,0 +1,15 @@
+{
+  "question": "May a type that contains itself in an arena write its Drop?",
+  "spec": [
+    "mem.containers.drop",
+    "perm.merged",
+    "values.drop.fields"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::{Arena, ArenaKey, Malloc};\n\npub struct Tree<k: ArenaKey> { kids: Vec<Tree<k>, Arena<k, Malloc>> }\nimpl<k: ArenaKey> Drop for Tree<k> {\n    type Needs = ();\n    type NeedsMut = Arena<k, Malloc>;\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n"
+  }
+}
