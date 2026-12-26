@@ -41,14 +41,14 @@ error[P0100]: nothing named `k` is in scope
 error[P0129]: a closure's parameter has one type
   --> app/main.prvb:49:20
    |
-49 | pub fn bounded(f: |u32 + Send| -> u32) -> u32 {
+49 | pub fn bounded(f: |u32 + Sync| -> u32) -> u32 {
    |                    ^^^^^^^^^^ bounds, not one type
 help: bounds between bars are the hidden types of a trait value, written `Any<|S: B| -> Body>`
 
-error[P0100]: nothing named `Send` is in scope
+error[P0100]: nothing named `Sync` is in scope
   --> app/main.prvb:49:26
    |
-49 | pub fn bounded(f: |u32 + Send| -> u32) -> u32 {
+49 | pub fn bounded(f: |u32 + Sync| -> u32) -> u32 {
    |                          ^^^^ not found
 
 error[P0130]: names for hidden types are introduced with `::<..>`

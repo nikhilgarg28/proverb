@@ -320,6 +320,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         kind: GenericKind::Type,
         opaque_index: None,
         maybe_linear: true,
+        maybe_local: tr.local,
         copy: false,
         logical: false,
         bound_nodes: Vec::new(),

@@ -644,6 +644,55 @@ impl<'p> Environment<'p> {
             })
         })
     }
+    /// Whether `t` has `Send` (`types.class.send`). A parameter and an
+    /// associated type that nothing fixes have it unless they are marked.
+    pub fn send(&mut self, t: &Ty) -> Result<bool> {
+        self.sends(t, &mut Vec::new())
+    }
+    /// `seen` has the associated types that are being looked up. One that
+    /// leads to itself this way adds nothing.
+    fn sends(&mut self, t: &Ty, seen: &mut Vec<Ty>) -> Result<bool> {
+        Ok(match t {
+            // a function owns nothing
+            Ty::Atom(_) | Ty::FnPtr(..) | Ty::ExternFn(..) | Ty::Apply(Data::Arrow, ..) => true,
+            Ty::Param(p) if self.scope.parameters.iter().any(|q| q.name == *p) => {
+                self.parameter(*p)?.send
+            }
+            Ty::Param(_) => return Err("unbound type parameter".into()),
+            Ty::Ptr(u) | Ty::Array(u, _) | Ty::Slice(u) => self.sends(u, seen)?,
+            Ty::Apply(Data::Tuple, parts, _) => {
+                for t in parts {
+                    if !self.sends(t, seen)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Ty::Apply(Data::Item(id), args, indices) => {
+                let d = self.data(*id, args, indices)?;
+                if d.one_thread {
+                    return Ok(false);
+                }
+                let subst = Substitution::of(&d.parameters, args, &d.indices, indices);
+                for t in &d.reached {
+                    let t = subst.ty(t);
+                    if !self.sends(&t, seen)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Ty::Assoc(..) if seen.contains(t) => true,
+            Ty::Assoc(..) if !fits(t, &mut { crate::send::LIMIT }) => false,
+            Ty::Assoc(..) => match self.normalize(t)? {
+                Ty::Assoc(id, _, _, _, member, _) => self.associated(id, member)?.send,
+                value => {
+                    seen.push(t.clone());
+                    self.sends(&value, seen)?
+                }
+            },
+        })
+    }
     fn parameter(&self, p: Param) -> Result<&'p TypeParameter> {
         self.scope
             .parameters
@@ -667,6 +716,9 @@ impl<'p> Environment<'p> {
             if p.discard && !c.discard {
                 return Err("Discard is required".into());
             }
+        }
+        if p.send && !self.send(t)? {
+            return Err("Send is required".into());
         }
         Ok(())
     }
@@ -728,6 +780,9 @@ impl<'p> Environment<'p> {
     pub fn application_well_formed(&mut self, a: &TraitApplication) -> Result<()> {
         let d = self.interface(a.interface)?;
         self.well_formed(&a.receiver)?;
+        if d.send && !self.send(&a.receiver)? {
+            return Err("Send is required of a trait's Self".into());
+        }
         for t in &a.types {
             self.well_formed(t)?;
         }
@@ -783,6 +838,7 @@ mod tests {
             name: Param::At(i),
             copy: false,
             discard: false,
+            send: true,
         };
         let var = |i| Term::Var(Param::At(i));
         let wrapper = |i| Ty::Apply(WRAP, vec![Ty::Param(Param::At(i))], vec![]);
@@ -790,6 +846,7 @@ mod tests {
         let catalog = Catalog::of_trait(
             TraitDecl {
                 id: SHOW,
+                send: true,
                 fungible: false,
                 scope: false,
                 typed: false,

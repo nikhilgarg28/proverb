@@ -512,6 +512,7 @@ impl Sigs {
         if !functions_only {
             self.solver = Default::default();
             crate::finite::hold_inline(self);
+            crate::send::reach_all(self);
         }
         crate::implied_equalities(self);
         crate::defaults::lower(&reader, self);
@@ -563,6 +564,7 @@ impl Sigs {
         let Some(id) = d.item else { return };
         self.adts.remove(&id);
         self.held_inline.remove(&id);
+        self.reached.remove(&id);
         self.traits.remove(&id);
         self.interface_fns.remove(&id);
         self.values.remove(&id);

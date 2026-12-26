@@ -81,7 +81,7 @@ app/main.prvb:
   47:49 k = ?
   47:52 Malloc = struct std::alloc::Malloc
   49:20 u32 = built-in std::prim::u32
-  49:26 Send = ?
+  49:26 Sync = ?
   49:35 u32 = built-in std::prim::u32
   49:43 u32 = built-in std::prim::u32
   53:26 Shown = type app::Shown

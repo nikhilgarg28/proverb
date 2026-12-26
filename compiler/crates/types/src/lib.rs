@@ -36,6 +36,7 @@ mod recursive;
 pub mod replay;
 mod revise;
 mod select;
+mod send;
 mod specs;
 pub use specs::closure_restatement;
 pub mod ty;
@@ -49,7 +50,7 @@ pub use items::{
 pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
 pub use select::{Selected, check_selected, provisional_body};
-pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
+pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
 use crate::ty::{FastMap, Store};
 use items::Reader;
@@ -2051,6 +2052,7 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     // these are part of what every query's declarations are checked for
     sigs.solver = Default::default();
     finite::hold_inline(sigs);
+    send::reach_all(sigs);
     let mut finite = finite::check(reader, sigs);
     let written: Vec<_> = sigs
         .interner
@@ -2166,7 +2168,7 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 12] = [
+    const PASSES: [Pass; 13] = [
         classes,
         growth::check,
         own_clashes,
@@ -2179,6 +2181,7 @@ fn declaration_reports(
         foreign::trusted_roots,
         births::check,
         contract_permissions,
+        send::check,
     ];
     proverb_resolve::in_parallel(PASSES.len(), threads, |i| PASSES[i](reader, sigs)).concat()
 }
@@ -3194,8 +3197,11 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 &sigs.interner,
                 (imp.file, &imp.generics, &imp.bounds),
                 value,
-                declared.copy,
-                declared.discard,
+                queries::Asked {
+                    copy: declared.copy,
+                    discard: declared.discard,
+                    send: declared.send,
+                },
             );
             // what the trait solver cannot represent is left to the core
             let failure = match missing {
@@ -3205,6 +3211,10 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 Ok(Some(queries::Class::Discard)) => {
                     Some(("is linear", format!("`{name}` is not declared `?Discard`")))
                 }
+                Ok(Some(queries::Class::Send)) => Some((
+                    "has to stay on one thread",
+                    format!("`{name}` is not declared `?Send`"),
+                )),
                 Ok(None) | Err(_) => None,
             };
             let Some((what, why)) = failure else { continue };

@@ -3,7 +3,7 @@
 //! declaration passes. Keep those outputs together with its signatures.
 use super::{
     DeclStart, Diagnostic, FastMap, FileId, GenericKind, ItemId, Sigs, Ty, TypesPrefix, associated,
-    finite, identity, items, record, replay, ty,
+    finite, identity, items, record, replay, send, ty,
 };
 use proverb_resolve::StdPrefix;
 use std::sync::Arc;
@@ -13,6 +13,7 @@ use std::sync::Arc;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Rest {
     held_inline: finite::HeldInline,
+    reached: send::Table,
     invalid_associated_traits: std::collections::HashSet<ItemId>,
     short_heads: associated::HeadIndex,
     identities: identity::Index,
@@ -33,6 +34,7 @@ impl Rest {
         // Every field is named, so that a new one has to say where it goes.
         let Sigs {
             held_inline,
+            reached,
             invalid_associated_traits,
             short_heads,
             identities,
@@ -50,6 +52,7 @@ impl Rest {
             self_requiring_traits: _,
             target: _,
             typed_trait: _,
+            one_thread: _,
             adts: _,
             fns: _,
             traits: _,
@@ -75,6 +78,7 @@ impl Rest {
         } = sigs;
         Rest {
             held_inline: held_inline.clone(),
+            reached: reached.clone(),
             invalid_associated_traits: invalid_associated_traits.clone(),
             short_heads: (**short_heads).clone(),
             identities: identities.library().clone(),
@@ -127,6 +131,7 @@ impl LibrarySignatures {
         sigs.fns = crate::function_table::Functions::open(bytes.slice_ref(tail))?;
         sigs.interner.resume(t.arena)?;
         sigs.held_inline = t.held_inline;
+        sigs.reached = t.reached;
         sigs.invalid_associated_traits = t.invalid_associated_traits;
         sigs.short_heads = Arc::new(t.short_heads);
         sigs.identities = Arc::new(identity::Identities::from_library(t.identities));

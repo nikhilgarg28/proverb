@@ -306,6 +306,8 @@ pub const HIDDEN_LINEAR: u8 = 1;
 pub const HIDDEN_COPY: u8 = 2;
 /// A type binder's bound includes `Logical`.
 pub const HIDDEN_LOGICAL: u8 = 4;
+/// A type binder's bound includes `?Send`.
+pub const HIDDEN_LOCAL: u8 = 8;
 
 impl Kind {
     /// The number that a const argument is.

@@ -33,6 +33,7 @@ pub fn check_trait(catalog: &Catalog, t: &TraitDecl) -> Result<()> {
             name: Param::Own,
             copy: false,
             discard: false,
+            send: t.send,
         })
         .chain(t.parameters.iter().cloned())
         .collect(),
@@ -88,6 +89,9 @@ pub fn check_implementation(catalog: &Catalog, t: &TraitDecl, d: &ImplDecl) -> R
             if a.discard && !c.discard {
                 return Err("Discard is required of an associated type".into());
             }
+        }
+        if a.send && !env.send(value)? {
+            return Err("Send is required of an associated type".into());
         }
         let own: Vec<_> = definition.indices.iter().copied().map(Term::Var).collect();
         let projection = Ty::Assoc(

@@ -8,7 +8,7 @@ use crate::count::NoCount;
 use crate::replay::{Reuse, Revisions, SourceCache};
 use crate::revise::{Pending, ReportReads};
 use crate::ty::{
-    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Std, Store,
+    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Std, Store,
     Ty,
 };
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
@@ -52,6 +52,10 @@ pub struct Generic {
     pub opaque_index: Option<ItemId>,
     /// `T: ?Discard`
     pub maybe_linear: bool,
+    /// `T: ?Send`: its values may have to stay on one thread
+    /// (`types.class.send`)
+    #[serde(default)]
+    pub maybe_local: bool,
     /// `T: Copy`
     pub copy: bool,
     /// `T: Logical`: its snapshot is itself (`types.logical.snapshot`)
@@ -231,6 +235,8 @@ pub struct AssociatedSig {
     pub token: u32,
     pub copy: bool,
     pub discard: bool,
+    /// not declared `?Send` (`types.class.send`)
+    pub send: bool,
     /// The declaration supplies an erased type in its checked logical witness.
     pub logical: bool,
     /// The member's own logical parameters, `type Bound<p: Prop>`.
@@ -285,6 +291,10 @@ pub struct ArmSig {
 pub struct TraitSig {
     pub file: FileId,
     pub node: u32,
+    /// `trait T: ?Send`: a type that stays on one thread may implement it
+    /// (`types.class.send`)
+    #[serde(default)]
+    pub local: bool,
     pub generics: Vec<Generic>,
     /// Uses the same Self-then-trait parameter scope as member signatures.
     pub bounds: Vec<TraitApplication>,
@@ -709,6 +719,9 @@ pub struct Sigs {
     /// (`gen.any.layout`).
     #[serde(skip)]
     pub(crate) held_inline: crate::finite::HeldInline,
+    /// What each struct, enum and union reaches (`types.class.send`).
+    #[serde(skip)]
+    pub(crate) reached: crate::send::Table,
     /// How many files, from the first, the passes over every declaration
     /// have been through already: a prefix's (`TypesPrefix`). What those
     /// passes find of a declaration there reads only declarations there.
@@ -748,6 +761,10 @@ pub struct Sigs {
     pub model_trait: Option<ItemId>,
     /// `Typed` (`logic.typeid`), decided from a type's structure.
     pub typed_trait: Option<ItemId>,
+    /// `OneThread` (language item `one_thread`): what reaches it has no
+    /// `Send` (`types.class.send`)
+    #[serde(default)]
+    pub one_thread: Option<ItemId>,
     /// std's `List` (lang item `list`): the model of array and slice
     /// contents
     #[serde(skip)]
@@ -1713,6 +1730,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             match std_name(def).map(|(name, _, _)| name) {
                 Some("Copy") => flags |= HIDDEN_COPY,
                 Some("Discard") if bound.child(K::Question).is_some() => flags |= HIDDEN_LINEAR,
+                Some("Send") if bound.child(K::Question).is_some() => flags |= HIDDEN_LOCAL,
                 Some("Logical") => flags |= HIDDEN_LOGICAL,
                 _ => {}
             }
@@ -1949,7 +1967,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let file = self.reader.item(owner).file;
         let mut scope = Vec::new();
         if receiver.is_some() {
-            scope.push(self_generic());
+            scope.push(self_generic(false));
         }
         scope.extend(params.iter().cloned());
         let mut missing = None;
@@ -2609,6 +2627,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             };
             let mut copy = false;
             let mut discard = true;
+            let mut send = true;
             let mut logical = false;
             let nodes = member
                 .child(K::Bounds)
@@ -2627,6 +2646,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 match class.map(|(name, _, _)| name) {
                     Some("Copy") => copy = true,
                     Some("Discard") if bound.child(K::Question).is_some() => discard = false,
+                    Some("Send") if bound.child(K::Question).is_some() => send = false,
                     Some("Logical") => logical = true,
                     _ => {}
                 }
@@ -2701,6 +2721,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 token: token.index(),
                 copy,
                 discard,
+                send,
                 logical,
                 indexed: member.child(K::Generics).is_some() || member.child(K::Params).is_some(),
                 bounds,
@@ -2730,7 +2751,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .filter(|b| b.kind() == K::Bound)
                 .map(|b| b.index())
                 .collect();
-            let mut params = vec![self_generic()];
+            let mut params = vec![self_generic(false)];
             params.extend(generics_of(self.reader, app.interface));
             let args: Vec<_> = std::iter::once(app.receiver)
                 .chain(app.arguments.iter().copied())
@@ -3506,6 +3527,7 @@ pub(crate) fn read_generics(
             },
             opaque_index: None,
             maybe_linear: false,
+            maybe_local: false,
             copy: false,
             logical: false,
             bound_nodes: p
@@ -3547,6 +3569,8 @@ pub(crate) fn read_generics(
                             generic.kind = GenericKind::Logical;
                         } else if std == "Discard" && question {
                             generic.maybe_linear = true;
+                        } else if std == "Send" && question {
+                            generic.maybe_local = true;
                         } else if std == "Copy" {
                             generic.copy = true;
                         } else if std == "Logical" {
@@ -3616,14 +3640,27 @@ pub(crate) fn numeral_argument(text: &str, arg: Node<'_>) -> Option<u64> {
     }
 }
 
-/// The `Self` of a trait, its parameter 0 inside it.
-pub(crate) fn self_generic() -> Generic {
+/// Whether a trait's bounds mark its `Self`, as in `trait T: ?Send`.
+fn local_self(reader: &Reader<'_>, file: FileId, decl: Node<'_>) -> bool {
+    let bounds = decl.child(K::Bounds).into_iter().flat_map(|b| b.children());
+    let mut marked = bounds.filter(|b| b.child(K::Question).is_some());
+    marked.any(|b| {
+        let last = b.child(K::PathType).and_then(last_segment);
+        let def = last.and_then(|t| reader.def(file, t.index()));
+        matches!(std_name(def), Some(("Send", _, _)))
+    })
+}
+
+/// The `Self` of a trait, its parameter 0 inside it, and whether the trait
+/// marks it `?Send`.
+pub(crate) fn self_generic(local: bool) -> Generic {
     Generic {
         decl: u32::MAX,
         name: "Self".into(),
         kind: GenericKind::Type,
         opaque_index: None,
         maybe_linear: true,
+        maybe_local: local,
         copy: false,
         logical: false,
         bound_nodes: Vec::new(),
@@ -4174,6 +4211,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     inherit_bounds(&mut sigs, resolved);
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.typed_trait = resolved.world.lang_item("typed");
+    sigs.one_thread = resolved.world.lang_item("one_thread");
     runtime_parameters_in_logic(&mut sigs);
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.drop_trait = resolved.world.lang_item("drop");
@@ -4447,7 +4485,7 @@ fn class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId, within
                 ));
             }
         }
-        if !matches!(class, Some(("Copy" | "Discard" | "Ambient", _, _))) {
+        if !matches!(class, Some(("Copy" | "Discard" | "Send" | "Ambient", _, _))) {
             continue;
         }
         for args in path
@@ -4892,12 +4930,14 @@ fn interface(
     }
     let decl = reader.node(item.file, item.node);
     let generics = read_generics(reader, item.file, decl, &[]);
+    let local = local_self(reader, item.file, decl);
     let mut outer = vec![Generic {
         decl: u32::MAX,
         name: "Self".into(),
         kind: GenericKind::Type,
         opaque_index: None,
         maybe_linear: true,
+        maybe_local: local,
         copy: false,
         logical: trait_logical(reader, id, &mut Vec::new()),
         bound_nodes: vec![],
@@ -5018,6 +5058,7 @@ fn interface(
     let declaration = TraitSig {
         file: item.file,
         node: item.node,
+        local,
         generics,
         bounds,
         equalities,
@@ -5745,12 +5786,14 @@ fn implementation(
             .filter(|(name, _, _)| {
                 matches!(
                     *name,
-                    "Copy" | "Discard" | "Logical" | "Ambient" | "Literal"
+                    "Copy" | "Discard" | "Send" | "Logical" | "Ambient" | "Literal"
                 )
             })
     {
         let help = if class == "Discard" {
             "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()
+        } else if class == "Send" {
+            "a type has `Send` unless one of its parts has to stay on one thread".to_string()
         } else {
             format!("write `#[derive({class})]` on the type's declaration")
         };

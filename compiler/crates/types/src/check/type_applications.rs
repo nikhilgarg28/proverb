@@ -135,6 +135,7 @@ impl Fcx<'_, '_> {
         let (argument, requirement) = match failure {
             Failure::Copy(i) => (actual[i], "Copy".to_owned()),
             Failure::Discard(i) => (actual[i], "Discard".to_owned()),
+            Failure::Send(i) => (actual[i], "Send".to_owned()),
             Failure::Bound(i) => (
                 goals[i].receiver,
                 self.cx.reader.item(goals[i].interface).name.clone(),
