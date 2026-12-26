@@ -10,6 +10,8 @@ private def traitName (key : String) := "source trait " ++ key
 private def dataName (key : String) := "source data " ++ key
 private def atomName (key : String) := "source primitive " ++ key
 private def tupleName (n : Nat) := s!"source tuple {n}"
+/-- Marks an entry in the parameters of a function pointer type. -/
+private def entryName (gives : Bool) := s!"source entry {gives}"
 private def arrayName := "source array"
 private def numberName (n : Nat) := s!"source number {n}"
 private def parameter (traitScope : Bool) (i : Nat) : String :=
@@ -19,6 +21,7 @@ inductive Dependency where
   | trait (key : String)
   | data (key : String)
   | tuple (arity : Nat)
+  | entry (gives : Bool)
   | atom (name : String)
   | array
   | number (n : Nat)
@@ -76,10 +79,14 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
   | .fnPtr ps r false =>
-    let params ← ps.mapM fun p => match p with
-      | .lent t true => return (Proverb.Mode.mut, ← encode traitScope t)
-      | .lent t false => return (Proverb.Mode.shr, ← encode traitScope t)
-      | t => return (Proverb.Mode.val, ← encode traitScope t)
+    let lent (t : Ty) : Proverb.Mode × Ty := match t with
+      | .lent t true => (.mut, t)
+      | .lent t false => (.shr, t)
+      | t => (.val, t)
+    let params ← ps.mapM fun p => do
+      let .entry t gives := p | return ((lent p).1, ← encode traitScope (lent p).2)
+      require (.entry gives)
+      return ((lent t).1, .apply (entryName gives) [← encode traitScope (lent t).2] [])
     return .fnPtr params (← encode traitScope r)
   | .fnPtr ps r true =>
     if ps.any (fun p => match p with | .lent .. => true | _ => false) then
@@ -446,6 +453,11 @@ private partial def finish (w : World) : Build Unit := do
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
       modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
         {parameters := ps,definition := {name := tupleName n,fields := fs,copy := true,plain := true}}]}}
+    | .entry gives =>
+      modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
+        {parameters := [{name := parameter false 0,discard := false}]
+         definition := {name := entryName gives,fields := [("0",.param (parameter false 0))]
+                        copy := true,plain := true}}]}}
     finish w
 
 /-- Whether some trait of the program requires itself, through the traits
@@ -524,11 +536,19 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
   | .ptr u => return .ptr (← decode traitScope u)
   | .fnPtr ps r =>
     let params ← ps.mapM fun (m, u) => do
+      let (u, gives) := match u with
+        | .apply n [t] [] =>
+          if n == entryName false then (t, some false)
+          else if n == entryName true then (t, some true) else (u, none)
+        | _ => (u, none)
       let t ← decode traitScope u
-      return match m with
+      let t := match m with
         | .val => t
         | .shr => Ty.lent t false
         | .mut => Ty.lent t true
+      return match gives with
+        | some g => Ty.entry t g
+        | none => t
     return .fnPtr params (← decode traitScope r) false
   | .externFn ps r => return .fnPtr (← ps.mapM (decode traitScope)) (← decode traitScope r) true
   | .slice u => return .slice (← decode traitScope u)

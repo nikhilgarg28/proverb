@@ -285,7 +285,7 @@ fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
             .iter()
             .chain(types.list(own))
             .any(|&t| mentions(types, t, i)),
-        Kind::Slice(e) | Kind::Lent(e, _) => mentions(types, e, i),
+        Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => mentions(types, e, i),
         Kind::Array(a, b) | Kind::Arrow(a, b) => mentions(types, a, i) || mentions(types, b, i),
         Kind::FnPtr(l, r, _) => {
             types.list(l).iter().any(|&t| mentions(types, t, i)) || mentions(types, r, i)

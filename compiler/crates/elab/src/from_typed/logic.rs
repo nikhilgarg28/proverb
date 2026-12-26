@@ -112,7 +112,7 @@ pub(super) struct Scope<'s> {
     pub(super) openings: Vec<super::opening::Opening>,
     /// In a statement only, implicit needs of logical calls outside
     /// binders. These must be checked even if unfolding removes the call.
-    pub(super) prerequisites: Option<Vec<(u32, c::TmTree)>>,
+    pub(super) prerequisites: Option<Vec<(u32, t::NodeId, c::TmTree)>>,
     /// The proofs a `rewrite` has bound again (`logic.rewrite.compare`):
     /// the local, the depth of `binders` it is bound at, and its rewritten
     /// proposition over the binders before it; the newest of a local is
@@ -6077,11 +6077,13 @@ impl Types<'_> {
             && let Some(needs) = &s.prerequisites
         {
             let mut asked = needs.iter();
-            let slot = match asked.find(|(_, prior)| super::opening::same_site(prior, &goal)) {
-                Some((slot, _)) => *slot,
+            let slot = match asked.find(|(.., prior)| super::opening::same_site(prior, &goal)) {
+                Some((slot, ..)) => *slot,
                 None => {
                     let id = self.fresh_hole(node, callee, s)?;
-                    s.prerequisites.get_or_insert_default().push((id, goal));
+                    s.prerequisites
+                        .get_or_insert_default()
+                        .push((id, node, goal));
                     id
                 }
             };
@@ -8080,6 +8082,27 @@ impl Types<'_> {
             }),
             // a borrowed place's content is its referent's
             K::Deref { base, via: None } => self.snapshot(base, s),
+            // an element of a run-time array or slice, as a condition reads
+            // it: its index is run-time code there, or what logic makes of it
+            K::Index {
+                base,
+                index,
+                proof: None,
+                ..
+            } => {
+                let i = match self.number(index, s) {
+                    Some((Sort::Nat, i)) => i,
+                    Some(_) => return unsupported(e.node, "an index of this type"),
+                    None => self.term(index, s)?,
+                };
+                let (elem, len) = match self.d.ty(base.ty) {
+                    t::Ty::Array { elem, len } => (*elem, Some(len_tm(len))),
+                    t::Ty::Slice(elem) => (*elem, None),
+                    _ => return unsupported(e.node, "an element of this type"),
+                };
+                let base = self.snapshot(base, s)?;
+                self.element(e.node, elem, len, base, i, s)
+            }
             // a variant built where its snapshot is taken (`snap!(Slot::Uninit)`):
             // that variant of the shape, its payload's snapshots
             // (`types.logical.snapshot`)
@@ -8866,17 +8889,33 @@ impl Types<'_> {
             }
         {
             let base = self.snapshot(place, s)?;
-            let read = super::Element {
-                snapshot: self.snapshot_type(e.node, elem)?,
-                len,
-                i: self.term(index, s)?,
-            };
-            let value = read.read(self.env.pointer_width, base, |bound| {
-                self.hole(e.node, bound, path, s)
-            })?;
+            let i = self.term(index, s)?;
+            let value = self.element(e.node, elem, len, base, i, s)?;
             return Ok(Some((elem, value)));
         }
         Ok(None)
+    }
+
+    /// The snapshot of the element at `i`, of type `elem`, of an array or
+    /// slice whose snapshot is `base`: `len` is an array's length.
+    fn element(
+        &self,
+        node: t::NodeId,
+        elem: t::TyId,
+        len: Option<c::TmTree>,
+        base: c::TmTree,
+        i: c::TmTree,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let read = super::Element {
+            snapshot: self.snapshot_type(node, elem)?,
+            len,
+            i,
+        };
+        let callee = self.env.list_get.as_deref().unwrap_or("");
+        read.read(self.env.pointer_width, base, |bound| {
+            self.hole(node, bound, callee, s)
+        })
     }
 
     /// A call of a logic fn: the application of its definition, named by

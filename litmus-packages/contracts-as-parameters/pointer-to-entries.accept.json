@@ -13,8 +13,5 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "use std::perm::Abort;\nfn tick(n: u32) -> u32 needs(&Abort) { n }\nfn pass(n: u32) -> u32 needs(a: Abort) gives(Abort) { n # (a) }\nfn f(a: Abort) -> Abort {\n    let t: fn(u32) -> u32 needs(&Abort) = tick;\n    let _n = t(1) # (&a);\n    let _k = t(1);\n    let p: fn(u32) -> u32 needs(Abort) gives(Abort) = pass;\n    let _m # b = p(2) # (a);\n    b\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "A pointer type has no contract in the parser yet (RFC 0135); this is paper source."
-  },
   "issue": "issues/contracts-differ-from-parameters.md"
 }
