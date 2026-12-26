@@ -1,0 +1,29 @@
+struct Tally {
+    n: u32,
+}
+
+impl Tally {
+    // A method's closure parameter goes through an interface of std.
+    fn visit(&self, f: |&u32| -> bool) -> bool {
+        f(self.n) || f(&self.n, 1u32) || f()
+    }
+}
+
+fn each(f: |u32, u32| -> u32, n: u32) -> u32 {
+    let wrong: u32 = f(n, n) == n;
+    f(n, true).wrapping_add(f(n))
+}
+
+fn escapes(f: |u32| -> u32) -> u32 {
+    let g = f;
+    g(1u32).wrapping_add(g(&2u32))
+}
+
+fn main() -> i32 {
+    let t = Tally { n: 3u32 };
+    let _a = t.visit([] |x| x == 3u32);
+    let _b = each([] |x, y| x.wrapping_add(y), 1u32);
+    let _c = each(4u32, 1u32);
+    let _d = escapes([] |x| x);
+    0i32
+}

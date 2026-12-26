@@ -1,0 +1,18 @@
+{
+  "question": "May a stored closure list a permission with `&` that the other part borrows with `&mut`?",
+  "spec": [
+    "gen.trait.perm.modes",
+    "perm.merged"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\npub trait Source {\n    type Needs: ?Discard + Fungible;\n    type NeedsMut: ?Discard + Fungible;\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut);\n}\n\npub struct Counter { n: u32 }\nimpl Source for Counter {\n    type Needs = ();\n    type NeedsMut = Journal;\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut) {\n        self.n = self.n.wrapping_add(1);\n        self.n\n    }\n}\n\npub trait Step {\n    type Needs: ?Discard + Fungible;\n    type NeedsMut: ?Discard + Fungible;\n    fn step(&mut self, x: u32) -> u32 needs(&Needs, &mut NeedsMut);\n}\nfn feed<S: Source, F: Step>(mut s: S, mut f: F) -> u32\n    needs(&S::Needs, &F::Needs, &mut Merged<S::NeedsMut, F::NeedsMut>)\n{\n    f.step(s.next())\n}\n\nfn peek() -> u32 needs(&Journal) { 0 }\npub fn client() -> u32 needs(&mut Journal) { feed(Counter { n: 0 }, |x| needs(&Journal) { x.wrapping_add(peek()) }) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "needs two permissions of type `Journal`"
+  }
+}

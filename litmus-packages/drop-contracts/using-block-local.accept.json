@@ -1,0 +1,13 @@
+{
+  "question": "Is a value that a `using` block holds dropped before the block's permission is taken?",
+  "spec": [
+    "values.drop.order"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\npub struct Cursor<k: Lifetime> { at: Ref<k, u32> }\nimpl<k: Lifetime> Drop for Cursor<k> {\n    type Needs = Alive<k>;\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n\npub fn look(n: &u32) -> u32 {\n    using n.lend() as r {\n        let c = Cursor { at: r };\n        1\n    }\n}\n"
+  }
+}

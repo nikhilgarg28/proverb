@@ -21,7 +21,7 @@ impl Fcx<'_, '_> {
             | Kind::Numeral(_)
             | Kind::Prop => return true,
             Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => l,
-            Kind::Slice(t) | Kind::Lent(t, _) => return self.ground(t),
+            Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => return self.ground(t),
             Kind::Array(a, b) | Kind::Arrow(a, b) => return self.ground(a) && self.ground(b),
             Kind::FnPtr(l, result, _) if self.ground(result) => l,
             _ => return false,
@@ -67,7 +67,7 @@ impl Fcx<'_, '_> {
         let kind = self.tys.kind(ty);
         let list = match kind {
             Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => l,
-            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => {
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
                 return self.type_application(t, span, visited);
             }
             Kind::Arrow(a, b) => {

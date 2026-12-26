@@ -16,14 +16,12 @@ use proverb_core::chapter13::TmTree as Tm;
 use proverb_core::chapter13::terms::{self as core_terms, TmId};
 use proverb_core::proof_kernel::stored::{intern, unfold};
 use proverb_core::proof_kernel::{Request, Term, corpus};
-use proverb_store::Bytes;
-use proverb_store::terms::{Frozen, Id, Store};
+use proverb_store::terms::{Sort, Store};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::Arc;
 
 struct Lean {
     input: BufWriter<ChildStdin>,
@@ -62,31 +60,16 @@ fn terms_of(r: &Request) -> Vec<Term> {
 /// What Rust reads from `bytes` at `roots`: `None` when refused, and
 /// `Some(None)` when a root is not in the store.
 fn rust_read(bytes: &[u8], roots: &[u32]) -> Option<Option<Vec<Term>>> {
-    let n = bytes.len();
-    let f = Arc::new(Frozen::open(Bytes::from(bytes.to_vec()), 0..n).ok()?);
-    let s = Store::over(f);
-    Some(
-        roots
-            .iter()
-            .map(|&r| if r < s.len() { unfold(&s, Id(r)) } else { None })
-            .collect(),
-    )
+    let s = Store::read(bytes).ok()?;
+    let term = |&r: &u32| unfold(&s, s.find(r, Sort::Term)?);
+    Some(roots.iter().map(term).collect())
 }
 
 /// What Rust reads from `bytes` at `roots` as Core terms: as [`rust_read`].
 fn rust_read_core(bytes: &[u8], roots: &[u32]) -> Option<Option<Vec<Tm>>> {
-    let n = bytes.len();
-    let f = Arc::new(Frozen::open(Bytes::from(bytes.to_vec()), 0..n).ok()?);
-    let s = Store::over(f);
-    Some(
-        roots
-            .iter()
-            .map(|&r| {
-                (r < s.len() && core_terms::is_tm(&s, Id(r)))
-                    .then(|| core_terms::unfold(&s, TmId(Id(r))))
-            })
-            .collect(),
-    )
+    let s = Store::read(bytes).ok()?;
+    let term = |&r: &u32| Some(core_terms::unfold(&s, TmId(s.find(r, Sort::Term)?)));
+    Some(roots.iter().map(term).collect())
 }
 
 fn lean_read_core(lean: &mut Lean, path: &Path, roots: &[u32]) -> Option<Option<Vec<Tm>>> {
@@ -350,8 +333,7 @@ fn run(root: &Path, generated: usize, damage: usize) -> bool {
         }
         if rust.is_some() {
             damaged_accepted += 1;
-            let f = Frozen::open(Bytes::from(bad.clone()), 0..bad.len()).expect("accepted");
-            if Store::over(Arc::new(f)).write() != bad {
+            if Store::read(&bad).expect("accepted").write() != bad {
                 disagreements += 1;
                 eprintln!("damaged case {k}: accepted bytes are not what writing gives");
             }

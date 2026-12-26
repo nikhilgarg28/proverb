@@ -1,0 +1,19 @@
+{
+  "question": "Can the result of a thread hold that thread's handle, so that nobody can join it?",
+  "spec": [
+    "thread.join",
+    "types.owner",
+    "types.owner.circle"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::Thread;\n\n#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\n#[derive(!Discard)]\nstruct Last { me: Thread<Last>, ticket: Ticket }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Last`"
+  }
+}

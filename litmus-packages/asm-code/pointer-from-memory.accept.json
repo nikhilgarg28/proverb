@@ -3,7 +3,9 @@
   "spec": [
     "asm.mem.right",
     "asm.reg.read",
-    "types.ptr"
+    "types.ptr",
+    "core.asm.mem.ptr",
+    "core.asm.ptr.code"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

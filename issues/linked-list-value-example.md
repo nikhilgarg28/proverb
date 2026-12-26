@@ -1,7 +1,8 @@
 # Accept the example of a fact about a list through `Box`
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's decision of 2026-12-26 (PR #791)
 - **Blocks:** removing its exception from the source rejection test
 - **Rules:** `mem.containers`, `types.snapshot.recursive`
 
@@ -29,3 +30,8 @@ one?
 Raised by the build of RFC 0108. Until this is decided the example keeps its
 text, `chapter13_rejections.rs` expects the compiler to accept it, and
 `litmus_marks.txt` records that.
+
+### 2026-12-26
+
+The owner chose (a). The example is `linked-list-value.accept.prvb` now, and
+the exception and its record are gone.

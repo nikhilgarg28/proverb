@@ -9,7 +9,7 @@
         }
         fn main()->u32 {
             let mut x:u32=1; let mut y:u32=42;
-            update(&mut y,&mut x);
+            let _ = update(&mut y,&mut x);
             prove(key(x) === key(42));
             prove(key(y) === key(42)); //~ error[P0312]: cannot prove `(key(y) === key(42))`
             x

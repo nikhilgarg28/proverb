@@ -477,7 +477,8 @@ whose divisor `m` is a positive numeral, or such a power, has the facts
 `a % m < m` and `a === (a / m) * m + a % m` (the prelude's `Nat.mod_lt` and
 `Nat.div_mod_eq`), so a right shift by a constant count gives
 `r * 2^n <= x < (r + 1) * 2^n` (`ops.result-facts`). No other call is
-computed. At most 64 facts and
+computed. A sum written with more than 1,024 numerals, atoms and operations
+is itself an atom. At most 64 facts and
 64 atoms are considered; a problem past either limit is not proved.
 
 r[logic.hole.linear.split]
@@ -506,14 +507,20 @@ test's shadows) is not found: `27 <= 11 * x + 13 * y <= 45` and
 `linear` does not show it.
 
 r[logic.hole.linear.certificate]
-The proof `linear` writes is a certificate that the kernel checks; the
-procedure itself is not trusted. Each fact is restated over `Nat` as
-`c0 * x0 + .. + a <= d0 * x0 + .. + b` with numeral coefficients by the
-prelude's normal-form lemmas; numeral multipliers combine the restated
-facts; a tightening gives the divided coefficients, which the kernel checks
-against the divided inequality; and the last inequality has every `ci` at
-least `di` and `a` greater than `b`, which the prelude lemma `Lin.farkas`
-refutes since every atom is at least `0`.
+The proof `linear` writes ends in a certificate that the kernel checks; the
+procedure itself is not trusted. A certificate is two numerals. The first
+writes a statement: for all naturals `x0 .. xk`, some comparisons `l <= r` of
+sums imply one more, or `False`. The second lists the steps that show it: add
+a multiple of a comparison, of the denied goal or of `0 <= xi` to a running
+sum; divide the sum by a number that divides each of its coefficients, its
+constant rounded toward the bound; keep the sum as one more comparison. The
+steps show the statement when they end in a sum that no naturals satisfy: no
+coefficient is negative, and the constant is above the bound. The kernel then
+takes the statement as true, and the proof applies it to the atoms and to the
+proofs of the facts. The kernel's prelude has the statement, the check and the
+theorem that a statement whose steps check is true (`Lin.Holds`, `Lin.ok`,
+`Lin.holds`). The theorem is proved in Lean of Lean's definitions of the other
+two, and the kernel must compute both as Lean does on every numeral.
 
 r[logic.hole.linear.never]
 `linear` never opens a definition, applies a library lemma, instantiates a
@@ -525,8 +532,8 @@ When `linear` does not prove a goal, the error names the goal, lists the
 facts it considered, says why it stopped, and suggests stating the step
 with `by` or a named fact. The reason is one of these, the first that
 applies:
-- a cap was reached, naming it (facts, atoms, splits or rows) and its
-  value;
+- a cap was reached, naming it (facts, atoms, splits, rows, the terms of one
+  sum, or the size of a coefficient) and its value;
 - the goal or a fact has a product, quotient or remainder of non-numeral
   terms, naming each such term `linear` read as an atom;
 - an elimination was inexact, so refuting the case would need the omega
@@ -606,11 +613,33 @@ A condition gives its fact to the branch it guards. The right operand of
 `&&` is checked knowing the left is true; the right operand of `||`, knowing
 it is false.
 
+r[logic.facts.exits]
+After an `if`, a `match`, a loop or any other construct, a fact is known if
+every path that arrives there has it: each branch that ends, and each exit
+of a loop, by its condition, by the end of an iteration or by a `break`. A
+path that does not arrive, because it returns or aborts, does not count.
+
+A path has what its conditions and patterns came to and what it knew before
+the construct. It loses a fact about a place when it writes that place, in a
+loop's `else` block as anywhere else, unless it establishes the fact again
+for the new value. A loop's pass starts with no fact about a place that a
+path back to the top of the loop writes (`elab.loop.writes`), except by a
+kept proof (`logic.kept`).
+
+Paths have a fact in common if each has the same proposition; a different
+one from which it would follow does not count, and nothing is searched for.
+A fact that mentions a name that is out of scope
+after the construct, such as the variable of a `for`, is not known there.
+
+A fact that a statement inside a block establishes, such as a call's
+`gives`, ends with that block. To know it after the construct, state it in
+the loop's `gives` or keep it in a `let mut` proof (`logic.kept`).
+
 r[logic.facts.loop-exit]
-The negation of a `while` condition is known on the exit taken when the
-condition is false. It is not known on an exit by `break`. After a loop
-that has no `break`, the negation is therefore known. After a loop that has
-one, what is known is what the loop's kept bindings carry.
+The negation `!c` of a `while` condition `c` is known on the exit taken when
+the condition is false, so also in the loop's `else` block. It is one fact
+about the whole condition, `!(a || b)` for `while a || b`. After the loop it
+is known if every other exit has it too (`logic.facts.exits`).
 
 ## Proofs that are kept
 

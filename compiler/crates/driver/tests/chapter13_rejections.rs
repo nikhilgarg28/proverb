@@ -109,12 +109,6 @@ fn chapter13_rejects_negative_inputs() {
             let new = check(path, &["--json"]);
             return (!new.status.success()).then(|| format!("{name} should consume every arm"));
         }
-        // RFC 0108 gives a type that holds itself through `Box` a snapshot,
-        // so the fact is provable now. See issues/linked-list-value-example.md.
-        if name == "mem-containers/linked-list-value.reject.prvb" {
-            let new = check(path, &["--json"]);
-            return (!new.status.success()).then(|| format!("{name} should be accepted"));
-        }
         if marked(&name) {
             let new = check(path, &["--json"]);
             if new.status.code() == Some(1) {
@@ -370,6 +364,48 @@ fn a_failed_arithmetic_proof_says_why_it_stopped() {
             "{err}"
         );
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Where the facts contradict each other, a proof that is not found is told
+/// to be `unreachable(_)` (`logic.unreachable.logic`), which is accepted.
+#[test]
+fn a_failed_proof_in_an_impossible_place_names_unreachable() {
+    let dir = std::env::temp_dir().join(format!("proverb-impossible-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.prvb");
+    let advice = "contradict each other, so this case can't happen; write `unreachable(_)` for it";
+    let in_an_arm = "#[derive(Logical, Copy)]\nenum E { A, B }\n\
+         logic fn f(e: E, h: @(!(e === E::B))) -> @(e === E::A) {\n\
+             match e { E::A => _, E::B => $ }\n}\nfn main() {}\n";
+    let arithmetic = "logic fn f(n: Nat, m: Nat, h: @(n < 0)) -> @(m < 5) { $ }\nfn main() {}\n";
+    let at_run_time = "fn f(n: u32, m: u32) needs(@(n < 3), @(5 < n)) { let h: @(m < 5) = $; }\n\
+         fn main() {}\n";
+    for text in [in_an_arm, arithmetic, at_run_time] {
+        std::fs::write(&path, text.replace('$', "_")).unwrap();
+        let out = check(&path, &[]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{text}");
+        assert!(err.contains("error[P0312]"), "{err}");
+        assert!(err.contains(advice), "{err}");
+        std::fs::write(&path, text.replace('$', "unreachable(_)")).unwrap();
+        let out = check(&path, &[]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    // facts that agree get the general advice
+    std::fs::write(
+        &path,
+        "logic fn f(n: Nat, h: @(n < 7)) -> @(n < 5) { _ }\nfn main() {}\n",
+    )
+    .unwrap();
+    let out = check(&path, &[]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("error[P0312]"), "{err}");
+    assert!(!err.contains("unreachable"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

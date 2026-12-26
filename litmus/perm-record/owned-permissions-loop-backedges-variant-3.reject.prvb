@@ -7,7 +7,7 @@
         fn consume<k: Lifetime>(own: Alive<k>) -> u32 { abort!() } //~ error[P0224]: no local of type `Abort` is in scope for this call
         fn run<k: Lifetime>(again: bool) -> u32 needs(own: Alive<k>) gives(Alive<k>) {
             while again {
-                consume(own);
+                let _ = consume(own);
                 break;
             }
             7

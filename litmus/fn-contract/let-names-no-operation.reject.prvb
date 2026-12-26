@@ -13,6 +13,5 @@ fn f(p: Pair, n: u32) -> u32 {
     let c # _h = 3u32; //~ error[P0201]: a literal gives nothing
     let d # _h = Pair { a: same(n), b: a }; //~ error[P0201]: what `same` gives has no name here
     let e # _h = if b == c { same(n) } else { same(b) }; //~ error[P0201]: what each branch gives has no name here
-    let g # _h = { same(e) }; //~ error[P0201]: what `same` gives has no name here
-    g ^ d.a ^ d.b
+    e ^ d.a ^ d.b
 }

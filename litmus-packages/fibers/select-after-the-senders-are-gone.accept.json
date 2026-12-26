@@ -1,0 +1,14 @@
+{
+  "question": "Can a loop go on with its timer when nobody can send to its receiver any more?",
+  "spec": [
+    "select.first",
+    "select.source"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\nuse std::task::{First, Turns};\nuse std::time::Interval;\n\nfn count(mut inbox: Option<Receiver<u32>>, tick: &mut Interval) -> Result<u32, Stop> needs(&mut Suspend) {\n    let mut n = 0u32;\n    let mut turns = Turns::new();\n    while n < 100 {\n        match turns.select((&mut inbox, &mut tick))? {\n            First::A(Some(_)) => { n = n.wrapping_add(1); }\n            First::A(None) => { inbox = None; }        // it would be ready each time, and the loop never wait\n            First::B(_) => { n = n.wrapping_add(1); }\n        }\n    }\n    Ok(n)\n}\n"
+  }
+}

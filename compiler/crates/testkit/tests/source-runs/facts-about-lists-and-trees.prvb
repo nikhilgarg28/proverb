@@ -113,8 +113,8 @@ impl First for Queue {
 fn main() -> u32 needs(Heap, Abort) {
     let last = node(2, None);
     let _two: @(last.value === 2) = _;
-    let middle = node(30, Some(Box::new(last)));
-    let list = node(10, Some(Box::new(middle)));
+    let middle = node(30, Some(Box::new(last).or_abort()));
+    let list = node(10, Some(Box::new(middle).or_abort()));
     let ten = value(&list);
     let _is_ten: @(ten === 10) = _;
     sum(list)
