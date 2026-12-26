@@ -435,7 +435,7 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
         (
             "#[derive(Copy)] extern enum Choice { A, B }",
             "P0222",
-            "not supported yet",
+            "names the type of its tag",
         ),
     ] {
         let resolved = resolve(PackageSource::from_example(text));

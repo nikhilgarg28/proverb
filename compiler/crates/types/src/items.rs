@@ -2151,7 +2151,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 "there is no value to store a tag of",
             )
             .help("remove the attribute")
-        } else if most < usize::BITS && variants - 1 >> most != 0 {
+        } else if most < usize::BITS && (variants - 1) >> most != 0 {
             wrong(
                 format!("`{name}` has more variants than `{written}` has tags"),
                 "too small",
