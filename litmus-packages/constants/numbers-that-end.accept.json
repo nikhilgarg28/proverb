@@ -1,0 +1,13 @@
+{
+  "question": "May constants give a function numbers that come to an end?",
+  "spec": [
+    "gen.recursion",
+    "types.arg.const"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Ring<const N: usize> { buf: [u8; N] }\nimpl<const N: usize> Ring<N> {\n    const HALF: usize = N / 2;\n    fn levels() -> usize { if N > 1 { Ring<Self::HALF>::levels() } else { 0 } }\n}\nfn main() -> u32 { if Ring<64>::levels() == 0 { 0 } else { 1 } }\n"
+  }
+}
