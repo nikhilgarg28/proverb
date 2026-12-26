@@ -11771,10 +11771,8 @@ fn closure_needs_packages_reach_their_verdicts() {
         "key-leaves.reject.json",
         // one local closure as a closure type and as a trait's implementation
         "one-closure-two-ways.accept.json",
-        // what a stored closure uses is still inferred where it has no list
-        "stored-unlisted.reject.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("closure-needs", &pending), 18);
+    assert_eq!(packages_reach_their_verdicts("closure-needs", &pending), 19);
 }
 
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
@@ -13733,7 +13731,7 @@ fn save<F: Action>(f: F) -> Saved<F> { let alias = f; Saved { f: alias } }
 "#;
     for (body, code) in [
         (
-            "run([k] |x| { assert(x > 0u32); x.wrapping_add(k) })",
+            "run([k] |x| needs(&std::perm::Abort) { assert(x > 0u32); x.wrapping_add(k) })",
             "P0224",
         ),
         ("pass<bool>(41u32, [&k] |x| x.wrapping_add(k))", "P0200"),
@@ -13830,6 +13828,7 @@ fn callback_loans_nested_groups_across_backends() {
     w.write(
         "src/main.prvb",
         r#"
+use std::lifetime::Alive;
 fn read(x: &((u32, bool), u32)) -> u32 {
     if (x.0).1 { (x.0).0.wrapping_add(x.1) } else { 0u32 }
 }
@@ -13838,9 +13837,9 @@ fn main() -> u32 needs(Abort) {
     let inputs = ((10u32, true), 9u32);
     let a = forward(read, &inputs);
     let b = 20u32;
-    using a.lend() as r {
-        using b.lend() as s {
-            (3u32..4u32).map([r,s] |x| -> u32 x.wrapping_add(r.get()).wrapping_add(s.get()))
+    using<k> a.lend() as r {
+        using<j> b.lend() as s {
+            (3u32..4u32).map([r,s] |x| -> u32 needs(&Alive<k>, &Alive<j>) { x.wrapping_add(r.get()).wrapping_add(s.get()) })
                 .map(|x| x).rev().sum()
         }
     }
@@ -13952,6 +13951,40 @@ fn closures_list_facts() {
         "closure_facts",
         include_str!("../../elab/tests/closure-facts.prvb"),
     );
+}
+
+/// A closure uses nothing that it doesn't list (`fn.capture.all`), however
+/// it is used. The message says what to write.
+#[test]
+fn what_a_closure_does_not_list_is_named() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"unlisted\"\n");
+    let abort = "Write `needs(&Abort)` after its parameters";
+    let fact = "a closure knows only the facts that it lists";
+    for (body, said) in [
+        ("apply(|x| { assert!(x < 9); x })", abort),
+        ("let f = |x: u32| { assert!(x < 9); x }; f(1)", abort),
+        ("(0u32..3).map(|x| { assert!(x < 9); x }).sum()", abort),
+        (
+            "let n = 1u32; using n.lend() as r { (0u32..3).filter([r] |x| x < r.get()).sum() }",
+            "Write `needs(&Alive<..>)` after its parameters",
+        ),
+        ("let i = 1usize; apply([&xs, i] |x| xs[i])", fact),
+        ("let i = 1usize; apply([&xs, &i] |x| xs[i])", fact),
+    ] {
+        let program = |body: &str| {
+            format!(
+                "fn apply(f: |u32| -> u32) -> u32 {{ f(1) }}\n\
+                 fn run(xs: &[u32; 4]) -> u32 needs(&Abort) {{ {body} }}\n\
+                 fn main() -> u32 {{ 0 }}\n"
+            )
+        };
+        w.write("src/main.prvb", program(body));
+        let out = w.run(&["check"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains(said), "{body}: {}", text(&out));
+    }
 }
 
 /// What is wrong with a listed fact is said at the entry or at the proof.
@@ -14101,9 +14134,9 @@ fn callback_loans_scoped_mapper_requires_its_own_live_scope() {
     for (source, code) in [
         (
             r#"
-use std::lifetime::{Lifetime, Ref};
+use std::lifetime::{Alive, Lifetime, Ref};
 fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
-    (1u32..4u32).filter([r] |x| x < r.get()).rev().sum()
+    (1u32..4u32).filter([r] |x| needs(&Alive<k>) { x < r.get() }).rev().sum()
 }
 fn main() -> u32 { 0u32 }
 "#,
@@ -14111,9 +14144,9 @@ fn main() -> u32 { 0u32 }
         ),
         (
             r#"
-use std::lifetime::{Lifetime, Ref};
+use std::lifetime::{Alive, Lifetime, Ref};
 fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
-    std::iter::from_fn([r] || Some(r.get())).take(1).sum()
+    std::iter::from_fn([r] || needs(&Alive<k>) { Some(r.get()) }).take(1).sum()
 }
 fn main() -> u32 { 0u32 }
 "#,
@@ -14121,10 +14154,11 @@ fn main() -> u32 { 0u32 }
         ),
         (
             r#"
+use std::lifetime::Alive;
 fn main() -> u32 needs(Abort) {
     let n = 20u32;
-    let mapped = using n.lend() as r {
-        (0u32..2u32).map([r] |x| x.wrapping_add(r.get()))
+    let mapped = using<k> n.lend() as r {
+        (0u32..2u32).map([r] |x| needs(&Alive<k>) { x.wrapping_add(r.get()) })
     };
     mapped.sum()
 }
@@ -14133,11 +14167,11 @@ fn main() -> u32 needs(Abort) {
         ),
         (
             r#"
-use std::lifetime::{Lifetime, Ref};
+use std::lifetime::{Alive, Lifetime, Ref};
 fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
     let other = 1u32;
     using other.lend() as _ {
-        (0u32..2u32).map([r] |x| x.wrapping_add(r.get())).sum()
+        (0u32..2u32).map([r] |x| needs(&Alive<k>) { x.wrapping_add(r.get()) }).sum()
     }
 }
 fn main() -> u32 { 0u32 }
@@ -14146,11 +14180,11 @@ fn main() -> u32 { 0u32 }
         ),
         (
             r#"
-use std::lifetime::{Lifetime, Ref};
+use std::lifetime::{Alive, Lifetime, Ref};
 fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
     let n = 1u32;
-    using n.lend() as s {
-        (1u32..3u32).map([r,s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()))
+    using<j> n.lend() as s {
+        (1u32..3u32).map([r,s] |x| needs(&Alive<k>, &Alive<j>) { x.wrapping_add(r.get()).wrapping_add(s.get()) })
             .map(|x| x).rev().sum()
     }
 }

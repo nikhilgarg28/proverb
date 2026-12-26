@@ -100,7 +100,7 @@ impl SourceFile {
         proverb_syntax::lex::string_value(note.text(&self.text))
     }
 
-    pub fn source(&self) -> (&proverb_syntax::Tree, &str) {
+    pub fn source(&self) -> (&proverb_syntax::Tree, &proverb_syntax::SourceText) {
         (&self.parsed.tree, &self.text)
     }
 
