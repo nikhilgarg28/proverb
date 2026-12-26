@@ -16825,10 +16825,14 @@ impl<'a> Body<'a> {
             .iter()
             .map(|t| self.body_ty(node, *t))
             .collect::<R<Vec<_>>>()?;
-        if self.tys.env.semantic_access.contains(&path)
+        let env = self.tys.env;
+        let large = |st: &mut Store, u: &c::Ty| {
+            matches!(u, c::Ty::Logical { ty }
+                if trees::prop_of(st, ty).is_some_and(|s| env.large(&s)))
+        };
+        if env.semantic_access.contains(&path)
             && let Some(at) = types.windows(2).position(|w| {
-                matches!(&w[0], c::Ty::Logical { ty }
-                    if trees::prop_of(self.st, ty).is_some_and(|s| self.tys.env.large(&s)))
+                large(self.st, &w[0])
                     && matches!(&w[1], c::Ty::Named { args, indices, .. }
                         if args.is_empty() && indices.is_empty())
             })
@@ -16858,8 +16862,13 @@ impl<'a> Body<'a> {
         // and selects one; other calls list what their bounds need
         let member = self.tys.env.members.contains_key(&path);
         let met = callee.impls.first().filter(|_| member);
+        self.tys.stored_by(node, met)?;
         let selected = self.selected(node, met, &callee.types, &indices)?;
         let mut target = (self.tys).call_target(self.st, node, callee, types, indices, selected)?;
+        if target.types.iter().any(|u| large(self.st, u)) {
+            // Core has functions at ordinary types only (RFC 0159)
+            return unsupported(node, "generic code at a type that holds typed records");
+        }
         self.define_evidence(&mut target.evidence);
         Ok(target)
     }

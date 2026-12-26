@@ -289,6 +289,8 @@ struct Binder {
     /// the name, as an argument
     argument: Tokens,
     declaration: Tokens,
+    /// a type or a value of the logic
+    logical: bool,
 }
 
 // Reproduce the enclosing type parameters on the anonymous record and
@@ -332,8 +334,11 @@ impl<'a> Binders<'a> {
             let Some(name) = p.child(K::Ident) else {
                 return Self::default();
             };
+            let name_text = name.text(src);
+            let known = owner.generics.iter().find(|g| g.name == name_text);
             each.push(Binder {
-                name: name.text(src).to_string(),
+                name: name_text.to_string(),
+                logical: known.is_some_and(|g| g.logical || g.kind == GenericKind::Logical),
                 argument: Tokens::capture(name, src),
                 declaration: Tokens::capture(p, src),
             });
@@ -358,11 +363,12 @@ impl<'a> Binders<'a> {
         }
     }
 
-    /// Those that `code` mentions, and what their bounds mention: the
-    /// arguments of a closure's type (`mach.type`).
+    /// The arguments of a closure's type (`mach.type`): the run-time types,
+    /// and of the types and values of the logic those that `code` or a bound
+    /// of another argument mentions.
     fn mentioned(self, code: &[&Tokens]) -> Self {
         let mut kept: Vec<bool> = (self.each.iter())
-            .map(|p| code.iter().any(|t| t.mentions(&p.name)))
+            .map(|p| !p.logical || code.iter().any(|t| t.mentions(&p.name)))
             .collect();
         loop {
             let more = (0..kept.len()).find(|&i| {

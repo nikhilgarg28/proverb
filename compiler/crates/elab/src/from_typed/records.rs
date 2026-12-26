@@ -31,27 +31,41 @@ impl<'e> Types<'e> {
     /// An error at `node` where the type `ty` that the generic item `of` is
     /// given names records.
     pub(super) fn stored(&self, node: t::NodeId, ty: t::TyId, of: &str) -> R<()> {
+        self.taken(node, ty, Some(of))
+    }
+
+    /// [`Self::stored`] for what the implementation that `met` selects is
+    /// given, which the program doesn't name.
+    pub(super) fn stored_by(&self, node: t::NodeId, met: Option<&t::ImplRef>) -> R<()> {
+        let Some(t::ImplRef::Impl { args, .. }) = met else {
+            return Ok(());
+        };
+        (args.iter()).try_for_each(|u| self.taken(node, *u, None))
+    }
+
+    fn taken(&self, node: t::NodeId, ty: t::TyId, of: Option<&str>) -> R<()> {
         let Some(names) = self.names_records(ty) else {
             return Ok(());
         };
+        // callers give an ordinary type (`Body::target`)
         if names.holds == Holds::Perhaps && self.limited(names.value.ty) {
-            return unsupported(
-                node,
-                "a type parameter limited to types without typed records",
-            );
+            return Ok(());
         }
-        let of = of.rsplit("::").next().unwrap_or(of);
+        let so = match of.map(|of| of.rsplit("::").next().unwrap_or(of)) {
+            Some(of) => format!("it can't be given to `{of}`"),
+            None => "generic code can't take it".into(),
+        };
         let holds = match names.holds {
             Holds::Yes => "holds",
             _ => "may hold",
         };
         let message = match self.of_closure(names.ty) {
             true => format!(
-                "this closure uses `{}`, which {holds} typed records, so it can't be given to `{of}`",
+                "this closure uses `{}`, which {holds} typed records, so {so}",
                 self.spelled_value(names.value)
             ),
             false => format!(
-                "`{}` has an argument that {holds} typed records, so it can't be given to `{of}`",
+                "`{}` has an argument that {holds} typed records, so {so}",
                 self.spelled(names.ty)
             ),
         };
@@ -193,8 +207,7 @@ impl<'e> Types<'e> {
 
     /// Whether the signature of the function declared here stores a value of a
     /// type that has a value of the type `of` as its argument. That limits
-    /// `of` to ordinary types (`logic.level.param`), which callers are not
-    /// held to yet.
+    /// `of` to ordinary types (`logic.level.param`).
     fn limited(&self, of: t::TyId) -> bool {
         let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.d.kind else {
             return true;

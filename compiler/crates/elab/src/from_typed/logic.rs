@@ -4653,44 +4653,27 @@ impl Types<'_> {
     }
 
     /// The five terms of the associated type `n` of the implementation
-    /// `path` at the arguments `args` ([`Env::assoc_terms`]), as
-    /// [`Self::witness_selected`] instantiates its witness.
+    /// `path` selected at the type `at` with the arguments `args`
+    /// ([`Env::assoc_terms`]), as [`Self::witness_selected`] instantiates its
+    /// witness.
+    #[expect(clippy::too_many_arguments)]
     fn assoc_terms_selected(
         &self,
         node: t::NodeId,
         path: &str,
+        at: t::TyId,
         args: &[t::TyId],
         impls: &[t::ImplRef],
         interface: Option<&str>,
         n: &str,
     ) -> R<[c::TmTree; 5]> {
-        let Some(terms) = self
-            .env
-            .assoc_terms
-            .get(path)
-            .and_then(|ts| ts.iter().find(|(m, _)| m == n))
-        else {
+        let found = self.env.assoc_terms.get(path);
+        let Some((_, terms)) = found.and_then(|ts| ts.iter().find(|(m, _)| m == n)) else {
             return unsupported(node, "an implementation without an associated type");
         };
-        let terms = terms.1.clone();
-        if args.is_empty() {
-            return Ok(terms);
-        }
-        let callee = t::Callee {
-            agree: vec![],
-            outputs: vec![],
-            item: self.d.path,
-            types: args.to_vec(),
-            logical: vec![],
-            impls: impls.to_vec(),
-        };
-        let vals = self.generic_args(node, path, &callee, interface)?;
-        let vars = self.own_generic_vars(path);
-        if vars.len() != vals.len() {
-            return unsupported(node, "a generic implementation at these arguments");
-        }
-        let inst: Vec<(String, c::TmTree)> = vars.into_iter().zip(vals).collect();
-        Ok(terms.map(|u| super::holes::subst_under(&u, &inst)))
+        let terms = terms.each_ref();
+        let out = self.at_selected(node, path, &[at], args, impls, interface, &terms)?;
+        Ok(out.try_into().expect("a term for each"))
     }
 
     /// What meets a trait's `where` bound `w` at an implementation
@@ -9393,7 +9376,7 @@ impl Types<'_> {
                                 path, args, impls, ..
                             } => {
                                 let p = self.d.path_of(*path);
-                                self.assoc_terms_selected(node, p, args, impls, interface, n)?
+                                self.assoc_terms_selected(node, p, *u, args, impls, interface, n)?
                             }
                             t::ImplRef::Bound(by, ty) => {
                                 let Some(a) = self.bound_param(*ty) else {
@@ -9458,7 +9441,7 @@ impl Types<'_> {
                         if runtime_name {
                             for n in &open {
                                 out.extend(
-                                    self.assoc_terms_selected(node, p, args, impls, interface, n)?,
+                                    self.assoc_terms_selected(node, p, *u, args, impls, interface, n)?,
                                 );
                             }
                         } else {

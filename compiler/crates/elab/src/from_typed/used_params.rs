@@ -93,7 +93,10 @@ pub(super) fn of(
 ) -> (Vec<(String, UsedParams)>, Vec<(String, ExactParams)>) {
     // of each of its parameters in order, what is known to be used
     let mut used: Uses<'_> = Uses {
-        fns: fns.iter().map(|&(path, _, f)| (path, start(f))).collect(),
+        fns: fns
+            .iter()
+            .map(|&(path, d, f)| (path, start(d, f)))
+            .collect(),
         types: (types.iter())
             .map(|d| {
                 let path = d.path_of(d.path);
@@ -202,18 +205,23 @@ impl<'d> Uses<'d> {
 /// What `f` uses whatever its tree says, by parameter. A language item is a
 /// definition of Core's, over what its values are, or a part of a type's
 /// layout, or makes a record. A logic fn with neither a body nor a definition
-/// of Core's says something of the type itself. A bound's evidence is over its
-/// parameter.
-fn start(f: &t::FnDecl) -> Vec<Used> {
+/// of Core's says something of a type itself if no value that it takes or
+/// gives has the type in its own. A bound's evidence is over its parameter.
+fn start(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Used> {
     let lang = f.attrs.lang.as_deref();
     let layout = lang.is_some_and(|l| l.starts_with("layout."));
-    let exact = lang == Some("typed.record.mk") || (lang.is_none() && f.body.is_none());
+    let record = lang == Some("typed.record.mk");
+    let opaque = lang.is_none() && f.body.is_none();
+    let signed = |a: &str| {
+        let locals = f.locals.iter().map(|l| l.ty);
+        locals.chain([f.ret]).any(|ty| mentions(d, ty, a))
+    };
     let whole = (lang.is_some() && !layout)
         || f.decidable.is_some()
         || f.decreases.is_some()
         || !f.wheres.is_empty();
     let used = |q: &t::TyParam| {
-        if exact || q.logical || q.r#const {
+        if record || q.logical || q.r#const || (opaque && !signed(&q.name)) {
             Used::All
         } else if whole || !q.bounds.is_empty() {
             Used::Values
@@ -224,6 +232,21 @@ fn start(f: &t::FnDecl) -> Vec<Used> {
         }
     };
     f.type_params.iter().map(used).collect()
+}
+
+/// Whether the type `ty` has the type parameter `a` in it.
+fn mentions(d: &t::TypedDecl, ty: t::TyId, a: &str) -> bool {
+    let any = |tys: &[t::TyId]| tys.iter().any(|u| mentions(d, *u, a));
+    match d.ty(ty) {
+        t::Ty::Param(b) => a == b,
+        t::Ty::Ptr(u) | t::Ty::Slice(u) | t::Ty::Snap(u) => any(&[*u]),
+        t::Ty::Array { elem, .. } => any(&[*elem]),
+        t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => any(parts),
+        t::Ty::Adt { args, .. } | t::Ty::Assoc { args, .. } => any(args),
+        t::Ty::Arrow { param, ret } => any(&[*param, *ret]),
+        t::Ty::FnPtr { params, ret, .. } => any(params) || any(&[*ret]),
+        _ => false,
+    }
 }
 
 struct Walk<'a, K> {
