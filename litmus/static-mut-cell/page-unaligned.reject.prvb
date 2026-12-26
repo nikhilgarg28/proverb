@@ -1,0 +1,15 @@
+//~ question: Does a block become a MemBlock without a proof of its alignment?
+//~ spec: mem.block.raw
+//~ rfc: 0128
+
+use foundation::corp::Fresh;
+use foundation::mem::Loc;
+use std::mem::{INLINE, MemBlock, StaticCell};
+
+fn back<a: Loc>(
+    q: Ptr<u8>,
+    block: Fresh<a, 64, 16, INLINE>,
+    at: @(q.loc() === a),
+) -> StaticCell<MemBlock<64, 16>> {
+    MemBlock<64, 16>::from_raw<a>(q) //~ error[P0312]: nothing shows that `a` is aligned to 16
+}

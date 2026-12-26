@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "#[derive(Copy)]\npub struct Pair { a: u32, b: u32 }\n\n#[repr(u8)]\n#[derive(Copy)]\npub extern enum Item { Empty, Full(Pair) }\n"
+    "app/src/lib.prvb": "#[derive(Copy)]\npub struct Pair { a: u32, b: u32 }\n\n#[repr(C, u8)]\n#[derive(Copy)]\npub extern enum Item { Empty, Full(Pair) }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

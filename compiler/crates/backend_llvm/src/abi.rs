@@ -181,6 +181,11 @@ impl Abi {
             .map(|&(mode, t)| match mode {
                 Mode::Value => extension(t).to_string(),
                 _ if foreign => String::new(),
+                // The place of a `static mut` is written behind its `&`, and
+                // anyone can name it (`static.mut.handle`).
+                Mode::Shared if p.shared_writes(t) => {
+                    format!("dereferenceable({})", layouts[t.0].size)
+                }
                 Mode::Shared if borrowed_slice(mode, t) => "noalias readonly".into(),
                 Mode::Mutable if borrowed_slice(mode, t) => "noalias".into(),
                 Mode::Shared => {
