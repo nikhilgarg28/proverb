@@ -228,12 +228,12 @@ impl<T> Own<T> {
 ```
 
 r[foreign.own.cross]
-`Own<T>` and `Box<T>` cross as one pointer that is not null, and `Option` of
+`Own<T>` and `Box<T, A>` cross as one pointer that is not null, and `Option` of
 either as one pointer, null for `None`, as parameters and as results. Passing one
-gives it up. `T` of a crossing `Box<T>` is an object or a plain value of Proverb, or
-a type parameter where `foreign.callback` allows one, and the box is one of the
-global allocator. A function that takes a `Box<T>` back from foreign code is written
-and exported like any other; none is generated.
+gives it up. `T` of a crossing `Box` is an object or a plain value of Proverb, or
+a type parameter where `foreign.callback` allows one. `A` is any allocator, since only
+Proverb code frees the box. A function that takes a `Box` back from foreign code is
+written and exported like any other; none is generated.
 
 ## Results that may fail
 
@@ -277,7 +277,7 @@ import c "sort.h" {
 ```
 
 A context passed by borrow is lent for the call. One that foreign code keeps is
-passed as a `Box<C>`, and comes back as one to a callback that ends it.
+passed as a `Box<C, A>`, and comes back as one to a callback that ends it.
 
 r[foreign.callback.generic]
 A defined `extern fn` that is not exported by name may have type parameters, with
@@ -354,7 +354,7 @@ import c "loop.h" {
 
     trusted "keeps ctx, and calls due with it and the timer from loop_run"
     fn timer_start<id: Nat, t: ThreadId, C>(
-        of: &timer<id, t>, ctx: Box<C>,
+        of: &timer<id, t>, ctx: Box<C, Malloc>,
         due: extern fn(&mut C, &timer<id, t>) needs(&mut Timers<id>, &Current<t>),
     ) needs(&mut Timers<id>, &Current<t>);
     trusted "the timer is not due any more"
@@ -509,8 +509,8 @@ import c "loop.h" {
     trusted "runs what is posted, one after the other, until loop_quit"
     fn loop_run(l: &main_loop);                              // on the thread of the loop
     trusted "keeps ctx and done for loop_run; a lock guards the queue"
-    fn loop_post<t: ThreadId, C>(l: &main_loop<t>, ctx: Box<C>,
-                                 done: extern fn(Box<C>) needs(&Current<t>));   // on any
+    fn loop_post<t: ThreadId, C>(l: &main_loop<t>, ctx: Box<C, Malloc>,
+                                 done: extern fn(Box<C, Malloc>) needs(&Current<t>));   // on any
 }
 ```
 
@@ -531,7 +531,7 @@ The generated C header gives a name to what has none of its own in C:
 | the length of a slice `x` | the parameter `x_len` |
 
 In such a name, a scalar, a struct and an enum stand by their own name, `()` by
-`unit`, `Ptr<T>`, `Box<T>` and `Own<T>` by `Ptr_T`, `Box_T` and `Own_T`, `&T` and
+`unit`, `Ptr<T>`, `Box<T, A>` and `Own<T>` by `Ptr_T`, `Box_T` and `Own_T`, `&T` and
 `&mut T` by `Ref_T` and `RefMut_T`, a slice, a text, an `Option` and a `Result` by the
 names above, and a function pointer by `Fn` and the names of its parameters and
 result. What a pointer points to stands by `void` where it has no C type. A parameter whose name
@@ -609,6 +609,10 @@ whatever its signature is. The function:
   what it returns or passes on as an `Own` has none but those that
   `foreign.frame.shared` allows. Where the type of an object has a thread as an argument,
   the object is one that can be used there;
+- waits for nothing, such as a lock, a time or input, unless its `needs` block lists
+  `&mut Suspend`, and holds a lock while it waits only if that lists `&Deadlock` too.
+  RFC 0134 defines both, and this promise applies once it does. A lock that a function holds briefly, and never while it
+  waits, is not waiting: `malloc` may take its own;
 - keeps no pointer into what it is lent after it returns, except in a borrowed
   result or as `foreign.frame.kept` allows. What a borrowed result covers is live,
   and nothing changes it while the result is in use;
@@ -867,7 +871,8 @@ it ran alone is what `foreign.thread` and `foreign.caller` promise".
 
 `env.birth` gains: "A trusted declaration in any module may give an `Own<T>`
 (`foreign.own`) in its results or `gives`, since only foreign code knows that it made an
-object".
+object. The result of an imported function may be a `Box`, or an `Option` of one, since the
+function gives back one that it was given (`foreign.frame`)".
 
 `static.mut.globals` gains: "`acquire` and `release` are each one atomic step. If several
 threads acquire a static at once, one of them gets it, and what a thread wrote before a
