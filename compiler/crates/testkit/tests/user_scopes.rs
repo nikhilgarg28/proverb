@@ -150,13 +150,13 @@ fn a_block_holds_its_permission_again_at_every_exit() {
     for body in [
         // the same one back, another one, and one under a name
         "let _ = relay<t>(go); read<t>(&x)",
-        "eat<t>(go); issue<t>(); read<t>(&x)",
-        "eat<t>(go); let () # p = issue<t>(); x.v",
+        "let _ = eat<t>(go); issue<t>(); read<t>(&x)",
+        "let _ = eat<t>(go); let () # p = issue<t>(); x.v",
         // on each path of a join, and on each turn of a loop
         "if eat<t>(go) { issue<t>(); } else { issue<t>(); } read<t>(&x)",
         "while relay<t>(go) {} read<t>(&x)",
         // an early exit with it in hand
-        "if relay<t>(go) { return 1u32; } eat<t>(go); issue<t>(); x.v",
+        "if relay<t>(go) { return 1u32; } let _ = eat<t>(go); issue<t>(); x.v",
     ] {
         accepted(&program(&format!(
             "fn f(l: &Lock, go: bool) -> u32 {{ using<t> l as x {{ {body} }} }}"
@@ -164,17 +164,17 @@ fn a_block_holds_its_permission_again_at_every_exit() {
     }
     for (body, code) in [
         (
-            "eat<t>(go); if go { return 1u32; } issue<t>(); x.v",
+            "let _ = eat<t>(go); if go { return 1u32; } issue<t>(); x.v",
             "P0316",
         ),
-        ("while go { eat<t>(go); break; } x.v", "P0316"),
-        ("if go { eat<t>(go); } x.v", "P0311"),
+        ("while go { let _ = eat<t>(go); break; } x.v", "P0316"),
+        ("if go { let _ = eat<t>(go); } x.v", "P0311"),
         (
-            "eat<t>(go); let u = Turn { n: 1 }; issue<u>(); x.v",
+            "let _ = eat<t>(go); let u = Turn { n: 1 }; issue<u>(); x.v",
             "P0316",
         ),
         // what was used up is not there to be read with
-        ("eat<t>(go); let v = read<t>(&x); issue<t>(); v", "P0224"),
+        ("let _ = eat<t>(go); let v = read<t>(&x); issue<t>(); v", "P0224"),
     ] {
         rejected(
             &program(&format!(
@@ -187,7 +187,7 @@ fn a_block_holds_its_permission_again_at_every_exit() {
     rejected(
         &program(
             "fn f(l: &Lock, v: Option<u32>) -> Option<u32> {
-                using<t> l as _x { eat<t>(true); let n = v?; issue<t>(); Some(n) }
+                using<t> l as _x { let _ = eat<t>(true); let n = v?; issue<t>(); Some(n) }
             }",
         ),
         "P0316",
