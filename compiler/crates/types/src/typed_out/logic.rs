@@ -153,6 +153,12 @@ impl<'a> Emit<'a> {
     /// The type written at `syntax`, which checking found to be `ty`: a
     /// proof type takes its proposition from what is written.
     pub(super) fn written_ty(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<t::TyId> {
+        let id = self.read_written_ty(syntax, ty)?;
+        self.note_bounds(id, ty);
+        Ok(id)
+    }
+
+    fn read_written_ty(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<t::TyId> {
         let syntax = syntax.unparenthesized_type();
         if syntax.kind() == K::ProofType {
             return self.proof_ty(syntax);
@@ -176,15 +182,11 @@ impl<'a> Emit<'a> {
         {
             return self.written_ty(inner, ty);
         }
-        // An unknown length in the checker's compact array type is
-        // not itself a binder. Recover only a resolved const parameter.
         if syntax.kind() == K::ArrayType
-            && let Kind::Array(elem, None) = self.view.kind(ty)
-            && let Some(length) = syntax.child(K::PathExpr)
-            && let Some(id) = self.const_local(length)
+            && let Kind::Array(elem, len) = self.view.kind(ty)
             && let Some(written) = syntax.children().find(|c| c.kind().is_type_node())
         {
-            let len = t::LenKey::Param(self.locals[id.0 as usize].name.clone());
+            let len = self.length(syntax, len, None)?;
             let elem = self.written_ty(written, elem)?;
             return Ok(self.intern(t::Ty::Array { elem, len }));
         }
@@ -582,12 +584,30 @@ impl<'a> Emit<'a> {
     /// is, or an array's or slice's model, at a `Nat`, its proof that `i`
     /// is within the list to be found (`logic.index`).
     fn logic_index(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let parts: Vec<Node<'a>> = n.children().filter(|c| super::is_expr(c.kind())).collect();
+        let parts: Vec<_> = n.children().filter(|c| !c.is_token()).collect();
         let [base, idx] = parts[..] else {
             return unsupported(n, "an index with no base or no index");
         };
         if idx.kind() == K::RangeExpr {
-            return unsupported(n, "a range of a list in logical code");
+            let range = idx;
+            if range.child(K::DotDotEq).is_some() {
+                return unsupported(n, "an inclusive range in logical code");
+            }
+            let (lo, hi) = super::range_ends(range)?;
+            let base = self.term(base)?;
+            let start = lo.map(|v| self.term(v).map(Box::new)).transpose()?;
+            let end = hi.map(|v| self.term(v).map(Box::new)).transpose()?;
+            return Ok(t::Expr {
+                node: t::NodeId(n.index()),
+                ty: base.ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::IndexRange {
+                    base: Box::new(base),
+                    start,
+                    end,
+                    proof: None,
+                },
+            });
         }
         let Some(function) = self
             .resolved
@@ -662,6 +682,12 @@ impl<'a> Emit<'a> {
             {
                 t::ExprKind::FnItem(self.any_callee(n)?.1)
             }
+            // a logical constant: a call of it (`const.logical`)
+            K::PathExpr if self.calls_logic_fn(n) => t::ExprKind::Call {
+                callee: self.any_callee(n)?.1,
+                args: Vec::new(),
+                needs: Vec::new(),
+            },
             K::PathExpr | K::CallExpr if self.applied_prop(n).is_some() => {
                 let item = self.applied_prop(n).expect("checked above");
                 return self.prop_app(n, item, n.child(K::Args));
@@ -695,6 +721,88 @@ impl<'a> Emit<'a> {
                 }
                 kind
             }
+            // These operations preserve the snapshot. As for a field,
+            // project the result's model only after reading the bits.
+            K::CallExpr | K::MethodCall
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((
+                        crate::BuiltinOp::FloatFromBits | crate::BuiltinOp::FloatToBits,
+                        _
+                    ))
+                ) =>
+            {
+                return self.read(n);
+            }
+            K::MethodCall
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((crate::BuiltinOp::SnapshotValue, _))
+                ) =>
+            {
+                let recv = self.node(self.body.builtins[&n.index()].1);
+                t::ExprKind::LogicOp {
+                    op: t::LogicOp::SnapshotValue,
+                    args: vec![self.term(recv)?],
+                }
+            }
+            K::MethodCall
+                if let Some(&(
+                    op @ (crate::BuiltinOp::ArraySnapshots | crate::BuiltinOp::ArraySize),
+                    recv,
+                )) = self.body.builtins.get(&n.index()) =>
+            {
+                let proof = op == crate::BuiltinOp::ArraySize;
+                let kind = t::ExprKind::Builtin {
+                    name: if proof {
+                        "array.size"
+                    } else {
+                        "array.snapshots"
+                    }
+                    .into(),
+                    args: vec![self.term(self.node(recv))?],
+                };
+                if proof {
+                    let ty = self.proof_from_callee(n);
+                    return Ok(t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Proof,
+                        kind,
+                    });
+                }
+                kind
+            }
+            K::MethodCall
+                if let Some(&(
+                    op @ (crate::BuiltinOp::SequenceUpdate | crate::BuiltinOp::SequenceSplice),
+                    recv,
+                )) = self.body.builtins.get(&n.index()) =>
+            {
+                let args: Vec<_> = n
+                    .child(K::Args)
+                    .into_iter()
+                    .flat_map(|a| a.children())
+                    .filter(|c| !c.is_token())
+                    .collect();
+                let (start, end, value) = match (op, args.as_slice()) {
+                    (crate::BuiltinOp::SequenceUpdate, [i, x]) => (*i, None, *x),
+                    (crate::BuiltinOp::SequenceSplice, [lo, hi, xs]) => (*lo, Some(*hi), *xs),
+                    _ => return unsupported(n, "a malformed sequence update"),
+                };
+                let base = self.term(self.node(recv))?;
+                return Ok(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty: base.ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::SequenceWrite {
+                        base: Box::new(base),
+                        start: Box::new(self.term(start)?),
+                        end: end.map(|v| self.term(v).map(Box::new)).transpose()?,
+                        value: Box::new(self.term(value)?),
+                    },
+                });
+            }
             K::MethodCall if self.builtin_len(n).is_some() => {
                 let recv = self.builtin_len(n).expect("checked above");
                 t::ExprKind::Len {
@@ -720,7 +828,7 @@ impl<'a> Emit<'a> {
                         kind,
                     });
                 }
-                kind
+                self.decided_call(n, kind)?
             }
             K::StructExpr => self.logic_struct(n)?,
             K::TupleExpr => t::ExprKind::Tuple(
@@ -754,6 +862,10 @@ impl<'a> Emit<'a> {
                 Some(p) => t::ExprKind::Decide(Box::new(self.term(p)?)),
                 None => return unsupported(n, "`decide!` without a proposition"),
             },
+            K::ClassicalExpr => match n.children().find(|c| !c.is_token()) {
+                Some(p) => t::ExprKind::Classical(Box::new(self.term(p)?)),
+                None => return unsupported(n, "`classical!` without a proposition"),
+            },
             K::NamesExpr => self.names(n)?,
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),
@@ -780,7 +892,7 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether the typer typed `n` a proof.
-    fn is_proof(&self, n: Node<'a>) -> bool {
+    pub(super) fn is_proof(&self, n: Node<'a>) -> bool {
         self.body
             .exprs
             .get(&n.index())
@@ -1229,7 +1341,13 @@ impl<'a> Emit<'a> {
         ) else {
             return unsupported(init, "a name bound outside this declaration");
         };
-        let ty = self.ty(init, local.ty)?;
+        // A proof's checked kind no longer carries its proposition.
+        // Read it from the binder, just as an explicit field expression does.
+        let ty = if self.view.kind(local.ty) == Kind::Proof {
+            self.locals[id.0 as usize].ty
+        } else {
+            self.ty(init, local.ty)?
+        };
         let node = t::NodeId(name.index());
         if self.view.kind(local.ty).logical() {
             let role = self.role(ty);
@@ -1313,26 +1431,35 @@ impl<'a> Emit<'a> {
         })
     }
 
-    fn const_local(&self, n: Node<'_>) -> Option<t::LocalId> {
-        let Def::Local(l) = self.def_of_path(n)? else {
-            return None;
-        };
-        self.generics
+    /// The name of the const parameter declared at `decl`, as its `TyParam`
+    /// has it.
+    pub(super) fn const_name(&self, decl: u32) -> Option<String> {
+        let i = self
+            .generics
             .iter()
-            .find(|g| g.decl == l.decl && g.kind == crate::items::GenericKind::Const)?;
-        self.local_index.get(&l.decl).copied()
+            .position(|g| g.decl == decl && g.kind == crate::items::GenericKind::Const)?;
+        Some(super::param_name(self.generics, i))
+    }
+
+    /// The const parameter declared at `decl`, read at `node` in logical
+    /// code: its number (`types.param.const.value`).
+    pub(super) fn const_term(&mut self, node: u32, decl: u32) -> Option<t::Expr> {
+        let name = self.const_name(decl)?;
+        Some(t::Expr {
+            node: t::NodeId(node),
+            ty: self.intern(t::Ty::Nat),
+            role: t::Role::Term,
+            kind: t::ExprKind::ConstParam(name),
+        })
     }
 
     /// A name or field read in logical code: a logical value as it is, a
     /// runtime one as its model (`logic.capture`).
     fn read(&mut self, n: Node<'a>) -> R<t::Expr> {
-        if let Some(id) = self.const_local(n) {
-            return Ok(t::Expr {
-                node: t::NodeId(n.index()),
-                ty: self.locals[id.0 as usize].ty,
-                role: t::Role::Term,
-                kind: t::ExprKind::Local(id),
-            });
+        if let Some(Def::Local(l)) = self.def_of_path(n)
+            && let Some(term) = self.const_term(n.index(), l.decl)
+        {
+            return Ok(term);
         }
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression the compiler could not type");
@@ -1387,12 +1514,15 @@ impl<'a> Emit<'a> {
 
     /// The model of a runtime type, where this stage computes it: `Nat`
     /// for an unsigned integer and `char`, `Int` for a signed integer,
-    /// `bool` for `bool`. `None` for a logical type.
+    /// `bool` and a raw pointer as they are. `None` for a logical type.
     fn model_ty(&mut self, at: Node<'a>, ty: crate::ty::Ty) -> R<Option<t::TyId>> {
         let m = match self.view.kind(ty) {
             Kind::Int(i) if i.signed() => t::Ty::IntLogic,
             Kind::Int(_) | Kind::Char => t::Ty::Nat,
+            Kind::Float(w) => t::Ty::Float { width: w as u32 },
             Kind::Bool => t::Ty::Bool,
+            // a raw pointer is read as itself: its address and its location
+            Kind::Std(crate::ty::Std::Ptr, _) => return Ok(Some(self.ty(at, ty)?)),
             k if k.logical() => return Ok(None),
             Kind::Param(i) if self.generics.get(i as usize).is_some_and(|g| g.logical) => {
                 return Ok(None);
@@ -1485,12 +1615,19 @@ impl<'a> Emit<'a> {
         field: u32,
         ty: crate::ty::Ty,
     ) -> R<t::Expr> {
-        let name = match self
+        // a snapshot's field is the field of the value it snapshots
+        let base_kind = self
             .body
             .exprs
             .get(&base.index())
-            .map(|&b| self.view.kind(b))
-        {
+            .map(|&b| match self.view.kind(b) {
+                Kind::Std(crate::ty::Std::Snap, l) => match self.view.list(l) {
+                    [inner] => self.view.kind(*inner),
+                    _ => Kind::Unknown,
+                },
+                kind => kind,
+            });
+        let name = match base_kind {
             Some(Kind::Adt(item, _)) => self
                 .sigs
                 .adts
@@ -1661,6 +1798,13 @@ impl<'a> Emit<'a> {
             written.push(recv);
             params.push(self_ty);
             modes.push(sig.receiver.map_or(Mode::Val, |(m, _)| m));
+        } else if let (Some((mode, _)), Some(self_ty)) =
+            (sig.receiver, sig.written_receiver.or(sig.self_ty))
+        {
+            // a method called by its path, `Self::ready(self)`: the
+            // receiver is the first argument written
+            params.push(self_ty);
+            modes.push(mode);
         }
         written.extend(
             n.child(K::Args)
@@ -1698,6 +1842,31 @@ impl<'a> Emit<'a> {
                     .is_some_and(|t| logical(self.view.kind(*t))),
                 k => logical(k),
             };
+            // a run-time value passed where a snapshot is taken
+            // (`self: Snap<Self>`) is passed as its snapshot, the value as
+            // run-time code reads it (`types.logical.snapshot`)
+            let is_snap = |k: Kind| matches!(k, Kind::Std(crate::ty::Std::Snap, _));
+            if is_snap(self.view.kind(p))
+                && m == Mode::Val
+                && self
+                    .body
+                    .exprs
+                    .get(&a.index())
+                    .is_some_and(|&t| !is_snap(self.view.kind(t)) && !self.view.kind(t).logical())
+            {
+                let was = std::mem::replace(&mut self.logic, false);
+                let inner = self.value(a);
+                self.logic = was;
+                let inner = inner?;
+                let ty = self.intern(t::Ty::Snap(inner.ty));
+                args.push(t::Expr {
+                    node: t::NodeId(a.index()),
+                    ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Snap(Box::new(inner)),
+                });
+                continue;
+            }
             // a struct written in logic is built there, as a logical
             // value: its fields are terms (a closure among them)
             let built = m == Mode::Val && a.kind() == K::StructExpr;
@@ -1782,6 +1951,27 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// `call`, the call at `n`, with the decider that `decide!` takes for it
+    /// where its fn has `#[decidable(p)]` (`logic.decide.fn.proof`).
+    fn decided_call(&mut self, n: Node<'a>, call: t::ExprKind) -> R<t::ExprKind> {
+        let site = crate::check::decider_site(n).filter(|s| self.body.calls.contains_key(s));
+        let Some(site) = site else {
+            return Ok(call);
+        };
+        let tree = &self.resolved.world.file(self.file).parsed.tree;
+        let (_, by) = self.any_callee(tree.node(site))?;
+        let call = t::Expr {
+            node: t::NodeId(n.index()),
+            ty: self.intern(t::Ty::Prop),
+            role: t::Role::Prop,
+            kind: call,
+        };
+        Ok(t::ExprKind::Decided {
+            call: Box::new(call),
+            by,
+        })
+    }
+
     fn logic_binary(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         use t::LogicOp as L;
         let mut operands = n.children().filter(|c| !c.is_token());
@@ -1789,17 +1979,23 @@ impl<'a> Emit<'a> {
             return unsupported(n, "an operator with a missing operand");
         };
         // an operator on operands other than numbers: its trait's member
-        // (`ops.trait.logic`)
+        // (`ops.trait.logic`), or what decides an equation in `decide!`
+        // (`logic.decide.forms`)
         if self.body.calls.contains_key(&n.index()) {
             let (sig, callee) = self.any_callee(n)?;
             let args = vec![self.term(a)?, self.term(b)?];
-            let needs = self.call_needs(n, sig, &callee.types)?;
-            let call = t::ExprKind::Call {
-                callee,
-                args,
-                needs,
+            let token = self.operator_token(n);
+            let call = if matches!(token, Some("===" | "!==")) {
+                t::ExprKind::Same { callee, args }
+            } else {
+                let needs = self.call_needs(n, sig, &callee.types)?;
+                t::ExprKind::Call {
+                    callee,
+                    args,
+                    needs,
+                }
             };
-            if self.operator_token(n) == Some("!=") {
+            if matches!(token, Some("!=" | "!==")) {
                 return Ok(t::ExprKind::LogicOp {
                     op: L::Not,
                     args: vec![t::Expr {
@@ -1949,11 +2145,15 @@ impl<'a> Emit<'a> {
                     .tree
                     .node(link.key);
                 let (sig, callee) = self.any_callee(site)?;
-                let needs = self.call_needs(site, sig, &callee.types)?;
-                t::ExprKind::Call {
-                    callee,
-                    args,
-                    needs,
+                if link.op == "===" {
+                    t::ExprKind::Same { callee, args }
+                } else {
+                    let needs = self.call_needs(site, sig, &callee.types)?;
+                    t::ExprKind::Call {
+                        callee,
+                        args,
+                        needs,
+                    }
                 }
             } else {
                 let op = match link.op.as_str() {
@@ -2052,7 +2252,10 @@ impl<'a> Emit<'a> {
             let Some(local) = self.body.locals.get(&name.index()).copied() else {
                 return unsupported(name, "a binding the compiler could not type");
             };
-            let ty = self.ty(name, local.ty)?;
+            let ty = match p.proof_annotation() {
+                Some(pt) => self.proof_ty(pt)?,
+                None => self.ty(name, local.ty)?,
+            };
             binders.push(self.declare(name, name.text(self.text), ty, false));
         }
         let Some(body) = n

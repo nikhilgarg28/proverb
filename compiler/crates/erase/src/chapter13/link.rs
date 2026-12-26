@@ -26,19 +26,11 @@ pub(super) fn shard(inst: &Instance) -> u8 {
 pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) -> Result<Lowered> {
     let shared = !inst.types.is_empty()
         && matches!(inst.key, InstanceKey::Function { .. })
-        && policy.compile(cx, &inst.name) == Compile::Shared;
+        && policy.compile(cx, inst) == Compile::Shared;
     let mut item = lower(cx, inst, shared).map_err(|mut e| {
         e.function = Some(inst.name.clone());
         e
     })?;
-    if item
-        .slots
-        .callees
-        .iter()
-        .any(|callee| callee.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH))
-    {
-        return Err(unbounded(&inst.name));
-    }
     if !matches!(&inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
         item.slots.generated_symbol = Some(inst.key.symbol());
     }
@@ -231,7 +223,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
         let mut item = recipe.item;
         item.ty = types.runtime(&recipe.types[item.ty.0])?;
         for word in &mut item.init {
-            if let Operand::SizeOf(t) | Operand::AlignOf(t) = word {
+            if let Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) = word {
                 *t = types.runtime(&recipe.types[t.0])?;
             }
         }
@@ -313,6 +305,9 @@ fn to_ty(t: &RTy) -> Ty {
             ret: Box::new(to_ty(r)),
         },
         RTy::Never => Ty::Never,
+        RTy::Const(n) => Ty::Const {
+            arg: c::Len::Lit { n: *n },
+        },
         RTy::Erased => Ty::Logical {
             ty: c::LogicalTy::None,
         },
@@ -423,6 +418,7 @@ impl<'a, 'p> Types<'a, 'p> {
             discard: false,
             has_erased_fields: false,
             fields: vec![],
+            align: None,
         });
         let mut fields = vec![];
         for (i, e) in parts.iter().enumerate() {
@@ -464,6 +460,7 @@ impl<'a, 'p> Types<'a, 'p> {
             RTy::Char => Type::Char,
             RTy::Float(w) => Type::Float(*w),
             RTy::Never => Type::Unit,
+            RTy::Const(_) => return Err(unsupported("a const argument where a type is needed")),
             RTy::Tuple(ts) if ts.is_empty() => Type::Unit,
             RTy::Ptr(e) => Type::Pointer(self.runtime(e)?),
             RTy::Array(e, n) => Type::Array(self.runtime(e)?, *n),
@@ -534,6 +531,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     discard: true,
                     has_erased_fields: false,
                     fields: vec![],
+                    align: None,
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
@@ -557,6 +555,10 @@ impl<'a, 'p> Types<'a, 'p> {
                         name: "drop".into(),
                         ty: drop,
                     },
+                    Field {
+                        name: "pointer".into(),
+                        ty: self.runtime(&RTy::Bool)?,
+                    },
                 ];
                 if *n > 0 {
                     fields.push(Field {
@@ -577,6 +579,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     discard: true,
                     has_erased_fields: false,
                     fields: vec![],
+                    align: None,
                 });
                 let mut fields = vec![];
                 for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
@@ -593,7 +596,13 @@ impl<'a, 'p> Types<'a, 'p> {
                     Box::new(RTy::unit()),
                 ))?;
                 for a in &trait_decl(self.cx, r#trait)?.assocs {
-                    for (w, ty) in [("size", word), ("align", word), ("drop", drop)] {
+                    let record = [
+                        ("size", word),
+                        ("align", word),
+                        ("drop", drop),
+                        ("pointer", self.runtime(&RTy::Bool)?),
+                    ];
+                    for (w, ty) in record {
                         fields.push(Field {
                             name: format!("{a}.{w}"),
                             ty,
@@ -605,6 +614,11 @@ impl<'a, 'p> Types<'a, 'p> {
             }
             RTy::Named { name, .. } => {
                 let ty = to_ty(t);
+                if let Ty::Named { args, .. } = &ty
+                    && too_large(args)
+                {
+                    return Err(ever_larger(format!("{name} is used at ever larger types")));
+                }
                 if let Some(decl) = self.cx.structs.get(name.as_str()) {
                     let s = self.program.structs.len();
                     let id = self.reserve(t, Type::Struct(s));
@@ -621,6 +635,7 @@ impl<'a, 'p> Types<'a, 'p> {
                         discard: decl.plain,
                         has_erased_fields: false,
                         fields: vec![],
+                        align: self.cx.declared_align(&ty),
                     });
                     let decl_fields = self.cx.struct_fields(&ty)?;
                     let mut fields = vec![];
@@ -880,42 +895,61 @@ pub(crate) fn mode(m: c::Mode) -> Mode {
     }
 }
 
-/// How deeply a type nests: 1 for a type with no type in it.
-fn ty_depth(t: &Ty) -> usize {
-    1 + match t {
-        Ty::Ptr { target } => ty_depth(target),
-        Ty::Any { body, .. } => ty_depth(body),
-        Ty::Array { elem, .. } | Ty::Slice { elem } => ty_depth(elem),
-        Ty::Tuple { elems, .. } => elems.iter().map(ty_depth).max().unwrap_or(0),
-        Ty::Named { args, .. } | Ty::Assoc { args, .. } => {
-            args.iter().map(ty_depth).max().unwrap_or(0)
+/// The deepest type argument that a declared type may take, and the most
+/// types one may be made of. A struct that holds itself at ever larger types
+/// has no end. The type checker rejects it (`gen.recursion`), but Core does
+/// not, so erasure stops here. The depth alone is no bound: `(T, T)` doubles
+/// a type and nests it only once more.
+const ARGUMENT_DEPTH: usize = 128;
+const ARGUMENT_SIZE: usize = 1 << 16;
+
+/// Whether a type argument is over either limit. It visits no more types
+/// than the limits allow.
+pub(super) fn too_large(args: &[Ty]) -> bool {
+    /// Whether `t` is within `depth`, taking the types it is made of from
+    /// `size`.
+    fn fits(t: &Ty, depth: usize, size: &mut usize) -> bool {
+        if depth == 0 || *size == 0 {
+            return false;
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => params
-            .iter()
-            .chain(std::iter::once(&**ret))
-            .map(ty_depth)
-            .max()
-            .unwrap_or(0),
-        _ => 0,
+        *size -= 1;
+        let mut part = |t: &Ty| fits(t, depth - 1, size);
+        match t {
+            Ty::Ptr { target } => part(target),
+            Ty::Any { body, .. } => part(body),
+            Ty::Array { elem, .. } | Ty::Slice { elem } => part(elem),
+            Ty::Tuple { elems, .. } => elems.iter().all(part),
+            Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().all(part),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                part(ret) && params.iter().all(part)
+            }
+            _ => true,
+        }
     }
+    args.iter()
+        .any(|t| !fits(t, ARGUMENT_DEPTH, &mut { ARGUMENT_SIZE }))
 }
 
-/// The deepest type argument an instance may take. A generic function that
-/// calls itself at ever larger types would ask for instances without end,
-/// so compiling it once per argument stops here.
-const INSTANCE_DEPTH: usize = 64;
-
-/// The error of an instance whose function asks for instances at ever
-/// larger types.
-fn unbounded(f: &str) -> crate::Error {
+/// The error of a program with a declared type at ever larger types.
+fn ever_larger(what: String) -> crate::Error {
     crate::Error {
         kind: crate::ErrorKind::Unsupported,
         function: None,
-        message: format!(
-            "{f} is called at ever larger types, so it cannot be compiled once per type"
-        ),
+        message: format!("{what}, so it cannot be compiled once per type"),
         path: vec![],
     }
+}
+
+#[test]
+fn type_arguments_are_bounded_in_depth_and_in_size() {
+    let nested = |n, grow: fn(Ty) -> Ty| [(0..n).fold(Ty::Bool, |t, _| grow(t))];
+    let slice = |t| Ty::Slice { elem: Box::new(t) };
+    assert!(!too_large(&nested(ARGUMENT_DEPTH - 1, slice)));
+    assert!(too_large(&nested(ARGUMENT_DEPTH, slice)));
+    // A pair of pairs: 2^n values under 2^n - 1 pairs.
+    let pair = |t: Ty| Ty::tuple(vec![t.clone(), t]);
+    assert!(!too_large(&nested(15, pair)));
+    assert!(too_large(&nested(16, pair)));
 }
 
 #[test]

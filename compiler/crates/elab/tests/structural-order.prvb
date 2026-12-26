@@ -1,0 +1,68 @@
+use std::logical::{PartialEquiv, Equiv};
+
+#[derive(Model(derive(PartialEquiv, Equiv)))]
+struct Tagged<T: ?Discard> {
+    value: u8,
+}
+
+use std::logical::{TotalOrder, ModelOf};
+use std::proof::Goal;
+
+impl<T: ?Discard + PartialEq + Eq> TotalOrder for ModelOf<Tagged<T>> {
+    logic fn le(a: Self, b: Self) -> Prop {
+        <Nat as TotalOrder>::le(a.value, b.value)
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        prove!(unfold!(<Self as TotalOrder>::le(a, a))) by <Nat as TotalOrder>::le_refl(a.value)
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        let parts = <Nat as TotalOrder>::le_decidable(a.value, b.value);
+        prove!(_) by |g: Goal| g.simplify(names!(<Self as TotalOrder>::le)).check()
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        let parts = <Nat as TotalOrder>::le_total(a.value, b.value);
+        prove!(_) by |g: Goal| g.simplify(names!(<Self as TotalOrder>::le)).check()
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        let ab: @(unfold!(<Self as TotalOrder>::le(a, b))) = ab;
+        let ba: @(unfold!(<Self as TotalOrder>::le(b, a))) = ba;
+        <Nat as TotalOrder>::le_antisym(a.value, b.value, ab, ba)
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        let parts = <Nat as TotalOrder>::le_of_equiv(a.value, b.value, eq);
+        prove!(_) by |g: Goal| g.simplify(names!(<Self as TotalOrder>::le)).check()
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        let ab: @(unfold!(<Self as TotalOrder>::le(a, b))) = ab;
+        let bc: @(unfold!(<Self as TotalOrder>::le(b, c))) = bc;
+        prove!(unfold!(<Self as TotalOrder>::le(a, c)))
+            by <Nat as TotalOrder>::le_trans(a.value, b.value, c.value, ab, bc)
+    }
+}
+
+logic fn client(a: ModelOf<Tagged<u8>>) -> @(<ModelOf<Tagged<u8>> as TotalOrder>::le(a, a)) {
+    <ModelOf<Tagged<u8>> as TotalOrder>::le_refl(a)
+}

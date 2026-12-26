@@ -1,0 +1,13 @@
+//~ question: Is a `Vec` that is never released rejected?
+//~ spec: mem.containers
+//~ rfc: 0090
+
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+fn main() needs(Heap, Abort) { //~ error[P0311]: a linear value would be discarded here
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    v.push(1);
+}
+
+//~ if-run: the buffer is never given back

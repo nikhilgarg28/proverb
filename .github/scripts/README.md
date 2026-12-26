@@ -2,7 +2,7 @@
 
 `validation_scope.py` keeps design proposals separate from implementation
 regressions. A design-only range may change spec/design, surface fixtures,
-documentation and CI tooling. Any compiler (including xtask), Lean, std,
+documentation, `spikes/` and CI tooling. Any compiler (including xtask), Lean, std,
 core-fixture or unrecognized path selects the full proposed corpus.
 
 For a design-only range, a detached worktree retains the proposed code but

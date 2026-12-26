@@ -1,0 +1,66 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+struct Wrap<T> { v: T }
+
+enum Opt { None, Some(bool) }
+
+#[plain]
+enum GOpt<T> { None, Some(T) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn relay<const N: usize>(x: (bool, [bool; N])) -> (result: val (bool, [bool; N])) {
+    return (copy x)
+}
+
+fn main<const N: usize, const M: usize>(o: (bool, [bool; 2])) -> (result: val (bool, [bool; 2])) {
+    var r: (bool, [bool; 2]);
+    r := relay<2>(copy o);
+    return (copy r)
+}

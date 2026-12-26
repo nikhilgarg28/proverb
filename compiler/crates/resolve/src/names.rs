@@ -41,6 +41,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Vec", "vec"),
     ("String", "text"),
     ("Box", "boxed"),
+    ("Malloc", "alloc"),
     ("Ptr", "mem"),
     ("size_of", "mem"),
     ("align_of", "mem"),
@@ -78,6 +79,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("check", "proof"),
     ("compute", "proof"),
     ("linear", "proof"),
+    ("search", "proof"),
     ("Lifetime", "lifetime"),
     ("Abort", "perm"),
     ("Heap", "perm"),
@@ -105,8 +107,6 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("char", "prim", Standing::Type),
     ("str", "prim", Standing::Type),
     ("Ptr", "mem", Standing::Type),
-    ("size_of", "mem", Standing::Function),
-    ("align_of", "mem", Standing::Function),
     ("Copy", "marker", Standing::Trait),
     ("Discard", "marker", Standing::Trait),
     ("Logical", "marker", Standing::Trait),
@@ -124,6 +124,7 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     (ANY.0, ANY.1, Standing::TypeAndConstructor),
     // the class of closed types and values (`gen.any.closed`)
     ("Closed", "marker", Standing::Trait),
+    ("Ambient", "marker", Standing::Trait),
 ];
 
 /// The trait value type former and the module of `std` that declares it.
@@ -134,14 +135,12 @@ pub const ANY: (&str, &str) = ("Any", "any");
 pub const PLANNED: &[(&str, &str, Standing)] = &[
     // `Seq` is ordinary library code (RFC 0020), not yet written.
     ("Seq", "logical", Standing::Type),
-    ("Vec", "vec", Standing::Type),
     ("VecIn", "vec", Standing::Type),
     ("String", "text", Standing::Type),
     ("StringIn", "text", Standing::Type),
     ("StaticStr", "text", Standing::Type),
     ("CStr", "text", Standing::Type),
     ("CString", "text", Standing::Type),
-    ("Box", "boxed", Standing::Type),
     ("PointsTo", "mem", Standing::Family),
     ("Uninit", "mem", Standing::Family),
     ("UninitRange", "mem", Standing::Family),
@@ -163,11 +162,7 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("offset", "mem", Standing::Function),
     ("cast", "mem", Standing::Function),
     ("with_cell", "mem", Standing::Function),
-    ("Allocator", "alloc", Standing::Trait),
-    ("System", "alloc", Standing::Type),
-    ("SYS", "alloc", Standing::Value),
     ("Block", "alloc", Standing::Family),
-    ("Raw", "alloc", Standing::Type),
     ("aligned_alloc", "alloc", Standing::Function),
     ("Lent", "lifetime", Standing::Type),
     ("Iterate", "iter", Standing::Trait),

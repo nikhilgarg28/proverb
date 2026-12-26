@@ -1,0 +1,10 @@
+//~ question: Does the left side of `&&` know its right side in a proposition of a run-time body?
+//~ spec: logic.facts.flow, logic.hole
+
+logic fn sub(a: Nat, b: Nat) -> Nat needs(@(b <= a)) { a - b }
+
+fn body(a: u32, b: u32) {
+    let _h: @(sub(a, b) === 1 && b <= a ==> b <= a) = _; //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}

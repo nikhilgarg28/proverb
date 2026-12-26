@@ -1,0 +1,16 @@
+{
+  "question": "Do facts carry between loans of an array at an unknown index of another?",
+  "spec": [
+    "core.check.call.part"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn find(m: &mut [[u32; 3]; 2], i: usize, key: u32) -> bool needs(@(i < 2)) {\n    m[i][..].sort();\n    m[i][..].binary_search(&key).is_ok()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove the condition required by this call"
+  }
+}

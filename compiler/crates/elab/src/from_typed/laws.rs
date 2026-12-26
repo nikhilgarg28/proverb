@@ -9,18 +9,20 @@
 //! each one step.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::kernel::Relations;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, shift, unshift};
+use proverb_core::proof_kernel::Definition;
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::order::Item;
 use super::search::prop_of;
-use super::term::{
-    Along, Tm, app, eq_at, head_const, konst, negation, pi, replace, spine, tm, visit,
-};
+use super::term::{Along, Tm, app, eq_at, head_const, konst, negation, pi, spine, tm, visit};
 
-const PARTIAL: &str = "std::logical::PartialEquiv.interface";
-const EQUIV: &str = "std::logical::Equiv.interface";
-const EXACT: &str = "std::logical::ExactEquiv.interface";
+const PARTIAL: &str = "foundation::logical::PartialEquiv.interface";
+const EQUIV: &str = "foundation::logical::Equiv.interface";
+const EXACT: &str = "foundation::logical::ExactEquiv.interface";
 
 /// The prefix of a law entry's name.
 pub(super) const LAW: &str = "$law.";
@@ -61,154 +63,244 @@ pub(super) fn entries(
     law_fields(k, st, &[], x, &name, &params, dict)
 }
 
-/// The core name of each relation trait, by its interface.
-fn trait_of(interface: &str) -> &str {
-    interface.strip_suffix(".interface").unwrap_or(interface)
+/// The relations of `program` and of the definitions `more`, each with its
+/// laws, as the witnesses of the equivalence traits' implementations give
+/// them: an implementation's own, or the definition that stands for one
+/// (`{implementation}.witness`).
+pub(super) fn relations<'a>(
+    st: &mut Store,
+    program: &'a c::Program,
+    more: impl IntoIterator<Item = &'a Definition>,
+) -> Relations {
+    let mut out = Relations::default();
+    for m in program.impls.iter() {
+        if [PARTIAL, EQUIV, EXACT].contains(&format!("{}.interface", m.r#trait).as_str()) {
+            relation_of(st, m.witness, &mut out);
+        }
+    }
+    for d in program.definitions.iter().chain(more) {
+        if d.name.ends_with(".witness")
+            && let Ok(id) = d.value.intern(st)
+        {
+            relation_of(st, c::terms::TmId(id), &mut out);
+        }
+    }
+    out
 }
 
-/// The law entries of each relation an `==` at a concrete type names in
-/// `goal` or in `l` (an implementation's `equiv`, applied): each law field
-/// of the witness of each relation trait that type implements, stated at
-/// that relation as written (`logic.hole.laws`).
+/// Adds to `out` what the witness `w`, open or a function of what it is
+/// open over, gives of the relation it is about.
+fn relation_of(st: &Store, mut w: Tm, out: &mut Relations) {
+    while let View::Lam { body, .. } = st.tm_view(w) {
+        w = body;
+    }
+    let Some(interface) = head_const(st, w).and_then(|f| f.strip_suffix(".mk")) else {
+        return;
+    };
+    let Some((laws, _)) = members(interface) else {
+        return;
+    };
+    let Some((params, fields)) = literal(st, w, interface) else {
+        return;
+    };
+    let relation = match (interface, &params[..], &fields[..]) {
+        (PARTIAL, _, [equiv, ..]) => Some(*equiv),
+        (_, [_, partial], _) => literal_field(st, *partial, PARTIAL, 0),
+        _ => None,
+    };
+    let Some((name, _, args)) = relation.and_then(|r| spine(st, r)) else {
+        return;
+    };
+    let found = out.entry(name.to_owned()).or_default();
+    found.generics = args.len();
+    for &(at, member) in laws {
+        if let Some(law) = head_const(st, fields[at])
+            && found.laws.iter().all(|(m, _)| *m != member)
+        {
+            found.laws.push((member, law.to_owned()));
+        }
+    }
+}
+
+/// How deep the evidence that a law asks for is built: an `Option` of an
+/// `Option` takes one step for each.
+const DEPTH: u32 = 16;
+
+/// The law entries of each implementation's relation that `goal` or `l`
+/// applies (`logic.hole.laws`), stated at that relation as written.
 pub(super) fn concrete_entries(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: Tm,
 ) -> Vec<Entry> {
+    let known = k.relations(|p| relations(st, p, []));
+    if known.is_empty() {
+        return vec![];
+    }
     let mut atoms: Vec<(Tm, Tm)> = vec![];
     for p in l.iter().filter_map(|(_, a)| prop_of(a)).chain([goal]) {
-        relations(st, p, &mut atoms);
+        applied(st, &known, p, &mut atoms);
     }
+    let known = Known { k, l, all: &known };
     let mut out = vec![];
-    if atoms.is_empty() {
-        return out;
-    }
-    // the kernel under the relations `l` holds on its type variables, so
-    // that a type written over them finds its implementation at them
-    let (scope, named) = held_relations(st, l);
-    let scoped;
-    let k = if scope.is_empty() {
-        k
-    } else {
-        scoped = k.scoped(k.scope.iter().cloned().chain(scope).collect());
-        &scoped
-    };
-    let rename =
-        |st: &mut Store, t: Tm| named.iter().fold(t, |t, &(x, y)| replace_term(st, t, x, y));
-    let witness = |st: &mut Store, x: Tm, interface: &str| {
-        let w = k.logical_witness(st, x, trait_of(interface))?;
-        Some(rename(st, w))
-    };
     for (n, (r, a)) in atoms.into_iter().enumerate() {
-        let Some((x, _)) = k.type_of(st, l, &a) else {
-            continue;
-        };
-        let Some(pe) = witness(st, x, PARTIAL) else {
-            continue;
-        };
-        // the relation the witness defines, which must be the one written
-        let Some(defined) = literal_field(st, pe, PARTIAL, 0) else {
-            continue;
-        };
-        if !k.same(st, l, &defined, &r) {
-            continue;
-        }
-        // the terms the witnesses spell as the program writes them: the
-        // relation's arguments, its type as `a` is declared
-        let mut written: Vec<(Tm, Tm)> = match (mk::spine(st, defined), mk::spine(st, r)) {
-            ((f, xs), (g, ys))
-                if head_const(st, f).is_some()
-                    && head_const(st, f) == head_const(st, g)
-                    && xs.len() == ys.len() =>
-            {
-                xs.into_iter().zip(ys).filter(|(x, y)| x != y).collect()
-            }
-            _ => vec![],
-        };
-        written.push((defined, r));
-        let ty = match declared(st, l, a) {
-            Some(t) => t,
-            None => {
-                let t = k.written_type(st, x, trait_of(PARTIAL));
-                rename(st, t)
-            }
-        };
-        written.push((x, ty));
-        // the largest first, a term the smaller ones are parts of
-        written.sort_by_key(|(x, _)| std::cmp::Reverse(size(st, *x)));
-        for interface in [PARTIAL, EQUIV, EXACT] {
-            let w = if interface == PARTIAL {
-                Some(pe)
-            } else {
-                witness(st, x, interface)
-            };
-            // a witness that names a definition not yet admitted, its own
-            // member among them, gives no laws (`logic.hole.laws`)
-            let Some(w) = w.filter(|w| k.type_of(st, l, w).is_some()) else {
+        let name = head_const(st, r).expect("the name of a relation");
+        for (member, _) in &known.all[name].laws {
+            let Some((x, proof)) = known.law(st, r, member, DEPTH) else {
                 continue;
             };
-            let name = format!(
-                "$c{n}.{}",
-                interface.rsplit("::").next().unwrap_or(interface)
-            );
-            for (e, prop, proof) in literal_entries(k, st, l, &name, interface, w) {
-                let mut prop = read_projections(st, prop, &mut FxMap::default());
-                for &(x, y) in &written {
-                    prop = replace_term(st, prop, x, y);
-                }
-                out.push((e, prop, proof));
-            }
+            // the type of the values as the program declares it
+            let x = declared(st, l, a).unwrap_or(x);
+            let Some(prop) = statement(st, member, x, r) else {
+                continue;
+            };
+            out.push((format!("{LAW}{member}.$c{n}"), prop, proof));
         }
     }
     out
 }
 
-/// The type variables `l` holds relation dictionaries for, each as a type
-/// parameter bounded by those relations, and how the terms the kernel
-/// writes for such a parameter (its model, and each bound's dictionary)
-/// are named in `l`.
-fn held_relations(
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-) -> (Vec<c::TyParam>, Vec<(Tm, Tm)>) {
-    let mut scope: Vec<c::TyParam> = vec![];
-    let mut named = vec![];
-    for (d, a) in l {
-        let Some((interface, _, args)) = prop_of(a).and_then(|ty| spine(st, ty)) else {
-            continue;
-        };
-        if members(interface).is_none() {
-            continue;
+/// The law `member` of the relation `r` on values of the type `x`.
+fn statement(st: &mut Store, member: &str, x: Tm, r: Tm) -> Option<Tm> {
+    // `r` has no free index: it reads the same under any binder
+    let at = |st: &mut Store, a: u32, b: u32| {
+        let (a, b) = (mk::bound(st, a), mk::bound(st, b));
+        mk::apps(st, r, [a, b])
+    };
+    let (values, held, end) = match member {
+        "refl" => (1, vec![], at(st, 0, 0)),
+        "symm" => (2, vec![at(st, 1, 0)], at(st, 1, 2)),
+        "trans" => (3, vec![at(st, 2, 1), at(st, 2, 1)], at(st, 4, 2)),
+        "exact" => {
+            let (a, b) = (mk::bound(st, 2), mk::bound(st, 1));
+            let eq = mk::c(st, "Eq", &[1]);
+            let same = mk::apps(st, eq, [x, a, b]);
+            (2, vec![at(st, 1, 0)], same)
         }
-        let interface = interface.to_owned();
-        // the type, then the dictionaries of the relation's supertraits
-        let Some(&ty) = args.first() else { continue };
-        let View::Var { x } = st.tm_view(ty) else {
-            continue;
+        _ => return None,
+    };
+    let domains = std::iter::repeat_n(x, values).chain(held);
+    let domains: Vec<Tm> = domains.collect();
+    let over = |t, d: Tm| mk::pi(st, d, t);
+    Some(domains.into_iter().rev().fold(end, over))
+}
+
+/// What the laws of a relation are looked up in: the relations known, and
+/// the context `l` whose dictionaries meet the bounds of a type parameter.
+struct Known<'a, 'p> {
+    k: &'a c::kernel::Kernel<'p>,
+    l: &'a [(String, c::LogicalTy)],
+    all: &'a Relations,
+}
+
+impl Known<'_, '_> {
+    /// The type of the values of the relation `r`, and the proof of its law
+    /// `member`: the law's definition at the generic arguments `r` is
+    /// written with, and at the evidence for what else it asks. One not yet
+    /// admitted, as inside the implementation that gives it, is no law.
+    fn law(&self, st: &mut Store, r: Tm, member: &str, depth: u32) -> Option<(Tm, Tm)> {
+        let (name, _, args) = spine(st, r)?;
+        let name = name.to_owned();
+        let (_, law) = self
+            .all
+            .get(&name)?
+            .laws
+            .iter()
+            .find(|(m, _)| *m == member)?;
+        let law = konst(st, law);
+        let (ty, _) = self.k.type_of(st, self.l, &law)?;
+        let (domains, end) = pis(st, ty);
+        // the binders of the law itself, after the generic ones, and how
+        // many of them come before the first `a == b`
+        let (own, before) = match member {
+            "refl" => (1, 1),
+            "symm" | "exact" => (3, 2),
+            "trans" => (5, 3),
+            _ => return None,
         };
-        let x = st.name(x).to_owned();
-        let bound = trait_of(&interface);
-        let at = scope.iter().position(|q| q.name == x).unwrap_or_else(|| {
-            named.push((mk::var(st, &c::kernel::model_name(&x)), ty));
-            scope.push(c::TyParam {
-                name: x.clone(),
-                bounds: vec![],
-                maybe_linear: true,
-                copy: false,
-                phantom: false,
-            });
-            scope.len() - 1
-        });
-        if scope[at].bounds.iter().all(|b| b.r#trait != bound) {
-            scope[at].bounds.push(c::Bound::new(bound));
-            named.push((
-                mk::var(st, &c::kernel::dict_name(&x, bound)),
-                mk::var(st, d),
-            ));
+        let generics = domains.len().checked_sub(own)?;
+        let under = generics + before;
+        // what `r` is written with says what the law is taken at
+        let mut at: Vec<Option<Tm>> = vec![None; generics];
+        let places = if args.is_empty() {
+            vec![]
+        } else {
+            let stated = domains.get(under).copied().unwrap_or(end);
+            let stated = read_projections(st, stated, &mut FxMap::default());
+            let (stated, ..) = binary(st, stated)?;
+            let (f, _, places) = spine(st, stated)?;
+            if f != name || places.len() != args.len() {
+                return None;
+            }
+            places
+        };
+        for (place, arg) in places.into_iter().zip(args) {
+            if let View::Bound { i } = st.tm_view(place)
+                && let Some(j) = under.checked_sub(1 + i as usize)
+                && let Some(slot) = at.get_mut(j)
+            {
+                slot.get_or_insert(arg);
+            }
         }
+        let mut values: Vec<Tm> = vec![];
+        for (j, value) in at.into_iter().enumerate() {
+            let value = match value {
+                Some(v) => v,
+                None => {
+                    let asked = instantiate_all(st, domains[j], &values);
+                    self.evidence(st, asked, depth.checked_sub(1)?)?
+                }
+            };
+            values.push(value);
+        }
+        let x = instantiate_all(st, domains[generics], &values);
+        Some((x, mk::apps(st, law, values)))
     }
-    (scope, named)
+
+    /// A dictionary of the type `asked`: one in scope, or an interface's
+    /// constructor at the evidence for each of its fields, which are the
+    /// laws of the relation it is about or its supertraits' dictionaries.
+    fn evidence(&self, st: &mut Store, asked: Tm, depth: u32) -> Option<Tm> {
+        let (name, _, params) = spine(st, asked)?;
+        let name = name.to_owned();
+        let interface = name.ends_with(".interface");
+        for (x, a) in self.l.iter().rev().filter(|_| interface) {
+            if let Some(t) = prop_of(a)
+                && head_const(st, t) == Some(&name)
+                && (t == asked || self.k.same(st, self.l, &t, &asked))
+            {
+                return Some(mk::var(st, x));
+            }
+        }
+        let mut fields = vec![];
+        if let (EQUIV | EXACT, [_, partial]) = (&*name, &params[..]) {
+            let r = self.relation(st, *partial)?;
+            for (_, member) in members(&name)?.0 {
+                fields.push(self.law(st, r, member, depth)?.1);
+            }
+        } else if interface && name != PARTIAL {
+            for field in self::fields(self.k, st, self.l, &name, &params)? {
+                let field = instantiate_all(st, field, &fields);
+                fields.push(self.evidence(st, field, depth.checked_sub(1)?)?);
+            }
+        }
+        // a trait that asks for nothing is met by an implementation alone
+        if fields.is_empty() {
+            return None;
+        }
+        let ctor = konst(st, &format!("{name}.mk"));
+        Some(mk::apps(st, ctor, params.into_iter().chain(fields)))
+    }
+
+    /// The relation of the `PartialEquiv` dictionary `partial`.
+    fn relation(&self, st: &mut Store, partial: Tm) -> Option<Tm> {
+        if let Some(r) = literal_field(st, partial, PARTIAL, 0) {
+            return Some(r);
+        }
+        let partial = self.k.whnf(st, self.l, &partial)?;
+        literal_field(st, partial, PARTIAL, 0)
+    }
 }
 
 /// The parameters and the fields of the written dictionary `dict` of the
@@ -228,51 +320,16 @@ fn literal_field(st: &Store, dict: Tm, name: &str, at: usize) -> Option<Tm> {
     literal(st, dict, name)?.1.get(at).copied()
 }
 
-/// The law entries of the written dictionary `dict` of the interface
-/// `name`, at the parameters it is written with.
-fn literal_entries(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    x: &str,
-    name: &str,
-    dict: Tm,
-) -> Vec<Entry> {
-    match literal(st, dict, name) {
-        Some((params, _)) => law_fields(k, st, l, x, name, &params, dict),
-        None => vec![],
-    }
-}
-
-/// The number of nodes of `t` written out, as far as a `u64` counts.
-fn size(st: &Store, t: Tm) -> u64 {
-    fn go(st: &Store, t: Tm, memo: &mut FxMap<Tm, u64>) -> u64 {
-        if let Some(&n) = memo.get(&t) {
-            return n;
-        }
-        let n = match st.tm_view(t) {
-            View::App { f: a, a: b }
-            | View::Pi { domain: a, body: b }
-            | View::Lam { domain: a, body: b } => {
-                let (a, b) = (go(st, a, memo), go(st, b, memo));
-                a.saturating_add(b).saturating_add(1)
-            }
-            _ => 1,
-        };
-        memo.insert(t, n);
-        n
-    }
-    go(st, t, &mut FxMap::default())
-}
-
-/// Each relation `R` applied as `R a b` in `t`, an implementation's
-/// `equiv` (not a dictionary's field), with `a`, each where it names none
-/// of `t`'s binders.
-fn relations(st: &mut Store, t: Tm, out: &mut Vec<(Tm, Tm)>) {
+/// Each of the relations `known` applied as `R a b` in `t`, at all its
+/// generic arguments, with `a`, each where it names none of `t`'s binders.
+fn applied(st: &mut Store, known: &Relations, t: Tm, out: &mut Vec<(Tm, Tm)>) {
     let mut found: Vec<(Tm, Tm, u32)> = vec![];
     visit(st, t, &mut |u, depth| {
         if let Some((r, a, _)) = binary(st, u)
-            && head_const(st, r).is_some_and(|name| name.ends_with("::equiv"))
+            && let Some(relation) = head_const(st, r)
+                .filter(|name| name.ends_with("::equiv"))
+                .and_then(|name| known.get(name))
+            && mk::spine(st, r).1.len() == relation.generics
         {
             found.push((r, a, depth));
         }
@@ -290,22 +347,11 @@ fn relations(st: &mut Store, t: Tm, out: &mut Vec<(Tm, Tm)>) {
     }
 }
 
-/// `t` with each `from` replaced by `to`, but for those inside a value.
-fn replace_term(st: &mut Store, t: Tm, from: Tm, to: Tm) -> Tm {
-    let mut targets: Vec<Tm> = vec![from];
-    replace(st, t, &|_, _| false, &mut |st, u, depth| {
-        while targets.len() <= depth as usize {
-            let next = shift(st, from, targets.len() as u32);
-            targets.push(next);
-        }
-        if u == targets[depth as usize] {
-            return Some(shift(st, to, depth));
-        }
-        match st.tm_view(u) {
-            View::App { .. } | View::Pi { .. } | View::Lam { .. } | View::ShapeTy { .. } => None,
-            _ => Some(u),
-        }
-    })
+/// The type `t` of a binder with the binders before it, all of them,
+/// replaced by `values`.
+fn instantiate_all(st: &mut Store, t: Tm, values: &[Tm]) -> Tm {
+    let each = values.iter().rev();
+    each.fold(t, |t, v| instantiate(st, t, *v))
 }
 
 /// The law entries of `dict`, of the relation trait's interface `name` at
@@ -609,109 +655,47 @@ fn related(st: &mut Store, refl: Tm, r: Tm, eq: Along) -> Tm {
     eq.forward(st, body, at_a)
 }
 
-/// The members of the implementations of the equivalence traits, grouped
-/// by the type they are for, each group with the relations its
-/// `PartialEquiv` implementation defines: a definition that names one of
-/// those relations is admitted after the group's members where it can be,
-/// so that the search finds the laws at that type (`logic.hole.laws`).
-pub(super) fn law_groups(st: &Store, impls: &[&c::Impl]) -> Vec<(Vec<String>, Vec<String>)> {
-    let mut groups: Vec<(String, Vec<String>, Vec<String>)> = vec![];
-    for m in impls {
-        if ![PARTIAL, EQUIV, EXACT]
-            .iter()
-            .any(|i| trait_of(i) == m.r#trait)
-        {
-            continue;
-        }
-        // the head, its parameters named by position
-        let sigma: Vec<(String, c::Ty)> = m
-            .type_params
-            .iter()
-            .enumerate()
-            .map(|(i, q)| {
-                (
-                    q.name.clone(),
-                    c::Ty::Param {
-                        name: format!("${i}"),
-                    },
-                )
-            })
-            .collect();
-        let key = format!("{:?}", m.ty.subst_types(&sigma));
-        let members: Vec<String> = c::terms::constants(st, m.witness)
-            .into_iter()
-            .filter(|n| n.contains("::"))
-            .collect();
-        let relations: Vec<String> = if m.r#trait == trait_of(PARTIAL) {
-            members
-                .iter()
-                .filter(|n| n.ends_with("::equiv"))
-                .cloned()
-                .collect()
-        } else {
-            vec![]
-        };
-        match groups.iter_mut().find(|(k, ..)| *k == key) {
-            Some((_, ms, rs)) => {
-                ms.extend(members);
-                rs.extend(relations);
-            }
-            None => groups.push((key, members, relations)),
-        }
+/// Adds the laws of each relation of `known` that `items` declare to the
+/// uses of a definition that names the relation, where the law does not
+/// itself come to use that definition: it is admitted after them where it
+/// can be, so that the search finds the laws (`logic.hole.laws`).
+pub(super) fn order_after_laws<'a>(items: &mut [Item<'a>], known: &'a Relations) {
+    let mut index: BTreeMap<&str, usize> = BTreeMap::new();
+    for (i, item) in items.iter().enumerate() {
+        index.extend(item.names.iter().map(|&n| (n, i)));
     }
-    groups
-        .into_iter()
-        .filter(|(_, _, rs)| !rs.is_empty())
-        .map(|(_, ms, rs)| (ms, rs))
-        .collect()
-}
-
-/// `uses`, each entry a definition's name and the names it uses, with the
-/// members of each law group added to the uses of a definition that names
-/// the group's relation, outside the group, where the member does not
-/// itself come to use that definition.
-pub(super) fn order_after_laws(
-    uses: &mut [(String, std::collections::BTreeSet<String>)],
-    groups: &[(Vec<String>, Vec<String>)],
-) {
-    use std::collections::{BTreeMap, BTreeSet};
-    if groups.is_empty() {
-        return;
-    }
-    let index: BTreeMap<String, usize> = uses
+    let mut ours: Vec<(&str, Vec<(&str, usize)>)> = known
         .iter()
-        .enumerate()
-        .map(|(i, (n, _))| (n.clone(), i))
+        .map(|(r, relation)| {
+            let laws = relation.laws.iter();
+            let laws = laws.filter_map(|(_, law)| Some((law.as_str(), *index.get(law.as_str())?)));
+            (r.as_str(), laws.collect())
+        })
+        .filter(|(_, laws): &(_, Vec<_>)| !laws.is_empty())
         .collect();
-    // whether `from` comes to use `to`
-    let reaches = |uses: &[(String, BTreeSet<String>)], from: usize, to: &str| {
+    ours.sort_unstable();
+    // whether the item `from` comes to use a name of the item `to`
+    let reaches = |items: &[Item<'_>], from: usize, to: usize| {
         let mut seen = BTreeSet::new();
         let mut stack = vec![from];
         while let Some(i) = stack.pop() {
-            if !seen.insert(i) {
-                continue;
+            if i == to {
+                return true;
             }
-            for u in &uses[i].1 {
-                if u == to {
-                    return true;
-                }
-                if let Some(&j) = index.get(u) {
-                    stack.push(j);
-                }
+            if seen.insert(i) {
+                stack.extend(items[i].uses.iter().filter_map(|u| index.get(u)));
             }
         }
         false
     };
-    for i in 0..uses.len() {
-        for (members, relations) in groups {
-            let name = uses[i].0.clone();
-            if members.contains(&name) || !relations.iter().any(|r| uses[i].1.contains(r)) {
+    for i in 0..items.len() {
+        for (relation, laws) in &ours {
+            if !items[i].uses.contains(relation) || laws.iter().any(|(_, j)| *j == i) {
                 continue;
             }
-            for m in members {
-                let Some(&j) = index.get(m) else { continue };
-                if !uses[i].1.contains(m) && !reaches(uses, j, &name) {
-                    uses[i].1.insert(m.clone());
+            for &(law, j) in laws {
+                if !items[i].uses.contains(law) && !reaches(items, j, i) {
+                    items[i].uses.insert(law);
                 }
             }
         }

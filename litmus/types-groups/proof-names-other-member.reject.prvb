@@ -1,0 +1,17 @@
+//~ question: May a proof field speak of all values of a type that contains the struct?
+//~ spec: types.group.snapshot
+//~ rfc: 0127
+
+use std::boxed::Box;
+use std::logical::Snap;
+
+#[derive(!Discard)]
+enum Expr { Lit(u32), Let(Box<Statement, Malloc>) }
+
+#[derive(!Discard)]
+struct Statement {
+    line: u32,
+    ok: @(forall |e: Snap<Expr>| e === e), //~ error[P0291]: `ok` is about `Expr`, which contains `Statement`
+}
+
+fn main() {}

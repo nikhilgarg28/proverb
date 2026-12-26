@@ -46,6 +46,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | copy {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.copy p) [(rp, .shr)]
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
+  | param {S n} : OperandUses S (.param n) []
   | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
@@ -59,15 +60,87 @@ inductive PartsOk (excl : Bool) : State Tm LT → List (Place Tm LT) → List (R
       PartsOk excl S qs rps Ts ts →
       PartsOk excl S (q :: qs) (rp :: rps) (T :: Ts) (t :: ts)
 
-def groupTerm (xs : List (CTy Tm LT × Tm)) : CTy Tm LT × Tm :=
-  let T := CTy.tuple (xs.map Prod.fst)
-  (T, K.tuple T (xs.map Prod.snd))
+/-- How a place passed by `&mut` is written after the call
+(`core.check.call.part`): the place that gets the fresh content, its type,
+and what the argument then holds, given that content. -/
+structure Lent (Tm LT : Type) where
+  place : RPlace Tm
+  ty : CTy Tm LT
+  final : Tm → Tm
+  /-- The place is an array that the argument, a range, covers. -/
+  whole : Bool := false
+
+/-- `p` is a range that covers the array at `rp`, of type `T`, and `f v` is
+its content where the array's is `v` (`core.check.element`). -/
+inductive Covers : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → (Tm → Tm) → Prop
+  | intro {S p rp U U' l t n o1 o2 w z lo hi pr} :
+      PlaceOk K D S p rp (.array U l) (.whole t) → K.elems (.array U l) t = some (U', n) →
+      OperandOk K D S o1 (.int w false z) lo S → OperandOk K D S o2 (.int w false z) hi S →
+      K.covers (K.indexModel w lo) (K.indexModel w hi) n = true →
+      Covers S (.range p o1 o2 pr) rp (.array U l)
+        (fun v => K.range (.array U l) v (K.indexModel w lo) (K.indexModel w hi) (K.indexFits w hi))
+
+/-- The write of a place `p`, resolved to `rp` of type `T`, passed by
+`&mut` (`core.check.call.part`): a range that covers an array gives the
+array a fresh content, and any other place gets one of its own type. -/
+inductive LentOk (S : State Tm LT) (p : Place Tm LT) (rp : RPlace Tm) (T : CTy Tm LT) :
+    Lent Tm LT → Prop
+  | whole {ra A f} : Covers K D S p ra A f →
+      LentOk S p rp T { place := ra, ty := A, final := f, whole := true }
+  | part : (∀ ra A f, ¬ Covers K D S p ra A f) →
+      LentOk S p rp T { place := rp, ty := T, final := id }
+
+/-- The writes of the parts of a tuple of places passed by `&mut`. -/
+inductive LentsOk (S : State Tm LT) : List (Place Tm LT) → List (RPlace Tm) → List (CTy Tm LT) →
+    List (Lent Tm LT) → Prop
+  | nil : LentsOk S [] [] [] []
+  | cons {p rp T l ps rps Ts ls} : LentOk K D S p rp T l → LentsOk S ps rps Ts ls →
+      LentsOk S (p :: ps) (rp :: rps) (T :: Ts) (l :: ls)
+
+/-- The fresh content of part `i` of a tuple of places, a component of the
+tuple's `v`. -/
+def lentPart (v : Tm) (i : Nat) : Tm := K.part v (.field (toString i))
+
+/-- The final content of a tuple of places of types `Ts` whose parts'
+fresh contents are the components of `v`: `v`, unless a part covers an
+array, when it is the tuple of what the parts hold. -/
+def lentTuple (Ts : List (CTy Tm LT)) (ls : List (Lent Tm LT)) (v : Tm) : Tm :=
+  if ls.any (·.whole) then K.tuple (.tuple Ts) (ls.mapIdx fun i l => l.final (lentPart K v i)) else v
+
+mutual
+/-- A shared tuple of places against the type `U` that the parameter has
+there, with its value (`core.check.place-tuple`,
+`core.check.place-tuple.proofs`). A tuple gives a place or a tuple of places
+for each component but a proof, and a term for each proof. A type with a
+logical component that is not a proof (`ps`) takes one place. -/
+inductive GroupOk (S : State Tm LT) : Grouped Tm (CTy Tm LT × Tm) → CTy Tm LT → Tm → Prop
+  | leaf {T U t} : K.convTy S.logic [] T U → GroupOk S (.leaf (T, t)) U t
+  | node {parts es U Us ps fs vs} :
+      D.norm U = .tuple Us ps → ps.length = (Us.filter (·.isLogical)).length →
+      D.fieldsOf (.tuple Us ps) = some fs →
+      GroupComps S {} fs parts es vs → GroupOk S (.node parts es) U (K.tuple (.tuple Us ps) vs)
+
+/-- The components `fs` of a shared tuple of places, in order, each at its
+type with the values before it in place of their names, as those of a tuple
+built by value are (`TupleComps`). -/
+inductive GroupComps (S : State Tm LT) : Inst Tm LT → List (String × CTy Tm LT) →
+    List (Grouped Tm (CTy Tm LT × Tm)) → List Tm → List Tm → Prop
+  | nil {σ} : GroupComps S σ [] [] [] []
+  | proof {σ f U fs parts e es vs A} :
+      K.substTy σ U = .logical A → K.hasType S.logic e A →
+      GroupComps S (σ.bind (fieldName f) e) fs parts es vs →
+      GroupComps S σ ((f, U) :: fs) parts (e :: es) (e :: vs)
+  | part {σ f U fs g parts v es vs} :
+      (K.substTy σ U).isLogical = false → GroupOk S g (K.substTy σ U) v →
+      GroupComps S (σ.bind (fieldName f) v) fs parts es vs →
+      GroupComps S σ ((f, U) :: fs) (g :: parts) es (v :: vs)
+end
 
 /-- The runtime arguments of a call against its parameters
 (`core.check.call`). Each parameter is bound to its argument's value. A
 place passed by `&mut` gets a fresh variable for its content after the
-call, bound to `final x`; the write of that variable to the place is
-returned, to be done when the call returns or the hold of an accessor call
+call, bound to `final x`, or, where the place covers an array, for the
+array's (`LentOk`); the write of that variable to the place is returned, to be done when the call returns or the hold of an accessor call
 is released. Every place used is returned for the overlap check, and,
 apart, the places passed by `&` or `&mut`: those an accessor call keeps
 held until its release. An operand passed by value is read or moved at the
@@ -85,12 +158,12 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
       ArgsOk S (.shr p :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws ((rp, .shr) :: used)
         ((rp, .shr) :: held)
-  | mut {S S2 p rp x T P t v as ps σ σ2 ws used held} :
+  | mut {S S2 p rp x T P t v l as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T (.whole t) → S.canWrite K rp → K.convTy S.logic [] T (K.substTy σ P) →
-      S.fresh v →
-      ArgsOk (S.addLogic [(v, K.snap T)]) as ps ((σ.bind x t).bind (finalName x) (K.var v))
-        S2 σ2 ws used held →
-      ArgsOk S (.mut p :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((rp, K.var v) :: ws)
+      LentOk K D S p rp T l → S.fresh v →
+      ArgsOk (S.addLogic [(v, K.snap l.ty)]) as ps
+        ((σ.bind x t).bind (finalName x) (l.final (K.var v))) S2 σ2 ws used held →
+      ArgsOk S (.mut p :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((l.place, K.var v) :: ws)
         ((rp, .mut) :: used) ((rp, .mut) :: held)
   /-- `core.check.place-tuple`: each part is read as a `&` argument; the
   tuple's type and content are its parts'. -/
@@ -100,22 +173,24 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       ArgsOk S as ps (σ.bind x (K.tuple (.tuple Ts) ts)) S2 σ2 ws used held →
       ArgsOk S (.shrs qs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
         (rps.map (·, .shr) ++ held)
-  | group {S S2 qs shape rps Ts ts x P as ps σ σ2 ws used held T t} :
+  | group {S S2 qs shape proofs rps Ts ts x P as ps σ σ2 ws used held g t} :
       PartsOk K D false S qs rps Ts ts →
-      groupPlaces (groupTerm K) shape (Ts.zip ts) = some (T, t) →
-      K.convTy S.logic [] T (K.substTy σ P) →
+      groupPlaces shape proofs (Ts.zip ts) = some g →
+      GroupOk K D S g (K.substTy σ P) t →
       ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
-      ArgsOk S (.group qs shape :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
+      ArgsOk S (.group qs shape proofs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
         (rps.map (·, .shr) ++ held)
   /-- Each part is written as a `&mut` argument; after the call part `i`
-  holds component `i` of the tuple's fresh content. -/
-  | muts {S S2 qs rps Ts ts x P v as ps σ σ2 ws used held} :
+  holds component `i` of the tuple's fresh content, or, where it covers an
+  array, the array does. -/
+  | muts {S S2 qs rps Ts ts ls x P v as ps σ σ2 ws used held} :
       PartsOk K D true S qs rps Ts ts →
-      K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) → S.fresh v →
-      ArgsOk (S.addLogic [(v, K.snap (.tuple Ts))]) as ps
-        ((σ.bind x (K.tuple (.tuple Ts) ts)).bind (finalName x) (K.var v)) S2 σ2 ws used held →
+      K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) → LentsOk K D S qs rps Ts ls → S.fresh v →
+      ArgsOk (S.addLogic [(v, K.snap (.tuple (ls.map (·.ty))))]) as ps
+        ((σ.bind x (K.tuple (.tuple Ts) ts)).bind (finalName x) (lentTuple K Ts ls (K.var v)))
+        S2 σ2 ws used held →
       ArgsOk S (.muts qs :: as) ((x, .mut, P) :: ps) σ S2 σ2
-        (rps.mapIdx (fun i rp => (rp, K.part (K.var v) (.field (toString i)))) ++ ws)
+        (ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws)
         (rps.map (·, .mut) ++ used) (rps.map (·, .mut) ++ held)
 
 /-- The logical arguments of a call against its `needs` block
@@ -448,8 +523,8 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   /-- `[o; n]`: more than one copy needs a `Copy` operand, and no copy at
   all would lose a value that is not. -/
   | repeated {S S1 o T t n} :
-      OperandOk K D S o T t S1 → (D.copy T ∨ n = 1) →
-      RValOk S (.repeated o n) (.array T (.lit n)) (K.repeated T t n) S1
+      OperandOk K D S o T t S1 → (D.copy T ∨ n = .lit 1) →
+      RValOk S (.repeated o n) (.array T n) (K.repeated T t n) S1
   /-- `core.check.len`. -/
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
@@ -563,14 +638,14 @@ def Place.noStatic : Place Tm LT → Bool
 /-- The operand names no static and takes no function's address. -/
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
-  | .const _ => true
+  | .const _ | .param _ => true
   | .fnAddr .. => false
 end
 
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
   | .shr p | .mut p => p.noStatic
-  | .group ps _ | .shrs ps | .muts ps => ps.all (·.noStatic)
+  | .group ps .. | .shrs ps | .muts ps => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool
   | .term _ => true
@@ -701,6 +776,24 @@ inductive RootedAll : State Tm LT → List (RPlace Tm × Mode) → List String �
       RootedAll S (e :: rest) (hs1 ++ hs2)
 end
 
+/-- Accessor results have no explicit apart argument. For two ranges of
+the same parent, an identical evaluated endpoint witnesses one side of
+`hi₁ ≤ lo₂ ∨ hi₂ ≤ lo₁` by reflexivity. Both ranges must already be in
+bounds. Compare the entire parent path, including any earlier ranges. -/
+def RPlace.adjacentRanges (a b : RPlace Tm) : Bool :=
+  match a.path.reverse, b.path.reverse with
+  | .range l h :: p, .range l' h' :: q =>
+    decide (a.root = b.root ∧ p = q ∧ (h = l' ∨ h' = l))
+  | _, _ => false
+
+/-- An element and a half-open range of exactly the same parent.
+Either endpoint can witness that these checked loans are apart. -/
+def RPlace.elementRange (a b : RPlace Tm) : Option (Tm × Tm × Tm) :=
+  match a.path.reverse, b.path.reverse with
+  | .elem i :: p, .range lo hi :: q | .range lo hi :: q, .elem i :: p =>
+    if a.root = b.root ∧ p = q then some (i, lo, hi) else none
+  | _, _ => none
+
 /-- The places `return places` yields against the declared components: each
 is whole, of the declared type, and rooted for its mode. A place in the
 payload of an open trait value has a type that mentions no opened name, and
@@ -719,7 +812,12 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
         l.content.sharedOpenOn rp.path = false) →
       (if ex then S.canWrite K rp else S.canRead K rp) →
       Yields S ps cs ts rps hs →
-      (∀ q ∈ rps, ex = true ∨ q.2 = true → ¬ Overlaps K rp q.1) →
+      (∀ q ∈ rps, ex = true ∨ q.2 = true →
+        PlaceSep K rp q.1 .disjoint ∨ rp.adjacentRanges q.1 = true ∨
+        (∃ P x, x ∈ S.logic ∧ K.hasType S.logic (K.var x.1) P ∧
+          (PlaceSep K rp q.1 (.given P) ∨ PlaceSep K q.1 rp (.given P))) ∨
+        (∃ i lo hi, rp.elementRange q.1 = some (i, lo, hi) ∧
+          (K.same S.logic i hi ∨ ∃ j, K.nextIndex i = some j ∧ K.same S.logic j lo))) →
       Yields S (p :: ps) ((ex, U) :: cs) (t :: ts) ((rp, ex) :: rps) (hs1 ++ hs)
 
 /-! ## Statements -/

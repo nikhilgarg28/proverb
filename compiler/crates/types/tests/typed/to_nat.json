@@ -2,9 +2,9 @@
   "path": 0,
   "paths": [
     "to_nat::back",
-    "std::logical::to_nat"
+    "foundation::logical::to_nat"
   ],
-  "file": 27,
+  "file": 62,
   "module": "to_nat",
   "node": 1,
   "tys": [
@@ -132,9 +132,9 @@
   "path": 0,
   "paths": [
     "to_nat::literal",
-    "std::logical::to_nat"
+    "foundation::logical::to_nat"
   ],
-  "file": 27,
+  "file": 62,
   "module": "to_nat",
   "node": 43,
   "tys": [
@@ -256,7 +256,7 @@
   "paths": [
     "to_nat::widen"
   ],
-  "file": 27,
+  "file": 62,
   "module": "to_nat",
   "node": 76,
   "tys": [

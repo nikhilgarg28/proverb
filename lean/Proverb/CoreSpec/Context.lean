@@ -92,15 +92,26 @@ def Inst.bind (σ : Inst Tm LT) (x : String) (t : Tm) : Inst Tm LT :=
 their siblings' types call them by. -/
 def Inst.fields {Tm LT : Type} (values : List (String × Tm)) : Inst Tm LT :=
   { terms := values.map fun e => (fieldName e.1, e.2) }
+/-- A const argument with const parameters replaced (`core.check.const`). -/
+def Len.subst (types : List (String × CTy Tm LT)) : Len → Len
+  | .param n => match types.lookup n with
+    | some (.const c) => c
+    | _ => .param n
+  | c => c
+
+/-- The const parameter `a` is the const argument. -/
+def Len.mentions (a : String) : Len → Bool
+  | .param n => a == n
+  | .lit _ => false
 
 mutual
-/-- A runtime type with type parameters replaced, and with `tm` and `lt`
-applied to the terms and logical types in it. -/
+/-- A runtime type with type and const parameters replaced, and with `tm`
+and `lt` applied to the terms and logical types in it. -/
 def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
     (ev : Ev Tm LT → Ev Tm LT := id) :
     CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr (subst types tm lt ev t)
-  | .array t n => .array (subst types tm lt ev t) n
+  | .array t n => .array (subst types tm lt ev t) (n.subst types)
   | .slice t => .slice (subst types tm lt ev t)
   | .tuple ts ps => .tuple (substAll types tm lt ev ts) ps
   | .named n ts is es => .named n (substAll types tm lt ev ts) (is.map tm) (es.map ev)
@@ -108,6 +119,7 @@ def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT →
   | .externFn ps r => .externFn (substAll types tm lt ev ps) (subst types tm lt ev r)
   | .assoc i n ts is es => .assoc i n (substAll types tm lt ev ts) (is.map tm) (es.map ev)
   | .param a => (types.lookup a).getD (.param a)
+  | .const c => .const (c.subst types)
   | .logical A => .logical (lt A)
   | .any bs ls b => .any (substBinders types tm lt ev bs) (ls.map lt) (subst types tm lt ev b)
   | t => t
@@ -302,11 +314,13 @@ def changedIndices [DecidableEq Tm] (src dst : List Tm) : List Nat :=
 def CTy.withIndices (t : CTy Tm LT) (vs : List Tm) : CTy Tm LT := (t.putIndices vs).1
 
 mutual
-/-- The type parameter or opened name `a` occurs in the type, or the
-logical variable `a` occurs in a term or logical type in it, as `tm` and
+/-- The type parameter, const parameter or opened name `a` occurs in the
+type, or the logical variable `a` occurs in a term or logical type in it, as `tm` and
 `lt` decide (`core.any.witness`, `core.any.exit`). -/
 def CTy.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) : CTy Tm LT → Bool
-  | .ptr t | .array t _ | .slice t => mentions a tm lt t
+  | .ptr t | .slice t => mentions a tm lt t
+  | .array t n => n.mentions a || mentions a tm lt t
+  | .const c => c.mentions a
   | .tuple ts .. => mentionsAll a tm lt ts
   | .named _ ts is _ | .assoc _ _ ts is _ => mentionsAll a tm lt ts || is.any tm
   | .fnPtr _ ps r | .externFn ps r => mentionsAll a tm lt ps || mentions a tm lt r
@@ -423,8 +437,13 @@ structure Logic (Tm LT : Type) where
   elem : CTy Tm LT → Tm → Tm → Tm → Tm
   /-- The content of the range `lo..hi` of an array or a slice of content
   `t`, a slice, given `f`, a proof that `hi` fits `usize`
-  (`core.check.element`). -/
+  (`core.check.element`). A range that `covers` an array has the element
+  list of `t` itself. -/
   range : CTy Tm LT → Tm → Tm → Tm → Tm → Tm
+  /-- The range `lo..hi` covers an array of length `n`
+  (`core.check.element`): `lo` is the literal 0 and `hi` is `n`, the same
+  literal or the same const parameter. Nothing is computed or proved. -/
+  covers : Tm → Tm → Tm → Bool := fun _ _ _ => false
   /-- The proof that the model of an index, a snapshot of the unsigned type
   of the width given, fits `usize`. -/
   indexFits : Nat → Tm → Tm
@@ -435,7 +454,10 @@ structure Logic (Tm LT : Type) where
   /-- An array value of the element type given, from its elements. -/
   array : CTy Tm LT → List Tm → Tm
   /-- `[t; n]`, of the element type given. -/
-  repeated : CTy Tm LT → Tm → Nat → Tm
+  repeated : CTy Tm LT → Tm → Len → Tm
+  /-- The content of the operand that names a const parameter: a `usize`
+  whose model is the parameter's variable (`core.check.const`). -/
+  constParam : String → Tm
   /-- `@(t === V(..))`, for a value of the type given: for an enum or
   union, that `t`'s variant is `V` (`core.check.select`). -/
   isVariant : CTy Tm LT → Tm → String → LT
@@ -448,12 +470,15 @@ structure Logic (Tm LT : Type) where
   given, a natural: what an index stands for in a path and in the
   propositions below (`core.check.element`). -/
   indexModel : Nat → Tm → Tm
+  /-- Exclusive upper endpoint of an element, in mathematical naturals. -/
+  nextIndex : Tm → Option Tm := fun _ => none
   /-- The value a primitive operation computes, over its parameters `x..`
   of the types given, where the logic states it (`core.check.prim`): a
   comparison's is its decider, a `Bool` that is `true` exactly when the
   comparison holds of the operands' models. `none` leaves the result a
-  fresh variable. -/
-  primValue : Intrinsic → List (String × CTy Tm LT) → CTy Tm LT → List String → Option Tm
+  fresh variable. The first list names the operation's type parameters,
+  whose snapshot types the value may name (`size_of<T>()`). -/
+  primValue : Intrinsic → List String → List (String × CTy Tm LT) → CTy Tm LT → List String → Option Tm
   /-- `A := t`: the type of a variable defined as `t` (`core.ctx`). -/
   defined : LT → Tm → LT
   /-- Two terms the kernel converts to each other, given `L`
@@ -498,7 +523,7 @@ call's result, for a function with the signature `fs` and the result type
 computes, where the logic states one (`core.check.call`,
 `core.check.prim`, `core.ctx`). -/
 def resultTy (fs : FnSig Tm LT) (σ : Inst Tm LT) (R : CTy Tm LT) : LT :=
-  match fs.intrinsic.bind (K.primValue · (fs.params.map fun p => (p.1, p.2.2)) R (fs.needs.map (·.name))) with
+  match fs.intrinsic.bind (K.primValue · (fs.typeParams.map (·.name)) (fs.params.map fun p => (p.1, p.2.2)) R (fs.needs.map (·.name))) with
   | some v => K.defined (K.snap (K.substTy σ R)) (K.substTm σ v)
   | none => K.snap (K.substTy σ R)
 
@@ -1146,6 +1171,8 @@ def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
   D.memberBounds f ∧
   f.types.length = typeParams.length ∧
+  -- a const argument for a const parameter, and a type for any other
+  kindsMatch typeParams f.types = true ∧
   -- one piece of evidence for each bound, in declaration order
   (f.ownEvidence typeParams).length = (typeParams.map (·.bounds.length)).sum ∧
   IndicesOk K L
@@ -1213,6 +1240,10 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
       S.canWrite K rp → Writes K D S rp .moved S' →
       OperandOk S (.move p) T t S'
   | const {S c T} : ConstOk c T → OperandOk S (.const c) T (K.const c) S
+  /-- `core.check.const`: the kernel types the content where the parameter is
+  in scope. -/
+  | param {S n} : K.hasType S.logic (K.constParam n) (K.snap (.int D.usize false true)) →
+      OperandOk S (.param n) (.int D.usize false true) (K.constParam n) S
   | fnAddr {S g types indices es sig R σ} :
       D.sig (.fn g) es = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
       sig.ret = .owned R →

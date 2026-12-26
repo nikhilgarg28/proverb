@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, is a `u32` an input of a general register as it stands?",
+  "spec": [
+    "asm.input"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u32) -> u64 {\n    asm x86_64 [rax = x] {\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "an input of `rax` is a `u64` or a pointer: write `x as u64`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

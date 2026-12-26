@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -33,8 +33,8 @@ fn abort(_: &Abort) -> (result: val !);
 #[erased]
 fn pass(t: Tok) -> (result: val Tok);
 
-fn main(p: Ptr<bool>) -> (result: val Ptr<bool>; pf: Eq.{1} (Ptr Bool) result p) {
+fn main(p: Ptr<bool>) -> (result: val Ptr<bool>; pf: Eq.{1} Ptr result p) {
     var q: Ptr<bool>;
     q := copy p;
-    return (copy p; Eq.refl.{1} (Ptr Bool) p)
+    return (copy p; Eq.refl.{1} Ptr p)
 }
