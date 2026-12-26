@@ -131,7 +131,7 @@ def boundRefs (P : Kernel.Program) (p : Kernel.TyParam) : List Kernel.Bound :=
 
 /-- The same transitive member tables as a shared body's type parameters.
 For now, only bounds without arguments and closed payload layouts. -/
-def packageGroups (P : Kernel.Program) (bs : List (List (String × List Kernel.Ty) × Bool)) :
+def packageGroups (P : Kernel.Program) (bs : List (List (String × List Kernel.Ty) × BinderMarks)) :
     Except String (List (List String)) := do
   let params := (P.inAny bs).scope.drop P.scope.length
   params.mapM fun p => do
@@ -890,7 +890,7 @@ partial def tyKey : Kernel.Ty → String
   | .param n => s!"param {n}"
   | .logical _ => "logical"
   | .any bs ls body =>
-    let b := bs.map fun (bounds, m) => s!"{m} (" ++ ", ".intercalate (bounds.map fun (I, as) =>
+    let b := bs.map fun (bounds, m) => s!"{m.maybeLinear}{if m.maybeLocal then " local" else ""} (" ++ ", ".intercalate (bounds.map fun (I, as) =>
       I ++ " (" ++ ", ".intercalate (as.map tyKey) ++ ")") ++ ")"
     s!"any ({", ".intercalate b}) {ls.length} ({tyKey body})"
 

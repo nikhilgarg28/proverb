@@ -316,6 +316,8 @@ structure TraitCase where
   scopeTrait : Option String := none
   /-- Likewise the language item `scope_mut`. -/
   scopeTraitMut : Option String := none
+  /-- Likewise the struct `one_thread`. -/
+  oneThread : Option String := none
   /-- Library declarations bound to prelude inductives. -/
   bound : List (String × BoundDecl) := []
   /-- Logical inductive types after the base program's. -/
@@ -1843,6 +1845,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     inductives := P.inductives ++ t.inductives, bound := t.bound
     scopeTrait := t.scopeTrait <|> P.scopeTrait
     scopeTraitMut := t.scopeTraitMut <|> P.scopeTraitMut
+    oneThread := t.oneThread <|> P.oneThread
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -2991,6 +2994,139 @@ def copyCases : List TraitCase :=
     case_ "a struct declared Copy and !Discard" (twoOf u8) [] "core.check.copy" [two true (linear := true)],
     case_ "a type parameter bounded Copy and ?Discard" T [{ name := "T", copy := true, maybeLinear := true }]
       "core.check.copy" ]
+
+/-- What a type argument has to be (`core.check.instance`), and which types
+have `Send` (`types.class.send`): `struct OneThread {}` has none, nor has a
+type that reaches it. `Stay` is a struct that holds one. -/
+def classCases : List TraitCase :=
+  let T : Ty := .param "T"
+  let one : Ty := .named "OneThread" [] [] []
+  let stay : Ty := .named "Stay" [] [] []
+  let s1 (n : String) (T : Ty) : Ty := .named n [T] [] []
+  let tok : Ty := .named "Tok" [] [] []
+  let linTok : Ty := .named "LinTok" [] [] []
+  let ps : List TyParam := [{ name := "T" }]
+  let structs : List StructDecl :=
+    [ { name := "OneThread", fields := [], plain := true },
+      { name := "Stay", fields := [("v", .bool), ("_one", one)], plain := true },
+      { name := "Hold", typeParams := ps, fields := [("v", T)], plain := true },
+      { name := "Behind", typeParams := ps, fields := [("p", .ptr T)], plain := true },
+      -- a permission is over its type arguments
+      { name := "Claim", typeParams := ps, fields := [], plain := true, phantom := true },
+      -- `struct List<T> { v: T, next: Ptr<List<T>> }`, and one that names
+      -- itself at ever larger arguments
+      { name := "List", typeParams := ps, fields := [("v", T), ("next", .ptr (s1 "List" T))], plain := true },
+      { name := "Grow", typeParams := ps, fields := [("v", T), ("next", .ptr (s1 "Grow" (.tuple [T, T])))], plain := true },
+      -- `struct OutOf<T: Give> { v: T::Out }`
+      { name := "OutOf", typeParams := [{ name := "T", bounds := ["Give"] }], fields := [("v", .assoc "Give" "Out" [T] [] [])], plain := true } ]
+  -- `trait Give: ?Send { type Out: ?Send; fn get(x: &Self) -> bool; }`
+  let give : TraitDecl :=
+    { name := "Give", maybeLocal := true, interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Out"]
+      maybeLocalAssocs := ["Out"]
+      members := [("get", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
+  let gives (J : Ty) : Impl :=
+    { name := "give_pair", ty := pair, trait := "Give", witness := star, assocTys := [("Out", J)], members := [("get", "pair_get")] }
+  let outOfPair : Ty := .named "OutOf" [pair] [] [.impl "give_pair" [] [] []]
+  let enums : List EnumDecl :=
+    [{ name := "Maybe", typeParams := ps, variants := [("No", []), ("Yes", [T])], plain := true }]
+  -- `x`, copied where its type is `Copy`
+  let take (A : Ty) : Operand KTm KTy := match A with
+    | .bool | .ptr _ | .fnPtr .. | .any .. => .copy (loc "x")
+    | _ => .move (loc "x")
+  let keepSig (q : TyParam) : Sig :=
+    { typeParams := [q], params := [("x", .val, T)], ret := .owned T }
+  -- `fn keep<T: ..>(x: T) -> T { x }  fn main<..>(x: A) -> A { keep(x) }`
+  let at_ (name : String) (q : TyParam) (A : Ty) (expect : String) (scope : List TyParam := [])
+      (oneThread : Option String := some "OneThread") (ev : List Ev := [])
+      (impls : List Impl := [flagImpl]) : TraitCase :=
+    { name, structs, enums, oneThread, impls, traits := [give]
+      fns := [("pair_get", pairGetSig), ("keep", keepSig q)]
+      bodies := [("pair_get", pairGetBody), ("keep", .ret (if q.copy then .copy (loc "x") else .move (loc "x")) [])]
+      sig := { typeParams := scope, params := [("x", .val, A)], ret := .owned A }
+      body := .var "r" A (.assign (loc "r")
+        (.call { callee := .fn "keep", types := [A], evidence := ev } [.val (take A)] [] [] [])
+        (.ret (match take A with | .copy _ => .copy (loc "r") | _ => .move (loc "r")) [])), expect }
+  let send : TyParam := { name := "T" }
+  let lent : TyParam := { name := "T", maybeLocal := true }
+  let no := "core.check.instance"
+  -- `trait Work<P> { type Job; }  impl Work<A> for S { type Job = J; }`
+  let work (name : String) (mark : TraitDecl → TraitDecl) (S A J : Ty) (expect : String)
+      (scope : List TyParam := []) : TraitCase :=
+    { name, structs, enums, oneThread := some "OneThread"
+      traits := [mark { name := "Work", params := ["P"], assocs := ["Job"], interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy)) }]
+      impls := [flagImpl, { name := "work", typeParams := scope, ty := S, trait := "Work", args := [A], witness := star, assocTys := [("Job", J)] }]
+      sig := callerSig, body := retBool true, expect }
+  -- `Any<|S| Ptr<S>>` made of a pointer to a `C`
+  let any_ (marks : BinderMarks) : Ty := .any [([], marks)] [] (.ptr (.param (anyBinder 0 0)))
+  let make (name : String) (marks : BinderMarks) (C : Ty) (expect : String) : TraitCase :=
+    { name, structs, enums, oneThread := some "OneThread"
+      sig := { params := [("x", .val, .ptr C)], ret := .owned (any_ marks) }
+      body := .var "a" (any_ marks) (.assign (loc "a") (.anyMk (any_ marks) [C] [] [] (.copy (loc "x")))
+        (.ret (.copy (loc "a")) [])), expect }
+  -- `impl<T> Give for Hold<T>`, called at `Hold<A>`
+  let through (name : String) (A : Ty) (expect : String) (mark : TyParam := { name := "T" }) : TraitCase :=
+    { name, structs, enums, oneThread := some "OneThread", traits := [give]
+      impls := [flagImpl, { name := "give_hold", typeParams := [mark], ty := s1 "Hold" T, trait := "Give", witness := star
+                            assocTys := [("Out", .bool)], members := [("get", "hold_get")] }]
+      fns := [("pair_get", pairGetSig),
+        ("hold_get", { typeParams := [mark], params := [("x", .shr, s1 "Hold" T)], ret := .owned .bool })]
+      bodies := [("pair_get", pairGetBody), ("hold_get", retBool true)]
+      sig := { params := [("p", .shr, s1 "Hold" A)], ret := .owned .bool }
+      body := .var "r" .bool (.assign (loc "r")
+        (.call { callee := .member "Give" [s1 "Hold" A] "get", evidence := [.impl "give_hold" [A] [] []] } [.shr (loc "p")] [] [] [])
+        (.ret (.copy (loc "r")) [])), expect }
+  [ at_ "a type parameter at a type with Send" send .bool "ok",
+    at_ "a type parameter at OneThread" send one no,
+    at_ "a type parameter at a struct that holds a OneThread" send stay no,
+    at_ "a type parameter marked ?Send at a struct that holds a OneThread" lent stay "ok",
+    at_ "no struct is the language item" send stay "ok" (oneThread := none),
+    at_ "a struct's type argument without Send" send (s1 "Hold" stay) no,
+    at_ "a struct's type argument with Send" send (s1 "Hold" .bool) "ok",
+    at_ "a pointer to a type without Send" send (.ptr stay) no,
+    at_ "a pointer in a field, to a type without Send" send (s1 "Behind" stay) no,
+    at_ "a tuple with a component without Send" send (.tuple [.bool, stay]) no,
+    at_ "an array of a type without Send" send (.array stay (.lit 2)) no,
+    at_ "an enum's payload without Send" send (s1 "Maybe" stay) no,
+    at_ "an enum's payload with Send" send (s1 "Maybe" .bool) "ok",
+    at_ "a function pointer names a type without Send" send (.fnPtr [.val] [stay] stay) "ok",
+    at_ "a permission over a type without Send" send (s1 "Claim" stay) no,
+    at_ "a permission over a type with Send" send (s1 "Claim" .bool) "ok",
+    at_ "a recursive type at a type with Send" send (s1 "List" .bool) "ok",
+    at_ "a recursive type at a type without Send" send (s1 "List" stay) no,
+    at_ "a type that names itself at ever larger types, with Send" send (s1 "Grow" .bool) "ok",
+    at_ "a type that names itself at ever larger types, without Send" send (s1 "Grow" stay) no,
+    at_ "a field of an associated type with Send" send outOfPair "ok" (impls := [flagImpl, gives .bool]),
+    at_ "a field of an associated type without Send" send outOfPair no (impls := [flagImpl, gives stay]),
+    at_ "a type parameter in scope, unmarked" send T "ok" [send],
+    at_ "a type parameter in scope, marked ?Send" send T no [lent],
+    at_ "a type parameter in scope marked ?Send, for one that is too" lent T "ok" [lent],
+    at_ "a Copy-bounded parameter at a type that isn't Copy" { name := "T", copy := true } tok no,
+    at_ "a Copy-bounded parameter at a Copy type" { name := "T", copy := true } .bool "ok",
+    at_ "a Copy-bounded parameter at a parameter that isn't" { name := "T", copy := true } T no [send],
+    at_ "a type parameter at a linear type" send linTok no,
+    at_ "a type parameter marked ?Discard at a linear type" { name := "T", maybeLinear := true } linTok "ok",
+    at_ "a type parameter at a parameter marked ?Discard" send T no [{ name := "T", maybeLinear := true }],
+    through "implementation evidence at a type with Send" .bool "ok",
+    through "implementation evidence at a type without Send" stay "core.check.evidence",
+    through "implementation evidence at a type without Send, for a parameter marked ?Send" stay "ok" lent,
+    through "implementation evidence at a linear type" linTok "core.check.evidence",
+    work "a trait for types with Send" id .bool .bool .bool "ok",
+    work "a trait implemented for a type without Send" id stay .bool .bool "core.check.trait",
+    work "a trait marked ?Send, for a type without it" ({ · with maybeLocal := true }) stay .bool .bool "ok",
+    work "a trait argument without Send" id .bool stay .bool "core.check.trait",
+    work "a trait argument without Send, for a parameter marked ?Send" ({ · with maybeLocalParams := ["P"] }) .bool stay .bool "ok",
+    work "a linear trait argument" id .bool linTok .bool "core.check.trait",
+    work "a linear trait argument, for a parameter marked ?Discard" ({ · with maybeLinearParams := ["P"] }) .bool linTok .bool "ok",
+    work "an associated type without Send" id .bool .bool stay "core.check.trait",
+    work "an associated type without Send, marked ?Send" ({ · with maybeLocalAssocs := ["Job"] }) .bool .bool stay "ok",
+    work "a mark for an associated type the trait lacks" ({ · with maybeLocalAssocs := ["Jab"] }) .bool .bool .bool "core.check.trait",
+    work "a mark for a type parameter the trait lacks" ({ · with maybeLocalParams := ["Q"] }) .bool .bool .bool "core.check.trait",
+    make "a trait value's witness with Send" {} .bool "ok",
+    make "a trait value's witness without Send" {} stay "core.any.construct",
+    make "a trait value's witness without Send, for a binder marked ?Send" { maybeLocal := true } stay "ok",
+    make "a linear trait value's witness" {} linTok "core.any.construct",
+    at_ "a trait value that hides a type with Send" send (any_ {}) "ok",
+    at_ "a trait value that may hide a type without Send" send (any_ { maybeLocal := true }) no ]
 
 /-- Phantom types and sealed structs (RFC 0080: `types.class.phantom`,
 `perm.struct`). `struct Tok { _seal: () }`, declared `Phantom` and
@@ -5112,6 +5248,7 @@ def programs (base : Program) : List (String × Program) :=
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
   permStructCases.map (fun t => (s!"permission structs, {t.name}", traitProgram P t)) ++
+  classCases.map (fun t => (s!"classes, {t.name}", traitProgram P t)) ++
   transportCases.map (fun t => (s!"transports, {t.name}", traitProgram P t)) ++
   erasedPhantomCases.map (fun t => (s!"erased Phantom values, {t.name}", traitProgram P t)) ++
   bindCases.map (fun t => (s!"binds, {t.name}", traitProgram P t)) ++

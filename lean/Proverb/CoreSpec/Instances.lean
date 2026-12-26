@@ -87,7 +87,7 @@ partial def key : Ty → String
   | .param n => n
   | .any bs ls t =>
     let bound := fun (b : String × List Ty) => s!"{b.1}<{keys b.2}>"
-    let binders := bs.map fun b => s!"{b.2} {b.1.map bound}"
+    let binders := bs.map fun b => s!"{b.2.maybeLinear} {b.2.maybeLocal} {b.1.map bound}"
     s!"any<{binders} {ls.length}| {key t}>"
   | .int w s z => s!"int {w} {s} {z}"
   | .bool => "bool"

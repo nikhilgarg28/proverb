@@ -45,6 +45,19 @@ instance : FromJson Const where
     if let .ok o := j.getObjVal? "str" then return .str (← o.getObjValAs? String "value")
     throw "not a constant"
 
+/-- The marks of a trait value's binder are written as whether it is
+`?Discard` alone, unless it is `?Send` too, so programs that do not use the
+mark keep their form. -/
+instance : ToJson BinderMarks where
+  toJson m := if m.maybeLocal then
+      Json.mkObj [("maybeLinear", m.maybeLinear), ("maybeLocal", true)]
+    else m.maybeLinear
+
+instance : FromJson BinderMarks where
+  fromJson? j := match j with
+    | .bool maybeLinear => return { maybeLinear }
+    | j => return { maybeLinear := ← j.getObjValAs? Bool "maybeLinear", maybeLocal := ← j.getObjValAs? Bool "maybeLocal" }
+
 deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Intrinsic, Mode, Len, CTy
 deriving instance ToJson, FromJson for Ev
 
@@ -156,13 +169,14 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
 
 deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
 
-/-- A type parameter not bounded `Phantom` is written without the field, as
-is one that is not a const parameter, so programs that use neither keep
+/-- A type parameter not bounded `Phantom` or not marked `?Send` is written
+without that field, as is one that is not a const parameter, so programs that use neither keep
 their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
   toJson q := match instToJsonTyParam.toJson q with
     | .obj kvs =>
       let kvs := if q.phantom then kvs else kvs.erase "phantom"
+      let kvs := if q.maybeLocal then kvs else kvs.erase "maybeLocal"
       .obj (if q.const then kvs else kvs.erase "const")
     | j => j
 
@@ -171,7 +185,7 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let default (kvs : Std.TreeMap.Raw String Json compare) (k : String) :=
         if kvs.contains k then kvs else kvs.insert k (.bool false)
-      instFromJsonTyParam.fromJson? (.obj (default (default kvs "phantom") "const"))
+      instFromJsonTyParam.fromJson? (.obj (default (default (default kvs "phantom") "maybeLocal") "const"))
     | _ => instFromJsonTyParam.fromJson? j
 
 -- derived after the type parameter instances above, so a signature's
@@ -311,6 +325,10 @@ instance (priority := high) : ToJson TraitDecl where
       let kvs := if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs
       let kvs := if t.copyAssocs.isEmpty then kvs.erase "copyAssocs" else kvs
       let kvs := if t.superDicts.isEmpty then kvs.erase "superDicts" else kvs
+      let kvs := if t.maybeLocal then kvs else kvs.erase "maybeLocal"
+      let kvs := if t.maybeLocalAssocs.isEmpty then kvs.erase "maybeLocalAssocs" else kvs
+      let kvs := if t.maybeLinearParams.isEmpty then kvs.erase "maybeLinearParams" else kvs
+      let kvs := if t.maybeLocalParams.isEmpty then kvs.erase "maybeLocalParams" else kvs
       .obj (if t.assocBounds.isEmpty then kvs.erase "assocBounds" else kvs)
     | j => j
 
@@ -320,6 +338,9 @@ instance (priority := high) : FromJson TraitDecl where
       let kvs := if kvs.contains "assocBounds" then kvs else kvs.insert "assocBounds" (.arr #[])
       let kvs := if kvs.contains "copyAssocs" then kvs else kvs.insert "copyAssocs" (.arr #[])
       let kvs := if kvs.contains "superDicts" then kvs else kvs.insert "superDicts" (.arr #[])
+      let kvs := if kvs.contains "maybeLocal" then kvs else kvs.insert "maybeLocal" (.bool false)
+      let kvs := ["maybeLocalAssocs", "maybeLinearParams", "maybeLocalParams"].foldl (init := kvs) fun kvs k =>
+        if kvs.contains k then kvs else kvs.insert k (.arr #[])
       instFromJsonTraitDecl.fromJson?
         (.obj (if kvs.contains "maybeLinearAssocs" then kvs else kvs.insert "maybeLinearAssocs" (.arr #[])))
     | _ => instFromJsonTraitDecl.fromJson? j
@@ -395,6 +416,7 @@ structure Exported where
   reserved : List String := []
   scopeTrait : Option String := none
   scopeTraitMut : Option String := none
+  oneThread : Option String := none
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
@@ -402,14 +424,14 @@ def Program.exported (P : Program) : Exported :=
     inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     fns := P.fns
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
-    scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut }
+    scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut, oneThread := P.oneThread }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
     inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     fns := E.fns
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
-    scopeTrait := E.scopeTrait, scopeTraitMut := E.scopeTraitMut }
+    scopeTrait := E.scopeTrait, scopeTraitMut := E.scopeTraitMut, oneThread := E.oneThread }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the share rules, the `Charter`
@@ -436,7 +458,8 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     bound := E.bound
     reserved := ← rest "reserved" E.reserved prelude.reserved
     scopeTrait := if E.scopeTrait == prelude.scopeTrait then none else E.scopeTrait
-    scopeTraitMut := if E.scopeTraitMut == prelude.scopeTraitMut then none else E.scopeTraitMut }
+    scopeTraitMut := if E.scopeTraitMut == prelude.scopeTraitMut then none else E.scopeTraitMut
+    oneThread := if E.oneThread == prelude.oneThread then none else E.oneThread }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
@@ -455,7 +478,8 @@ def Exported.after (E prelude : Exported) : Exported :=
     reserved := prelude.reserved ++ E.reserved
     -- each scope item is declared once, in the prelude or the program
     scopeTrait := E.scopeTrait <|> prelude.scopeTrait
-    scopeTraitMut := E.scopeTraitMut <|> prelude.scopeTraitMut }
+    scopeTraitMut := E.scopeTraitMut <|> prelude.scopeTraitMut
+    oneThread := E.oneThread <|> prelude.oneThread }
 
 /-- The program's own declarations written as JSON text, read back, and
 put after the prelude. -/

@@ -38,6 +38,15 @@ inductive Len where
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- What a type binder of a trait value type is marked: `?Discard`
+(`types.param.discard`) and `?Send` (`types.class.send`). -/
+structure BinderMarks where
+  maybeLinear : Bool := false
+  maybeLocal : Bool := false
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+instance : Coe Bool BinderMarks := ⟨fun maybeLinear => { maybeLinear }⟩
+
 mutual
 /-- Runtime types (`core.syntax.types`). A struct, enum or union is applied
 to types and const arguments, in the order of its parameters, and to
@@ -81,12 +90,12 @@ inductive CTy (Tm LT : Type) where
   | logical (ty : LT)
   /-- `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`). One
   type binder per entry of `binders`: its bound set, each bound a trait and
-  its arguments after the receiver, in trait declaration order, and whether
-  it is `?Discard`. One logical binder per entry of `logicals`. Binders have
+  its arguments after the receiver, in trait declaration order, and what it
+  is marked. One logical binder per entry of `logicals`. Binders have
   no names: `body` writes type binder `i` of the trait value type `d` levels
   out as `.param (anyBinder d i)`, and logical binder `j` as the logical
   variable `anyLogical d j` (`d = 0` for the innermost). -/
-  | any (binders : List (List (String × List (CTy Tm LT)) × Bool)) (logicals : List LT)
+  | any (binders : List (List (String × List (CTy Tm LT)) × BinderMarks)) (logicals : List LT)
       (body : CTy Tm LT)
 
 /-- Evidence that a requirement `X: I<B..; t..>` holds
@@ -438,12 +447,19 @@ structure TyParam (Tm LT : Type) where
   bounds : List (Bound Tm LT) := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
+  /-- Marked `?Send` (`types.class.send`): it also stands for types whose
+  values have to stay on one thread. -/
+  maybeLocal : Bool := false
   /-- Bounded `Copy` (`types.param.copy`): its values may be copied
   (`core.check.generic`). -/
   copy : Bool := false
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
+
+/-- A binder's marks as those of a type parameter. -/
+def BinderMarks.param {Tm LT : Type} (m : BinderMarks) : TyParam Tm LT :=
+  { name := "", maybeLinear := m.maybeLinear, maybeLocal := m.maybeLocal }
 
 /-- The parameter as an argument: what its declaration is applied to at its
 own parameters. -/

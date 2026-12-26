@@ -126,7 +126,7 @@ def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT →
 termination_by structural t => t
 def CTy.substBinders (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
     (ev : Ev Tm LT → Ev Tm LT := id) :
-    List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
+    List (List (String × List (CTy Tm LT)) × BinderMarks) → List (List (String × List (CTy Tm LT)) × BinderMarks)
   | [] => []
   | (bs, d) :: rest => (substBounds types tm lt ev bs, d) :: substBinders types tm lt ev rest
 termination_by structural bs => bs
@@ -181,7 +181,7 @@ def CTy.instAll (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt 
 termination_by structural ts => ts
 def CTy.instBinders (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
     (ev : Ev Tm LT → Ev Tm LT := id) :
-    List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
+    List (List (String × List (CTy Tm LT)) × BinderMarks) → List (List (String × List (CTy Tm LT)) × BinderMarks)
   | [] => []
   | (bs, m) :: rest => (instBounds d tys tm lt ev bs, m) :: instBinders d tys tm lt ev rest
 termination_by structural bs => bs
@@ -226,7 +226,7 @@ def CTy.mapAll (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
 termination_by structural ts => ts
 def CTy.mapBinders (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
     (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) :
-    List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
+    List (List (String × List (CTy Tm LT)) × BinderMarks) → List (List (String × List (CTy Tm LT)) × BinderMarks)
   | [] => []
   | (bs, m) :: rest => (mapBounds tm lt d ev bs, m) :: mapBinders tm lt d ev rest
 termination_by structural bs => bs
@@ -334,7 +334,7 @@ def CTy.mentionsAll (a : String) (tm : Tm → Bool) (lt : LT → Bool) : List (C
   | t :: ts => mentions a tm lt t || mentionsAll a tm lt ts
 termination_by structural ts => ts
 def CTy.mentionsBinders (a : String) (tm : Tm → Bool) (lt : LT → Bool) :
-    List (List (String × List (CTy Tm LT)) × Bool) → Bool
+    List (List (String × List (CTy Tm LT)) × BinderMarks) → Bool
   | [] => false
   | (bs, _) :: rest => mentionsBounds a tm lt bs || mentionsBinders a tm lt rest
 termination_by structural bs => bs
@@ -616,6 +616,10 @@ structure Decls (Tm LT : Type) where
   /-- A Phantom type (`types.class.phantom`): its
   values have no runtime representation (`erase.phantom`). -/
   phantom : CTy Tm LT → Prop := fun _ => False
+  /-- The type has the classes a parameter with these marks asks for
+  (`core.check.instance`): `Copy` where it is bounded so, `Discard` unless
+  it is marked `?Discard`, and `Send` unless it is marked `?Send`. -/
+  classes : TyParam Tm LT → CTy Tm LT → Prop := fun _ _ => True
   /-- A runtime type with its associated types replaced where they are
   known (`core.check.trait`): what `logic.transport` reads indices from. -/
   norm : CTy Tm LT → CTy Tm LT := id
@@ -1188,7 +1192,9 @@ def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (
   (∀ e ∈ ((typeParams.zip f.types).flatMap fun e => e.1.bounds.map fun b => (e.2, b)).zip (f.ownEvidence typeParams),
     D.proves e.2 e.1.1 (K.substBound σ e.1.2)) ∧
   -- a parameter bounded `Phantom` takes a Phantom type (`types.class.phantom`)
-  (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2)
+  (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2) ∧
+  -- and any parameter a type with the classes it asks for
+  (∀ e ∈ typeParams.zip f.types, D.classes e.1 e.2)
 
 mutual
 /-- `p` names the resolved place `rp`, of type `T` with content `c`

@@ -86,6 +86,8 @@ structure Oracle (Tm LT : Type) where
   sealedFrom : CTy Tm LT → Option String → Bool := fun _ _ => false
   /-- `Decls.phantom`. -/
   phantom : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.classes`. -/
+  classes : TyParam Tm LT → CTy Tm LT → Bool := fun _ _ => true
   /-- `Decls.norm`. -/
   norm : CTy Tm LT → CTy Tm LT := id
   /-- The holes (`none`) and current values (`some x`) a term or a type
@@ -559,6 +561,8 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (err "core.check.evidence" "the evidence for a type argument's bound does not prove it")
   need ((typeParams.zip f.types).all fun e => !e.1.phantom || O.phantom e.2)
     (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
+  need ((typeParams.zip f.types).all fun e => O.classes e.1 e.2)
+    (err "core.check.instance" "a type argument lacks a class its parameter asks for")
   pure σ
 
 def Operand.isMove : Operand Tm LT → Bool
@@ -970,13 +974,13 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   let some fs := D.sig f.callee f.evidence | throw (noSig f.callee)
   let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types, params := fs.typeParams } f.indices fs.generic
   let f := { f with indices := idx }
+  need (fs.intrinsic != some .drop || f.types.all O.droppable)
+    (err "core.ctx.drop" "no drop exists for the type")
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
   closedArgs K S fs f
   need ((fs.needs.zip ls).all fun e => !fs.closed.contains e.1.name || match e.2 with
       | .term t => tmClosed K S t)
     (err "core.any.witness" "the term for a Closed parameter is not closed")
-  need (fs.intrinsic != some .drop || f.types.all O.droppable)
-    (err "core.ctx.drop" "no drop exists for the type")
   let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
   let σ2 ← largs K O S1 ls fs.needs σ1
   apartAll K O S used us
@@ -1380,8 +1384,8 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
       (err "core.check.evidence" "a trait value gives the wrong number of pieces of evidence")
     need ((bs.zip evs).all fun (cb, e) => O.proves e cb.1 cb.2)
       (err "core.check.evidence" "the evidence for a witness's bound does not prove it")
-    need ((binders.zip Cs).all fun e => e.1.2 || !O.linear e.2)
-      (err "core.any.construct" "a linear witness for a binder whose bound is not ?Discard")
+    need ((binders.zip Cs).all fun e => O.classes e.1.2.param e.2)
+      (err "core.any.construct" "a witness lacks a class its binder asks for")
     let σ : Inst Tm LT := { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) }
     need ((ls.zip ts).all fun e => O.hasType S.logic e.2 (K.subst σ e.1))
       (err "core.any.construct" "a logical witness does not have its binder's type")

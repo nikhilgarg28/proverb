@@ -1351,6 +1351,14 @@ structure TraitDecl where
   assocs : List String := []
   /-- Associated types explicitly declared `?Discard` (`gen.assoc.discard`). -/
   maybeLinearAssocs : List String := []
+  /-- Its `Self` is marked `?Send` (`types.class.send`): it may be
+  implemented for types without `Send`. -/
+  maybeLocal : Bool := false
+  /-- Associated types marked `?Send`. -/
+  maybeLocalAssocs : List String := []
+  /-- Those of `params` that are marked `?Discard`, and `?Send`. -/
+  maybeLinearParams : List String := []
+  maybeLocalParams : List String := []
   /-- Associated types declared `Copy` (`gen.assoc.copy`). -/
   copyAssocs : List String := []
   /-- Bounds on the associated value, in the trait's type scope. -/
@@ -1387,8 +1395,9 @@ never drops a `Self` value. -/
 def TraitDecl.lead (t : TraitDecl) : List TyParam :=
   { name := "Self",
     bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
-    maybeLinear := true } ::
-    t.params.map ({ name := · })
+    maybeLinear := true, maybeLocal := t.maybeLocal } ::
+    t.params.map fun p => { name := p, maybeLinear := t.maybeLinearParams.contains p,
+                            maybeLocal := t.maybeLocalParams.contains p }
 
 /-- An implementation: the closed term it gives for the trait's family at
 the type's model type. -/
@@ -1561,6 +1570,14 @@ def SnapDecl.variantsAt (d : SnapDecl) (args : List KTm) : List (String × Field
   let σ := (d.params.map (·.1)).zip args
   d.variants.map fun (v, fs) => (v, fs.instNames σ 0 1)
 
+/-- What every instance of a declaration reaches (`types.class.send`):
+`OneThread`, or some of its own type parameters and associated types of what
+it is given. -/
+structure Reached where
+  oneThread : Bool := false
+  parts : List Ty := []
+  deriving BEq, Inhabited
+
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
   env : Lean.Environment
@@ -1581,6 +1598,11 @@ structure Program where
   /-- The trait that is `std`'s language item `scope_mut`: a scope entered
   through an exclusive hold (`core.check.enter`), if the program has it. -/
   scopeTraitMut : Option String := none
+  /-- The struct that is `std`'s language item `one_thread`: a type that
+  reaches it has no `Send` (`types.class.send`). -/
+  oneThread : Option String := none
+  /-- What each struct, enum and union reaches (`Program.withReached`). -/
+  sendTable : Option (List (String × Reached)) := none
   /-- The logical inductive types (RFC 0031), admitted before the
   definitions. -/
   inductives : List ProofKernel.Inductive := []
@@ -1869,12 +1891,12 @@ partial def anySkeletonAt (k : Nat) (T : Ty) : StateT (List Ty) Option String :=
   | .any bs [] body => anySkeletonAny k bs body
   | _ => failure
 where
-  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty) × Bool)) (body : Ty) :
+  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty) × BinderMarks)) (body : Ty) :
       StateT (List Ty) Option String := do
-    let binders ← bs.mapM fun (bounds, maybeLinear) => do
+    let binders ← bs.mapM fun (bounds, marks) => do
       let bounds ← bounds.mapM fun (I, args) =>
         return s!"{I}<{", ".intercalate (← args.mapM (anySkeletonAt (k + 1)))}>"
-      return (if maybeLinear then "?Discard + " else "") ++ " + ".intercalate bounds
+      return (if marks.maybeLinear then "?Discard + " else "") ++ (if marks.maybeLocal then "?Send + " else "") ++ " + ".intercalate bounds
     return s!"Any<|{", ".intercalate binders}| {← anySkeletonAt (k + 1) body}>"
 
 /-- The skeleton of a trait value type and the parts it abstracts, in
@@ -2111,7 +2133,7 @@ def Program.tupleScopeImpl (P : Program) (name : String) : Option Impl := do
     (List.range ((t.assocParams.lookup N).getD []).length).map fun l => s!"k{l}"
   pure {
     name, ty, trait := I
-    typeParams := names.map fun a => { name := a, bounds := [{ trait := I }] }
+    typeParams := names.map fun a => { name := a, bounds := [{ trait := I }], maybeLinear := true, maybeLocal := true }
     witness := .unrepresented "the logical members of a tuple of scopes"
     assocTys := t.assocs.map fun N => (N, .tuple (names.zipIdx.map fun (a, j) =>
       .assoc I N [.param a] ((keys N).map fun k => .field (.var k) (toString j)) [.bound (.param a) 0 []]))
@@ -4283,10 +4305,11 @@ def logic (P : Program) : Logic KTm KTy where
 /-- The program inside the body of a trait value type with these binders:
 each binder a type parameter so bounded (`gen.any.class`), the names of
 enclosing binders one level further out. -/
-def Program.inAny (P : Program) (bs : List (List (String × List Ty) × Bool)) : Program :=
+def Program.inAny (P : Program) (bs : List (List (String × List Ty) × BinderMarks)) : Program :=
   { P with scope := P.scope.map (fun p => { p with name := anyBinderIn p.name }) ++
-      bs.mapIdx fun i (bounds, maybeLinear) =>
-        { name := anyBinder 0 i, bounds := bounds.map fun (I, args) => { trait := I, args }, maybeLinear } }
+      bs.mapIdx fun i (bounds, marks) =>
+        { name := anyBinder 0 i, bounds := bounds.map fun (I, args) => { trait := I, args }
+          maybeLinear := marks.maybeLinear, maybeLocal := marks.maybeLocal } }
 
 /-- A value of the type may be copied (`core.check.copy`): a primitive, a
 pointer or a function pointer; a tuple or array of Copy types; a type
@@ -4402,6 +4425,114 @@ def Program.sigs (P : Program) : List (String × FnSig KTm KTy) :=
 
 /-- A Phantom type (`isPhantomF`). -/
 def isPhantom (P : Program) (t : Ty) : Bool := isPhantomF P 64 t
+
+/-- How many nodes an associated type in the table may have, how many of
+them a declaration may reach, and how many are looked up one from the other.
+A declaration that names itself with arguments that grow would go on without
+end, and counts as one that reaches `OneThread`. -/
+def reachLimit : Nat := 64
+
+partial def tyNodes : Ty → Nat
+  | .ptr t | .slice t | .array t _ => 1 + tyNodes t
+  | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => 1 + (ts.map tyNodes).sum
+  | .fnPtr _ ts r | .externFn ts r => 1 + tyNodes r + (ts.map tyNodes).sum
+  | .any _ _ body => 1 + tyNodes body
+  | _ => 1
+
+def Reached.and (a b : Reached) : Reached :=
+  { oneThread := a.oneThread || b.oneThread, parts := a.parts ++ b.parts.filter (!a.parts.contains ·) }
+
+def Program.typeParamsOf (P : Program) (nm : String) : List TyParam :=
+  match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+  | some d, _ => d.typeParams
+  | none, some d => d.typeParams
+  | none, none => []
+
+/-- What a type written in a declaration with the type parameters `own`
+reaches, by what `table` says of the others: parts, components, elements and
+the target of a pointer. The binders of the trait value types around it are
+in scope. A function and a logical value hold nothing. -/
+partial def reach (P : Program) (table : List (String × Reached)) (own : List String) (t : Ty) : Reached :=
+  let hidden := P.scope.filter fun q => !own.contains q.name
+  match t with
+  | .param x =>
+    if own.contains x then { parts := [t] } else { oneThread := hidden.any fun q => q.name == x && q.maybeLocal }
+  | .assoc I N _ _ _ =>
+    if hidden.any fun q => t.mentions q.name (fun _ => false) (fun _ => false) then
+      { oneThread := (P.traits.find? (·.name == I)).any (·.maybeLocalAssocs.contains N) }
+    else if tyNodes t > reachLimit then { oneThread := true }
+    else { parts := [t] }
+  | .ptr u | .slice u | .array u _ => reach P table own u
+  | .tuple ts .. => ts.foldl (fun r u => r.and (reach P table own u)) {}
+  | .any bs _ body => reach (P.inAny bs) table own body
+  | .named nm args _ es =>
+    let r := (table.lookup nm).getD {}
+    r.parts.foldl (init := { oneThread := r.oneThread }) fun r u =>
+      r.and (reach P table own (P.partTyAt (P.typeParamsOf nm) args es u))
+  | _ => {}
+
+/-- The program with what each struct, enum and union reaches: the least
+answer. Each round but the last adds something, and each declaration has
+finitely much to add. A permission is over its type arguments
+(`types.owner`), so it reaches them too. -/
+partial def Program.withReached (P : Program) : Program :=
+  { P with sendTable := some (go (decls.map fun (n, _) => (n, {}))) }
+where
+  decls : List (String × List TyParam × List Ty) :=
+    let over (phantom : Bool) (ps : List TyParam) : List Ty :=
+      if phantom then (ps.filter (!·.const)).map (.param ·.name) else []
+    P.structs.map (fun d => (d.name, d.typeParams, d.fields.map (·.2) ++ over d.phantom d.typeParams)) ++
+    P.enums.map fun d => (d.name, d.typeParams, d.variants.flatMap (·.2) ++ over d.phantom d.typeParams)
+  go (table : List (String × Reached)) : List (String × Reached) :=
+    let next := decls.map fun (n, ps, parts) =>
+      let r := parts.foldl (init := (table.lookup n).getD {}) fun r t =>
+        r.and (reach { P with scope := [] } table (ps.map (·.name)) t)
+      let one := r.oneThread || P.oneThread == some n || r.parts.length > reachLimit
+      (n, if one then { oneThread := true } else r)
+    if next == table then table else go next
+
+/-- A value of the type may go to another thread (`types.class.send`): it
+does not reach `OneThread`. A type parameter and an abstract associated type
+have `Send` unless they are marked. `seen` has the associated types that are
+being looked up: one that leads to itself this way adds nothing. -/
+partial def isSendIn (P : Program) (table : List (String × Reached)) (seen : List Ty) (t : Ty) : Bool :=
+  match normTy P t with
+  | .param x => (P.scope.find? (·.name == x)).any (!·.maybeLocal)
+  | .assoc I N _ _ _ =>
+    (P.traits.find? (·.name == I)).any fun tr => tr.assocs.contains N && !tr.maybeLocalAssocs.contains N
+  | .ptr u | .slice u | .array u _ => isSendIn P table seen u
+  | .tuple ts .. => ts.all (isSendIn P table seen)
+  | .any bs _ body => isSendIn (P.inAny bs) table seen body
+  | .named nm args _ es => (table.lookup nm).any fun r =>
+    !r.oneThread && r.parts.all fun u =>
+      let at' := P.partTyAt (P.typeParamsOf nm) args es u
+      match u with
+      | .param _ => isSendIn P table seen at'
+      | _ => seen.contains at' ||
+        (tyNodes at' ≤ reachLimit && seen.length < reachLimit && isSendIn P table (at' :: seen) at')
+  | _ => true
+
+def isSend (P : Program) (t : Ty) : Bool :=
+  match P.sendTable with
+  | some table => isSendIn P table [] t
+  | none => isSendIn P (P.withReached.sendTable.getD []) [] t
+
+/-- The type has the classes the parameter `q` asks for
+(`core.check.instance`). -/
+def hasClasses (P : Program) (q : TyParam) (t : Ty) : Bool :=
+  q.const || ((!q.copy || isCopy P t) && (q.maybeLinear || isDiscardF P 64 t) && (q.maybeLocal || isSend P t))
+
+/-- The types an evidence gives to the parameters of the implementations it
+names have the classes those ask for (`core.check.evidence`). -/
+partial def evidenceClasses (P : Program) : Ev → Bool
+  | .impl m types _ reqs =>
+    ((P.implNamed m).all fun i => (i.typeParams.zip types).all fun (q, t) => hasClasses P q t) &&
+      reqs.all (evidenceClasses P)
+  | .bound .. => true
+
+/-- `checkEvidence`, with the classes of the types in the evidence. -/
+def provesBound (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
+  checkEvidence P e T b && evidenceClasses P e
 
 /-- The module path `m` is `p` or a descendant of it: `p` followed by
 `::` and more segments (`mod.vis.default`). -/
@@ -4719,7 +4850,8 @@ def memberBounds (P : Program) (f : Target KTm KTy) : Bool := Option.getD (dflt 
     (evidenceFor (lead ++ msig.typeParams) f.evidence)
   let reqs := (inst.typeParams.zip ts).flatMap fun (q, u) => q.bounds.map (u, ·)
   return ts.length == lead.length && es.length == reqs.length &&
-    (reqs.zip es).all fun ((u, b), e) => checkEvidence P e u b
+    (lead.zip ts).all (fun (q, u) => hasClasses P q u) &&
+    (reqs.zip es).all fun ((u, b), e) => provesBound P e u b
 
 /-- The value of `d` at the closed type `T`, or why it is none
 (`core.check.static`). Data has no logical part, and builds a sealed struct
@@ -4770,7 +4902,7 @@ def decls (P : Program) : Decls KTm KTy where
     | .member I ts m idx, es => memberSig P I ts m idx (es.take 1)
   memberBounds f := memberBounds P f = true
   implements T b := meets P T b = true
-  proves e T b := checkEvidence P e T b = true
+  proves e T b := provesBound P e T b = true
   copy T := isCopy P T = true
   plain T := isPlain P T = true
   anyType T := anyTypeOk P T = true
@@ -4802,6 +4934,7 @@ def decls (P : Program) : Decls KTm KTy where
   erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
+  classes q T := hasClasses P q T = true
   norm := normTy P
 
 def oracle (P : Program) : Oracle KTm KTy where
@@ -4814,7 +4947,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   convTy L _ T U := convTyIn P L T U
   memberBounds := memberBounds P
   implements T b := meets P T b
-  proves := checkEvidence P
+  proves := provesBound P
   copy := isCopy P
   plain := isPlain P
   anyType := anyTypeOk P
@@ -4827,6 +4960,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   erasable := isPhantom P
   sealedFrom := isSealedFrom P
   phantom := isPhantom P
+  classes := hasClasses P
   norm := normTy P
   holes := KTm.holes
   holesTy := KTy.holes
@@ -5159,6 +5293,10 @@ def Program.implsOk (P : Program) : Chk Unit := do
   for t in P.traits do
     unless t.maybeLinearAssocs.all (t.assocs.contains ·) do
       throw (err "core.check.trait" s!"unknown associated type marked ?Discard in {t.name}")
+    unless t.maybeLocalAssocs.all (t.assocs.contains ·) do
+      throw (err "core.check.trait" s!"unknown associated type marked ?Send in {t.name}")
+    unless (t.maybeLinearParams ++ t.maybeLocalParams).all (t.params.contains ·) do
+      throw (err "core.check.trait" s!"unknown type parameter marked in {t.name}")
     unless t.copyAssocs.all (t.assocs.contains ·) do
       throw (err "core.check.trait" s!"unknown associated type marked Copy in {t.name}")
     for (m, f) in t.defaults do
@@ -5168,7 +5306,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let some fs := P.sigs.lookup f
           | throw (err "core.check.trait" s!"no function {f}")
         let lead := t.lead
-        let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.copy, q.phantom)
+        let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.phantom)
         let base (q : TyParam) (r : TyParam) :=
           key { q with bounds := r.bounds } == key r &&
           -- the trait's own bounds first: a call's evidence gives them first
@@ -5249,15 +5387,20 @@ def Program.implsOk (P : Program) : Chk Unit := do
           args := S.args.map at'
           indices := S.indices.map (KTm.subst ι ∘ KTm.subst σ)
           bindings := S.bindings.map fun (n, T) => (n, at' T) }
-        unless checkEvidence under e i.ty S do
+        unless provesBound under e i.ty S do
           throw (err "core.check.evidence" s!"the evidence of the implementation of {i.trait} does not prove its supertrait {S.trait}")
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
+      for (q, u) in t.lead.zip (i.ty :: i.args) do
+        unless hasClasses { P with scope := i.typeParams } q u do
+          throw (err "core.check.trait" s!"the implementation of {i.trait} is for a type that lacks a class {q.name} asks for")
       for N in t.assocs do
         let some value := i.assocTys.lookup N
           | throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
         unless t.maybeLinearAssocs.contains N || isDiscardF { P with scope := i.typeParams } 64 value do
           throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Discard")
+        unless t.maybeLocalAssocs.contains N || isSend { P with scope := i.typeParams } value do
+          throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Send")
         unless !t.copyAssocs.contains N || isCopyF { P with scope := i.typeParams } 64 value do
           throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Copy")
         let under := { P with scope := i.typeParams }
@@ -5266,7 +5409,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         if evs.length != reqs.length then
           throw (err "core.check.evidence" s!"the implementation of {i.trait} gives the wrong number of pieces of evidence for {N}")
         for (b, e) in reqs.zip evs do
-          unless checkEvidence under e value b do
+          unless provesBound under e value b do
             throw (err "core.check.evidence" s!"the associated type {i.trait}::{N} requires {b.trait}, which its evidence does not prove")
       -- The witness has the trait's interface type at the implementation's
       -- receiver, arguments and associated types, under its parameters and
@@ -5303,7 +5446,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
             | throw (err "core.check.trait" s!"no function {f}")
           -- The function takes the implementation's parameters first, as it
           -- declares them.
-          let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.copy)
+          let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.maybeLocal, q.copy)
           unless (fs.typeParams.take vars.length).map key == i.typeParams.map key
               && fs.generic.take i.indices.length == i.indices do
             throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
@@ -5335,7 +5478,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
                       let own := (evs.lookup q.name).bind (·[k]?)
                       if own.isNone then
                         if let some e := given.lookup u.name then
-                          unless checkEvidence Pi e (normTy Pi recv) { trait := b.trait, args } do
+                          unless provesBound Pi e (normTy Pi recv) { trait := b.trait, args } do
                             throw (err "core.check.evidence" s!"the evidence of {f} for a projection does not prove {b.trait}")
                       value := .assoc b.trait name (recv :: args) []
                         (own <|> given.lookup u.name).toList
@@ -5497,7 +5640,7 @@ def Program.prepareTypes (P : Program) : Chk Program := do
   let keys := (P.statics.filter (·.mutable)).zipIdx.map fun (d, i) => staticKeyDefinition d.name i
   let keys := keys.filter fun k => !P.definitions.any fun d =>
     d.name == k.name && d.type == k.type && d.value == k.value && d.opaqueBody == k.opaqueBody
-  return { P with definitions := P.definitions ++ defs ++ keys }.withSnapshots
+  return { P with definitions := P.definitions ++ defs ++ keys }.withSnapshots.withReached
 
 /-- Whether a struct can be aligned to `n` (`layout.repr.align`). -/
 def isAlignment (n : Nat) : Bool := n == 2 ^ Nat.log2 n && n ≤ 2 ^ 28
@@ -5551,7 +5694,7 @@ no bounds and no marks, and a trait's member takes none. -/
 def Program.constsOk (P : Program) : Chk Unit := do
   let ok (decl : String) (scope : List TyParam) (tys : List Ty) (args : List Ty := []) : Chk Unit := do
     let bad (detail : String) : Chk Unit := throw { decl, rule := "core.check.const", detail }
-    if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.copy || q.phantom) then
+    if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.maybeLocal || q.copy || q.phantom) then
       bad "a const parameter with a bound or a mark"
     let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
     unless (bounds ++ tys).all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
@@ -5727,7 +5870,7 @@ def Program.check (P : Program) : Chk Unit := do
     if plain then bad "a type with a Drop implementation is declared with no cleanup"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
     let self : Ty := .named name (ps.map (·.arg)) [] (boundsEv ps)
-    let binder := fun (q : TyParam) => (q.name, q.const, q.bounds, q.maybeLinear, q.copy)
+    let binder := fun (q : TyParam) => (q.name, q.const, q.bounds, q.maybeLinear, q.maybeLocal, q.copy)
     unless sig.typeParams.map binder == ps.map binder do
       bad "its drop does not take the type's own type parameters, with the bounds the type declares"
     unless sig.dropDef && sig.intrinsic.isNone && !sig.erased

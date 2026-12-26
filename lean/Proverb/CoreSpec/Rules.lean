@@ -393,7 +393,7 @@ type with the binders named; each opened type in `L` as a type parameter
 with its binder's bounds; each opened logical name in `L` at its binder's
 type; every opened name recorded with the place's type. -/
 def openedState (S1 : State Tm LT) (T : CTy Tm LT)
-    (binders : List (List (String × List (CTy Tm LT)) × Bool)) (ls : List LT)
+    (binders : List (List (String × List (CTy Tm LT)) × BinderMarks)) (ls : List LT)
     (names lnames : List String) : State Tm LT :=
   let Cs := names.map CTy.param
   let ts := lnames.map K.var
@@ -575,7 +575,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       evs.length = ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).length →
       (∀ p ∈ ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).zip evs,
         D.proves p.2 p.1.1 p.1.2) →
-      (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
+      (∀ e ∈ binders.zip Cs, D.classes e.1.2.param e.2) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
       (∀ C ∈ Cs, TypeWitnessOk K S T C) → (∀ t ∈ ts, LogicWitnessOk K S t) →
@@ -763,7 +763,7 @@ partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
     (names.zip bs).map (fun e =>
       { name := e.1
         bounds := boundsAt K (names.map CTy.param) (lnames.map K.var) e.2.1
-        maybeLinear := e.2.2 }) ++ b.openedScope
+        maybeLinear := e.2.2.maybeLinear, maybeLocal := e.2.2.maybeLocal }) ++ b.openedScope
   | .openAny _ _ _ _ b => b.openedScope
   | _ => []
 
