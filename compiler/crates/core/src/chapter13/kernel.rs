@@ -1923,6 +1923,58 @@ fn admit_except(
     Ok(env)
 }
 
+/// The kernel's constant for the key of the `static mut` named `x`
+/// (`Kernel.staticKey`).
+fn static_key(x: &str) -> String {
+    format!("Static#{x}")
+}
+
+/// Which static `x` is, a number of which nothing is known
+/// (`static.mut.handle`): a definition whose body the kernel does not
+/// unfold. So no proof shows that two statics are one, or that they are not
+/// (`Kernel.staticKeyDefinition`).
+pub(super) fn static_key_definition(x: &str, i: usize) -> Definition {
+    Definition {
+        name: static_key(x),
+        r#type: Term::Constant {
+            name: "Nat".into(),
+            levels: vec![],
+        }
+        .into(),
+        value: Term::Nat {
+            value: i.to_string(),
+        }
+        .into(),
+        opaque_body: true,
+    }
+}
+
+/// The value of the `static mut` named `x` at `s`, the shape of its type: its
+/// key, a storage and a mark of which the value says that they are
+/// unwritten. Any bytes are such a union, so the value stays true whatever is
+/// written there, and no read of the place gives what they are
+/// (`Kernel.staticMutValue`). `fields` has the shape of each field, and the
+/// first variant of one that is a union.
+pub fn static_mut_value(
+    s: super::ShapeTree,
+    fields: impl IntoIterator<Item = (super::ShapeTree, Option<String>)>,
+    x: &str,
+) -> super::TmTree {
+    use super::TmTree;
+    let values = fields
+        .into_iter()
+        .map(|(s, unwritten)| match unwritten {
+            Some(v) => TmTree::Variant {
+                s,
+                v,
+                values: vec![],
+            },
+            None => super::tree::c(&static_key(x), &[]),
+        })
+        .collect();
+    TmTree::Record { s, values }
+}
+
 /// A checked library image and its admitted environment. The image is
 /// trusted by the toolchain. Reuse requires the same declarations and
 /// the same term ids, including in bodies and implementation witnesses.
@@ -1992,7 +2044,7 @@ use super::functions::Functions;
 
 struct Declarations<'p> {
     functions: Functions<'p>,
-    immutable: crate::intern::FxMap<&'p str, usize>,
+    statics: crate::intern::FxMap<&'p str, usize>,
 }
 
 /// What a checking worker read of the environment since it was last asked.
@@ -4423,12 +4475,10 @@ impl<'p> Kernel<'p> {
     ) -> Kernel<'p> {
         let mut declarations = Declarations {
             functions,
-            immutable: Default::default(),
+            statics: Default::default(),
         };
         for (i, item) in program.statics.iter().enumerate() {
-            if !item.mutable {
-                declarations.immutable.entry(&item.name).or_insert(i);
-            }
+            declarations.statics.entry(&item.name).or_insert(i);
         }
         Kernel {
             program,
@@ -4483,8 +4533,8 @@ impl<'p> Kernel<'p> {
         .scope_context(st)
     }
 
-    pub(super) fn immutable_position(&self, name: &str) -> Option<usize> {
-        self.declarations.immutable.get(name).copied()
+    pub(super) fn static_position(&self, name: &str) -> Option<usize> {
+        self.declarations.statics.get(name).copied()
     }
 
     /// Keep the admitted declarations, with a fresh telescope. No
@@ -5114,6 +5164,28 @@ impl<'p> Kernel<'p> {
             }
         }
         out
+    }
+
+    /// A static whose place has the type `t` is aligned to no more than a
+    /// target guarantees (`static.align`, `Kernel.staticAligned`). Text has
+    /// the alignment of a byte.
+    pub(crate) fn static_aligned(&self, st: &mut Store, t: &Ty) -> bool {
+        use super::tree;
+        if *t == Ty::Str {
+            return true;
+        }
+        let max = tree::nat(super::layout::max_size(self.usize()));
+        let layout = self.layout(st, t);
+        let layout = tree::tree(st, layout);
+        let log = tree::apps(tree::c("Layout.log", &[]), [max, layout]);
+        let most = tree::nat(proverb_target::STATIC_ALIGN.ilog2().into());
+        let within = tree::apps(tree::c("Nat.ble", &[]), [log, most]);
+        let yes = || tree::c("Bool.true", &[]);
+        let is_within = tree::eq(tree::bool_ty(), within, yes());
+        let proof = tree::apps(tree::c("Eq.refl", &[1]), [tree::bool_ty(), yes()]);
+        let (proof, r#type) = (tree::id(st, &proof), tree::id(st, &is_within));
+        self.check(st, &[], &proof, &LogicalTy::Ty { r#type })
+            .is_ok()
     }
 
     /// The layout of a runtime type ([`super::layout`]). A type
@@ -7755,6 +7827,173 @@ impl<'p> Kernel<'p> {
             ),
             _ => self.fields_of_named(st, t),
         }
+    }
+
+    /// `T`, if `t` is the union `Slot<T>` (`mem.slot`): a variant without a
+    /// payload, then one with a `T` (`Kernel.slotOf`).
+    fn slot_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
+        let [(_, empty), (_, full)] = &self.union(st, t)?[..] else {
+            return None;
+        };
+        match (empty.as_slice(), full.as_slice()) {
+            ([], [t]) => Some(t.clone()),
+            _ => None,
+        }
+    }
+
+    /// `T`, if `t` is a `StaticMut<T>` (`static.mut.handle`): a struct of
+    /// the static's key, a logical number, its storage, a `Slot<T>`, and the
+    /// mark that says whether the storage is held, a `Slot<bool>`
+    /// (`Kernel.staticMutOf`).
+    pub fn static_mut_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
+        let fields = self.fields_of(st, t)?;
+        let [
+            (
+                _,
+                Ty::Logical {
+                    ty: LogicalTy::Ty { r#type: key },
+                },
+            ),
+            (_, storage),
+            (_, mark),
+        ] = &fields[..]
+        else {
+            return None;
+        };
+        if *key != mk::c(st, "Nat", &[]) || self.slot_of(st, mark)? != Ty::Bool {
+            return None;
+        }
+        self.slot_of(st, storage)
+    }
+
+    /// The value of `d` at the closed type `t`, or why it is none
+    /// (`core.check.static`, `Kernel.datumValue`). Data has no logical part,
+    /// and builds a sealed struct only where it is written in that struct's
+    /// module, `module`.
+    pub(super) fn datum(
+        &self,
+        st: &mut Store,
+        t: &Ty,
+        d: &super::Datum,
+        module: Option<&str>,
+    ) -> Result<Tm, &'static str> {
+        use super::Datum;
+        const OTHER: &str = "the initializer has another type";
+        let t = self.norm_ty(st, t);
+        let each = |st: &mut Store, us: &[Ty], xs: &[Datum]| {
+            if us.len() != xs.len() {
+                return Err("the initializer has another number of parts than its type");
+            }
+            if us.iter().any(|u| matches!(u, Ty::Logical { .. })) {
+                return Err("the initializer's type has a logical part");
+            }
+            us.iter()
+                .zip(xs)
+                .map(|(u, x)| self.datum(st, u, x, module))
+                .collect()
+        };
+        match d {
+            Datum::Const { c } => {
+                let u = super::check::const_ty(c).map_err(|_| "the constant is out of range")?;
+                if self.norm_ty(st, &u) != t {
+                    return Err(OTHER);
+                }
+                Ok(self.const_(st, c))
+            }
+            Datum::Fields { xs } => {
+                let fs = self.fields_of(st, &t).ok_or(OTHER)?;
+                if matches!(t, Ty::Named { .. }) && !self.destructible(&t, module) {
+                    return Err("the initializer builds a sealed struct");
+                }
+                let (names, us): (Vec<_>, Vec<_>) = fs.into_iter().unzip();
+                let ts: Vec<Tm> = each(st, &us, xs)?;
+                Ok(match t {
+                    Ty::Tuple { .. } => self.tuple(st, &t, ts),
+                    _ => {
+                        let fs: Vec<_> = names.into_iter().zip(ts).collect();
+                        self.struct_(st, &t, &fs)
+                    }
+                })
+            }
+            Datum::Variant { v, xs } => {
+                if !matches!(t, Ty::Named { .. }) {
+                    return Err(OTHER);
+                }
+                let vs = match self.variants(st, &t) {
+                    Some(vs) => vs,
+                    None => self.union(st, &t).ok_or(OTHER)?,
+                };
+                let (_, us) = vs
+                    .iter()
+                    .find(|(w, _)| w == v)
+                    .ok_or("the initializer's type has no such variant")?;
+                let ts = each(st, us, xs)?;
+                let at = self.enum_at(st, &t);
+                Ok(self.variant(st, at, v, ts))
+            }
+            Datum::Array { xs } => {
+                let Ty::Array {
+                    elem,
+                    len: Len::Lit { n },
+                } = &t
+                else {
+                    return Err(OTHER);
+                };
+                if *n != xs.len() as u64 {
+                    return Err("the initializer has another number of parts than its type");
+                }
+                let ts = xs
+                    .iter()
+                    .map(|x| self.datum(st, elem, x, module))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(self.array(st, elem, &ts))
+            }
+            Datum::Repeated { x } => {
+                let Ty::Array {
+                    elem,
+                    len: len @ Len::Lit { .. },
+                } = &t
+                else {
+                    return Err(OTHER);
+                };
+                let x = self.datum(st, elem, x, module)?;
+                Ok(self.repeated(st, elem, &x, len))
+            }
+            Datum::Within { m, x } => self.datum(st, &t, x, Some(m)),
+        }
+    }
+
+    /// The value of the static `d`: its initializer's, if it is not a
+    /// `static mut` ([`static_mut_value`]).
+    pub(super) fn static_value(&self, st: &mut Store, d: &super::StaticDecl) -> Tm {
+        if !d.mutable {
+            return self
+                .datum(st, &d.ty, &d.init, None)
+                .unwrap_or_else(|why| mk::unrepresented(st, why));
+        }
+        match self.static_mut_shapes(st, &d.ty) {
+            Some((s, fields)) => super::tree::id(st, &static_mut_value(s, fields, &d.name)),
+            None => mk::unrepresented(st, "a static mut"),
+        }
+    }
+
+    /// The shape of the struct type `t` and what [`static_mut_value`] takes
+    /// of its fields.
+    #[expect(clippy::type_complexity)]
+    fn static_mut_shapes(
+        &self,
+        st: &mut Store,
+        t: &Ty,
+    ) -> Option<(super::ShapeTree, Vec<(super::ShapeTree, Option<String>)>)> {
+        let whole = self.shape_of_ty(st, t)?;
+        let fields = (self.fields_of(st, t)?.iter())
+            .map(|(_, u)| {
+                let s = self.shape_of_ty(st, u)?;
+                let first = self.union(st, u).and_then(|vs| Some(vs.first()?.0.clone()));
+                Some((super::tree::shape_tree(st, s), first))
+            })
+            .collect::<Option<_>>()?;
+        Some((super::tree::shape_tree(st, whole), fields))
     }
 
     /// The field `f` of `t` is mentioned by the type of a sibling, which
