@@ -2116,6 +2116,7 @@ impl<'a> Emit<'a> {
                 erase: f.erase,
                 c_abi: decl.child(K::Extern).is_some(),
                 constant: f.logic && decl.kind() == K::ConstItem,
+                open: f.open,
             },
             unwritten: self
                 .body

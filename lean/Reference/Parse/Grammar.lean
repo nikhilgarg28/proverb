@@ -273,6 +273,11 @@ def wordFromRust : P (Option String) := do
   let w ← textOf 0
   return if w == "mod" || w == "unsafe" then some w else none
 
+/-- `open logic`: `open` is a word only before `logic`
+(`syntax.lex.contextual`, `logic.fn.open`). -/
+def atOpenLogic : P Bool := do
+  return (← atWord 0 "open") && (← nth 1) == "Logic"
+
 /-- `spec mod name`: `spec` is a word only here (`syntax.lex.contextual`). -/
 def atSpecMod : P Bool := do
   return (← atWord 0 "spec") && (← atWord 1 "mod") && (← nth 2) == "Ident"
@@ -287,6 +292,7 @@ def atItemStart : P Bool := do
     || (← atAttribute)
     || ((← atWord 0 "derive") && (← nth 1) == "Impl")
     || ((← atWord 0 "perm") && (← nth 1) == "Ident")
+    || (← atOpenLogic)
     || (← atSpecMod)
     || (← wordFromRust).isSome
 
@@ -294,6 +300,7 @@ def atItemInBlock : P Bool := do
   return (← atAny ["Fn", "Trusted", "Struct", "Enum", "Union", "Trait", "Impl", "Use",
       "Static", "Const", "Pub", "OldInterface", "OldImport"])
     || ((← at_ "Logic") && (← nth 1) == "Fn")
+    || ((← atOpenLogic) && (← nth 2) == "Fn")
 
 /-- Whether attributes stand here, and a declaration after them. -/
 partial def attributePrecedesItem : P Bool := do
@@ -595,6 +602,7 @@ partial def item : P Unit := do
     | "Ident" =>
       if (← atWord 0 "derive") && (← nth 1) == "Impl" then bump; implementation
       else if (← atWord 0 "perm") && (← nth 1) == "Ident" then proposition
+      else if ← atOpenLogic then function
       else if ← atWord 0 "mod" then
         bump
         moduleRest
@@ -755,6 +763,10 @@ partial def function : P String := do
     bump
     expect "Str"
     discard <| close m "TrustedNote"
+  if ← atOpenLogic then
+    let m ← openN
+    bump
+    discard <| close m "OpenMark"
   if !(← eat "Logic") then discard <| eat "Extern"
   expect "Fn"
   expect "Ident"

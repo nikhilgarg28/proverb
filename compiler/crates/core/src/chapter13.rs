@@ -1683,12 +1683,15 @@ impl StructDecl {
 /// variables of the struct's type parameters (each `a`'s snapshot type
 /// `a`, model type `a::model` and model function `a::model_of`), and the
 /// definition that reads a snapshot into it, which takes those variables in
-/// the order of the parameters, then the snapshot.
+/// the order of the parameters, then the variables `bounds` of the
+/// parameters' bounds, which the snapshot's type may name, then the
+/// snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnModel {
     pub ty: Tm,
     #[serde(rename = "fn")]
     pub r#fn: String,
+    pub bounds: Vec<String>,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical
@@ -1881,6 +1884,12 @@ pub struct Program {
     /// constructors and recursor may not be named.
     #[serde(default)]
     pub reserved: LayeredVec<String>,
+    /// The definitions of the `open` logic fns, which proof search reads
+    /// through their bodies (`logic.fn.open`). Core trusts none of it: a
+    /// proof that relies on a body converts by the definition. A stored
+    /// library has it, and a portable program is written without.
+    #[serde(default, skip_serializing_if = "terms::omit_derived")]
+    pub open: LayeredVec<String>,
     /// The trait that is `std`'s language item `scope` (`core.check.enter`),
     /// if the program has it.
     #[serde(default)]
@@ -2043,6 +2052,7 @@ impl Program {
             statics: self.statics.into_suffix(base.statics.len()).collect(),
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
+            open: self.open.into_suffix(base.open.len()).collect(),
             // each scope item is declared once, in the library or the program
             scope_trait: self
                 .scope_trait
@@ -2088,6 +2098,7 @@ impl Program {
             && self.statics.starts_with(&base.statics)
             && self.bound.starts_with(&base.bound)
             && self.reserved.starts_with(&base.reserved)
+            && self.open.starts_with(&base.open)
     }
 
     pub fn linked_after(mut self, library: &Program) -> Program {
@@ -2121,6 +2132,7 @@ impl Program {
             statics: self.statics.after(&prelude.statics),
             bound: self.bound.after(&prelude.bound),
             reserved: self.reserved.after(&prelude.reserved),
+            open: self.open.after(&prelude.open),
             // each scope item is declared once, in the prelude or the program
             scope_trait: self.scope_trait.or_else(|| prelude.scope_trait.clone()),
             scope_trait_mut: self

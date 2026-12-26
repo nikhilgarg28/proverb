@@ -603,7 +603,7 @@ impl<T: ?Discard> Index<usize> for [T] {
 
     type Needs = ();
 
-    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
+    open logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
         i < length(v)
     }
 
@@ -660,7 +660,7 @@ impl<T: ?Discard, const N: usize> Index<usize> for [T; N] {
 
     type Needs = ();
 
-    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
+    open logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
         i < length(v)
     }
 

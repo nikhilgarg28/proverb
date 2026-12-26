@@ -1389,6 +1389,7 @@ fn reports(
         .chain(drop_heads(reader, sigs))
         .chain(const_heads(reader, sigs))
         .chain(members::check(reader, sigs))
+        .chain(members::open_marks(reader, sigs))
         .chain(founded::requirements(reader, sigs))
         .chain(defaults::check(reader, sigs))
         .chain(foreign::types(reader, foreign))

@@ -30,7 +30,7 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
 - Reserved words, which are not names and begin nothing: `export`,
   `import`, `interface`.
 - Contextual words include `needs` and `gives` in signatures, `gives` on
-  loops, `by` before a proof, `take` before a name, `derive` before `impl`,
+  loops, `by` before a proof, `take` before a name, `derive` before `impl`, `open` before `logic`,
   and the module and visibility words below.
 - Numbers: decimal, `0x`, `0o`, `0b`, with `_` between digits; a fraction
   and an exponent make a float; a suffix names the type (`7u32`,
@@ -73,7 +73,7 @@ vis         = `pub` ( `(` (`mod` | `pkg`) `)` )?
 use         = `use` name (`::` name)* (`::` `{` list(name (`as` name)?) `}`)? (`as` name)? `;` | foreign
 foreign     = `use` string `{` (item | `..`)* `}`           -- either mode
 
-function    = (`trusted` string)? (`logic` | `extern`)? `fn` name generics?
+function    = (`trusted` string)? (`open`? `logic` | `extern`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
               ( block | `;` )
 param       = attr* (`&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type)
@@ -449,6 +449,10 @@ prop Ready(x: u32) {
 #[decidable(prove!(valid(x) <==> x > 0))]
 logic fn valid(x: u32) -> Prop {
     x > 0
+}
+
+open logic fn small(x: u32) -> Prop {
+    x < 10
 }
 
 fn read<T>(x: T) -> (r: u32) where T: Read<Item = u32> needs(mut own: Own(x)) gives(@(r >= 0)) {

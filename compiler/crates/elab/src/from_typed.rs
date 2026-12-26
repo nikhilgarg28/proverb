@@ -48,6 +48,7 @@ mod equations;
 
 mod fuel;
 mod holes;
+mod index_bound;
 mod laws;
 
 /// Whether the hole `id` stands for a written proof met along the rewrites
@@ -65,6 +66,7 @@ mod evidence;
 mod found;
 mod logic;
 mod no_snapshot;
+mod open_bodies;
 mod opening;
 mod order;
 mod projection;
@@ -1280,9 +1282,11 @@ impl Env {
             let d = d.borrow();
             // A derived structural relation is the model's field-wise
             // definition (gen.derive.model.relations). A handwritten
-            // implementation with the same name remains opaque.
+            // implementation with the same name remains opaque. The body of
+            // an `open` one is for every proof to see (logic.fn.open).
             if let t::DeclKind::LogicFn(f) = &d.kind
                 && !f.attrs.structural_comparison
+                && !f.attrs.open
             {
                 self.source_logic
                     .insert(d.path_of(d.path).to_string(), false);
@@ -3395,6 +3399,7 @@ fn elaborate_with_reads(
             let own = env.own_models.get(&name).map(|o| c::OwnModel {
                 ty: c::tree::id(st, &o.ty),
                 r#fn: o.r#fn.clone(),
+                bounds: tys.bound_vars(&o.r#fn),
             });
             Ok(Elaborated::Struct(c::StructDecl {
                 c_abi: s.c_abi,
@@ -4923,6 +4928,11 @@ fn semantic_interface(
     Ok(Some((out, ind)))
 }
 
+/// Whether `d` is an `open` logic fn with its body (`logic.fn.open`).
+fn is_open(d: &t::TypedDecl) -> bool {
+    matches!(&d.kind, t::DeclKind::LogicFn(f) if f.attrs.open && f.body.is_some())
+}
+
 pub(crate) fn elaborate_program_over(
     st: &mut Store,
     env: &Env,
@@ -4937,6 +4947,10 @@ pub(crate) fn elaborate_program_over(
         scalar_align: env.scalar_align,
         scope_trait: env.scope_trait.clone(),
         scope_trait_mut: env.scope_trait_mut.clone(),
+        open: (decls.iter().map(|d| d.borrow()))
+            .filter(|d| is_open(d))
+            .map(|d| d.path_of(d.path).to_string())
+            .collect(),
         ..Default::default()
     };
     let mut origins = Vec::new();
@@ -5540,6 +5554,7 @@ fn declarations_of(p: &c::Program) -> c::Program {
         statics: p.statics.clone(),
         bound: p.bound.clone(),
         reserved: p.reserved.clone(),
+        open: p.open.clone(),
         scope_trait: p.scope_trait.clone(),
         scope_trait_mut: p.scope_trait_mut.clone(),
     }
@@ -11460,7 +11475,11 @@ impl<'a> Body<'a> {
         args.extend(entries);
         self.alias_temps
             .extend(self.seg.flow.scope[start..].iter().cloned());
-        largs.extend(self.entries(e.node, needs, false)?);
+        let entries = self.entries(e.node, needs, false)?;
+        largs.extend(match self.tys.env.indexes(self.tys.d, callee) {
+            true => self.index_bounds(e.node, entries),
+            false => entries,
+        });
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds: Vec<String> = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
@@ -11589,9 +11608,14 @@ impl<'a> Body<'a> {
                 "an assignment through an accessor's place, of a type with something to drop",
             );
         }
+        // The new value first, as in every assignment (`elab.overwrite`):
+        // `v[i] = v[j]` reads `v` before the accessor borrows it.
+        let o = self.operand_before(value, true)?;
+        if self.ended() {
+            return Ok(());
+        }
         let depth = self.holds.len();
         let p = self.place(place)?;
-        let o = self.operand(value)?;
         if self.ended() {
             return Ok(());
         }
@@ -17030,6 +17054,22 @@ impl<'a> Body<'a> {
             self.bounds.insert(id, node);
         }
         Ok(term)
+    }
+
+    /// The entries of a call of `Index::index` or `IndexMut::index_mut`, a
+    /// bound left to find as `v[i]` asks for it.
+    fn index_bounds(&mut self, node: t::NodeId, entries: Vec<c::LArg>) -> Vec<c::LArg> {
+        use c::terms::{Terms, View};
+        let mut bound = |t: c::Tm| {
+            let View::Hole { id } = self.st.tm_view(t) else {
+                return t;
+            };
+            self.bounds.insert(id, node);
+            let asks = c::tree::c(strategy::INDEX, &[]);
+            c::tree::id(self.st, &strategy::request(id, asks, "", [], vec![]))
+        };
+        let entry = |c::LArg::Term { t }| c::LArg::Term { t: bound(t) };
+        entries.into_iter().map(entry).collect()
     }
 
     /// Evaluate explicit evidence only after the operands it refers to.

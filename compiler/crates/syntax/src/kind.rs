@@ -7,7 +7,7 @@ macro_rules! kinds {
         nodes { $($node:ident,)* }
     ) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-        #[repr(u8)]
+        #[repr(u16)]
         pub enum Kind {
             $($tok,)*
             $($kw,)*
@@ -24,8 +24,13 @@ macro_rules! kinds {
             /// All token and node kinds in tag order, including recovery kinds.
             pub const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
 
-            pub(crate) fn from_tag(tag: u8) -> Option<Self> {
-                Self::ALL.get(usize::from(tag)).copied()
+            /// How the kind is written in stored trees and in hashes.
+            pub fn tag(self) -> [u8; 2] {
+                (self as u16).to_le_bytes()
+            }
+
+            pub(crate) fn from_tag(tag: [u8; 2]) -> Option<Self> {
+                Self::ALL.get(usize::from(u16::from_le_bytes(tag))).copied()
             }
 
             /// The keyword a word is, if it is one.
@@ -205,6 +210,7 @@ kinds! {
         ForeignBlock,
         FnItem,
         TrustedNote,
+        OpenMark,
         StructItem,
         EnumItem,
         UnionItem,

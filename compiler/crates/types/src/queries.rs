@@ -617,6 +617,45 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         Ok(())
     }
+    /// The parameters of `ps` that the `where` clause of `node` bounds by
+    /// `Copy`. Its other bounds are checked as by `check_where_bounds`.
+    fn where_classes(&self, file: FileId, node: Node<'_>, ps: &[Generic]) -> Result<Vec<String>> {
+        let mut copied = Vec::new();
+        let Some(clause) = node.child(K::WhereClause) else {
+            return Ok(copied);
+        };
+        for pred in clause.children().filter(|p| p.kind() == K::WherePred) {
+            let parameter = pred
+                .children()
+                .find(|c| crate::items::is_type_node(c.kind()))
+                .filter(|t| t.kind() == K::PathType)
+                .and_then(last_segment)
+                .and_then(|n| match self.reader.def(file, n.index()) {
+                    Some(Def::Local(l)) => ps.iter().position(|p| p.decl == l.decl),
+                    _ => None,
+                });
+            let bounds = pred
+                .child(K::Bounds)
+                .ok_or("unrepresented where predicate")?;
+            for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
+                self.written_bound(file, bound.index())?;
+                let def = bound
+                    .child(K::PathType)
+                    .and_then(last_segment)
+                    .and_then(|n| self.reader.def(file, n.index()));
+                match (std_name(def), parameter) {
+                    (Some(("Copy", _, _)), Some(i)) => {
+                        copied.push(self::parameter(false, i as u32))
+                    }
+                    _ if matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface) =>
+                        {}
+                    _ => return Err("unrepresented class requirement in a where clause".into()),
+                }
+            }
+        }
+        Ok(copied)
+    }
+
     fn check_where_bounds(&self, file: FileId, node: Node<'_>) -> Result<()> {
         // Signature collection puts ordinary trait predicates from
         // both spellings in the declaration's bounds. A class in a where
@@ -765,7 +804,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
             let node = self.reader.node(imp.file, imp.node);
-            self.check_where_bounds(imp.file, node)?;
+            let classes = self.where_classes(imp.file, node, &imp.generics)?;
             if node
                 .children()
                 .any(|n| n.kind() == K::PathType && n.child(K::ValueArgs).is_some())
@@ -773,7 +812,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 return Err("unrepresented implementation requirements".into());
             }
             self.generic_bounds(imp.file, &imp.generics)?;
-            let ps = parameters(&imp.generics, false)?;
+            let mut ps = parameters(&imp.generics, false)?;
+            // `where T: Copy` asks what `<T: Copy>` does
+            for p in &mut ps {
+                p.copy |= classes.contains(&p.name);
+            }
             let indices = imp
                 .generics
                 .iter()
@@ -1967,7 +2010,7 @@ pub(crate) const CLOSURE_LIMIT: usize = 256;
 
 /// Adds what each available bound requires (supertraits and `where`
 /// clauses, whatever their receiver), transitively, up to `limit` bounds.
-fn close_bounds(
+pub(crate) fn close_bounds(
     sigs: &Sigs,
     store: &mut impl Store,
     available: &mut Vec<TraitApplication>,

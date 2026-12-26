@@ -282,6 +282,9 @@ pub struct FnAttrs {
     /// parameters whose value logical code sees through, as a constant's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub constant: bool,
+    /// `open logic fn` (`logic.fn.open`): proof search sees its body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
 }
 
 /// The language items of the only functions that build a `Ref` or a `RefMut`

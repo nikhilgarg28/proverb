@@ -2087,6 +2087,8 @@ pub struct Kernel<'p> {
     /// of each (`logic.hole.laws`): the search finds them when it first
     /// meets one. The kernel trusts none of it.
     relations: Rc<std::cell::OnceCell<std::sync::Arc<Relations>>>,
+    /// The names of the program's `open` logic fns ([`Kernel::is_open`]).
+    open: Rc<std::cell::OnceCell<std::collections::HashSet<String>>>,
     /// The context of the last judgement, lowered, which `env` keeps
     /// checked: shared with `env`.
     tele: Rc<RefCell<Telescope>>,
@@ -2285,6 +2287,7 @@ impl<'p> Shared<'_, 'p> {
             recursive: Rc::default(),
             own_inside: Rc::default(),
             relations: Rc::new(relations.map_or_else(Default::default, Into::into)),
+            open: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
@@ -4553,6 +4556,7 @@ impl<'p> Kernel<'p> {
             recursive: Rc::default(),
             own_inside: Rc::default(),
             relations: Rc::default(),
+            open: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
@@ -4646,6 +4650,7 @@ impl<'p> Kernel<'p> {
             recursive: Rc::clone(&self.recursive),
             own_inside: Rc::clone(&self.own_inside),
             relations: Rc::clone(&self.relations),
+            open: Rc::clone(&self.open),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
             found: RefCell::default(),
@@ -6267,10 +6272,14 @@ impl<'p> Kernel<'p> {
                 return mk::apps(st, v, indices);
             }
             // a struct's own model: its definition at the type arguments'
-            // logical variables, applied to the snapshot
+            // logical variables and what their bounds bring, by the
+            // instance's evidence, applied to the snapshot
             // (`types.logical.model.replace`)
             ref ty @ Ty::Named {
-                ref name, ref args, ..
+                ref name,
+                ref args,
+                ref evidence,
+                ..
             } if walk.fuel > 0 => {
                 if let Some(d) = self.program.structs.iter().find(|d| d.name == *name)
                     && let Some(o) = &d.own
@@ -6286,6 +6295,29 @@ impl<'p> Kernel<'p> {
                         xs.push(self.model_image_within(st, at, u));
                         xs.push(self.model_fn_within(st, &walk.deeper(), at, u));
                         xs.push(self.layout(st, u));
+                    }
+                    if !o.bounds.is_empty() {
+                        let names = d.type_params.iter().map(|q| q.name.clone());
+                        let types: Vec<_> = names.zip(args.iter().cloned()).collect();
+                        let brought = self.type_terms(
+                            st,
+                            Walk {
+                                read: &walk.deeper(),
+                                at,
+                            },
+                            &types,
+                            &d.type_params,
+                            Wanted::All,
+                            &evidence_for(&d.type_params, &evidence.0),
+                        );
+                        // the check of the declaration found each in its
+                        // scope; an instance without the evidence has none
+                        xs.extend(o.bounds.iter().map(|x| {
+                            let found = lookup(&brought, x.as_str()).copied();
+                            found.unwrap_or_else(|| {
+                                mk::unrepresented(st, "a bound of a type with its own model")
+                            })
+                        }));
                     }
                     xs.push(mk::bound(st, 0));
                     let f = c(st, &o.r#fn, &[]);
@@ -6809,6 +6841,25 @@ impl<'p> Kernel<'p> {
             let lowered = interned(ids, env, scope, *t)?;
             let w = env.whnf_unfolding_id_here(lowered, name)?;
             Ok(written(env, scope, w))
+        })
+        .ok()
+    }
+
+    /// Whether the definition `name` is an `open` logic fn, whose calls
+    /// proof search reads through its body (`logic.fn.open`).
+    pub fn is_open(&self, name: &str) -> bool {
+        (self.open)
+            .get_or_init(|| self.program.open.iter().cloned().collect())
+            .contains(name)
+    }
+
+    /// The body of the definition `name`, with its parameters bound, for
+    /// proof search to put in the place of a call; `None` where it has none
+    /// to see.
+    pub fn body(&self, st: &mut Store, name: &str) -> Option<Tm> {
+        self.with_env(st, |env| {
+            let value = env.transparent_value(name).ok_or("no body to see")?;
+            Ok(env.in_store(|st| embed_named_id(st, value, &[])))
         })
         .ok()
     }

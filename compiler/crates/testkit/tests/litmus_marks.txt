@@ -511,6 +511,7 @@ logic-facts/surviving-guard-original-capture-variant-2.reject.prvb:4 P0312: repo
 logic-facts/terminal-branch-proofs-variant-2.reject.prvb:11 P0312: reported
 logic-facts/unwritten-field.reject.prvb:16 P0312: reported
 logic-fn/bodyless-logical-definitions.reject.prvb:4 P0115: reported
+logic-fn/closed-own-module.reject.prvb:6 P0312: reported
 logic-fn/create-is-not-a-term.reject.prvb:8 P0230: reported
 logic-fn/final-semicolon-no-result-variant-2.reject.prvb:4 P0200: reported
 logic-fn/final-semicolon-no-result.reject.prvb:4 P0200: reported
@@ -527,6 +528,12 @@ logic-fn/logical-conditionals-branch-facts-variant-4.reject.prvb:4 P0312: report
 logic-fn/logical-conditionals-branch-facts-variant-5.reject.prvb:4 P0200: reported
 logic-fn/logical-conditionals-branch-facts-variant-6.reject.prvb:4 P0312: reported
 logic-fn/logical-conditionals-branch-facts.reject.prvb:4 P0200: reported
+logic-fn/open-body-private.reject.prvb:6 P0257: reported
+logic-fn/open-missing-in-impl.reject.prvb:8 P0258: reported
+logic-fn/open-no-body.reject.prvb:5 P0283: reported
+logic-fn/open-only-in-impl.reject.prvb:7 P0258: reported
+logic-fn/open-recursive.reject.prvb:6 P0283: reported
+logic-fn/open-trait-member-generic.reject.prvb:6 P0312: reported
 logic-fn/pure-logic-shared-inputs-variant-2.reject.prvb:26 P0312: reported
 logic-fn/pure-logic-shared-inputs-variant-3.reject.prvb:18 P0202: reported
 logic-fn/pure-logic-shared-inputs-variant-4.reject.prvb:18 P0202: reported
@@ -774,6 +781,7 @@ name-binding/widened-helper.reject.prvb:7 P0101: reported
 ops-deref/deref-argument.reject.prvb:7 P0200: wrong: reports P0100
 ops-for/for-lend-holds.reject.prvb:7 P0307: stopped: P0203 on line 6
 ops-index/index-mut-frame.reject.prvb:18 P0312: reported
+ops-index/vec-without-a-bound.reject.prvb:9 P0312: reported
 ops-int/arithmetic-diagnostics-member-variant-2.reject.prvb:4 P0224: reported
 ops-int/arithmetic-diagnostics-member-variant-3.reject.prvb:4 P0224: reported
 ops-int/arithmetic-diagnostics-member.reject.prvb:4 P0224: reported
@@ -1336,7 +1344,7 @@ values-exclusive/exclusive-field-last-value-variant-2.reject.prvb:11 P0312: repo
 values-exclusive/exclusive-field-last-value-variant-3.reject.prvb:20 P0312: reported
 values-exclusive/two-mut-one-place.reject.prvb:8 P0307: stopped: P0311 on line 6
 values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: reported
-values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: wrong: reports P0225
+values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: stopped: P0230 on line 7
 values-fresh-field/assigned.reject.prvb:10 P0220: reported
 values-fresh-field/dependent-field.reject.prvb:10 P0200: reported
 values-fresh-field/drop-type.reject.prvb:12 P0304: reported
