@@ -5,7 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
-### What is known after a loop (RFC 0155, accepted, not on main yet)
+### `x & y` is at most each operand (RFC 0156, accepted, not on main yet)
+
+- An unsigned `r = x & y` gives the one fact `r <= x && r <= y` (`ops.result-facts`), so `xs[h & 15]` is
+  proved for an array of 16.
+
+### What is known after a loop (RFC 0155, accepted, built)
 
 - After any construct, a fact is known if every path that arrives there has it (`logic.facts.exits`).
 - So `!(a || b)` is known after `while a || b`, and in its `else` block, unless a `break` or the `else`
