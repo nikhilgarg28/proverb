@@ -5814,14 +5814,15 @@ fn fill_definitions(
     for (turn, step) in steps.iter().enumerate() {
         let i = step.item;
         if let Some(d) = i.checked_sub(first_size).map(|i| &sizes[i]) {
-            let rec = format!("{}.rec", d.name);
+            let first = &d.group[0].name;
+            let rec = format!("{first}.rec");
             let stored = |name: &str| env.size_functions(name);
-            let made = sizes::definitions(st, &d.name, d.fields.as_deref(), &stored, |st, u| {
+            let made = sizes::definitions(st, &d.group, &stored, |st, u| {
                 k.view().recursor_type(st, &rec, u)
             });
             let refused = |name: &str, error| sources.not_admitted(name, error, None);
-            let made = made
-                .map_err(|why| refused(&d.name, c::kernel::Unadmitted::snapshot(&d.name, why)))?;
+            let made =
+                made.map_err(|why| refused(first, c::kernel::Unadmitted::snapshot(first, why)))?;
             for d in made {
                 k.admit_definition_located(st, d.clone())
                     .map_err(|error| refused(&d.name, error))?;

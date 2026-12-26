@@ -14,6 +14,11 @@
 //! So for each nested type there is `T.size#k`, what the recursor gives, and
 //! `T.size_same#k`, which proves it is that type's own size.
 //!
+//! Types declared together share their recursion (`types.group.size`). Those
+//! that take the same size functions are given their sizes by the same cases,
+//! so the kernel sees that one's size of a field is the other's own. A member
+//! that takes fewer functions is to the others what a nested type is.
+//!
 //! Nothing here is trusted: the proof kernel checks each definition.
 
 use super::term::split_last;
@@ -34,14 +39,6 @@ pub(super) fn by_name(t: &str) -> String {
 /// The kernel's name of the equation at the constructor `c`.
 pub(super) fn equation_name(c: &str) -> String {
     format!("{c}.measure_eq")
-}
-
-/// What the recursor gives a nested type, by its number in the block.
-fn nested_name(t: &str, k: usize) -> String {
-    match k {
-        0 => by_name(t),
-        _ => format!("{t}.size#{k}"),
-    }
 }
 
 /// A constructor's case in a recursor, over the parameters and its fields.
@@ -275,49 +272,72 @@ fn along(
     mk::apps(st, rec, [n, from, motive, p, to, h])
 }
 
-/// The definitions of the sizes of the type `name`, from the type of its
-/// recursor at each universe, in the order they are admitted in. Those of
-/// the types it is nested in come first. `fields` are the definitions that
-/// read a run-time struct's fields; none for any other type.
+/// A type to define sizes for, with the definitions that read a run-time
+/// struct's fields; none for any other type.
+pub(super) struct Member {
+    /// The kernel's name of the type.
+    pub name: String,
+    pub fields: Option<Vec<String>>,
+}
+
+/// The definitions of the sizes of `group`, the types declared together in
+/// their order or one alone, from the type of the first one's recursor at a
+/// universe, in the order they are admitted in. Those of the types they are
+/// nested in come first.
 pub(super) fn definitions(
     st: &mut Store,
-    name: &str,
-    fields: Option<&[String]>,
+    group: &[Member],
     stored: Stored<'_>,
-    mut recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
+    recursor: impl FnOnce(&mut Store, u32) -> Result<Tm, String>,
 ) -> Result<Vec<Definition>, String> {
-    let own = stored(name).ok_or("a type without a size")?;
+    let own = (group.iter())
+        .map(|m| stored(&m.name).ok_or("a type without a size"))
+        .collect::<Result<Vec<_>, _>>()?;
     let rec = recursor(st, 1)?;
-    let block = Block::read(st, rec, own.len()).ok_or("a recursor of another form")?;
-    let made = Made::new(st, name, stored, own, block);
-    let mut out: Vec<Definition> = (0..made.block.types.len())
-        .filter(|&k| made.sized[k])
-        .map(|k| made.size(st, k))
-        .collect();
-    for k in 1..made.block.types.len() {
-        if made.sized[k] {
+    let block = Block::read(st, rec, own[0].len()).ok_or("a recursor of another form")?;
+    // a member's size is made of those of members with no other functions
+    // than its own, so the fewest come first
+    let mut classes = own.clone();
+    classes.sort_by_key(|stored| (stored.iter().filter(|s| **s).count(), stored.clone()));
+    classes.dedup();
+    let mut out = vec![];
+    for class in &classes {
+        let made = Made::new(st, group, stored, &own, class, &block);
+        let types = 0..block.types.len();
+        for k in types.clone().filter(|&k| made.needed[k]) {
+            out.push(made.size(st, k));
+        }
+        for k in types.filter(|&k| made.needed[k] && !made.shares[k]) {
             out.push(made.same(st, k));
         }
-    }
-    for case in made.block.cases.iter().filter(|c| c.of == 0) {
-        out.push(made.equation(st, case));
-    }
-    if let Some(fields) = fields {
-        out.push(made.by_value(st, fields)?);
+        for case in block.cases.iter().filter(|c| made.shares[c.of]) {
+            out.push(made.equation(st, case));
+        }
+        for (k, m) in group.iter().enumerate().filter(|(k, _)| made.shares[*k]) {
+            if let Some(fields) = &m.fields {
+                out.push(made.by_value(st, k, fields)?);
+            }
+        }
     }
     Ok(out)
 }
 
-/// The definitions of one type.
+/// The definitions of the types of a group that take the same functions.
 struct Made<'a> {
-    name: &'a str,
+    group: &'a [Member],
     sizes: Sizes<'a>,
-    block: Block,
+    block: &'a Block,
     /// The parameters' types, and then the size functions', each under those
     /// before it.
     scope: Vec<Tm>,
+    /// Which types of the block these definitions are of: what the recursor
+    /// gives one is the type's own size.
+    shares: Vec<bool>,
     /// Which types of the block have a size.
     sized: Vec<bool>,
+    /// Which of those the sizes of these types are made of, themselves
+    /// included.
+    needed: Vec<bool>,
 }
 
 /// What a definition by cases gives for one case, whose arguments are bound,
@@ -335,17 +355,20 @@ struct Within {
 }
 
 impl<'a> Made<'a> {
+    /// `own` says for each of the group what it stores, and `class` which of
+    /// them these definitions are of.
     fn new(
         st: &mut Store,
-        name: &'a str,
+        group: &'a [Member],
         stored: Stored<'a>,
-        own: Vec<bool>,
-        block: Block,
+        own: &[Vec<bool>],
+        class: &[bool],
+        block: &'a Block,
     ) -> Self {
         let (mut functions, mut count) = (vec![], 0);
         let mut scope = block.params.clone();
-        let n = own.len() as u32;
-        for (p, stores) in own.into_iter().enumerate() {
+        let n = class.len() as u32;
+        for (p, &stores) in class.iter().enumerate() {
             functions.push(stores.then_some(count));
             if stores {
                 // the parameter, under those after it and the functions
@@ -361,13 +384,44 @@ impl<'a> Made<'a> {
             functions,
             count,
         };
-        let sized = block.types.iter().map(|&t| sizes.sized(st, t)).collect();
+        let sized: Vec<bool> = block.types.iter().map(|&t| sizes.sized(st, t)).collect();
+        let shares: Vec<bool> = (0..sized.len())
+            .map(|k| own.get(k).is_some_and(|o| o == class))
+            .collect();
+        let mut needed = shares.clone();
+        let mut left: Vec<usize> = (0..needed.len()).filter(|&k| needed[k]).collect();
+        while let Some(k) = left.pop() {
+            for &j in (block.cases.iter().filter(|c| c.of == k))
+                .flat_map(|c| c.hypotheses.iter().flatten())
+            {
+                if sized[j] && !needed[j] {
+                    needed[j] = true;
+                    left.push(j);
+                }
+            }
+        }
         Made {
-            name,
+            group,
             sizes,
             block,
             scope,
+            shares,
             sized,
+            needed,
+        }
+    }
+
+    /// The type these definitions are named for where they are of no other.
+    fn first(&self) -> &str {
+        let k = self.shares.iter().position(|s| *s);
+        &self.group[k.expect("a class of the group")].name
+    }
+
+    /// What the recursor gives the type `k` of the block.
+    fn size_name(&self, k: usize) -> String {
+        match self.shares[k] {
+            true => by_name(&self.group[k].name),
+            false => format!("{}.size#{k}", self.first()),
         }
     }
 
@@ -390,7 +444,7 @@ impl<'a> Made<'a> {
 
     /// The size the block's recursor gives `x`, of the type `k` of the block.
     fn by_block(&self, st: &mut Store, k: usize, x: Tm, depth: u32) -> Tm {
-        let by = mk::c(st, &nested_name(self.name, k), &[]);
+        let by = mk::c(st, &self.size_name(k), &[]);
         let scope = self.sizes.scope(st, depth);
         mk::apps(st, by, scope.into_iter().chain([x]))
     }
@@ -432,9 +486,9 @@ impl<'a> Made<'a> {
         motive: &dyn Fn(&mut Store, usize, Tm, u32) -> Tm,
         minor: &Minor<'_>,
     ) -> Tm {
-        let rec = match k {
-            0 => format!("{}.rec", self.name),
-            k => format!("{}.rec_{k}", self.name),
+        let rec = match k.checked_sub(self.group.len()) {
+            None => format!("{}.rec", self.group[k].name),
+            Some(nested) => format!("{}.rec_{}", self.group[0].name, nested + 1),
         };
         let mut args = bounds(st, self.sizes.params, self.sizes.count + 1);
         for (j, &t) in self.block.types.iter().enumerate() {
@@ -474,7 +528,7 @@ impl<'a> Made<'a> {
     /// `T.measure_by`, and for a nested type what the recursor gives it.
     fn size(&self, st: &mut Store, k: usize) -> Definition {
         let value = self.recursor(st, k, 1, &|st, _, _, _| nat(st), &|st, case, at, given| {
-            if !self.sized[case.of] {
+            if !self.needed[case.of] {
                 return mk::nat(st, 0);
             }
             let parts: Vec<Tm> = (0..at.fields.len())
@@ -489,17 +543,23 @@ impl<'a> Made<'a> {
         let to = nat(st);
         let r#type = self.over(st, mk::pi, &[x], to);
         let value = self.over(st, mk::lam, &[x], value);
-        definition(st, nested_name(self.name, k), r#type, value)
+        definition(st, self.size_name(k), r#type, value)
     }
 
     fn same_name(&self, k: usize) -> String {
-        format!("{}.size_same#{k}", self.name)
+        format!("{}.size_same#{k}", self.first())
     }
 
-    /// That what the recursor gives a value `x` of a nested type is the size
-    /// it has by its own type; nothing for the type itself.
+    /// Whether that the recursor gives a value of the type `k` the size it has
+    /// by its own type is to be proved: not for the types themselves.
+    fn differs(&self, k: usize) -> bool {
+        self.needed[k] && !self.shares[k]
+    }
+
+    /// That what the recursor gives a value `x` of the type `k` is the size it
+    /// has by its own type, where the two differ.
     fn agrees(&self, st: &mut Store, k: usize, x: Tm, depth: u32) -> Tm {
-        if k == 0 || !self.sized[k] {
+        if !self.differs(k) {
             return mk::c(st, "True", &[]);
         }
         let by_block = self.by_block(st, k, x, depth);
@@ -513,7 +573,7 @@ impl<'a> Made<'a> {
     fn same(&self, st: &mut Store, k: usize) -> Definition {
         let motive = |st: &mut Store, j: usize, x: Tm, depth: u32| self.agrees(st, j, x, depth);
         let value = self.recursor(st, k, 0, &motive, &|st, case, at, given| {
-            if case.of == 0 || !self.sized[case.of] {
+            if !self.differs(case.of) {
                 return mk::c(st, "True.intro", &[]);
             }
             let (by_block, own, p) = self.rewritten(st, case, at, &|_, r| given[r]);
@@ -564,7 +624,7 @@ impl<'a> Made<'a> {
         let own: Vec<Tm> = (0..at.fields.len())
             .map(|r| self.sizes.of(st, at.types[r], at.fields[r], at.depth))
             .collect();
-        let nested = |r: usize| case.hypotheses[r].filter(|&k| k > 0 && self.sized[k]);
+        let nested = |r: usize| case.hypotheses[r].filter(|&k| self.differs(k));
         let mut parts = own.clone();
         for (r, part) in parts.iter_mut().enumerate() {
             if let Some(k) = nested(r) {
@@ -589,7 +649,7 @@ impl<'a> Made<'a> {
         (by_block, self.whole(st, case, &own), p)
     }
 
-    /// `C.measure_eq` for a constructor of the type itself.
+    /// `C.measure_eq` for a constructor of one of the types themselves.
     fn equation(&self, st: &mut Store, case: &Case) -> Definition {
         let at = self.within(st, case, 0, 0);
         let (_, own, p) = self.rewritten(st, case, &at, &|st, r| {
@@ -600,7 +660,7 @@ impl<'a> Made<'a> {
         let made = self.sizes.under(st, case.made, 0, at.fields.len() as u32);
         let (ctor, _) = mk::spine(st, made);
         let ctor = mk::as_const(st, ctor).expect("a constructor").to_string();
-        let size = self.by_block(st, 0, made, at.depth);
+        let size = self.by_block(st, case.of, made, at.depth);
         let to = equal(st, size, own);
         let fields: Vec<Tm> = (case.fields.iter().enumerate())
             .map(|(r, &t)| self.sizes.under(st, t, 0, r as u32))
@@ -610,10 +670,11 @@ impl<'a> Made<'a> {
         definition(st, equation_name(&ctor), r#type, value)
     }
 
-    /// `T.measure_eq` for a struct whose fields the definitions `get` read: the
-    /// equation of its constructor, for a value by case analysis.
-    fn by_value(&self, st: &mut Store, get: &[String]) -> Result<Definition, String> {
-        let mut own = self.block.cases.iter().filter(|c| c.of == 0);
+    /// `T.measure_eq` for the type `k`, a struct whose fields the definitions
+    /// `get` read: the equation of its constructor, for a value by case
+    /// analysis.
+    fn by_value(&self, st: &mut Store, k: usize, get: &[String]) -> Result<Definition, String> {
+        let mut own = self.block.cases.iter().filter(|c| c.of == k);
         let (Some(case), None) = (own.next(), own.next()) else {
             return Err("a struct without one constructor".into());
         };
@@ -643,15 +704,15 @@ impl<'a> Made<'a> {
                 parts.push(self.sizes.of(st, t, field, depth));
             }
             let whole = self.whole(st, case, &parts);
-            let size = self.by_block(st, 0, x, depth);
+            let size = self.by_block(st, k, x, depth);
             equal(st, size, whole)
         };
-        let motive = |st: &mut Store, j: usize, x: Tm, depth: u32| match j {
-            0 => claim(st, x, depth),
-            _ => mk::c(st, "True", &[]),
+        let motive = |st: &mut Store, j: usize, x: Tm, depth: u32| match j == k {
+            true => claim(st, x, depth),
+            false => mk::c(st, "True", &[]),
         };
-        let value = self.recursor(st, 0, 0, &motive, &|st, case, at, _| {
-            if case.of != 0 {
+        let value = self.recursor(st, k, 0, &motive, &|st, case, at, _| {
+            if case.of != k {
                 return mk::c(st, "True.intro", &[]);
             }
             let made = self.sizes.under(st, case.made, 0, at.fields.len() as u32);
@@ -661,12 +722,13 @@ impl<'a> Made<'a> {
             let scope = self.sizes.scope(st, at.depth);
             mk::apps(st, equation, scope.into_iter().chain(at.fields.clone()))
         });
-        let t = self.sizes.under(st, self.block.types[0], 0, 0);
+        let t = self.sizes.under(st, self.block.types[k], 0, 0);
         let x = mk::bound(st, 0);
         let to = claim(st, x, 1);
         let r#type = self.over(st, mk::pi, &[t], to);
         let value = self.over(st, mk::lam, &[t], value);
-        Ok(definition(st, equation_name(self.name), r#type, value))
+        let name = equation_name(&self.group[k].name);
+        Ok(definition(st, name, r#type, value))
     }
 }
 

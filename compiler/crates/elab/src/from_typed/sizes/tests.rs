@@ -135,6 +135,40 @@ fn types(st: &mut Store) -> Vec<Inductive> {
     ]
 }
 
+/// Admits the sizes of `types` and their equations, where `stores` says
+/// which parameters each stores. Gives the equations' types.
+fn admit_sizes(
+    st: &mut Store,
+    env: &mut CheckedLogicEnv,
+    types: &[Inductive],
+    stores: &dyn Fn(&Inductive) -> Vec<bool>,
+) -> Vec<String> {
+    let stored = |c: &str| types.iter().find(|i| i.name == c).map(stores);
+    let mut names = vec![];
+    for i in types {
+        if i.group.first().is_some_and(|first| *first != i.name) {
+            continue;
+        }
+        let group = match i.group.is_empty() {
+            true => vec![i.name.clone()],
+            false => i.group.clone(),
+        };
+        let group: Vec<Member> = (group.into_iter())
+            .map(|name| Member { name, fields: None })
+            .collect();
+        let made = definitions(st, &group, &stored, |st, u| {
+            recursor_type(st, env, &format!("{}.rec", i.name), u)
+        });
+        for d in made.unwrap() {
+            names.push(d.name.clone());
+            let shown = d.name.clone();
+            env.with_store(st, |env| env.admit(d))
+                .unwrap_or_else(|why| panic!("{shown}: {why}"));
+        }
+    }
+    names
+}
+
 #[test]
 fn the_reserved_types_are_the_preludes() {
     let reserved = &proverb_core::chapter13::prelude().reserved;
@@ -146,22 +180,9 @@ fn the_reserved_types_are_the_preludes() {
 fn the_kernel_admits_the_size_of_nested_types_and_its_equations() {
     let mut st = Store::default();
     let types = types(&mut st);
-    let params: Vec<(String, u32)> = types.iter().map(|i| (i.name.clone(), i.params)).collect();
-    let stored = |c: &str| {
-        let (_, n) = params.iter().find(|(t, _)| t == c)?;
-        Some(vec![true; *n as usize])
-    };
     let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &types, vec![]).unwrap();
-    for (name, _) in &params {
-        let made = definitions(&mut st, name, None, &stored, |st, u| {
-            recursor_type(st, &mut env, &format!("{name}.rec"), u)
-        });
-        for d in made.unwrap() {
-            let shown = d.name.clone();
-            env.with_store(&mut st, |env| env.admit(d))
-                .unwrap_or_else(|why| panic!("{shown}: {why}"));
-        }
-    }
+    let every = |i: &Inductive| vec![true; i.params as usize];
+    admit_sizes(&mut st, &mut env, &types, &every);
     // the size of the list 1 -> 2, by computation: one for each `Node`,
     // `Opt` and `Bx` in it
     let c = |x: &str, args: &[Term]| {
@@ -186,4 +207,112 @@ fn the_kernel_admits_the_size_of_nested_types_and_its_equations() {
         assert!(env.equal_here(&size, &n(5)).unwrap());
         assert!(!env.equal_here(&size, &n(4)).unwrap());
     });
+}
+
+/// Types declared together, over what they hold (`types.group.size`): one
+/// member takes no size function, because it only names the parameter.
+#[test]
+fn the_kernel_admits_the_sizes_of_types_declared_together() {
+    let mut st = Store::default();
+    let st = &mut st;
+    let v = |st: &mut Store, i| mk::bound(st, i);
+    let group = |mut types: Vec<Inductive>| {
+        let names: Vec<String> = types.iter().map(|i| i.name.clone()).collect();
+        types.iter_mut().for_each(|i| i.group = names.clone());
+        types
+    };
+    let mut types = types(st);
+    types.truncate(3);
+    // a type that names its parameter and stores nothing of it
+    types.push(inductive(
+        st,
+        "Tag",
+        1,
+        &[("mk", &|st| vec![mk::c(st, "Nat", &[])])],
+    ));
+    // syntax: each of the first two reaches the other through `Bx` and `Li`
+    types.extend(group(vec![
+        inductive(
+            st,
+            "Ex",
+            1,
+            &[
+                ("lit", &|st| vec![v(st, 0)]),
+                ("block", &|st| {
+                    let a = v(st, 0);
+                    let s = at(st, "Stm", &[a]);
+                    let e = at(st, "Ex", &[a]);
+                    let all = at(st, "Li", &[s]);
+                    let last = at(st, "Bx", &[e]);
+                    let last = shift(st, last, 1);
+                    vec![all, last]
+                }),
+            ],
+        ),
+        inductive(
+            st,
+            "Mark",
+            1,
+            &[("mk", &|st| {
+                let a = v(st, 0);
+                let e = at(st, "Ex", &[a]);
+                vec![at(st, "Tag", &[e])]
+            })],
+        ),
+        inductive(
+            st,
+            "Stm",
+            1,
+            &[
+                ("skip", &|_| vec![]),
+                ("let", &|st| {
+                    let a = v(st, 0);
+                    let e = at(st, "Ex", &[a]);
+                    let m = at(st, "Mark", &[a]);
+                    let m = at(st, "Li", &[m]);
+                    vec![e, shift(st, m, 1)]
+                }),
+            ],
+        ),
+    ]));
+    let mut env = CheckedLogicEnv::with_inductives_in(st, &types, vec![]).unwrap();
+    let stores = |i: &Inductive| vec![!matches!(&*i.name, "Tag" | "Mark"); i.params as usize];
+    let names = admit_sizes(st, &mut env, &types, &stores);
+    // what the recursor of the group gives the member that differs
+    assert!(names.iter().any(|n| n == "Ex.size#1"), "{names:?}");
+    // a block of a `let` and an expression, over numbers that are their own
+    // size, by computation
+    let n = |st: &mut Store, i| mk::nat(st, i);
+    let nat = mk::c(st, "Nat", &[]);
+    let [ex, stm, mark] = ["Ex", "Stm", "Mark"].map(|t| at(st, t, &[nat]));
+    let lit = |st: &mut Store, i| {
+        let i = n(st, i);
+        at(st, "Ex.lit", &[nat, i])
+    };
+    let one = |st: &mut Store, t: Tm, x: Tm| {
+        let nil = at(st, "Li.nil", &[t]);
+        at(st, "Li.cons", &[t, x, nil])
+    };
+    let (five, two) = (lit(st, 5), lit(st, 2));
+    let nine = n(st, 9);
+    let tag = at(st, "Tag.mk", &[ex, nine]);
+    let marked = at(st, "Mark.mk", &[nat, tag]);
+    let marks = one(st, mark, marked);
+    let bound = at(st, "Stm.let", &[nat, five, marks]);
+    let all = one(st, stm, bound);
+    let three = n(st, 3);
+    let last = at(st, "Bx.mk", &[ex, three, two]);
+    let block = at(st, "Ex.block", &[nat, all, last]);
+    let x = mk::bound(st, 0);
+    let same = mk::lam(st, nat, x);
+    let size = at(st, "Ex.measure_by", &[nat, same, block]);
+    // the `let` is 1 + 6 + (1 + (1 + 1) + 1), the block 1 + 13 + 4
+    let mut is = |st: &mut Store, k: u32| {
+        let k_term = n(st, k);
+        let (claim, proof) = (equal(st, size, k_term), refl(st, k_term));
+        let d = definition(st, format!("size_is_{k}"), claim, proof);
+        env.with_store(st, |env| env.admit(d))
+    };
+    assert!(is(st, 17).is_err());
+    is(st, 18).unwrap();
 }

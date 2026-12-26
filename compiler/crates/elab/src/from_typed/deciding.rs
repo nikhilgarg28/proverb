@@ -590,6 +590,7 @@ mod tests {
     use super::{Constructors, Declarations, at, decide, named, t};
     use proverb_core::chapter13 as c;
     use proverb_core::chapter13::TmTree as Tm;
+    use proverb_core::chapter13::snaps::Eliminator;
     use proverb_core::chapter13::tree::{
         app, apps, bool_ty, bound, eq, lam, nat, nat_le, nat_lt, not_prop, pi, var,
     };

@@ -5,7 +5,7 @@
 
 use super::super::holes::{instantiate, map_free, shift, subst_under, unshift};
 use super::super::{Env, SnapShape, trees};
-use super::{by_name, equation_name};
+use super::{Member, by_name, equation_name};
 use c::tree as t_;
 use c::{ShapeTree, TmTree};
 use proverb_core::chapter13 as c;
@@ -76,12 +76,9 @@ impl Declared<'_> {
     }
 }
 
-/// A type whose size a program defines.
+/// A type whose size a program defines, or several declared together.
 pub(in super::super) struct Sized {
-    /// The kernel's name of the type.
-    pub name: String,
-    /// The definitions that read a run-time struct's fields.
-    pub fields: Option<Vec<String>>,
+    pub group: Vec<Member>,
     /// What others name of its definitions.
     pub names: Vec<String>,
     /// What is to be defined before them.
@@ -98,6 +95,16 @@ pub(in super::super) enum Of<'a> {
         made: TmTree,
         fields: Vec<TmTree>,
     },
+}
+
+/// Whether types hold a value of a parameter, each by its name and the
+/// parameter's position.
+#[derive(Default)]
+struct Asked {
+    /// Those known to.
+    held: BTreeSet<(String, usize)>,
+    /// Those asked about in this pass.
+    seen: BTreeSet<(String, usize)>,
 }
 
 impl Env {
@@ -121,7 +128,7 @@ impl Env {
     pub(in super::super) fn size_functions(&self, name: &str) -> Option<Vec<bool>> {
         let d = self.sized(name)?;
         let n = d.params().len();
-        Some((0..n).map(|i| self.stores(name, i, &mut vec![])).collect())
+        Some((0..n).map(|i| self.stored(name, i)).collect())
     }
 
     /// The kernel's name of the type at `path`, where that type has a size.
@@ -148,53 +155,88 @@ impl Env {
             return vec![];
         }
         let known: BTreeSet<&str> = base.definitions.iter().map(|d| d.name.as_str()).collect();
+        // each by the name of the first of its group
         let mut out: BTreeMap<String, Sized> = BTreeMap::new();
         while let Some(name) = left.pop() {
-            if out.contains_key(&name) || known.contains(by_name(&name).as_str()) {
+            if known.contains(by_name(&name).as_str()) {
                 continue;
             }
-            let mut declared = p.inductives.iter().chain(base.inductives.iter());
+            let of = |name: &str| {
+                let mut declared = p.inductives.iter().chain(base.inductives.iter());
+                declared.find(|i| i.name == name)
+            };
             // a type of the prelude is no declaration of either
-            let ctors = declared.find(|i| i.name == name).map(|i| &i.ctors);
-            let mut uses = vec![name.clone()];
-            for c in ctors
-                .into_iter()
-                .flatten()
-                .flat_map(|c| c.r#type.constants())
-            {
-                if c != name && self.sized(c).is_some() {
+            let declared = of(&name);
+            let group = match declared {
+                Some(i) if !i.group.is_empty() => i.group.clone(),
+                _ => vec![name],
+            };
+            if out.contains_key(&group[0]) {
+                continue;
+            }
+            let mut uses = group.clone();
+            let ctors = group
+                .iter()
+                .filter_map(|name| of(name))
+                .flat_map(|i| &i.ctors);
+            for c in ctors.flat_map(|c| c.r#type.constants()) {
+                if !group.iter().any(|name| name == c) && self.sized(c).is_some() {
                     uses.push(by_name(c));
                     left.push(c.to_string());
                 }
             }
-            let owner = snaps::owner(&name).and_then(|o| Some((o, self.snap_shapes.get(o)?)));
-            let fields = owner.filter(|(_, d)| d.is_struct).map(|(o, d)| {
-                let ShapeTree::Record { fields, .. } = &d.variants[0].1 else {
-                    unreachable!("a struct's payload has a record shape");
-                };
-                fields.iter().map(|(f, _)| snaps::get_name(o, f)).collect()
-            });
-            let d = self.sized(&name).expect("found by name");
-            let mut names = vec![by_name(&name)];
-            names.extend((0..).map_while(|i| Some(equation_name(&d.constructor(&name, i)?))));
-            if fields.is_some() {
-                names.push(equation_name(&name));
+            let mut names = vec![];
+            let mut members = vec![];
+            for name in &group {
+                let owner = snaps::owner(name).and_then(|o| Some((o, self.snap_shapes.get(o)?)));
+                let fields = owner.filter(|(_, d)| d.is_struct).map(|(o, d)| {
+                    let ShapeTree::Record { fields, .. } = &d.variants[0].1 else {
+                        unreachable!("a struct's payload has a record shape");
+                    };
+                    fields.iter().map(|(f, _)| snaps::get_name(o, f)).collect()
+                });
+                let d = self.sized(name).expect("a type of a program");
+                names.push(by_name(name));
+                names.extend((0..).map_while(|i| Some(equation_name(&d.constructor(name, i)?))));
+                if fields.is_some() {
+                    names.push(equation_name(name));
+                }
+                members.push(Member {
+                    name: name.clone(),
+                    fields,
+                });
             }
             let made = Sized {
-                name: name.clone(),
-                fields,
+                group: members,
                 names,
                 uses,
             };
-            out.insert(name, made);
+            out.insert(group[0].clone(), made);
         }
         out.into_values().collect()
     }
 
     /// Whether a value of the type `name` holds one of its parameter `i`.
-    /// `asked` has the questions this one comes from: a type holds nothing
-    /// only because it holds itself.
-    fn stores(&self, name: &str, i: usize, asked: &mut Vec<(String, usize)>) -> bool {
+    fn stored(&self, name: &str, i: usize) -> bool {
+        // A type holds nothing only because it holds itself, so a question
+        // met again counts as no until another way to it says yes.
+        let mut held = BTreeSet::new();
+        loop {
+            let mut asked = Asked {
+                held: held.clone(),
+                ..Asked::default()
+            };
+            if self.stores(name, i, &mut asked) {
+                return true;
+            }
+            if asked.held == held {
+                return false;
+            }
+            held = asked.held;
+        }
+    }
+
+    fn stores(&self, name: &str, i: usize, asked: &mut Asked) -> bool {
         let Some(d) = self.sized(name) else {
             return false;
         };
@@ -205,16 +247,21 @@ impl Env {
                 .is_some_and(|(types, _)| types.iter().any(|p| !p.r#const && p.name == *x)),
             Declared::Logical(d) => !d.numbers.contains(x),
         };
-        if !is_type || asked.iter().any(|(n, j)| n == name && *j == i) {
+        let question = (name.to_string(), i);
+        if asked.held.contains(&question) {
+            return true;
+        }
+        if !is_type || !asked.seen.insert(question.clone()) {
             return false;
         }
-        asked.push((name.to_string(), i));
         let found = (d.fields().iter().flatten()).any(|s| self.holds_value(s, x, asked));
-        asked.pop();
+        if found {
+            asked.held.insert(question);
+        }
         found
     }
 
-    fn holds_value(&self, s: &ShapeTree, x: &str, asked: &mut Vec<(String, usize)>) -> bool {
+    fn holds_value(&self, s: &ShapeTree, x: &str, asked: &mut Asked) -> bool {
         match s {
             ShapeTree::Proof { .. } => false,
             ShapeTree::Record { fields, .. } => {
@@ -241,13 +288,7 @@ impl Env {
         }
     }
 
-    fn argument_held(
-        &self,
-        name: &str,
-        args: &[&TmTree],
-        x: &str,
-        asked: &mut Vec<(String, usize)>,
-    ) -> bool {
+    fn argument_held(&self, name: &str, args: &[&TmTree], x: &str, asked: &mut Asked) -> bool {
         (args.iter().enumerate()).any(|(i, a)| {
             let of = ShapeTree::Scalar {
                 r#type: Arc::new((*a).clone()),
