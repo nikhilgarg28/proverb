@@ -8004,7 +8004,12 @@ impl Types<'_> {
 
     /// The value of the `static mut` named `x`, of type `ty`
     /// ([`c::kernel::static_mut_value`]).
-    pub(super) fn static_mut_value(&self, at: t::NodeId, ty: t::TyId, x: &str) -> Option<c::TmTree> {
+    pub(super) fn static_mut_value(
+        &self,
+        at: t::NodeId,
+        ty: t::TyId,
+        x: &str,
+    ) -> Option<c::TmTree> {
         let s = self.snapshot_shape(at, ty).ok()?;
         let fields: Vec<_> = (self.env.fields_of(&s)?.into_iter())
             .map(|(_, field)| {
