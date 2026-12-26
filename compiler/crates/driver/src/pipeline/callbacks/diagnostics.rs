@@ -1,7 +1,7 @@
 //! Report invalid capture lists on the user's literal, before replacing
 //! it with a record. Place overlap and moves still go through Core.
 use super::{K, Node};
-use proverb_elab::codes::{NOT_YET, NOT_YET_HELP};
+use proverb_elab::codes::NOT_YET;
 use proverb_resolve::{
     Def, FileId, Resolved,
     captures::{self, Error, Mode},
@@ -230,21 +230,10 @@ fn diagnose(
         Err(_) => return None,
         Ok(entries) => entries,
     };
+    if let Some(d) = facts(r, types, file, body, &entries) {
+        return Some(d);
+    }
     for entry in entries {
-        let listed = body.exprs.get(&entry.token);
-        if entry.declaration.is_none()
-            && listed.is_some_and(|&ty| types.kind(ty) == proverb_types::Kind::Proof)
-        {
-            return Some(
-                Diagnostic::new(
-                    NOT_YET,
-                    "the compiler does not support a fact in a closure's list yet",
-                    tree.node(entry.token).span(),
-                    "here",
-                )
-                .help(NOT_YET_HELP),
-            );
-        }
         if let Some(keeper) = stored
             && matches!(entry.mode, Mode::Shared | Mode::Exclusive)
         {
@@ -306,6 +295,68 @@ fn diagnose(
                     )
                 };
             }
+        }
+    }
+    None
+}
+
+/// What is wrong with the facts that a closure lists (`fn.capture.about`,
+/// `fn.capture.fact`).
+fn facts(
+    r: &Resolved,
+    types: proverb_types::View<'_>,
+    file: FileId,
+    body: &Body,
+    entries: &[captures::Capture],
+) -> Option<Diagnostic> {
+    let source = r.world.file(file);
+    let node = |at| source.parsed.tree.node(at);
+    let text = |at| node(at).text(&source.text);
+    for (place, &entry) in entries.iter().enumerate() {
+        let Some(fact) = super::facts::of(r, file, types, body, entry) else {
+            continue;
+        };
+        let at = node(entry.token).span();
+        if entry.mode != Mode::Owned {
+            let d = Diagnostic::new(
+                codes::WRONG_MODE,
+                "a closure lists a proof by itself, without a mode",
+                at,
+                "this is a proof",
+            );
+            return Some(d.help("Proofs are copied. Remove what is before it."));
+        }
+        let Ok(fact) = fact else {
+            let message = format!(
+                "the compiler cannot yet tell what `{}` proves in a closure's list",
+                text(entry.token)
+            );
+            let d = Diagnostic::new(NOT_YET, message, at, "its proposition is not written");
+            return Some(d.help("Give it a type where it is declared, `let h: @(..)`, or list the proposition itself, `@(..)`."));
+        };
+        for &(mention, local) in &fact.mentions {
+            let listed = entries.iter().position(|e| e.declaration == Some(local));
+            let name = text(mention);
+            let (message, label, help) = match listed {
+                Some(at) if matches!(entries[at].mode, Mode::MutableOwned | Mode::Exclusive) => (
+                    format!("the closure can change `{name}`, so it cannot list a fact about it"),
+                    "this could stop being true",
+                    "Establish the fact inside the closure, after the last change.".to_owned(),
+                ),
+                Some(at) if at < place => continue,
+                Some(_) => (
+                    format!("the closure lists `{name}` after a fact about it"),
+                    "this fact is listed too early",
+                    format!("List `{name}` before the fact."),
+                ),
+                None => (
+                    format!("this fact is about `{name}`, which the closure does not list"),
+                    "a fact about an unlisted local",
+                    format!("List `{name}` before the fact, by value or by shared borrow."),
+                ),
+            };
+            let d = Diagnostic::new(codes::WRONG_MODE, message, at, label);
+            return Some(d.help(help));
         }
     }
     None

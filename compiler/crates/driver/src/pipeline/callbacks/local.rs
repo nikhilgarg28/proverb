@@ -1,15 +1,15 @@
 //! Give a directly called local closure a private single-method target.
 //! Construction remains at the let, including every alias establishing
 //! a loan. Ordinary resolution and checking run again on the entire block.
-use super::{Edit, K, Tokens, input_type, parameters::arity};
+use super::{Edit, K, Node, Tokens, input_type, parameters::arity};
 use proverb_resolve::{Def, Resolved, captures};
 use proverb_syntax::quote;
 use proverb_types::{Body, Selected, View};
 use std::collections::HashSet;
 
 pub(super) struct Sites<'a> {
-    block: super::Node<'a>,
-    calls: Vec<super::Node<'a>>,
+    block: Node<'a>,
+    calls: Vec<Node<'a>>,
     forwards: HashSet<u32>,
     pub(super) escapes: bool,
 }
@@ -21,7 +21,7 @@ pub(super) fn sites<'a>(
     checked: &Selected,
     f: &proverb_types::FnSig,
     body: &Body,
-    stmt: super::Node<'a>,
+    stmt: Node<'a>,
 ) -> Option<Sites<'a>> {
     let file = f.file;
     let tree = &resolved.world.file(file).parsed.tree;
@@ -222,21 +222,89 @@ pub(super) fn lower(
             .filter_map(|p| p.child(K::IdentPat)?.child(K::Ident))
             .map(|n| n.text(src))
             .collect::<HashSet<_>>();
+        let uses = &resolved.files[file.0 as usize].uses;
+        let named = |entry: Node<'_>| {
+            let name = entry.captured_name()?;
+            match uses.within(name.index()..name.end_index()).first()?.def {
+                Def::Local(l) => Some((l.decl, body.locals.get(&l.decl)?)),
+                _ => None,
+            }
+        };
+        let entries = list.into_iter().flat_map(|l| l.children());
+        let entries = entries.filter(|e| e.kind() == K::Capture);
+        let entries = entries.filter_map(|entry| {
+            let local = named(entry);
+            let written = || entry.children().find(|n| n.kind().is_type_node());
+            Some(captures::Capture {
+                token: match local {
+                    Some(_) => entry.captured_name()?.index(),
+                    None => written()?.index(),
+                },
+                declaration: local.map(|(declaration, _)| declaration),
+                mode: match (entry.child(K::Amp), entry.child(K::Mut)) {
+                    (None, None) => captures::Mode::Owned,
+                    (None, Some(_)) => captures::Mode::MutableOwned,
+                    (Some(_), None) => captures::Mode::Shared,
+                    (Some(_), Some(_)) => captures::Mode::Exclusive,
+                },
+            })
+        });
+        let entries = entries.collect::<Vec<_>>();
+        let facts = super::facts::all(resolved, file, view, body, &entries).ok()?;
+        // Facts about a borrowed place are arguments of each call, as the
+        // place is, and so are the copies that they are about.
+        let lent = super::facts::about_loans(&facts, &entries);
+        let alias_of = |token: u32, at: Node<'_>| {
+            Tokens::invented(format!("{prefix}Alias{}", token - c.index()), at, src)
+        };
         if let Some(list) = list {
             for entry in list.children().filter(|e| e.kind() == K::Capture) {
-                let uses = &resolved.files[file.0 as usize].uses;
-                let local = entry.captured_name().and_then(|name| {
-                    match uses.within(name.index()..name.end_index()).first()?.def {
-                        Def::Local(l) => Some((name, body.locals.get(&l.decl)?)),
-                        _ => None,
-                    }
+                let local = named(entry).and_then(|(declaration, local)| {
+                    Some((entry.captured_name()?, declaration, local))
                 });
-                if let Some((name, _)) = local
+                if let Some((name, ..)) = local
                     && (!seen.insert(name.text(src)) || idents.contains(name.text(src)))
                 {
                     return None;
                 }
                 let capture = Tokens::capture(entry, src);
+                let within = entry.index()..entry.end_index();
+                if lent && let Some(fact) = facts.iter().find(|f| within.contains(&f.token)) {
+                    if escapes {
+                        return None;
+                    }
+                    let alias = alias_of(fact.token, entry);
+                    let about = |_: Node<'_>, local| {
+                        let entry = entries.iter().find(|e| e.declaration == Some(local))?;
+                        Some(alias_of(entry.token, tree.node(entry.token)))
+                    };
+                    let (held, value) = (fact.ty(src, about), fact.value(src));
+                    setup.splice(&quote!("let" [alias] ":" [held] "=" [value] ";"));
+                    let param = fact.name(c, src, &prefix);
+                    let ty = fact.ty(src, |at, _| Some(super::capture_name(at, src, &prefix)));
+                    inputs.splice(&quote!("," [param] ":" [ty]));
+                    args.splice(&quote!([alias] ","));
+                    loans.splice(&quote!([param] ":" [ty] ","));
+                    continue;
+                }
+                if lent
+                    && entry.child(K::Amp).is_none()
+                    && let Some((name, declaration, local)) = local
+                    && facts.iter().any(|fact| fact.mentions(declaration))
+                {
+                    let copy = proverb_types::is_copy(view, &checked.sigs, scope.params, local.ty);
+                    if entry.child(K::Mut).is_some() || copy != Some(true) || escapes {
+                        return None;
+                    }
+                    let alias = alias_of(name.index(), entry);
+                    let param = super::capture_name(name, src, &prefix);
+                    let ty = input_type(&view, local.ty, scope.params, site)?;
+                    setup.splice(&quote!("let" [alias] "=" [capture] ";"));
+                    inputs.splice(&quote!("," [param] ": &" [ty]));
+                    args.splice(&quote!("&" [alias] ","));
+                    loans.splice(&quote!([param] ","));
+                    continue;
+                }
                 if entry.child(K::Amp).is_none() {
                     mutable |= entry.child(K::Mut).is_some();
                     owned.splice(&quote!([capture] ","));
@@ -247,14 +315,15 @@ pub(super) fn lower(
                 if escapes {
                     return None;
                 }
-                let alias = format!("{prefix}Alias{}", entry.index() - c.index());
-                let alias = Tokens::invented(alias, entry, src);
+                let token = local.map(|(name, ..)| name);
+                let token = token.or_else(|| entry.children().find(|n| n.kind().is_type_node()))?;
+                let alias = alias_of(token.index(), entry);
                 let (mode, borrow) = if entry.child(K::Mut).is_some() {
                     (quote!("&mut"), captures::Mode::Exclusive)
                 } else {
                     (quote!("&"), captures::Mode::Shared)
                 };
-                let (param, ty, capture) = if let Some((name, local)) = local {
+                let (param, ty, capture) = if let Some((name, _, local)) = local {
                     receiver_loan |= name.kind() == K::SelfLower;
                     (super::capture_name(name, src, &prefix), local.ty, capture)
                 } else {

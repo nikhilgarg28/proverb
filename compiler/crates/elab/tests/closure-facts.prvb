@@ -1,0 +1,112 @@
+//! Closures that list facts (`fn.capture.fact`).
+use std::iter::Iterator;
+
+fn once(f: |u32| -> u32) -> u32 {
+    f(1)
+}
+
+fn twice(f: |u32| -> u32) -> u32 {
+    f(1).wrapping_add(f(2))
+}
+
+/// about a borrowed slice and a copy of the index
+fn listed(xs: &[u32], i: usize) -> u32 needs(@(i < xs.len())) {
+    once([&xs, i, @(i < xs.len())] |x| xs[i].wrapping_add(x))
+}
+
+fn by_name(xs: &[u32], i: usize, h: @(i < xs.len())) -> u32 {
+    let mut seen = 0u32;
+    let sum =
+        twice(
+            [&xs, i, h, &mut seen] |x| {
+                seen = seen.wrapping_add(x);
+                xs[i]
+            },
+        );
+    sum.wrapping_add(seen)
+}
+
+fn two_facts(xs: &[u32], ys: &[u32], i: usize) -> u32
+    needs(@(i < xs.len()), @(xs.len() <= ys.len()))
+{
+    once(
+        [&xs, i, @(i < xs.len()), &ys, @(xs.len() <= ys.len())] |x| {
+            xs[i].wrapping_add(ys[i]).wrapping_add(x)
+        },
+    )
+}
+
+fn generic<T: Copy>(xs: &[T], i: usize, other: T) -> T needs(@(i < xs.len())) {
+    let mut found = other;
+    let one =
+        once(
+            [&xs, i, &mut found, @(i < xs.len())] |x| {
+                found = xs[i];
+                x
+            },
+        );
+    found
+}
+
+/// about owned captures alone, which the closure keeps
+fn kept(n: u32) -> bool needs(@(n < 9)) {
+    (0u32..4).all([n, @(n < 9)] |x| x < n + 4)
+}
+
+fn counts(n: u32) -> u32 needs(@(n < 9)) {
+    let mut calls = 0u32;
+    twice(
+        [mut calls, n, @(n < 9)] |x| {
+            calls = calls.wrapping_add(x);
+            calls.wrapping_add(n + 1)
+        },
+    )
+}
+
+struct Range {
+    from: u32,
+    to: u32,
+}
+
+fn owned(r: Range) -> u32 needs(@(r.from < r.to)) {
+    once([r, @(r.from < r.to)] |x| (r.to - r.from).wrapping_add(x))
+}
+
+fn nested(xs: &[u32], i: usize) -> u32 needs(@(i < xs.len())) {
+    twice(
+        [&xs, i, @(i < xs.len())] |x| {
+            once([&xs, i, @(i < xs.len())] |y| xs[i].wrapping_add(y))
+        },
+    )
+}
+
+/// The copy and the fact about it stay as they were where the closure is
+/// written.
+fn older_copy() -> u32 {
+    let xs = [5u32, 41, 7];
+    let mut i = 1usize;
+    let h: @(i < xs.len()) = _;
+    let get = [&xs, i, h] |x: u32| xs[i].wrapping_add(x);
+    let mut n = 1u32;
+    let next = [n, @(n < 9)] |x: u32| n + 1;
+    i = 77;
+    n = 4294967295;
+    get(0).wrapping_add(next(0))
+}
+
+fn main() -> u32 {
+    let xs = [5u32, 20, 7];
+    let ys = [1u32, 2, 3, 4];
+    let slice =
+        listed(&xs[..], 1) == 21 && by_name(&xs[..], 1, _) == 43
+            && two_facts(&xs[..], &ys[..], 1) == 23
+            && generic(&xs[..], 2, 0) == 7
+            && nested(&xs[..], 1) == 42;
+    let r = Range { from: 1, to: 9 };
+    let own = kept(3) && counts(5) == 16 && owned(r) == 9 && older_copy() == 43;
+    if slice && own {
+        42
+    } else {
+        1
+    }
+}
