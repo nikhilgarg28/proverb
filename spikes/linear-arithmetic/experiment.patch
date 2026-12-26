@@ -1,0 +1,684 @@
+diff --git a/compiler/crates/elab/examples/linear_spike.rs b/compiler/crates/elab/examples/linear_spike.rs
+new file mode 100644
+index 0000000..0a9698d
+--- /dev/null
++++ b/compiler/crates/elab/examples/linear_spike.rs
+@@ -0,0 +1,136 @@
++use proverb_core::chapter13::{self as c, Program};
++use proverb_elab::benchlin as b;
++use proverb_store::terms::Store;
++use std::{path::Path, time::Instant};
++#[inline(never)]
++fn measured_elab(
++    resolved: &proverb_resolve::Resolved,
++    checked: proverb_types::Checked,
++    threads: usize,
++) -> Result<(Store, Program), String> {
++    let mut st = c::new_store();
++    proverb_elab::from_source::chapter13_program_parallel(
++        &mut st,
++        resolved,
++        checked,
++        &proverb_elab::from_typed::Env::empty(64),
++        c::prelude(),
++        threads.into(),
++        None,
++    )
++    .map(|(p, _)| (st, p))
++    .map_err(|e| e.why)
++}
++
++// Gate the work between elaboration and checking an already filled program.
++// The driver uses the same filling path for fresh bodies.
++#[inline(never)]
++fn measured_fill(
++    lib: &c::kernel::LibraryKernel,
++    search: &proverb_elab::from_typed::ProofSearch,
++    st: &mut Store,
++    p: &mut Program,
++    threads: usize,
++) -> Result<(), String> {
++    c::check::check_and_fill(st, p, search, Some(lib), threads).map_err(|e| e.to_string())
++}
++fn main() {
++    std::thread::Builder::new()
++        .stack_size(128 << 20)
++        .spawn(run)
++        .unwrap()
++        .join()
++        .unwrap();
++}
++#[derive(Default)]
++struct Mem(std::sync::Mutex<std::collections::BTreeMap<[u8; 32], Vec<u8>>>);
++impl proverb_elab::from_typed::PlanStore for Mem {
++    fn read_plan(&self, k: &[u8; 32]) -> Option<Vec<u8>> {
++        self.0.lock().unwrap().get(k).cloned()
++    }
++    fn write_plan(&self, k: [u8; 32], v: Vec<u8>) {
++        self.0.lock().unwrap().insert(k, v);
++    }
++}
++fn run() {
++    use proverb_elab::from_typed::ProofSearch;
++    let mut st = c::new_store();
++    c::check::check_program(&mut st, c::prelude()).unwrap();
++    let modes: Vec<u64> = std::env::var("MODES")
++        .unwrap_or("01234".into())
++        .chars()
++        .map(|x| x.to_digit(10).unwrap() as u64)
++        .collect();
++    let runs: usize = std::env::var("RUNS")
++        .unwrap_or("15".into())
++        .parse()
++        .unwrap();
++    println!(
++        "case,rep,mode,ok,elab,fill,recheck,elab_linear,total,prepare,search,combine,emit,close,check,calls,cases,rows,used,fast,accepted,hits,misses"
++    );
++    for dir in std::env::args().skip(1) {
++        let cache = ProofSearch::with_plans(Mem::default());
++        let path = Path::new(&dir);
++        let source = proverb_resolve::PackageSource::read(path).unwrap();
++        let sources = proverb_resolve::with_std(vec![source]);
++        let parsed = proverb_resolve::parse_all(&sources, 1);
++        let resolved = proverb_resolve::resolve_parsed(sources, parsed, 1);
++        for rep in 0..runs + 2 {
++            for j in 0..modes.len() {
++                let mode = modes[(rep + j) % modes.len()];
++                let checked = proverb_types::check_with_locals(&resolved, 1);
++                assert!(
++                    resolved.errors() == 0 && checked.errors() == 0,
++                    "{}{}",
++                    resolved.render(),
++                    checked.render(&resolved)
++                );
++                b::start(mode);
++                let t = Instant::now();
++                let result = measured_elab(&resolved, checked, 1);
++                let elab = t.elapsed().as_nanos();
++                let elin = b::snapshot()[0];
++                let mut fill = 0;
++                let mut recheck = 0;
++                let r = result.and_then(|(mut st, mut p)| {
++                    let lib = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
++                    let t = Instant::now();
++                    let r = measured_fill(
++                        &lib,
++                        if mode == 5 {
++                            &cache
++                        } else {
++                            &ProofSearch::FactSearch
++                        },
++                        &mut st,
++                        &mut p,
++                        1,
++                    );
++                    fill = t.elapsed().as_nanos();
++                    r?;
++                    let t = Instant::now();
++                    c::check::check_program_over(&mut st, &p, None, &lib).expect("recheck");
++                    recheck = t.elapsed().as_nanos();
++                    Ok(())
++                });
++                if rep == 0
++                    && let Err(e) = &r
++                {
++                    eprintln!("{dir} {mode}: {:.200}", e);
++                }
++                let (hits, misses) = cache.take_counts();
++                if rep >= 2 {
++                    print!(
++                        "{},{rep},{mode},{},{elab},{fill},{recheck},{elin}",
++                        path.file_name().unwrap().to_str().unwrap(),
++                        r.is_ok() as u8
++                    );
++                    for d in b::snapshot() {
++                        print!(",{d}");
++                    }
++                    println!(",{hits},{misses}");
++                }
++            }
++        }
++    }
++}
+diff --git a/compiler/crates/elab/src/benchlin.rs b/compiler/crates/elab/src/benchlin.rs
+new file mode 100644
+index 0000000..8cc02cc
+--- /dev/null
++++ b/compiler/crates/elab/src/benchlin.rs
+@@ -0,0 +1,30 @@
++use std::{
++    sync::atomic::{AtomicU64, Ordering::Relaxed},
++    time::Instant,
++};
++static MODE: AtomicU64 = AtomicU64::new(0);
++static DATA: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
++pub fn start(m: u64) {
++    MODE.store(m, Relaxed);
++    for v in &DATA {
++        v.store(0, Relaxed)
++    }
++}
++pub fn mode() -> u64 {
++    MODE.load(Relaxed)
++}
++pub fn snapshot() -> [u64; 13] {
++    DATA.each_ref().map(|v| v.load(Relaxed))
++}
++pub fn add(i: usize, v: usize) {
++    DATA[i].fetch_add(v as u64, Relaxed);
++}
++pub struct Time(usize, Instant);
++pub fn time(i: usize) -> Time {
++    Time(i, Instant::now())
++}
++impl Drop for Time {
++    fn drop(&mut self) {
++        add(self.0, self.1.elapsed().as_nanos() as usize)
++    }
++}
+diff --git a/compiler/crates/elab/src/from_typed/linear.rs b/compiler/crates/elab/src/from_typed/linear.rs
+index 2801ea9..b7bef4d 100644
+--- a/compiler/crates/elab/src/from_typed/linear.rs
++++ b/compiler/crates/elab/src/from_typed/linear.rs
+@@ -17,6 +17,8 @@
+ //! it is proposed, and again where the hole stands.
+
+ mod plan;
++mod trial;
++use crate::benchlin as bench;
+ pub use plan::{PlanStore, Plans};
+
+ use std::collections::BTreeMap;
+@@ -720,6 +722,7 @@ impl Proof<'_> {
+                 continue;
+             }
+             let (ty, value) = &self.rows[id];
++            bench::add(10, 1);
+             out = c::TmTree::LetE {
+                 ty: Box::new(ty.clone()),
+                 value: Box::new(value.clone()),
+@@ -777,13 +780,32 @@ fn refute(p: &mut Proof<'_>, rows: Vec<Row>, store: Option<&Plans>) -> Result<c:
+     Ok(p.farkas(&last))
+ }
+
++trait Solver {
++    fn n(&self) -> usize;
++    fn count(&self) -> usize;
++    fn combine(&mut self, x: &Row, ka: &Z, y: &Row, kb: &Z) -> Option<Row>;
++}
++impl Solver for Proof<'_> {
++    fn n(&self) -> usize {
++        self.n
++    }
++    fn count(&self) -> usize {
++        self.rows.len()
++    }
++    fn combine(&mut self, x: &Row, ka: &Z, y: &Row, kb: &Z) -> Option<Row> {
++        let _t = bench::time(3);
++        Proof::combine(self, x, ka, y, kb)
++    }
++}
++
+ fn search(
+-    p: &mut Proof<'_>,
++    p: &mut impl Solver,
+     mut rows: Vec<Row>,
+     mut trace: Option<&mut plan::Trace>,
+ ) -> Result<Row, GaveUp> {
++    let _search = bench::time(2);
+     let mut inexact = false;
+-    let n = p.n;
++    let n = p.n();
+     loop {
+         // Dedupe: the strongest row per coefficient vector.
+         let mut best: BTreeMap<Vec<Z>, Row> = BTreeMap::new();
+@@ -802,7 +824,7 @@ fn search(
+             }
+         }
+         rows = best.into_values().collect();
+-        if p.rows.len() > ROWS {
++        if p.count() > ROWS {
+             return Err(GaveUp::Cap("rows", ROWS));
+         }
+         // Omega's equality step: an equality (`e <= r` and `-e <= -r`)
+@@ -880,7 +902,7 @@ fn search(
+             .collect();
+         for u in &ups {
+             for d in &downs {
+-                if p.rows.len() > ROWS {
++                if p.count() > ROWS {
+                     return Err(GaveUp::Cap("rows", ROWS));
+                 }
+                 let row = p
+@@ -1625,6 +1647,7 @@ fn one_case(
+     fresh: &mut usize,
+     store: Option<&Plans>,
+ ) -> Result<c::TmTree, GaveUp> {
++    bench::add(8, 1);
+     let mut atoms = Atoms::default();
+     let mut read = vec![];
+     for f in &facts {
+@@ -1649,34 +1672,44 @@ fn one_case(
+         rows: vec![],
+         prefix: &prefix,
+     };
+-    let mut rows = vec![];
+-    for (ls, rs, lt, rt, h) in &read {
+-        rows.push(
+-            p.fact(ls, rs, lt, rt, h.clone())
++    let body = if !matches!(bench::mode(), 0 | 5) {
++        trial::run(&mut p, read, &atoms.terms)
++    } else {
++        let prep = bench::time(1);
++        let mut rows = vec![];
++        for (ls, rs, lt, rt, h) in &read {
++            rows.push(
++                p.fact(ls, rs, lt, rt, h.clone())
++                    .ok_or(GaveUp::Cap("coefficients", 127))?,
++            );
++        }
++        for (i, a) in atoms.terms.iter().enumerate() {
++            let zero = Expr::Lit(num(0), Z::zero());
++            let x = Expr::Atom(a.clone(), i);
++            rows.push(
++                p.fact(
++                    &zero,
++                    &x,
++                    &num(0),
++                    a,
++                    apps(konst("Nat.zero_le'"), [a.clone()]),
++                )
+                 .ok_or(GaveUp::Cap("coefficients", 127))?,
+-        );
+-    }
+-    for (i, a) in atoms.terms.iter().enumerate() {
+-        let zero = Expr::Lit(num(0), Z::zero());
+-        let x = Expr::Atom(a.clone(), i);
+-        rows.push(
+-            p.fact(
+-                &zero,
+-                &x,
+-                &num(0),
+-                a,
+-                apps(konst("Nat.zero_le'"), [a.clone()]),
+-            )
+-            .ok_or(GaveUp::Cap("coefficients", 127))?,
+-        );
++            );
++        }
++        let rows: Vec<Row> = rows.into_iter().map(|r| p.tighten(r)).collect();
++        drop(prep);
++        let result = refute(&mut p, rows, store);
++        bench::add(9, p.rows.len());
++        result
+     }
+-    let rows: Vec<Row> = rows.into_iter().map(|r| p.tighten(r)).collect();
+-    let body = refute(&mut p, rows, store).map_err(|e| match e {
++    .map_err(|e| match e {
+         GaveUp::NotImplied | GaveUp::Inexact if !atoms.nonlinear.is_empty() => {
+             GaveUp::NonLinear(atoms.nonlinear.clone())
+         }
+         e => e,
+     })?;
++    let _close = bench::time(5);
+     let body = p.close(body).ok_or(GaveUp::NotImplied)?;
+     let env = table(&entries, num(0));
+     let body = c::TmTree::LetE {
+@@ -1687,6 +1720,9 @@ fn one_case(
+         value: Box::new(env),
+         body: Box::new(super::search::abstract_var(&body, &env_name, 0).ok_or(GaveUp::NotImplied)?),
+     };
++    if bench::mode() == 9 {
++        return Ok(body);
++    }
+     Ok(share(body, &atoms))
+ }
+
+@@ -1806,6 +1842,8 @@ pub(super) fn prove_with(
+     goal: &c::TmTree,
+     store: Option<&Plans>,
+ ) -> Result<c::TmTree, GaveUp> {
++    let _all = bench::time(0);
++    bench::add(7, 1);
+     let candidates: Vec<Fact> = super::search::facts_in_scope(st, l)
+         .into_iter()
+         .flat_map(|(h, p)| comparisons(&h, &p))
+@@ -1828,6 +1866,12 @@ pub(super) fn prove_with(
+                    y: &c::TmTree,
+                    fresh: &mut usize|
+      -> Result<c::TmTree, GaveUp> {
++        if matches!(bench::mode(), 4 | 6)
++            && let Some(h) = trial::path(&candidates, x, y)
++        {
++            bench::add(11, 1);
++            return Ok(h);
++        }
+         // `x <= y` by `Nat.le_of_not_lt`, refuting `y < x`.
+         *fresh += 1;
+         let h = format!("$lin.goal{fresh}");
+@@ -1904,7 +1948,9 @@ pub(super) fn prove_with(
+         },
+     };
+     let a = super::search::prop(st, goal);
++    let _check = bench::time(6);
+     if super::search::has_type(k, st, l, &proof, &a) {
++        bench::add(12, 1);
+         Ok(proof)
+     } else {
+         Err(GaveUp::NotImplied)
+diff --git a/compiler/crates/elab/src/from_typed/linear/trial.rs b/compiler/crates/elab/src/from_typed/linear/trial.rs
+new file mode 100644
+index 0000000..aca9928
+--- /dev/null
++++ b/compiler/crates/elab/src/from_typed/linear/trial.rs
+@@ -0,0 +1,298 @@
++//! Disposable proof encodings. All candidates return through prove_with.
++use super::*;
++type T = c::TmTree;
++type Input = (Expr, Expr, T, T, T);
++enum Step {
++    Input(usize),
++    Join(usize, Z, usize, Z),
++}
++struct Trace {
++    n: usize,
++    count: usize,
++    steps: Vec<(Step, bool)>,
++    raw: Vec<(Vec<Z>, Z)>,
++}
++impl Trace {
++    fn push(&mut self, step: Step, mut e: Vec<Z>, mut r: Z) -> Row {
++        let g = e.iter().fold(Z::zero(), |g, v| gcd(g, v.abs()));
++        let tighten = g > Z::one();
++        if matches!(bench::mode(), 3 | 6) {
++            self.raw.push((e.clone(), r.clone()));
++        }
++        if tighten {
++            for x in &mut e {
++                *x /= &g;
++            }
++            r = floor_div(&r, &g);
++        }
++        let id = self.steps.len();
++        self.steps.push((step, tighten));
++        self.count += 1 + tighten as usize;
++        Row { e, r, id }
++    }
++}
++impl Solver for Trace {
++    fn n(&self) -> usize {
++        self.n
++    }
++    fn count(&self) -> usize {
++        self.count
++    }
++    fn combine(&mut self, x: &Row, ka: &Z, y: &Row, kb: &Z) -> Option<Row> {
++        let _t = bench::time(3);
++        let e: Vec<_> = x.e.iter().zip(&y.e).map(|(a, b)| a * ka + b * kb).collect();
++        let r = &x.r * ka + &y.r * kb;
++        fits(&e, &r).then(|| self.push(Step::Join(x.id, ka.clone(), y.id, kb.clone()), e, r))
++    }
++}
++pub(super) fn run(p: &mut Proof, mut inputs: Vec<Input>, atoms: &[T]) -> Result<T, GaveUp> {
++    let prep = bench::time(1);
++    let mut trace = Trace {
++        n: p.n,
++        count: 0,
++        steps: vec![],
++        raw: vec![],
++    };
++    for (i, a) in atoms.iter().enumerate() {
++        inputs.push((
++            Expr::Lit(num(0), Z::zero()),
++            Expr::Atom(a.clone(), i),
++            num(0),
++            a.clone(),
++            apps(konst("Nat.zero_le'"), [a.clone()]),
++        ));
++    }
++    let mut rows = vec![];
++    for (i, (l, r, ..)) in inputs.iter().enumerate() {
++        let (cl, kl) = form(l, p.n).ok_or(GaveUp::NotImplied)?;
++        let (cr, kr) = form(r, p.n).ok_or(GaveUp::NotImplied)?;
++        rows.push(trace.push(
++            Step::Input(i),
++            cl.iter().zip(&cr).map(|(a, b)| a - b).collect(),
++            kr - kl,
++        ));
++    }
++    drop(prep);
++    let last = search(&mut trace, rows, None);
++    bench::add(9, trace.count);
++    let last = last?.id;
++    let _emit = bench::time(4);
++    let steps = trace.steps;
++    let mut live = vec![false; steps.len()];
++    live[last] = true;
++    let mut uses = vec![0; steps.len()];
++    let mut cuts = false;
++    for i in (0..=last).rev() {
++        if !live[i] {
++            continue;
++        }
++        cuts |= steps[i].1;
++        if let Step::Join(x, _, y, _) = steps[i].0 {
++            uses[x] += 1;
++            uses[y] += 1;
++            live[x] = true;
++            live[y] = true;
++        }
++    }
++    if matches!(bench::mode(), 3 | 6) || (!cuts && matches!(bench::mode(), 2 | 7 | 8 | 9)) {
++        bench::add(11, 1);
++        let cert = if !cuts && matches!(bench::mode(), 2 | 6 | 7 | 9) {
++            let mut weights = vec![Z::zero(); steps.len()];
++            weights[last] = Z::one();
++            let mut parts = vec![];
++            for i in (0..=last).rev() {
++                if !live[i] {
++                    continue;
++                }
++                let w = weights[i].clone();
++                match &steps[i].0 {
++                    Step::Join(x, a, y, b) => {
++                        weights[*x] += a * &w;
++                        weights[*y] += b * &w;
++                    }
++                    Step::Input(j) => parts.push(scale(p, leaf(p, &inputs[*j]), &w)),
++                }
++            }
++            if bench::mode() == 7 {
++                parts.pop();
++            }
++            while parts.len() > 1 {
++                let mut it = parts.into_iter();
++                parts = vec![];
++                while let Some(a) = it.next() {
++                    parts.push(match it.next() {
++                        Some(b) => sum(p, a, b),
++                        None => a,
++                    });
++                }
++            }
++            parts.pop().ok_or(GaveUp::NotImplied)?
++        } else {
++            let mut certs = vec![None; steps.len()];
++            for i in 0..=last {
++                if !live[i] {
++                    continue;
++                }
++                let mut term = match &steps[i].0 {
++                    Step::Input(j) => leaf(p, &inputs[*j]),
++                    Step::Join(x, a, y, b) => sum(
++                        p,
++                        scale(p, certs[*x].clone().unwrap(), a),
++                        scale(p, certs[*y].clone().unwrap(), b),
++                    ),
++                };
++                // Materialize canonical rows only at fan-out and integer cuts.
++                if uses[i] > 1 || steps[i].1 {
++                    let (e, r) = &trace.raw[i];
++                    let row = p.restate(term.0, term.1, e, r.clone());
++                    let row = p.tighten(row);
++                    term = (var(&p.name(row.id)), Proof::terms(&row));
++                }
++                certs[i] = Some(term);
++            }
++            certs[last].take().unwrap()
++        };
++        let (h, [c, a, d, b]) = cert;
++        return Ok(apps(
++            konst("Lin.farkas"),
++            [
++                p.env.clone(),
++                num(p.n),
++                c,
++                a,
++                d,
++                b,
++                decided(bench::mode() != 8),
++                decided(true),
++                h,
++            ],
++        ));
++    }
++    let mut done = vec![None; steps.len()];
++    for i in 0..=last {
++        if !live[i] {
++            continue;
++        }
++        let row = match &steps[i].0 {
++            Step::Input(j) => {
++                let (l, r, lt, rt, h) = &inputs[*j];
++                let row = p.fact(l, r, lt, rt, h.clone()).unwrap();
++                p.tighten(row)
++            }
++            Step::Join(x, a, y, b) => p
++                .combine(done[*x].as_ref().unwrap(), a, done[*y].as_ref().unwrap(), b)
++                .unwrap(),
++        };
++        done[i] = Some(row);
++    }
++    Ok(p.farkas(done[last].as_ref().unwrap()))
++}
++type Cert = (T, [T; 4]);
++fn leaf(p: &Proof, (l, r, lt, rt, h): &Input) -> Cert {
++    let (c, a, hl) = p.nf(l);
++    let (d, b, hr) = p.nf(r);
++    let proof = apps(
++        konst("Lin.le_nf"),
++        [
++            p.env.clone(),
++            num(p.n),
++            lt.clone(),
++            rt.clone(),
++            c.clone(),
++            a.clone(),
++            d.clone(),
++            b.clone(),
++            hl,
++            hr,
++            h.clone(),
++        ],
++    );
++    (proof, [c, a, d, b])
++}
++fn scale(p: &Proof, (h, [c, a, d, b]): Cert, k: &Z) -> Cert {
++    if k.is_one() {
++        return (h, [c, a, d, b]);
++    }
++    let k = num(k);
++    let proof = apps(
++        konst("Lin.scale_le"),
++        [
++            p.env.clone(),
++            num(p.n),
++            k.clone(),
++            c.clone(),
++            a.clone(),
++            d.clone(),
++            b.clone(),
++            h,
++        ],
++    );
++    let s = |t: T| apps(konst("Lin.scale"), [k.clone(), t]);
++    let m = |t: T| apps(konst("Nat.mul"), [k.clone(), t]);
++    (proof, [s(c), m(a), s(d), m(b)])
++}
++fn sum(p: &Proof, (h, [c, a, d, b]): Cert, (g, [u, v, w, z]): Cert) -> Cert {
++    let proof = apps(
++        konst("Lin.sum"),
++        [
++            p.env.clone(),
++            num(p.n),
++            c.clone(),
++            a.clone(),
++            d.clone(),
++            b.clone(),
++            u.clone(),
++            v.clone(),
++            w.clone(),
++            z.clone(),
++            h,
++            g,
++        ],
++    );
++    let add = |s: &str, x: T, y: T| apps(konst(s), [x, y]);
++    (
++        proof,
++        [
++            add("Lin.add", c, u),
++            add("Nat.add", a, v),
++            add("Lin.add", d, w),
++            add("Nat.add", b, z),
++        ],
++    )
++}
++
++// Look for a short transitivity proof without trying conversions at each edge.
++// Restrict to literal matches on the normalized facts and retain general fallback.
++pub(super) fn path(facts: &[Fact], x: &T, y: &T) -> Option<T> {
++    let mut queue = vec![(x.clone(), None::<T>)];
++    let mut head = 0;
++    while head < queue.len() && head <= FACTS {
++        let (from, prefix) = queue[head].clone();
++        head += 1;
++        let strict = succ(from.clone());
++        for f in facts {
++            let Fact::Le(a, b, h) = f else { continue };
++            if (*a != from && *a != strict) || queue.iter().any(|(v, _)| v == b) {
++                continue;
++            }
++            let h = if *a == from {
++                h.clone()
++            } else {
++                apps(konst("Nat.lt_le"), [from.clone(), b.clone(), h.clone()])
++            };
++            let p = if let Some(pr) = &prefix {
++                apps(
++                    konst("Nat.le_trans"),
++                    [x.clone(), from.clone(), b.clone(), pr.clone(), h],
++                )
++            } else {
++                h
++            };
++            if b == y {
++                return Some(p);
++            }
++            queue.push((b.clone(), Some(p)));
++        }
++    }
++    None
++}
+diff --git a/compiler/crates/elab/src/lib.rs b/compiler/crates/elab/src/lib.rs
+index 79cff03..7ed74eb 100644
+--- a/compiler/crates/elab/src/lib.rs
++++ b/compiler/crates/elab/src/lib.rs
+@@ -7,6 +7,7 @@
+ //! [`diagnostics`] renders that, and a rejection by the core checker, for
+ //! the source.
+
++pub mod benchlin;
+ pub mod codes;
+ pub mod diagnostics;
+ pub mod from_source;
