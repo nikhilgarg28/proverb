@@ -1,0 +1,19 @@
+{
+  "question": "Is a float operation rejected that gives a NaN for some values of a parameter?",
+  "spec": [
+    "const.eval"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Unit {\n    const SCALE: f32;\n    const INVERSE: f32 = 0.0 / Self::SCALE;\n}\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "may give a NaN"
+  }
+}

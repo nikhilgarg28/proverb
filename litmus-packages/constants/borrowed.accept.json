@@ -1,0 +1,13 @@
+{
+  "question": "May a constant be borrowed, and a copy of it changed?",
+  "spec": [
+    "const.use",
+    "const.compile"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const START: u32 = 7;\nfn twice(x: &u32) -> (r: u32) needs(@(x < 100)) gives(@(r === x * 2)) { x * 2 }\nfn bump(x: &mut u32) needs(@(x < 100)) { x = x + 1; }\nfn main() -> (r: u32) gives(@(r === 14)) { bump(&mut START); twice(&START) }\n"
+  }
+}
