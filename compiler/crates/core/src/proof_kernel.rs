@@ -2921,6 +2921,7 @@ impl CheckedLogicEnv {
         k.numerals.share();
         k.needs.share();
         k.read_back.share();
+        k.read_names.share();
         k.read_open.share();
         k.stands.share();
         k.definitions.share();
@@ -3396,6 +3397,7 @@ impl CheckedLogicEnv {
         Kernel {
             names: k.names.clone(),
             numerals: k.numerals.clone(),
+            lists: k.lists,
             needs: k.needs.clone(),
             inductives: k.inductives.clone(),
             inductive_types: k.inductive_types.clone(),
@@ -5947,6 +5949,31 @@ mod store_tests {
         let mut other = Store::over_sealed(lib);
         let (t, ty) = mod_is(1, 2, 1);
         let _ = env.with_store(&mut other, |e| e.check(t, ty));
+    }
+
+    /// The same for a definition that names nothing new but a list of levels,
+    /// and in a copy of its environment.
+    #[test]
+    #[should_panic(expected = "unit is not in the store the kernel works in")]
+    fn a_copy_knows_the_levels_its_definitions_name() {
+        let mut lib = Store::new();
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut lib, &[], vec![]).unwrap();
+        env.with_store(&mut lib, |e| {
+            e.check(constant("PUnit", &[1]), Term::Sort { level: 1 })
+        })
+        .unwrap();
+        let lib = Arc::new(lib);
+        let mut here = Store::over_sealed(lib.clone());
+        let unit = Definition {
+            name: "unit".into(),
+            r#type: Term::Sort { level: 5 }.into(),
+            value: constant("PUnit", &[5]).into(),
+            opaque_body: false,
+        };
+        env.with_store(&mut here, |e| e.admit(unit)).unwrap();
+        let mut other = Store::over_sealed(lib);
+        let (t, ty) = (constant("unit", &[]), Term::Sort { level: 5 });
+        let _ = env.fork().with_store(&mut other, |e| e.check(t, ty));
     }
 
     /// The same for an inductive type, also where its own type, `Type`, is
