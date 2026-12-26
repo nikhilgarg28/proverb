@@ -39,6 +39,29 @@ pub struct SnapDecl {
     pub recursive: bool,
 }
 
+/// The name of the snapshot type of every `static T`, which no program
+/// declares: a struct with one field, [`LEADS_TO`], the snapshot of the value
+/// that the handle leads to (`types.static`). It is a type of its own, so that
+/// what is known of a `T` in memory never makes it a handle
+/// (`Kernel.staticSnap`).
+pub const STATIC: &str = "#static";
+pub const LEADS_TO: &str = "value";
+
+/// The declaration of [`STATIC`], over the snapshot type `T` of the value.
+pub(super) fn static_decl(st: &mut Store) -> SnapDecl {
+    let value = mk::var(st, "T");
+    let value = mk::scalar(st, value);
+    let fields = mk::record_shape(st, "mk", &[(LEADS_TO.to_string(), value)]);
+    let r#type = mk::sort(st, 1);
+    SnapDecl {
+        name: STATIC.to_string(),
+        params: vec![("T".to_string(), LogicalTy::Ty { r#type })],
+        is_struct: true,
+        variants: vec![("mk".to_string(), fields)],
+        recursive: false,
+    }
+}
+
 /// The kernel's name of the snapshot type of the struct, enum or union
 /// `name`. No name a program declares has a dot or a `#` in its last part, so
 /// neither this nor a name made from it is one.

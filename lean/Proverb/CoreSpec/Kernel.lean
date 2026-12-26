@@ -1539,6 +1539,12 @@ structure SnapDecl where
   recursive : Bool := false
   deriving DecidableEq, Inhabited
 
+/-- The name of the snapshot type of every `static T`, which no program
+declares: a struct with one field, `value`, the snapshot of the value that
+the handle leads to (`types.static`). It is a type of its own, so that what
+is known of a `T` in memory never makes it a handle. -/
+def staticSnap : String := "#static"
+
 /-- The kernel's name of the type. No name a program declares has a dot or
 a `#`, so none of these is one. -/
 def SnapDecl.type (d : SnapDecl) : String := d.name ++ ".snap"
@@ -2656,6 +2662,9 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .bool => scalar 1 1
     | .char => scalar 4 4
     | .static (.slice _) | .static .str => struct [word, word]
+    -- nothing is known of a handle to a type parameter, which may stand for
+    -- text or a slice, whose handle has a length
+    | .static (.param _) | .static (.assoc ..) => unknown
     | .ptr _ | .static _ => apps (c "Layout.pointer") [max, .nat (Nat.log2 (P.usize / 8))]
     | .fnPtr .. | .externFn .. => word
     | .slice _ | .str => struct [word, word]
@@ -2881,7 +2890,11 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
     let E := intTy 8 false
     seq (.int 8 false false) (seqList E (sliceRange P.usize E) (.bound 0))
   | .slice U => seq U (seqList (imageWith shape U) (sliceRange P.usize (imageWith shape U)) (.bound 0))
-  | .static U => modelFnWith P shape model inside k U
+  -- the model of the value it leads to
+  | T'@(.static U) =>
+    match shape T' with
+    | some s => .lam (.shapeTy s) (.app (modelFnWith P shape model inside k U) (.field (.bound 0) "value"))
+    | none => structural T'
   | T'@(.named n ts _ _) =>
     match k, P.structs.find? (·.name == n) with
     -- a struct's own model: its definition at the type arguments' logical
@@ -2930,7 +2943,11 @@ partial def shapeWithin (P : Program) : Nat → Ty → Option Shape
   -- one type of pointers, whatever the target (`core.check.snapshot.ptr`)
   | _, .ptr _ => some (.scalar (.const "Ptr" []))
   -- the address is no part of it (`types.static`)
-  | fuel + 1, .static T => shapeWithin P fuel T
+  | fuel + 1, .static T => do
+    let _ ← P.snaps.find? (·.name == staticSnap)
+    match ← shapeWithin P fuel T with
+    | .scalar (.unrepresented _) => none
+    | s => return .named staticSnap (.ofList [Shape.asType (some s)])
   -- the telescope of its elements: element `i`, already under the binders
   -- of the elements before it, is not moved; a proof's snapshot is the
   -- proof (`types.tuple.dependent`)
@@ -3033,7 +3050,9 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
   -- an array's or a slice's is the list of its elements' models
   -- (`types.logical.model.structural`)
   | _ + 1, .str => some (listTy (c "Nat"))
-  | fuel + 1, .static T => modelWithin P fuel T
+  -- a handle's is the model of the value it leads to
+  | fuel + 1, .static T =>
+    (modelWithin P fuel T) <|> ((shapeWithin P fuel T).map fun s => Shape.asType (some s))
   | fuel + 1, .array T _ | fuel + 1, .slice T => do
     let M ← (modelWithin P fuel T) <|> ((shapeWithin P fuel T).map fun s => Shape.asType (some s))
     some (listTy M)
@@ -3317,7 +3336,8 @@ partial def Shape.holdsOwnModel (D : TypeDecls) : Shape → Bool
     let modeled := match D.structs.find? (·.name == n) with
       | some { own := some _, .. } => some true
       | some d => if d.model.isNone then some false else none
-      | none => if D.enums.any (fun d => d.name == n && d.model.isSome) then none else some false
+      | none =>
+        if n == staticSnap || D.enums.any (fun d => d.name == n && d.model.isSome) then none else some false
     modeled.getD <| match D.snapAt n args with
       | .ok (d, vs) => d.recursive || vs.any fun (_, fs) => fs.toList.any (·.2.holdsOwnModel D)
       | .error _ => false
@@ -3459,6 +3479,9 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
     let (d, variants) ← D.snapAt n written
     if d.isStruct then
       let fs := (variants.flatMap (·.2.toList))
+      -- a handle's is the model of the value it leads to
+      if let (true, [(f, s)]) := (n == staticSnap, fs) then
+        return ← modelOfShape D L names bound inst out s (kapps (kc (d.get f)) (args ++ [value])) r
       return ← struct n fs fun i => do
         let some (f, _) := fs[i]? | throw s!"no field {i}"
         return kapps (kc (d.get f)) (args ++ [value])
@@ -3590,6 +3613,8 @@ def Program.snapTemplate (P : Program) (n : String) : Option SnapDecl := do
   let known : Shape → Option Shape
     | .scalar (.unrepresented _) => none
     | s => some s
+  if n == staticSnap then
+    return decl [{ name := "T" }] [] true [("mk", .ofList [("value", .scalar (.var "T"))])]
   if let some d := P.structs.find? (·.name == n) then
     let P := { P with scope := d.typeParams }
     let fields ← d.fieldsBound.fieldsAt P (image P) (modelImage P) (modelFn P)
@@ -3616,11 +3641,11 @@ parameters are what its fields mention, which are arguments for the
 parameters of the fields' own declarations: so the parameters start as none
 and grow until nothing changes. -/
 partial def Program.snapDecls (P : Program) (banned : List String) : List SnapDecl :=
-  let names := (P.structs.map (·.name) ++ P.enums.map (·.name)).filter (!banned.contains ·)
+  let names := (P.structs.map (·.name) ++ P.enums.map (·.name) ++ [staticSnap]).filter (!banned.contains ·)
   let rec go (snaps : List SnapDecl) : List SnapDecl :=
     let next := snaps.filterMap fun d => { P with snaps }.snapTemplate d.name
     if next == snaps then snaps else go next
-  go (names.map fun n => { name := n, isStruct := P.structs.any (·.name == n) })
+  go (names.map fun n => { name := n, isStruct := n == staticSnap || P.structs.any (·.name == n) })
 
 /-- The constants a kernel term names. -/
 def constantsOf : KTerm → List String
@@ -3811,7 +3836,7 @@ one. An inductive declaration goes after the definitions it names, and a
 definition that names a snapshot type after that type. -/
 partial def Program.withSnapshots (P : Program) : Program := Id.run do
   let mut banned : List String := []
-  for _ in [:P.structs.length + P.enums.length + 1] do
+  for _ in [:P.structs.length + P.enums.length + 2] do
     let P' := { P with snaps := P.snapDecls banned }
     let out := order P'
     if out.banned.isEmpty then
@@ -4733,7 +4758,7 @@ def memberBounds (P : Program) (f : Target KTm KTy) : Bool := Option.getD (dflt 
 /-- The value of `d` at the closed type `T`, or why it is none
 (`core.check.static`). Data has no logical part, and builds a sealed struct
 only where it is written in that struct's module, `m`. The address of a
-static has the static's value, as `&static X` has. -/
+static is a handle to the static's value, as `&static X` is. -/
 partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := none) :
     Except String KTm := do
   let T := normTy P T
@@ -4746,15 +4771,15 @@ partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := 
   | .address x => do
     let .static U := T | throw "the initializer has another type"
     let some d := P.statics.find? fun d => d.name == x && !d.mutable
-      | throw s!"no static {x}"
+      | throw "the initializer is not the address of an immutable static"
     let V := normTy P d.ty
     match U, V with
     | .slice A, .array B (.lit n) =>
       if A != B then throw "the initializer has another type"
-      return K.range V (← datumValue P V d.init) (.nat 0) (.nat n) (embed (numeralLe n P.usizeMax))
+      return K.handle U (K.range V (← datumValue P V d.init) (.nat 0) (.nat n) (embed (numeralLe n P.usizeMax)))
     | _, _ =>
       if U != V then throw "the initializer has another type"
-      datumValue P V d.init
+      return K.handle U (← datumValue P V d.init)
   | .const c => do
     let U ← (constTy c : Chk Ty).mapError (·.detail)
     if normTy P U != T then throw "the initializer has another type"
@@ -5696,6 +5721,8 @@ def Program.check (P : Program) : Chk Unit := do
   for (decl, xs) in P.names do
     if let some x := xs.find? reservedName then
       throw { decl, rule := "core.syntax.functions", detail := s!"the name {x} is reserved" }
+  if (P.structs.map (·.name) ++ P.enums.map (·.name)).contains staticSnap then
+    throw { decl := staticSnap, rule := "core.syntax.decls", detail := s!"the name {staticSnap} is reserved" }
   -- A signature's types and entries name what it binds, and a call or an
   -- implementation puts arguments in by name, so each name is bound once:
   -- a member's apart from its trait's too.

@@ -1199,8 +1199,8 @@ impl Lo<'_> {
                     // seen by its snapshot, whatever it holds
                     Some(d) => d.model.is_none().then_some(false),
                     None => {
-                        let modeled =
-                            (types.enums.iter()).any(|d| d.name == name && d.model.is_some());
+                        let modeled = name == snaps::STATIC
+                            || (types.enums.iter()).any(|d| d.name == name && d.model.is_some());
                         (!modeled).then_some(false)
                     }
                 };
@@ -1265,6 +1265,13 @@ impl Lo<'_> {
                 }
                 let fields = self.parts(s).ok_or("a value that is not a struct")?;
                 let p = self.struct_at(ctx, k, s)?;
+                // a handle's is the model of the value it leads to
+                if let ShapeView::Named { name, .. } = self.st.shape_view(s)
+                    && self.st.name(name) == snaps::STATIC
+                {
+                    let leads_to = self.project(&p, value, 0)?;
+                    return self.model(ctx, k, fields[0].1, leads_to, r);
+                }
                 // a tuple of models (`Kernel::model_of_ty`): the product of
                 // its components' models
                 if let Some((rs, tail, unit)) = self.tuple_parts(r) {

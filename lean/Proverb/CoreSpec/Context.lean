@@ -515,6 +515,10 @@ variable (K : Logic Tm LT)
 def substTy (σ : Inst Tm LT) (T : CTy Tm LT) : CTy Tm LT :=
   (K.annotateEv σ T).subst σ.types (K.substTm σ) (K.subst σ) (K.substEv σ)
 
+/-- The content of a handle to a value of the type `T` whose content is `t`
+(`types.static`). -/
+def handle (T : CTy Tm LT) (t : Tm) : Tm := K.struct (.static T) [("value", t)]
+
 /-- A bound under an instantiation: its arguments and its logical indices,
 which may name the callee's logical parameters. -/
 def substBound (σ : Inst Tm LT) (b : Bound Tm LT) : Bound Tm LT :=
@@ -1255,10 +1259,11 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
   | param {S n} : K.hasType S.logic (K.constParam n) (K.snap (.int D.usize false true)) →
       OperandOk S (.param n) (.int D.usize false true) (K.constParam n) S
   /-- `core.check.static-addr`: the place is in a static that is not a
-  `static mut`, so it is never written and never freed. -/
+  `static mut`, so it is never written and never freed. The
+  content is that of a handle to what is there. -/
   | staticAddr {S p x rp T t} :
       PlaceOk S p rp T (.whole t) → rp.root = .stat x → D.staticMut x = false → T.isLogical = false →
-      OperandOk S (.staticAddr p) (.static T) t S
+      OperandOk S (.staticAddr p) (.static T) (K.handle T t) S
   | fnAddr {S g types indices es sig R σ} :
       D.sig (.fn g) es = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
       sig.ret = .owned R →

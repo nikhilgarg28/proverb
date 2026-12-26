@@ -3,7 +3,7 @@
 //! trusted: the checker compares what a program has with its declarations
 //! ([`super::checked`]), and the proof kernel admits it in its order.
 
-use super::{SnapDecl, mentions_itself, owner};
+use super::{STATIC, SnapDecl, mentions_itself, owner};
 use crate::chapter13::kernel::Kernel;
 use crate::chapter13::terms::{TmId as Tm, named_shapes};
 use crate::chapter13::{Definition, Program};
@@ -31,7 +31,10 @@ pub fn derive(
     let mut program = p.clone();
     let structs = (p.structs.iter().skip(library.structs.len())).map(|d| (&d.name, true));
     let enums = (p.enums.iter().skip(library.enums.len())).map(|d| (&d.name, false));
-    let mut decls: Vec<Option<SnapDecl>> = (structs.chain(enums))
+    // that of `static T` comes with the first library
+    let handle = STATIC.to_string();
+    let handle = (p.snaps.iter().all(|d| d.name != handle)).then_some((&handle, true));
+    let mut decls: Vec<Option<SnapDecl>> = (structs.chain(enums).chain(handle))
         .filter(|(n, _)| !banned.contains(*n))
         .map(|(n, is_struct)| {
             Some(SnapDecl {

@@ -5602,6 +5602,9 @@ impl<'p> Kernel<'p> {
     /// the snapshot types that the program has; none where a field's type has
     /// none (`Program.snapTemplate`).
     pub(super) fn snap_template(&self, st: &mut Store, name: &str) -> Option<SnapDecl> {
+        if name == super::snaps::STATIC {
+            return Some(super::snaps::static_decl(st));
+        }
         let (type_params, logical) = self.logical_params(name)?;
         let k = self.scoped(type_params.to_vec());
         let types: Vec<Ty> = type_params.iter().map(TyParam::arg).collect();
@@ -5783,7 +5786,14 @@ impl<'p> Kernel<'p> {
                 scalar(st, text)
             }
             // the address is no part of it (`types.static`)
-            Ty::Static { target } if at.fuel > 0 => self.shape_within(st, next, target),
+            Ty::Static { target } if at.fuel > 0 => {
+                let handle = super::snaps::STATIC;
+                self.program.types().snap(handle)?;
+                let s = self.shape_within(st, next, target)?;
+                let of = Shape::as_type(st, Some(s));
+                (!matches!(st.tm_view(of), View::Unrepresented { .. }))
+                    .then(|| mk::named_shape(st, handle, &[of]))
+            }
             Ty::Slice { elem } if at.fuel > 0 => {
                 let e = self.shape_within(st, next, elem)?;
                 let e = Shape::as_type(st, Some(e));
@@ -5978,7 +5988,14 @@ impl<'p> Kernel<'p> {
                 let byte = c(st, "Nat", &[]);
                 Some(list_ty(st, byte))
             }
-            Ty::Static { target } if at.fuel > 0 => self.model_within(st, next, target),
+            // a handle's is the model of the value it leads to
+            Ty::Static { target } if at.fuel > 0 => match self.model_within(st, next, target) {
+                Some(m) => Some(m),
+                None => {
+                    let s = self.shape_within(st, next, target)?;
+                    Some(Shape::as_type(st, Some(s)))
+                }
+            },
             Ty::Array { elem, .. } | Ty::Slice { elem } if at.fuel > 0 => {
                 let m = match self.model_within(st, next, elem) {
                     Some(m) => m,
@@ -6217,7 +6234,17 @@ impl<'p> Kernel<'p> {
             mk::lam(st, domain, body)
         };
         match self.norm_ty(st, t) {
-            Ty::Static { target } => return self.model_fn_within(st, walk, at, &target),
+            // the model of the value it leads to
+            Ty::Static { target } => {
+                if let Some(s) = self.shape_within(st, at, t) {
+                    let f = self.model_fn_within(st, walk, at, &target);
+                    let handle = mk::bound(st, 0);
+                    let value = mk::field(st, handle, super::snaps::LEADS_TO);
+                    let body = app(st, f, value);
+                    let domain = mk::shape_ty(st, s);
+                    return mk::lam(st, domain, body);
+                }
+            }
             Ty::Char => {
                 use super::tree as tr;
                 return tr::id(
@@ -7508,6 +7535,14 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// The content of a handle to a value of the type `t` whose content is
+    /// `value` (`Logic.handle`).
+    pub fn handle(&self, st: &mut Store, t: &Ty, value: Tm) -> Tm {
+        let target = Box::new(t.clone());
+        let handle = Ty::Static { target };
+        self.struct_(st, &handle, &[(super::snaps::LEADS_TO.to_string(), value)])
+    }
+
     fn enum_shape_of(&self, st: &mut Store, t: &Ty) -> Option<Shape> {
         let s = self.shape_of_ty(st, t)?;
         let ShapeView::Named { name, .. } = st.shape_view(s) else {
@@ -8033,7 +8068,7 @@ impl<'p> Kernel<'p> {
                     .static_position(x)
                     .map(|i| &self.program.statics[i])
                     .filter(|d| !d.mutable)
-                    .ok_or("the initializer names no static")?;
+                    .ok_or("the initializer is not the address of an immutable static")?;
                 let of = self.norm_ty(st, &d.ty);
                 match (&**target, &of) {
                     (
@@ -8046,9 +8081,13 @@ impl<'p> Kernel<'p> {
                         let whole = self.static_value(st, d);
                         let (lo, hi) = (mk::nat(st, 0), mk::nat(st, *n));
                         let fits = embed(st, &numeral_le(u128::from(*n), self.usize_max()));
-                        Ok(self.range(st, &of, &whole, &lo, &hi, fits))
+                        let part = self.range(st, &of, &whole, &lo, &hi, fits);
+                        Ok(self.handle(st, target, part))
                     }
-                    (target, of) if target == of => Ok(self.static_value(st, d)),
+                    (to, of) if to == of => {
+                        let value = self.static_value(st, d);
+                        Ok(self.handle(st, target, value))
+                    }
                     _ => Err(OTHER),
                 }
             }

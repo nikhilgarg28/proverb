@@ -23,15 +23,25 @@ def namedTy : Ty := .named "Named" [] [] []
 def namedDecl : StructDecl :=
   { name := "Named", fields := [("name", .static .str), ("limits", .static limits)], copy := true, plain := true }
 
+/-- `struct Points { at: static u8, n: u8 }`, whose model holds the models of
+the byte it leads to and of `n`. -/
+def points : Ty := .named "Points" [] [] []
+def pointsDecl : StructDecl :=
+  { name := "Points", fields := [("at", .static u8), ("n", u8)], copy := true, plain := true, model := some "PointsM" }
+def pointsModel (at_ n : Nat) : KTm := apps (c "PointsM.mk") [.nat at_, .nat n]
+
 /-- `struct With<T> { first: u8, at: static T, last: u8 }` -/
 def with_ (t : Ty) : Ty := .named "With" [t] [] []
 def withDecl : StructDecl :=
   { name := "With", typeParams := [{ name := "T" }], fields := [("first", u8), ("at", .static T), ("last", u8)]
     copy := true, plain := true }
 
-/-- `fn get<T>(h: static T) -> (r: &T) gives(@(r === h))` -/
+/-- The value that the handle `h` leads to, in a proposition. -/
+def leads : KTm := .field (v "h") "value"
+
+/-- `fn get<T>(h: static T) -> (r: &T) gives(@(r === value(h)))` -/
 def getSig : KernelLitmus.Sig :=
-  { memSig .staticGet with gives := [("same", .ty (eq (v "T") (v "result") (v "h")))] }
+  { memSig .staticGet with gives := [("same", .ty (eq (v "T") (v "result") leads))] }
 
 /-- `using h.get() as p { rest }` -/
 def using_ (h : Operand KTm KTy) (t : Ty) (rest : S) : S :=
@@ -45,18 +55,26 @@ def read (r : String) (rt : Ty) (h : Operand KTm KTy) (t : Ty) (part : Place KTm
 name before it. -/
 def pK : KTm := v "%0"
 
-/-- `P` of the place `p`, whose snapshot type is `A`, from `w : P h` and
-`same : p === h`. -/
+/-- `P` of the place `p`, whose snapshot type is `A`, from `w : P value(h)`
+and `same : p === value(h)`. -/
 def through (A : KTm) (P : KTm → KTm) (w : KTm) : KTm :=
   apps (c "Eq.rec" [0, 1]) [A, pK, .lam A (.lam (eq A pK (.bound 0)) (.pi (P (.bound 1)) (P pK))),
-    .lam (P pK) (.bound 0), v "h", v "same", w]
+    .lam (P pK) (.bound 0), leads, v "same", w]
 
 def u8K : KTm := intTy 8 false
 def byteK (n : Nat) : KTm := intConst n 8 false
 
-/-- `fn name(h: static t, is: P h) -> u8` -/
+/-- `fn name(h: static t, is: P value(h)) -> u8` -/
 def readSig (t : Ty) (P : KTm → KTm) : KernelLitmus.Sig :=
-  { params := [("h", .val, .static t)], needs := [{ name := "is", ty := .ty (P (v "h")) }], ret := .owned u8 }
+  { params := [("h", .val, .static t)], needs := [{ name := "is", ty := .ty (P leads) }], ret := .owned u8 }
+
+/-- `fn model_is<T: Copy>(k: Nat, x: T, is: T::model_of(x) === k)`, at the model
+type `Nat` of `T`. -/
+def modelIsSig : KernelLitmus.Sig :=
+  let M := KTm.var (modelName "T")
+  { typeParams := [{ name := "T", copy := true }], generic := [("k", .ty M)], params := [("x", .val, T)]
+    needs := [{ name := "is", ty := .ty (eq M (.app (.var (modelFnName "T")) (v "x")) (v "k")) }]
+    ret := .owned u8 }
 
 def is20 (x : KTm) : KTm := eq u8K x (byteK 20)
 def high20 (x : KTm) : KTm := is20 (.field x "high")
@@ -68,9 +86,9 @@ def knownBody (t : Ty) (A : KTm) (part : Place KTm KTy → Place KTm KTy) (P : K
   .assign (loc "r") (.call { callee := .fn "known" } [.val (.copy (loc "x"))] [.term (through A P (v "is"))] [] []) <|
   .release "p" [] <| give "r"
 
-/-- `fn byte_at(h: static u8, is: h === 20) -> u8`,
-`fn high_at(h: static Limits, is: h.high === 20) -> u8` and
-`fn second_of(h: static [u8], is: 2 <= h.len()) -> u8 { h.get()[1] }` -/
+/-- `fn byte_at(h: static u8, is: value(h) === 20) -> u8`,
+`fn high_at(h: static Limits, is: value(h).high === 20) -> u8` and
+`fn second_of(h: static [u8], is: 2 <= value(h).len()) -> u8 { h.get()[1] }` -/
 def readers : List (String × KernelLitmus.Sig × Option S) := [
   ("byte_at", readSig u8 is20, some (knownBody u8 u8K id is20)),
   ("high_at", readSig limits high20, some (knownBody limits (.shapeTy (.named "Limits" .nil)) (.field · "high") high20)),
@@ -106,6 +124,18 @@ def countBody : S :=
 
 /-- `fn low() -> static u8 { &static LIMITS.low }` -/
 def lowSig : KernelLitmus.Sig := { params := [], ret := .owned (.static u8) }
+def modelIs (t : Ty) (k : KTm) (x : Operand KTm KTy) (M : KTm := c "Nat") : S :=
+  let_ "r" u8 (.call { callee := .fn "model_is", types := [t], indices := [k] } [.val x]
+    [.term (refl M k)] [] []) <| give "r"
+
+/-- `fn as_byte(h: static u8, is: h === n) -> u8`, `n` of the type given: a
+proposition only where that is the type of a handle. -/
+def asByteSig (A : KTm) (n : KTm) : KernelLitmus.Sig :=
+  { params := [("h", .val, .static u8)], needs := [{ name := "is", ty := .ty (eq A (v "h") n) }], ret := .owned u8 }
+/-- The snapshot type of a `static u8`, and a value of it. -/
+def handleShape : Shape := .named staticSnap (.ofList [u8K])
+def handleK (n : Nat) : KTm := .record handleShape (.ofList [byteK n])
+
 def lowBody : S := .ret (.staticAddr (.field (.stat "LIMITS") "low")) []
 
 def table : StaticDecl := shared_ "TABLE" (.array u8 (.lit 3)) (.array [byte 10, byte 20, byte 30])
@@ -127,11 +157,13 @@ def handle (x : Place KTm KTy) (rest : S) (t : Ty := u8) : S := let_ "h" (.stati
 def h : Operand KTm KTy := .copy (loc "h")
 
 def case_ (name : String) (body : S) (expect : String := "ok") (retTy : Ty := u8) (known : Nat := 20)
-    (statics : List StaticDecl := []) (get := getSig) : TraitCase :=
+    (statics : List StaticDecl := []) (get := getSig)
+    (more : List (String × KernelLitmus.Sig × Option S) := []) : TraitCase :=
   let fns : List (String × KernelLitmus.Sig × Option S) :=
     [("read_at", readAtSig, some readAtBody), ("read_in", readInSig, some readInBody), ("count", countSig, some countBody),
-     ("low", lowSig, some lowBody), ("known", knownSig known, some (give "x"))] ++ readers
-  { name, structs := [StaticMutLitmus.staticMutDecl, limitsDecl, namedDecl, withDecl], enums := [slotDecl true]
+     ("low", lowSig, some lowBody), ("model_is", modelIsSig, some (ret 20)), ("known", knownSig known, some (give "x"))] ++ readers ++ more
+  { name, structs := [StaticMutLitmus.staticMutDecl, limitsDecl, namedDecl, withDecl, pointsDecl]
+    inductives := [modelInductive "PointsM" [.constant "Nat" [], .constant "Nat" []]], enums := [slotDecl true]
     statics := [byteStatic, table, limitsStatic, north] ++ statics
     body, expect, sig := { params := [], ret := .owned retTy }
     bodies := ("pair_get", pairGetBody) :: fns.filterMap fun (f, _, b) => (f, ·) <$> b
@@ -140,8 +172,8 @@ def case_ (name : String) (body : S) (expect : String := "ok") (retTy : Ty := u8
 /-- Each case, and what its run returns if the core accepts it. -/
 def cases : List (TraitCase × Option Int) := [
   (case_ "a handle leads to the static" (handle (.stat "BYTE") <| read "x" u8 h u8 id <| give "x"), some 20),
-  (case_ "a handle's snapshot is the static's value" (handle (.stat "BYTE") <| byteAt h), some 20),
-  (case_ "a handle's snapshot is not another value" (handle (.stat "OTHER") <| byteAt h) "core.check.call"
+  (case_ "a handle's value is the static's" (handle (.stat "BYTE") <| byteAt h), some 20),
+  (case_ "a handle's value is not another value" (handle (.stat "OTHER") <| byteAt h) "core.check.call"
     (statics := [shared_ "OTHER" u8 (byte 9)]), none),
   (case_ "a handle to a field" (handle (.field (.stat "LIMITS") "high") <| byteAt h), some 20),
   (case_ "a handle to an element" (handle (at_ 1 (.stat "TABLE")) <| byteAt h), some 20),
@@ -178,6 +210,24 @@ def cases : List (TraitCase × Option Int) := [
   (case_ "an array of handles in a static" (byteAt (.copy (.elem (.stat "ALL") (ixc 1) (embed (numeralLe 2 2)))))
     (statics := [shared_ "OTHER" u8 (byte 9), shared_ "ALL" (.array (.static u8) (.lit 2)) (.array [.address "OTHER", .address "BYTE"])]),
     some 20),
+  -- the snapshot of a handle has a type of its own, and its model is the
+  -- model of the value it leads to
+  (case_ "a handle's snapshot holds the value"
+    (more := [("as_byte", asByteSig (.shapeTy handleShape) (handleK 20), some (ret 20))])
+    (handle (.stat "BYTE") <| ask "as_byte" h (refl (.shapeTy handleShape) (handleK 20))), some 20),
+  (case_ "a handle's snapshot is not the value"
+    (more := [("as_byte", asByteSig u8K (byteK 20), some (ret 20))])
+    (handle (.stat "BYTE") <| ask "as_byte" h (refl u8K (byteK 20))) "core.check.call", none),
+  (case_ "a handle's model is the value's" (handle (.stat "BYTE") <| modelIs (.static u8) (.nat 20) h), some 20),
+  (case_ "a handle's model is not another value's" (handle (.stat "BYTE") <| modelIs (.static u8) (.nat 9) h) "core.check.call", none),
+  (case_ "the model of a handle to a handle" (statics := [shared_ "AT" (.static u8) (.address "BYTE")])
+    (handle (.stat "AT") (t := .static u8) <| modelIs (.static (.static u8)) (.nat 20) h), some 20),
+  (case_ "the model of a struct that holds a handle"
+    (handle (.stat "BYTE") <| let_ "s" points (.struct points [("at", h), ("n", int 5 8 false)] []) <|
+      modelIs points (pointsModel 20 5) (.copy (loc "s")) (c "PointsM")), some 20),
+  (case_ "the model of a struct that holds a handle to another value" (statics := [shared_ "OTHER" u8 (byte 9)])
+    (handle (.stat "OTHER") <| let_ "s" points (.struct points [("at", h), ("n", int 5 8 false)] []) <|
+      modelIs points (pointsModel 20 5) (.copy (loc "s")) (c "PointsM")) "core.check.call", none),
   -- what is refused
   (case_ "the address of a local" (let_ "b" u8 (.use (int 20 8 false)) <| handle (loc "b") <| ret 0)
     "core.check.static-addr", none),

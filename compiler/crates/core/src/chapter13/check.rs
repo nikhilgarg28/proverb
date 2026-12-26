@@ -1835,6 +1835,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckStaticAddr,
                     "the place has no address"
                 );
+                let v = k.handle(self.st, &t, v);
                 let target = Box::new(t);
                 Ok((Ty::Static { target }, v, s))
             }

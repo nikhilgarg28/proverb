@@ -4838,6 +4838,11 @@ def sizeCases : List TraitCase :=
    sizeCase "four bytes have the size of one integer" (bytes 4) u32 "ok",
    sizeCase "three bytes have not the size of one integer" (bytes 3) u32 rejected,
    sizeCase "a pointer has the size of usize" (.ptr T) (int 64 false true) "ok" params,
+   sizeCase "a handle has the size of usize" (.static u32) (int 64 false true) "ok",
+   sizeCase "a handle to text has its length too" (.static .str) (bytes 16) "ok",
+   sizeCase "a handle to a slice has its length too" (.static (.slice T)) (bytes 16) "ok" params,
+   -- `T` may be text or a slice, whose handle has a length
+   sizeCase "a handle to a type parameter has no known size" (.static T) (int 64 false true) rejected params,
    sizeCase "a struct is laid out with padding" padded (bytes 12) "ok",
    sizeCase "a struct is not the sum of its fields" padded (bytes 6) rejected,
    sizeCase "a struct holding itself through a pointer has a size" (.named "Link" [] [] []) (bytes 16) "ok",

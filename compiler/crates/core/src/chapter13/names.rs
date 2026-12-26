@@ -10,6 +10,11 @@ use super::{FnSig, Listed, LogicalTy, Program, Stmt, TyParam};
 
 /// `Program.names`: refuses the first declaration that binds a kept name.
 pub(super) fn none_reserved(functions: &Functions, p: &Program) -> Chk<()> {
+    let mut types = (p.structs.iter().map(|d| &d.name)).chain(p.enums.iter().map(|d| &d.name));
+    if let Some(name) = types.find(|n| *n == super::snaps::STATIC) {
+        let why = format!("the name {name} is reserved");
+        return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(name));
+    }
     for (name, sig) in functions.signatures() {
         check(name, |f| signature(sig, f))?;
     }

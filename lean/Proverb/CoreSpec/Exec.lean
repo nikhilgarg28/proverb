@@ -779,7 +779,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     need (!D.staticMut x) (err "core.check.static-addr" "the place is in a `static mut`")
     let .whole t := c | throw (err "core.check.static-addr" "the place is not whole")
     need (!T.isLogical) (err "core.check.static-addr" "the place has no address")
-    pure (.static T, t, S)
+    pure (.static T, K.handle T t, S)
 end
 
 /-- `OperandsOk`. -/
