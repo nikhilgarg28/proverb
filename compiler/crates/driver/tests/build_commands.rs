@@ -12526,7 +12526,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "right-from-an-export.reject.json",
         "roots-taken.accept.json",
     ];
-    // `Option` and `Result` as results, `extern enum`, `CStr`
+    // `extern enum`, `CStr`
     let results = [
         "c-string-lent-to-be-changed.reject.json",
         "c-string-with-a-zero-inside.reject.json",
@@ -12535,8 +12535,6 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "enum-without-tag.reject.json",
         "extern-tests-a-condition.accept.json",
         "names-in-c.accept.json",
-        "option-as-parameter.reject.json",
-        "option-behind-a-borrow.reject.json",
         "plain-values.accept.json",
         "result-with-error.accept.json",
     ];
@@ -12595,7 +12593,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        73
+        75
     );
 }
 
