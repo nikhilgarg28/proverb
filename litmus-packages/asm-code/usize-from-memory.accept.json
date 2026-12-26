@@ -2,7 +2,8 @@
   "question": "On x86-64, is a `usize` loaded from memory the number that it was?",
   "spec": [
     "asm.mem.right",
-    "asm.reg.facts"
+    "asm.reg.facts",
+    "mem.addr"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
