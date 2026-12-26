@@ -1,0 +1,17 @@
+{
+ "question": "May `final!` stand inside a part that is not itself a proof?",
+ "spec": [
+  "fn.contract.final",
+  "types.tuple.dependent"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "struct Pair { x: u32, y: u32 }\nfn first(p: &mut Pair) -> (x: &mut u32, h: Option<@(final!(x) === 3)>) { (p.x, None) }\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "`final!`"
+ }
+}
