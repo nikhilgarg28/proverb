@@ -71,9 +71,12 @@ the snapshot's first part. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
 
 `static T` is the `Static<T>` of [chapter 52](52-proposed-static-data.md). `T` may also be `[U]`
-or `str`, and the value is then the address with the length. `Snap (static T)` is `Snap T`, so the
-logic has the value and nothing of its address. The size of a `static T` where `T` is a type
-parameter or an associated type is not known, since `T` may stand for `[U]` or `str`.
+or `str`, and the value is then the address with the length. `Snap (static T)` is a type of its own,
+an inductive type with one constructor over the one field `value : Snap T`, as that of a struct with
+one field is. So the logic has the value and nothing of its address, and what is known of a `T` in
+memory is never what is known of a handle. The model of a handle is the model of its `value`. No
+declared type may have the name that the core gives this one. The layout of a `static T` is in
+[mach.value.size](82-proposed-machine-model.md).
 
 r[core.syntax.terms]
 Logical terms `t`, propositions `P` and proof terms are those of the logic
@@ -268,8 +271,9 @@ static mut X: T = t;
 ```
 
 Where `t` has a part of type `static U`, that part is `&static Y`, with `Y` a static declared before
-`X`. The type of `Y` is `U`, or `[V; n]` where `U` is `[V]`, and the part's snapshot is that of `Y`'s
-initializer.
+`X` that is not a `static mut`. The type of `Y` is `U`, or `[V; n]` where `U` is `[V]`. The part's
+snapshot is the handle's, whose `value` is the snapshot of `Y`'s initializer, or for a slice that of
+the range `Y[0..n]`. A static that a text constant is placed in has the type `str`.
 
 r[core.check.bound]
 Some declarations of the prelude have a readable declaration in `std`,
@@ -393,13 +397,13 @@ cell's holdings to the cell it is copied to. The place that `cell_ref`,
 
 A type is *plain* when a
 value of it may be discarded with no action: a primitive, a pointer, a
-function pointer, or a struct, enum, tuple or array of plain types that is not declared `!Discard`,
+handle `static T`, a function pointer, or a struct, enum, tuple or array of plain types that is not declared `!Discard`,
 does not implement `Drop`, and contains no permission. A union is plain
 only if every payload is. A type parameter is plain only when it is bounded
 `Copy`.
 
 A type is *Copy* when a value of it may be copied: a primitive, a pointer,
-a function pointer, a proof or logical value other than a permission, which
+a handle `static T`, a function pointer, a proof or logical value other than a permission, which
 holds nothing, a tuple or array of Copy types, a type parameter
 bounded `Copy`, or a struct or enum declared `Copy` whose fields or
 payloads are Copy at its arguments. A Copy type has no cleanup: a program
@@ -429,7 +433,7 @@ r[core.ctx.unsized]
 A place of type `[T]` or `str` is never declared by `var`, is never the
 operand of `move` or `copy`, the target of `:=`, a field, or an argument
 by value. It is a parameter held by `&` or `&mut`, a name bound by a hold,
-or a range `p[o1..o2; t]` of an array or slice place. Its content is a
+a static that holds a text, or a range `p[o1..o2; t]` of an array or slice place. Its content is a
 sequence whose length is the same in every version of it
 ([types.slice](02-types.md)). A `str` place has no element or range
 places: its bytes are reached through library functions that keep the text
@@ -909,7 +913,7 @@ r[core.check.accessor-def]
 In the definition of an accessor, `return places (p..; t..)` yields the
 places corresponding to its declared borrowed result components. Each
 returned place must be rooted as [fn.accessor.origin](04-functions.md)
-requires: in a parameter held by `&` or `&mut`, in a static, in a name
+requires: in a parameter held by `&` or `&mut`, in a static, in the place that `static_get` yields, in a name
 bound by a hold of a place or an accessor call so rooted, or in storage
 reached through a permission held by `&` or `&mut`. A `&mut` result needs a
 `&mut` root, and a static is never one. A local, including a by-value
@@ -1209,18 +1213,21 @@ names them, and no diagnostic mentions them.
 r[core.check.static]
 `static X` is a place of the static's type whose content is the term of its
 initializer. It may be copied, passed or held by `&`, branched on by
-`case &`, and be the root of an accessor's result. It is never the operand
+`case &`, be the root of an accessor's result, and have its address taken by `&static`. It is never the operand
 of `move`, the target of `:=`, opened, passed or held by `&mut`, the place
 of a `take` or `put`, or ended. A static holds no permission
 ([static.class](03-values-and-places.md)).
 
 r[core.check.static-addr]
 `&static p` is an operand of type `static T`, where `p` is a whole place of type `T` whose root is
-a static that is not a `static mut`, and `T` is not logical. Its snapshot is the content of `p`. The
-trusted function `static_get<T>(h: static T) -> &T` yields the place that `h` is the address of,
-with content `h`. It takes no permission and its result borrows nothing, so the place may be used
-for the rest of the run. These two and a static's own data are all that the core has for the type:
-nothing else forms a `static T`, and nothing turns one into a `Ptr`.
+a static that is not a `static mut`, and `T` is not logical. Its snapshot is the handle's whose
+`value` is the content of `p`. The trusted function `static_get<T>(h: static T) -> &T` yields the
+place that `h` is the address of, with content `h.value`. It takes no permission, and the place
+borrows neither `h` nor anything else, so an accessor may return it. A handle is also part of a
+static's initializer ([core.syntax.decls](#syntax)) and of a constant's
+([core.syntax.const.item](138-proposed-constants.md)). Nothing else forms a `static T`. Only
+`static_get` and the `as_ptr` of a text or a slice ([types.static.read](52-proposed-static-data.md)) take
+one apart.
 
 r[core.check.static-mut]
 A `static mut X: T` declares in `D` the logical constant `X.addr : Addr`
@@ -1282,6 +1289,7 @@ The remaining forms step as follows.
 | `len(&p)` | The length passed with `p` |
 | `replace(&mut p, o)` | Read the cells at `p`, then store `o`'s cells there |
 | `fn g` | The address of `g` |
+| `&static p` | The address of `p`, with its length where `p` has type `[T]` or `str` |
 | `call o(..)` | Call the function whose address `o` holds |
 | `[o, ..]`, `[o; n]`, `(o, ..)` | Evaluate the operands; store their cells in order |
 | `return` | Pop the frame; deliver the result |
@@ -1300,8 +1308,7 @@ a tag are stuck. Stuck states are Proverb's undefined behaviour.
 r[core.dyn.static]
 At the start of a run the heap holds a block for each static and each
 `static mut`, holding its initializer's value, and no other block. A constant
-that a program places by `types.static.form` is a static with no name in the source. The value of
-`&static p` is the address of `p` in the block of its static. The
+that a program places by `types.static.form` is a static with no name in the source. The
 ledger is valid and agrees with the heap, and the permission of each
 `static mut` is with the static.
 

@@ -1,0 +1,18 @@
+//~ question: Is a proof that memory holds a number a proof that it holds a handle?
+//~ spec: core.syntax.types, types.static
+//~ rfc: 0161
+
+use foundation::corp::reads;
+use foundation::mem::Loc;
+use foundation::typed::copyable;
+use std::heap::{Heap, HeapStake};
+use std::logical::Snap;
+
+logic fn same(
+    x: HeapStake,
+    a: Loc,
+    v: Snap<u64>,
+    h: @(reads<Heap, u64>(x, a, v, copyable<u64>())),
+) -> @(reads<Heap, Static<u64>>(x, a, v, copyable<Static<u64>>())) { //~ error[P0200]: `v` is a number
+    h
+}

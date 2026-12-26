@@ -120,10 +120,13 @@ signed one as an `Int`. `W` is the width in bits of the type concerned.
 
 r[ops.assign.order]
 An assignment `p = e;` and a compound assignment such as `p += e;` evaluate
-`e` first. Then the indices in `p` are evaluated from left to right, and
-after them the steps in it are made ([ops.deref](148-proposed-deref.md)). A
+`e` first. Then the indices in `p` and the arguments of calls in it are evaluated from left to
+right, and after them the calls and the steps in it are made
+([ops.deref](148-proposed-deref.md)). A
 compound assignment reads `p` last, once, right before it writes it. So `e` may
-write what `p` names, and `p` then has the new value. Both operands of a plain
+write what `p` names, and `p` then has the new value. Where `e` moves out of a part of `p`, or a
+whole that `p` is a part of, that part has to be filled again before `p` is used. Where `e` doesn't
+finish, as with `return` or `break`, nothing in `p` is evaluated and nothing is written. Both operands of a plain
 operator are still evaluated from left to right.
 
 ```

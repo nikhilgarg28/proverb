@@ -112,14 +112,20 @@ prelude; its fields are not visible.
 
 `==`, ordering and hashing on `Static<T>` are those of `T`, applied to
 the values referred to; the addresses are not compared. The snapshot of
-a `Static<T>` is the snapshot of the value it refers to, and the address
+a `Static<T>` holds the snapshot of the value it refers to, which
+`logic fn value(self: Snap<Self>) -> Snap<T>` gives, and nothing else: two
+handles have the same snapshot when their values have. The address
 is no part of it: no permission is stated about that address and no rule
-reasons about it, so the logic identifies the handle with the value.
+reasons about it.
 That is what lets `Static<T>` meet the law of `Structural`. It is the one
 exception to `types.logical.snapshot`, which otherwise keeps every field,
 and Core keeps it by making the handle a type of its own: `Static<T>` is
-the Core type `static T`, whose snapshot type is `Snap T`; the address
-exists in the value at run time only. The address
+the Core type `static T`; the address
+exists in the value at run time only. `Snap<Static<T>>` is not `Snap<T>`, though
+it says no more: `h === 42` compares two types and is P0200, and `model!(h) === 42` or
+`Static::value(h) === 42` states what is meant. If the two were one type, a proof that a `u64` is in
+memory would be a proof that a `Static<u64>` is, and reading it as one would follow a number as an
+address. The address
 `as_ptr` returns ([types.static.read](#the-type-static)) is known to the
 logic only through the `StaticAt` fact it comes with. The compiler may
 keep two values with the same representation once, so whether two
@@ -219,8 +225,9 @@ handles that compare equal may or may not give the same address.
 
 ```
 impl<T: Literal> Static<T> {
+    logic fn value(self: Snap<Self>) -> Snap<T>;
     fn get(self) -> (r: &T)
-        gives(@(r === model!(self)));
+        gives(@(snap!(r) === Static::value(self)));
 }
 impl<U: Literal> Static<[U]> {
     fn as_ptr(self) -> (p: Ptr<U>)
@@ -251,10 +258,10 @@ fn name_of(f: Field) -> &str { f.name.get() }       // accept: the place outlive
 | `fn.accessor.origin`, `core.check.accessor-def` | The list of roots gains "the value a `Static<T>` refers to" |
 | `core.ctx.unsized` | A place of type `[T]` or `str` may also be the place `Static<T>::get` yields |
 | `core.dyn.static` | "a block for each static and each `static mut`" becomes "a block for each static, each `static mut` and each constant placed by `types.static.form`". A value of type `static T` is the address of such a block, with its length where `T` is unsized; an empty text or slice has a non-null address aligned for its element type and no bytes |
-| `core.syntax.types` | Gains `static T`: a handle to a value of type `T` in the compiled program, `T` sized, `str` or `[U]`. It is not a struct: its run-time value is an address, with a length where `T` is unsized, and `Snap (static T)` is `Snap T`, so the address is in no snapshot. It is formed by `&static p` and read by `static_get`, which is `get` ([core.check.static-addr](13-core.md)). `as_ptr` is a trusted function of `std::mem`, as `static_bytes` is today, and it alone gives the `StaticAt` fact. The surface `Static<T>` of `std::mem` is this type, as `Ptr<T>` is `Ptr T`. The Lean model gains the type first |
-| `types.logical.snapshot` | Adds: "a `Static<T>` snapshots to the snapshot of the value it refers to; its address is no part of it". This is the only type whose snapshot leaves out part of its run-time value; Core keeps it by `core.syntax.types` |
+| `core.syntax.types` | Gains `static T`: a handle to a value of type `T` in the compiled program, `T` sized, `str` or `[U]`. It is not a struct: its run-time value is an address, with a length where `T` is unsized, and `Snap (static T)` is a type of its own with the one field `value: Snap T`, so the address is in no snapshot. It is formed by `&static p` and read by `static_get`, which is `get` ([core.check.static-addr](13-core.md)). `as_ptr` is a trusted function of `std::mem`, as `static_bytes` is today, and it alone gives the `StaticAt` fact. The surface `Static<T>` of `std::mem` is this type, as `Ptr<T>` is `Ptr T`. The Lean model gains the type first |
+| `types.logical.snapshot` | Adds: "a `Static<T>` snapshots to a type of its own that holds the snapshot of the value it refers to; its address is no part of it". This is the only type whose snapshot leaves out part of its run-time value; Core keeps it by `core.syntax.types` |
 | `types.param.type` | Adds: "a type argument is sized, except for the parameter of `Static` and `StaticAt` in their own declarations, implementations and members" (P0263) |
-| `trust.base`, and the row `trusted.static-fact` of `design/TRUST.md` | "the `Static` fact of literals and constants" becomes "the `StaticAt` fact of literals, placed constants and statics". What is assumed grows: today the fact covers bytes of literals and is used by one trusted function over `[u8]`; after this RFC it covers a value of any `Literal` type at its address, in the layout the compiler gives that type, and the trusted `Static<T>::get` reads it for every such `T`. The compiler must place the value so that the place `get` yields has the model the fact states, including that a `str` is valid text |
+| `trust.base`, and the row `trusted.static-fact` of `design/TRUST.md` | "the `Static` fact of literals and constants" becomes "the `StaticAt` fact of literals, placed constants and statics". What is assumed grows: today the fact covers bytes of literals and is used by one trusted function over `[u8]`; after this RFC it covers a value of any `Literal` type at its address, in the layout the compiler gives that type, and the trusted `static_get`, which `Static<T>::get` calls, reads it for every such `T` with no fact, since only `&static p` and the program's data make a handle ([core.check.static-addr](13-core.md)). The compiler must place the value so that the place `get` yields has the value the handle's snapshot holds and the model the fact states, including that a `str` is valid text |
 
 `values.modes.syntax` and `values.second-class` are unchanged and are what
 this chapter relies on: `&T` and `&mut T` are modes that lend a place, and

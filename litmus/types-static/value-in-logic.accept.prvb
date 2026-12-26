@@ -1,0 +1,19 @@
+//~ question: How does a proof name the value that a handle leads to?
+//~ spec: core.check.static-addr, types.static, types.static.read, types.logical.snapshot
+//~ rfc: 0161
+
+static LARGE: u32 = 40;
+
+fn read(h: Static<u32>) -> (r: u32)
+    gives(@(r === model!(h)))
+{
+    h.get()
+}
+
+fn main() -> u32 {
+    let h: Static<u32> = LARGE;
+    prove!(model!(h) === 40);
+    prove!(Static::value(h) === snap!(LARGE));
+    read(h)
+}
+//~ run: main() => 40

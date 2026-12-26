@@ -1,5 +1,5 @@
 //~ question: May the value of a static lead back to that static?
-//~ spec: core.syntax.decls, core.syntax.types, core.dyn.static, types.static
+//~ spec: core.syntax.decls, core.syntax.types, core.dyn.static, types.static, types.snapshot.recursive.held
 //~ rfc: 0161
 
 #[derive(Literal)]
