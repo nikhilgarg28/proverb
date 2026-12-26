@@ -210,6 +210,10 @@ in every build profile.
 
 ## Static trait values (`Some`)
 
+[RFC 0066](../design/rfcs/0066-some.md) introduces `Some`. The compiler
+knows the hidden types wherever it compiles the value. The value carries
+no additional tables at run time.
+
 ### The type
 
 r[gen.some.type]
