@@ -18,7 +18,7 @@ be added on top by an RFC of its own.
 |---|---|---|
 | I1 | May foreign callers lend memory, objects and rights to an exported function, and does the function need a mark that says so? | **Decided 2026-12-23:** yes, and no mark ([decision](../design/decisions/foreign-code-may-lend-to-extern-fns.md)). The signature shows it, and the trust report and the C header list the promises |
 | I2 | May an exported function ask its foreign callers for a proof, such as `i < n`? | No, as decided on 2026-11-30. It tests the condition or returns an error |
-| I3 | How does Proverb hold an object that foreign code made? | **Decided 2026-12-23:** `Own<T>`, one linear type for all of them, and foreign structs that declare logical fields for contracts to speak of ([decision](../design/decisions/foreign-objects-held-by-own.md)) |
+| I3 | How does Proverb hold an object that foreign code made? | **Decided 2026-12-23:** `Foreign<T>`, one linear type for all of them, and foreign structs that declare logical fields for contracts to speak of ([decision](../design/decisions/one-type-holds-foreign-objects.md)) |
 | I4 | How does a slice look in C? | **Decided 2026-12-23:** a pointer and a `size_t` length, as two parameters in that order ([decision](../design/decisions/slices-cross-as-pointer-and-length.md)) |
 | I5 | May `Option` and `Result` be the result of a crossing function? | **Decided 2026-12-23:** yes, both, for any type that can cross: a struct of a tag and a union, converted at the call ([decision](../design/decisions/option-and-result-cross-as-results.md)) |
 | I6 | What may a callback have? | **Decided 2026-12-23:** a typed context, type parameters when it is not exported by name, and borrowed roots ([decision](../design/decisions/callbacks-have-typed-contexts-and-type-parameters.md)) |
@@ -47,7 +47,7 @@ I1 decided. The owner first chose a written mark on each such function (card,
 input rules of [conservative-extern](../design/conservative-extern.md), decided
 2026-11-30.
 
-I3 decided by card (15:55Z): one shared type, `Own<T>`, over a wrapper struct
+I3 decided by card (15:55Z): one shared type, `Foreign<T>`, over a wrapper struct
 written for each type.
 
 I4 decided by card (15:56Z): two parameters, not one struct.
@@ -74,7 +74,7 @@ refer to each other (`foreign.frame.kept`), each callback pointer type has one C
 
 A second fresh review read the rules changed in answer to the first and reported 12
 findings, also answered. Two answers narrow what a choice above might have
-suggested. `Own<T>` (I3) holds only a struct type that an import declares, since an
+suggested. `Foreign<T>` (I3) holds only a struct type that an import declares, since an
 owned number or `char *` would not say which library frees it. And a callback (I6)
 cannot use an object connected with one that its caller has in use, because pointer
 types list roots only. RFC 0115 is `proposed`.
@@ -186,6 +186,10 @@ the thread that calls them.
 ### 2026-12-26, project thread "Migrate large C++ codebases gradually"
 
 Two changes from building it. An imported function may return a `Box`: `foreign.frame`
-says that it gives back one that it was given, but `env.birth` named only `Own`. And the
+says that it gives back one that it was given, but `env.birth` named only `Foreign`. And the
 examples name the allocator of each `Box`, since RFC 0139 removed the default one; any
 allocator may be used, because only Proverb code frees the box.
+
+I3's type renamed by the owner (06:12Z and 06:25Z): `Own<T>` is too generic a name, and
+`Foreign<T>` is the new one. `Adopted<T>` was weighed as well, but `Heap::adopt` already
+takes memory over for good, and this object stays foreign.

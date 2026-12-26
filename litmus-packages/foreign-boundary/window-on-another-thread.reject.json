@@ -9,7 +9,7 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/window.h": "struct window;\nstruct window *window_open(void);\nvoid window_draw(struct window *w);\nvoid window_close(struct window *w);\n",
-    "app/src/lib.prvb": "use std::ffi::Own;\nuse std::thread::{Current, ThreadId};\n\nimport c \"window.h\" {\n    pub struct window;\n    trusted \"a new window\"\n    fn window_open() -> Own<window>;\n    trusted \"draws the window\"\n    fn window_draw(w: &mut window);\n    trusted \"ends the window\"\n    fn window_close(w: Own<window>);\n}\n\npub fn redraw<a: ThreadId, b: ThreadId>(w: &mut window<a>) needs(&Current<b>) { window_draw(&mut w); }\n"
+    "app/src/lib.prvb": "use std::ffi::Foreign;\nuse std::thread::{Current, ThreadId};\n\nimport c \"window.h\" {\n    pub struct window;\n    trusted \"a new window\"\n    fn window_open() -> Foreign<window>;\n    trusted \"draws the window\"\n    fn window_draw(w: &mut window);\n    trusted \"ends the window\"\n    fn window_close(w: Foreign<window>);\n}\n\npub fn redraw<a: ThreadId, b: ThreadId>(w: &mut window<a>) needs(&Current<b>) { window_draw(&mut w); }\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "`import` of foreign code awaits the parser"

@@ -140,13 +140,13 @@ declaration has no body to check, so its signature decides:
 
 r[foreign.borrow.header]
 The comparison of a declaration with its header (`trust.import.check`) makes
-these allowances for a parameter or result that is a borrow, a `Box` or an `Own`,
+these allowances for a parameter or result that is a borrow, a `Box` or a `Foreign`,
 and no others:
 
 - For what is lent with `&`, the header may leave out `const`. The declaration
   then asserts that the function does not write through the pointer, apart from what
   `foreign.frame.shared` allows.
-- A borrow of one value or object, a `Box` and an `Own` match a pointer to `void`.
+- A borrow of one value or object, a `Box` and a `Foreign` match a pointer to `void`.
 - `&[u8]`, `&mut [u8]` and `&str` match a pointer to `void` or to any character
   type. `&CStr` matches a pointer to any character type.
 
@@ -171,16 +171,16 @@ leaves these out.
 
 r[foreign.object.foreign]
 The type of a foreign object has no known size. It may stand behind `&` and
-`&mut`, and as the argument of `Ptr`, `Own` and `Snap`, and nowhere else: not as
+`&mut`, and as the argument of `Ptr`, `Foreign` and `Snap`, and nowhere else: not as
 the type of a parameter by value, a local or a field. No expression builds a
 foreign object, its snapshot or its model, and none is moved, copied or exchanged
 with another. An implementation assumes nothing about its bytes, not even that they
 stay the same while it is lent with `&` (`foreign.frame.shared`).
 
 A type parameter stands for one only in the declarations, implementations and
-members of `Ptr`, `Own` and `Snap` in the standard library. To give one to any other
+members of `Ptr`, `Foreign` and `Snap` in the standard library. To give one to any other
 type parameter, written or inferred, is an error, and so is a trait implementation
-for one. Outside `std::ffi`, no type parameter is the argument of `Own`.
+for one. Outside `std::ffi`, no type parameter is the argument of `Foreign`.
 
 r[foreign.object.fields]
 The logical fields of a foreign object say what contracts may speak of. They have
@@ -211,16 +211,16 @@ import c "list.h" {
 ```
 
 r[foreign.own]
-`std::ffi::Own<T>` is the right to use one object that foreign code made and the duty
+`std::ffi::Foreign<T>` is the right to use one object that foreign code made and the duty
 to have foreign code end it. `T` is a struct type that an import declares, with its fields or as a foreign
-object. An `Own` is not `Discard`, and its fields are private to `std::ffi`, which
+object. A `Foreign` is not `Discard`, and its fields are private to `std::ffi`, which
 has no function that makes or ends one. So one comes only from foreign code, as the
 result of a trusted declaration or as an argument of a defined `extern fn`, and is
-given up only to foreign code. A declaration that ends an `Own<T>` asserts that it
-can end every `Own` of this `T`, whichever function made it.
+given up only to foreign code. A declaration that ends a `Foreign<T>` asserts that it
+can end every `Foreign` of this `T`, whichever function made it.
 
 ```proverb
-impl<T> Own<T> {
+impl<T> Foreign<T> {
     pub logic fn value(self: Snap<Self>) -> Snap<T>;
     pub fn get(&self) -> (e: &T) gives(@(snap!(e) === self.value()));
     pub fn get_mut(&mut self) -> (e: &mut T)
@@ -229,7 +229,7 @@ impl<T> Own<T> {
 ```
 
 r[foreign.own.cross]
-`Own<T>` and `Box<T, A>` cross as one pointer that is not null, and `Option` of
+`Foreign<T>` and `Box<T, A>` cross as one pointer that is not null, and `Option` of
 either as one pointer, null for `None`, as parameters and as results. Passing one
 gives it up. `T` of a crossing `Box` is an object or a plain value of Proverb, or
 a type parameter where `foreign.callback` allows one. `A` is any allocator, since only
@@ -240,7 +240,7 @@ written and exported like any other; none is generated.
 
 r[foreign.result]
 A crossing function may return `Option<T>` or `Result<T, E>`, where `T` and `E` are
-`()`, a plain value, `Box`, `Own`, or again such an `Option` or `Result`. Where
+`()`, a plain value, `Box`, `Foreign`, or again such an `Option` or `Result`. Where
 `Option<T>` is not itself one nullable pointer (`foreign.value`,
 `foreign.own.cross`), C sees a struct: a `uint8_t tag`, which is the variant's
 position in its declaration, then a union with one member for each payload that is
@@ -290,8 +290,8 @@ type parameter is an error.
 
 r[foreign.callback.type]
 Each `extern fn` pointer type has one C type. Its parameters and result are what
-the tables above say, except that a borrow of one value or object, a `Box` and an
-`Own`, also in an `Option`, are `void *` there, or `const void *` for `&`, whatever
+the tables above say, except that a borrow of one value or object, a `Box` and a
+`Foreign`, also in an `Option`, are `void *` there, or `const void *` for `&`, whatever
 they point to. So the
 C type does not depend on what a type parameter stands for.
 
@@ -406,7 +406,7 @@ other way, so it is only ever lent, with `&`. A parameter, a result or an entry 
 declaration too.
 
 ```proverb
-use std::ffi::Own;
+use std::ffi::Foreign;
 use std::thread::{Current, ThreadId};
 
 import c "window.h" {
@@ -416,7 +416,7 @@ import c "window.h" {
 }
 
 #[derive(!Discard)]
-pub struct Editor<t: ThreadId> { view: Own<window<t>>, lines: u32 }
+pub struct Editor<t: ThreadId> { view: Foreign<window<t>>, lines: u32 }
 
 pub extern fn editor_lines<t: ThreadId>(e: &Editor<t>) -> u32 { e.lines }      // on any thread
 pub extern fn editor_draw<t: ThreadId>(e: &mut Editor<t>) needs(&Current<t>) {    // on thread t
@@ -516,7 +516,7 @@ import c "loop.h" {
 ```
 
 A struct that an import declares with the fields it has in C, and without such a
-parameter, is data and tied to no thread. `Own` of one is an error unless `trusted` stands
+parameter, is data and tied to no thread. `Foreign` of one is an error unless `trusted` stands
 before the struct. `trusted` before a struct outside an import is an error.
 
 ## Names in C
@@ -533,7 +533,7 @@ The generated C header gives a name to what has none of its own in C:
 | the length of a slice `x` | the parameter `x_len` |
 
 In such a name, a scalar, a struct and an enum stand by their own name, `()` by
-`unit`, `Ptr<T>`, `Box<T, A>` and `Own<T>` by `Ptr_T`, `Box_T` and `Own_T`, `&T` and
+`unit`, `Ptr<T>`, `Box<T, A>` and `Foreign<T>` by `Ptr_T`, `Box_T` and `Foreign_T`, `&T` and
 `&mut T` by `Ref_T` and `RefMut_T`, a slice, a text, an `Option` and a `Result` by the
 names above, and a function pointer by `Fn` and the names of its parameters and
 result. What a pointer points to stands by `void` where it has no C type. A parameter whose name
@@ -563,8 +563,8 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
 3. **Objects.** A pointer to an object points to a live object of that type: a
    Proverb object that Proverb gave out, or a foreign one from its library. A
    pointer passed as a `Box` was given out as one and has not been given back since.
-   An object passed as an `Own` has no other owner but those that
-   `foreign.frame.shared` allows. A `Box`, and an `Own` with no other owner, overlaps no
+   An object passed as a `Foreign` has no other owner but those that
+   `foreign.frame.shared` allows. A `Box`, and a `Foreign` with no other owner, overlaps no
    other argument. The caller does not use what it passed as either afterwards.
 4. **Rights.** The program may do what the listed roots authorize, during the call and,
    for a root by value, at any time after it. A sealed
@@ -608,7 +608,7 @@ whatever its signature is. The function:
 - leaves a value of the type in all that it is lent with `&mut`, and returns a
   value of its result type, so an object with the declared fields exists. What it
   returns or passes on as a `Box` was given to it as one and has no other owner, and
-  what it returns or passes on as an `Own` has none but those that
+  what it returns or passes on as a `Foreign` has none but those that
   `foreign.frame.shared` allows. Where the type of an object has a thread as an argument,
   the object is one that can be used there;
 - waits for nothing, such as a lock, a time or input, unless its `needs` block lists
@@ -648,7 +648,7 @@ is true although
   counts owners does, or a thread of the library changes an object at any time, as one
   that tidies up a database does, if no declared field of an object changes, and nothing
   that a borrowed result in use covers;
-- several `Own`s stand for one foreign object, or for foreign objects with a common
+- several `Foreign`s stand for one foreign object, or for foreign objects with a common
   part, as the copies of a counted handle do, if each may be ended whatever becomes of
   the others.
 
@@ -661,8 +661,8 @@ Where this may be so, having one of them with `&mut` or by value is no sign that
 else has what they share. In `foreign.frame`, `foreign.frame.kept` and
 `foreign.thread`, what they share counts as lent with `&`, and no function returns a
 `&mut` result that covers any of it. A declared field says what never changes while the
-object lives, or what this one `Own` decides alone. A function that changes something
-through one `Own` changes nothing that a field, or a borrowed result in use, shows through
+object lives, or what this one `Foreign` decides alone. A function that changes something
+through one `Foreign` changes nothing that a field, or a borrowed result in use, shows through
 another.
 
 r[foreign.frame.kept]
@@ -696,20 +696,20 @@ import c "db.h" {
     pub struct stmt<id: Nat>;
 
     trusted "opens a database"
-    fn db_open() -> (id: Nat, right: Connected<id>, d: Own<db<id>>);
+    fn db_open() -> (id: Nat, right: Connected<id>, d: Foreign<db<id>>);
     trusted "the statement keeps a pointer to the database"
-    fn db_prepare<id: Nat>(d: &mut db<id>) -> Own<stmt<id>> needs(&mut Connected<id>);
+    fn db_prepare<id: Nat>(d: &mut db<id>) -> Foreign<stmt<id>> needs(&mut Connected<id>);
     trusted "changes the database that the statement was made for"
     fn stmt_step<id: Nat>(s: &mut stmt<id>) -> bool needs(&mut Connected<id>);
     trusted "ends the statement"
-    fn stmt_end<id: Nat>(s: Own<stmt<id>>) needs(&mut Connected<id>);
+    fn stmt_end<id: Nat>(s: Foreign<stmt<id>>) needs(&mut Connected<id>);
     trusted "ends the database"
-    fn db_close<id: Nat>(d: Own<db<id>>) needs(right: Connected<id>);
+    fn db_close<id: Nat>(d: Foreign<db<id>>) needs(right: Connected<id>);
 }
 ```
 
 A program that closes the database first has no permission left with which to end
-the statement, and an `Own` that is never ended is an error. A callback has the
+the statement, and a `Foreign` that is never ended is an error. A callback has the
 permission if its pointer type lists it (`foreign.callback.pointer`). One that has it
 with `&mut` may call every function that borrows it. So a function that must not be
 called again from its own callbacks, such as `loop_run`, asks for something that they
@@ -876,7 +876,7 @@ borrow the `Current` of its thread (`foreign.thread.current`)".
 program that several threads enter share this memory. That each call may be judged as if
 it ran alone is what `foreign.thread` and `foreign.caller` promise".
 
-`env.birth` gains: "A trusted declaration in any module may give an `Own<T>`
+`env.birth` gains: "A trusted declaration in any module may give a `Foreign<T>`
 (`foreign.own`) in its results or `gives`, since only foreign code knows that it made an
 object. The result of an imported function may be a `Box`, or an `Option` of one, since the
 function gives back one that it was given (`foreign.frame`)".
