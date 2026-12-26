@@ -1,0 +1,151 @@
+// Catalog: common reasons Rust code uses `unsafe` for memory, each
+// rewritten as checked Proverb. The goal is "Rust's unsafe methods, with
+// a proof of exactly what Rust's documentation asks the caller to promise".
+//
+// Spike file, not compiled (see machine.prvb's header).
+// Each entry: the Rust, the Proverb, what is proved, what it costs.
+// Coverage gaps are marked NOT COVERED and listed in README.md.
+
+// ---------------------------------------------------------------------------
+// 1. Bytes <-> plain integers / floats
+// ---------------------------------------------------------------------------
+// Rust:   let x: u32 = unsafe { mem::transmute(bytes) };  // or u32::from_ne_bytes
+//         let bits: u32 = unsafe { mem::transmute(1.5f32) };
+fn i1(bytes: [u8; 4], f: f32) -> (u32, u32) {
+    (cast::<[u8; 4], u32>(bytes), cast::<f32, u32>(f))
+}
+// Proof: none (IntoBytes/FromBytes, sizes equal: closed numerals).
+// Cost:  a register move or nothing.
+
+// ---------------------------------------------------------------------------
+// 2. Integer -> bool / char / enum discriminant
+// ---------------------------------------------------------------------------
+// Rust:   let b: bool = unsafe { mem::transmute(byte) };
+//         let c: Color = unsafe { mem::transmute(tag) };   // #[repr(u8)] enum
+#[repr(u8)] enum Color { Red, Green, Blue }
+fn i2(byte: u8, tag: u8) -> (bool, Color)
+    needs(@(byte <= 1), @(tag < 3))
+{
+    (transmute::<u8, bool>(byte, by _), transmute::<u8, Color>(tag, by _))
+}
+// Proof: the range; search finds it from the `needs` (decode of a repr(u8)
+// enum is a closed match on the tag).
+// Cost:  nothing.
+
+// ---------------------------------------------------------------------------
+// 3. Parsing a packet header from a byte buffer
+// ---------------------------------------------------------------------------
+// Rust:   let hdr = unsafe { &*(buf.as_ptr() as *const Header) };   // or zerocopy
+//         let len = unsafe { ptr::read_unaligned(buf.as_ptr().add(2) as *const u16) };
+#[repr(C, packed)] #[derive(FromBytes, Unaligned)]
+struct Header { kind: u8, flags: u8, len: u16, seq: u32 }
+fn i3<p, n, f>(buf: &InitRange<p, n, f>) -> (u16, u32) needs(@(n >= 8)) {
+    let len = buf.read_unaligned::<u16>(2, by _);
+    let hdr = buf.prefix(8, by _).view::<Header>(by _);
+    (len, hdr.seq())
+}
+// Proof: lengths only.
+// Cost:  two unaligned loads.
+
+// ---------------------------------------------------------------------------
+// 4. &[u8] -> &str
+// ---------------------------------------------------------------------------
+// Rust:   unsafe { str::from_utf8_unchecked(bytes) }
+fn i4<p, n, f>(bytes: &InitRange<p, n, f>, h: @(valid_utf8(bytes.bytes))) -> &Str<p, n, f> {
+    Str::from_bytes(bytes, h)                     // str's invariant is a proof field
+}
+// Proof: valid_utf8, typically carried from a validating parser's `gives`.
+// Cost:  nothing (Rust's checked version scans; this one does not).
+
+// ---------------------------------------------------------------------------
+// 5. &[u8] -> &[u32] (and back)
+// ---------------------------------------------------------------------------
+// Rust:   bytemuck::cast_slice / slice::from_raw_parts(p as *const u32, n / 4)
+fn i5<p, n, f>(bytes: InitRange<p, n, f>, h: @(n % 4 === 0 && aligned(p, 4))) -> InitSlice<u32, p.cast(), n / 4, f> {
+    bytes.as_slice_of::<u32>(by (h, all_data_from(bytes)))
+}
+// Proof: alignment and length; element validity is free (u32: FromBytes,
+// and the bytes are Data because they came from a u8 range).
+// Cost:  nothing.
+
+// ---------------------------------------------------------------------------
+// 6. MaybeUninit arrays: fill element by element, then assume_init
+// ---------------------------------------------------------------------------
+// Rust:   let mut a: [MaybeUninit<T>; N] = MaybeUninit::uninit_array();
+//         for i in 0..N { a[i].write(f(i)); }
+//         unsafe { MaybeUninit::array_assume_init(a) }
+// Proverb: Partial<[T; N]> (12-13 Slot/Partial design), or on the heap:
+//         split Uninit<[T; N]> into N Uninit<T>, write each, `finish` joins
+//         N Init<T> into Init<[T; N]> (an Exchange: bytes already right).
+// Proof: every index written exactly once; linear Uninit/Init make a missed
+//        or doubled index a type error.
+// Cost:  N stores. Nothing else.
+
+// ---------------------------------------------------------------------------
+// 7. Box::from_raw / into_raw, Vec::from_raw_parts
+// ---------------------------------------------------------------------------
+// Rust:   let raw = Box::into_raw(b); ... unsafe { Box::from_raw(raw) }
+// Proverb: Box<T> = { p: Ptr<T>, block: Block<..>, cell: Init<T, p, 1> }.
+//         into_raw returns the three parts; from_raw takes them back.
+//         The Phantom parts are the proof; nothing to promise in prose.
+// Vec::from_raw_parts(ptr, len, cap): takes the Block, an InitSlice for
+//         0..len and an UninitRange for len..cap. Vec<T> -> Vec<U> retypes
+//         both ranges (size and alignment equal).
+// Cost:  nothing.
+
+// ---------------------------------------------------------------------------
+// 8. Pointer tagging (low bits)
+// ---------------------------------------------------------------------------
+// Rust:   let tagged = (p as usize | 1) as *mut Node;  // or p.map_addr(|a| a | 1)
+fn i8<T>(p: Ptr<T>, h: @(p.addr() % 2 === 0)) -> Ptr<T> {
+    p.map_addr(|a| a | 1)
+}
+fn untag<T>(q: Ptr<T>) -> Ptr<T> { q.map_addr(|a| a & !1) }
+// Proof: to USE untag(i8(p)) as p, prove the address arithmetic (linear
+//        arithmetic with the evenness fact). Provenance never left.
+// Cost:  an `or` and an `and`.
+
+// ---------------------------------------------------------------------------
+// 9. Passing a pointer through C as an integer (callback user data)
+// ---------------------------------------------------------------------------
+// Rust:   register(cb, Box::into_raw(state) as usize); ... (data as *mut State)
+// Proverb: register(cb, p.addr()); keep the Box's Phantom parts in a
+//         token the callback receives back (or in the registering struct);
+//         in the callback, `recover(data, &share, by _)`.
+// Proof: the number is inside the Share's memory.
+// NOT COVERED: a C library that hands back a pointer Proverb never gave it.
+//         That is foreign memory: the extern that returns it must be
+//         declared with an effect (env.prvb), like malloc.
+
+// ---------------------------------------------------------------------------
+// 10. Memory-mapped device registers
+// ---------------------------------------------------------------------------
+// Rust:   unsafe { ptr::write_volatile(0x4000_0000 as *mut u32, 1) }
+// Proverb: the board's trusted declaration of UART_REGS (env.prvb) births an
+//         External block; its Corp's write is a checked store; its reads
+//         return "some u32", never a remembered one.
+// Cost:  one volatile store (External blocks lower loads/stores as volatile).
+
+// ---------------------------------------------------------------------------
+// 11. Reading a struct's bytes (hashing, serialization)
+// ---------------------------------------------------------------------------
+// Rust:   slice::from_raw_parts(&x as *const T as *const u8, size_of::<T>())
+// Proverb: only if T: IntoBytes (no padding, no pointers). Otherwise there
+//         is no proof: padding is Uninit and pointers are PtrPart, and
+//         reading either as u8 is exactly the bug Rust's rule forbids.
+
+// ---------------------------------------------------------------------------
+// 12. Unions (type punning)
+// ---------------------------------------------------------------------------
+// Rust:   union U { f: f32, i: u32 } ; unsafe { u.i }
+// Proverb: reading the inactive field = `retype` of the union's cell, with
+//         a decode proof (free here: both FromBytes).
+
+// ---------------------------------------------------------------------------
+// NOT COVERED (listed in README.md)
+// ---------------------------------------------------------------------------
+// - Lifetime extension (`transmute::<&'a T, &'static T>`): not about bytes;
+//   belongs with Alive<k> / lifetimes.
+// - Function pointer <-> data pointer: not offered.
+// - Integer -> pointer with no Share in hand: never provable; by design.
+// - Concurrency idioms (atomics, AtomicPtr, seqlocks): stage 1/2 atomics.

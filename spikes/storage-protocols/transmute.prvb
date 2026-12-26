@@ -1,0 +1,101 @@
+// Transmute: reinterpreting bytes as another type, with proofs instead of
+// `unsafe`.
+//
+// Spike file, not compiled (see machine.prvb's header).
+//
+// Goal (Nikhil, 2026-12-16): mirror Rust's unsafe conversion methods, each
+// requiring a proof of exactly what Rust's documentation asks the caller
+// to guarantee, at no runtime cost. The proofs rest on two definitions:
+// the machine's per-scalar encode/decode and Core's per-type layout
+// (layout.prvb). Nothing here is trusted except the lowering of the one
+// value-level intrinsic.
+//
+// Three facts make every case below safe, and all three fall out of the
+// definitions rather than being extra rules:
+//   1. Data bytes never decode as a pointer (a Ptr needs 8 PtrParts):
+//      no transmute fabricates a pointer.
+//   2. Uninit bytes never decode: padding cannot be read as data.
+//   3. decode never yields a Share or any linear Phantom value: no
+//      transmute fabricates a right.
+
+use std::layout::{size_of, align_of, encode, decode, IntoBytes, FromBytes, FromZeros, Unaligned};
+use std::heap::{Init, InitRange, Uninit};
+use std::machine::Ptr;
+
+// ---------------------------------------------------------------------------
+// By value
+// ---------------------------------------------------------------------------
+
+// The general form. Rust: `mem::transmute::<T, U>(x)` (unsafe).
+// Proof: the bytes of x are a valid U.
+#[attr(Lang { item: "transmute.value" })]
+pub trusted "Lowers to a bitcast, or a copy through a stack slot; equals decode(encode(x))"
+fn transmute<T, U>(x: T, h: @(size_of::<T>() === size_of::<U>() && is_some(decode::<U>(encode::<T>(x)))))
+    -> (y: U) gives(@(Some(y) === decode::<U>(encode::<T>(x))));
+// `x` is consumed. If T was linear (!Discard), what it owned is now owned
+// by y only if U carries it; since decode cannot produce Phantom values,
+// a T with linear Phantom fields cannot be transmuted at all (its Remains
+// would be lost). The checker enforces this through the !Discard rule.
+
+// No proof needed when the traits say every case is fine.
+// Rust: bytemuck::cast / zerocopy::transmute!.
+pub fn cast<T: IntoBytes, U: FromBytes>(x: T) -> (y: U)
+    needs(@(size_of::<T>() === size_of::<U>()))
+    gives(@(Some(y) === decode::<U>(encode::<T>(x))))
+{
+    transmute(x, by (T::all_data(x), U::any(encode::<T>(x), ..)))
+}
+
+// Into a type with an invariant. Rust: `NonZeroU32::new_unchecked`,
+// `str::from_utf8_unchecked`, any struct whose fields must agree.
+// decode produces the data fields; the caller supplies every proof field.
+// GAP(build-with-proofs): a generic "decode the data part, then attach
+// these proofs" needs the type's proof fields to be nameable from generic
+// code. Per-type constructors (below) work today.
+impl NonZero<u32> {
+    pub fn from_bits(x: u32, h: @(x !== 0)) -> NonZero<u32> { NonZero { v: x, ok: h } }   // no transmute needed
+}
+
+// ---------------------------------------------------------------------------
+// In memory (Heap; the same shape for any Corp with byte-level Stakes)
+// ---------------------------------------------------------------------------
+
+impl<T, p: Ptr<T>, f: Frac> Init<T, p, f> {
+    // Read the same bytes as a U. An Exchange on the Share: the bytes do
+    // not change, so no instruction runs. Rust: `&*(p as *const U)`.
+    #[attr(Erase)]
+    pub fn retype<U>(self, h: @(size_of::<T>() === size_of::<U>()
+                                && aligned(p, align_of::<U>())
+                                && is_some(decode::<U>(encode::<T>(self.value)))))
+        -> (j: Init<U, p.cast(), f>) gives(@(Some(j.value) === decode::<U>(encode::<T>(self.value))));
+}
+
+impl<p: Ptr<u8>, n: Nat, f: Frac> InitRange<p, n, f> {
+    // n bytes as a slice of T. Rust: `slice::from_raw_parts(p as *const T, n / size_of T)`,
+    // bytemuck::cast_slice. Proof: alignment, length divisible, every
+    // element decodes (free when T: FromBytes and the bytes are Data).
+    #[attr(Erase)]
+    pub fn as_slice_of<T>(self, h: @(n % size_of::<T>() === 0 && aligned(p, align_of::<T>())
+                                     && forall |i: Nat| i < n / size_of::<T>() ==>
+                                        is_some(decode::<T>(sub(self.bytes, i * size_of::<T>(), size_of::<T>())))))
+        -> InitSlice<T, p.cast(), n / size_of::<T>(), f>;
+
+    // Free form for FromBytes + Unaligned targets: no proof at all
+    // beyond the length. Typical for parsing.
+    #[attr(Erase)]
+    pub fn view<T: FromBytes + Unaligned>(&self, h: @(n === size_of::<T>())) -> &InitView<T, p.cast(), f>;
+}
+
+// Unaligned reads of a scalar inside a byte buffer (packet headers): no
+// alignment proof, one `load ..., align 1`.
+impl<p: Ptr<u8>, n: Nat, f: Frac> InitRange<p, n, f> {
+    pub fn read_unaligned<S: Scalar + FromBytes>(&self, at: usize, h: @(at + S::SIZE <= n)) -> S;
+}
+
+// ---------------------------------------------------------------------------
+// Pointers (machine.prvb, strict provenance) - summary
+// ---------------------------------------------------------------------------
+// addr(p) -> usize          one-way, keeps nothing
+// with_addr / map_addr       same block, new number; later use proves bounds
+// recover(a, &Share, a ∈ s)  number -> pointer, provenance from a Share
+// There is deliberately no integer-to-pointer without a Share.

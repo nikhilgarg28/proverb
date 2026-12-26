@@ -1,0 +1,324 @@
+// The machine model: what the processor does to memory, and nothing else.
+//
+// Spike file, not compiled. It is written in the notation RFC 0080
+// (permissions as structs) will make real; several forms here do not check
+// on main today. Each place that needs something the language lacks is
+// marked GAP and listed in README.md.
+//
+// Two halves:
+//   1. A logical model of memory (prelude logic, mirrored exactly in Lean).
+//      Nothing here grants anything. It only says what memory holds and
+//      when an operation faults.
+//   2. The operations that lower to instructions (`load`, `store`, `copy`,
+//      ...). Each is generic over the Corp whose Share justifies it, and
+//      each takes a `Triple` proof as an ordinary precondition (corp.prvb).
+//
+// What is NOT here: allocation. No instruction creates memory. Blocks are
+// born and retired by the environment (loader, stack, malloc, mmap), which
+// reaches this model only through the effect vocabulary at the bottom and
+// trusted extern declarations that use it (env.prvb).
+
+use std::logical::{Nat, Seq};
+use std::corp::{Corp, Share, Tag, tag_of, triple, triple2, Post, Post2};
+
+// ---------------------------------------------------------------------------
+// 1. The logical model
+// ---------------------------------------------------------------------------
+
+// A block's logical identity. Fresh at every birth, never reused, even when
+// the allocator later hands out the same physical address (`mem.cell.identity`).
+#[derive(Logical, Copy)]
+pub struct BlockId { key: Nat }
+
+// A logical address: a block and a byte offset in it. Proofs only.
+#[derive(Logical, Copy)]
+pub struct Addr { pub block: BlockId, pub off: Nat }
+
+// What one byte of memory holds.
+//  - Uninit: never written, or forgotten. No load may observe it.
+//  - Data:   an ordinary byte.
+//  - PtrPart: byte `i` of a stored pointer to `to`. Eight of them in order
+//    decode as that pointer; they never decode as an integer, which is how
+//    "no pointer-to-integer casts" (`mem.model`) holds inside memory too.
+#[derive(Logical, Copy)]
+pub enum AbsByte { Uninit, Data(u8), PtrPart(to: Addr, i: Nat) }
+
+// Who, outside the program, may also change a block.
+//  - Normal:   only this program. A load returns what was stored.
+//  - External: someone else too (MAP_SHARED file, device memory). A load
+//              returns some Data bytes, with no promise they match a store.
+#[derive(Logical, Copy)]
+pub enum Kind { Normal, External }
+
+#[derive(Logical, Copy)]
+pub enum Access { ReadWrite, ReadOnly, NoAccess }
+
+// Where a block came from, so it can only go back the way it came
+// (a malloc block to free, a mapping to munmap, a frame slot at return).
+#[derive(Logical, Copy)]
+pub enum Source { Frame, Static, Env(EnvSource) }
+
+#[derive(Logical, Copy)]
+pub struct EnvSource { key: Nat }                 // one per trusted extern family (malloc, mmap, ...)
+
+#[derive(Logical)]
+pub struct Block {
+    pub tag: Tag,                                 // the Corp the block was born into
+    pub source: Source,
+    pub base: Nat,                                // physical address (placement), see `placement_ok`
+    pub align: Nat,
+    pub kind: Kind,
+    pub access: Access,
+    pub bytes: Seq<AbsByte>,                      // len == the block's size
+}
+
+#[derive(Logical)]
+pub enum Life { Live(Block), Dead }
+
+// All of memory. `blocks(b)` is None for an id never born.
+#[derive(Logical)]
+pub struct Mem { pub blocks: Map<BlockId, Life> }  // GAP(map): std has Seq and Set, no logical Map
+
+// Placement: live blocks never overlap physically, and a live block's base
+// never changes. Assumed of every state the model reaches (the environment's
+// trusted effects preserve it); this is what makes `addr(p)` meaningful.
+pub open logic fn placement_ok(m: Mem) -> Prop { .. }
+
+// ---------------------------------------------------------------------------
+// Scalars: the only types the processor loads and stores
+// ---------------------------------------------------------------------------
+
+// Closed set: Core implements it for exactly the types below, users cannot.
+// GAP(sealed-trait): no way to declare a trait with a closed impl set.
+#[attr(Lang { item: "scalar" })]
+pub trait Scalar: Copy {
+    const SIZE: usize;
+    const ALIGN: usize;
+    // The bytes a value is stored as, and the value a byte sequence reads
+    // as (None = these bytes are not a valid Self). Defined once per type
+    // in the prelude; the same definitions are the Lean oracle's.
+    logic fn encode(v: Self) -> Seq<AbsByte>;
+    logic fn decode(bs: Seq<AbsByte>) -> Option<Self>;
+}
+// impls (prelude): u8 u16 u32 u64 u128 usize i8..i128 isize f16 f32 f64
+//                  bool (Data 0|1) char (valid scalar value) Ptr<T> (8 PtrParts)
+// Integers and floats: decode = Some iff every byte is Data.
+// bool: Some iff the one byte is Data(0) or Data(1).
+// Ptr<T>: Some iff the bytes are PtrPart(a, 0..8) of one address a, in order.
+
+// ---------------------------------------------------------------------------
+// Operations as logic (what Triple proofs unfold)
+// ---------------------------------------------------------------------------
+
+#[derive(Logical)]
+pub enum Op {
+    Load      { width: Nat, align: Nat, at: Addr },             // align 1 = load_unaligned
+    Store     { at: Addr, align: Nat, bytes: Seq<AbsByte> },
+    Copy      { src: Addr, dst: Addr, n: Nat },                  // overlap faults; Move allows it
+    Move      { src: Addr, dst: Addr, n: Nat },
+    Fill      { dst: Addr, n: Nat, b: u8 },
+    Forget    { at: Addr, n: Nat },                              // bytes := Uninit, no code
+    // Threads (atomics.prvb). Every op above runs on some thread; with
+    // threads, a non-atomic Load/Store is two steps (start, finish) so a
+    // conflicting access by another thread in between is a race = fault.
+    AtomicLoad  { at: Addr, width: Nat, order: Order },
+    AtomicStore { at: Addr, order: Order, bytes: Seq<AbsByte> },
+    Rmw         { at: Addr, width: Nat, order: Order, f: RmwOp },  // fetch_add, swap, ...
+    Cas         { at: Addr, width: Nat, ok: Order, fail: Order, expect: Seq<AbsByte>, new: Seq<AbsByte> },
+    Fence       { order: Order },
+    Effect(Effect),                                              // environment only, see below
+}
+
+// LLVM's orderings, minus `unordered`; no `consume` (Codex's IMM spike:
+// LLVM may fold a data dependency away, so proofs must never rely on one).
+// Stage 1 (sequentially consistent interleaving) gives `exec` a meaning
+// only for SeqCst; the weaker orders arrive with stage 2 (RC11/IMM).
+#[derive(Logical, Copy)]
+pub enum Order { Relaxed, Acquire, Release, AcqRel, SeqCst }
+
+#[derive(Logical, Copy)]
+pub enum RmwOp { Swap, Add, Sub, And, Or, Xor, Max, Min }
+
+#[derive(Logical)]
+pub enum Reply { Unit, Bytes(Seq<AbsByte>), Born(Addr), Count(Nat), Thread(ThreadId) }
+
+// A thread's logical identity: fresh at ThreadStart, never reused.
+#[derive(Logical, Copy)]
+pub struct ThreadId { key: Nat }
+
+// One step by one thread. None = fault: dead or never-born block, out of
+// bounds, misaligned, access mode forbids it, (Load) any Uninit byte, or
+// (with threads) a data race: an access that conflicts with another
+// thread's non-atomic access in flight, or an atomic access whose width or
+// position differs from an earlier atomic access to overlapping bytes
+// (mixed-size atomics). This is C++20/Rust's rule. It is stricter than
+// LLVM in places (a racing non-atomic read is `undef` there, not UB),
+// which is always safe to lower.
+//
+// GAP(relational-exec): effects such as `read(2)` or a Birth with
+// Initial::Unknown have many outcomes. `exec` must become a relation
+// (`steps(m, t, op, r, m2)`), and `triple` quantifies over every outcome.
+// Shown as a function here for readability.
+// Note what is NOT a fault here: a Load of bytes that do not decode as the
+// requested scalar. That check is `decode`, done by the caller's proof;
+// the machine returns bytes, the typed wrappers below decode them.
+pub open logic fn exec(m: Mem, t: ThreadId, op: Op) -> Option<(Reply, Mem)> { .. }
+
+// ---------------------------------------------------------------------------
+// 2. The operations that lower to instructions
+// ---------------------------------------------------------------------------
+//
+// Every one has the same shape:
+//   - a Share of some Corp `C` (borrowed for reads, mutably for writes),
+//   - a proof `h` that the step is safe for `C` against every memory and
+//     every other holder C's books allow (`triple`, defined in corp.prvb),
+//   - result facts taken from that proof's post.
+// Anyone may call them. Only code that can prove `triple::<C>` compiles,
+// and C's interpretation is sealed outside C's module (RFC 0063), so in
+// practice only C's own module calls them with C's Shares.
+//
+// All are `trusted` in one narrow sense: "the instruction they lower to
+// does what `exec` says". Each is one row in TRUST.md.
+
+#[attr(Lang { item: "machine.load" })]
+pub trusted "Lowers to `load <S>, ptr, align S::ALIGN`"
+fn load<C: Corp, S: Scalar>(
+    p: Ptr<S>, s: &Share<C>,
+    post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Load { width: S::SIZE, align: S::ALIGN, at: p.addr }, post)),
+) -> (v: S)
+    gives(@(post.ok(Reply::Bytes(S::encode(v)), s.stake)));
+    // Triple's post states the bytes; the proof also shows they decode as
+    // S, so `v` is that decoded value. Shared borrow: the stake is unchanged.
+
+// Unaligned: same, align 1. For packet parsing and file formats.
+#[attr(Lang { item: "machine.load_unaligned" })]
+pub trusted "Lowers to `load <S>, ptr, align 1`"
+fn load_unaligned<C: Corp, S: Scalar>(
+    p: Ptr<S>, s: &Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Load { width: S::SIZE, align: 1, at: p.addr }, post)),
+) -> (v: S)
+    gives(@(post.ok(Reply::Bytes(S::encode(v)), s.stake)));
+
+#[attr(Lang { item: "machine.store" })]
+pub trusted "Lowers to `store <S> v, ptr, align S::ALIGN`"
+fn store<C: Corp, S: Scalar>(
+    p: Ptr<S>, s: &mut Share<C>, v: S, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Store { at: p.addr, align: S::ALIGN, bytes: S::encode(v) }, post)),
+)
+    gives(@(post.ok(Reply::Unit, final!(s).stake)), @(final!(s).stake === post.next(s.stake, Reply::Unit)));
+
+#[attr(Lang { item: "machine.copy" })]
+pub trusted "Lowers to `llvm.memcpy`"
+fn copy<C: Corp>(
+    src: Ptr<u8>, dst: Ptr<u8>, n: usize, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Copy { src: src.addr, dst: dst.addr, n }, post)),
+)
+    gives(@(final!(s).stake === post.next(s.stake, Reply::Unit)));
+
+// Copy between two Corps' blocks (Heap buffer -> arena cell). Same
+// instruction; the proof is a triple2 (corp.prvb).
+#[attr(Lang { item: "machine.copy_across" })]
+pub trusted "Lowers to `llvm.memcpy`"
+fn copy_across<C: Corp, D: Corp>(
+    src: Ptr<u8>, s: &Share<C>, dst: Ptr<u8>, d: &mut Share<D>, n: usize, post: Post2<C, D>,
+    h: @(triple2::<C, D>(s.stake, d.stake, Op::Copy { src: src.addr, dst: dst.addr, n }, post)),
+)
+    gives(@(final!(d).stake === post.next_d(d.stake, Reply::Unit)));
+
+#[attr(Lang { item: "machine.move" })]
+pub trusted "Lowers to `llvm.memmove`"
+fn move_bytes<C: Corp>(
+    src: Ptr<u8>, dst: Ptr<u8>, n: usize, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Move { src: src.addr, dst: dst.addr, n }, post)),
+)
+    gives(@(final!(s).stake === post.next(s.stake, Reply::Unit)));
+
+#[attr(Lang { item: "machine.fill" })]
+pub trusted "Lowers to `llvm.memset`"
+fn fill<C: Corp>(
+    dst: Ptr<u8>, n: usize, b: u8, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Fill { dst: dst.addr, n, b }, post)),
+)
+    gives(@(final!(s).stake === post.next(s.stake, Reply::Unit)));
+
+// Emits no code. Used by take / move-out: the value has left, the bytes
+// are now Uninit as far as anyone may rely on.
+#[attr(Lang { item: "machine.forget" })]
+#[attr(Erase)]
+pub trusted "Emits nothing; only the logical bytes change"
+fn forget<C: Corp>(
+    at: Ptr<u8>, n: usize, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Forget { at: at.addr, n }, post)),
+)
+    gives(@(final!(s).stake === post.next(s.stake, Reply::Unit)));
+
+// ---------------------------------------------------------------------------
+// Pointers: pure operations, no memory access, no Corp (strict provenance)
+// ---------------------------------------------------------------------------
+//
+// A Ptr<T> is one machine word at run time. Logically it is an Addr (which
+// block, which offset) plus its element type. It grants nothing.
+
+impl<T> Ptr<T> {
+    // The number. One-way: an integer never becomes a usable pointer by
+    // itself. GAP(placement-in-logic): `addr` needs the block's base, which
+    // lives in Mem; Ptr must carry it or the fact must be stated relative to
+    // the current Mem.
+    pub fn addr(self) -> (a: usize) gives(@(a === base_of(self.addr.block) + self.addr.off));
+
+    // Same block, a different number. Using the result later needs the new
+    // offset in bounds, which the Triple of that use will demand.
+    pub fn with_addr(self, a: usize) -> (q: Ptr<T>)
+        needs(@(a >= base_of(self.addr.block)))
+        gives(@(q.addr === Addr { block: self.addr.block, off: a - base_of(self.addr.block) }));
+
+    pub fn map_addr(self, f: fn(usize) -> usize) -> Ptr<T>;      // = with_addr(f(addr()))
+
+    pub fn cast<U>(self) -> (q: Ptr<U>) gives(@(q.addr === self.addr));
+    pub fn offset(self, bytes: usize) -> (q: Ptr<T>) gives(@(q.addr.off === self.addr.off + bytes));
+}
+
+// Number back to pointer, with provenance taken from a Share the caller
+// holds. Replaces Rust's exposed provenance (`int as *mut T`).
+pub fn recover<C: Corp>(a: usize, s: &Share<C>, h: @(C::covers(s.stake, a))) -> (p: Ptr<u8>)
+    gives(@(base_of(p.addr.block) + p.addr.off === a));
+
+pub logic fn base_of(b: BlockId) -> Nat { .. }    // reads the current Mem; see GAP(placement-in-logic)
+
+// ---------------------------------------------------------------------------
+// The effect vocabulary: how the environment reaches the model
+// ---------------------------------------------------------------------------
+//
+// No Proverb code performs an Effect directly. Core uses them for frames
+// and statics; trusted extern declarations (env.prvb) state which effect a
+// foreign call has. Each such declaration is one TRUST.md row.
+
+#[derive(Logical)]
+pub enum Initial { Uninit, Zero, Unknown }        // Unknown = some Data bytes (a file's contents)
+
+#[derive(Logical)]
+pub enum Effect {
+    // A fresh block, tagged with the Corp in whose Triple the effect runs.
+    Birth { tag: Tag, source: Source, size: Nat, align: Nat, initial: Initial, kind: Kind },
+    Retire { block: BlockId, source: Source },    // faults unless the block came from `source`
+    SetAccess { block: BlockId, access: Access },
+    // Hand a whole block to another Corp. Open question C1.2; see README.
+    Retag { block: BlockId, to: Tag },
+    // Added with env_bindings.prvb / atomics.prvb:
+    // Some prefix (up to n bytes) becomes some Data bytes; Reply::Count(k).
+    // `read(2)`, `recv`, `getrandom`, out-param structs (k == n).
+    WritesData { at: Addr, n: Nat, exact: bool },
+    // The bytes must be readable Data (no Uninit, no PtrPart); nothing changes.
+    // `write(2)`, `send`. A pointer leaves the program only as `addr()`.
+    ReadsData { at: Addr, n: Nat },
+    // madvise(DONTNEED) on a private anonymous mapping: bytes become Zero.
+    Reset { at: Addr, n: Nat },
+    // A new thread; Reply::Thread(t2). Its first step is `entry`.
+    ThreadStart { entry: FnId },
+    // Waits until thread t has finished.
+    ThreadJoin { t: ThreadId },
+}
+
+#[derive(Logical, Copy)]
+pub struct FnId { key: Nat }

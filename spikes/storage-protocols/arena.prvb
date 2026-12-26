@@ -1,0 +1,108 @@
+// Arena: a second Corp, over its own block, beside Heap. No Heap involved.
+//
+// Spike file, not compiled (see machine.prvb's header).
+//
+// Tests: (1) a user can write a Corp from scratch, getting memory straight
+// from malloc; (2) several instances coexist (each `Arena<k>` is a distinct
+// Corp because `k` is a fresh key); (3) the Corp keeps its own authority
+// (the unissued tail) inside its own struct as an ordinary Share.
+//
+// The policy: bump allocation, no per-object free, everything returned at
+// once by `reset`. Objects are typed cells, like Heap's.
+
+use std::machine::{Ptr, Addr, BlockId, AbsByte, Scalar, load, store};
+use std::corp::{Corp, Share, Post, View, CorpKey, fresh_key, triple, exchange};
+use std::env::{malloc, free};
+use std::layout::{size_of, align_of, encode};
+use std::perm::Charter;
+
+// The runtime struct: base pointer, capacity, bump offset. Three words.
+// `books` is the Corp's own authority Share, held in its own struct.
+pub struct Arena<k: CorpKey> {
+    base: Ptr<u8>,
+    cap: usize,
+    next: usize,
+    books: Share<Arena<k>>,                 // Phantom: erased
+}
+
+// Per byte: like Heap's (Nothing | Own(f, b) | Clash). Plus one authority
+// Stake held only by `books`, recording the bump offset and the block.
+#[derive(Logical)]
+pub struct ArenaStake {
+    pub cells: Map<Addr, CellStake>,        // same CellStake as heap.prvb
+    pub auth: Auth,
+}
+#[derive(Logical, Copy)]
+pub enum Auth { Nothing, Book { block: BlockId, next: Nat, cap: Nat }, Clash }   // two Books = Clash
+
+impl<k: CorpKey> Corp for Arena<k> {
+    type Stake = ArenaStake;
+    type Record = View;
+    logic fn interpret(v: View) -> View { v }
+
+    // Balanced: exactly one Book, naming the arena's single block; bytes
+    // below `next` are issued to whoever holds them (any split, total 1,
+    // agreeing with memory); bytes at or above `next` belong to the Book.
+    logic fn balanced(r: View, x: ArenaStake) -> Prop { .. }
+    logic fn lawful(r: View, x: ArenaStake, h: @(Self::balanced(r, x))) -> @(Charter::valid(x)) { _ }
+    logic fn covers(x: ArenaStake, a: Nat) -> Prop { .. }
+}
+
+// What users get: a typed cell in arena k. Same shape as Heap's Init.
+#[derive(Phantom, !Discard)]
+pub struct Cell<k: CorpKey, T, p: Ptr<T>> {      // name to be settled with Init/Uninit
+    pub value: Snap<T>,
+    share: Share<Arena<k>>,
+    ok: @(share.stake.cells === cells(p.addr, 1, encode::<T>(value))),
+}
+
+impl Arena {
+    // A new arena of `cap` bytes. The block is born tagged Arena<k> for a
+    // fresh k, so no other Corp, not even another arena, can ever reach it.
+    pub fn new(cap: usize) -> Option<(k: CorpKey, a: Arena<k>)> {
+        let k = fresh_key();
+        let mut s = Share::<Arena<k>>::empty();
+        let base = malloc::<Arena<k>>(cap, &mut s, post_new(cap), by new_ok(..))?;
+        Some((k, Arena { base, cap, next: 0, books: s }))
+    }
+}
+
+impl<k: CorpKey> Arena<k> {
+    // Bump: carve size_of<T> bytes off the Book's tail and issue them as an
+    // Uninit-like Share, then write the value. One bounds check, one store.
+    pub fn put<T: Scalar>(&mut self, v: T) -> Option<(p: Ptr<T>, c: Cell<k, T, p>)> {
+        let at = align_up(self.next, align_of::<T>());
+        if at + size_of::<T>() > self.cap { return None; }
+        let p = self.base.offset(at).cast::<T>();
+        // Exchange: the Book gives up [at, at+size) and a fresh Share gets it.
+        let (book, mut s) = self.books.carve(at, size_of::<T>(), by carve_ok(..));
+        store::<Arena<k>, T>(p, &mut s, v, post_write(p, v), by write_ok(..));
+        self.books = book;
+        self.next = at + size_of::<T>();
+        Some((p, Cell { value: snap!(v), share: s, ok: _ }))
+    }
+
+    pub fn get<T: Scalar, p: Ptr<T>>(&self, c: &Cell<k, T, p>) -> (v: T) gives(@(snap!(v) === c.value)) {
+        load::<Arena<k>, T>(p, &c.share, post_read(..), by read_ok(..))
+    }
+
+    // Everything back at once: the caller returns the joined Shares of all
+    // cells. Linearity (Cell is !Discard) makes forgetting one a compile
+    // error; the Exchange proof checks the total.
+    pub fn reset(&mut self, all: Share<Arena<k>>, h: @(all.stake.cells === issued_below(self.next))) {
+        self.books = self.books.join(all).trade(book_empty(..), by reset_ok(..));
+        self.next = 0;
+    }
+
+    // Free the whole block. Needs every issued byte back, as reset does.
+    pub fn drop_all(self, all: Share<Arena<k>>, h: @(..)) {
+        let mut s = self.books.join(all);
+        free::<Arena<k>>(self.base, &mut s, post_free(), by free_ok(..));
+        s.drop_empty();
+    }
+}
+
+// `carve` is an Exchange packaged as a method: the Book at `next` becomes
+// the Book at `next + n` plus Own(1, ..) for [at, at + n).
+// Generations (Codex's arena slots) would add a per-slot generation to the
+// Stake; not needed for bump allocation.

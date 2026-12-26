@@ -1,0 +1,314 @@
+// Threads and atomics, stage 1: sequentially consistent interleaving.
+//
+// Spike file, not compiled (see machine.prvb's header).
+//
+// What the machine model promises (machine.prvb, `Op::Atomic*`, `exec`):
+//   - an atomic access is indivisible;
+//   - stage 1: threads interleave one step at a time (SeqCst only);
+//     stage 2: LLVM's weaker orders under RC11/IMM (Codex's spikes);
+//   - ANY data race is a fault (C++20/Rust rule, stricter than LLVM).
+// Threads are born and joined by the environment (`ThreadStart`,
+// `ThreadJoin`, bound to pthread_create/join in env_bindings.prvb).
+//
+// What this file shows: Proverb needs no Send/Sync.
+//   1. Data races are impossible by the Charter: a non-atomic access needs
+//      a Share that permits it, and `separate` (below) says two valid
+//      holdings never both permit conflicting accesses. So `spawn` may move
+//      ANY Shares into the new thread.
+//   2. What `!Sync` guards in Rust (Cell, Rc's count) falls out of proofs:
+//      a non-atomic count shared by several holders has no Triple.
+//   3. What `!Send` guards (thread affinity) is one token, `Here<t>`:
+//      "this code runs on thread t". Thread-affine state is a Corp keyed
+//      by t whose whole Share lives inside `Here<t>`.
+
+use std::logical::{Nat, Seq};
+use std::machine::{Ptr, Op, Order, RmwOp, Reply, Addr, ThreadId, Scalar};
+use std::corp::{Corp, Share, Post, triple, exchange, tag_of};
+use std::perm::Charter;
+
+// ---------------------------------------------------------------------------
+// 1. No data races: one law per Corp
+// ---------------------------------------------------------------------------
+
+#[derive(Logical, Copy)]
+pub enum AccessKind { Read, Write, Atomic }
+
+// Codex's `permits` / `separate` (spikes/corp). A Corp used from several
+// threads states which accesses a Stake allows, and proves that two
+// compatible Stakes never allow a conflicting pair.
+pub trait Threaded: Corp {
+    logic fn permits(x: Self::Stake, a: Addr, k: AccessKind) -> Prop;
+
+    // A conflicting pair: two accesses to one byte, at least one a
+    // non-atomic Write, or one non-atomic Read and one atomic access.
+    logic fn separate(x: Self::Stake, y: Self::Stake, a: Addr, k1: AccessKind, k2: AccessKind,
+        v: @(<Self::Stake as Charter>::valid(Charter::join(x, y))),
+        h: @(Self::permits(x, a, k1) && conflict(k1, k2)))
+        -> @(!Self::permits(y, a, k2));
+
+    // And every non-atomic op's Triple uses only what its Stake permits.
+    // (A side condition on `triple` for Threaded Corps; Part 2 states it.)
+}
+
+pub open logic fn conflict(k1: AccessKind, k2: AccessKind) -> Prop {
+    match (k1, k2) {
+        (AccessKind::Read, AccessKind::Read) => false,
+        (AccessKind::Atomic, AccessKind::Atomic) => false,       // mixed sizes: a separate fault
+        _ => true,
+    }
+}
+
+// Theorem (Part 2, extends corp.prvb's adequacy): if every thread's every
+// step is justified by `triple` with a Threaded Corp's Share, no step
+// faults with a race. Proof idea: a race needs two threads to start
+// conflicting accesses to one byte; each was permitted by its own Share;
+// the two Shares are parts of one balanced (hence valid) total; `separate`
+// forbids that.
+//
+// Why `triple` needs no extra "stable under other threads" condition in
+// stage 1: it already quantifies over EVERY outside holding `f`, and every
+// other thread's step is itself a triple that keeps the rest (including
+// ours) fixed. Interleaving composes for free. Stage 2 adds what weak
+// memory needs (release/acquire views); the Corp interface stays the same.
+
+// ---------------------------------------------------------------------------
+// 2. The atomic operations (trusted lowerings, like machine.prvb's)
+// ---------------------------------------------------------------------------
+//
+// They take `&Share<C>`: an atomic Stake is shareable, because atomics
+// cannot race. What an atomic op may do to C's books is the Triple's job.
+
+#[attr(Lang { item: "machine.atomic_load" })]
+pub trusted "Lowers to `load atomic <S>, ptr, <order>, align S::SIZE`"
+fn atomic_load<C: Threaded, S: Scalar>(
+    p: Ptr<S>, order: Order, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::AtomicLoad { at: p.addr, width: S::SIZE, order }, post)),
+) -> (v: S)
+    gives(@(post.ok(Reply::Bytes(S::encode(v)), s.stake)),
+          @(final!(s).stake === post.next(s.stake, Reply::Bytes(S::encode(v)))));
+    // `&mut Share`, not `&Share`: an atomic read can change what the reader
+    // knows (a lock acquired, a ticket learned). Callers usually hold a
+    // small Stake of their own (a ticket), so this is no restriction.
+
+#[attr(Lang { item: "machine.atomic_store" })]
+pub trusted "Lowers to `store atomic <S> v, ptr, <order>`"
+fn atomic_store<C: Threaded, S: Scalar>(
+    p: Ptr<S>, v: S, order: Order, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::AtomicStore { at: p.addr, order, bytes: S::encode(v) }, post)),
+)
+    gives(@(final!(s).stake === post.next(s.stake, Reply::Unit)));
+
+#[attr(Lang { item: "machine.rmw" })]
+pub trusted "Lowers to `atomicrmw <op> ptr, v <order>`"
+fn rmw<C: Threaded, S: Scalar>(
+    p: Ptr<S>, f: RmwOp, v: S, order: Order, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Rmw { at: p.addr, width: S::SIZE, order, f }, post)),
+) -> (old: S)
+    gives(@(final!(s).stake === post.next(s.stake, Reply::Bytes(S::encode(old)))));
+
+#[attr(Lang { item: "machine.cas" })]
+pub trusted "Lowers to `cmpxchg ptr, expect, new <ok> <fail>`"
+fn cas<C: Threaded, S: Scalar>(
+    p: Ptr<S>, expect: S, new: S, ok: Order, fail: Order, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Cas { at: p.addr, width: S::SIZE, ok, fail,
+                                          expect: S::encode(expect), new: S::encode(new) }, post)),
+) -> (old: S)
+    gives(@(final!(s).stake === post.next(s.stake, Reply::Bytes(S::encode(old)))));
+
+pub trusted "Lowers to `fence <order>`"
+fn fence(order: Order);                          // stage 1: no logical effect
+
+// ---------------------------------------------------------------------------
+// 3. Ownership moving through an atomic: a spin lock
+// ---------------------------------------------------------------------------
+//
+// The core pattern of every lock, channel and Arc: the Corp's books tie a
+// word in memory to who holds the protected cells. CAS 0 -> 1 hands the
+// caller the full Stake of the value cells; store 0 hands it back.
+
+pub struct SpinLock<k: CorpKey, T> { flag: u32, value: T }   // runtime layout
+
+pub struct LockCorp<k: CorpKey> { _seal: () }
+
+#[derive(Logical)]
+pub enum LockStake<T> {
+    Nothing,
+    Handle(Frac),                 // may try to lock; fractions add up to 1
+    Guard(Init<T>),               // the value cells, whole (Heap-style cell stake)
+    Clash,
+}
+// Charter: Handles add; Guard + Guard = Clash; Guard + Handle fine.
+
+impl<k: CorpKey> Corp for LockCorp<k> {
+    type Stake = LockStake<T>;
+    type Record = (u32, Seq<AbsByte>);           // flag, value bytes
+    logic fn interpret(v: View) -> Self::Record { .. }
+    // Unlocked: nobody holds a Guard. Locked: exactly one Guard, and it
+    // describes the value bytes. Handles always total 1.
+    logic fn balanced(r: Self::Record, issued: Self::Stake) -> Prop {
+        handles(issued) === 1 &&
+        match r.0 { 0 => !has_guard(issued), 1 => guard_matches(issued, r.1), _ => false }
+    }
+    ..
+}
+
+impl<k: CorpKey> Threaded for LockCorp<k> {
+    // A Handle permits Atomic on the flag; a Guard permits Read/Write on
+    // the value bytes. Two Guards never coexist, so `separate` holds.
+    ..
+}
+
+impl<k: CorpKey, T> SpinLock<k, T> {
+    pub fn lock(&self, h: &mut Share<LockCorp<k>>) -> (g: Share<LockCorp<k>>)
+        needs(@(is_handle(h.stake)))
+        gives(@(is_guard(g.stake)))
+    {
+        loop {
+            // Triple for CAS(0 -> 1): for every balanced memory and outside
+            // holding f, if the flag was 0 no Guard is in f, so issuing one
+            // to us keeps the books balanced; if it was 1, nothing changes.
+            let old = cas::<LockCorp<k>, u32>(ptr_of!(self.flag), 0, 1, SeqCst, SeqCst, h,
+                post!(|r, x| true, |x, r| if r == 0 { join(x, Guard(..)) } else { x }), _);
+            if old == 0 { break h.split_guard() }      // erased: split off the Guard
+        }
+    }
+
+    pub fn unlock(&self, h: &mut Share<LockCorp<k>>, g: Share<LockCorp<k>>)
+        needs(@(is_guard(g.stake)))
+    {
+        // Triple for store(0): the caller gives the Guard back in the same
+        // step, so the books go from "locked, one Guard" to "unlocked, none".
+        atomic_store::<LockCorp<k>, u32>(ptr_of!(self.flag), 0, SeqCst, h.join(g), post!(..), _);
+    }
+}
+// Stage 2: lock = CAS with Acquire, unlock = store with Release. The Guard
+// carries the value's bytes from the unlocking thread's view to the
+// locking thread's; that is exactly Codex's weak-memory handoff spike.
+
+// ---------------------------------------------------------------------------
+// 4. Arc: atomic count, tickets (Codex's Counter + Tickets)
+// ---------------------------------------------------------------------------
+
+pub struct ArcCorp<k: CorpKey> { _seal: () }
+
+#[derive(Logical)]
+pub enum ArcStake<T> {
+    Tickets(Nat),                 // how many handles this holder owns
+    Whole(Init<T>),               // everything: only when one ticket is left and it is dropped
+    ..
+}
+
+impl<k: CorpKey> Corp for ArcCorp<k> {
+    // count in memory == tickets issued; while count > 0 the value cells
+    // are read-only to everyone (any ticket permits Read, none permits Write).
+    logic fn balanced(r: Self::Record, issued: Self::Stake) -> Prop {
+        r.count === tickets(issued) && (r.count > 0 ==> value_matches(r.value))
+    }
+    ..
+}
+
+// One handle = one ticket. Moving an Arc to another thread moves a
+// ticket; nothing needs Send.
+pub struct Arc<k: CorpKey, T> { ptr: Ptr<ArcBox<T>>, t: Share<ArcCorp<k>> }  // t.stake = Tickets(1)
+
+impl<k: CorpKey, T> Arc<k, T> {
+    pub fn clone(&mut self) -> Arc<k, T> {
+        // fetch_add(1): count+1 and tickets+1 together, for every f.
+        rmw::<ArcCorp<k>, usize>(count_ptr(self.ptr), RmwOp::Add, 1, SeqCst, &mut self.t, post!(..), _);
+        let (a, b) = self.t.split(Tickets(1), Tickets(1), _);
+        self.t = a;
+        Arc { ptr: self.ptr, t: b }
+    }
+
+    pub fn get(&self) -> &T { .. }   // a ticket permits Read of the value cells: one `load`
+
+    pub fn drop(self) {
+        // fetch_sub(1) returning 1 means ours was the last ticket: the post
+        // turns our Tickets(1) into Whole, and we may drop T and free.
+        let old = rmw::<ArcCorp<k>, usize>(count_ptr(self.ptr), RmwOp::Sub, 1, SeqCst, &mut self.t, post!(..), _);
+        if old == 1 { /* t.stake is Whole: drop the value, free the block */ }
+        // else: t.stake is empty, drop_empty
+    }
+}
+// Stage 2: clone may use Relaxed and drop Release + an Acquire fence, as
+// Rust's Arc does; the Triple then also carries the value's view.
+
+// ---------------------------------------------------------------------------
+// 5. Thread affinity: Here<t>
+// ---------------------------------------------------------------------------
+//
+// One linear token per thread, never copied or created by user code. It
+// holds the whole Share of `Local<t>`: memory that only thread t touches
+// (errno, thread-locals, Rc boxes). Because the Share lives in the token
+// and the token never leaves its thread, ordinary non-atomic loads and
+// stores on Local<t> blocks are race-free with no atomic anywhere.
+
+#[derive(Phantom, !Discard)]
+pub struct Here<t: ThreadId> {
+    pub local: Share<Local<t>>,
+    _seal: (),
+}
+
+// An ordinary Corp (a Heap whose blocks are tagged per thread). Its blocks
+// come from malloc::<Local<t>>, called with `here.local`.
+pub struct Local<t: ThreadId> { _seal: () }
+impl<t: ThreadId> Corp for Local<t> { /* Heap's charter and balance */ .. }
+
+// Rc: count and value in a Local<t> block. No atomics, no Triple of its
+// own: Rc is an Exchange-only layer over Local<t> (like arena_on_heap).
+pub struct Rc<t: ThreadId, T> { ptr: Ptr<RcBox<T>>, ticket: Share<RcTickets<t>> }
+
+impl<t: ThreadId, T> Rc<t, T> {
+    // Needs `&mut Here<t>`: the count is written non-atomically, with the
+    // Local<t> Share that only the token carries.
+    pub fn clone(&self, here: &mut Here<t>) -> Rc<t, T> { .. }
+    pub fn get<'a>(&'a self, here: &'a Here<t>) -> &'a T { .. }
+}
+impl<t: ThreadId, T> Drop for Rc<t, T> {
+    type NeedsMut = Here<t>;              // RFC 0049: drop with needs
+    fn drop(&mut self, here: &mut Here<t>) { .. }
+}
+
+// What this gives, compared with Rust:
+//   - Moving an Rc<t, T> to another thread is ALLOWED. It cannot be used
+//     or dropped there (no Here<t>), and it is linear, so it must come
+//     back to thread t to be dropped. Rust forbids the move outright.
+//   - A thread-affine OS handle (a GUI window, a MutexGuard on platforms
+//     that need unlock on the locking thread) is `Handle<t>` with
+//     operations that take `&Here<t>`. Same rule, no auto trait.
+//   - Thread-locals are Local<t> cells reached through `here`.
+//
+// Cost: affine types carry `t`, like lifetimes. Open question Q4: elide it
+// (`Rc<T>` meaning "the thread this fn runs on", with every fn implicitly
+// generic over its thread) or keep it explicit.
+
+// ---------------------------------------------------------------------------
+// 6. Spawning and joining (std, over env_bindings.prvb's pthread binding)
+// ---------------------------------------------------------------------------
+//
+// Structured: a JoinHandle is linear and must be joined (threading
+// brainstorm D3, not yet decided). The closure receives a FRESH thread's
+// token; being generic over that thread, it cannot return anything tied to
+// it, so thread-affine values cannot escape.
+//
+// GAP(rank-2-logical): `for<t2: ThreadId> FnOnce(Here<t2>) -> R`, a closure
+// generic over a logical key, with R not mentioning t2.
+
+pub fn spawn<F, R>(f: F) -> JoinHandle<R>
+    where F: for<t2: ThreadId> FnOnce(Here<t2>) -> (R, Here<t2>)
+{
+    // Box the closure (Heap Shares and whatever Shares F captured travel
+    // inside it), call the pthread_create binding, which starts a thread
+    // whose entry receives the box and a fresh Here<t2>.
+    ..
+}
+
+#[derive(!Discard)]
+pub struct JoinHandle<R> { tid: ThreadId, .. }
+
+impl<R> JoinHandle<R> {
+    pub fn join(self) -> R { .. }   // pthread_join binding; the result's Shares come back
+}
+
+// Scoped threads (borrowing from the parent) are the same with a lifetime
+// key on the handle, joined at scope exit (`using`, like stack_arena.prvb).

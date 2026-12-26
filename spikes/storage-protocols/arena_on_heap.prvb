@@ -1,0 +1,45 @@
+// A bump allocator layered on Heap Shares: no Corp of its own.
+//
+// Spike file, not compiled (see machine.prvb's header).
+//
+// The other way to build an arena (decided 2026-12-16 that both are
+// allowed). It asks Heap for one big allocation and slices the Heap Shares
+// it gets back. It never calls a machine operation, never proves a Triple,
+// and needs no Exchange either: splitting a Heap Share is a Charter-law
+// step (corp.prvb, `split`). Users get ordinary Heap `Init`s.
+//
+// The price: it can only express what Heap's Stakes express. A policy Heap
+// cannot state (generations, a lock bit, tickets) needs its own Corp.
+
+use std::heap::{Heap, Init, Uninit, Block};
+use std::machine::Ptr;
+use std::layout::{size_of, align_of};
+
+pub struct Bump<p: Ptr<u8>, n: Nat> {
+    base: Ptr<u8>,
+    next: usize,
+    block: Block<p, n>,                     // Phantom: to free it at the end
+    rest: UninitRange<p, n>,                // Phantom: the unissued tail (Heap Shares)
+}
+
+impl Bump {
+    pub fn new(n: usize) -> Option<(p: Ptr<u8>, b: Bump<p, n>)> {
+        let (p, block, u) = Heap::alloc_bytes(n)?;
+        Some((p, Bump { base: p, next: 0, block, rest: u }))
+    }
+}
+
+impl<p: Ptr<u8>, n: Nat> Bump<p, n> {
+    // Split the next size_of<T> bytes off `rest` as an Uninit<T>. No code
+    // beyond the arithmetic: the split erases.
+    pub fn take_slot<T>(&mut self) -> Option<(q: Ptr<T>, u: Uninit<T, q>)> {
+        let at = align_up(self.next, align_of::<T>());
+        if at + size_of::<T>() > n { return None; }
+        let (slot, rest) = self.rest.split_at(at, size_of::<T>(), by _);    // Heap Share split
+        self.rest = rest;
+        self.next = at + size_of::<T>();
+        Some((self.base.offset(at).cast(), slot.retype_uninit::<T>(by _)))   // Uninit<u8; size> as Uninit<T>
+    }
+}
+// Writing and reading go through Heap's own `Uninit::write` / `Init::read`.
+// Freeing: give back every slot (as Uninit), rejoin with `rest`, Heap::free.

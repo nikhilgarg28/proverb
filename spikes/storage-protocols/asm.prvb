@@ -1,0 +1,119 @@
+// Inline assembly with protections.
+//
+// Spike file, not compiled (see machine.prvb's header).
+//
+// Rust's `asm!` checks the operand interface (register classes, operand
+// types, `clobber_abi`) and TRUSTS the options (`nomem`, `pure`,
+// `readonly`, `nostack`, `preserves_flags`) and everything the instructions
+// do. Proverb keeps the checked part and narrows the trusted part in
+// three levels:
+//
+//   L0  trusted contract (v1). The asm's effect is stated as machine Ops
+//       on Shares. The CALLER is fully checked: it must hold the Shares
+//       and prove the Triple, exactly as for `copy`. Only "these
+//       instructions do what the contract says" is trusted, one TRUST.md
+//       row per block, like an extern declaration.
+//   L1  verified effects (first "safe asm"). After assembly, a per-ISA
+//       checker reads the bytes and confirms the block touches only its
+//       declared registers and memory. Then safety needs no trust; only
+//       an optional `ensures` about result values does.
+//   L2  proved behavior (research). A Lean ISA semantics (from the Sail
+//       models of x86-64, Arm, RISC-V) lets the `ensures` be proved too.
+//       Prior art: Islaris (Iris over Sail, PLDI 2022), Vale (verified
+//       assembly shipped in EverCrypt).
+//
+// Design question Q3 (README): asm as `asm fn` items (always inlined), as
+// here, so contracts sit where extern contracts do; or Rust-style blocks
+// inside a body with the contract written on the block.
+
+use std::machine::{Ptr, Op, Reply};
+use std::corp::{Corp, Share, Post, triple};
+
+// ---------------------------------------------------------------------------
+// L0: the contract is "behaves as these machine Ops"
+// ---------------------------------------------------------------------------
+
+// `rep movsb` is a memcpy. Its contract reuses Op::Copy, so the caller's
+// proof is the same Triple as for machine.prvb's `copy`. The asm cannot
+// be used to touch memory the caller holds no Share for.
+#[asm(x86_64)]
+pub trusted "rep movsb copies n bytes from src to dst and clobbers rcx, rsi, rdi"
+asm fn rep_movsb<C: Corp>(
+    src: Ptr<u8> in "rsi", dst: Ptr<u8> in "rdi", n: usize in "rcx",
+    s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Copy { src: src.addr, dst: dst.addr, n }, post)),
+)
+    clobbers("rsi", "rdi", "rcx") options(nostack, preserves_flags)
+    effect(Op::Copy { src: src.addr, dst: dst.addr, n })
+    gives(@(final!(s).stake === post.next(s.stake, Reply::Unit)))
+{ "rep movsb" }
+
+// ---------------------------------------------------------------------------
+// L1: verified effects
+// ---------------------------------------------------------------------------
+//
+// `#[asm(verify)]` asks the compiler to check the assembled bytes against
+// a per-ISA table of what each instruction reads and writes (registers,
+// flags, memory, control flow). It rejects:
+//   - registers written but not declared as outputs or clobbers;
+//   - flags changed under `preserves_flags`; stack use under `nostack`;
+//   - any memory access under `nomem`; otherwise any access not through
+//     a declared pointer operand within its declared range;
+//   - jumps out of the block, calls, syscall/int, privileged instructions;
+//   - instructions not in the table (it starts small: ALU, SIMD, bit ops,
+//     rdtsc/rdrand/cpuid, loads/stores at operand + constant).
+// Same idea as the eBPF and NaCl verifiers, but only for effects, never
+// for values.
+
+// No `trusted` string at all: the verifier proves it touches only eax and
+// edx, and any u32 is a valid u32, so nothing about values needs trust.
+#[asm(x86_64, verify)]
+pub asm fn rdtsc() -> (lo: u32 out "eax", hi: u32 out "edx")
+    options(nomem, nostack, preserves_flags)
+{ "rdtsc" }
+
+// With a fact about the result. The effect part is verified; the `ensures`
+// is the only trusted claim (L2 would prove it from the ISA semantics).
+#[asm(x86_64, verify)]
+pub trusted "popcnt computes the population count"
+asm fn popcnt(x: u64 in reg) -> (r: u64 out reg)
+    options(nomem, nostack)              // popcnt writes flags: not preserves_flags
+    gives(@(r === count_ones(x)))
+{ "popcnt {r}, {x}" }
+
+// Verified memory access through a declared operand: a 16-byte SIMD load
+// from p. The verifier checks the only access is [p .. p+16); the
+// contract states it as Op::Load, so the caller proves a Triple as usual.
+#[asm(x86_64, verify)]
+pub asm fn load16<C: Corp>(p: Ptr<u8> in reg, s: &Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Load { width: 16, align: 1, at: p.addr }, post)),
+) -> (v: U8x16 out xmm)
+    options(nostack, readonly, preserves_flags)
+    effect(Op::Load { width: 16, align: 1, at: p.addr })
+{ "movdqu {v}, [{p}]" }
+
+// ---------------------------------------------------------------------------
+// Outside the model: privileged instructions
+// ---------------------------------------------------------------------------
+//
+// wrmsr, mov cr3, cli/sti, invlpg change state the machine model does not
+// describe (page tables, interrupts). For kernel targets they are
+// environment effects with their own vocabulary (a page-table write is
+// Birth/Retire/SetAccess on mappings), declared like env bindings and
+// always trusted. Never accepted by the L1 verifier.
+
+// ---------------------------------------------------------------------------
+// Fewer reasons to write asm: arch intrinsics
+// ---------------------------------------------------------------------------
+//
+// Most `asm!` in Rust today is for instructions with no intrinsic. Offer
+// `core::arch`-style intrinsics as trusted pure functions with logic
+// definitions; they lower to LLVM intrinsics, and the optimizer can see
+// through them, which it cannot do for asm.
+#[attr(Lang { item: "arch.x86.paddd" })]
+pub trusted "Lowers to `add <4 x i32>`"
+fn add_epi32(a: I32x4, b: I32x4) -> (r: I32x4) gives(@(r === lanewise_add(a, b)));
+
+// Atomics inside asm (lock-prefixed instructions) must be stated as the
+// atomic machine Ops of atomics.prvb, so the data-race rule still holds.
+// Register placement beyond operand constraints stays out of the model.
