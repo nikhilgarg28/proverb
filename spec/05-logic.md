@@ -613,11 +613,33 @@ A condition gives its fact to the branch it guards. The right operand of
 `&&` is checked knowing the left is true; the right operand of `||`, knowing
 it is false.
 
+r[logic.facts.exits]
+After an `if`, a `match`, a loop or any other construct, a fact is known if
+every path that arrives there has it: each branch that ends, and each exit
+of a loop, by its condition, by the end of an iteration or by a `break`. A
+path that does not arrive, because it returns or aborts, does not count.
+
+A path has what its conditions and patterns came to and what it knew before
+the construct. It loses a fact about a place when it writes that place, in a
+loop's `else` block as anywhere else, unless it establishes the fact again
+for the new value. A loop's pass starts with no fact about a place that a
+path back to the top of the loop writes (`elab.loop.writes`), except by a
+kept proof (`logic.kept`).
+
+Paths have a fact in common if each has the same proposition; a different
+one from which it would follow does not count, and nothing is searched for.
+A fact that mentions a name that is out of scope
+after the construct, such as the variable of a `for`, is not known there.
+
+A fact that a statement inside a block establishes, such as a call's
+`gives`, ends with that block. To know it after the construct, state it in
+the loop's `gives` or keep it in a `let mut` proof (`logic.kept`).
+
 r[logic.facts.loop-exit]
-The negation of a `while` condition is known on the exit taken when the
-condition is false. It is not known on an exit by `break`. After a loop
-that has no `break`, the negation is therefore known. After a loop that has
-one, what is known is what the loop's kept bindings carry.
+The negation `!c` of a `while` condition `c` is known on the exit taken when
+the condition is false, so also in the loop's `else` block. It is one fact
+about the whole condition, `!(a || b)` for `while a || b`. After the loop it
+is known if every other exit has it too (`logic.facts.exits`).
 
 ## Proofs that are kept
 

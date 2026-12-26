@@ -62,7 +62,7 @@ r[elab.table]
 | `match e { .. }` | `case` by the scrutinee's mode; nested patterns become nested cases |
 | `match` on a union | `select p as V using t` for the one live arm; every other arm must elaborate to `unreachable` |
 | `if c { a } else { b }` followed by more code | `case` with both arms jumping to a join point |
-| `while c { body }` | `loop` whose body tests `c` and breaks. The loop's exit carries the negated condition when the body has no `break` of its own |
+| `while c { body }` | `loop` whose body tests `c` and breaks. The loop's exit carries the facts that all its exits have, so the negated condition when no `break` lacks it ([logic.facts.exits](05-logic.md)) |
 | A call of a logic fn with a permission in its signature | `step` |
 | `for i in a..b { body }` | A counter local and a `loop`, with `a <= i && i < b` as a fact in the body |
 | A kept binding `let mut h: A = t;` | A logical parameter of each loop and join point it crosses |
@@ -135,8 +135,9 @@ re-established".
 r[elab.join]
 At a merge after an `if` or `match`, each place written in some branch is
 listed in the join point, and each kept binding assigned in some branch is
-a logical parameter. A fact known in only one branch is not available
-after the merge unless it is passed. A loop lists in the same way each
+a logical parameter. A fact that every arriving branch has is a logical
+parameter too ([logic.facts.exits](05-logic.md)). A fact known in only one
+branch is not available after the merge. A loop lists in the same way each
 place that its body writes.
 
 A write to a field lists that field and not the local it is part of: `x.f`
