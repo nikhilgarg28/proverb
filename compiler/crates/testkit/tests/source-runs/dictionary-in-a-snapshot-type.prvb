@@ -1,0 +1,57 @@
+//~ exit 42
+// The snapshot type of `Bag<T>` names the implementation of `T`'s bound. Where
+// `Bag<Stone>` is used as a `Lead`, that is the implementation for `Stone`
+// (`core.check.evidence`).
+trait Weigh {
+    logic fn weight() -> Nat;
+}
+
+struct Stone {}
+
+impl Weigh for Stone {
+    logic fn weight() -> Nat {
+        3
+    }
+}
+
+struct Bag<T: Weigh> {
+    held: T,
+    count: u32,
+}
+
+/// A type that leads to a number, and says which one.
+trait Lead {
+    logic fn shows(p: Snap<Self>, v: Snap<u32>) -> Prop;
+
+    fn lead(&self) -> (r: u32) gives(@(Self::shows(snap!(self), snap!(r))));
+}
+
+impl<T: Weigh> Lead for Bag<T> {
+    logic fn shows(p: Snap<Bag<T>>, v: Snap<u32>) -> Prop {
+        v === p.count
+    }
+
+    fn lead(&self) -> (r: u32) gives(@(snap!(r) === snap!(self).count)) {
+        self.count
+    }
+}
+
+fn first<D: Lead>(d: &D) -> u32 {
+    d.lead()
+}
+
+/// The bound on `T` stands for the implementation's own.
+fn held<T: Weigh>(b: &Bag<T>) -> u32 {
+    first(&b)
+}
+
+fn main() -> u32 {
+    let b = Bag { held: Stone {}, count: 21u32 };
+    let direct = first(&b);
+    let generic = held(&b);
+    if direct == 21 && generic == 21 {
+        42
+    } else {
+        0
+    }
+}
