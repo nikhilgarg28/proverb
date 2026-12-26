@@ -25,6 +25,7 @@ pub mod items;
 pub mod keys;
 pub mod logical_access;
 mod members;
+mod objects;
 mod projection;
 mod queries;
 pub mod record;
@@ -1394,6 +1395,7 @@ fn reports(
         .chain(foreign::types(reader, foreign))
         .chain(foreign::trusted_roots(reader, sigs))
         .chain(foreign::exclusive_results(reader, sigs))
+        .chain(objects::check(reader, sigs))
         .chain(births::check(reader, sigs))
         .chain(contract_permissions(reader, sigs))
         .filter(|(file, _)| !sigs.done(*file))

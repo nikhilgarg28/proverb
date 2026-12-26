@@ -493,15 +493,6 @@ impl Writer<'_> {
         self.line_out("#endif");
     }
 
-    /// A struct that an import declares without fields. The compiler still
-    /// takes it for a struct of no bytes, which Proverb code can build
-    /// (`issues/imported-opaque-struct-by-value.md`), so no borrow of one
-    /// may reach C yet.
-    fn opaque(&self, kind: Kind) -> bool {
-        matches!(kind, Kind::Adt(id, _) if self.imported_struct(id).is_some()
-            && self.sigs.adts.get(&id).is_some_and(|d| d.fields.is_empty()))
-    }
-
     /// The C parameters that one parameter stands for, or the result
     /// (`foreign.borrow`), added to `out`; false if it has no C type.
     fn slots(
@@ -536,9 +527,6 @@ impl Writer<'_> {
             };
             out.push(slot(c, Role::Exact));
             return true;
-        }
-        if self.opaque(kind) {
-            return false;
         }
         // what the pointer points to, the first one as it is declared
         let bytes = ["void", "char", "signed char", "unsigned char"].map(String::from);
@@ -584,9 +572,10 @@ impl Writer<'_> {
         let Some(adt) = self.sigs.adts.get(&id) else {
             return;
         };
-        // `struct sqlite3;` exists only behind a pointer: C has nothing
-        // to compare
-        if node.child(K::FieldList).is_none() {
+        // C has nothing to compare: `struct sqlite3;` exists only behind a
+        // pointer, and logical fields are for contracts
+        // (`foreign.object.fields`)
+        if adt.foreign_object {
             return;
         }
         let written: Vec<Node<'_>> = node

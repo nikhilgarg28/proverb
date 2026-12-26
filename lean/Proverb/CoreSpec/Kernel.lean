@@ -1319,10 +1319,19 @@ structure StructDecl where
   module that declares it. Code outside that module and its descendants
   neither builds it nor opens its fields (`perm.struct`). -/
   sealed : Option String := none
+  /-- The type of an object that foreign code makes (`foreign.object.foreign`).
+  Its fields are logical and only contracts read them. The last one,
+  `foreignRest`, stands for everything the declaration does not say, so
+  that no two objects are proved equal (`foreign.object.fields`). -/
+  foreign : Bool := false
   /-- Declared `#[repr(align(n))]` (`layout.repr.align`): its values are
   aligned to `n`, where `n` is a power of two up to `2^29` and they would be
   aligned to less. A const parameter may stand for `n`. -/
   align : Option Len := none
+
+/-- The field of a foreign object that stands for what its declaration does
+not say. No source name has this form. -/
+def foreignRest : String := "%rest"
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is data. A string literal is a static of type `str`
@@ -3079,6 +3088,8 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
   | .tuple Us .. => some ((List.range Us.length).map fun i => (toString i, tupleElement Us i))
   | .named n ts is es => do
     let d ← P.structs.find? (·.name == n)
+    -- nothing builds a foreign object, takes it apart or reaches a part
+    guard !d.foreign
     d.fieldsNamed.fieldsAt P (image P) (modelImage P) (modelFn P) ts is es
   | _ => none
 
@@ -4364,7 +4375,7 @@ def isDiscardF (P : Program) : Nat → Ty → Bool
     | .named nm args _ es =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ =>
-        !d.linear && (d.drop.isSome || d.fields.all fun f => isDiscardF P n (P.partTyAt d.typeParams args es f.2))
+        !d.linear && !d.foreign && (d.drop.isSome || d.fields.all fun f => isDiscardF P n (P.partTyAt d.typeParams args es f.2))
       -- a union is dropped only where its variant is known
       -- (`values.drop.union`): implicitly, only when it is plain
       | none, some d =>
@@ -4385,6 +4396,14 @@ def isDroppable (P : Program) : Ty → Bool
 def isLinearStruct (P : Program) : Ty → Bool
   | .named nm _ _ _ => (P.structs.find? (·.name == nm)).any (·.linear)
   | _ => false
+
+/-- The type of an object that foreign code makes (`foreign.object.foreign`). -/
+def isForeignObject (P : Program) : Ty → Bool
+  | .named nm _ _ _ => (P.structs.find? (·.name == nm)).any (·.foreign)
+  | _ => false
+
+/-- `Decls.unsized`. -/
+def isUnsized (P : Program) (T : Ty) : Bool := T.unsized || isForeignObject P (normTy P T)
 
 /-- A struct type with a `Drop` implementation. -/
 def hasDropImpl (P : Program) : Ty → Bool
@@ -4665,10 +4684,10 @@ private def foreignRight (P : Program) : Ty → Bool
 /-- A Proverb object (`foreign.object`). A plain value is one too, which
 changes nothing: it may be borrowed anyway. -/
 private def foreignObject (P : Program) : Ty → Bool
-  | .named name [] [] _ =>
+  | .named name [] is _ =>
     match P.structs.find? (·.name == name) with
-    | some s => s.typeParams.isEmpty && s.indices.isEmpty && !s.phantom
-    | none => match P.enums.find? (·.name == name) with
+    | some s => s.foreign || s.typeParams.isEmpty && s.indices.isEmpty && !s.phantom
+    | none => is.isEmpty && match P.enums.find? (·.name == name) with
       | some e => e.typeParams.isEmpty && !e.union && !isPhantom P (.named name [] [] [])
       | none => false
   | _ => false
@@ -4823,6 +4842,7 @@ def decls (P : Program) : Decls KTm KTy where
   erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
+  unsized := isUnsized P
   norm := normTy P
 
 def oracle (P : Program) : Oracle KTm KTy where
@@ -4850,6 +4870,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   erasable := isPhantom P
   sealedFrom := isSealedFrom P
   phantom := isPhantom P
+  unsized := isUnsized P
   norm := normTy P
   holes := KTm.holes
   holesTy := KTy.holes
@@ -5494,6 +5515,76 @@ def sigTys (sig : FnSig KTm KTy) : List Ty :=
     | .owned R => [R]
     | .places cs => cs.map (·.2)
 
+mutual
+/-- Every part of a type that is a value there has a known size: a foreign
+object stands only behind `&`, `&mut` and `Ptr` (`foreign.object.foreign`).
+`T` itself is not asked, since a place of it may be borrowed. -/
+def partsSized (P : Program) : Ty → Bool
+  | .ptr T => partsSized P T
+  | .array T _ | .slice T => sized P T
+  | .tuple Ts _ | .named _ Ts _ _ | .assoc _ _ Ts _ _ => allSized P Ts
+  | .fnPtr ms Ts R => modesSized P ms Ts && sized P R
+  | .externFn Ts R => allSized P Ts && sized P R
+  | .any bs _ body => bindersSized P bs && sized P body
+  | _ => true
+
+/-- The type of a value: of known size, as are its parts. -/
+def sized (P : Program) (T : Ty) : Bool := !isForeignObject P T && partsSized P T
+
+def allSized (P : Program) : List Ty → Bool
+  | [] => true
+  | T :: Ts => sized P T && allSized P Ts
+
+def modesSized (P : Program) : List Mode → List Ty → Bool
+  | m :: ms, T :: Ts => (if m == .val then sized P T else partsSized P T) && modesSized P ms Ts
+  | _, Ts => allSized P Ts
+
+def bindersSized (P : Program) : List (List (String × List Ty) × Bool) → Bool
+  | [] => true
+  | (bs, _) :: rest => boundsSized P bs && bindersSized P rest
+
+def boundsSized (P : Program) : List (String × List Ty) → Bool
+  | [] => true
+  | (_, Ts) :: rest => allSized P Ts && boundsSized P rest
+end
+
+/-- The types of a signature are those of values and of borrowed places. -/
+def sigSized (P : Program) (sig : FnSig KTm KTy) : Bool :=
+  (sig.params.all fun (_, m, T) => if m == .val then sized P T else partsSized P T)
+    && match sig.ret with
+      | .owned R => sized P R
+      | .places cs => cs.all fun c => partsSized P c.2
+
+/-- `foreign.object.foreign`: a foreign object is declared with logical
+fields alone and no classes, and no declaration or body writes its type
+where a value stands. -/
+def Program.foreignOk (P : Program) : Chk Unit := do
+  for d in P.structs do
+    if d.foreign then
+      unless d.typeParams.isEmpty && d.fields.all (·.2.isLogical) && d.proofs.isEmpty
+          && d.fields.getLast? == some (foreignRest, .logical (.ty (.const "Nat" [])))
+          && !(d.cAbi || d.plain || d.linear || d.copy || d.phantom)
+          && d.drop.isNone && d.own.isNone && d.sealed.isNone do
+        throw { decl := d.name, rule := "foreign.object.foreign", detail := "the declaration is not that of a foreign object" }
+  let bad (decl : String) : Chk Unit :=
+    throw { decl, rule := "foreign.object.foreign", detail := "a foreign object stands where a value does" }
+  for (name, sig) in P.sigs do
+    unless sigSized P sig do bad name
+  for d in P.structs do
+    unless allSized P (d.fields.map (·.2)) do bad d.name
+  for d in P.enums do
+    unless allSized P (d.variants.flatMap (·.2)) do bad d.name
+  for t in P.traits do
+    unless t.members.all fun m => sigSized P m.2 do bad t.name
+  for i in P.impls do
+    unless allSized P (i.ty :: i.args ++ i.assocTys.map (·.2)) do bad i.trait
+  for s in P.statics do
+    unless sized P s.ty do bad s.name
+  for (name, body) in P.bodies do
+    unless allSized P (stmtTys body) do bad name
+  for (name, _, body) in P.erasedFns do
+    unless allSized P ((body.map stmtTys).getD []) do bad name
+
 /-- The program with the kernel's constant for each trait value type it
 writes (`core.any.kernel`), one per skeleton. A skeleton does not change under substitution, so the types a program writes
 give every constant its checking needs. -/
@@ -5735,6 +5826,7 @@ def Program.check (P : Program) : Chk Unit := do
       once s!"{t.name}::{m}" (t.lead.map (·.name) ++ t.indices.map (·.1)) sig
   P.constsOk
   let P ← P.prepareTypes
+  P.foreignOk
   -- Every logical declaration is admitted before anything uses it.
   if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then
     throw { decl, rule := "core.syntax.decls", detail }

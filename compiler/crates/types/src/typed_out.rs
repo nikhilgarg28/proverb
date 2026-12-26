@@ -8159,6 +8159,7 @@ pub fn emit_adt(
                 ambient: adt.ambient,
                 align,
                 c_abi: decl.child(K::Extern).is_some(),
+                foreign_object: adt.foreign_object,
                 type_params,
                 indices,
                 fields,

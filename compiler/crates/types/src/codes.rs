@@ -34,6 +34,12 @@ pub const FOREIGN_NAME: Code = Code(331);
 /// A declaration that lends a place to be changed and borrows nothing with
 /// `&mut` (`foreign.borrow.result`).
 pub const FOREIGN_LOAN: Code = Code(332);
+/// A type of unknown size where a value stands (`foreign.object.foreign`)
+pub const UNSIZED: Code = Code(263);
+/// An object that foreign code makes, built, changed or taken apart by
+/// Proverb code, or declared with fields it cannot have
+/// (`foreign.object.foreign`, `foreign.object.fields`)
+pub const FOREIGN_OBJECT: Code = Code(333);
 pub const CLASS_IMPLEMENTED: Code = Code(223);
 
 pub const USING_KEY_ESCAPE: Code = Code(234);
@@ -179,6 +185,8 @@ pub const ALL: &[Code] = &[
     FOREIGN_TYPE,
     FOREIGN_NAME,
     FOREIGN_LOAN,
+    UNSIZED,
+    FOREIGN_OBJECT,
     CLASS_IMPLEMENTED,
     USING_KEY_ESCAPE,
     SCOPE_CALLED,

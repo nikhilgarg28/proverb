@@ -104,6 +104,10 @@ pub enum AdtKind {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AdtSig {
     pub foreign: bool,
+    /// declared in an `import` block with at most logical fields: an object
+    /// that only foreign code makes (`foreign.object.foreign`)
+    #[serde(default)]
+    pub foreign_object: bool,
     pub item: ItemId,
     pub kind: AdtKind,
     /// declared `struct Name(T, ..);`, with fields `0`, `1`, ..
@@ -4556,10 +4560,16 @@ fn collect_file(
             let bytes = !logical && !phantom && fields.iter().any(|f| !f.logical);
             lower.declared_align(&item.name, foreign, bytes, n)
         });
+        let foreign_object = crate::objects::imported(decl)
+            && (fields.is_empty()
+                || fields
+                    .iter()
+                    .any(|f| crate::objects::describes(&*lower.interner, f)));
         sigs.adts.insert(
             id,
             AdtSig {
                 foreign: decl.child(K::Extern).is_some(),
+                foreign_object,
                 item: id,
                 kind,
                 tuple: decl.child(K::TupleFieldList).is_some(),

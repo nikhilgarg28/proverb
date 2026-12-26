@@ -4318,10 +4318,27 @@ partial def isPlaceExpr (e : Nat) : B Bool := do
   | "CallExpr" | "MethodCall" => return (← placeRoot e).isSome
   | _ => return false
 
+/-- Whether a place is a field of an object of foreign code, or inside one. -/
+partial def inObject (place : Nat) : B Bool := do
+  let f ← file
+  let some base := (f.nodes place)[0]? | return false
+  if !["FieldExpr", "IndexExpr", "ParenExpr", "WithPerms", "ByExpr"].contains (f.kind place) then
+    return false
+  if f.kind place == "FieldExpr" then
+    if let some (_, t) := (← get).exprs.reverse.find? (·.1 == base) then
+      if let .adt key _ ← shallow t then
+        if (((← read).w.adts[key]?).map (·.foreignObject)).getD false then return true
+  inObject base
+
 /-- A place changed: assigned, or borrowed by `&mut`. It is changed only
 through `mut` or `&mut` (`values.local`, `P0210`). -/
 partial def changeable (place : Nat) (at_ : Nat) : B Unit := do
   let f ← file
+  -- a field of an object of foreign code is for contracts alone
+  -- (`foreign.object.fields`)
+  if (← read).w.foreignObjects && (← inObject place) then
+    report "P0333" place
+    return
   if f.kind place == "Lit" && (f.child place "Str").isSome then
     report "P0210" place
     return
@@ -4366,6 +4383,7 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
     expect n unit exp
     return unit
   changeable place n
+  if (heldObject (← read).w false (← zonk a)).isSome then report "P0263" place
   -- on a value of a generic type, its `OpAssign` trait's member
   -- (`ops.trait.assign`)
   if op != "=" then
@@ -5400,6 +5418,11 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
     report "P0209" last
     fields (fun _ => some .unknown)
     return .error
+  if a.foreignObject then
+    -- only foreign code makes one (`foreign.object.foreign`)
+    report "P0333" n
+    fields (fun _ => some .unknown)
+    return .error
   let mexp ← modelExpected exp
   let (vs, model) ← adtArguments key a.generics mexp
   let mut seen : Std.HashMap String Unit := {}
@@ -5828,6 +5851,7 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       | some last => match ← nameOf last with
         | .item key => match w.adts[key]? with
           | some a =>
+            if a.foreignObject then report "P0333" n; return
             let (vs, model) ← adtArguments key a.generics (some t)
             if model.isNone && !(← unify (.adt key vs.toList) t) then report "P0200" n
             for fp in f.nodes n do
@@ -6436,6 +6460,11 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
     let t ← resolvedType l.ty
     locals := locals.insert d { l with ty := t }
   modify fun st => { st with exprs, locals }
+  -- a local that is no borrow holds a value (`foreign.object.foreign`)
+  if w.foreignObjects && !s.logic then
+    for (d, l) in locals.toList do
+      if l.mode == .val && l.origin == .binding && (heldObject w false l.ty).isSome then
+        report "P0263" d
   let mut failed : List Nat := []
   for (n, group, t, equality) in (← get).comparisons do
     let ok ← if equality then hasEq t else hasOrd t
@@ -6486,6 +6515,9 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
         openKnown := open_ ++ openKnown
         continue
     closedArguments n callee actual
+    if !callee.logic && actual.any (fun t => (heldObject w false t).isSome) then
+      report "P0263" n
+      continue
     if let some hasEvidence ← relationEvidence w tb s callee actual then
       unless hasEvidence do
         report (if f.isToken n || f.kind n == "BinExpr" then "P0206" else "P0225") n
@@ -6910,7 +6942,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0334", "P0331", "P0332", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0334", "P0331", "P0332", "P0263", "P0333", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -8198,6 +8230,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   for (fi, pos) in externTypeErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0222", w.files[fi]!.src.line pos) }
+  for (fi, code, pos) in objectErrors w do
+    out := out.modify fi fun r => { r with errors := r.errors.push (code, w.files[fi]!.src.line pos) }
   for (fi, pos) in externNameErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0331", w.files[fi]!.src.line pos) }
   -- The standard library's own declarations are checked in a case of

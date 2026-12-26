@@ -3816,6 +3816,61 @@ def foreignCases : List TraitCase :=
       bodies := [("pair_get", pairGetBody),
         ("external", .retPlaces (field "a0") [.term (refl boolTy (.field (v "a0") "first"))])] } ]
 
+/-- `foreign.object.foreign`, `foreign.object.fields`: an object that foreign
+code makes is used behind `&`, `&mut` and `Ptr` alone. -/
+def foreignObjectCases : List TraitCase :=
+  let field (x : String) (A : KTm) : String × Ty := (x, .logical (.ty A))
+  let list : StructDecl :=
+    { name := "list", foreign := true, fields := [field "len" (c "Nat"), field foreignRest (c "Nat")] }
+  let obj : Ty := .named "list" [] [] []
+  let u8 : Ty := .int 8 false false
+  let unitSig (ps : List (String × Mode × Ty)) : Sig := { params := ps, ret := .owned (.tuple []) }
+  let declared (name : String) (d : StructDecl) (expect := "foreign.object.foreign") : TraitCase :=
+    { name, sig := freshMainSig, body := retBool true, structs := [d], expect }
+  let typed (name : String) (sig : Sig) (expect := "foreign.object.foreign") : TraitCase :=
+    { name, sig := freshMainSig, body := retBool true, structs := [list, { name := "Opt2", typeParams := [{ name := "T" }], fields := [("x", .param "T")] }],
+      fns := [("pair_get", pairGetSig), ("f", sig)],
+      bodies := [("pair_get", pairGetBody), ("f", retUnit [])], expect }
+  let body (name expect : String) (sig : Sig) (s : S) : TraitCase :=
+    { name, sig, body := s, structs := [list], expect }
+  let logicOf (name expect : String) (gives : KTy) (p : KTm) : TraitCase :=
+    { name, sig := { params := [("a", .shr, obj), ("b", .shr, obj)], ret := .owned .bool,
+                     gives := [("same", gives)] },
+      body := .ret (.const (.bool true)) [.term p], structs := [list], expect }
+  let len (x : String) : KTm := .field (v x) "len"
+  [ declared "a foreign object" list "ok",
+    declared "one that states nothing" { list with fields := [field foreignRest (c "Nat")] } "ok",
+    declared "one that hides nothing" { list with fields := [field "len" (c "Nat")] },
+    declared "one with a run-time field" { list with fields := ("n", u8) :: list.fields },
+    declared "one that is Copy" { list with copy := true, plain := true },
+    declared "one with a type parameter" { list with typeParams := [{ name := "T" }] },
+    typed "borrowed and behind a pointer"
+      (unitSig [("a", .shr, obj), ("b", .mut, obj), ("p", .val, .ptr obj)]) "ok",
+    typed "a parameter by value" (unitSig [("a", .val, obj)]),
+    typed "a result by value" { ret := .owned obj },
+    typed "in a tuple" (unitSig [("a", .shr, .tuple [obj, u8])]),
+    typed "in a slice" (unitSig [("a", .shr, .slice obj)]),
+    typed "a type argument" (unitSig [("a", .shr, .named "Opt2" [obj] [] [])]),
+    typed "a type argument behind a pointer" (unitSig [("p", .val, .ptr (.named "Opt2" [obj] [] []))]),
+    typed "a parameter of a function pointer"
+      (unitSig [("p", .val, .fnPtr [.val] [obj] (.tuple []))]),
+    typed "a borrow in a function pointer"
+      (unitSig [("p", .val, .fnPtr [.shr] [obj] (.tuple []))]) "ok",
+    { declared "a field" list "foreign.object.foreign" with
+      structs := [list, { name := "Holder", fields := [("l", obj)] }] },
+    body "a local" "foreign.object.foreign" freshMainSig (.var "l" obj (retBool true)),
+    body "moved out of a borrow" "core.ctx.unsized" (unitSig [("a", .mut, obj)]) (.ret (.move (loc "a")) []),
+    body "replaced" "core.check.replace" (unitSig [("a", .mut, obj)])
+      (.var "l" u8 (.assign (loc "l") (.replace (loc "a") (.const (.int 1 8 false false))) (retUnit []))),
+    body "built" "foreign.object.foreign" (unitSig [("a", .mut, obj)])
+      (.assign (loc "a") (.struct obj [] []) (retUnit [])),
+    body "taken apart" "core.check.destruct" (unitSig [("a", .mut, obj)])
+      (.destruct (loc "a") (retUnit [])),
+    logicOf "its field equals itself" "ok" (.ty (apps (c "Eq" [1]) [c "Nat", len "a", len "a"]))
+      (refl (c "Nat") (len "a")),
+    logicOf "two objects are one" "core.check.join" (.ty (apps (c "Eq" [1]) [c "Nat", len "a", len "b"]))
+      (refl (c "Nat") (len "a")) ]
+
 def cases : List Case := [
   ⟨"a field's value is proved at return", firstSig "a", firstBody, "ok"⟩,
   ⟨"the proof is of another field", firstSig "b", firstBody, "core.check.join"⟩,
@@ -5021,6 +5076,7 @@ def programs (base : Program) : List (String × Program) :=
   keepCases.map (fun t => (s!"joins keep, {t.name}", traitProgram P t)) ++
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
   foreignCases.map (fun t => (s!"foreign entries, {t.name}", traitProgram P t)) ++
+  foreignObjectCases.map (fun t => (s!"foreign objects, {t.name}", traitProgram P t)) ++
   scopeCases.map (fun t => (s!"scope pins, {t.name}", traitProgram P t)) ++
   signatureNameCases.map (fun t => (s!"signature names, {t.name}", traitProgram P t)) ++
   exclusiveScopeCases.map (fun t => (s!"exclusive scopes, {t.name}", traitProgram P t)) ++

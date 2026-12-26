@@ -2045,6 +2045,8 @@ use super::functions::Functions;
 struct Declarations<'p> {
     functions: Functions<'p>,
     statics: crate::intern::FxMap<&'p str, usize>,
+    /// The objects that foreign code makes (`foreign.object.foreign`).
+    foreign: Vec<&'p str>,
 }
 
 /// What a checking worker read of the environment since it was last asked.
@@ -4462,6 +4464,10 @@ impl<'p> Kernel<'p> {
         let mut declarations = Declarations {
             functions,
             statics: Default::default(),
+            foreign: (program.structs.iter())
+                .filter(|d| d.foreign)
+                .map(|d| d.name.as_str())
+                .collect(),
         };
         for (i, item) in program.statics.iter().enumerate() {
             declarations.statics.entry(&item.name).or_insert(i);
@@ -6278,7 +6284,10 @@ impl<'p> Kernel<'p> {
                 indices,
                 evidence,
             } => {
-                let d = self.program.structs.iter().find(|d| &d.name == name)?;
+                // nothing builds a foreign object, takes it apart or
+                // reaches a part of it (`foreign.object.foreign`)
+                let structs = &self.program.structs;
+                let d = structs.iter().find(|d| &d.name == name && !d.foreign)?;
                 let (es, named) = (&evidence.0, FieldScope::Named);
                 self.fields_at(st, Walk::TOP, d, args, indices, es, named)
             }
@@ -7765,7 +7774,7 @@ impl<'p> Kernel<'p> {
                         .collect()
                 };
                 if let Some(d) = self.program.structs.iter().find(|d| d.name == name) {
-                    if d.linear {
+                    if d.linear || d.foreign {
                         return false;
                     }
                     // A type with a `Drop` implementation is `Discard` whatever
@@ -7801,6 +7810,15 @@ impl<'p> Kernel<'p> {
             }
             _ => true,
         }
+    }
+
+    /// A place of the type is only ever borrowed (`Kernel.isUnsized`): a
+    /// slice, text, or an object that foreign code made.
+    pub fn is_unsized(&self, st: &mut Store, t: &Ty) -> bool {
+        let foreign = &self.declarations.foreign;
+        t.unsized_()
+            || !foreign.is_empty()
+                && matches!(self.norm_ty(st, t), Ty::Named { name, .. } if foreign.contains(&name.as_str()))
     }
 
     /// The fields of a struct type, or the components of a tuple by position.

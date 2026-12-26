@@ -1205,6 +1205,12 @@ partial def itype : RTy → RM (Option IType)
     if P.structs.any (·.name == n) then
       if !((← get).structs.any (·.1 == name)) then
         modify fun r => { r with structs := r.structs ++ [(name, [])] }
+        if P.structs.any fun s => s.name == n && s.foreign then
+          -- an object that foreign code makes has a byte that nothing reads
+          -- or writes, so that its places have an address
+          -- (`foreign.object.foreign`)
+          setStruct name [("byte", .int 8 false)]
+          return some (.struct name)
         if let some n := P.declaredAlign ty then
           modify fun r => { r with aligned := r.aligned ++ [(name, n)] }
         if (staticMutOf P ty).isSome then

@@ -36,6 +36,7 @@ fn program() -> Program {
         copy: true,
         discard: true,
         has_erased_fields: false,
+        foreign: false,
         align: None,
         shared_writes: false,
         fields: vec![
@@ -216,6 +217,7 @@ fn a_static_table_of_function_addresses() {
         copy: true,
         discard: true,
         has_erased_fields: false,
+        foreign: false,
         align: None,
         shared_writes: false,
         fields: vec![

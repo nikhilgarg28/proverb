@@ -477,6 +477,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 align: None,
                 shared_writes: false,
                 fields: vec![
@@ -536,6 +537,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 align: None,
                 shared_writes: false,
                 fields: [0, 2, 1, 3]
@@ -568,6 +570,7 @@ mod tests {
             discard: true,
             has_erased_fields: false,
             align: None,
+            foreign: false,
             shared_writes: false,
             fields: fields
                 .iter()
@@ -719,6 +722,7 @@ mod tests {
             discard: true,
             has_erased_fields: false,
             align: None,
+            foreign: false,
             shared_writes: false,
             fields: fields
                 .iter()

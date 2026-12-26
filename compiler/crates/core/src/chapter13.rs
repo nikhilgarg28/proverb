@@ -1613,6 +1613,13 @@ pub struct StructDecl {
     /// (`core.check.sealed`).
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub sealed: Option<String>,
+    /// The type of an object that foreign code makes
+    /// (`foreign.object.foreign`). Its fields are logical and only contracts
+    /// read them. The last one, [`FOREIGN_REST`], stands for everything the
+    /// declaration does not say, so that no two objects are proved equal
+    /// (`foreign.object.fields`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub foreign: bool,
     /// Declared `#[repr(align(n))]` (`layout.repr.align`): its values are
     /// aligned to `n`, where that is a [`proverb_target::alignment`] and they would be
     /// aligned to less. A const parameter may stand for `n`.
@@ -1638,6 +1645,10 @@ impl StructDecl {
         self.align_number(types).and_then(proverb_target::alignment)
     }
 }
+
+/// The field of a foreign object that stands for what its declaration does
+/// not say. No source name has this form.
+pub const FOREIGN_REST: &str = "%rest";
 
 /// A struct's own model: its model type, a term over the logical
 /// variables of the struct's type parameters (each `a`'s snapshot type
@@ -2272,6 +2283,7 @@ pub mod context;
 pub mod erase;
 pub mod error;
 pub mod fill;
+mod foreign;
 pub mod founded;
 mod functions;
 pub use functions::Functions;

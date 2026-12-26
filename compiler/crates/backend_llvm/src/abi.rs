@@ -180,7 +180,7 @@ impl Abi {
             .iter()
             .map(|&(mode, t)| match mode {
                 Mode::Value => extension(t).to_string(),
-                _ if foreign => String::new(),
+                _ if foreign || p.is_foreign_object(t) => String::new(),
                 // The place of a `static mut` is written behind its `&`, and
                 // anyone can name it (`static.mut.handle`).
                 Mode::Shared if p.shared_writes(t) => {

@@ -678,6 +678,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
             c_abi: false,
             type_params: vec![],
@@ -1308,6 +1309,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
             c_abi: false,
             type_params: vec![param.clone()],
@@ -1525,6 +1527,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
             c_abi: false,
             type_params: vec![param],
@@ -3135,6 +3138,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                foreign_object: false,
                 ambient: false,
                 c_abi: false,
                 locals: vec![],
@@ -3531,6 +3535,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
             c_abi: false,
             locals: vec![],
@@ -4009,6 +4014,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         own: None,
         phantom: true,
         sealed: Some("lib".into()),
+        foreign: false,
         align: None,
     };
     // Merely spelling a type Holding cannot opt in.

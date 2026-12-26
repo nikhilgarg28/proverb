@@ -533,7 +533,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   the old content is the value, and nothing is dropped. -/
   | replace {S S1 S2 p rp o T U t t0} :
       OperandOk K D S o U t S1 → PlaceOk K D S1 p rp T (.whole t0) →
-      T.unsized = false → T.isLogical = false → S1.canWrite K rp →
+      D.unsized T = false → T.isLogical = false → S1.canWrite K rp →
       K.convTy S1.logic [] U T → Writes K D S1 rp (.whole t) S2 →
       RValOk S (.replace p o) T t0 S2
   /-- `core.any.construct`, `core.any.witness`: the operand has the body's
@@ -897,7 +897,7 @@ statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `var x: T; s`; never of an unsized type (`core.ctx.unsized`). -/
   | var {J S x T s} :
-      S.fresh x → T.unsized = false →
+      S.fresh x → D.unsized T = false →
       Checks J (S.addLocal x { ty := T, content := .moved }) s →
       Checks J S (.var x T s)
   /-- `core.check.assign`: the place is moved-out, and assignment never

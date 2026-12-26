@@ -12109,18 +12109,24 @@ impl Types<'_> {
                 .collect(),
             _ => return None,
         };
+        let foreign = matches!(&self.d.kind, t::DeclKind::Struct(s) if s.foreign_object);
         let node = self.d.node;
         Some(
             ctors
                 .into_iter()
-                .map(|(c, fs)| {
+                .map(|(ctor, fs)| {
                     // a proof field has no model (`logic.model`)
-                    let fields = fs
+                    let mut fields = fs
                         .iter()
                         .filter(|f| !t::is_evidence(&self.d.tys, f.ty))
                         .map(|f| Ok((f.name.clone(), self.model_type(node, f.ty)?)))
                         .collect::<R<Vec<_>>>()?;
-                    Ok((c.to_string(), fields))
+                    // what the declaration of a foreign object leaves out
+                    // is a part of its model too
+                    if foreign {
+                        fields.push((c::FOREIGN_REST.to_string(), t_::c("Nat", &[])));
+                    }
+                    Ok((ctor.to_string(), fields))
                 })
                 .collect(),
         )

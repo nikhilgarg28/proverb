@@ -358,6 +358,11 @@ structure Field where
   logical : Bool
   deriving Inhabited
 
+/-- A field for contracts: a logical one, or a logical function, which no
+field of a C struct has as its type (`foreign.object.fields`). -/
+def Field.describes (fl : Field) : Bool :=
+  fl.logical || match fl.ty with | .arrow .. => true | _ => false
+
 structure Adt where
   key : String
   name : String
@@ -372,6 +377,9 @@ structure Adt where
   /-- declared `struct Name(T, ..);`, with fields `0`, `1`, ..
   (`types.struct.tuple`) -/
   tuple : Bool := false
+  /-- declared in an `import` with no fields or with a field for contracts:
+  an object that only foreign code makes (`foreign.object.foreign`) -/
+  foreignObject : Bool := false
   deriving Inhabited
 
 structure Param where
@@ -456,6 +464,8 @@ structure InherentConst where
 structure World where
   files : Array TFile
   pointerBits : Nat := 64
+  /-- some import declares an object of foreign code -/
+  foreignObjects : Bool := false
   byPath : Std.HashMap String Nat
   adts : Std.HashMap String Adt
   fns : Array FnSig
@@ -1726,7 +1736,7 @@ def adtKinds : List String := ["StructItem", "EnumItem", "UnionItem"]
 /-- Whether a declaration's class list says `Copy`. -/
 def declaresCopy (w : World) (fi n : Nat) : Bool := hasClass w fi n "Copy"
 
-def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
+def collectAdt (w : World) (fi : Nat) (n : Nat) (imported : Bool := false) : Adt := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
   let gens := genericsOf w fi n
@@ -1770,7 +1780,9 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { key := keyOf tf n, name, kind := f.kind n, file := fi, node := n, generics := gens,
            indices, fields, variants, copy := declaresCopy w fi n,
-           tuple := (f.child n "TupleFieldList").isSome }
+           tuple := (f.child n "TupleFieldList").isSome,
+           foreignObject := imported && f.kind n == "StructItem" &&
+             (fields.isEmpty || fields.any (·.describes)) }
 
 /-- Resolve ordinary trait requirements in the declaration's own scope.
 Logical index and associated constraints remain explicitly separate work. -/
@@ -2130,9 +2142,13 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           w := {w with comparisonIfaces := w.comparisonIfaces.insert owner entries}
   for fi in [0:files.size] do
     let tf := files[fi]!
+    let imports := (tf.src.nodes 0).any fun n => tf.src.kind n == "ForeignBlock"
     for n in fileDecls tf.src 0 do
       if adtKinds.contains (tf.src.kind n) then
-        w := { w with adts := w.adts.insert (keyOf tf n) (collectAdt w fi n) }
+        let imported := imports && !(tf.src.nodes 0).contains n
+        let a := collectAdt w fi n imported
+        w := { w with adts := w.adts.insert (keyOf tf n) a,
+                      foreignObjects := w.foreignObjects || a.foreignObject }
   -- functions, and the methods of `impl` blocks
   for fi in [0:files.size] do
     let tf := files[fi]!
