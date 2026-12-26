@@ -229,17 +229,6 @@ impl P<'_> {
         {
             self.bump();
         }
-        if vis && self.at(Import) {
-            self.report(|p| {
-                Diagnostic::new(
-                    codes::EXPECTED,
-                    "an `import` takes no visibility",
-                    p.tok(0).span(),
-                    "applies to this block",
-                )
-                .help("write `pub` on the declarations inside it")
-            });
-        }
         let kind = match self.nth(0) {
             Use if self.nth(1) == Str => {
                 self.old_spelling(
@@ -278,6 +267,17 @@ impl P<'_> {
                 self.foreign_block()
             }
             Import if self.nth(1) == Ident && matches!(self.nth(2), Str | LBrace) => {
+                if vis {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "an `import` takes no visibility",
+                            p.tok(0).span(),
+                            "applies to this block",
+                        )
+                        .help("write `pub` on the declarations inside it")
+                    });
+                }
                 self.bump();
                 self.bump();
                 self.foreign_block()
