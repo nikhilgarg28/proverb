@@ -1059,7 +1059,7 @@ fn carries_evidence(t: &Ty) -> bool {
         | Ty::Any { body: t, .. } => carries_evidence(t),
         Ty::Tuple { elems, .. } => any(elems),
         Ty::Named { args, evidence, .. } => !evidence.is_empty() || any(args),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             carries_evidence(ret) || any(params)
         }
         _ => false,
@@ -1174,7 +1174,8 @@ impl Ty {
                 params: params.iter().map(|u| u.map_free(st, d, f)).collect(),
                 ret: one(st, ret, f),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: params.iter().map(|u| u.map_free(st, d, f)).collect(),
                 ret: one(st, ret, f),
             },
@@ -1299,7 +1300,8 @@ impl Ty {
                 params: all(st, params, f),
                 ret: Box::new(ret.map_ev(st, f)),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(st, params, f),
                 ret: Box::new(ret.map_ev(st, f)),
             },
@@ -1378,7 +1380,8 @@ impl Ty {
                 params: all(params),
                 ret: one(ret),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(params),
                 ret: one(ret),
             },
@@ -1464,7 +1467,8 @@ impl Ty {
                 params: all(st, params),
                 ret: one(st, ret),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(st, params),
                 ret: one(st, ret),
             },
@@ -2598,7 +2602,18 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Opt
             match_ty(vars, s, r, q)?;
             match_tys(vars, s, ps, ts)
         }
-        (Ty::ExternFn { params: ps, ret: r }, Ty::ExternFn { params: ts, ret: q }) => {
+        (
+            Ty::ExternFn {
+                modes: ms,
+                params: ps,
+                ret: r,
+            },
+            Ty::ExternFn {
+                modes: ns,
+                params: ts,
+                ret: q,
+            },
+        ) if ms == ns => {
             match_ty(vars, s, r, q)?;
             match_tys(vars, s, ps, ts)
         }
@@ -2634,7 +2649,7 @@ pub fn const_params_of(t: &Ty, out: &mut Vec<String>) {
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| const_params_of(t, out))
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             const_params_of(ret, out);
             params.iter().for_each(|t| const_params_of(t, out))
         }
@@ -2652,7 +2667,7 @@ pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| ty_params_of(t, out))
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             ty_params_of(ret, out);
             params.iter().for_each(|t| ty_params_of(t, out))
         }
@@ -2685,7 +2700,7 @@ pub fn logical_names_in(st: &Store, vars: &[String], t: &Ty, out: &mut Vec<Strin
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             each(ts, out)
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             logical_names_in(st, vars, ret, out) + each(params, out)
         }
         Ty::Logical { ty } => {
@@ -2785,7 +2800,18 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
             unify_ty(vars, s, r, q)?;
             unify_tys(vars, s, ps, ts)
         }
-        (Ty::ExternFn { params: ps, ret: r }, Ty::ExternFn { params: ts, ret: q }) => {
+        (
+            Ty::ExternFn {
+                modes: ms,
+                params: ps,
+                ret: r,
+            },
+            Ty::ExternFn {
+                modes: ns,
+                params: ts,
+                ret: q,
+            },
+        ) if ms == ns => {
             unify_ty(vars, s, r, q)?;
             unify_tys(vars, s, ps, ts)
         }
@@ -2885,7 +2911,14 @@ pub fn index_pairs(p: &Ty, t: &Ty, out: &mut Vec<(Tm, Tm)>) {
                 params: ts, ret: q, ..
             },
         )
-        | (Ty::ExternFn { params: ps, ret: r }, Ty::ExternFn { params: ts, ret: q }) => {
+        | (
+            Ty::ExternFn {
+                params: ps, ret: r, ..
+            },
+            Ty::ExternFn {
+                params: ts, ret: q, ..
+            },
+        ) => {
             index_pairs(r, q, out);
             ps.iter().zip(ts).for_each(|(p, t)| index_pairs(p, t, out))
         }
@@ -3945,7 +3978,12 @@ impl<'p> Impls<'p, '_> {
                 params: all(cx, read, ps),
                 ret: Box::new(self.annotate_ev(cx, read, params, evs, ret)),
             },
-            Ty::ExternFn { params: ps, ret } => Ty::ExternFn {
+            Ty::ExternFn {
+                modes,
+                params: ps,
+                ret,
+            } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(cx, read, ps),
                 ret: Box::new(self.annotate_ev(cx, read, params, evs, ret)),
             },
@@ -4185,7 +4223,8 @@ impl<'p> Impls<'p, '_> {
                 params: all(st, params),
                 ret: Box::new(self.norm_in(st, ret, seen)),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(st, params),
                 ret: Box::new(self.norm_in(st, ret, seen)),
             },

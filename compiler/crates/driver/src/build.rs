@@ -596,11 +596,17 @@ fn emit(
             bindings.threads = options.threads;
             // an imported function is the C function its header declares,
             // found when linking (`trust.import`)
+            let mut bind = |function: &str, symbol: &str| {
+                let c = proverb_codegen::Binding::External(symbol.into());
+                bindings.bindings.insert(function.into(), c);
+            };
             for (function, symbol) in imports {
-                bindings.bindings.insert(
-                    function.clone(),
-                    proverb_codegen::Binding::External(symbol.clone()),
-                );
+                bind(function, symbol);
+            }
+            for (&id, declared) in &ir.imported_instances {
+                if let Some((_, symbol)) = imports.iter().find(|(name, _)| name == declared) {
+                    bind(&ir.functions[id].name, symbol);
+                }
             }
             let prepared = timings
                 .measure("backend-prepare", || {

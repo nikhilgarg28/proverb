@@ -38,7 +38,7 @@ partial def CTy.stripEv : CTy Tm LT → CTy Tm LT
   | .tuple ts ps => .tuple (ts.map CTy.stripEv) ps
   | .named n ts is _ => .named n (ts.map CTy.stripEv) is []
   | .fnPtr ms ps r => .fnPtr ms (ps.map CTy.stripEv) r.stripEv
-  | .externFn ps r => .externFn (ps.map CTy.stripEv) r.stripEv
+  | .externFn ms ps r => .externFn ms (ps.map CTy.stripEv) r.stripEv
   | .assoc i n ts is _ => .assoc i n (ts.map CTy.stripEv) is []
   | .any bs ls b =>
     .any (bs.map fun (bnds, m) => (bnds.map fun (i, as) => (i, as.map CTy.stripEv), m)) ls b.stripEv
@@ -762,11 +762,14 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     need (sig.needs.isEmpty && sig.gives.isEmpty)
       (err "core.check.fn-address" "the function has a needs or gives block")
     let .owned R := sig.ret | throw (err "core.check.fn-address" "the function yields places")
+    need (!(sig.cAbi && sig.params.any fun q => O.lendable q.2.2))
+      (err "core.check.fn-address" "the function needs a right")
     let σ ← instantiate K O S.logic sig.typeParams sig.generic ⟨.fn g, types, idx, es⟩
     closedArgs K S sig ⟨.fn g, types, idx, es⟩
     let T : CTy Tm LT :=
       if sig.cAbi then
-        .externFn (sig.params.map fun q => K.substTy σ q.2.2) (K.substTy σ R)
+        .externFn (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)
+          (K.substTy σ R)
       else
         .fnPtr (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)
           (K.substTy σ R)

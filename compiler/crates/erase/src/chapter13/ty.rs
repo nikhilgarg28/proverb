@@ -29,7 +29,7 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
             Ty::Array { elem, .. } | Ty::Slice { elem } => visit(elem),
             Ty::Tuple { elems, .. } => elems.iter().any(visit),
             Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(visit),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 params.iter().any(visit) || visit(ret)
             }
             _ => false,
@@ -62,6 +62,8 @@ pub enum RTy {
         args: Vec<RTy>,
     },
     FnPtr(Vec<(crate::Mode, RTy)>, Box<RTy>),
+    /// The address of a function that foreign code calls.
+    ExternFn(Vec<(crate::Mode, RTy)>, Box<RTy>),
     /// `!`: no value exists, so any representation serves; it is `()`.
     Never,
     /// A const argument, which only a struct or an enum holds.
@@ -141,8 +143,11 @@ impl fmt::Display for RTy {
                 }
                 Ok(())
             }
-            RTy::FnPtr(ps, r) => {
-                f.write_str("fn(")?;
+            RTy::FnPtr(ps, r) | RTy::ExternFn(ps, r) => {
+                f.write_str(match self {
+                    RTy::ExternFn(..) => "extern fn(",
+                    _ => "fn(",
+                })?;
                 for (i, (m, t)) in ps.iter().enumerate() {
                     if i > 0 {
                         f.write_str(", ")?;
@@ -457,7 +462,8 @@ impl<'p> Cx<'p> {
                 params: all(params),
                 ret: Box::new(self.norm(ret, scope, seen)),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(params),
                 ret: Box::new(self.norm(ret, scope, seen)),
             },
@@ -623,15 +629,18 @@ impl<'p> Cx<'p> {
                 }
                 r
             }
-            Ty::FnPtr { modes, params, ret } => RTy::FnPtr(
-                modes
+            Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
+                let params = modes
                     .iter()
                     .map(|m| super::link::mode(*m))
                     .zip(all(params)?)
-                    .collect(),
-                Box::new(self.rty(ret)?),
-            ),
-            Ty::ExternFn { .. } => return Err(unsupported("a C function pointer")),
+                    .collect();
+                let ret = Box::new(self.rty(ret)?);
+                match t {
+                    Ty::ExternFn { .. } => RTy::ExternFn(params, ret),
+                    _ => RTy::FnPtr(params, ret),
+                }
+            }
             Ty::Assoc { .. } => {
                 return Err(unsupported("an associated type with no implementation"));
             }
@@ -670,7 +679,7 @@ impl<'p> Cx<'p> {
             }
             Ty::Any { body, .. } => any(std::slice::from_ref(body)),
             Ty::Tuple { elems, .. } => any(elems),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 any(std::slice::from_ref(ret)) || any(params)
             }
             Ty::Named { args, .. } => {

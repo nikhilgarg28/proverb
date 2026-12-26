@@ -19,7 +19,7 @@ pub(crate) fn scalar(p: &Program, t: TypeId) -> Option<ir::Type> {
         Type::Float(64) => Some(types::I64),
         Type::Float(_) => unreachable!("verified float width"),
         Type::Bool => Some(types::I8),
-        Type::Pointer(_) | Type::FnPtr(..) => Some(types::I64),
+        Type::Pointer(_) | Type::FnPtr(..) | Type::ForeignFn => Some(types::I64),
         Type::Unit | Type::Struct(_) | Type::Enum(_) | Type::Array(..) | Type::Slice(_) => None,
     }
 }
@@ -145,9 +145,9 @@ impl Abi {
                 Mode::Value => p.c_value(t).1,
                 _ => t,
             };
-            // where C is the caller, a borrow is an address even if the type
-            // has no bytes (`foreign.borrow`)
-            let lent = f.body.is_some() && a.mode != Mode::Value;
+            // a borrow is an address even if the type has no bytes
+            // (`foreign.borrow`, `foreign.callback`)
+            let lent = a.mode != Mode::Value;
             let pass = if p.zero_sized(t) && !lent {
                 Pass::Void
             } else if a.mode != Mode::Value && matches!(p.types[t.0], Type::Slice(_)) {

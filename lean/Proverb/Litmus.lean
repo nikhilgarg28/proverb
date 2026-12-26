@@ -970,7 +970,7 @@ def pointerTests : List Test := [
       retU ] },
   { name := "a value of an extern fn type is not called", rule := "core.check.call-pointer", accept := false,
     prog := withFns [externIdentity, mainFn u32 [
-      letv "f" (.externFn [u32] u32) (.use (.fnAddr "foreign_identity")),
+      letv "f" (.externFn [(.val, u32)] u32) (.use (.fnAddr "foreign_identity")),
       letv "r" u32 (.callPtr (cp "f") [.val (.nat 7)]),
       .ret (mv "r") [] ]] }
 ]

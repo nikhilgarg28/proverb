@@ -214,8 +214,8 @@ impl<'p> Follow<'p> {
                 let s = types.sym(&format!("fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))
             }
-            Ty::ExternFn { params, ret } => {
-                let s = types.sym("extern fn");
+            Ty::ExternFn { modes, params, ret } => {
+                let s = types.sym(&format!("extern fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))
             }
             Ty::Any {

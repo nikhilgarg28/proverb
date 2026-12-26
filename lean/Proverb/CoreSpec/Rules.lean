@@ -1245,10 +1245,11 @@ def ForeignParamOk : Mode → CTy Tm LT → Prop
   | .shr, T => ForeignLoanOk D false T ∨ D.lendable T
 
 /-- `core.check.foreign`: the entry rules for a defined C-ABI function. It has
-no logical parameters and no `needs`: foreign code proves nothing. The function
+no logical or const parameters and no `needs`: foreign code proves nothing. It
+may have type parameters, which its caller cannot see (`foreign.callback.generic`). The function
 has each right at most once, lent or its own. -/
 def ForeignEntryOk : Prop :=
-  sig.typeParams = [] ∧ sig.generic = [] ∧ sig.needs = [] ∧
+  (∀ q ∈ sig.typeParams, q.const = false) ∧ sig.generic = [] ∧ sig.needs = [] ∧
   (∀ q ∈ sig.params, ForeignParamOk D q.2.1 q.2.2) ∧
   sig.params.Pairwise (fun p q => D.lendable p.2.2 → p.2.2 ≠ q.2.2) ∧
   ((∃ R, sig.ret = .owned R ∧ (R = .tuple [] ∨ D.complete R ∨ D.owner R ∨ D.tagged R)) ∨

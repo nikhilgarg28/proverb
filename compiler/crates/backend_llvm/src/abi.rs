@@ -8,7 +8,7 @@ pub(crate) fn scalar(p: &Program, t: TypeId) -> Option<String> {
         Type::Float(32) => Some("i32".into()),
         Type::Float(64) => Some("i64".into()),
         Type::Bool => Some("i8".into()),
-        Type::Pointer(_) | Type::FnPtr(..) => Some("ptr".into()),
+        Type::Pointer(_) | Type::FnPtr(..) | Type::ForeignFn => Some("ptr".into()),
         _ => None,
     }
 }
@@ -87,15 +87,14 @@ pub(crate) fn together(words: &[Word]) -> String {
     }
 }
 impl Abi {
-    /// `exported`: C calls it, so a borrow is an address even where the type
-    /// has no bytes (`foreign.borrow`).
+    /// `foreign`: C calls it or is called, so a borrow is an address even where
+    /// the type has no bytes (`foreign.borrow`, `foreign.callback`).
     pub fn new(
         p: &Program,
         layouts: &[Layout],
         params: &[(Mode, TypeId)],
         result: TypeId,
         foreign: bool,
-        exported: bool,
     ) -> Self {
         let extension = |t: TypeId| {
             if foreign {
@@ -137,7 +136,7 @@ impl Abi {
         let args: Vec<Pass> = params
             .iter()
             .map(|&(mode, t)| {
-                if p.zero_sized(t) && !(exported && mode != Mode::Value) {
+                if p.zero_sized(t) && !(foreign && mode != Mode::Value) {
                     return Pass::Void;
                 }
                 if borrowed_slice(mode, t) {
@@ -224,7 +223,6 @@ impl Abi {
                 .collect::<Vec<_>>(),
             passed(Mode::Value, f.result),
             foreign,
-            foreign && f.body.is_some(),
         );
         if !foreign {
             for (a, ext) in f.params.iter().zip(&mut abi.arg_ext) {

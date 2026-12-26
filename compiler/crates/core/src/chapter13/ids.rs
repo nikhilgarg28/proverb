@@ -128,7 +128,7 @@ impl Ty {
                 terms(indices, m);
                 evidence(&mut es.0, m);
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 types(params, m);
                 ret.ids(m);
             }

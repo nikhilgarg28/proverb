@@ -1,0 +1,37 @@
+import c "each.h" {
+    trusted "calls f with ctx" fn each<C>(ctx: &mut C, f: extern fn(&mut C, i32));
+    trusted "f may be null" fn maybe<C>(ctx: &C, f: Option<extern fn(&C) -> bool>);
+    trusted "keeps ctx until the end" fn keep<C>(ctx: Box<C, Malloc>, end: extern fn(Box<C, Malloc>));
+
+    trusted "a number for a type" fn sized<const N: usize>(ctx: &mut [u8]);
+    trusted "clones the context" fn cloned<C: Clone>(ctx: &mut C);
+    trusted "takes the context" fn by_value<C>(ctx: C);
+    trusted "gives the context to f" fn passed<C>(ctx: &mut C, f: extern fn(C));
+    trusted "many contexts" fn many<C>(all: &[C]);
+    trusted "gives it back" fn back<C>(ctx: &mut C) -> &mut C;
+}
+
+struct Seen { n: i32 }
+
+extern fn see(s: &mut Seen, x: i32) { s.n = x; }
+extern fn is_new(s: &Seen) -> bool { s.n == 0 }
+extern fn pair(_p: &mut (u32, u64), _x: i32) { }
+extern fn any<T>(_t: &mut T, _x: i32) { }
+fn ordinary(s: &mut Seen, x: i32) { s.n = x; }
+
+fn uses(s: &mut Seen, p: &mut (u32, u64)) {
+    each(&mut s, see);
+    each(&mut p, pair);
+    each(&mut s, any);
+    maybe(&s, None);
+    maybe(&s, Some(is_new));
+}
+
+fn of_another_type(s: &mut Seen) { each(&mut s, pair); }
+fn of_ordinary(s: &mut Seen) { each(&mut s, ordinary); }
+fn of_a_parameter<T>(t: &mut T) { each(&mut t, any); }
+
+pub extern fn exported<T>(t: &mut T) { }
+pub extern fn given(f: extern fn(i32)) { }
+extern fn length<const N: usize>(t: &mut u8) { }
+extern fn value<T: Copy + Discard>(t: T) { }

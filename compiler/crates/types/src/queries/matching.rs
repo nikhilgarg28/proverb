@@ -23,16 +23,18 @@ pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Patt
         Ty::Array(u, n) => ("array".into(), vec![u, n]),
         Ty::Number(n) => (format!("number:{n}"), vec![]),
         Ty::Slice(u) => ("slice".into(), vec![u]),
-        Ty::FnPtr(ps, r) => (
-            format!("fn:{:?}", ps.iter().map(|(m, _)| m).collect::<Vec<_>>()),
-            std::iter::once(r.as_ref())
-                .chain(ps.iter().map(|(_, t)| t))
-                .collect(),
-        ),
-        Ty::ExternFn(ps, r) => (
-            "extern".into(),
-            std::iter::once(r.as_ref()).chain(ps).collect(),
-        ),
+        Ty::FnPtr(ps, r) | Ty::ExternFn(ps, r) => {
+            let head = match t {
+                Ty::ExternFn(..) => "extern",
+                _ => "fn",
+            };
+            let modes: Vec<_> = ps.iter().map(|(m, _)| m).collect();
+            let params = ps.iter().map(|(_, t)| t);
+            (
+                format!("{head}:{modes:?}"),
+                std::iter::once(r.as_ref()).chain(params).collect(),
+            )
+        }
         Ty::Assoc(..) => return None,
     };
     Some(Pattern::Constructor(
@@ -133,16 +135,13 @@ impl Match {
             (Ty::Array(t, n), Ty::Array(u, m)) => {
                 self.ty(t, u, types, logical) && self.ty(n, m, types, logical)
             }
-            (Ty::FnPtr(ps, r), Ty::FnPtr(qs, s)) => {
+            (Ty::FnPtr(ps, r), Ty::FnPtr(qs, s)) | (Ty::ExternFn(ps, r), Ty::ExternFn(qs, s)) => {
                 ps.len() == qs.len()
                     && self.ty(r, s, types, logical)
                     && ps
                         .iter()
                         .zip(qs)
                         .all(|((m, t), (n, u))| m == n && self.ty(t, u, types, logical))
-            }
-            (Ty::ExternFn(ps, r), Ty::ExternFn(qs, s)) => {
-                self.types(ps, qs, types, logical) && self.ty(r, s, types, logical)
             }
             _ => p == v,
         }

@@ -39,14 +39,13 @@ impl<'p> Foreign<'p> {
                 args.all(|(i, t)| self.argument(params, i, t))
             }
             Ty::Tuple { elems: ts, .. } | Ty::Assoc { args: ts, .. } => self.all_sized(ts),
-            Ty::FnPtr { modes, params, ret } => {
+            Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
                 self.sized(ret)
                     && params.iter().enumerate().all(|(i, t)| match modes.get(i) {
                         Some(Mode::Shr | Mode::Mut) => self.parts_sized(t),
                         _ => self.sized(t),
                     })
             }
-            Ty::ExternFn { params, ret } => self.sized(ret) && self.all_sized(params),
             Ty::Any { binders, body, .. } => {
                 self.sized(body)
                     && binders

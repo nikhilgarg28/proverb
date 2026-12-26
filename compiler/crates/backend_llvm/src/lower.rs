@@ -19,6 +19,7 @@ struct Val {
     v: String,
 }
 struct Lower<'a> {
+    prepared: &'a Prepared<'a>,
     p: &'a Program,
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
@@ -344,6 +345,10 @@ impl Lower<'_> {
                     v: format!("@pv_f{id}"),
                 }
             }
+            Operand::ForeignFn(id) => Val {
+                ty: self.type_id(Type::ForeignFn),
+                v: format!("@{}", self.prepared.foreign_symbol(id)),
+            },
         }
     }
     fn args(&mut self, args: &[Arg]) -> Vec<Val> {
@@ -676,7 +681,7 @@ impl Lower<'_> {
                     unreachable!()
                 };
                 let t = *t;
-                let abi = Abi::new(self.p, self.layouts, ps, t, false, false);
+                let abi = Abi::new(self.p, self.layouts, ps, t, false);
                 let args = self.args(args);
                 self.call(&p.v, &abi, t, &args)
             }
@@ -1358,6 +1363,7 @@ pub(crate) fn function(
         return Ok(String::new());
     }
     let make = |foreign| Lower {
+        prepared,
         p,
         type_ids,
         layouts,

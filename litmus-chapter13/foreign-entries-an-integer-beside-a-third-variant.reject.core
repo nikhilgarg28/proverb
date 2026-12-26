@@ -39,6 +39,8 @@ struct Claim { claim: False }
 
 struct Table { first: bool, other: bool, group: (bool,) }
 
+struct Generic<T> { value: T }
+
 enum Opt { None, Some(bool) }
 
 enum Maybe<T> { Some(T), None, More }

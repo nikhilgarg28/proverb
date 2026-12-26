@@ -113,7 +113,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
             }
             instances.push(instance);
             if cx.body(name).is_some() && super::body::result::converts(cx, sig)? {
-                let called = super::body::result::instance(name);
+                let called = super::body::result::instance(name, vec![], vec![], vec![]);
                 ids.insert(called.key.clone(), instances.len());
                 instances.push(called);
             }
@@ -234,6 +234,16 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
         }
         types.program.statics.push(item);
     }
+    for (key, &id) in &ids {
+        let f = &types.program.functions[id];
+        if let InstanceKey::Function { name, .. } = key
+            && f.body.is_none()
+            && f.linkage == crate::Linkage::C
+            && f.name != *name
+        {
+            types.program.imported_instances.insert(id, name.clone());
+        }
+    }
     if let Roots::All(Some(foreign)) = roots {
         types.publish(foreign)?;
     }
@@ -297,18 +307,20 @@ pub(crate) fn runtime_type(t: &RTy) -> Ty {
             indices: vec![],
             evidence: Default::default(),
         },
-        RTy::FnPtr(ps, r) => Ty::FnPtr {
-            modes: ps
-                .iter()
-                .map(|p| match p.0 {
-                    Mode::Value => c::Mode::Val,
-                    Mode::Shared => c::Mode::Shr,
-                    Mode::Mutable => c::Mode::Mut,
-                })
-                .collect(),
-            params: ps.iter().map(|p| runtime_type(&p.1)).collect(),
-            ret: Box::new(runtime_type(r)),
-        },
+        RTy::FnPtr(ps, r) | RTy::ExternFn(ps, r) => {
+            let modes = ps.iter().map(|p| match p.0 {
+                Mode::Value => c::Mode::Val,
+                Mode::Shared => c::Mode::Shr,
+                Mode::Mutable => c::Mode::Mut,
+            });
+            let modes = modes.collect();
+            let params = ps.iter().map(|p| runtime_type(&p.1)).collect();
+            let ret = Box::new(runtime_type(r));
+            match t {
+                RTy::ExternFn(..) => Ty::ExternFn { modes, params, ret },
+                _ => Ty::FnPtr { modes, params, ret },
+            }
+        }
         RTy::Never => Ty::Never,
         RTy::Const(n) => Ty::Const {
             arg: c::Len::Lit { n: *n },
@@ -470,6 +482,7 @@ impl<'a, 'p> Types<'a, 'p> {
             RTy::Char => Type::Char,
             RTy::Float(w) => Type::Float(*w),
             RTy::Never => Type::Unit,
+            RTy::ExternFn(..) => Type::ForeignFn,
             RTy::Const(_) => return Err(unsupported("a const argument where a type is needed")),
             RTy::Tuple(ts) if ts.is_empty() => Type::Unit,
             RTy::Ptr(e) => Type::Pointer(self.runtime(e)?),
@@ -959,7 +972,7 @@ impl Relocations {
         for stmt in &mut f.statements {
             stmt.try_for_each_global_mut(|reference| -> Result<()> {
                 match reference {
-                    GlobalRef::Function(i) => *i = self.callees[*i],
+                    GlobalRef::Function(i) | GlobalRef::ForeignFn(i) => *i = self.callees[*i],
                     GlobalRef::Static(i) => *i = self.data[*i],
                     GlobalRef::Type(t) => *t = ty(*t)?,
                     GlobalRef::Struct(i) => {
@@ -1017,7 +1030,7 @@ pub(super) fn too_large(args: &[Ty]) -> bool {
             Ty::Array { elem, .. } | Ty::Slice { elem } => part(elem),
             Ty::Tuple { elems, .. } => elems.iter().all(part),
             Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().all(part),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 part(ret) && params.iter().all(part)
             }
             _ => true,

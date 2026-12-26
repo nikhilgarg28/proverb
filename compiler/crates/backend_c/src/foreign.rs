@@ -18,6 +18,7 @@ fn abi_type(p: &Program, t: TypeId) -> String {
             format!("{}int{bits}_t", if signed { "" } else { "u" })
         }
         Type::Bool => "bool".into(),
+        Type::ForeignFn => "pv_foreign".into(),
         Type::Unit => "void".into(),
         Type::Pointer(to) if crosses(p, to) => pointer(&abi_type(p, to)),
         // C does not see what it points to
@@ -117,7 +118,7 @@ fn tags(p: &Program, out: &mut String) {
 /// A type that has a C type of its own in the header.
 fn crosses(p: &Program, t: TypeId) -> bool {
     match p.types[t.0] {
-        Type::U32 | Type::Bool | Type::Char | Type::Pointer(_) => true,
+        Type::U32 | Type::Bool | Type::Char | Type::Pointer(_) | Type::ForeignFn => true,
         Type::Integer { bits, .. } => bits <= 64,
         Type::Struct(s) => !p.structs[s].linkage.is_internal(),
         Type::Enum(e) => !p.enums[e].linkage.is_internal(),
@@ -259,7 +260,8 @@ fn import_parameters(p: &Program, f: &Function) -> Vec<(String, String)> {
                 ));
                 out.push(("size_t".into(), format!("{x}->len")));
             }
-            _ if p.zero_sized(ty) => (),
+            // no local holds the address of a place without bytes
+            _ if p.zero_sized(ty) => out.push(("void *".into(), "PV_NO_BYTES".into())),
             _ => out.push((format!("{} *", c_type(ty)), x)),
         }
     }
@@ -316,20 +318,72 @@ pub(super) fn published_aliases(p: &Program, out: &mut String) {
         .unwrap();
     }
 }
-pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut String) {
+/// What the generated C calls a function where foreign code gets its address.
+pub(crate) fn foreign_name(p: &Program, id: usize) -> String {
+    let f = &p.functions[id];
+    match &f.linkage {
+        Linkage::Export(name) if f.body.is_some() => name.clone(),
+        _ if f.body.is_some() => format!("pv_c{id}"),
+        _ => format!("pv_x{id}"),
+    }
+}
+/// A struct as large as a borrowed slice that foreign code gets as a result.
+fn view_type(p: &Program, f: &Function, declared: &mut bool, out: &mut String) {
+    if matches!(p.types[f.result.0], Type::Slice(_)) && !std::mem::replace(declared, true) {
+        out.push_str("typedef struct { const void *ptr; size_t len; } pv_view;\n");
+    }
+}
+/// Declare the functions whose address foreign code gets, before the bodies
+/// that give it.
+pub(super) fn addresses(
+    prepared: &proverb_codegen::Prepared<'_>,
+    views: &mut bool,
+    out: &mut String,
+) {
     let p = prepared.program();
-    let mut views = false;
+    let mut given = BTreeSet::new();
+    for id in prepared.emitted_functions() {
+        proverb_codegen::references(&p.functions[id], |r| {
+            if let proverb_codegen::Reference::ForeignFn(id) = r {
+                given.insert(id);
+            }
+        });
+    }
+    for id in given {
+        let f = &p.functions[id];
+        let name = foreign_name(p, id);
+        if f.body.is_none() {
+            let symbol = prepared.foreign_symbol(id);
+            writeln!(out, "extern {} PV_SYMBOL({symbol});", imported(p, f, &name)).unwrap();
+            continue;
+        }
+        view_type(p, f, views, out);
+        let prefix = if matches!(f.linkage, Linkage::Export(_)) {
+            ""
+        } else {
+            "static inline "
+        };
+        let names: Vec<_> = f.params.iter().map(local).collect();
+        writeln!(out, "{prefix}{};", signature(p, f, &name, &names, None)).unwrap();
+    }
+}
+pub(super) fn definitions(
+    prepared: &proverb_codegen::Prepared<'_>,
+    views: &mut bool,
+    out: &mut String,
+) {
+    let p = prepared.program();
     for (id, f) in p.functions.iter().enumerate() {
         if !prepared.emits(id) || f.body.is_none() || f.linkage.is_internal() {
             continue;
         }
-        let (prefix, name) = match &f.linkage {
-            Linkage::Export(n) => ("", n.clone()),
-            _ => ("static inline ", format!("pv_c{id}")),
+        let name = foreign_name(p, id);
+        let prefix = if matches!(f.linkage, Linkage::Export(_)) {
+            ""
+        } else {
+            "static inline "
         };
-        if matches!(p.types[f.result.0], Type::Slice(_)) && !std::mem::replace(&mut views, true) {
-            out.push_str("typedef struct { const void *ptr; size_t len; } pv_view;\n");
-        }
+        view_type(p, f, views, out);
         let names: Vec<_> = f.params.iter().map(local).collect();
         writeln!(out, "{prefix}{} {{", signature(p, f, &name, &names, None)).unwrap();
         for (a, x) in f.params.iter().zip(&names) {

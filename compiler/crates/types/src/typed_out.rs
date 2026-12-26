@@ -1398,10 +1398,7 @@ impl<'a> Emit<'a> {
             Kind::Lent(..) => {
                 return unsupported(at, "a lent parameter outside a function pointer");
             }
-            Kind::FnPtr(_, _, true) => {
-                return unsupported(at, "an `extern fn` pointer type");
-            }
-            Kind::FnPtr(l, r, false) => {
+            Kind::FnPtr(l, r, ext) => {
                 let parts = self.view.list(l).to_vec();
                 let mut modes = Vec::with_capacity(parts.len());
                 let mut params = Vec::with_capacity(parts.len());
@@ -1414,10 +1411,10 @@ impl<'a> Emit<'a> {
                     modes.push(m);
                     params.push(self.ty_in(at, p, args)?);
                 }
-                t::Ty::FnPtr {
-                    modes,
-                    params,
-                    ret: self.ty_in(at, r, args)?,
+                let ret = self.ty_in(at, r, args)?;
+                match ext {
+                    true => t::Ty::ExternFn { modes, params, ret },
+                    false => t::Ty::FnPtr { modes, params, ret },
                 }
             }
             Kind::Tuple(l) => {
@@ -2118,7 +2115,7 @@ impl<'a> Emit<'a> {
                 // marked `#[attr(Erase)]`
                 erased: false,
                 erase: f.erase,
-                c_abi: decl.child(K::Extern).is_some(),
+                c_abi: decl.child(K::Extern).is_some() || crate::objects::imported(decl),
                 constant: f.logic && decl.kind() == K::ConstItem,
             },
             unwritten: self

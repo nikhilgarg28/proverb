@@ -76,7 +76,7 @@ def soleType (P : IProgram) (ts : List IType) : Option IType :=
 
 /-- Whether a value of the type is one pointer, alone or in structs. -/
 partial def isPointer (P : IProgram) : IType → Bool
-  | .ptr _ => true
+  | .ptr _ | .foreignFn => true
   | .struct n => (P.aligned.lookup n).all (· ≤ P.word / 8) && (soleType P (((P.structs.lookup n).getD []).map (·.2))).any (isPointer P)
   | _ => false
 
@@ -104,7 +104,7 @@ partial def layout (P : IProgram) : IType → Except String Layout
   | .bool => pure (scalar 1)
   | .float w => pure (scalar (w / 8) (P.scalarAlign.float w))
   | .unit => pure { size := 0, align := 1 }
-  | .ptr _ | .fnPtr .. => pure (scalar (P.word / 8))
+  | .ptr _ | .fnPtr .. | .foreignFn => pure (scalar (P.word / 8))
   | .slice _ => pure { size := 2 * (P.word / 8), align := P.word / 8, fields := [0, P.word / 8] }
   | .array t n => do
     let e ← layout P t

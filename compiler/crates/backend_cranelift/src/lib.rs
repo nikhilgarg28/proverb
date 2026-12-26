@@ -18,7 +18,7 @@ use layout::Layout;
 use proverb_codegen::{Binding, Options, Prepared, Result};
 use proverb_erase::{Linkage, Program, Type, TypeId, map_items};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -99,6 +99,8 @@ struct Shared<'a> {
     type_ids: HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     functions: &'a [Option<Decl>],
+    /// The functions whose address is given to foreign code, as it calls them.
+    foreign: &'a BTreeMap<usize, Decl>,
     imports: Option<&'a Imports>,
     abort: Decl,
     wide_div_rem: Option<[Decl; 4]>,
@@ -517,6 +519,18 @@ fn emit_input(
             });
         }
     }
+    // The functions whose address the code here gives to foreign code.
+    let mut given = BTreeSet::new();
+    let mut foreign = BTreeMap::new();
+    for (id, f) in p.functions.iter().enumerate() {
+        if defines(id) {
+            proverb_codegen::references(f, |referenced_item| {
+                if let proverb_codegen::Reference::ForeignFn(callee) = referenced_item {
+                    given.insert(callee);
+                }
+            });
+        }
+    }
     for (id, f) in p.functions.iter().enumerate() {
         let defined = defines(id);
         if !defined && lazy.is_none() && !referenced.contains(&id) {
@@ -552,13 +566,25 @@ fn emit_input(
         if lazy.is_none() && defines(id) && f.body.is_some() && !f.linkage.is_internal() {
             let (name, linkage) = match &f.linkage {
                 Linkage::Export(name) => (name.clone(), NativeLinkage::Export),
+                _ if part.is_some() => (format!("pv_c{id}"), NativeLinkage::Hidden),
                 _ => (format!("pv_c{id}"), NativeLinkage::Local),
             };
             let decl = declare(&mut module, &name, Abi::c(p, f, &layouts)?, linkage)?;
+            foreign.insert(id, decl.clone());
             jobs.push(Job {
                 decl,
                 kind: Kind::Export(id),
             });
+        }
+    }
+    // An import, or a function that another part of the program defines.
+    if let Some(prepared) = prepared {
+        for id in given {
+            if let Entry::Vacant(e) = foreign.entry(id) {
+                let abi = Abi::c(p, &p.functions[id], &layouts)?;
+                let name = prepared.foreign_symbol(id);
+                e.insert(declare(&mut module, &name, abi, NativeLinkage::Import)?);
+            }
         }
     }
     if let Some(id) = entry.filter(|&id| defines(id)) {
@@ -781,6 +807,7 @@ fn emit_input(
             .collect(),
         layouts: &layouts,
         functions: &functions,
+        foreign: &foreign,
         imports: imports.as_ref(),
         abort,
         wide_div_rem,

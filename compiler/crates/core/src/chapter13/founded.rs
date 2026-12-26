@@ -40,7 +40,7 @@ impl Sizes<'_> {
             Ty::Tuple { elems: ts, .. }
             | Ty::Named { args: ts, .. }
             | Ty::Assoc { args: ts, .. } => 1 + ts.iter().map(|t| self.size(t)).sum::<usize>(),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 1 + self.size(ret) + params.iter().map(|t| self.size(t)).sum::<usize>()
             }
             Ty::Logical { .. } => {
@@ -85,7 +85,7 @@ pub(super) fn names_assoc(t: &Ty) -> bool {
         Ty::Assoc { .. } => true,
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => names_assoc(t),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => ts.iter().any(names_assoc),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             names_assoc(ret) || params.iter().any(names_assoc)
         }
         _ => false,
@@ -102,7 +102,7 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
             ts.iter().for_each(|t| assoc_goals(t, out))
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             assoc_goals(ret, out);
             params.iter().for_each(|t| assoc_goals(t, out))
         }

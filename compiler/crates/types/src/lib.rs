@@ -1395,6 +1395,7 @@ fn reports(
         .chain(foreign::types(reader, foreign))
         .chain(foreign::trusted_roots(reader, sigs))
         .chain(foreign::exclusive_results(reader, sigs))
+        .chain(foreign::imported_parameters(reader, sigs))
         .chain(objects::check(reader, sigs))
         .chain(births::check(reader, sigs))
         .chain(contract_permissions(reader, sigs))

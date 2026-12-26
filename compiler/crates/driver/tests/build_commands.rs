@@ -5066,6 +5066,196 @@ fn main() -> u32 {
     runs_with_c(&w);
 }
 
+/// C calls functions of Proverb with a context that it only passes on
+/// (`foreign.callback`, `foreign.callback.generic`): whatever the context is, C
+/// has one address that is not null.
+#[test]
+fn c_calls_back_with_a_context() {
+    let w = Workspace::new();
+    w.write(
+        "sort.h",
+        r#"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+void sort_by(uint32_t *items, size_t n, void *ctx,
+             bool (*less)(void *, const uint32_t *, const uint32_t *));
+uint32_t each(const uint32_t *items, size_t n, void *ctx,
+              void (*f)(void *, const uint32_t *), void (*done)(void *));
+int compare(uint32_t a, uint32_t b, int (*by)(const uint32_t *, const uint32_t *));
+uint32_t c_twice(uint32_t x);
+uint32_t apply(uint32_t (*f)(uint32_t), uint32_t x);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "sort.h"
+void sort_by(uint32_t *items, size_t n, void *ctx,
+             bool (*less)(void *, const uint32_t *, const uint32_t *)) {
+    for (size_t i = 1; i < n; i++)
+        for (size_t j = i; j > 0 && less(ctx, &items[j], &items[j - 1]); j--) {
+            uint32_t t = items[j];
+            items[j] = items[j - 1];
+            items[j - 1] = t;
+        }
+}
+uint32_t each(const uint32_t *items, size_t n, void *ctx,
+              void (*f)(void *, const uint32_t *), void (*done)(void *)) {
+    if (!ctx) return 1;
+    for (size_t i = 0; i < n; i++) f(ctx, &items[i]);
+    if (done) done(ctx);
+    return 0;
+}
+int compare(uint32_t a, uint32_t b, int (*by)(const uint32_t *, const uint32_t *)) {
+    return by(&a, &b);
+}
+uint32_t c_twice(uint32_t x) { return 2 * x; }
+uint32_t apply(uint32_t (*f)(uint32_t), uint32_t x) { return f(x); }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"import c "sort.h" {
+    trusted "calls less with ctx and two of the items, only during the call"
+    fn sort_by<C>(items: &mut [u32], ctx: &mut C, less: extern fn(&mut C, &u32, &u32) -> bool);
+    trusted "calls f with ctx and each item, and then done"
+    fn each<C>(items: &[u32], ctx: &mut C, f: extern fn(&mut C, &u32),
+               done: Option<extern fn(&mut C)>) -> u32;
+    trusted "calls by once"
+    fn compare(a: u32, b: u32, by: extern fn(&u32, &u32) -> i32) -> i32;
+    trusted "twice x" fn c_twice(x: u32) -> u32;
+    trusted "f of x" fn apply(f: extern fn(u32) -> u32, x: u32) -> u32;
+}
+
+pub trait Visit { fn item(&mut self, x: &u32); }
+extern fn visit<V: Visit>(v: &mut V, x: &u32) { v.item(&x) }
+
+struct Order<T> { calls: T, down: bool }
+extern fn ordered(o: &mut Order<u32>, a: &u32, b: &u32) -> bool {
+    o.calls = o.calls.wrapping_add(1);
+    if o.down { b < a } else { a < b }
+}
+
+struct Last { x: u32, ended: bool }
+impl Visit for Last { fn item(&mut self, x: &u32) { self.x = x; } }
+extern fn ended(l: &mut Last) { l.ended = true; }
+
+struct Nothing { }
+impl Visit for Nothing { fn item(&mut self, x: &u32) { } }
+
+#[derive(Phantom)]
+struct Silent { }
+impl Visit for Silent { fn item(&mut self, x: &u32) { } }
+
+impl Visit for (u32, u64) {
+    fn item(&mut self, x: &u32) {
+        self.0 = self.0.wrapping_add(x);
+        self.1 = self.1.wrapping_add(1);
+    }
+}
+// the two places of `t` need not lie side by side here
+fn total(items: &[u32], t: &mut (u32, u64)) -> u32 { each(&items, &mut t, visit, None) }
+
+extern fn by_value(a: &u32, b: &u32) -> i32 { if a < b { -1 } else if a == b { 0 } else { 1 } }
+extern fn next(x: u32) -> u32 { x.wrapping_add(1) }
+
+fn main() -> u32 {
+    let mut items = [3u32, 1, 2];
+    let mut o = Order { calls: 0u32, down: false };
+    sort_by(&mut items[..], &mut o, ordered);
+    let up = items[0] == 1 && items[1] == 2 && items[2] == 3 && o.calls > 0;
+    o.down = true;
+    sort_by(&mut items[..], &mut o, ordered);
+    let down = items[0] == 3 && items[2] == 1;
+
+    let mut last = Last { x: 0, ended: false };
+    let a = each(&items[..], &mut last, visit, Some(ended));
+    let mut nothing = Nothing { };
+    let b = each(&items[..], &mut nothing, visit, None);
+    let mut silent = Silent { };
+    let c = each(&items[..], &mut silent, visit, None);
+    let mut t = (0u32, 0u64);
+    let d = total(&items[..], &mut t);
+    let visited = a == 0 && b == 0 && c == 0 && d == 0
+        && last.x == 1 && last.ended && t.0 == 6 && t.1 == 3;
+
+    let f: extern fn(u32) -> u32 = c_twice;
+    let named = apply(f, 4) == 8 && apply(next, 4) == 5
+        && compare(1, 2, by_value) == -1 && compare(2, 2, by_value) == 0;
+    if up && down && visited && named { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// C keeps a context in a box and lends it to a callback later, and calls functions whose types its header writes out
+/// (`foreign.callback.type`).
+#[test]
+fn c_keeps_a_context_and_types_its_callbacks() {
+    let w = Workspace::new();
+    w.write(
+        "events.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct job;
+void on_event(void *ctx, uint32_t (*run)(void *, uint32_t));
+uint32_t fire(uint32_t n);
+uint32_t with_job(struct job *j, uint32_t (*run)(struct job *, const char *, size_t));
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "events.h"
+static void *kept;
+static uint32_t (*kept_run)(void *, uint32_t);
+void on_event(void *ctx, uint32_t (*run)(void *, uint32_t)) {
+    kept = ctx;
+    kept_run = run;
+}
+uint32_t fire(uint32_t n) { return kept_run(kept, n); }
+uint32_t with_job(struct job *j, uint32_t (*run)(struct job *, const char *, size_t)) {
+    return run(j, "four", 4);
+}
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"use std::alloc::Malloc;
+use std::boxed::Box;
+
+import c "events.h" {
+    trusted "keeps ctx, and lends it to run"
+    fn on_event<C>(ctx: Box<C, Malloc>, run: extern fn(&mut C, u32) -> u32);
+    trusted "calls run" fn fire(n: u32) -> u32;
+    trusted "calls run once" fn with_job(j: &mut job, run: extern fn(&mut job, &str) -> u32) -> u32;
+}
+
+struct job { sum: u32 }
+extern fn add(j: &mut job, n: u32) -> u32 {
+    j.sum = j.sum.wrapping_add(n);
+    j.sum
+}
+extern fn text(j: &mut job, s: &str) -> u32 {
+    j.sum = u32::truncate(s.len());
+    j.sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut j = job { sum: 1 };
+    let named = with_job(&mut j, text) == 4 && j.sum == 4;
+    on_event(Box::new(j), add);
+    let ran = fire(10) == 14 && fire(20) == 34;
+    if named && ran { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
 /// An object that C makes for Proverb to end (`foreign.own`,
 /// `foreign.own.cross`): it comes and goes as one pointer, in imports and in
 /// exports, and contracts follow its logical fields.
@@ -5799,6 +5989,106 @@ fn a_borrow_is_checked_against_its_header() {
         assert_eq!(text(&out).matches("error[").count(), 1, "{}", text(&out));
     }
 }
+
+/// The type of a callback in a header (`foreign.callback.type`): where it writes
+/// out what a `void *` stands for, only the name of a function has that type.
+#[test]
+fn a_callback_is_checked_against_its_header() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\nstruct state;\n\
+         typedef bool (*test)(void *, const int32_t *);\n\
+         void each(void *ctx, void (*f)(void *, const int32_t *));\n\
+         bool any(void *ctx, test f);\n\
+         void posted(void *ctx, void (*f)(struct state *, int32_t));\n\
+         void number(void *ctx, void (*f)(size_t, int32_t));\n\
+         void fixed(void *ctx, void (*f)(const struct state *, int32_t));\n\
+         void maybe(void (*f)(int32_t));\n\
+         void sort(void *ctx, void (*f)(void *, const void *));\n\
+         void items(void (*f)(const int32_t *, size_t));\n",
+    );
+    let check = |declaration: &str, body: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                "import c \"c.h\" {{\ntrusted \"t\" fn {declaration};\n}}\n\
+                 extern fn seen<T>(_c: &mut T, _x: &i32) {{ }}\n\
+                 extern fn found(_c: &mut u64, _x: &i32) -> bool {{ true }}\n\
+                 extern fn told(_c: &mut u64, _x: i32) {{ }}\n\
+                 extern fn one(_x: i32) {{ }}\n\
+                 extern fn all(_x: &[i32]) {{ }}\n\
+                 fn main() -> u32 {{ let mut n = 0u64; {body} 42 }}\n"
+            ),
+        );
+        w.run(&["check", "main.prvb"])
+    };
+    let each = "each<C>(ctx: &mut C, f: extern fn(&mut C, &i32))";
+    let posted = "posted<C>(ctx: &mut C, f: extern fn(&mut C, i32))";
+    let maybe = "maybe(f: Option<extern fn(i32)>)";
+    let variable = "let f: extern fn(&mut u64, i32) = told; posted(&mut n, f);";
+    for (declaration, body) in [
+        (each, "each(&mut n, seen);"),
+        // C's type is the one that every such pointer has
+        (
+            "sort<C>(ctx: &mut C, f: extern fn(&mut C, &i32))",
+            "let f: extern fn(&mut u64, &i32) = seen; sort(&mut n, f);",
+        ),
+        (
+            "any<C>(ctx: &mut C, f: extern fn(&mut C, &i32) -> bool) -> bool",
+            "let _ = any(&mut n, found);",
+        ),
+        // what `C` stands for may be behind any pointer
+        (posted, "posted(&mut n, told);"),
+        (maybe, "maybe(Some(one)); maybe(None);"),
+        ("items(f: extern fn(&[i32]))", "items(all);"),
+    ] {
+        success(check(declaration, body));
+    }
+    for (declaration, body, expected) in [
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &u32))",
+            "",
+            "`extern fn(&mut C, &u32)` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &i32) -> bool)",
+            "",
+            "`extern fn(&mut C, &i32) -> bool` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &mut i32))",
+            "",
+            "`extern fn(&mut C, &mut i32)` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "items(f: extern fn(&i32))",
+            "",
+            "`extern fn(&i32)` does not match `void (*)(const int32_t *, size_t)`",
+        ),
+        (
+            "number<C>(ctx: &mut C, f: extern fn(&mut C, i32))",
+            "",
+            "`extern fn(&mut C, i32)` does not match `void (*)(size_t, int32_t)`",
+        ),
+        (
+            "fixed<C>(ctx: &mut C, f: extern fn(&mut C, i32))",
+            "",
+            "`extern fn(&mut C, i32)` does not match `void (*)(const struct state *, int32_t)`",
+        ),
+        (
+            posted,
+            variable,
+            "this argument does not have the C type that `posted` takes",
+        ),
+    ] {
+        let out = check(declaration, body);
+        assert!(!out.status.success(), "{declaration} {body}");
+        assert!(text(&out).contains(expected), "{}", text(&out));
+        assert_eq!(text(&out).matches("error[").count(), 1, "{}", text(&out));
+    }
+}
+
 /// `const Ptr<T>` in an import block is C's `const T *`, which the header
 /// check compares exactly; the mark adds no type (D126, M1-615).
 #[test]
@@ -12702,26 +12992,12 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "enum-with-tag.accept.json",
         "plain-values.accept.json",
     ];
-    // borrows in the types of callbacks, and callbacks of generic functions
-    let callbacks = [
-        "callback-in-a-variable.accept.json",
-        "callback-left-out.accept.json",
-        "callback-needs-more.reject.json",
-        "callback-variable-of-another-type.reject.json",
-        "closure-as-context.accept.json",
-        "context-of-another-type.reject.json",
-        "context-with-parameters.accept.json",
-        "context-without-bytes.accept.json",
-        "object-for-any-thread.accept.json",
-        "import-with-a-bound.reject.json",
-        "type-parameter-by-value.reject.json",
-        "typed-context.accept.json",
-    ];
+    // permissions in the types of callbacks
+    let callbacks = ["callback-needs-more.reject.json"];
     // `Current` and `Send`
     let threads = [
         "callback-on-a-pool.reject.json",
         "closure-with-a-current.accept.json",
-        "context-on-other-threads.accept.json",
         "current-as-a-context.reject.json",
         "current-behind-a-ref.reject.json",
         "current-behind-an-associated-type.reject.json",
@@ -12757,7 +13033,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        82
+        94
     );
 }
 

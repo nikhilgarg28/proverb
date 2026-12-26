@@ -2,13 +2,18 @@ import Reference.Types
 
 /-! Foreign interfaces, from `trust.abi.definition`, `trust.abi.type`,
 `trust.abi.checks`, and `foreign.value`, `foreign.borrow`,
-`foreign.borrow.result`, `foreign.object`, `foreign.names` and `foreign.roots`
-for what crosses in a defined extern function. Admission
+`foreign.borrow.result`, `foreign.object`, `foreign.callback`, `foreign.names`
+and `foreign.roots` for what crosses in a defined extern function. Admission
 examines complete source types, before logical components can be erased.
 This reference computes a verdict and source location; it inserts no checks.
 -/
 namespace Reference.Types
 open Reference
+
+/-- The item is declared in an `import` block. -/
+def isImported (f : SFile) (n : Nat) : Bool :=
+  (f.nodes 0).any fun block => f.kind block == "ForeignBlock" &&
+    ((f.child block "ItemList").map f.nodes).any (·.contains n)
 
 private def bound (f : SFile) (n : Nat) (name : String) (negative : Bool := false) : Bool :=
   if name == "Logical" && !negative && f.isPermRecord n then true else
@@ -92,6 +97,31 @@ private def crosses (w : World) : Mode → Ty → Bool
   | _, .adt key args => value w (.adt key args) || (args.isEmpty && (object w key).isSome)
   | _, t => value w t
 
+/-- The mode and the type of a parameter in a function pointer's type. -/
+private def lentParam : Ty → Mode × Ty
+  | .lent t true => (.mut, t)
+  | .lent t false => (.shr, t)
+  | t => (.val, t)
+
+/-- What a callback takes or returns: C has a `void *` for a borrow, a `Box`
+and a `Foreign`, whatever each points to (`foreign.callback.type`). -/
+private partial def crossesUnnamed (w : World) (mode : Mode) (t : Ty) : Bool :=
+  let held := match mode, t with
+    | .val, .adt key [u] => if isLang w (.item key) "option" then u else t
+    | _, _ => t
+  match mode, held with
+  | .val, .fnPtr ps r true =>
+    (ps.all fun p => crossesUnnamed w (lentParam p).1 (lentParam p).2) &&
+      (r == unit || crossesUnnamed w .val r)
+  | .val, .param _ => false
+  | .val, .adt key _ => isLang w (.item key) "box" || crosses w mode t
+  | .val, _ | _, .slice _ | _, .str => crosses w mode t
+  | _, .param _ | _, .tuple _ | _, .array .. => true
+  | _, .adt key _ => !cText w t && ((w.adts[key]?).any fun a => a.kind != "UnionItem" &&
+      !hasClass w a.file a.node "Phantom" && !hasClass w a.file a.node "Logical") ||
+      crosses w mode t
+  | _, _ => crosses w mode t
+
 /-- An entry of `needs` in a defined extern function: a root, lent with `&` or, by
 value, brought by the call (`foreign.roots`). -/
 private def lentRoot (w : World) (s : FnSig) (item : Nat) : Option Ty := do
@@ -109,7 +139,10 @@ def externFunctionError (w : World) (s : FnSig) : Option Nat := Id.run do
   let f := w.files[s.file]!.src
   let some kw := f.child s.node "Extern" | return none
   if !f.has s.node "Block" then return none
-  if s.logic || !s.generics.isEmpty then return some kw
+  -- only a function that C knows by name has a signature in the header
+  let exported := visibility f s.node == 3
+  if s.logic || s.generics.any (fun g => exported || g.kind != .type) then return some kw
+  let crosses := if exported then crosses w else crossesUnnamed w
   for kind in ["Needs", "Gives"] do
     if let some contract := f.child s.node kind then
       if f.has contract "Elided" then return some contract
@@ -124,14 +157,14 @@ def externFunctionError (w : World) (s : FnSig) : Option Nat := Id.run do
     if (f.nodes gives).any (fun n => f.kind n == "ContractItem" && !f.has n "ProofType") then
       return some gives
   if let some (mode, _) := s.receiver then
-    if !crosses w mode (s.owner.getD .unknown) then return some kw
+    if !crosses mode (s.owner.getD .unknown) then return some kw
   let ps := ((f.child s.node "Params").map f.nodes).getD #[]
   for p in s.params do
-    if !crosses w p.mode p.ty then
+    if !crosses p.mode p.ty then
       let param := ps.find? (fun n => f.child n "Ident" == some p.decl)
       let ty := param.bind fun n => (f.nodes n).find? (fun t => isType (f.kind t))
       return some (ty.getD p.decl)
-  if !s.retPlaces.isEmpty || !(s.retMode == .val && s.ret == unit) && !crosses w s.retMode s.ret then
+  if !s.retPlaces.isEmpty || !(s.retMode == .val && s.ret == unit) && !crosses s.retMode s.ret then
     let ret := (f.child s.node "Ret").bind fun n =>
       (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (fun t => isType (f.kind t))
     return some (ret.getD kw)
@@ -153,6 +186,49 @@ def exclusiveResultError (w : World) (s : FnSig) : Option Nat := do
   let ret := (f.child s.node "Ret").bind fun n =>
     (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (fun t => isType (f.kind t))
   return ret.getD s.node
+
+/-- The type names a type parameter. -/
+private partial def namesParam : Ty → Bool
+  | .param _ => true
+  | .adt _ ts | .tuple ts => ts.any namesParam
+  | .array t _ | .slice t | .ptr t | .lent t _ => namesParam t
+  | .fnPtr ps r _ => ps.any namesParam || namesParam r
+  | _ => false
+
+/-- Each type parameter in the type of a parameter is what `&`, `&mut` or a
+`Box` points to, also in the type of a callback. -/
+private partial def behindPointers (w : World) : Mode → Ty → Bool
+  | .val, .adt key (t :: ts) =>
+    if isLang w (.item key) "box" then
+      ((t matches .param _) || !namesParam t) && !ts.any namesParam
+    else if ts.isEmpty then !(t matches .param _) && behindPointers w .val t
+    else !(t :: ts).any namesParam
+  | .val, .fnPtr ps r true => !namesParam r &&
+      ps.all fun p => behindPointers w (lentParam p).1 (lentParam p).2
+  | .val, t => !namesParam t
+  | _, .param _ => true
+  | _, t => !namesParam t
+
+/-- `foreign.callback`: a type parameter of an imported function stands only
+behind a pointer and has no bound but `?Discard`. -/
+def importedParameterErrors (w : World) (s : FnSig) : Array Nat := Id.run do
+  let f := w.files[s.file]!.src
+  if s.logic || s.generics.all (·.kind == .logical) || !isImported f s.node then return #[]
+  let mut out := #[]
+  for g in s.generics do
+    if g.kind == .logical then continue
+    if g.kind == .const then out := out.push g.decl
+    out := out ++ g.boundNodes.filter fun b => !f.has b "Question"
+  for p in s.params do
+    if !behindPointers w p.mode p.ty then out := out.push p.decl
+  let needs := ((f.child s.node "Needs").map f.nodes).getD #[]
+  let lent := needs.any fun item => f.kind item == "ContractItem" &&
+    match (f.nodes item).find? (fun t => isType (f.kind t)) with
+    | some t => namesParam (modeTy w { file := s.file, generics := s.generics, selfTy := s.owner } t).2
+    | none => false
+  if namesParam s.ret || lent then
+    out := out.push (((f.child s.node "Ret").orElse fun _ => f.child s.node "Ident").getD s.node)
+  return out
 
 /-- The object of foreign code that a type holds where a value stands
 (`foreign.object.foreign`): itself or a part. A place of a type may be
@@ -404,8 +480,7 @@ def foreignPermissions (w : World) (sc : TyScope) (s : FnSig) : Array Nat := Id.
     (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (isType <| f.kind ·)
   let mut out := #[]
   -- an imported function gives back a `Box` that it was given (`foreign.frame`)
-  let imported := (f.nodes 0).any fun block => f.kind block == "ForeignBlock" &&
-    ((f.child block "ItemList").map f.nodes).any (·.contains s.node)
+  let imported := isImported f s.node
   let box : Ty → Bool
     | .adt key _ => isLang w (.item key) "box"
     | _ => false

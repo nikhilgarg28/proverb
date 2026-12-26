@@ -1778,6 +1778,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let FnResult::Owned { ty: r } = &sig.ret else {
                     fail!(Rule::CheckFnAddress, "the function yields places")
                 };
+                // the pointer's type has no place for them, and C passes none
+                let mut inputs = sig.params.iter().map(|q| &q.1.1);
+                need!(
+                    !(sig.c_abi && inputs.any(|t| foreign_right(k.program, t))),
+                    Rule::CheckFnAddress,
+                    "the function needs a right"
+                );
                 let target = Target {
                     callee: super::Callee::Fn { g: g.clone() },
                     types: types.clone(),
@@ -1792,14 +1799,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .map(|q| k.subst_ty(self.st, &inst, &q.1.1))
                     .collect();
                 let ret = Box::new(k.subst_ty(self.st, &inst, r));
+                let modes = sig.params.iter().map(|q| q.1.0).collect();
                 let t = if sig.c_abi {
-                    Ty::ExternFn { params, ret }
+                    Ty::ExternFn { modes, params, ret }
                 } else {
-                    Ty::FnPtr {
-                        modes: sig.params.iter().map(|q| q.1.0).collect(),
-                        params,
-                        ret,
-                    }
+                    Ty::FnPtr { modes, params, ret }
                 };
                 Ok((t, k.fn_addr(self.st, g), s))
             }
@@ -8278,7 +8282,7 @@ pub(super) fn foreign_value(
     match t {
         Ty::Int { width, .. } => matches!(width, 8 | 16 | 32 | 64),
         Ty::Float { width } => matches!(width, 32 | 64),
-        Ty::Bool | Ty::Char | Ty::Ptr { .. } => true,
+        Ty::Bool | Ty::Char | Ty::Ptr { .. } | Ty::ExternFn { .. } => true,
         Ty::Named {
             name,
             args,
@@ -8340,30 +8344,23 @@ fn foreign_right(p: &Program, t: &Ty) -> bool {
         })
 }
 
-/// A Proverb object (`foreign.object`): a declared struct or enum that is not
-/// `Phantom` and has no parameters. A plain value is one too, which changes
-/// nothing: it may be borrowed anyway.
+/// An object of which foreign code gets the address and no more
+/// (`foreign.object`, `foreign.callback.type`): what a type parameter stands
+/// for, a tuple, an array, or a declared struct or enum that is not `Phantom`
+/// and has no logical parameters. The type checker asks more where the header
+/// names the type.
 fn foreign_object(p: &Program, t: &Ty) -> bool {
-    let Ty::Named {
-        name,
-        args,
-        indices,
-        ..
-    } = t
-    else {
-        return false;
-    };
-    args.is_empty()
-        && match p.structs.iter().find(|s| &s.name == name) {
-            Some(s) => s.foreign || s.type_params.is_empty() && s.indices.is_empty() && !s.phantom,
+    match t {
+        Ty::Param { .. } | Ty::Tuple { .. } | Ty::Array { .. } => true,
+        Ty::Named { name, indices, .. } => match p.structs.iter().find(|s| &s.name == name) {
+            Some(s) => s.foreign || indices.is_empty() && !s.phantom,
             None => {
-                indices.is_empty()
-                    && p.enums
-                        .iter()
-                        .find(|e| &e.name == name)
-                        .is_some_and(|e| e.type_params.is_empty() && !e.union && !e.phantom)
+                let declared = p.enums.iter().find(|e| &e.name == name);
+                indices.is_empty() && declared.is_some_and(|e| !e.union && !e.phantom)
             }
-        }
+        },
+        _ => false,
+    }
 }
 
 /// What crosses by value as the one pointer it holds (`foreign.own.cross`): the
@@ -8424,7 +8421,8 @@ fn foreign_pointer(
     match k.variants(st, t).as_deref() {
         Some([(_, a), (_, b)]) => match (&a[..], &b[..]) {
             ([], [held]) | ([held], []) => {
-                matches!(held, Ty::Ptr { .. }) || foreign_owner(k.program, held, known)
+                matches!(held, Ty::Ptr { .. } | Ty::ExternFn { .. })
+                    || foreign_owner(k.program, held, known)
             }
             _ => false,
         },
@@ -8483,9 +8481,9 @@ fn foreign_loan(
 /// borrow of one place.
 fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     need!(
-        sig.type_params.is_empty() && sig.generic.is_empty(),
+        sig.generic.is_empty() && !sig.type_params.iter().any(|q| q.r#const),
         Rule::CheckForeign,
-        "defined extern functions cannot have generic parameters"
+        "defined extern functions cannot have logical or const parameters"
     );
     need!(
         sig.needs.is_empty(),
@@ -9207,7 +9205,7 @@ fn collect_indices(t: &Ty, out: &mut Vec<Tm>) {
             args.iter().for_each(|e| collect_indices(e, out));
             out.extend(indices.iter().copied());
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             params.iter().for_each(|e| collect_indices(e, out));
             collect_indices(ret, out);
         }
@@ -9279,9 +9277,10 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
                 ret: Box::new(put_indices(ret, vs)),
             }
         }
-        Ty::ExternFn { params, ret } => {
+        Ty::ExternFn { modes, params, ret } => {
             let params = each(params, vs);
             Ty::ExternFn {
+                modes: modes.clone(),
                 params,
                 ret: Box::new(put_indices(ret, vs)),
             }

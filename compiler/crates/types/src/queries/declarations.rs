@@ -305,7 +305,9 @@ pub(super) fn replace_type(t: &Ty, old: &Ty, new: &Ty) -> Ty {
         Ty::Array(t, n) => Ty::Array(Box::new(f(t)), Box::new(f(n))),
         Ty::Slice(t) => Ty::Slice(Box::new(f(t))),
         Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|(m, t)| (*m, f(t))).collect(), Box::new(f(r))),
-        Ty::ExternFn(ps, r) => Ty::ExternFn(ps.iter().map(f).collect(), Box::new(f(r))),
+        Ty::ExternFn(ps, r) => {
+            Ty::ExternFn(ps.iter().map(|(m, t)| (*m, f(t))).collect(), Box::new(f(r)))
+        }
         _ => t.clone(),
     }
 }

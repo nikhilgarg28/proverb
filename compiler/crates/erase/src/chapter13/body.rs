@@ -88,6 +88,10 @@ const FULL: Proj = Proj::Payload {
     field: 0,
 };
 
+/// The parts of tuples that a call wrote to a copy: each part's own place, and
+/// where its new value is.
+type Copied = Vec<(Place, Place)>;
+
 /// A place of the core, lowered.
 enum PlaceL {
     Whole(Place, Ty),
@@ -207,17 +211,41 @@ impl Fx<'_, '_> {
             name: name.to_string(),
             arguments: rts,
         };
-        if let Some(id) = self.callee_ids.get(&key) {
-            return Ok(*id);
-        }
-        self.callees.push(Instance {
+        Ok(self.callee_instance(Instance {
             name: name.to_string(),
             types,
-            key: key.clone(),
+            key,
             evidence,
-        });
-        self.callee_ids.insert(key, self.callees.len() - 1);
-        Ok(self.callees.len() - 1)
+        }))
+    }
+
+    fn callee_instance(&mut self, instance: Instance) -> usize {
+        if let Some(id) = self.callee_ids.get(&instance.key) {
+            return *id;
+        }
+        let id = self.callees.len();
+        self.callee_ids.insert(instance.key.clone(), id);
+        self.callees.push(instance);
+        id
+    }
+
+    /// The function that foreign code calls for the `extern fn` or the
+    /// imported function `name` of the signature `sig`.
+    fn foreign_callee(
+        &mut self,
+        name: &str,
+        sig: &c::FnSig,
+        types: Vec<Ty>,
+        evidence: Vec<c::Ev>,
+    ) -> Result<usize> {
+        if self.cx.body(name).is_none() || !result::converts(self.cx, sig)? {
+            return self.callee(name, types, evidence);
+        }
+        let arguments = types
+            .iter()
+            .map(|t| self.rty(t))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(self.callee_instance(result::instance(name, types, arguments, evidence)))
     }
 
     // ---- places and operands ----
@@ -547,7 +575,11 @@ impl Fx<'_, '_> {
             } => {
                 let types = types.iter().map(|t| self.close(t)).collect();
                 let evidence = evidence.iter().map(|e| self.close_evidence(e)).collect();
-                Some(Operand::Function(self.callee(g, types, evidence)?))
+                let sig = self.read_sig(g);
+                Some(match sig.filter(|sig| sig.c_abi) {
+                    Some(sig) => Operand::ForeignFn(self.foreign_callee(g, &sig, types, evidence)?),
+                    None => Operand::Function(self.callee(g, types, evidence)?),
+                })
             }
         })
     }
@@ -595,6 +627,108 @@ impl Fx<'_, '_> {
             self.arg(*mode, t, a, &mut out)?;
         }
         Ok(out)
+    }
+
+    /// The arguments of a call of `g`, whose signature is `sig` at the call,
+    /// and what to write back after it.
+    fn call_args(&mut self, g: &str, sig: &c::FnSig, args: &[CArg]) -> Result<(Vec<Arg>, Copied)> {
+        let mut back = vec![];
+        if !sig.c_abi {
+            return Ok((self.args(&sig.params, args)?, back));
+        }
+        let declared = self.read_sig(g);
+        let declared = declared.ok_or_else(|| unsupported("a C function with no signature"))?;
+        if sig.params.len() != args.len() {
+            return Err(unsupported("a call with the wrong number of arguments"));
+        }
+        let mut out = vec![];
+        for (((_, (mode, t)), (_, (_, d))), a) in sig.params.iter().zip(&declared.params).zip(args)
+        {
+            if one_address(*mode, d) {
+                self.address_arg(*mode, t, a, &mut out, &mut back)?;
+            } else {
+                self.arg(*mode, t, a, &mut out)?;
+            }
+        }
+        Ok((out, back))
+    }
+
+    /// Lend one place by the one address that a C function takes for it
+    /// ([`one_address`]). A tuple whose parts lie apart is copied for the call.
+    fn address_arg(
+        &mut self,
+        mode: CMode,
+        t: &Ty,
+        a: &CArg,
+        out: &mut Vec<Arg>,
+        back: &mut Copied,
+    ) -> Result<()> {
+        let lent = match a {
+            CArg::Shr { p } | CArg::Mut { p } => match self.place(p)? {
+                PlaceL::Whole(path, pt) if self.rty(&pt)?.is_runtime() => path,
+                PlaceL::Whole(..) | PlaceL::Erased(_) => self.empty_place(),
+                PlaceL::Split(parts, _) => {
+                    self.joined(mode, t, parts.into_iter().flatten().collect(), back)?
+                }
+                PlaceL::Group(bs, _) => match self.read_group(&bs, t)? {
+                    Some(Operand::Read(p)) => p,
+                    _ => self.empty_place(),
+                },
+                _ => return Err(unsupported("lending a part of a value to C")),
+            },
+            CArg::Group { ps, .. } | CArg::Shrs { ps } | CArg::Muts { ps } => {
+                let mut parts = vec![];
+                for p in ps {
+                    match self.place(p)? {
+                        PlaceL::Whole(path, pt) => {
+                            if self.rty(&pt)?.is_runtime() {
+                                parts.push(path);
+                            }
+                        }
+                        PlaceL::Erased(_) => {}
+                        _ => return Err(unsupported("lending parts of a value to C")),
+                    }
+                }
+                self.joined(mode, t, parts, back)?
+            }
+            CArg::Val { .. } => return Err(unsupported("a value where C takes an address")),
+        };
+        out.push(match mode {
+            CMode::Mut => Arg::Mutable(lent),
+            _ => Arg::Shared(lent),
+        });
+        Ok(())
+    }
+
+    /// A place of no bytes, for a value that does not exist at run time.
+    fn empty_place(&mut self) -> Place {
+        let place = Place::local(self.temp(RTy::unit()));
+        self.emit(Stmt::Assign(place.clone(), Value::Use(Operand::Unit)));
+        place
+    }
+
+    /// A tuple of the type `t` with the values of `parts`, which go back to
+    /// their places after a call that may write them.
+    fn joined(
+        &mut self,
+        mode: CMode,
+        t: &Ty,
+        parts: Vec<Place>,
+        back: &mut Copied,
+    ) -> Result<Place> {
+        let rt = self.rty(t)?;
+        if rt == RTy::unit() || !rt.is_runtime() {
+            return Ok(self.empty_place());
+        }
+        let tuple = Place::local(self.temp(rt.clone()));
+        let sid = self.type_id(rt).0;
+        let values = parts.iter().cloned().map(Operand::Read).collect();
+        self.emit(Stmt::Assign(tuple.clone(), Value::Struct(sid, values)));
+        if mode == CMode::Mut {
+            let fields = parts.into_iter().enumerate();
+            back.extend(fields.map(|(i, p)| (p, tuple.clone().then(Proj::Field(i)))));
+        }
+        Ok(tuple)
     }
 
     // A by-value read of a shared tuple reconstructs its nested value.
@@ -800,7 +934,17 @@ impl Fx<'_, '_> {
                 Operand::AlignOf(id)
             })));
         }
-        let args = self.args(&sig.params, args)?;
+        let (args, back) = self.call_args(&g, &sig, args)?;
+        if !back.is_empty() {
+            let result = result_rty(self.cx, &sig.ret)?;
+            let value = self.temp(result);
+            let call = Value::Call(self.callee(&g, types, evs)?, args);
+            self.emit(Stmt::Assign(Place::local(value), call));
+            for (to, from) in back {
+                self.emit(Stmt::Assign(to, Value::Use(Operand::Read(from))));
+            }
+            return Ok(Some(Value::Use(Operand::Read(Place::local(value)))));
+        }
         if let Some(i) = sig.intrinsic {
             let ins: Vec<Ty> = sig.params.iter().map(|q| q.1.1.clone()).collect();
             return self.intrinsic(i, &ins, &sig.ret, args).map(Some);
@@ -2049,7 +2193,10 @@ impl Fx<'_, '_> {
         let FnResult::Places { components } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));
         };
-        let args = self.args(&sig.params, args)?;
+        let (args, back) = self.call_args(&g, &sig, args)?;
+        if !back.is_empty() {
+            return Err(unsupported("a borrow from a copy of a tuple"));
+        }
         let rt = result_rty(self.cx, &sig.ret)?;
         let tmp = self.temp(rt);
         // `via`, `via_mut` (RFC 0107 `ptr.borrow`): the place is at the pointer.
@@ -2590,6 +2737,46 @@ impl<'a, 'p> Fx<'a, 'p> {
         Ok(())
     }
 
+    /// A parameter that foreign code passes as one address ([`one_address`]).
+    fn address_param(
+        &mut self,
+        x: &str,
+        mode: CMode,
+        t: &Ty,
+        params: &mut Vec<Param>,
+    ) -> Result<()> {
+        let rt = self.rty(t)?;
+        let runs = rt.is_runtime();
+        let local = self.new_local(x, if runs { rt } else { RTy::unit() });
+        params.push(Param {
+            local,
+            mode: super::link::mode(mode),
+            limits: None,
+        });
+        let bind = match runs {
+            true => Bind::Place(Place::local(local), t.clone()),
+            false => Bind::Erased(t.clone()),
+        };
+        self.names.insert(x.to_string(), bind);
+        Ok(())
+    }
+
+    /// The parameters of a function of the signature `closed`, which is
+    /// `declared` at the type arguments here.
+    fn param_of(
+        &mut self,
+        declared: &c::FnSig,
+        closed: &c::FnSig,
+        i: usize,
+        params: &mut Vec<Param>,
+    ) -> Result<()> {
+        let (x, (mode, t)) = &closed.params[i];
+        if declared.c_abi && one_address(*mode, &declared.params[i].1.1) {
+            return self.address_param(x, *mode, t, params);
+        }
+        self.param(x, *mode, t, params)
+    }
+
     /// The lowered function.
     fn finish(
         self,
@@ -2641,7 +2828,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
             r#trait, member, ..
         } => return shared::lower_thunk(cx, inst, r#trait, member),
         InstanceKey::Glue(_) => return lower_glue(cx, inst),
-        InstanceKey::CResult(_) => return result::lower(cx, inst),
+        InstanceKey::CResult { .. } => return result::lower(cx, inst),
         InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
         InstanceKey::SharedNamedGlue(..) | InstanceKey::SharedTupleGlue(_) => {
             return shared::lower_shared_glue(cx, inst);
@@ -2662,9 +2849,9 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     fx.evs = evs;
     let mut params = vec![];
     let limits = limits(cx.st, &sig.needs);
-    for (x, (mode, t)) in &closed.params {
+    for (i, (x, (mode, t))) in closed.params.iter().enumerate() {
         let first = params.len();
-        fx.param(x, *mode, t, &mut params)?;
+        fx.param_of(&sig, &closed, i, &mut params)?;
         if *mode == CMode::Val
             && let Some((_, limits)) = limits.iter().find(|(y, _)| y == x)
             && let RTy::Int {
@@ -2697,6 +2884,14 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         crate::Linkage::Internal
     };
     Ok(fx.finish(instance_name(inst), linkage, params, result, body))
+}
+
+/// Whether a C function takes one address for a parameter of the declared type
+/// `t`, whatever that type is at a call (`foreign.callback`): behind `&` and
+/// `&mut`, one of a type parameter, which may have no bytes, or a tuple, of which
+/// a function of Proverb takes the address of each part.
+fn one_address(mode: CMode, t: &Ty) -> bool {
+    mode != CMode::Val && matches!(t, Ty::Param { .. } | Ty::Tuple { .. })
 }
 
 // Runtime implementations of the trusted, bodyless declarations
