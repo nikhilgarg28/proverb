@@ -336,12 +336,12 @@ int main(int argc, char **argv) {
             "uint8_t last_y(const Point *all, size_t all_len);",
             "void move_to(Point *p, int64_t x);",
             "size_t text_length(const char *name, size_t name_len);",
-            "Point *same(Point * p);",
+            "Point *same(Point *p);",
             "void at_least(const uint8_t *t, size_t t_len, size_t n);",
             "  size_t start;\n  ptrdiff_t shift;",
             "  size_t * next;",
             "typedef size_t Count;",
-            "size_t *sizes(size_t *n, const size_t *all, size_t all_len, ptrdiff_t by, ptrdiff_t * * at, uint64_t w);",
+            "size_t *sizes(size_t *n, const size_t *all, size_t all_len, ptrdiff_t by, ptrdiff_t **at, uint64_t w);",
             "typedef struct Slice_usize { const size_t *ptr; size_t len; } Slice_usize;",
             "void odd_names(const uint8_t *t, size_t t_len, uint8_t int_, uint8_t x_len, const uint8_t *x_, size_t x__len);",
         ] {
@@ -488,6 +488,82 @@ int main(void) {
                 "header",
                 true,
             );
+        }
+    }
+}
+
+const OWNED: &str = r#"
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+pub struct Parser { depth: u32, seen: usize }
+pub enum Mode { Fast, Slow(u64) }
+#[derive(Copy)] pub extern struct Point { pub x: u32, pub y: u32 }
+pub extern fn parser_new(depth: u32) -> Box<Parser> needs(&Heap, &Abort) {
+    Box::new(Parser { depth, seen: 0 })
+}
+pub extern fn parser_feed(p: &mut Parser, text: &[u8]) -> usize { p.seen = text.len(); p.seen }
+pub extern fn parser_free(p: Box<Parser>) -> u32 { p.into_inner().depth }
+pub extern fn parser_try(ok: bool) -> Option<Box<Parser>> needs(&Heap, &Abort) {
+    if ok { Some(Box::new(Parser { depth: 7, seen: 0 })) } else { None }
+}
+pub extern fn parser_drop(p: Option<Box<Parser>>) -> u32 {
+    match p { Some(b) => { b.into_inner().depth } None => { 0 } }
+}
+pub extern fn point_new(x: u32) -> Box<Point> needs(&Heap, &Abort) { Box::new(Point { x, y: 1 }) }
+pub extern fn point_free(p: Box<Point>) -> u32 { p.into_inner().x }
+pub extern fn mode_new() -> Box<Mode> needs(&Heap, &Abort) { Box::new(Mode::Slow(3)) }
+pub extern fn mode_free(m: Box<Mode>) -> u64 {
+    match m.into_inner() { Mode::Fast => { 0 } Mode::Slow(n) => { n } }
+}
+pub extern fn same_address(p: Option<Ptr<Point>>) -> Option<Ptr<Point>> { p }
+pub extern fn has_address(p: Option<Ptr<u8>>) -> bool {
+    match p { Some(_) => { true } None => { false } }
+}
+"#;
+
+#[test]
+fn c_callers_own_objects_of_proverb() {
+    let ir = compile(OWNED, 1);
+    for backend in ["c", "cranelift", "llvm"] {
+        let build = Build::new();
+        if backend != "c" {
+            build.native_library(&ir, backend == "llvm");
+        } else {
+            build.library(&ir);
+        }
+        build.caller(
+            r#"#include "library.h"
+int main(void) {
+  struct Parser *p = parser_new(9);
+  if (parser_feed(p, (const uint8_t *)"text", 4) != 4) return 1;
+  if (parser_free(p) != 9) return 2;
+  if (parser_try(false) || parser_drop(NULL) != 0) return 3;
+  p = parser_try(true);
+  if (!p || parser_drop(p) != 7) return 4;
+  Point *at = point_new(5);
+  if (at->x != 5 || at->y != 1) return 5;
+  at->x = 6;
+  if (same_address(at) != at || same_address(NULL)) return 6;
+  if (point_free(at) != 6) return 7;
+  if (mode_free(mode_new()) != 3) return 8;
+  uint8_t byte = 0;
+  if (!has_address(&byte) || has_address(NULL)) return 9;
+  return 0;
+}
+"#,
+        );
+        let header = fs::read_to_string(build.0.join("library.h")).unwrap();
+        for line in [
+            "struct Parser;",
+            "struct Parser *parser_new(uint32_t depth);",
+            "uint32_t parser_free(struct Parser *p);",
+            "struct Parser *parser_try(bool ok);",
+            "uint32_t parser_drop(struct Parser *p);",
+            "Point *point_new(uint32_t x);",
+            "uint64_t mode_free(struct Mode *m);",
+            "Point *same_address(Point *p);",
+        ] {
+            assert!(header.contains(line), "{line}\n{header}");
         }
     }
 }

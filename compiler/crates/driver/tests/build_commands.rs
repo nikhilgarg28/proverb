@@ -5184,8 +5184,8 @@ fn main() -> u32 {{
     let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
     for line in [
         "struct list;\n",
-        "struct list *pushed(struct list * v, int32_t x);",
-        "size_t finish(struct list * v);",
+        "struct list *pushed(struct list *v, int32_t x);",
+        "size_t finish(struct list *v);",
     ] {
         assert!(header.contains(line), "no `{line}` in\n{header}");
     }
