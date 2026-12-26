@@ -156,12 +156,19 @@ impl Lower<'_, '_> {
         // the memory at an address is used where it is
         let copies = || {
             (asm.memory.iter().zip(&shape.memory)).filter_map(|m| match m {
-                (AsmMemory::Place { place, written }, AsmOperand::Copied { slot, .. }) => {
+                (AsmMemory::Place { place, written, .. }, AsmOperand::Copied { slot, .. }) => {
                     Some((place, *written, slot))
                 }
                 _ => None,
             })
         };
+        for m in asm.memory.iter().zip(&shape.memory) {
+            if let (AsmMemory::Place { place, .. }, &AsmOperand::Home { at, .. }) = m {
+                let (address, _) = self.place(place);
+                let flags = MemFlagsData::new();
+                self.b.ins().store(flags, address, frame, at as i32);
+            }
+        }
         for (place, _, slot) in copies() {
             let (address, _) = self.place(place);
             let copy = self.b.ins().iadd_imm_u(frame, i64::from(slot.at));

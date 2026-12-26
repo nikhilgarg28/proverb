@@ -451,7 +451,8 @@ inductive Args where
 
 def forms : List (String × String × Args) :=
   [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
-   ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
+   ("final", "FinalExpr", .exprs 1 1), ("operand", "OperandExpr", .exprs 1 1),
+   ("held", "HeldExpr", .exprs 1 1),
    ("assume", "AssumeExpr", .exprs 1 1), ("decide", "DecideExpr", .exprs 1 1),
    ("classical", "ClassicalExpr", .exprs 1 1),
    -- counted where the names are resolved (`logic.strategy.names`)

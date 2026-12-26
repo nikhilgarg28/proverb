@@ -462,6 +462,24 @@ structure NeedsParam (LT : Type) where
   /-- `ptr x.w`: the entry is the pointer of the field `w` of what the
   parameter `x` lends, or of all of it (`core.place.ptr.param`). -/
   place : Option (String × List String) := none
+  /-- `form x`: the entry is the form of what a call passes for the parameter
+  `x` (`core.asm.form`). -/
+  form : Option String := none
+
+/-- What an instruction's operand is (`core.asm.form`): a register by its
+number, a place in memory by its address, or a constant by its bits. -/
+inductive OperandForm (Tm : Type) where
+  | register (n : Nat)
+  | memory (a : Tm)
+  | constant (n : Nat)
+
+/-- The number whose bits are those of the constant's bytes, in the order of
+memory from the lowest (`core.asm.form`). -/
+def Const.bits : Const → Option Nat
+  | .int v w _ _ => some (v % (2 ^ w : Nat)).toNat
+  | .bool b => some b.toNat
+  | .char n => some n
+  | .unit | .str _ => none
 
 /-- A bound `I<U..; t..>`: a trait, its arguments after the receiver and
 its logical indices, which may name the bounded parameter and the others in
@@ -630,6 +648,14 @@ structure Register where
   `asm.block`). -/
   flag : Bool := false
   deriving Repr, DecidableEq, Inhabited
+
+/-- The number that instructions encode the register by (`core.asm.form`): the
+one in its name, but for eight of x86-64. A flag has none. -/
+def Register.number (r : Register) : Option Nat :=
+  if r.flag then none else
+  match ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"].findIdx? (· == r.name) with
+  | some n => if r.arch == "x86_64" then some n else none
+  | none => (String.ofList (r.name.toList.dropWhile fun c => !c.isDigit)).toNat?
 
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
 (`core.syntax.functions`). A function with the C ABI says so

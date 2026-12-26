@@ -139,7 +139,7 @@ pub fn rejection<'a>(
                 crate::codes::COMPILER_BUG_HELP,
             );
         }
-        Some(Why::Strategy(_)) | None => {}
+        Some(Why::Strategy(_) | Why::False) | None => {}
     }
     let decl = match &e.cause {
         Some(Cause::ErasedCycle(caller)) => caller,
@@ -283,6 +283,34 @@ pub fn rejection<'a>(
         let d = d.help(format!(
             "write `{register}.u{bits}()` to take its lowest {bits} bits"
         ));
+        return Ok((f.file, d));
+    }
+    if let Some(Cause::Hole(id)) = &e.cause
+        && let Some(asked) = f.origins.forms.get(id)
+    {
+        let at = tree.node(asked.node.0);
+        let call = at.parent().and_then(|args| args.parent());
+        let callee = call.and_then(|call| call.children().find(|c| !c.is_token()));
+        let instruction = callee.map_or("this instruction", |f| f.text(text));
+        // a condition that no constant meets says nothing about this one
+        let number = match asked.constant {
+            Some(n) if !matches!(e.why.as_deref(), Some(Why::False)) => {
+                format!(", and {n} does not fit")
+            }
+            _ => String::new(),
+        };
+        let mut d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!("`{instruction}` needs `{}`{number}", asked.condition),
+            at.span(),
+            asked.is,
+        );
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        let d = d.help(
+            "Pass an operand that the instruction has an encoding for, such as a register that holds the value.",
+        );
         return Ok((f.file, d));
     }
     if let Some(Cause::Hole(id)) = &e.cause

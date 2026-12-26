@@ -57,7 +57,7 @@ impl Emit<'_> {
         };
         for (n, m) in asm.memory.iter().enumerate() {
             let (p, written) = match m {
-                AsmMemory::Place { place, written } => (place, *written),
+                AsmMemory::Place { place, written, .. } => (place, *written),
                 AsmMemory::Address { text, ty } => {
                     operands.push(address_operand(&asm.arch, text, layouts[ty.0].size));
                     // the instructions may use any memory that has an address

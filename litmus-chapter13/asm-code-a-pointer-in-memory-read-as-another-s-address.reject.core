@@ -136,6 +136,33 @@ fn size(s: usize) -> (result: val ());
 #[instruction(x86_64, "set32 {d:32}, {s}")]
 fn set32<R>(d: &mut Reg<R, u64>, s: u32) -> (result: val (); h: Eq.{1} Bool cases final d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
 
+#[instruction(x86_64, "formval {s}")]
+fn formval(s: u64; q: Form = form s) -> (result: val ());
+
+#[instruction(x86_64, "formu32 {s}")]
+fn formu32(s: u32; q: Form = form s) -> (result: val ());
+
+#[instruction(x86_64, "formi32 {s}")]
+fn formi32(s: i32; q: Form = form s) -> (result: val ());
+
+#[instruction(x86_64, "formbool {s}")]
+fn formbool(s: bool; q: Form = form s) -> (result: val ());
+
+#[instruction(x86_64, "formreg {d}")]
+fn formreg<R>(d: &mut Reg<R, u64>; q: Form = form d) -> (result: val ());
+
+#[instruction(x86_64, "formmem {d}")]
+fn formmem(d: &mut Mem<u64>; q: Form = form d) -> (result: val ());
+
+#[instruction(x86_64, "ownaddr {d}")]
+fn ownaddr(d: &mut Mem<u64>; q: Form = form d, h: Form.rec.{1} (fun _: Form => Sort 0) (fun _: Nat => True) (fun _: Nat => Eq.{1} Nat #0 #0) (fun _: Nat => True) q) -> (result: val ());
+
+#[instruction(x86_64, "noconst {s}")]
+fn noconst(s: u64; q: Form = form s, h: Form.rec.{1} (fun _: Form => Sort 0) (fun _: Nat => True) (fun _: Nat => True) (fun _: Nat => False) q) -> (result: val ());
+
+#[instruction(x86_64, "onemem {d}, {s}")]
+fn onemem(d: &mut Mem<u64>, s: u64; q: Form = form d, r: Form = form s, h: Form.rec.{1} (fun _: Form => Sort 0) (fun _: Nat => True) (fun _: Nat => Form.rec.{1} (fun _: Form => Sort 0) (fun _: Nat => True) (fun _: Nat => False) (fun _: Nat => True) r) (fun _: Nat => True) q) -> (result: val ());
+
 #[instruction(x86_64, "jlow {s}, {to}", jump to)]
 fn jlow(s: u32) -> (result: val !);
 

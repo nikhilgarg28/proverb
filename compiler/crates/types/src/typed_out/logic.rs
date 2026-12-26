@@ -876,6 +876,7 @@ impl<'a> Emit<'a> {
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),
             K::SnapExpr => return self.snap_value(n),
+            K::OperandExpr => return self.operand_form(n),
             K::Hole => return self.hole(n),
             K::IndexExpr => return self.logic_index(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
@@ -1381,14 +1382,37 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// `x.ptr()` in logical code.
-    fn pointer_term(&mut self, place: Node<'a>) -> R<t::ExprKind> {
+    /// A place that logical code speaks of without reading it.
+    fn named_place(&mut self, place: Node<'a>) -> R<Box<t::Expr>> {
         let was = std::mem::replace(&mut self.logic, false);
         let outside = std::mem::replace(&mut self.term_index, true);
         let place = self.expr(place);
         self.term_index = outside;
         self.logic = was;
-        let place = Box::new(place?);
+        Ok(Box::new(place?))
+    }
+
+    /// `operand!(x)`.
+    fn operand_form(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Some(place) = n.children().find(|c| !c.is_token()) else {
+            return unsupported(n, "`operand!` of nothing");
+        };
+        let place = self.named_place(place)?;
+        let ty = self.expr_ty(n)?;
+        if let t::ExprKind::Local(x) = place.kind {
+            self.forms.push((x, ty));
+        }
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Form(place),
+        })
+    }
+
+    /// `x.ptr()` in logical code.
+    fn pointer_term(&mut self, place: Node<'a>) -> R<t::ExprKind> {
+        let place = self.named_place(place)?;
         let (mut root, mut path) = (&*place, vec![]);
         while let t::ExprKind::Field { base, field } = &root.kind {
             path.push(field.clone());

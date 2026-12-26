@@ -1051,6 +1051,10 @@ impl<'a, 'k> Scope<'a, 'k> {
         }
         let mut found = vec![];
         let mut facts = super::search::facts_in_scope(self.k, st, self.l);
+        // `C(n) = C(m)` states `n = m`, as where a match reads back a value
+        // that the code has just built.
+        let integers = super::search::integers_of_equations(self.k, st, self.l, &facts);
+        facts.extend(integers);
         self.address_facts(st, &mut facts);
         for (h, p) in facts {
             let mut states = comparisons(st, h, p);

@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: `add` needs `imm32(operand!(s))`, and 2147483648 does not fit
+ --> app/main.prvb:3:42
+  |
+3 |     asm x86_64 [rax = 1] { add(&mut rax, 2147483648); rax.get() }
+  |                                          ^^^^^^^^^^ a constant
+help: Pass an operand that the instruction has an encoding for, such as a register that holds the value.
+

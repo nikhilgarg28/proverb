@@ -73,6 +73,45 @@ pub(super) fn named(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<(usize, Vec<String>)
         .collect()
 }
 
+/// The parameters of the instruction `f` whose form its signature names, as
+/// [`named`] gives those of the pointers, each with the type `Operand`.
+pub(super) fn formed(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<(usize, String)> {
+    let params = f.params.iter().filter(|p| !t::is_evidence(&d.tys, p.ty));
+    let params: Vec<t::LocalId> = params.map(|p| p.local).collect();
+    let operand = |ty: &t::TyId| match &d.tys[ty.0 as usize] {
+        t::Ty::Adt { path, .. } => Some(d.path_of(*path).to_owned()),
+        _ => None,
+    };
+    let forms = f.forms.iter();
+    forms
+        .filter_map(|(x, ty)| Some((params.iter().position(|y| y == x)?, operand(ty)?)))
+        .collect()
+}
+
+/// The name of the form of the parameter `x` in a signature.
+pub(super) fn form_name(x: &str) -> String {
+    format!("operand!({x})")
+}
+
+/// The `needs` entry for the form of the parameter `x` (`core.asm.form`).
+pub(super) fn form_entry(x: &str, ty: c::LogicalTy) -> c::NeedsParam {
+    c::NeedsParam {
+        name: form_name(x),
+        ty,
+        place: None,
+        form: Some(x.to_owned()),
+    }
+}
+
+/// `q.addr()` as a number, for the name `q` of a pointer.
+pub(super) fn address_number(q: &str) -> c::TmTree {
+    let at = c::tree::app(
+        c::tree::c("Ptr.virtual", &[]),
+        c::TmTree::Var { x: q.to_owned() },
+    );
+    c::tree::int_model_of(64, false, at)
+}
+
 /// The `needs` entries for the pointers that the signature of `f` names.
 pub(super) fn entries(st: &mut Store, f: &t::FnDecl, names: &[String]) -> Vec<c::NeedsParam> {
     let pointer = c::tree::id(st, &c::tree::c("Ptr", &[]));
@@ -82,6 +121,7 @@ pub(super) fn entries(st: &mut Store, f: &t::FnDecl, names: &[String]) -> Vec<c:
             name: written(x, way.iter().map(String::as_str)),
             ty: c::LogicalTy::Ty { r#type: pointer },
             place: Some((x.clone(), way.clone())),
+            form: None,
         }
     };
     f.pointers.iter().map(entry).collect()

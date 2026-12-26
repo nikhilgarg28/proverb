@@ -381,6 +381,7 @@ kinds! {
         PermEntry,
         CaptureList,
         Capture,
+        OperandExpr,
     }
     selected {
         // the text of a branch that an `if cfg!(..)` leaves out (`cfg.helpers`)

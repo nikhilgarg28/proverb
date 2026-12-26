@@ -1,13 +1,13 @@
 //! Asm blocks as functions of their own, for a backend without an assembler.
 //!
 //! Such a backend stores what goes in into a frame of 8-byte slots, one per
-//! register in the order of [`Asm::registers`], and after them a copy of each
-//! place in memory that the lines name, calls the block's function with the frame's address, and
-//! reads what comes out from the same slots. A
-//! backend with an assembler compiles the functions, with the statement it
+//! register in the order of [`Asm::registers`], and after them each place in
+//! memory that the lines name, as a copy or by its address, calls the block's
+//! function with the frame's address, and reads what comes out from the same
+//! slots. A backend with an assembler compiles the functions, with the statement it
 //! has for a block (`asm.exact`). So the lines run the same everywhere.
 use crate::{Result, native_layout::Layout};
-use proverb_erase::{Asm, AsmMemory, Function, Place, Program, Root, Stmt, Value};
+use proverb_erase::{Asm, AsmMemory, Function, Place, Program, Stmt, Value};
 use std::collections::BTreeMap;
 
 /// Bytes of a register's slot in the frame.
@@ -40,6 +40,10 @@ pub struct AsmFrame<'a> {
 pub enum AsmOperand {
     /// A place of the program, of which the frame has a copy.
     Copied { slot: AsmSlot, written: bool },
+    /// A place that the lines need itself, of `size` bytes. The frame has its
+    /// address at `at`. The function needs a register for it that the block
+    /// leaves alone.
+    Home { at: u32, size: u32, written: bool },
     /// The memory at an address, as the lines have it ([`address_operand`]).
     Address(String),
 }
@@ -67,7 +71,20 @@ impl<'a> AsmFrame<'a> {
     pub fn new(p: &Program, layouts: &[Layout], f: &Function, asm: &'a Asm) -> Self {
         let mut bytes = asm.registers.len() as u32 * ASM_SLOT_BYTES;
         let operands = asm.memory.iter().map(|m| match m {
-            AsmMemory::Place { place, written } => {
+            AsmMemory::Place {
+                place,
+                written,
+                home,
+            } if *home || reached_by_address(f, asm, place) => {
+                let at = bytes;
+                bytes += ASM_SLOT_BYTES;
+                AsmOperand::Home {
+                    at,
+                    size: layouts[p.place_ty(f, place).0].size,
+                    written: *written,
+                }
+            }
+            AsmMemory::Place { place, written, .. } => {
                 let layout = &layouts[p.place_ty(f, place).0];
                 let at = bytes;
                 bytes += layout.size.next_multiple_of(ASM_SLOT_BYTES);
@@ -98,7 +115,8 @@ impl<'a> AsmFrame<'a> {
             .map(|r| (&r.name, r.input.is_some(), r.output.is_some(), r.changed))
             .collect();
         let memory = self.memory.iter().map(|m| match m {
-            AsmOperand::Copied { slot, written } => Ok((slot.size, slot.align, *written)),
+            AsmOperand::Copied { slot, written } => Ok((slot.size, Some(slot.align), *written)),
+            AsmOperand::Home { size, written, .. } => Ok((*size, None, *written)),
             AsmOperand::Address(text) => Err(text),
         });
         let memory: Vec<_> = memory.collect();
@@ -108,30 +126,13 @@ impl<'a> AsmFrame<'a> {
     }
 }
 
-/// A block that is a function works on copies of the places it names. So none
-/// of them may be memory that it can also reach by an address, which the
-/// program has taken (`core.asm.mem.together`).
-fn copies_are_enough(f: &Function, asm: &Asm) -> Result<()> {
+/// Whether the block can also reach the variable of `place` by an address,
+/// which the program has taken (`core.asm.mem.together`). A copy would then
+/// be another place than the one at that address.
+fn reached_by_address(f: &Function, asm: &Asm, place: &Place) -> bool {
     let by_address = |m: &AsmMemory| matches!(m, AsmMemory::Address { .. });
-    if !asm.memory.iter().any(by_address) {
-        return Ok(());
-    }
-    let taken = |root: &Root| {
-        let has = |s: &Stmt| matches!(s, Stmt::Assign(_, Value::Address(Place { root: r, .. })) if r == root);
-        f.statements.iter().any(has)
-    };
-    for m in &asm.memory {
-        if let AsmMemory::Place { place, .. } = m
-            && taken(&place.root)
-        {
-            return Err(
-                "asm code that names a variable and also reaches it by its address, \
-                 which only an optimized build can compile yet"
-                    .into(),
-            );
-        }
-    }
-    Ok(())
+    let taken = |s: &Stmt| matches!(s, Stmt::Assign(_, Value::Address(p)) if p.root == place.root);
+    asm.memory.iter().any(by_address) && f.statements.iter().any(taken)
 }
 
 /// The blocks in these functions, by the name of their function.
@@ -149,9 +150,6 @@ pub fn asm_blocks(
         .collect();
     if blocks.is_empty() {
         return Ok(BTreeMap::new());
-    }
-    for (f, asm) in &blocks {
-        copies_are_enough(f, asm)?;
     }
     let layouts = crate::native_layout::layouts(p)?;
     let frames = blocks

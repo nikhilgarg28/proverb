@@ -371,6 +371,7 @@ fn binders_mut(sig: &mut super::FnSig) -> impl Iterator<Item = &mut String> {
             [&mut n.name]
                 .into_iter()
                 .chain(n.place.as_mut().map(|at| &mut at.0))
+                .chain(n.form.as_mut())
         }))
         .chain([&mut sig.result])
         .chain(sig.gives.iter_mut().map(|g| &mut g.0))
@@ -7706,6 +7707,14 @@ impl<'p> Kernel<'p> {
         p.structs.iter().find(|d| &d.name == r)?.register.as_ref()
     }
 
+    /// Whether the type is that of a register, which one or not.
+    pub(super) fn in_register(&self, st: &mut Store, t: &Ty) -> bool {
+        let Ty::Named { name, .. } = self.norm_ty(st, t) else {
+            return false;
+        };
+        (self.program.enums.iter()).any(|d| d.name == name && d.in_register)
+    }
+
     /// What an operand in memory of the type holds, and the variant that says
     /// so (`core.asm.mem`).
     pub(super) fn memory(&self, st: &mut Store, t: &Ty) -> Option<(Ty, &str)> {
@@ -7729,6 +7738,43 @@ impl<'p> Kernel<'p> {
             return None;
         };
         (d.in_memory && d.union && nothing.is_empty() && *x == q.name).then(|| (held.clone(), &**v))
+    }
+
+    /// The form of an operand as a value of the type `a`, which is declared as
+    /// `foundation::arch::Operand` is: an inductive type of the constructors
+    /// `Register`, `Memory` and `Constant`, each of one `Nat`
+    /// (`core.asm.form`, `Logic.form`). `None` for another type.
+    pub(super) fn form(&self, st: &mut Store, a: &LogicalTy, f: super::OperandForm) -> Option<Tm> {
+        use super::OperandForm::{Constant, Memory, Register};
+        let LogicalTy::Ty { r#type } = a else {
+            return None;
+        };
+        let View::Const { name, .. } = st.tm_view(*r#type) else {
+            return None;
+        };
+        let ind = self.inductive(st.name(name))?;
+        let is = |t: &Term, x: &str| matches!(t, Term::Constant { name, levels } if name == x && levels.is_empty());
+        let number = |t: &Term| matches!(t, Term::Pi { domain, body } if is(domain, "Nat") && is(body, &ind.name));
+        let [register, memory, constant] = &ind.ctors[..] else {
+            return None;
+        };
+        for (k, of) in [
+            (register, "Register"),
+            (memory, "Memory"),
+            (constant, "Constant"),
+        ] {
+            let named = (k.name.strip_prefix(&ind.name)).and_then(|k| k.strip_prefix('.'));
+            if ind.params != 0 || named != Some(of) || !number(&k.r#type) {
+                return None;
+            }
+        }
+        let (k, n) = match f {
+            Register(n) => (register, mk::nat(st, u128::from(n))),
+            Memory(a) => (memory, a),
+            Constant(n) => (constant, mk::nat(st, n)),
+        };
+        let k = c(st, &k.name, &[]);
+        Some(app(st, k, n))
     }
 
     // -- Addresses (`core.place.ptr`) ---------------------------------------

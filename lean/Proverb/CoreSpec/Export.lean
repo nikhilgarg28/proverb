@@ -153,17 +153,21 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
 deriving instance ToJson, FromJson for LabelHead
 deriving instance ToJson, FromJson for NeedsParam
 
-/-- An entry that is no pointer of a parameter's place is written without the
-field, so programs that name none keep their form. -/
+/-- An entry that is no pointer of a parameter's place, or no form of an
+operand, is written without the field, so programs that name none keep their
+form. -/
 instance (priority := high) {L : Type} [ToJson L] : ToJson (NeedsParam L) where
-  toJson q := match instToJsonNeedsParam.toJson q, q.place with
-    | .obj kvs, none => .obj (kvs.erase "place")
-    | j, _ => j
+  toJson q := match instToJsonNeedsParam.toJson q with
+    | .obj kvs =>
+      let kvs := if q.place.isNone then kvs.erase "place" else kvs
+      .obj (if q.form.isNone then kvs.erase "form" else kvs)
+    | j => j
 
 instance (priority := high) {L : Type} [FromJson L] : FromJson (NeedsParam L) where
   fromJson? j := match j with
     | .obj kvs =>
-      instFromJsonNeedsParam.fromJson? (.obj (if kvs.contains "place" then kvs else kvs.insert "place" .null))
+      let given (k : String) (kvs) := if kvs.contains k then kvs else kvs.insert k .null
+      instFromJsonNeedsParam.fromJson? (.obj (given "place" (given "form" kvs)))
     | _ => instFromJsonNeedsParam.fromJson? j
 
 deriving instance ToJson, FromJson for Stmt, TyParam, Result

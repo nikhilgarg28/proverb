@@ -9,8 +9,10 @@
 
 use super::check::{Chk, CoreError, Rule};
 use super::kernel::Kernel;
+use super::terms::{Terms, View, bound_below, name_occurrences};
 use super::{
-    Arg, FnResult, FnSig, Instruction, MemAddr, Operand, Place, RVal, Register, Stmt, Target, Ty,
+    Arg, FnResult, FnSig, Instruction, LogicalTy, MemAddr, Mode, Operand, OperandForm, Place, RVal,
+    Register, Stmt, Target, Tm, Ty,
 };
 use proverb_store::terms::Store;
 
@@ -49,6 +51,103 @@ pub(super) fn instruction_sig(sig: &FnSig, body: bool) -> Chk<()> {
         ));
     }
     Ok(())
+}
+
+/// The entries `form x` of a signature (`core.asm.form`): only an instruction
+/// has them, one for each operand at most, of the type of forms and for an
+/// operand in a register or in memory.
+pub(super) fn forms_sig(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
+    let fault = |detail: String| Err(CoreError::new(Rule::AsmForm, detail));
+    let entries: Vec<_> = (sig.needs.iter())
+        .filter_map(|q| Some((q.form.as_ref()?, &q.ty)))
+        .collect();
+    for (n, (x, ty)) in entries.iter().enumerate() {
+        if sig.instruction.is_none() {
+            return fault("the form of an operand for a function that is no instruction".into());
+        }
+        if entries[..n].iter().any(|(y, _)| y == x) {
+            return fault("two entries for the form of one operand".into());
+        }
+        if k.form(st, ty, OperandForm::Register(0)).is_none() {
+            return fault(format!("the form of {x} is of another type"));
+        }
+        let Some((_, (m, t))) = sig.params.iter().find(|p| &p.0 == *x) else {
+            return fault(format!("no operand {x}"));
+        };
+        let operand = match m {
+            Mode::Val => true,
+            Mode::Mut if k.in_register(st, t) => true,
+            _ => k.memory(st, t).is_some(),
+        };
+        if !operand {
+            return fault(format!("{x} is no operand in a register or in memory"));
+        }
+    }
+    Ok(())
+}
+
+/// Whether an instruction asks for the address of its operand `x`
+/// (`core.asm.form.home`): whether something in its contract reads the form
+/// of `x` as more than a register, a place or a constant. This goes by how the
+/// contract is written, so it can say yes where a conversion would show that
+/// the address does not matter. A port of `asksForAddress` of
+/// `lean/Proverb/CoreSpec/Erase.lean`.
+pub fn asks_for_address(st: &Store, sig: &FnSig, x: &str) -> bool {
+    let types = || {
+        let needs = sig.needs.iter().map(|q| &q.ty);
+        needs.chain(sig.gives.iter().map(|g| &g.1))
+    };
+    sig.needs.iter().any(|q| {
+        let (Some(y), LogicalTy::Ty { r#type: forms }) = (&q.form, &q.ty) else {
+            return false;
+        };
+        let View::Const { name, .. } = st.tm_view(*forms) else {
+            return false;
+        };
+        let recursor = format!("{}.rec", st.name(name));
+        let read = |ty: &LogicalTy| {
+            let LogicalTy::Ty { r#type } = ty else {
+                return false;
+            };
+            let mut names = vec![];
+            name_occurrences(st, *r#type, &mut names);
+            let all = names.iter().filter(|n| **n == q.name).count();
+            all != forms_not_read(st, &recursor, &q.name, *r#type)
+        };
+        y == x && types().any(read)
+    })
+}
+
+/// How often `q` is only taken apart by a `match`, a use of `recursor`, whose
+/// arm for `Memory` leaves out the address.
+fn forms_not_read(st: &Store, recursor: &str, q: &str, t: Tm) -> usize {
+    let go = |t| forms_not_read(st, recursor, q, t);
+    let applied = |t| match st.tm_view(t) {
+        View::App { f, a } => Some((f, a)),
+        _ => None,
+    };
+    // `f` is `rec R register memory constant`
+    let taken = |f| {
+        let (f, _) = applied(f)?;
+        let (f, memory) = applied(f)?;
+        let (f, _) = applied(f)?;
+        let (f, _) = applied(f)?;
+        match (st.tm_view(f), st.tm_view(memory)) {
+            (View::Const { name, .. }, View::Lam { body, .. }) => {
+                Some(st.name(name) == recursor && !bound_below(st, body, 1, 0))
+            }
+            _ => None,
+        }
+    };
+    match st.tm_view(t) {
+        View::App { f, a } => {
+            let of_q = matches!(st.tm_view(a), View::Var { x } if st.name(x) == q);
+            go(f) + go(a) + usize::from(of_q && taken(f) == Some(true))
+        }
+        View::Lam { domain, body } | View::Pi { domain, body } => go(domain) + go(body),
+        View::LetE { ty, value, body } => go(ty) + go(value) + go(body),
+        _ => 0,
+    }
 }
 
 /// The block around a statement: its architecture, and its registers in the

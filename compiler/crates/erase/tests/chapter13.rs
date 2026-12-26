@@ -766,6 +766,7 @@ fn proof_edits_preserve_ir_but_row_and_abi_changes_relink() {
                     r#type: c::tree::id(&mut st, &c::tree::c(prop, &[])),
                 },
                 place: None,
+                form: None,
             });
         }
         let mut clean = input.clone();

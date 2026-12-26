@@ -543,8 +543,14 @@ pub struct Asm {
 /// ([`Asm::text`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AsmMemory {
-    /// A place that the lines read, and may write (`core.asm.mem`).
-    Place { place: Place, written: bool },
+    /// A place that the lines read, and may write (`core.asm.mem`). With
+    /// `home`, an instruction asks for its address (`core.asm.form.home`), so
+    /// a backend gives the lines the place itself, and no copy.
+    Place {
+        place: Place,
+        written: bool,
+        home: bool,
+    },
     /// The memory at an address as the assembler writes it, for a value of
     /// the type (`core.asm.mem.at`). A block with one may read and write any
     /// memory whose address the program has taken.

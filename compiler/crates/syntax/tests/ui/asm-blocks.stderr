@@ -39,3 +39,9 @@ error[P0010]: expected the name of the function, found `asm`
 10 | fn asm() {}
    |    ^^^ expected the name of the function
 
+error[P0010]: `operand!` takes a register or an operand
+  --> asm-blocks.prvb:14:34
+   |
+14 |         prove!(no_memory(operand!()));
+   |                                  ^^ no arguments
+

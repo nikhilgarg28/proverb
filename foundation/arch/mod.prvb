@@ -33,4 +33,62 @@ impl Address {
     }
 }
 
+// How an operand stands in an instruction, `operand!(s)`: in the register of
+// that number in its class, in memory at that address, or as a constant with
+// that value (`asm.operand.form`). The compiler knows this type by its
+// declaration.
+#[derive(Logical)]
+pub enum Operand {
+    Register(Nat),
+    Memory(Nat),
+    Constant(Nat),
+}
+
+// What an instruction may ask of the form of an operand. Its contract opens
+// these, as in `@(unfold!(no_constant(operand!(s))))`, so a call knows what is
+// asked of the form that it has.
+pub logic fn no_constant(o: Operand) -> Prop {
+    match o {
+        Operand::Constant(_) => false,
+        _ => true,
+    }
+}
+
+pub logic fn no_memory(o: Operand) -> Prop {
+    match o {
+        Operand::Memory(_) => false,
+        _ => true,
+    }
+}
+
+// In memory, the address is a multiple of `n`.
+pub logic fn mem_aligned(o: Operand, n: Nat) -> Prop {
+    match o {
+        Operand::Memory(a) => a % n === 0,
+        _ => true,
+    }
+}
+
+// `b` is the register after `a`.
+pub logic fn consecutive(a: Operand, b: Operand) -> Prop {
+    match a {
+        Operand::Register(m) => match b {
+            Operand::Register(n) => n === m + 1,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+// Both are in memory, and `b` is `n` bytes after `a`.
+pub logic fn adjacent(a: Operand, b: Operand, n: Nat) -> Prop {
+    match a {
+        Operand::Memory(p) => match b {
+            Operand::Memory(q) => q === p + n,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 pub mod x86_64;

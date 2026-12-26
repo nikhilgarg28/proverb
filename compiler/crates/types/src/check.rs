@@ -7485,6 +7485,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // `snap!(x)`: the snapshot of the place's value, a `Snap<T>`
             // (`logic.capture`)
+            K::OperandExpr => self.operand_form(n),
             K::SnapExpr => match first_expr(n) {
                 Some(e) => {
                     let t = self.check(e, None);

@@ -5,8 +5,8 @@
 use std::ops::Range;
 
 use super::{
-    Body, Closed, Dest, Frame, LogicalParams, R, SourceError, SourceMessage, Unsupported, close,
-    listed_core, payload_place, pointers, root, unsupported,
+    Body, Closed, Dest, Frame, LogicalParams, R, SourceError, SourceMessage, Unsupported, bug,
+    close, listed_core, payload_place, pointers, root, unsupported,
 };
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
@@ -157,6 +157,106 @@ fn labels_to_end(stmts: &[t::Stmt]) -> Vec<usize> {
     out
 }
 
+/// The register that a struct names, as Core has it.
+pub(super) fn register(r: &t::Register) -> c::Register {
+    c::Register {
+        arch: r.arch.clone(),
+        name: r.name.clone(),
+        flag: r.flag,
+    }
+}
+
+/// A proof that the signature of an instruction asks for, about the form of
+/// its operands (`asm.operand.form.contract`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Asked {
+    /// Its place among the proofs that a call passes.
+    entry: usize,
+    /// The last parameter that it speaks of.
+    param: usize,
+    /// It as the signature says it, without `unfold!`.
+    condition: String,
+}
+
+/// What an instruction asks of the operand written at `node`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskedForm {
+    pub node: t::NodeId,
+    /// As the instruction's signature says it, without `unfold!`.
+    pub condition: String,
+    /// What the operand is, in words.
+    pub is: &'static str,
+    /// The number the operand is, where it is a constant.
+    pub constant: Option<u128>,
+}
+
+/// The proofs that the signature of `f` asks for about the form of operands.
+pub(super) fn asked(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Asked> {
+    if f.forms.is_empty() {
+        return vec![];
+    }
+    let proof = |ty: t::TyId| match &d.tys[ty.0 as usize] {
+        t::Ty::Proof(p) => Some(&d.terms[p.0 as usize]),
+        _ => None,
+    };
+    let (proofs, params): (Vec<_>, Vec<_>) =
+        (f.params.iter()).partition(|p| t::is_evidence(&d.tys, p.ty));
+    let tys = (proofs.iter().map(|p| p.ty)).chain(f.needs.iter().map(|q| q.ty));
+    let mut out = vec![];
+    for (entry, ty) in tys.filter(|ty| t::is_evidence(&d.tys, *ty)).enumerate() {
+        let mut last = None;
+        let condition = proof(ty).and_then(|p| said(d, f, p, &mut last));
+        if let (Some(condition), Some(x)) = (condition, last)
+            && let Some(param) = params.iter().position(|p| p.local == x)
+        {
+            out.push(Asked {
+                entry,
+                param,
+                condition,
+            });
+        }
+    }
+    out
+}
+
+/// The condition `e` in words of the source, where it is a call about forms
+/// or several of them with `&&` or `||`. `last` is the last parameter whose
+/// form it names.
+fn said(
+    d: &t::TypedDecl,
+    f: &t::FnDecl,
+    e: &t::Expr,
+    last: &mut Option<t::LocalId>,
+) -> Option<String> {
+    match &e.kind {
+        t::ExprKind::Unfold { call } => said(d, f, call, last),
+        t::ExprKind::Call { callee, args, .. } => {
+            let name = d.path_of(callee.item).rsplit("::").next()?;
+            let args = args.iter().map(|a| said(d, f, a, last));
+            let args = args.collect::<Option<Vec<_>>>()?;
+            Some(format!("{name}({})", args.join(", ")))
+        }
+        t::ExprKind::LogicOp { op, args } => {
+            let op = match op {
+                t::LogicOp::And => " && ",
+                t::LogicOp::Or => " || ",
+                _ => return None,
+            };
+            let args = args.iter().map(|a| said(d, f, a, last));
+            Some(args.collect::<Option<Vec<_>>>()?.join(op))
+        }
+        t::ExprKind::Form(x) => {
+            let t::ExprKind::Local(x) = x.kind else {
+                return None;
+            };
+            *last = Some(x);
+            Some(format!("operand!({})", f.locals[x.0 as usize].name))
+        }
+        t::ExprKind::Lit(t::Lit::Int(n)) => Some(n.clone()),
+        _ => None,
+    }
+}
+
 /// The variant of a register that holds something (`asm.reg`).
 const SET: &str = "Set";
 
@@ -169,18 +269,14 @@ pub(super) fn operands<E: std::borrow::Borrow<t::Expr>>(
     es: &[E],
     args: &mut [c::Arg],
 ) -> R<()> {
-    let mut in_memory = 0;
     for (e, a) in es.iter().zip(args) {
         let (m, p) = match a {
             c::Arg::Val {
                 o: c::Operand::Const { .. },
             }
             | c::Arg::Part { .. }
-            | c::Arg::Addr { .. } => continue,
-            c::Arg::MemAt { .. } => {
-                in_memory += 1;
-                continue;
-            }
+            | c::Arg::Addr { .. }
+            | c::Arg::MemAt { .. } => continue,
             c::Arg::Mut { p } => (c::Mode::Mut, p),
             c::Arg::Shr { p } => (c::Mode::Shr, p),
             c::Arg::Val {
@@ -199,15 +295,8 @@ pub(super) fn operands<E: std::borrow::Borrow<t::Expr>>(
         }
         let p = p.clone();
         *a = c::Arg::Mem { m, p };
-        in_memory += 1;
     }
-    match es.last() {
-        Some(e) if in_memory > 1 => unsupported(
-            e.borrow().node,
-            "an instruction with two operands in memory",
-        ),
-        _ => Ok(()),
-    }
+    Ok(())
 }
 
 impl Body<'_> {
@@ -699,12 +788,13 @@ impl Body<'_> {
     /// (`asm.reg.read`).
     pub(super) fn held(&mut self, e: &t::Expr, register: &t::Expr) -> R<c::Place> {
         let p = self.place(register)?;
-        if !matches!(p, c::Place::Loc { .. }) {
+        let c::Place::Loc { x } = &p else {
             return unsupported(e.node, "reading a register that is not a local");
-        }
+        };
         self.registers.insert(self.next_id, register.node);
         let proof = self.hole();
         let h = self.fresh("h");
+        self.read_registers.insert(x.clone(), format!("{h}.0"));
         let at = std::mem::replace(&mut self.at, e.node);
         self.push(Frame::Select {
             p: p.clone(),
@@ -773,6 +863,125 @@ impl Body<'_> {
             });
         }
         Ok(largs)
+    }
+
+    /// The forms that the signature of the instruction at `path` names, of
+    /// what a call of it passes (`core.asm.form`).
+    pub(super) fn call_forms(
+        &mut self,
+        node: t::NodeId,
+        path: &str,
+        args: &[c::Arg],
+    ) -> R<Vec<c::Tm>> {
+        let mut forms = vec![];
+        for (i, operand) in self.tys.gives_count(path).forms {
+            let Some(arg) = args.get(i) else {
+                return bug(node, "nothing is passed for an operand");
+            };
+            let (form, number) = self.form_of(node, arg)?;
+            let form = c::tree::c(&format!("{operand}.{form}"), &[]);
+            forms.push(self.id(&c::tree::app(form, number)));
+        }
+        Ok(forms)
+    }
+
+    /// Note, for the errors, which of the proofs `largs` that a call of the
+    /// instruction at `path` leaves to search ask for the form of an operand.
+    /// `nodes` are where the arguments are written.
+    pub(super) fn ask_forms(
+        &mut self,
+        path: &str,
+        largs: &[c::LArg],
+        args: &[c::Arg],
+        nodes: &[t::NodeId],
+    ) {
+        for asked in self.tys.gives_count(path).asked {
+            let Some(c::LArg::Term { t }) = largs.get(asked.entry) else {
+                continue;
+            };
+            let hole = c::terms::hole(self.st, *t);
+            let (Some(id), Some(&node)) = (hole, nodes.get(asked.param)) else {
+                continue;
+            };
+            let (is, constant) = match args.get(asked.param) {
+                Some(c::Arg::Val {
+                    o: c::Operand::Const { c },
+                }) => ("a constant", c.bits()),
+                Some(c::Arg::Mem { .. } | c::Arg::MemAt { .. }) => ("in memory", None),
+                _ => ("a register", None),
+            };
+            let form = AskedForm {
+                node,
+                condition: asked.condition,
+                is,
+                constant,
+            };
+            self.asked_forms.insert(id, form);
+        }
+    }
+
+    /// The constructor of `Operand` that the form of `arg` is, and its number.
+    fn form_of(&mut self, node: t::NodeId, arg: &c::Arg) -> R<(&'static str, c::TmTree)> {
+        let nat = c::tree::nat;
+        match arg {
+            c::Arg::Mut { p }
+            | c::Arg::Part { p, .. }
+            | c::Arg::Val {
+                o: c::Operand::Copy { p },
+            } => {
+                let held = p.register_root().and_then(|x| self.owned.get(x));
+                let named = match held {
+                    Some(c::Ty::Named { args, .. }) => args.first(),
+                    _ => None,
+                };
+                let number = match named {
+                    Some(c::Ty::Named { name, .. }) => self.tys.env.registers.get(name).copied(),
+                    _ => None,
+                };
+                match number {
+                    Some(n) => Ok(("Register", nat(n.into()))),
+                    None => unsupported(node, "the form of an operand that is no such register"),
+                }
+            }
+            c::Arg::Mem { p, .. } => {
+                // the pointer of the whole first, so that the alignment of the
+                // whole and the distance of two parts are known of a part
+                if let Some(x) = root(p) {
+                    let whole = c::Place::Loc { x: x.to_owned() };
+                    self.pointer(node, whole);
+                }
+                let q = self.pointer(node, p.clone());
+                Ok(("Memory", pointers::address_number(&q)))
+            }
+            c::Arg::MemAt { at, .. } => {
+                let held = |o: &c::Operand| {
+                    let c::Operand::Copy { p } = o else {
+                        return bug(node, "an address of what is no register");
+                    };
+                    match root(p).and_then(|x| self.read_registers.get(x)) {
+                        Some(y) => {
+                            let y = c::TmTree::Var { x: y.clone() };
+                            Ok(c::tree::int_model_of(64, false, y))
+                        }
+                        None => bug(node, "an address of what no register holds"),
+                    }
+                };
+                let mut sum = held(&at.sum.base)?;
+                if let Some((r, scale)) = &at.sum.index {
+                    let part = c::tree::nat_op("Nat.mul", held(r)?, nat((*scale).into()));
+                    sum = c::tree::nat_op("Nat.add", sum, part);
+                }
+                if at.sum.disp != 0 {
+                    let disp = nat((at.sum.disp as u64).into());
+                    sum = c::tree::nat_op("Nat.add", sum, disp);
+                }
+                Ok(("Memory", c::tree::nat_op("Nat.mod", sum, nat(1 << 64))))
+            }
+            c::Arg::Val {
+                o: c::Operand::Const { c },
+            } if let Some(n) = c.bits() => Ok(("Constant", nat(n))),
+            _ => unsupported(node, "the form of this operand"),
+        }
     }
 
     /// The place of the value `e`, a pointer.

@@ -338,6 +338,10 @@ pub struct FnDecl {
     /// pointer the signature names (`core.place.ptr.param`), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pointers: Vec<(LocalId, Vec<String>)>,
+    /// The parameters of an instruction whose form its signature names, each
+    /// with the type `Operand` (`core.asm.form`), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forms: Vec<(LocalId, TyId)>,
     pub ret: TyId,
     /// An accessor's result mode, `-> &T` or `-> &mut T` (`fn.accessor`):
     /// its body yields a place. `val` for every other function.
@@ -1351,6 +1355,9 @@ pub enum ExprKind {
     /// `x.ptr()` in logical code: the pointer of the place `x`
     /// (`asm.mem.address`).
     Pointer(Box<Expr>),
+    /// `operand!(x)`: how the operand `x` stands in an instruction
+    /// (`asm.operand.form`).
+    Form(Box<Expr>),
     /// `final!(x)`: the model of what `x` holds when its exclusive borrow
     /// ends.
     Final(LocalId),
@@ -1767,6 +1774,7 @@ mod tests {
                 logical_results: Vec::new(),
                 gives: vec![],
                 pointers: vec![],
+                forms: vec![],
                 decreases: None,
                 decidable: None,
                 attrs: FnAttrs::default(),

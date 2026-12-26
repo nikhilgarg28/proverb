@@ -703,6 +703,8 @@ struct Emit<'a> {
     /// The parameters and their fields whose pointer the signature being
     /// emitted names (`asm.mem.address`).
     pointers: Vec<(t::LocalId, Vec<String>)>,
+    /// See [`t::FnDecl::forms`].
+    forms: Vec<(t::LocalId, t::TyId)>,
     /// Set by a checked final-place read during the current contract entry.
     mentions_final: bool,
     /// The call of `f(..) # (..)` being emitted, with what is written for
@@ -865,6 +867,7 @@ impl<'a> Emit<'a> {
             logic: false,
             term_index: false,
             pointers: Vec::new(),
+            forms: Vec::new(),
             mentions_final: false,
             givens: None,
             loop_binds: None,
@@ -2031,6 +2034,9 @@ impl<'a> Emit<'a> {
         let mut pointers = std::mem::take(&mut self.pointers);
         pointers.sort();
         pointers.dedup();
+        let mut forms = std::mem::take(&mut self.forms);
+        forms.sort();
+        forms.dedup();
         let decidable = f.decidable.and_then(|by| {
             Some(match by {
                 Decidable::Body => t::Decidable::Body,
@@ -2102,6 +2108,7 @@ impl<'a> Emit<'a> {
             params,
             needs,
             pointers,
+            forms,
             ret,
             ret_mode,
             ret_places: f.ret_places.iter().map(|m| mode(*m)).collect(),
@@ -3334,7 +3341,12 @@ impl<'a> Emit<'a> {
     fn unreachable_proof(&self, n: Node<'a>) -> Option<Node<'a>> {
         match n.kind() {
             k if proverb_syntax::identity::is_declaration(k) => return None,
-            K::ProveExpr | K::UnfoldExpr | K::RewriteStmt | K::SnapExpr | K::ModelExpr => {
+            K::ProveExpr
+            | K::UnfoldExpr
+            | K::RewriteStmt
+            | K::SnapExpr
+            | K::ModelExpr
+            | K::OperandExpr => {
                 return Some(n);
             }
             K::LetStmt if n.proof_annotation().is_some() => return Some(n),
@@ -4989,7 +5001,7 @@ impl<'a> Emit<'a> {
             }
             // `snap!(x)` and `model!(x)` in run-time code are logical: their
             // value is a term (`logic.capture`), as that of `names!` is
-            K::SnapExpr | K::ModelExpr | K::NamesExpr => {
+            K::SnapExpr | K::ModelExpr | K::NamesExpr | K::OperandExpr => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;

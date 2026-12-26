@@ -1104,6 +1104,42 @@ def pointers (S : State Tm LT) (as : List (Arg Tm LT)) (params : List (String ×
     need (S.ptrs.any fun e => (around O S e.1 (S.home rp)) == some [] && O.same S.logic t (K.var e.2))
       (err "core.place.ptr.param" s!"the term for {q.name} is no pointer named for the place lent for {x}")
 
+/-- `RegisterIs`. -/
+def registerNumber (S : State Tm LT) (p : Place Tm LT) : M Tm LT Nat := do
+  let some n := p.registerRoot >>= S.lookup >>= (D.register ·.ty) >>= Register.number
+    | throw (err "core.asm.form" "an operand with no form: not a register with a number")
+  pure n
+
+/-- `FormOf`: the terms that name the form at the type `A`, which differ only in
+the pointer that a place in memory is spoken of by. -/
+def formsOf (S : State Tm LT) (A : LT) (a : Arg Tm LT) : M Tm LT (List Tm) := do
+  let forms ← match a with
+    | .mut p@(.loc _) | .val (.copy p) | .part _ p _ => pure [.register (← registerNumber D S p)]
+    | .mem _ p => do
+      let (rp, _, _) ← placeAt K D O S p
+      let ptrs := S.ptrs.filter fun e => around O S e.1 (S.home rp) == some []
+      pure (ptrs.filterMap fun e => (K.virtual (K.var e.2)).map (.memory <| K.indexModel 64 ·))
+    | .memAt _ _ a => do
+      let (b, i) ← addrSum K D O S a.toAddrSum
+      let some t := K.addressSum b i a.disp | throw (err "core.asm.addr" "no address")
+      pure [.memory (K.indexModel 64 t)]
+    | .val (.const c) => match c.bits with
+      | some n => pure [.constant n]
+      | none => throw (err "core.asm.form" "a constant with no form")
+    | _ => throw (err "core.asm.form" "an operand with no form")
+  pure (forms.filterMap (K.form A))
+
+/-- `FormsOk`. -/
+def forms (S : State Tm LT) (fs : FnSig Tm LT) (as : List (Arg Tm LT)) (ls : List (LArg Tm LT)) :
+    M Tm LT Unit := do
+  for (q, .term t) in fs.needs.zip ls do
+    let some x := q.form | continue
+    need fs.instruction.isSome (err "core.asm.form" s!"the form of {x} for a function that is no instruction")
+    let some a := argFor x as fs.params | throw (err "core.asm.form" s!"nothing is passed for {x}")
+    let t ← termHere K O S t q.ty
+    need ((← formsOf K D O S q.ty a).any (O.same S.logic t))
+      (err "core.asm.form" s!"the term for {q.name} is not the form of what is passed for {x}")
+
 /-- `GivesOk`. -/
 def gives (S : State Tm LT) : Inst Tm LT → List String → List (String × LT) →
     Chk (State Tm LT × Inst Tm LT)
@@ -1146,6 +1182,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
   let σ2 ← largs K O S1 ls fs.needs σ1
   pointers K D O S as fs.params ls fs.needs
+  forms K D O S fs as ls
   apartAll K O S (if fs.instruction.isSome then held else used) us
   pure (fs, σ2, S1, ws, held)
 
@@ -2371,6 +2408,8 @@ def checkFn (sig : FnSig Tm LT) (body : Stmt Tm LT) : Chk Unit := do
   if let some (rule, detail) := asmFault D {} body then
     throw (.here (err rule detail))
   pointersNamed K D O sig (entryState K sig)
+  need (sig.needs.all (·.form.isNone))
+    (.here (err "core.asm.form" "the form of an operand in a function with a body"))
   (checkStmt K D O sig [] (entryState K sig) body).run' {} |>.mapError CoreError.here
 
 end Proverb.CoreSpec

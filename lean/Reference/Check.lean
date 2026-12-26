@@ -116,6 +116,8 @@ structure BSt where
   logic : Bool := false
   /-- checking the function's signature, not its body -/
   inSignature : Bool := false
+  /-- In the signature of an instruction. -/
+  declaresAsm : Bool := false
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
@@ -2305,6 +2307,11 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       | none => pure .unknown
     expect n t exp
     return t
+  | "OperandExpr" =>
+    let some e := parts[0]? | return .error
+    let t ← operandForm n e
+    expect n t exp
+    return t
   -- a bare name written as an index term, `A::Bound<p>`
   | "PathExpr" | "PathType" =>
     -- a function's name where a function pointer is expected
@@ -3944,6 +3951,31 @@ partial def withoutName (place : Nat) (element : Bool := false) : B Bool := do
     return l.unaddressed || (signature && (element || l.mode == .val))
   | _, _ => return true
 
+/-- `operand!(e)`, how `e` stands in an instruction: a register or a place in
+asm code, a parameter in the signature of an instruction
+(`asm.operand.form`). -/
+partial def operandForm (n e : Nat) : B Ty := do
+  let declared := (← get).declaresAsm
+  if !declared && !(← get).asmCode then
+    report "P0299" n
+    return .error
+  let t ← resolvedType (← expr e none)
+  if t matches .error | .unknown then return .error
+  let operand ← if declared then do
+      let parameter ← match (← file).kind e, ← placeRoot e with
+        | "PathExpr", some (some d) => pure ((← get).locals[d]?.any (!·.unaddressed))
+        | _, _ => pure false
+      pure parameter
+    else if (← registerHolds t).isSome then pure true
+    else pure !((← withoutAddress e t) || (← withoutName e))
+  if !operand then
+    report "P0299" e
+    return .error
+  let w := (← read).w
+  let form := w.adts.toList.find? fun (_, a) =>
+    a.name == "Operand" && w.files[a.file]!.standard && w.files[a.file]!.src.dirs == ["arch"]
+  return (form.map fun (key, _) => Ty.adt key []).getD .unknown
+
 /-- The number that a constant of an address is. -/
 partial def addressConstant (e : Nat) : B (Option Int) := do
   let f ← file
@@ -4323,7 +4355,7 @@ partial def asmValue (n : Nat) : B Unit := do
 partial def asmOther (n : Nat) : B Unit := do
   let f ← file
   let logicalForms := ["ProveExpr", "UnfoldExpr", "Hole", "AssumeExpr", "SnapExpr", "ModelExpr",
-    "QuantExpr", "DecideExpr", "ByExpr"]
+    "OperandExpr", "QuantExpr", "DecideExpr", "ByExpr"]
   if logicalForms.contains (f.kind n) then return
   if f.kind n == "AssignExpr" then
     -- a logical variable is assigned as in any code (`asm.proof`)
@@ -5072,7 +5104,9 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
           if !(intValue (f.text tok)).any fun v => v != 0 && literalFits name (v - 1) false bits then
             report "P0207" g
           return t
-    let operands := ["PathExpr", "Lit", "FieldExpr", "IndexExpr", "RefExpr", "LabelExpr"]
+    let operands := ["PathExpr", "Lit", "FieldExpr", "IndexExpr", "RefExpr", "LabelExpr",
+      -- logical code, whose value no instruction takes
+      "SnapExpr", "ModelExpr", "OperandExpr"]
     if number.isNone && !operands.contains (f.kind g) && !(← readsRegister g) then
       asmOther g
       return ← expr g (some .unknown)
@@ -7508,9 +7542,9 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
       -- (`types.tuple.dependent`)
       for part in (f.nodes s.node).filter (fun c => f.kind c == "Params" || f.kind c == "Ret") do
         bindComponents part
-      modify fun st => { st with inSignature := true }
+      modify fun st => { st with inSignature := true, declaresAsm := s.instruction }
       for p in props do proposition p
-      modify fun st => { st with inSignature := false }
+      modify fun st => { st with inSignature := false, declaresAsm := false }
     -- `#[decreases(e)]` (`logic.fn.total`): logical code over the
     -- parameters, a `Nat` or an `Int`, on a logic function
     let measure := ((f.nodes s.node).filter (f.kind · == "Attr")).findSome? fun a =>

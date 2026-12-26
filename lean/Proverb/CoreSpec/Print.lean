@@ -363,7 +363,7 @@ def tyParam (p : Kernel.TyParam) : String :=
 def needs (n : NeedsParam KTy) : String :=
   n.name ++ ": " ++ kty n.ty ++ match n.place with
     | some (x, w) => " = ptr " ++ ".".intercalate (x :: w)
-    | none => ""
+    | none => n.form.elim "" (" = form " ++ ·)
 
 def result : CoreSpec.Result KTm KTy → String
   | .owned t => "val " ++ ty t

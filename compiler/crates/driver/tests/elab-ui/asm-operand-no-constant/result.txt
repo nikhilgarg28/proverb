@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: `mul` needs `no_constant(operand!(b))`
+ --> app/main.prvb:3:32
+  |
+3 |     asm x86_64 [rax = x] { mul(5); rax.get() }
+  |                                ^ a constant
+help: Pass an operand that the instruction has an encoding for, such as a register that holds the value.
+

@@ -462,8 +462,9 @@ impl<'p> Fx<'_, 'p> {
 
     /// An operand as the assembler writes it: a register's name, or a
     /// constant in decimal (`asm.operand`), or a place in memory by its
-    /// number ([`AsmMemory`]).
-    fn asm_operand(&mut self, b: &mut Block<'_>, a: &CArg) -> Result<Written<'p>> {
+    /// number ([`AsmMemory`]). With `home`, the instruction asks for its
+    /// address.
+    fn asm_operand(&mut self, b: &mut Block<'_>, a: &CArg, home: bool) -> Result<Written<'p>> {
         let place = match a {
             CArg::Mem { m, p } => {
                 let PlaceL::Whole(place, _) = self.place(p)? else {
@@ -477,12 +478,14 @@ impl<'p> Fx<'_, 'p> {
                     let AsmMemory::Place {
                         place: listed,
                         written: w,
+                        home: h,
                     } = e
                     else {
                         continue;
                     };
                     if *listed == place {
                         *w |= written;
+                        *h |= home;
                         return Ok(format!("{{{n}}}").into());
                     }
                     let mut steps = listed.path.iter().zip(&place.path);
@@ -492,7 +495,13 @@ impl<'p> Fx<'_, 'p> {
                         ));
                     }
                 }
-                return Ok(b.operand(AsmMemory::Place { place, written }).into());
+                return Ok(b
+                    .operand(AsmMemory::Place {
+                        place,
+                        written,
+                        home,
+                    })
+                    .into());
             }
             CArg::MemAt { p, at, .. } => {
                 let t = self.type_at(p)?;
@@ -630,7 +639,11 @@ impl<'p> Fx<'_, 'p> {
         };
         let mut operands = args
             .iter()
-            .map(|a| self.asm_operand(b, a))
+            .zip(&sig.params)
+            .map(|(a, (x, _))| {
+                let home = c::asm::asks_for_address(self.cx.st, sig, x);
+                self.asm_operand(b, a, home)
+            })
             .collect::<Result<Vec<_>>>()?;
         match (&i.jump, to) {
             (Some(_), Some(l)) => {

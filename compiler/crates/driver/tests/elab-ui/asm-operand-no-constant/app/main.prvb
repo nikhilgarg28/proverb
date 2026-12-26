@@ -1,0 +1,5 @@
+use foundation::arch::x86_64::{mul};
+fn f(x: u64) -> u64 {
+    asm x86_64 [rax = x] { mul(5); rax.get() }
+}
+fn main() {}

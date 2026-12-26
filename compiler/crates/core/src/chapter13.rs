@@ -458,6 +458,19 @@ pub enum Const {
     },
 }
 
+impl Const {
+    /// The number whose bits are those of the constant's bytes, in the order
+    /// of memory from the lowest (`core.asm.form`).
+    pub fn bits(&self) -> Option<u128> {
+        match self {
+            Const::Int { value, width, .. } => Some(value.bits(*width)),
+            Const::Bool { value } => Some(u128::from(*value)),
+            Const::Char { scalar } => Some(u128::from(*scalar)),
+            Const::Unit | Const::Str { .. } => None,
+        }
+    }
+}
+
 /// `p` of `core.syntax.places`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -1157,6 +1170,10 @@ pub struct NeedsParam {
     /// parameter `x` lends, or of all of it (`core.place.ptr.param`).
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub place: Option<(String, Vec<String>)>,
+    /// `form x`: the entry is the form of what a call passes for the
+    /// parameter `x` (`core.asm.form`).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub form: Option<String>,
 }
 
 /// A bound `I<U..; t..>`: a trait, its arguments after the receiver and
@@ -1443,6 +1460,34 @@ pub struct Register {
     /// A flag, which goes neither into a block nor out of it (`asm.input`,
     /// `asm.block`).
     pub flag: bool,
+}
+
+impl Register {
+    /// The number that instructions encode the register by
+    /// (`core.asm.form`): the one in its name, but for eight of x86-64. A
+    /// flag has none.
+    pub fn number(&self) -> Option<u32> {
+        const NAMED: [&str; 8] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"];
+        if self.flag {
+            return None;
+        }
+        match (0..).zip(NAMED).find(|(_, x)| *x == self.name) {
+            Some((n, _)) => (self.arch == "x86_64").then_some(n),
+            None => (self.name)
+                .trim_start_matches(|c: char| !c.is_ascii_digit())
+                .parse()
+                .ok(),
+        }
+    }
+}
+
+/// What an instruction's operand is (`core.asm.form`): a register by its
+/// number, a place in memory by its address, or a constant by its bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperandForm {
+    Register(u32),
+    Memory(Tm),
+    Constant(u128),
 }
 
 /// A binary arithmetic or bitwise operation.

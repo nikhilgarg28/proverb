@@ -415,6 +415,36 @@ def PointersOk (S : State Tm LT) (args : List (Arg Tm LT)) (params : List (Strin
     ∃ p rp T c t r, lentFor x args params = some p ∧ PlaceAt K D S (w.foldl .field p) rp T c ∧
       e.2 = .term t ∧ NamedAround K S r (S.home rp) [] ∧ K.same S.logic t (K.var r.2)
 
+/-- The argument for the parameter `x`. -/
+def argFor (x : String) : List (Arg Tm LT) → List (String × Mode × CTy Tm LT) → Option (Arg Tm LT)
+  | a :: as, (y, _) :: ps => if x = y then some a else argFor x as ps
+  | _, _ => none
+
+/-- The number of the register that the local `x` is. -/
+def RegisterIs (S : State Tm LT) (x : String) (n : Nat) : Prop :=
+  ∃ l r, S.lookup x = some l ∧ D.register l.ty = some r ∧ r.number = some n
+
+/-- The form of an instruction's argument (`core.asm.form`). -/
+inductive FormOf (S : State Tm LT) : Arg Tm LT → OperandForm Tm → Prop
+  | changed {x n} : RegisterIs D S x n → FormOf S (.mut (.loc x)) (.register n)
+  | held {p x n} : p.registerRoot = some x → RegisterIs D S x n → FormOf S (.val (.copy p)) (.register n)
+  | part {U p h x n} : p.registerRoot = some x → RegisterIs D S x n → FormOf S (.part U p h) (.register n)
+  | memory {m p rp T c e a} :
+      PlaceAt K D S p rp T c → NamedAround K S e (S.home rp) [] → K.virtual (K.var e.2) = some a →
+      FormOf S (.mem m p) (.memory (K.indexModel 64 a))
+  | memoryAt {m p a b i t} :
+      SumOk K D S a.toAddrSum b i → K.addressSum b i a.disp = some t →
+      FormOf S (.memAt m p a) (.memory (K.indexModel 64 t))
+  | constant {c n} : c.bits = some n → FormOf S (.val (.const c)) (.constant n)
+
+/-- `core.asm.form`: an entry `form x` gets the form of what is passed for `x`.
+Only an instruction has such entries. -/
+def FormsOk (S : State Tm LT) (fs : FnSig Tm LT) (args : List (Arg Tm LT)) (largs : List (LArg Tm LT)) : Prop :=
+  ∀ e ∈ fs.needs.zip largs, ∀ x, e.1.form = some x →
+    fs.instruction.isSome ∧
+    ∃ a t f u, argFor x args fs.params = some a ∧ e.2 = .term t ∧ FormOf K D S a f ∧
+      K.form e.1.ty f = some u ∧ K.same S.logic t u
+
 /-- The names `xs` are bound to the entries of a `gives` block, each fresh,
 with parameters replaced (`core.check.call`). A
 permission enters `L` as a permission whose snapshot is a fresh variable of
@@ -449,6 +479,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used held →
       LArgsOk K S1 σ1 largs fs.needs σ2 →
       PointersOk K D S args fs.params largs fs.needs →
+      FormsOk K D S fs args largs →
       ApartAll K S.logic (if fs.instruction.isSome then held else used) us →
       Passes S f args largs us fs σ2 S1 ws held
 
@@ -1566,6 +1597,7 @@ def FnChecks (body : Stmt Tm LT) : Prop :=
   (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body) ∧
   asmFault D {} body = none ∧
   PointersNamed K D sig (entry K sig) ∧
+  (∀ q ∈ sig.needs, q.form = none) ∧
   Checks K D sig [] (entry K sig) body
 
 /-- `core.check.foreign`: the conservative entry rules for a defined C-ABI

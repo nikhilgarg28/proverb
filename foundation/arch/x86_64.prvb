@@ -3,7 +3,8 @@
 // A register is an ordinary value of a union that says whether it holds
 // something. `Set` and `Unset` do not exist at run time.
 
-use foundation::arch::{Address, Mem, num};
+use foundation::arch::{Address, Mem, Operand, num};
+pub use foundation::arch::{adjacent, consecutive, mem_aligned, no_constant, no_memory};
 use foundation::logical::pow;
 
 // One empty struct for each register, so each has a type of its own.
@@ -188,13 +189,32 @@ pub type Overflow = Flag<names::Overflow>;
 
 pub type Parity = Flag<names::Parity>;
 
+// Of the 64-bit instructions only `mov` to a register has room for a whole
+// constant. The others extend one of 4 bytes by its sign.
+pub logic fn imm32(o: Operand) -> Prop {
+    match o {
+        Operand::Constant(c) => c < 2147483648 || 18446744071562067968 <= c,
+        _ => true,
+    }
+}
+
+// A register that the older vector encodings have room for.
+pub logic fn low16(o: Operand) -> Prop {
+    match o {
+        Operand::Register(n) => n < 16,
+        _ => true,
+    }
+}
+
 #[instruction("mov {d}, {s}")]
 pub trusted "Intel SDM, MOV"
 fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
 
 #[instruction("mov {d}, {s}")]
 pub trusted "Intel SDM, MOV"
-fn mov_mem(d: &mut Mem<u64>, s: u64) gives(@(final!(d) === Mem::Set(s)));
+fn mov_mem(d: &mut Mem<u64>, s: u64)
+    needs(@(unfold!(imm32(operand!(s)))), @(unfold!(no_memory(operand!(s)))))
+    gives(@(final!(d) === Mem::Set(s)));
 
 // An instruction on 4 bytes sets the upper half of its register to 0.
 #[instruction("mov {d:32}, {s}")]
@@ -203,7 +223,9 @@ fn mov32<D: General>(d: &mut Gpr<D>, s: u32) gives(@(final!(d) === Gpr::Set(s)))
 
 #[instruction("mov {d}, {s}")]
 pub trusted "Intel SDM, MOV"
-fn mov32_mem(d: &mut Mem<u32>, s: u32) gives(@(final!(d) === Mem::Set(s)));
+fn mov32_mem(d: &mut Mem<u32>, s: u32)
+    needs(@(unfold!(no_memory(operand!(s)))))
+    gives(@(final!(d) === Mem::Set(s)));
 
 // One on 1 byte keeps the bytes above.
 #[instruction("mov {d:8}, {s}")]
@@ -217,11 +239,15 @@ fn mov8<D: General>(d: &mut Gpr<D>, s: u8)
 
 #[instruction("mov {d}, {s}")]
 pub trusted "Intel SDM, MOV"
-fn mov8_mem(d: &mut Mem<u8>, s: u8) gives(@(final!(d) === Mem::Set(s)));
+fn mov8_mem(d: &mut Mem<u8>, s: u8)
+    needs(@(unfold!(no_memory(operand!(s)))))
+    gives(@(final!(d) === Mem::Set(s)));
 
 #[instruction("movzx {d:32}, {s}")]
 pub trusted "Intel SDM, MOVZX"
-fn movzx8<D: General>(d: &mut Gpr<D>, s: u8) gives(@(final!(d) === Gpr::Set(s)));
+fn movzx8<D: General>(d: &mut Gpr<D>, s: u8)
+    needs(@(unfold!(no_constant(operand!(s)))))
+    gives(@(final!(d) === Gpr::Set(s)));
 
 // The address itself, with no access to memory.
 #[instruction("lea {d}, {a}")]
@@ -244,6 +270,7 @@ fn add<D: General>(d: &mut Gpr<D>, s: u64)
         o: &mut Overflow,
         p: &mut Parity,
         @(matches!(d, Gpr::Set(_))),
+        @(unfold!(imm32(operand!(s)))),
     )
     gives(
         @(matches!(final!(d), Gpr::Set(_))),
@@ -301,6 +328,7 @@ fn adc<D: General>(d: &mut Gpr<D>, s: u64)
         p: &mut Parity,
         @(matches!(d, Gpr::Set(_))),
         @(matches!(c, Flag::Set(_))),
+        @(unfold!(imm32(operand!(s)))),
     )
     gives(
         @(matches!(final!(d), Gpr::Set(_))),
@@ -332,6 +360,7 @@ fn sub<D: General>(d: &mut Gpr<D>, s: u64)
         o: &mut Overflow,
         p: &mut Parity,
         @(matches!(d, Gpr::Set(_))),
+        @(unfold!(imm32(operand!(s)))),
     )
     gives(
         @(matches!(final!(d), Gpr::Set(_))),
@@ -361,6 +390,7 @@ fn sbb<D: General>(d: &mut Gpr<D>, s: u64)
         p: &mut Parity,
         @(matches!(d, Gpr::Set(_))),
         @(matches!(c, Flag::Set(_))),
+        @(unfold!(imm32(operand!(s)))),
     )
     gives(
         @(matches!(final!(d), Gpr::Set(_))),
@@ -385,7 +415,16 @@ fn sbb<D: General>(d: &mut Gpr<D>, s: u64)
 #[instruction("cmp {a}, {b}")]
 pub trusted "Intel SDM, CMP"
 fn cmp(a: u64, b: u64)
-    needs(c: &mut Carry, z: &mut Zero, g: &mut Sign, o: &mut Overflow, p: &mut Parity)
+    needs(
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+        @(unfold!(no_constant(operand!(a)))),
+        @(unfold!(imm32(operand!(b)))),
+        @(unfold!(no_memory(operand!(a))) || unfold!(no_memory(operand!(b)))),
+    )
     gives(
         @(matches!(final!(c), Flag::Set(_))),
         @(matches!(final!(z), Flag::Set(_))),
@@ -402,7 +441,16 @@ fn cmp(a: u64, b: u64)
 #[instruction("test {a}, {b}")]
 pub trusted "Intel SDM, TEST"
 fn test(a: u64, b: u64)
-    needs(c: &mut Carry, z: &mut Zero, g: &mut Sign, o: &mut Overflow, p: &mut Parity)
+    needs(
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+        @(unfold!(no_constant(operand!(a)))),
+        @(unfold!(imm32(operand!(b)))),
+        @(unfold!(no_memory(operand!(a))) || unfold!(no_memory(operand!(b)))),
+    )
     gives(
         @(matches!(final!(c), Flag::Set(_))),
         @(matches!(final!(z), Flag::Set(_))),
@@ -449,8 +497,10 @@ fn dec<D: General>(d: &mut Gpr<D>)
         @(matches!(final!(g), Flag::Set(_))),
         @(matches!(final!(o), Flag::Set(_))),
         @(matches!(final!(p), Flag::Set(_))),
-        @((0 < d.get() && final!(d).get() + 1 === d.get())
-            || (d.get() === 0 && final!(d).get() === 18446744073709551615)),
+        @(
+            (0 < d.get() && final!(d).get() + 1 === d.get())
+                || (d.get() === 0 && final!(d).get() === 18446744073709551615)
+        ),
         @(final!(z).get() ==> final!(d).get() === 0),
         @(!final!(z).get() ==> 0 < final!(d).get()),
         @(final!(g).get() ==> 9223372036854775808 <= final!(d).get()),
@@ -517,6 +567,7 @@ fn mul(b: u64)
         o: &mut Overflow,
         p: &mut Parity,
         @(matches!(lo, Gpr::Set(_))),
+        @(unfold!(no_constant(operand!(b)))),
     )
     gives(
         @(matches!(final!(lo), Gpr::Set(_))),
@@ -638,8 +689,10 @@ fn loop_(to: Label) -> (taken: bool)
     gives(
         @(matches!(final!(n), Gpr::Set(_))),
         @(final!(n).get() < 18446744073709551616),
-        @((0 < n.get() && final!(n).get() + 1 === n.get())
-            || (n.get() === 0 && final!(n).get() === 18446744073709551615)),
+        @(
+            (0 < n.get() && final!(n).get() + 1 === n.get())
+                || (n.get() === 0 && final!(n).get() === 18446744073709551615)
+        ),
         @(taken ==> 0 < final!(n).get()),
         @(!taken ==> final!(n).get() === 0),
     );

@@ -272,9 +272,11 @@ impl Canon<'_> {
                     .iter()
                     .map(|m| {
                         Ok(match m {
-                            AsmMemory::Place { place, written } => {
-                                tagged("place", json!([self.place(place)?, written]))
-                            }
+                            AsmMemory::Place {
+                                place,
+                                written,
+                                home,
+                            } => tagged("place", json!([self.place(place)?, written, home])),
                             AsmMemory::Address { text, ty } => {
                                 tagged("address", json!([text, self.ty(*ty)]))
                             }

@@ -339,8 +339,10 @@ structure IRegister where
 /-- An operand in memory of an asm block. The line of an instruction has
 `{n}` for the operand `n`. -/
 inductive IMemory where
-  /-- A place that the lines read, and may write (`core.asm.mem`). -/
-  | place (place : IPlace) (written : Bool)
+  /-- A place that the lines read, and may write (`core.asm.mem`). With
+  `home`, an instruction asks for its address (`core.asm.form.home`), so a
+  backend gives the lines the place itself, and no copy. -/
+  | place (place : IPlace) (written home : Bool)
   /-- The memory at an address as the assembler writes it, for a value of
   the type (`core.asm.mem.at`). A block with one may read and write any
   memory whose address the program has taken. -/
@@ -3532,10 +3534,34 @@ def nameSignaturePointers (needs : List (NeedsParam KTy)) (s : Stmt KTm KTy) : F
       if usesAddress need.name s then namePointer P need.name (way.foldl .field (.loc x))
   return (← go.run #[]).2
 
+/-- How often `q`, of the type `X` of forms, is only taken apart by a `match`
+whose arm for `Memory` leaves out the address. -/
+def formsNotRead (X q : String) : KTm → Nat
+  | .app f a =>
+    let taken := match f with
+      | .app (.app (.app (.app (.const r _) _) _) (.lam _ m)) _ => a == KTm.var q && r == X ++ ".rec" && !m.boundBelow 1 0
+      | _ => false
+    formsNotRead X q f + formsNotRead X q a + taken.toNat
+  | .lam d b | .pi d b => formsNotRead X q d + formsNotRead X q b
+  | .letE A v b => formsNotRead X q A + formsNotRead X q v + formsNotRead X q b
+  | _ => 0
+
+/-- Whether an instruction asks for the address of its operand `x`
+(`core.asm.form.home`): whether something in its contract reads the form of `x`
+as more than a register, a place or a constant. This goes by how the contract
+is written, so it can say yes where a conversion would show that the address
+does not matter. -/
+def asksForAddress (sig : FnSig KTm KTy) (x : String) : Bool :=
+  let read (X q : String) (A : KTy) : Bool :=
+    A.vars.count q != (match A with | .ty A => formsNotRead X q A | _ => 0)
+  sig.needs.any fun e => match e.form, e.ty with
+    | some y, .ty (.const X _) => y == x && (sig.needs.map (·.ty) ++ sig.gives.map (·.2)).any (read X e.name)
+    | _, _ => false
+
 /-- An operand as the assembler writes it: a register's name, or a constant
 in decimal (`asm.operand`), or a place in memory by its number
-(`IMemory`). -/
-def asmOperand : Arg KTm KTy → LM Written
+(`IMemory`). With `home`, the instruction asks for its address. -/
+def asmOperand (home : Bool) : Arg KTm KTy → LM Written
   | .mut (.loc x) | .shr (.loc x) => do
     let r ← registerOf P x
     pure { text := r.name, part := if r.flag then fun _ => none else partName r.arch r.name }
@@ -3563,22 +3589,22 @@ def asmOperand : Arg KTm KTy → LM Written
     let .whole path _ ← place P p | throwE (unsupported "an operand in memory that is not whole")
     let some b := (← getThe Fx).asm | throwE (unsupported "an operand in memory outside asm code")
     let written := m == .mut
-    let same := fun | .place p _ => p == path.ir | .address .. => false
+    let same := fun | .place p .. => p == path.ir | .address .. => false
     match b.memory.findIdx? same with
     | some n =>
       let memory := b.memory.modify n fun
-        | .place p w => .place p (w || written)
+        | .place p w h => .place p (w || written) (h || home)
         | m => m
       modifyThe Fx fun fx => { fx with asm := some { b with memory } }
       pure { text := s!"\{{n}}" }
     | none =>
       -- a part of a listed place would be an operand of its own
       let overlaps := fun
-        | .place p _ => p.partOf path.ir || path.ir.partOf p
+        | .place p .. => p.partOf path.ir || path.ir.partOf p
         | .address .. => false
       if b.memory.any overlaps then
         throwE (unsupported "a place in memory and a part of it in one block")
-      let memory := b.memory ++ [.place path.ir written]
+      let memory := b.memory ++ [.place path.ir written home]
       modifyThe Fx fun fx => { fx with asm := some { b with memory } }
       pure { text := s!"\{{b.memory.length}}" }
   | .memAt _ p a => do
@@ -3599,7 +3625,7 @@ def labelNumber (n : Nat) : String := toString (20000 + n)
 jump to the label `to`. -/
 def asmLine (b : AsmBlock) (sig : FnSig KTm KTy) (i : Instruction) (as : List (Arg KTm KTy))
     (to : Option String := none) : LM Unit := do
-  let operands ← as.mapM (asmOperand P)
+  let operands ← (as.zip sig.params).mapM fun (a, x, _) => asmOperand P (asksForAddress sig x) a
   -- the operands may have named new places in memory
   let b := { b with memory := ((← getThe Fx).asm.map AsmBlock.memory).getD [] }
   let target ← match i.jump, to with
@@ -4685,7 +4711,7 @@ def IArg.json : IArg → Json
   | .mutable p => tagged "mutable" p.json
 
 def IMemory.json : IMemory → Json
-  | .place p written => tagged "place" (arr [p.json, toJson written])
+  | .place p written home => tagged "place" (arr [p.json, toJson written, toJson home])
   | .address text t => tagged "address" (arr [toJson text, t.json])
 
 def IValue.json : IValue → Json

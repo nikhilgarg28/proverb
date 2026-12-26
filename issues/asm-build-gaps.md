@@ -14,10 +14,11 @@ and falls short of a rule or an example.
 
 ## Required behavior
 
-1. **A constant that does not fit.** `add(&mut rax, 4294967296)` passes every check. The assembler
-   then refuses the line, with its own message. The rule is that the contract of `add` asks for
-   `imm32(operand!(s))`, and `operand!` is not built. The same goes for a store of such a constant,
-   `mov_mem(&mut y, 4294967296)`.
+1. **The form of an operand** (`asm.operand.form.contract`, the build of RFC 0169). `operand!` stands in
+   the contracts of instructions and in asm code, and an operand without an encoding is an error there.
+   - A const parameter as an operand has no form yet. It waits for RFC 0138.
+   - `flags`, numbered registers of vectors and label operands have no form that a contract asks about.
+   - Only a function's result keeps what a changed variable gave it, see 7.
 2. **`by` and a read.** After `let () # (same) = mov(&mut rax, rcx);`,
    `prove!(rax === Set(rcx.get())) by same` is refused, and the same without `by same` is accepted.
    `by` compares the two propositions as written, and does not know that `rcx.get()` is what `rcx`
@@ -38,8 +39,6 @@ and falls short of a rule or an example.
    reaches a block is not run by the just-in-time path (`UnitCatalog`), but built and linked.
 7. **Operands in memory** (`asm.operand.memory`, the build of RFC 0142). Instructions name variables and
    stack data of the function, and parts of them.
-   - Two operands of one instruction in memory are refused with P0300, for every instruction.
-     That goes when `operand!` lets an instruction say so itself.
    - A C build needs a free register for the address of each place, because GCC writes a memory operand
      in the other assembler syntax than the lines have. A block that leaves too few is a `#error`.
    - Two places of a block that overlap, such as a pair and its field, are refused. No instruction takes
@@ -47,7 +46,8 @@ and falls short of a rule or an example.
    - After the block, all that an instruction proved goes if it names a variable in memory that the
      block changed, also what it proved of registers and flags alone. So after
      `let v = asm .. { mov_mem(&mut s, 9); mov(&mut rax, s); rax.get() }` it is not known that `v` is 9,
-     which `asm.block.facts` promises. What a label's `needs` say of such
+     which `asm.block.facts` promises. Where the block's value is the function's result, its `gives`
+     are proved with all that is known at the block's end. What a label's `needs` say of such
      a variable stays, about the value it had there.
    - A part of a variable or an element of stack data can't be the first thing written, since the core
      does not follow an array by its elements.
@@ -74,15 +74,15 @@ and falls short of a rule or an example.
    - A pointer in memory is loaded as its address, and `rax.ptr(snap!(p))` gives the pointer back
      (RFC 0158). An instruction that writes memory does not store one yet. The core takes any enum of
      nothing and one pointer where RFC 0158 names `Option<Ptr<T>>`; the type checker takes only that.
-   - Cranelift builds refuse a block that names a variable and also reaches it by its address, with
-     P0901. They copy a named variable into the block, so the two would not be one place.
+   - A block that names a variable and also reaches it by its address, or asks for its address in a
+     contract, takes the variable itself and not a copy, in every backend. Each such variable needs a
+     register that the block leaves alone. Whether two places may be one is decided by the variable, so
+     two fields of one variable count as one.
 9. **Parts of registers and addresses as inputs** (`asm.reg.read`, `core.asm.part`, `core.asm.addr`, the
    build of RFC 0153). `u32()`, `u16()`, `u8()` and `usize()` read a register where its value leaves a
    block, and as an input of an instruction; the first three also in logical code. `lea` takes an address.
    - Reads of a register as a signed number, a `bool` or a `char` are not built.
-   - `movzx8` and the other instructions without a form for a constant accept one, and the assembler
-     refuses the line. That goes with `operand!`, as in 1.
-9. **Facts with a condition.** The search uses `p ==> r + 1 === n` where the goal is its conclusion. It
+10. **Facts with a condition.** The search uses `p ==> r + 1 === n` where the goal is its conclusion. It
    does not use it as a step of an arithmetic proof unless `p` stands in scope as written, though it
    splits an `||` for that. This is so in all code. So a contract of an instruction says what happens
    where a number wraps by one equation, as `add` and `inc` do, or by an `||`, as `dec` and `loop_` do.
@@ -141,3 +141,8 @@ any enum of nothing and one pointer, `Option<Ptr<T>>` among them, which source p
 that has bytes, and that a place written twice has one address, as `xs[i..]` in a test and in the call
 after it. An equation of two `Ptr` variables that the program states does not give one of their
 addresses yet. What else is missing is in 8.
+
+### 2026-12-26, forms of operands (RFC 0169)
+`operand!` and the conditions of the declared instructions are built. An operand that the CPU cannot
+encode is an error that points at it and names the condition. A value that an instruction stores is now
+known to arithmetic proofs.

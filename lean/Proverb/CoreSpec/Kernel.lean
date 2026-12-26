@@ -4186,6 +4186,21 @@ def addressFacts (P : Program) (T : Ty) (content : Option KTm) (q : KTm)
 def rangeCovers (lo hi n : KTm) : Bool :=
   indexNumeral lo == .nat 0 && indexNumeral hi == indexNumeral n
 
+/-- `Logic.form`: the type is an inductive one of the constructors `Register`,
+`Memory` and `Constant`, in this order and each of one `Nat`. -/
+def formAt (P : Program) (A : KTy) (f : OperandForm KTm) : Option KTm := do
+  let .ty (.const X []) := A | none
+  let ind ← P.inductives.find? (·.name == X)
+  let of (k : String) := X ++ "." ++ k
+  guard (ind.params == 0 && ind.ctors.map (·.name) == [of "Register", of "Memory", of "Constant"] &&
+    ind.ctors.all fun k => match k.type with
+      | .pi (.constant "Nat" []) (.constant Y []) => Y == X
+      | _ => false)
+  pure (match f with
+    | .register n => .app (.const (of "Register") []) (.nat n)
+    | .memory a => .app (.const (of "Memory") []) a
+    | .constant n => .app (.const (of "Constant") []) (.nat n))
+
 def logic (P : Program) : Logic KTm KTy where
   var := .var
   hasType L t A := accepted (check P L t A) = true
@@ -4356,6 +4371,7 @@ def logic (P : Program) : Logic KTm KTy where
   defined := .defined
   virtual q := some (.app (c "Ptr.virtual") q)
   pointerAddress := pointerAddress P
+  form := formAt P
   ptrTy := some (.ty (c "Ptr"))
   stepWay := stepWay P
   addressFacts := addressFacts P
@@ -5866,6 +5882,20 @@ def Program.check (P : Program) : Chk Unit := do
             | none, .owned (.tuple []) | some _, .owned .bool | some _, .owned .never => true
             | _, _ => false) do
         throw { decl := name, rule := "asm.instr", detail := "an instruction has no body, no other marking, and no result but whether it jumps" }
+    -- `core.asm.form`
+    let formed := sig.needs.filterMap fun q => q.form.map (q.ty, ·)
+    unless formed.isEmpty do
+      let fail := fun (detail : String) => throw { decl := name, rule := "core.asm.form", detail }
+      if sig.instruction.isNone then fail "the form of an operand for a function that is no instruction"
+      if !(decide (formed.map (·.2)).Nodup) then fail "two entries for the form of one operand"
+      for (A, x) in formed do
+        if (formAt P A (.register 0)).isNone then fail s!"the form of {x} is of another type"
+        let some (m, T) := sig.params.lookup x | fail s!"no operand {x}"
+        let inRegister := match T with
+          | .named n .. => P.enums.any fun d => d.name == n && d.inRegister
+          | _ => false
+        unless m == .val || (m == .mut && inRegister) || (memoryOf P T).isSome do
+          fail s!"{x} is no operand in a register or in memory"
   for t in P.traits do
     if t.members.any (·.2.instruction.isSome) then
       throw { decl := t.name, rule := "asm.instr", detail := "a member of a trait is an instruction" }

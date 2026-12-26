@@ -361,6 +361,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | K::Hole
             | K::AssumeExpr
             | K::SnapExpr
+            | K::OperandExpr
             | K::ModelExpr
             | K::QuantExpr
             | K::DecideExpr
@@ -526,6 +527,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(if self.is_pointer(held) { formal } else { held })
             }
             K::PathExpr | K::Lit | K::FieldExpr | K::IndexExpr | K::RefExpr | K::LabelExpr => None,
+            // logical code, whose value no instruction takes
+            K::SnapExpr | K::ModelExpr | K::OperandExpr => None,
             K::PrefixExpr if let Some(tok) = negated(a) => self.asm_negative(a, tok, formal),
             _ => {
                 self.asm_other(a);

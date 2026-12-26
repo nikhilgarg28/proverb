@@ -27,8 +27,8 @@ use std::borrow::Cow;
 type TT = super::TmTree;
 use super::kernel::{EnumAt, Inst, Kernel, covers, field_name, final_name, lookup};
 use super::{
-    AddrSum, Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, MemAddr, Mode, Operand, Place,
-    Program, RVal, Stmt, Target, Tm, Ty, TyParam,
+    AddrSum, Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, MemAddr, Mode, Operand,
+    OperandForm, Place, Program, RVal, Register, Stmt, Target, Tm, Ty, TyParam,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv};
 
@@ -741,7 +741,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "no fact in scope proves what the hole needs",
                 )
                 .because(Cause::Hole(id));
-                e.why = why.map(Box::new);
+                e.why = why.or_else(|| self.is_false(s, a)).map(Box::new);
                 return Err(e);
             }
         };
@@ -754,6 +754,31 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
         self.fills.push((id, p));
         Ok(p)
+    }
+
+    fn is_const(&self, t: Tm, named: &str) -> bool {
+        matches!(self.st.tm_view(t), View::Const { name, .. } if self.st.name(name) == named)
+    }
+
+    /// Whether the proposition of `a` computes to `False`, as the reason that
+    /// nothing proves it.
+    fn is_false(&mut self, s: &State, a: &LogicalTy) -> Option<Why> {
+        let LogicalTy::Ty { r#type } = a else {
+            return None;
+        };
+        let normal = self.k.whnf(self.st, &s.logic, r#type)?;
+        let (head, args) = mk::spine(self.st, normal);
+        let is_false = match args[..] {
+            [] => self.is_const(head, "False"),
+            // `false`, read as a proposition
+            [_, a, b] if self.is_const(head, "Eq") => {
+                let a = self.k.whnf(self.st, &s.logic, &a)?;
+                let b = self.k.whnf(self.st, &s.logic, &b)?;
+                self.is_const(a, "Bool.false") && self.is_const(b, "Bool.true")
+            }
+            _ => false,
+        };
+        is_false.then_some(Why::False)
     }
 
     /// The type of a `let` of `value`, with the proposition elaboration left
@@ -2444,6 +2469,87 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Ok(())
     }
 
+    /// `FormsOk`: an entry `form x` gets the form of what is passed for `x`.
+    /// Only an instruction has such entries.
+    fn forms(&mut self, s: &State, args: &[Arg], fs: &FnSig, largs: &[LArg]) -> Chk<()> {
+        for (q, LArg::Term { t }) in fs.needs.iter().zip(largs) {
+            let Some(x) = &q.form else { continue };
+            need!(
+                fs.instruction.is_some(),
+                Rule::AsmForm,
+                "the form of {x} for a function that is no instruction"
+            );
+            let passed = fs.params.iter().zip(args).find(|(p, _)| p.0 == *x);
+            let Some((_, a)) = passed else {
+                fail!(Rule::AsmForm, "nothing is passed for {x}")
+            };
+            let t = self.term_here(s, t, &q.ty)?;
+            let mut same = false;
+            for f in self.forms_of(s, a)? {
+                let f = self.k.form(self.st, &q.ty, f);
+                same = same || f.is_some_and(|f| self.k.same(self.st, &s.logic, &t, &f));
+            }
+            need!(
+                same,
+                Rule::AsmForm,
+                "the term for {} is not the form of what is passed for {x}",
+                q.name
+            );
+        }
+        Ok(())
+    }
+
+    /// `FormOf`: the forms of an instruction's argument, which differ only in
+    /// the pointer that a place in memory is spoken of by.
+    fn forms_of(&mut self, s: &State, a: &Arg) -> Chk<Vec<OperandForm>> {
+        Ok(match a {
+            Arg::Mut {
+                p: p @ Place::Loc { .. },
+            }
+            | Arg::Val {
+                o: Operand::Copy { p },
+            }
+            | Arg::Part { p, .. } => {
+                let held = p.register_root().and_then(|x| s.lookup(x));
+                let register = held.and_then(|l| self.k.register(self.st, &l.ty));
+                let Some(n) = register.and_then(Register::number) else {
+                    fail!(
+                        Rule::AsmForm,
+                        "an operand with no form: not a register with a number"
+                    )
+                };
+                vec![OperandForm::Register(n)]
+            }
+            Arg::Mem { p, .. } => {
+                let (rp, _, _) = self.place_at(s, p)?;
+                let home = s.home(&rp);
+                let here = (s.ptrs.iter())
+                    .filter(|(at, _)| self.around(s, at, &home).is_some_and(<[_]>::is_empty))
+                    .map(|(_, q)| q.clone())
+                    .collect::<Vec<_>>();
+                let k = self.k;
+                here.iter()
+                    .map(|q| {
+                        let q = var(self.st, q);
+                        OperandForm::Memory(k.address_number(self.st, q))
+                    })
+                    .collect()
+            }
+            Arg::MemAt { at, .. } => {
+                let (base, index) = self.address_parts(s, &at.sum)?;
+                let sum = self.k.address_sum(self.st, base, index, at.sum.disp);
+                vec![OperandForm::Memory(self.k.index_model(self.st, 64, &sum))]
+            }
+            Arg::Val {
+                o: Operand::Const { c },
+            } => match c.bits() {
+                Some(n) => vec![OperandForm::Constant(n)],
+                None => fail!(Rule::AsmForm, "a constant with no form"),
+            },
+            _ => fail!(Rule::AsmForm, "an operand with no form"),
+        })
+    }
+
     /// `let q, h = address p` (`core.place.ptr`): the state after it.
     fn address(&mut self, mut s: State, q: &str, h: &str, p: &Place) -> Chk<State> {
         let k = self.k;
@@ -2816,12 +2922,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let named = fs
             .needs
             .iter()
-            .any(|q| q.place.is_some())
+            .any(|q| q.place.is_some() || q.form.is_some())
             .then(|| s.clone());
         let (s1, inst1, ws, used, held) = self.args(s, args, &fs.params, inst0)?;
         let (s2, inst2) = self.largs(&fs, s1, largs, inst1)?;
         if let Some(s) = named {
             self.pointers(&s, args, &fs, largs)?;
+            self.forms(&s, args, &fs, largs)?;
         }
         // An instruction reads its inputs before it writes, so what it copies
         // may overlap what it changes (`asm.operand.order`).
@@ -9251,8 +9358,12 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
     }
     for (name, (sig, body)) in &p.erased_fns {
         asm::instruction_sig(sig, body.is_some()).map_err(|e| e.in_decl(name))?;
+        asm::forms_sig(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
     for t in &p.traits {
+        for (_, sig) in &t.members {
+            asm::forms_sig(k, st, sig).map_err(|e| e.in_decl(&t.name))?;
+        }
         if t.members.iter().any(|(_, sig)| sig.instruction.is_some()) {
             return Err(
                 CoreError::new(Rule::AsmInstr, "a member of a trait is an instruction")
@@ -9263,6 +9374,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
     // `core.check.logical-results`: the logical results are among the gives
     for (name, sig, defined) in k.functions().ordinary() {
         asm::instruction_sig(sig, defined).map_err(|e| e.in_decl(name))?;
+        asm::forms_sig(k, st, sig).map_err(|e| e.in_decl(name))?;
         if sig.c_abi && defined {
             check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
         }

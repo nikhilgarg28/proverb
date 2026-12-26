@@ -11897,6 +11897,65 @@ fn main() -> u32 {
     }
 }
 
+/// A variable that a block names and also reaches by its address is one place
+/// (`core.asm.mem.together`), so a write by either way is read by the other.
+/// The block sets the register it reads the variable into first, so no
+/// address may be in that one.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_names_a_variable_that_it_also_has_the_address_of() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{add, mov, mov_mem};
+
+fn both(x: u64) -> (r: u64) needs(@(x < 100)) gives(@(r === 2 * x + 14)) {
+    let mut a: u64 = x;
+    let mut b: u64 = 3;
+    asm x86_64 [rcx = 5, rdi = a.ptr()] {
+        mov(&mut rax, a);
+        add(&mut rax, rdi.mem(&a));
+        mov_mem(&mut b, 9);
+        mov_mem(rdi.mem(&mut a), rcx);
+        add(&mut rax, a);
+        add(&mut rax, b);
+        rax.get()
+    }
+}
+
+fn after(x: u64) -> u64 {
+    let mut a: u64 = x;
+    asm x86_64 [rdi = a.ptr()] {
+        mov(&mut rax, rdi.mem(&a));
+        mov_mem(&mut a, 7);
+    }
+    a
+}
+
+fn main() -> u32 {
+    if both(20) != 54 { return 1; }
+    if after(2) != 7 { return 2; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// Memory behind a borrow as an operand (`asm.mem.right`, `asm.mem.address`):
 /// at a pointer, at a distance from it and at a register's multiple, read and
 /// written, and what is known of it after the block.

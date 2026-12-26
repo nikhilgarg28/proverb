@@ -1137,20 +1137,68 @@ fn models_of_equations(
             }
         }
         for image in images {
-            let from = instantiate(st, image, x);
-            let Some((r, 1)) = k.type_of(st, l, &from) else {
-                continue;
-            };
-            let to = instantiate(st, image, y);
-            let q = tm!(st, ["Eq" @[1] r from to]);
-            let refl = tm!(st, ["Eq.refl" @[1] r from]);
-            let moved = mk::bound(st, 1);
-            let moved = instantiate(st, image, moved);
-            let body = tm!(st, ["Eq" @[1] r from moved]);
-            let proof = Along::new(ty, x, y, h).forward(st, body, refl);
-            if has_type(k, st, l, proof, &prop(q)) {
-                out.push((proof, q));
+            out.extend(image_equation(k, st, l, (h, [ty, x, y]), image));
+        }
+    }
+    out
+}
+
+/// `f x = f y` from `h : x = y` at the type `ty`, with its proof, where
+/// `image` is `f` of the bound variable.
+fn image_equation(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    (h, [ty, x, y]): (Tm, [Tm; 3]),
+    image: Tm,
+) -> Option<(Tm, Tm)> {
+    let from = instantiate(st, image, x);
+    let (r, 1) = k.type_of(st, l, &from)? else {
+        return None;
+    };
+    let to = instantiate(st, image, y);
+    let q = tm!(st, ["Eq" @[1] r from to]);
+    let refl = tm!(st, ["Eq.refl" @[1] r from]);
+    let moved = mk::bound(st, 1);
+    let moved = instantiate(st, image, moved);
+    let body = tm!(st, ["Eq" @[1] r from moved]);
+    let proof = Along::new(ty, x, y, h).forward(st, body, refl);
+    has_type(k, st, l, proof, &prop(q)).then_some((proof, q))
+}
+
+/// What the equations of `known` between built values say of the integers in
+/// them, over their models: `n = m` from `C(n) = C(m)`, for a struct, a
+/// variant of an enum or a constructor.
+pub(super) fn integers_of_equations(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: &Facts,
+) -> Vec<(Tm, Tm)> {
+    let mut out = vec![];
+    let mut equations = fields_of_equations(k, st, l, known);
+    for &(h, q) in known {
+        if let Some([_, x, y]) = eq_parts(st, q) {
+            for Along { ty, t, v, h, .. } in payload_equations(k, st, x, y, h) {
+                let ty = match st.tm_view(ty) {
+                    View::ShapeTy { s } => field_type(st, s),
+                    _ => ty,
+                };
+                equations.push((h, tm!(st, ["Eq" @[1] ty t v])));
             }
+        }
+    }
+    for (h, q) in equations {
+        let Some([ty, x, y]) = eq_parts(st, q) else {
+            continue;
+        };
+        if head_const(st, ty) != Some("PSigma") {
+            out.push((h, q));
+            continue;
+        }
+        let value = mk::bound(st, 0);
+        if let Some(image) = model_at(k, st, ty, value) {
+            out.extend(image_equation(k, st, l, (h, [ty, x, y]), image));
         }
     }
     out
@@ -2131,7 +2179,8 @@ fn case_values(
             // `ys` is the other side's
             View::Variant { .. } => {
                 for e in payload_equations(k, st, x, v, h) {
-                    if !occurs(st, e.t, e.v) && !out.iter().any(|o| o.t == e.t) {
+                    let variable = matches!(st.tm_view(e.t), View::Var { .. });
+                    if variable && !occurs(st, e.t, e.v) && !out.iter().any(|o| o.t == e.t) {
                         out.push(e);
                     }
                 }
@@ -2186,8 +2235,8 @@ fn lams(st: &mut Store, domains: &[Tm], body: Tm) -> Tm {
 }
 
 /// From `h : V(xs) = V(ys)`, written variants of one enum, the equation
-/// `y = x` for each component `y` of `ys` that is a variable and differs
-/// from its `x`: `Eq.rec` along `h` of `Eq.refl x`, at the motive that
+/// `y = x` for each component `y` of `ys` that differs from its `x`:
+/// `Eq.rec` along `h` of `Eq.refl x`, at the motive that
 /// states, of a value of variant `V`, that its component is `x`.
 fn payload_equations(k: &c::kernel::Kernel<'_>, st: &mut Store, x: Tm, y: Tm, h: Tm) -> Vec<Along> {
     let (Some((s, v, xs)), Some((_, w, ys))) = (variant(st, x), variant(st, y)) else {
@@ -2206,7 +2255,7 @@ fn payload_equations(k: &c::kernel::Kernel<'_>, st: &mut Store, x: Tm, y: Tm, h:
     let snap = mk::shape_ty(st, s);
     let mut out = vec![];
     for (i, ((&xi, &yi), &u)) in xs.iter().zip(&ys).zip(fields).enumerate() {
-        if xi == yi || !matches!(st.tm_view(yi), View::Var { .. }) || has_loose(st, xi) {
+        if xi == yi || has_loose(st, xi) {
             continue;
         }
         let field = (xs.len() - 1 - i) as u32;
@@ -3176,11 +3225,22 @@ fn forward_facts(
     l: &[(String, c::LogicalTy)],
     known: &Facts,
 ) -> Vec<(Tm, Tm)> {
-    // each field of an equation between values of one constructor or of
-    // one record shape, which may be the premise of another fact
+    // a field's equation may be the premise of another fact
+    let fields = fields_of_equations(k, st, l, known);
+    by_form::given(k, st, l, known, fields)
+}
+
+/// The equations of the fields, from each equation of `known` between values
+/// of one constructor or of one record shape.
+fn fields_of_equations(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: &Facts,
+) -> Vec<(Tm, Tm)> {
     let mut fields = injections_of(k, st, l, known);
     fields.extend(record_fields_of_equations(k, st, l, known));
-    by_form::given(k, st, l, known, fields)
+    fields
 }
 
 /// What `find` proves with the facts `added`, named from `prefix`, in scope.

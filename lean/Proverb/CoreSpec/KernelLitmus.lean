@@ -4992,6 +4992,19 @@ def memIs (x : String) (t : KTm) : KTm :=
 def numOf (b : Nat) (x : KTm) : KTm :=
   apps (c "PSigma.fst" [1, 0]) [c "Nat", c (fitsName b false), x]
 
+/-- `enum Operand { Register(Nat), Memory(Nat), Constant(Nat) }`, the form of an
+instruction's operand (`core.asm.form`). -/
+def formInductive : ProofKernel.Inductive :=
+  { name := "Form", params := 0, type := .sort 1
+    ctors := ["Register", "Memory", "Constant"].map fun k =>
+      { name := "Form." ++ k, type := .pi (.constant "Nat" []) (.constant "Form" []) } }
+def formOf (k : String) (n : KTm) : KTm := .app (c ("Form." ++ k)) n
+/-- The entry `q : Form = form x`. -/
+def formEntry (q x : String) : NeedsParam KTy := { name := q, ty := .ty (c "Form"), form := some x }
+/-- `match f { Register(_) => r, Memory(_) => m, Constant(_) => k }`, of propositions. -/
+def formCases (f r m k : KTm) : KTm :=
+  apps (.const "Form.rec" [1]) [.lam (c "Form") (.sort 0), .lam (c "Nat") r, .lam (c "Nat") m, .lam (c "Nat") k, f]
+
 /-- Instructions: `set d, s` puts `s` in any register, `flip d` needs what
 `d` holds, `nop` takes nothing, and `nopa` is one of another architecture.
 `jfull d` jumps where `d` holds something, and `jmp` always.
@@ -5039,6 +5052,27 @@ def asmFns : List (String × Sig) :=
    ("set32", on "x86_64" "set32 {d:32}, {s}"
       { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg), ("s", .val, .int 32 false false)]
         gives := [("h", full (finalName "d"))] }),
+   -- instructions that ask for the forms of their operands: any form, no
+   -- constant, no two operands in memory
+   ("formval", on "x86_64" "formval {s}" { params := [("s", .val, word)], needs := [formEntry "q" "s"] }),
+   ("formu32", on "x86_64" "formu32 {s}" { params := [("s", .val, .int 32 false false)], needs := [formEntry "q" "s"] }),
+   ("formi32", on "x86_64" "formi32 {s}" { params := [("s", .val, .int 32 true false)], needs := [formEntry "q" "s"] }),
+   ("formbool", on "x86_64" "formbool {s}" { params := [("s", .val, .bool)], needs := [formEntry "q" "s"] }),
+   ("formreg", on "x86_64" "formreg {d}"
+      { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg)], needs := [formEntry "q" "d"] }),
+   ("formmem", on "x86_64" "formmem {d}" { params := [("d", .mut, memTy word)], needs := [formEntry "q" "d"] }),
+   -- one whose contract reads the address, so the place itself is its operand
+   ("ownaddr", on "x86_64" "ownaddr {d}"
+      { params := [("d", .mut, memTy word)]
+        needs := [formEntry "q" "d", { name := "h", ty := .ty (formCases (v "q") (c "True")
+          (apps (.const "Eq" [1]) [c "Nat", .bound 0, .bound 0]) (c "True")) }] }),
+   ("noconst", on "x86_64" "noconst {s}"
+      { params := [("s", .val, word)]
+        needs := [formEntry "q" "s", { name := "h", ty := .ty (formCases (v "q") (c "True") (c "True") (c "False")) }] }),
+   ("onemem", on "x86_64" "onemem {d}, {s}"
+      { params := [("d", .mut, memTy word), ("s", .val, word)]
+        needs := [formEntry "q" "d", formEntry "r" "s",
+          { name := "h", ty := .ty (formCases (v "q") (c "True") (formCases (v "r") (c "True") (c "False") (c "True")) (c "True")) }] }),
    ("jlow", { params := [("s", .val, .int 32 false false)], ret := .owned .never
               instruction := some { arch := "x86_64", text := "jlow {s}, {to}", jump := some "to" } }),
    ("plain32", { params := [("s", .val, .int 32 false false)] }),
@@ -5108,7 +5142,7 @@ def asmCases : List TraitCase :=
   let jmp : RVal KTm KTy := .call { callee := .fn "jmp" } [] [] [] []
   let case_ (name : String) (body : S) (expect : String) : TraitCase :=
     { name, enums := [regDecl, memDecl], structs := registerDecls ++ addressDecls, sig := { ret := .owned word }, body, expect
-      fns := [("pair_get", pairGetSig)] ++ asmFns }
+      fns := [("pair_get", pairGetSig)] ++ asmFns, inductives := [formInductive] }
   -- a variable `n`, which may have a value, around a block; `main` gives its
   -- value back, and says that an operand in memory with it is `Full(1)`
   let n (value : Bool) (rest : S) : S :=
@@ -5228,6 +5262,17 @@ def asmCases : List TraitCase :=
   let sumIs : KTm := apps (c "Nat.mod") [apps (c "Nat.add") [apps (c "Nat.add") [num (v "is.0"),
     apps (c "Nat.mul") [num (v "js.0"), .nat 8]], .nat 8], .nat (2 ^ 64)]
   let sum_ (a : Arg KTm KTy) : S := held (call "sum" [] [a, whole "rax", whole "rcx"] [numRefl sumIs] [])
+  let formed (f : String) (a : Arg KTm KTy) (t : KTm) (rest : S) : S := call f [] [a] [.term t] [] rest
+  let register (n : Nat) : KTm := formOf "Register" (.nat n)
+  let constant (n : Nat) : KTm := formOf "Constant" (.nat n)
+  let truth : KTm := c "True.intro"
+  let at_ (q : String) : KTm := formOf "Memory" (num (.app (c "Ptr.virtual") (v q)))
+  let twoVars (use : S → S) : S := n true (.address "q" "a" (loc "n") (.var "m" word (.assign (loc "m") (.use (.const (wordVal 1)))
+    (.address "r" "b" (loc "m") (open_ (use (close done)))))))
+  let instr (s : Sig) : Sig := { s with instruction := some { arch := "x86_64", text := "formed {s}" } }
+  let formDecl (name : String) (s : Sig) : TraitCase :=
+    let case := case_ name (start done) "core.asm.form"
+    { case with fns := case.fns ++ [("formed", s)] }
   [ case_ "the low half of a register" (held (call "low32" [] [part u32 "rax", whole "rax"] [numRefl low] [])) "ok",
     case_ "the low half of a register as its number"
       (held (call "num32" [] [part u32 "rax", whole "rax"] [numRefl (num (v "is.0"))] [])) "core.check.call",
@@ -5471,6 +5516,58 @@ def asmCases : List TraitCase :=
     case_ "an instruction of another architecture" (block fun s => call "nopa" [] [] [] [] s) "asm.instr",
     case_ "the address of an instruction" (start (.var "p" (.fnPtr [] [] (.tuple []))
       (.assign (loc "p") (.use (.fnAddr "nop" [] [])) done))) "asm.instr",
+    -- the forms of operands (`core.asm.form`)
+    case_ "a register's number as its form" (held (formed "formval" (whole "rax") (register 0))) "ok",
+    case_ "the number of another register as the form of one" (held (formed "formval" (whole "rcx") (register 0))) "core.asm.form",
+    case_ "the number of what a register holds as its form"
+      (held (formed "formval" (whole "rcx") (formOf "Register" (num (v "js.0"))))) "core.asm.form",
+    case_ "a register's form as a constant" (held (formed "formval" (whole "rax") (constant 0))) "core.asm.form",
+    case_ "a register that an instruction changes, by its number" (block fun s =>
+      call "formreg" [nTy "Rcx"] [.mut (loc "rcx")] [.term (register 1)] [] s) "ok",
+    case_ "a register that an instruction changes, by another number" (block fun s =>
+      call "formreg" [nTy "Rcx"] [.mut (loc "rcx")] [.term (register 2)] [] s) "core.asm.form",
+    case_ "a flag, which has no number" (block fun s =>
+      call "formreg" [nTy "Carry"] [.mut (loc "cf")] [.term (register 0)] [] s) "core.asm.form",
+    case_ "a part of a register, by the register's number" (held (formed "formu32" (part u32 "rcx") (register 1))) "ok",
+    case_ "a constant as its form" (block (formed "formval" one (constant 1))) "ok",
+    case_ "a constant's form with another value" (block (formed "formval" one (constant 2))) "core.asm.form",
+    case_ "a constant's form as a register" (block (formed "formval" one (register 1))) "core.asm.form",
+    case_ "a negative constant, by its bits" (block (formed "formi32" (.val (.const (.int (-1) 32 true false)))
+      (constant (2 ^ 32 - 1)))) "ok",
+    case_ "a negative constant, by the bits of a larger type" (block (formed "formi32"
+      (.val (.const (.int (-1) 32 true false))) (constant (2 ^ 64 - 1)))) "core.asm.form",
+    case_ "`true` as a constant" (block (formed "formbool" (.val (.const (.bool true))) (constant 1))) "ok",
+    case_ "a register where no constant may stand" (held (call "noconst" [] [whole "rax"]
+      [.term (register 0), .term truth] [])) "ok",
+    case_ "a constant where none may stand" (block (call "noconst" [] [one] [.term (constant 1), .term truth] [])) "core.check.call",
+    case_ "a constant where none may stand, called a register" (block (call "noconst" [] [one]
+      [.term (register 0), .term truth] [])) "core.asm.form",
+    -- `n` is a variable with the pointer `q`, and `m` one with `r`
+    case_ "a variable's address as its form" (twoVars (formed "formmem" (mem .mut "n") (at_ "q"))) "ok",
+    case_ "a contract on the address of a variable" (twoVars (call "ownaddr" [] [mem .mut "n"]
+      [.term (at_ "q"), .term (apps (.const "Eq.refl" [1]) [c "Nat", num (.app (c "Ptr.virtual") (v "q"))])] [])) "ok",
+    case_ "the address of another variable" (twoVars (formed "formmem" (mem .mut "n") (at_ "r"))) "core.asm.form",
+    case_ "a pointer's value for its address" (twoVars (formed "formmem" (mem .mut "n") (formOf "Memory" (.nat 8)))) "core.asm.form",
+    case_ "a variable's address where none is named for it" (n true (open_ (formed "formmem" (mem .mut "n")
+      (formOf "Memory" (.nat 0)) (close done)))) "core.asm.form",
+    case_ "one operand in memory and a register" (twoVars fun s => set "rax" "Rax" "h" (.select (loc "rax") "Full" (v "h") "is"
+      (call "onemem" [] [mem .mut "n", whole "rax"] [.term (at_ "q"), .term (register 0), .term truth] [] s))) "ok",
+    case_ "two operands in memory where one is allowed" (twoVars (call "onemem" [] [mem .mut "n", mem .val "m"]
+      [.term (at_ "q"), .term (at_ "r"), .term truth] [])) "core.check.call",
+    case_ "two operands in memory where one is allowed, the second called a register"
+      (twoVars (call "onemem" [] [mem .mut "n", mem .val "m"] [.term (at_ "q"), .term (register 0), .term truth] []))
+      "core.asm.form",
+    behind (named (inBlock fun s => call "formmem" [] [.memAt .mut (.loc "p") (direct "q")]
+        [.term (formOf "Memory" (mod64 (num (v "is.0"))))] [] s)) "the address that registers hold, as a form" "ok",
+    behind (named (inBlock fun s => call "formmem" [] [.memAt .mut (.loc "p") (direct "q")]
+        [.term (formOf "Memory" (.nat 1))] [] s)) "an address that registers do not hold, as a form" "core.asm.form",
+    formDecl "an ordinary function that asks for a form" { params := [("s", .val, word)], needs := [formEntry "q" "s"] },
+    formDecl "a form for no operand" (instr { params := [("s", .val, word)], needs := [formEntry "q" "t"] }),
+    formDecl "two forms for one operand"
+      (instr { params := [("s", .val, word)], needs := [formEntry "q" "s", formEntry "r" "s"] }),
+    formDecl "a form of another type"
+      (instr { params := [("s", .val, word)], needs := [{ name := "q", ty := .ty (c "Nat"), form := some "s" }] }),
+    formDecl "a form for a number behind a borrow" (instr { params := [("s", .shr, word)], needs := [formEntry "q" "s"] }),
     case_ "an ordinary call in a block" (block fun s => call "plainfn" [] [] [] [] s) "asm.code",
     case_ "a value computed in a block" (block fun s => .var "b" word
       (.assign (loc "b") (.use (.const (wordVal 1))) s)) "asm.code",

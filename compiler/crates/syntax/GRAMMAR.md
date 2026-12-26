@@ -245,6 +245,7 @@ parentheses:
 | Form | Arguments |
 |---|---|
 | `snap!`, `model!`, `final!` | one place |
+| `operand!` | one operand of an instruction |
 | `held!` | one value |
 | `decide!`, `classical!` | one proposition |
 | `matches!` | an expression, a pattern and an optional `if` guard |
@@ -477,6 +478,7 @@ fn walk(xs: Items) {
         x + second(xs)?
     };
     let high = asm x86_64 [rax = a, rcx = b] {
+        prove!(no_constant(operand!(rcx)));
         mul(rcx);
         rdx.get()
     };

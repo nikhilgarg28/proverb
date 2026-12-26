@@ -37,9 +37,9 @@ error[P0200]: expected `Address`, found `{integer}`
     |
  31 |         lea(&mut rax, 8);
     |                       ^ this is `{integer}`
-   ::: foundation/arch/x86_64.prvb:229:39
+   ::: foundation/arch/x86_64.prvb:255:39
     |
-229 | fn lea<D: General>(d: &mut Gpr<D>, a: Address)
+255 | fn lea<D: General>(d: &mut Gpr<D>, a: Address)
     |                                       ------- the parameter `a` is `Address`
 
 error[P0207]: `-257` has no form as a `u8`
@@ -63,9 +63,9 @@ error[P0200]: expected `u64`, found `u32`
     |
  46 |         mov(&mut rax, -1u32);
     |                       ^^^^^ this is `u32`
-   ::: foundation/arch/x86_64.prvb:193:39
+   ::: foundation/arch/x86_64.prvb:211:39
     |
-193 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
+211 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
     |                                       --- the parameter `s` is `u64`
 help: convert it with `as u64`; every `u32` is a `u64`
     |
@@ -83,8 +83,8 @@ error[P0200]: expected `Address`, found `{integer}`
     |
  47 |         lea(&mut rax, -1);
     |                       ^^ this is `{integer}`
-   ::: foundation/arch/x86_64.prvb:229:39
+   ::: foundation/arch/x86_64.prvb:255:39
     |
-229 | fn lea<D: General>(d: &mut Gpr<D>, a: Address)
+255 | fn lea<D: General>(d: &mut Gpr<D>, a: Address)
     |                                       ------- the parameter `a` is `Address`
 

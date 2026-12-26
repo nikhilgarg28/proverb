@@ -881,6 +881,14 @@ impl World {
         item.name == "Mem" && self.in_arch(item.module) && self.module(item.module).path.len() == 2
     }
 
+    /// `foundation::arch::Operand`, the type of the form of an operand
+    /// (`asm.operand.form`).
+    pub fn operand_type(&self) -> Option<ItemId> {
+        let root = self.packages[self.foundation?.0 as usize].root;
+        let arches = *self.module(root).children.get("arch")?;
+        self.module(arches).names.get("Operand")?.first().copied()
+    }
+
     /// Whether an item is `foundation::arch::Address`, the type of an
     /// instruction's parameter for an address as a number (`core.asm.addr`).
     pub fn is_address(&self, id: ItemId) -> bool {

@@ -19,7 +19,7 @@
 
 use super::props::{Recursion, Smaller};
 use super::telescope::Telescope;
-use super::{R, Types, pointers, unsupported};
+use super::{R, Types, bug, pointers, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::layout;
@@ -5245,6 +5245,7 @@ impl Types<'_> {
             K::ToInt(natural) => self.term(natural, s).map(t_::int_of_nat),
             K::Snap(inner) => self.snap(e, inner, s),
             K::Pointer(place) => Ok(self.pointer(place, s)),
+            K::Form(operand) => self.operand_form(e, operand, s),
             K::Decide(p) => self.decide(p, s),
             // the kernel's constant at the proposition (`logic.classical`)
             K::Classical(p) => Ok(t_::app(t_::c("Prop.classical", &[]), self.term(p, s)?)),
@@ -7391,6 +7392,36 @@ impl Types<'_> {
             s.pointers.push((q.clone(), place.clone()));
         }
         c::TmTree::Var { x: q }
+    }
+
+    /// `operand!(x)`: in a signature, the entry that stands for the form; in
+    /// asm code, the form that a call that is given `x` has (`core.asm.form`).
+    fn operand_form(&self, e: &t::Expr, operand: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
+        if s.next_id.is_none() {
+            let t::ExprKind::Local(x) = operand.kind else {
+                return unsupported(e.node, "the form of no parameter");
+            };
+            let x = pointers::form_name(&s.names[x.0 as usize]);
+            return Ok(c::TmTree::Var { x });
+        }
+        if let Some(n) = self.register_number(operand.ty) {
+            return self.construct(e, "Register", vec![t_::nat(n.into())]);
+        }
+        let c::TmTree::Var { x: q } = self.pointer(operand, s) else {
+            return bug(e.node, "a pointer with no name");
+        };
+        self.construct(e, "Memory", vec![pointers::address_number(&q)])
+    }
+
+    /// The number of the register that a value of `ty` is in.
+    fn register_number(&self, ty: t::TyId) -> Option<u32> {
+        let t::Ty::Adt { args, .. } = self.d.ty(ty) else {
+            return None;
+        };
+        let t::Ty::Adt { path, .. } = self.d.ty(*args.first()?) else {
+            return None;
+        };
+        self.env.registers.get(self.d.path_of(*path)).copied()
     }
 
     /// A value of `ty` is a logical value, its own snapshot and model, also

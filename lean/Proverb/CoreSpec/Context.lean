@@ -493,6 +493,9 @@ structure Logic (Tm LT : Type) where
   or an enum that is stored as one: 0 where there is no pointer. None for
   another type (`core.asm.mem.ptr`). -/
   pointerAddress : CTy Tm LT → Tm → Option Tm := fun _ _ => none
+  /-- The form of an operand as a value of the type given, which is declared as
+  `foundation::arch::Operand` is (`core.asm.form`). None for another type. -/
+  form : LT → OperandForm Tm → Option Tm := fun _ _ => none
   /-- `Ptr`, the type of a pointer in logic. -/
   ptrTy : Option LT := none
   /-- The way of one step out of a value of the type given, in bytes, with

@@ -108,12 +108,15 @@ impl<'a> AsmCall<'a> {
         let changed = || asm.registers.iter().filter(|r| r.changed);
         // A changed register with neither value is only overwritten. One
         // that goes in and is changed has to be an output as well, for LLVM
-        // to know that its value is gone.
+        // to know that its value is gone. The block may set a register before
+        // it uses the address of a place, so `&` keeps that out of all of them.
         let outputs: Vec<_> = changed()
             .filter(|r| r.input.is_some() || r.output.is_some())
             .collect();
-        let mut constraints: Vec<String> =
-            outputs.iter().map(|r| format!("={{{}}}", r.name)).collect();
+        let mut constraints: Vec<String> = outputs
+            .iter()
+            .map(|r| format!("=&{{{}}}", r.name))
+            .collect();
         // A place in memory that is written is read as well: an instruction
         // may write it in part, or not at all.
         let places = || memory.iter().filter_map(InMemory::frame);
@@ -187,6 +190,19 @@ pub(crate) fn asm_function(symbol: &str, frame: &AsmFrame<'_>) -> String {
     for (i, m) in frame.memory.iter().enumerate() {
         let (slot, written) = match m {
             AsmOperand::Copied { slot, written } => (slot, *written),
+            &AsmOperand::Home { at, size, written } => {
+                out.push_str(&format!(
+                    "  %c{i} = getelementptr i8, ptr %frame, i64 {at}\n  %m{i} = load ptr, ptr %c{i}\n"
+                ));
+                memory.push(InMemory::Frame(InFrame {
+                    object: format!("%m{i}"),
+                    object_size: size,
+                    at: 0,
+                    size,
+                    written,
+                }));
+                continue;
+            }
             AsmOperand::Address(text) => {
                 memory.push(InMemory::Address(text.clone()));
                 continue;
@@ -247,7 +263,7 @@ impl Lower<'_> {
             .collect();
         let memory: Vec<_> = (asm.memory.iter())
             .map(|m| match m {
-                AsmMemory::Place { place, written } => {
+                AsmMemory::Place { place, written, .. } => {
                     InMemory::Frame(self.in_frame(place, *written))
                 }
                 AsmMemory::Address { text, ty } => {

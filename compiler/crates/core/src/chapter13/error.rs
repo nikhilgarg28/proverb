@@ -31,6 +31,8 @@ pub enum Rule {
     AsmMemAt,
     #[serde(rename = "core.asm.part")]
     AsmPart,
+    #[serde(rename = "core.asm.form")]
+    AsmForm,
     #[serde(rename = "core.asm.addr")]
     AsmAddr,
     #[serde(rename = "core.place.ptr")]
@@ -261,6 +263,7 @@ impl Rule {
             Rule::AsmMem => "core.asm.mem",
             Rule::AsmMemAt => "core.asm.mem.at",
             Rule::AsmPart => "core.asm.part",
+            Rule::AsmForm => "core.asm.form",
             Rule::AsmAddr => "core.asm.addr",
             Rule::PlacePtr => "core.place.ptr",
             Rule::PlacePtrParam => "core.place.ptr.param",
@@ -378,6 +381,8 @@ pub enum Why {
     Note(Box<str>),
     /// What a strategy was left with, or why it stopped.
     Strategy(Box<Unfound>),
+    /// The proposition is `False`, whatever is known.
+    False,
     /// The compiler broke a rule of its own.
     Broken(Box<str>),
 }

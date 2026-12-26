@@ -180,6 +180,61 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.mk(Kind::Std(Std::Ptr, to))
     }
 
+    /// `operand!(s)` (`asm.operand.form`): how `s` stands in an instruction,
+    /// for a register or a place in asm code, and for a parameter in the
+    /// signature of an instruction.
+    pub(super) fn operand_form(&mut self, n: Node<'r>) -> Ty {
+        let Some(operand) = first_expr(n) else {
+            return self.error_ty();
+        };
+        let declared = self.in_signature && self.f.instruction.is_some();
+        if !declared && !self.asm_code {
+            self.report(Diagnostic::new(
+                codes::ASM_CODE,
+                "`operand!` stands only in asm code and in the signature of an instruction",
+                n.span(),
+                "no operand of an instruction",
+            ));
+            return self.error_ty();
+        }
+        let ty = self.check_place(operand, None, false);
+        let ty = self.resolved_type(ty);
+        if matches!(self.kind(ty), Kind::Error | Kind::Unknown) {
+            return self.error_ty();
+        }
+        let shown = operand.text(self.text);
+        let message = if declared {
+            let parameter = operand.kind() == K::PathExpr
+                && (self.root(operand)).is_some_and(|(_, l)| l.origin == Origin::Param);
+            (!parameter).then(|| format!("`{shown}` is no parameter of this instruction"))
+        } else if self.register_holds(ty).is_some() {
+            None
+        } else if !self.is_place(operand) {
+            Some(format!(
+                "`{shown}` is a value, and `operand!` takes a register or a place in memory"
+            ))
+        } else {
+            self.without_address(operand, ty)
+                .or_else(|| self.without_name(operand))
+        };
+        if let Some(message) = message {
+            self.report(Diagnostic::new(
+                codes::ASM_CODE,
+                message,
+                operand.span(),
+                "not an operand",
+            ));
+            return self.error_ty();
+        }
+        match self.cx.reader.std().operand_type() {
+            Some(id) => {
+                let none = self.tys.mk_list(&[]);
+                self.mk(Kind::Adt(id, none))
+            }
+            None => self.unknown(),
+        }
+    }
+
     /// Why logical code can't name the address of `place`, if it can't: the
     /// address goes with the name of a variable or of a parameter that is
     /// lent, and with the way from it to a part.

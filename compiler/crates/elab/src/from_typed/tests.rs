@@ -254,6 +254,7 @@ impl B {
             terms: b.terms,
             kind: t::DeclKind::Fn(t::FnDecl {
                 pointers: vec![],
+                forms: vec![],
                 type_params: vec![],
                 wheres: vec![],
                 generic: vec![],
@@ -1920,6 +1921,7 @@ fn a_trait_and_its_implementation_reach_core() {
         terms: vec![],
         kind: t::DeclKind::Fn(t::FnDecl {
             pointers: vec![],
+            forms: vec![],
             wheres: vec![],
             type_params: vec![t::TyParam {
                 name: "Self".into(),
@@ -4138,12 +4140,14 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
         name: "proof".into(),
         ty: trees::prop(st, &c::tree::var("S")),
         place: None,
+        form: None,
     });
     let key = c::tree::var("K::Typed");
     sig.needs.push(c::NeedsParam {
         name: "identity".into(),
         ty: trees::prop(st, &key),
         place: None,
+        form: None,
     });
     let mut base = c::prelude().clone();
     base.fns.push((path.into(), sig));

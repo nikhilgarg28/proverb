@@ -168,6 +168,15 @@ pub struct GiveCounts {
     /// entries (`core.place.ptr.param`).
     #[serde(default)]
     pointers: Vec<(usize, Vec<String>)>,
+    /// The parameters of an instruction whose form its signature names, each
+    /// with the path of the type `Operand`: the entries after those of the
+    /// pointers (`core.asm.form`).
+    #[serde(default)]
+    forms: Vec<(usize, String)>,
+    /// The proofs among its entries that ask for the form of an operand,
+    /// for the errors about them.
+    #[serde(default)]
+    asked: Vec<asm::Asked>,
 }
 
 /// An accessor's entry `@(view.f === p)`: the field `f` of the place it
@@ -212,6 +221,9 @@ pub struct Env {
     pub lifted_models: BTreeMap<String, String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: LayeredMap<String, LogicalAdt>,
+    /// The number of each register that has one, by the path of the struct
+    /// that names it (`core.asm.form`).
+    registers: LayeredMap<String, u32>,
     /// The models of runtime structs and enums, by the declaration's path:
     /// an inductive type over the models of the type parameters, with the
     /// declaration's variants (`mk` for a struct), each field's model in
@@ -674,6 +686,7 @@ impl Env {
         self.enums.freeze();
         self.drop_fns.freeze();
         self.logical_adts.freeze();
+        self.registers.freeze();
         self.models.freeze();
         self.logic_fns.freeze();
         self.logic_types.freeze();
@@ -1338,6 +1351,7 @@ impl Env {
             semantic_traits: BTreeSet::new(),
             lifted_models: BTreeMap::new(),
             logical_adts: LayeredMap::new(),
+            registers: LayeredMap::new(),
             models: LayeredMap::new(),
             awaited: BTreeSet::new(),
             model_inductives: LayeredVec::new(),
@@ -1519,6 +1533,7 @@ impl Env {
                     if !f.gives.is_empty()
                         || !f.logical_results.is_empty()
                         || !f.pointers.is_empty()
+                        || !f.forms.is_empty()
                     {
                         let release = f.gives.iter().filter(|g| g.at_release).count();
                         env.gives.insert(
@@ -1530,6 +1545,8 @@ impl Env {
                                 open: 0,
                                 wraps: wraps(d, f),
                                 pointers: pointers::named(d, f),
+                                forms: pointers::formed(d, f),
+                                asked: asm::asked(d, f),
                             },
                         );
                     }
@@ -1679,6 +1696,9 @@ impl Env {
                 }
                 t::DeclKind::Struct(s) => {
                     aggregates.push(d);
+                    if let Some(n) = s.register.as_ref().and_then(|r| asm::register(r).number()) {
+                        env.registers.insert(path.to_string(), n);
+                    }
                     if s.logical {
                         env.logical_adts
                             .insert(path.to_string(), LogicalAdt::of(path, &s.type_params));
@@ -3076,6 +3096,7 @@ fn elaborate_with_reads(
                             pointers: body.pointers,
                             addresses: body.addresses,
                             parts: body.parts,
+                            forms: body.asked_forms,
                             guarantees: body.guarantees,
                         },
                         prims,
@@ -3282,11 +3303,7 @@ fn elaborate_with_reads(
             Ok(Elaborated::Struct(c::StructDecl {
                 c_abi: s.c_abi,
                 address: s.address,
-                register: s.register.as_ref().map(|r| c::Register {
-                    arch: r.arch.clone(),
-                    name: r.name.clone(),
-                    flag: r.flag,
-                }),
+                register: s.register.as_ref().map(asm::register),
                 model,
                 own,
                 name,
@@ -6089,7 +6106,7 @@ fn unfilled(
             ..error(node, "", None, true)
         },
         Some(Why::Note(note)) => unproved(Some(note.into())),
-        None => unproved(None),
+        Some(Why::False) | None => unproved(None),
     }
 }
 
@@ -6892,6 +6909,7 @@ fn intrinsic_sig(
                 r#type: c::check::prim_bound(st, i, &named, ret)?,
             },
             place: None,
+            form: None,
         }]
     } else {
         vec![]
@@ -8384,6 +8402,13 @@ impl Types<'_> {
         // Each entry may mention the parameters; `gives` also the result.
         let params_only = &modeled[..params.len()];
         let mut needs = pointers::entries(st, f, names);
+        for (x, ty) in &f.forms {
+            let ty = self.logical_type(node, *ty)?;
+            let ty = c::LogicalTy::Ty {
+                r#type: c::tree::id(st, &ty),
+            };
+            needs.push(pointers::form_entry(&names[x.0 as usize], ty));
+        }
         let mut sig_holes = vec![];
         for p in &proofs {
             let prop = self.proof_pattern(
@@ -8397,6 +8422,7 @@ impl Types<'_> {
                     r#type: c::tree::id(st, &prop),
                 },
                 place: None,
+                form: None,
             });
         }
         for q in f.needs.iter().filter(|q| !self.value_entry(q.ty)) {
@@ -8415,6 +8441,7 @@ impl Types<'_> {
                 name: names[q.local.0 as usize].clone(),
                 ty,
                 place: None,
+                form: None,
             });
         }
         // the logical results come first: the result's type and the later
@@ -8880,6 +8907,9 @@ pub struct Origins {
     /// The registers given for a smaller integer, with its bits, by the hole
     /// of the proof that the number fits (`core.asm.part`).
     pub parts: BTreeMap<u32, (t::NodeId, u32)>,
+    /// The operands whose form an instruction asks for, by the hole of the
+    /// proof (`core.asm.form`).
+    pub forms: BTreeMap<u32, asm::AskedForm>,
     /// Where the strategy that fills a hole is written.
     pub strategies: BTreeMap<u32, t::NodeId>,
     /// The holes of written proofs a return compares with the declared
@@ -9111,11 +9141,12 @@ const START: &str = "start";
 /// `foundation::mem::address`, whose body the compiler writes.
 const ADDRESS: &str = "mem.address";
 
-/// A form whose value comes from more than one arm.
+/// A form whose value comes from code of its own, such as an arm.
 fn arms(e: &t::Expr) -> bool {
     matches!(
         e.kind,
         t::ExprKind::Block(_)
+            | t::ExprKind::Asm(_)
             | t::ExprKind::If { .. }
             | t::ExprKind::IfLet { .. }
             | t::ExprKind::Match { .. }
@@ -10090,6 +10121,9 @@ struct Body<'a> {
     /// The names of the pointers that the signature gives the body
     /// (`core.place.ptr.param`).
     given_pointers: BTreeSet<String>,
+    /// What the last read of each register named what it holds, which an
+    /// address formed from it speaks of (`core.asm.form.memory`).
+    read_registers: BTreeMap<String, String>,
     /// The permissions calls with logical results gave: the type of each,
     /// which may name those results, is the one its local was declared at.
     given_with_results: BTreeSet<t::LocalId>,
@@ -10148,6 +10182,8 @@ struct Body<'a> {
     bounds: BTreeMap<u32, t::NodeId>,
     /// The ranges whose bounds are facts of the block.
     ranges: Vec<t::NodeId>,
+    /// See [`Origins::forms`].
+    asked_forms: BTreeMap<u32, asm::AskedForm>,
     /// Where the strategy that fills a hole is written.
     strategies: BTreeMap<u32, t::NodeId>,
     /// The written-proof holes a return compares with the result.
@@ -10992,6 +11028,7 @@ impl<'a> Body<'a> {
             names,
             fresh: 0,
             given_pointers: pointers::of_signature(sig),
+            read_registers: BTreeMap::new(),
             seg: Seg::new(flow),
             loops: vec![],
             owned,
@@ -11014,6 +11051,7 @@ impl<'a> Body<'a> {
             pointers: BTreeMap::new(),
             addresses: BTreeMap::new(),
             parts: BTreeMap::new(),
+            asked_forms: BTreeMap::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
@@ -11973,6 +12011,7 @@ impl<'a> Body<'a> {
                     }
                     return Ok(());
                 }
+                t::ExprKind::Asm(_) => {}
                 _ if arms(e) => {
                     return unsupported(
                         e.node,
@@ -19030,6 +19069,7 @@ impl<'a> Body<'a> {
                 // Evaluate arguments before choosing implicit permissions.
                 // A nested call may consume or produce one.
                 let args = [args, passed(needs)].concat();
+                let nodes: Vec<t::NodeId> = args.iter().map(|a| a.node).collect();
                 let mut args = self.args_with(&args, &mut |fx, i| {
                     for (at, x, prop, value) in &early {
                         if *at == i {
@@ -19041,6 +19081,9 @@ impl<'a> Body<'a> {
                 let entries = self.value_args(e.node, &mut args, needs)?;
                 args.extend(entries);
                 largs.extend(self.entries(e.node, needs, false)?);
+                let forms = self.call_forms(e.node, &target, &args)?;
+                self.ask_forms(&target, &largs, &args, &nodes);
+                largs.splice(..0, forms.into_iter().map(|t| c::LArg::Term { t }));
                 largs.splice(..0, self.call_pointers(e.node, &target, &args)?);
                 let counts = self.tys.gives_count(&target);
                 if !results.is_empty() && results.len() != counts.results {

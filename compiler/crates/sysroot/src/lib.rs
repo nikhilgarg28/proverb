@@ -576,6 +576,7 @@ mod tests {
             name: name.into(),
             ty: ty.clone(),
             place,
+            form: None,
         };
         let needs = vec![
             entry("h", None),
