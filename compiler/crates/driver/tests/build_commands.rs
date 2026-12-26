@@ -5266,6 +5266,30 @@ fn chapter13_root_grants_are_exclusive_to_external_entry() {
 }
 
 #[test]
+fn a_file_that_is_not_a_program_hides_the_errors_that_follow_from_it() {
+    let w = Workspace::new();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"broken\"\nversion = \"0.1.0\"\n",
+    );
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("src/lib.prvb", "mod a; mod b;");
+    w.write(
+        "src/b.prvb",
+        "use super::a::inner::f; fn g() -> u32 { f() }",
+    );
+    let inner = "pub mod inner { pub fn f() -> u32 { 1u32 } }";
+    w.write("src/a.prvb", format!("{inner} fn h( -> u32 {{ 1u32 }}"));
+    let out = w.run(&["check", "--lib"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).contains("P0010"), "{}", text(&out));
+    assert!(!text(&out).contains("P0103"), "{}", text(&out));
+    assert!(!text(&out).contains("src/b.prvb"), "{}", text(&out));
+    w.write("src/a.prvb", format!("{inner} fn h() -> u32 {{ 1u32 }}"));
+    success(w.run(&["check", "--lib"]));
+}
+
+#[test]
 fn chapter13_reports_the_admitted_environment_and_actual_grants() {
     let w = Workspace::new();
     w.write(
