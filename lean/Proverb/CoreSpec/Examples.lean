@@ -240,7 +240,9 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases h with | var _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
-  cases hr with | call hp _ _ _ hws hg0 _ hg =>
+  cases hr with
+  | exitCall _ hx => simp [decls] at hx
+  | call hp _ _ _ hws hg0 _ hg =>
   cases hp with | intro hf _ _ _ _ ha hl _ =>
   simp [decls] at hf; subst hf
   cases ha with | val ho _ _ ha =>
@@ -260,7 +262,9 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases hrx
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
-  cases hr with | call hp _ _ _ _ _ _ _ =>
+  cases hr with
+  | exitCall _ hx => simp [decls] at hx
+  | call hp _ _ _ _ _ _ _ =>
   cases hp with | intro hf _ _ _ _ ha _ _ =>
   simp [decls] at hf; subst hf
   cases ha with | val ho _ _ _ =>
@@ -277,7 +281,9 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases h with | var _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
-  cases hr with | call hp _ _ _ hws hg0 _ hg =>
+  cases hr with
+  | exitCall _ hx => simp [decls] at hx
+  | call hp _ _ _ hws hg0 _ hg =>
   cases hp with | intro hf _ _ _ _ ha hl _ =>
   simp [decls] at hf; subst hf
   cases ha with | shr _ _ _ ha =>
@@ -659,7 +665,9 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   replace h := h.2
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
-  cases hr with | call hp _ _ _ _ _ _ _ =>
+  cases hr with
+  | exitCall _ hx => simp [decls] at hx
+  | call hp _ _ _ _ _ _ _ =>
   cases hp with | intro hf _ _ _ _ ha hl hap =>
   simp [decls] at hf; subst hf
   cases ha with | «mut» hp1 _ _ _ _ ha =>

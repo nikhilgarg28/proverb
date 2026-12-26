@@ -481,12 +481,13 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       RValOk S (.call f args largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.enter.pinned`: `exit` is passed `&x` for a hold a scope
-  was entered through, or `&mut x` for an exclusive one, and a permission
-  by value, and is the function the same implementation names, at the key
-  of the entry. Which permission of the type it is does not matter. An exclusive exit
+  was entered through, or `&mut x` for an exclusive one, and is the function
+  the same implementation names, at the key of the entry. Its other
+  arguments, such as a permission by value or a proof, are those of any
+  call. An exclusive exit
   is passed a new value, since the scope may have written the place, and
   writes back another. -/
-  | exitCall {exclusive : Bool} {arg : Arg Tm LT} {o : Operand Tm LT} {S Sx S2 S3 S3' S4 f fs x h l R r w binds us σ σ1 σ' ws used} :
+  | exitCall {exclusive : Bool} {arg : Arg Tm LT} {S Sx S2 S3 S3' S4 f args largs fs x h l R r w binds us σ σ1 σ' ws used} :
       D.sig f.callee f.evidence = some fs → D.scopeExit f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = true → h.exited = false →
       h.exitFn = some f →
@@ -496,14 +497,14 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       Passes K D
         { Sx with holds := Sx.holds.map fun h' =>
             if h'.name = x then { h' with own := none, exited := true } else h' }
-        f [arg, .val o] [] us fs σ S2 ws used →
+        f (arg :: args) largs us fs σ S2 ws used →
       D.scopeEnter f.callee = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
       GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
-      RValOk S (.call f [arg, .val o] [] binds us) (K.substTy σ1 R) (K.var r)
+      RValOk S (.call f (arg :: args) largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
   nothing is given; no two arguments overlap unless both are `&`. -/
@@ -1198,39 +1199,37 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Releases K D S x zs S1 → Checks J S1 s →
       Checks J S (.release x zs s)
   /-- `core.check.enter`: `x` is bound by a hold not entered before, of the
-  mode `enter` takes its receiver by: `&`, or `&mut` for an exclusive scope; `v` is the runtime result; the key and the facts are bound as for
-  a call, and the hold records the implementation's `exit` at the key.
-  `x` is passed as an argument is, so a
-  hold of `x` taken before the entry and still in force excludes it. An `enter` that takes `&mut` may write
-  the place, whose content is new after it, and the place is held by `&mut`
-  until the exit (`core.check.enter.exclusive`). -/
-  | enter {exclusive : Bool} {J S Sx S0 S1 v f fs x key facts target σ1 h l t self P R σ0 σx σ' w s} :
-      D.sig f.callee f.evidence = some fs → D.scopeEnter f.callee = true → fs.results = 1 →
-      Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
-      ClosedArgs K S fs f →
+  mode `enter` takes its receiver by: `&`, or `&mut` for an exclusive scope.
+  `enter` is passed `x` and its other arguments, and gives its results, as a
+  call does; `v` is its runtime result. So a hold of `x` taken before the
+  entry and still in force excludes it, and an `enter` that takes `&mut` may
+  write the place, whose content is new after it. The hold records the
+  implementation's `exit` at the key: the logical argument that `enter` was
+  called at, or the one it gave (`Decls.exitOf`). An exclusive scope's place
+  is held by `&mut` until the exit (`core.check.enter.exclusive`). -/
+  | enter {exclusive : Bool} {arg : Arg Tm LT} {J S S1 S2 S3 S4 v f fs x args binds target σ σ1 σ' ws used h l t R s} :
+      D.sig f.callee f.evidence = some fs → D.scopeEnter f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = false →
       S.lookup x = some l → l.access = .lent exclusive → l.content = .whole t →
-      fs.params = [(self, (if exclusive then .mut else .shr), P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
-      (if exclusive then S.canWrite K { root := .loc x } else S.canRead K { root := .loc x }) →
-      fs.needs = [] → fs.ret = .owned R → S.fresh w →
-      Sx = (if exclusive then S.rewritten K.snap K.var x l.ty w else S) →
-      σx = (if exclusive then (σ0.bind self t).bind (finalName self) (K.var w) else σ0.bind self t) →
-      GivesOk K Sx σx [key] (fs.gives.take 1) S0 σ1 →
-      S0.fresh v →
+      arg = (if exclusive then .mut (.loc x) else .shr (.loc x)) →
+      Passes K D S f (arg :: args) [] [] fs σ S1 ws used → fs.ret = .owned R →
+      WritesAll K D S1 ws S2 →
+      GivesOk K S2 σ (binds.take fs.results) (fs.gives.take fs.results) S3 σ1 →
+      S3.fresh v →
       GivesOk K
-        { S0 with
-          locals := S0.locals ++ [(v, { ty := K.substTy σ1 R, content := .whole (K.var v) })]
-          logic := S0.logic ++ [(v, K.snap (K.substTy σ1 R))] }
-        (σ1.bind fs.result (K.var v)) facts (fs.gives.drop 1) S1 σ' →
-      D.exitOf f (K.var key) = some target →
+        { S3 with
+          locals := S3.locals ++ [(v, { ty := K.substTy σ1 R, content := .whole (K.var v) })]
+          logic := S3.logic ++ [(v, K.snap (K.substTy σ1 R))] }
+        (σ1.bind fs.result (K.var v)) (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
+      D.exitOf f ((binds.take fs.results).map K.var) = some target →
       Checks J
-        { S1 with
-          holds := S1.holds.map fun h' =>
+        { S4 with
+          holds := S4.holds.map fun h' =>
             if h'.name = x then
               { h' with entered := true, exitFn := some target
                         own := if exclusive then some { root := .loc x } else none }
             else h' } s →
-      Checks J S (.enter v f x key facts s)
+      Checks J S (.enter v f x args binds s)
 
 /-- A function's body checks against its signature, starting from its
 parameters whole at their own names and its `needs` block in `L`

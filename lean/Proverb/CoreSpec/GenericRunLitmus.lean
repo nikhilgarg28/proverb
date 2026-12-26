@@ -85,6 +85,7 @@ def callEv (f : String) (types : List Ty) : List Ev :=
   | "pass_dyn", t :: _ | "pass_u32", t :: _ | "keep_dyn", t :: _ => [passEv t]
   | "by_byte", [_] => [.impl "mix_u32_mix8" [] [] []]
   | "within", [t] => [scopeEv t]
+  | "both_within", _ => [.impl "during_u8" [] [] []]
   | "by_half", [_] => [.impl "mix_u32_mix16" [] [] []]
   | _, _ => []
 
@@ -403,7 +404,7 @@ def withinSig : Sg :=
     ret := .owned u32 }
 def withinBody : S :=
   .hold "held" false (loc "x") [] <|
-  .enter "in" { callee := .member "Scope" [T] "enter", evidence := [.bound T 0 []] } "held" "key" [] <| .unpack (loc "in") <|
+  .enter "in" { callee := .member "Scope" [T] "enter", evidence := [.bound T 0 []] } "held" [] ["key"] <| .unpack (loc "in") <|
   .var "out" (.tuple []) <|
   .assign (loc "out") (.call { callee := .member "Scope" [T] "exit", indices := [.var "key"], evidence := [.bound T 0 []] }
     [.shr (loc "held"), .val (.move (.field (loc "in") "1"))] [] [] []) <|
@@ -601,6 +602,81 @@ def lengthsProgram (base : Program) : Program :=
     .ret (.copy (loc "r")) []
   { P with fns := ("relay", relaySig) :: P.fns, bodies := ("relay", .ret (.move (loc "o")) []) :: P.bodies }
 
+/-! Two places entered for one key through a bound
+(`core.check.enter.key`): `enter` borrows the key's permission, an erased
+argument, and `exit` needs what the key's end proves.
+
+    trait During {
+        type Inside;
+        fn enter<k: Nat>(&self, p: &Alive<k>) -> Self::Inside;
+        fn exit<k: Nat>(&self) needs(over: @(k === k));
+    }
+-/
+def aliveTy (k : KTm) : Ty := .named "Alive" [] [k] []
+def aliveDecl : StructDecl :=
+  { name := "Alive", indices := [("i", .ty (c "Nat"))], fields := [("_seal", .tuple [])], plain := true, phantom := true }
+def overTy : KTy := .ty (apps (c "Eq" [1]) [c "Nat", .var "k", .var "k"])
+def overProof (k : KTm) : KTm := apps (c "Eq.refl" [1]) [c "Nat", k]
+def duringEnterSig (recv inside : Ty) : Sg :=
+  { params := [("x", .shr, recv), ("p", .shr, aliveTy (.var "k"))], generic := [("k", .ty (c "Nat"))]
+    ret := .owned inside }
+def duringExitSig (recv : Ty) : Sg :=
+  { params := [("x", .shr, recv)], needs := [{ name := "over", ty := overTy }]
+    generic := [("k", .ty (c "Nat"))], ret := .owned (.tuple []) }
+def duringTrait : TraitDecl :=
+  { name := "During", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Inside"]
+    members := [("enter", duringEnterSig (.param "Self") (.assoc "During" "Inside" [.param "Self"] [] [])),
+      ("exit", duringExitSig (.param "Self"))] }
+def duringImpl : Impl :=
+  { name := "during_u8", ty := u8, trait := "During", witness := star, assocTys := [("Inside", u32)]
+    members := [("enter", "u8_during_enter"), ("exit", "u8_during_exit")] }
+def beginSig : Sg :=
+  { ret := .owned (aliveTy (.var "k")), gives := [("k", .ty (c "Nat"))], results := 1 }
+def beginBody : S :=
+  .var "p" (aliveTy (.nat 0)) <| .assign (loc "p") (.struct (aliveTy (.nat 0)) [("_seal", .const .unit)] []) <|
+  .ret (.move (loc "p")) [.term (.nat 0)]
+def endSig : Sg :=
+  { params := [("p", .val, aliveTy (.var "k"))], generic := [("k", .ty (c "Nat"))], ret := .owned (.tuple [])
+    gives := [("over", overTy)] }
+
+/-- `fn both_within<T: During>(x: &T, y: &T, n: u32) -> u32 { using (x, y) as _ { n } }` -/
+def bothWithinSig : Sg :=
+  { typeParams := [{ name := "T", bounds := ["During"] }], params := [("x", .shr, T), ("y", .shr, T), ("n", .val, u32)]
+    ret := .owned u32 }
+def bothWithinBody : S :=
+  let enter (r held : String) (rest : S) : S :=
+    .enter r { callee := .member "During" [T] "enter", indices := [.var "k"], evidence := [.bound T 0 []] } held
+      [.shr (loc "alive")] [] rest
+  let exit (held : String) (rest : S) : S :=
+    .var (held ++ "_out") (.tuple []) <| .assign (loc (held ++ "_out"))
+      (.call { callee := .member "During" [T] "exit", indices := [.var "k"], evidence := [.bound T 0 []] }
+        [.shr (loc held)] [.term (.var "dead")] [] []) rest
+  let drop (r : String) (rest : S) : S :=
+    .var (r ++ "_drop") (.tuple []) <| .assign (loc (r ++ "_drop"))
+      (call "drop" [.assoc "During" "Inside" [T] [] [.bound T 0 []]] [.val (.move (loc r))]) rest
+  .var "alive" (aliveTy (.var "k")) <| .assign (loc "alive") (.call { callee := .fn "alive_begin" } [] [] ["k"] []) <|
+  .hold "held" false (loc "x") [] <| .hold "held2" false (loc "y") [] <| enter "in" "held" <| enter "in2" "held2" <|
+  drop "in2" <| drop "in" <|
+  .var "u" (.tuple []) <| .assign (loc "u")
+    (.call { callee := .fn "alive_end", indices := [.var "k"] } [.val (.move (loc "alive"))] [] ["dead"] []) <|
+  exit "held2" <| exit "held" <| .release "held2" [] <| .release "held" [] <| .ret (.copy (loc "n")) []
+
+/-- A program whose `main` calls `both_within` on a `u8`. -/
+def duringProgram (P : Program) : Program :=
+  let P := { P with
+    structs := P.structs ++ [aliveDecl]
+    traits := P.traits ++ [duringTrait]
+    impls := P.impls ++ [duringImpl]
+    duringTrait? := some "During"
+    fns := P.fns ++ [("u8_during_enter", duringEnterSig u8 u32), ("u8_during_exit", duringExitSig u8),
+      ("alive_begin", beginSig), ("alive_end", endSig), ("both_within", bothWithinSig)]
+    bodies := P.bodies ++ [("u8_during_enter", .ret (int 40 32 false) []), ("u8_during_exit", .ret (.const .unit) []),
+      ("alive_begin", beginBody), ("alive_end", .ret (.const .unit) [.term (overProof (.var "k"))]),
+      ("both_within", bothWithinBody)] }
+  let call_ (n : Int) := ("both_within", [u8], [.shr (loc "x"), .shr (loc "x"), .val (int n 32 false)])
+  program P u32 <| .var "x" u8 <| .assign (loc "x") (.use (int 3 8 false)) <|
+    addCalls (call_ 2) (call_ 5)
+
 /-- A program whose `main` calls `within` on a `u8`, which it enters through
 its bound: in a shared body no implementation is chosen until run time. A
 tuple of scopes has the built-in implementation, which enters each
@@ -629,6 +705,7 @@ def programs (base : Program) : List (String × Program) :=
   (cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body))
     ++ [("generic runs, a function called at two lengths of an array inside an enum", lengthsProgram base),
       ("generic runs, a scope entered through a bound", scopeProgram base),
-      ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true)]
+      ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true),
+      ("generic runs, two scopes entered for one key through a bound", duringProgram base)]
 
 end Proverb.CoreSpec.Kernel.GenericRunLitmus

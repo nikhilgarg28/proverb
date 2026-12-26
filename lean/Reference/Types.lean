@@ -907,14 +907,14 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
   | none => old
   | some g => old.map fun generic =>
     let parameter := (f.nodes g).find? (fun p => f.child p "Ident" == some generic.decl)
-    -- a parameter of a logical type. An associated type (`k: Self::Key`,
+    -- a parameter of a logical type. `Self`, an associated type (`k: Self::Key`,
     -- `k: S::Key`), a qualified one or a tuple type (`k: ()`) is never a
     -- trait, so its parameter is a value of it
     let logical := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
       (f.nodes bs).any fun b => f.isTypeBound b || (f.nodes b).any fun p =>
         ((segments f p).1.back?.bind (fun t => tf.names[t]?)).any fun d =>
           match d with
-          | .member => true
+          | .member | .selfType => true
           | d => logicalBound w d (w.kinds.size + 1)).getD false
     -- bounded `Closed`: each argument names nothing of its context
     -- (`gen.any.closed`)

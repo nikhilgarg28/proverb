@@ -1327,9 +1327,9 @@ partial def generics (n : Nat) : M Unit := do
         let saved ← get
         let d ← path heads true
         set saved
-        -- `Self::Key` or `T::Key`: an associated type, never a trait, so
-        -- a parameter it bounds is a value of it
-        ty := !(c.w.logicalType d || match d with | .member => true | _ => false)
+        -- `Self`, or `Self::Key` or `T::Key`, an associated type: never a
+        -- trait, so a parameter it bounds is a value of it
+        ty := !(c.w.logicalType d || match d with | .member | .selfType => true | _ => false)
     modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
   -- `gen.param.default.order`: no default mentions its own parameter or a
   -- later one, and none is missing after the first
