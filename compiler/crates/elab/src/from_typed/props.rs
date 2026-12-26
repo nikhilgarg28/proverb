@@ -31,6 +31,7 @@ use proverb_core::chapter13::tree as t_;
 use proverb_core::proof_kernel::{Ctor, Definition, Inductive};
 use proverb_store::terms::Store;
 use proverb_typed as t;
+use std::sync::Arc;
 
 /// Core's disjunction, which std's `Or` is the readable form of
 /// (`logic.prop.or`, `core.check.bound`).
@@ -768,7 +769,7 @@ impl<'a> Types<'a> {
             let c::TmTree::Pi { domain, body } = tele else {
                 return unsupported(w.node, "a way to prove a proposition with this many values");
             };
-            let domain = beta_head(*domain);
+            let domain = beta_head(Arc::unwrap_or_clone(domain));
             let mut v = self.proof_at(w, &domain, s)?;
             if domain == t_::c("Int", &[]) && self.is_nat(w)? {
                 v = t_::int_of_nat(v);
@@ -793,9 +794,9 @@ impl<'a> Types<'a> {
                 let proof = self.proof_at(h, &whole.ty, s)?;
                 let from = whole.parts_of(1, c::TmTree::Bound { i: 0 });
                 Ok(c::TmTree::LetE {
-                    ty: Box::new(whole.ty),
-                    value: Box::new(proof),
-                    body: Box::new(ctor(from, 1)),
+                    ty: Arc::new(whole.ty),
+                    value: Arc::new(proof),
+                    body: Arc::new(ctor(from, 1)),
                 })
             }
             _ => {
@@ -1057,8 +1058,8 @@ impl<'a> Types<'a> {
                 Some(_) => return unsupported(pat.node, "this pattern of a witness"),
             };
             s.push_named(local, &domain);
-            domains.push(*domain);
-            tele = *body;
+            domains.push(Arc::unwrap_or_clone(domain));
+            tele = Arc::unwrap_or_clone(body);
         }
         let tele = self.with_own_holes(pat.node, tele, s)?;
         let parts = parts_of(&tele, a.parts.len());
@@ -1183,9 +1184,9 @@ impl<'a> Types<'a> {
         let mut inner = inner?;
         for (ty, value) in written.into_iter().rev() {
             inner = c::TmTree::LetE {
-                ty: Box::new(ty),
-                value: Box::new(value),
-                body: Box::new(inner),
+                ty: Arc::new(ty),
+                value: Arc::new(value),
+                body: Arc::new(inner),
             };
         }
         Ok(lams(&domains, inner))
@@ -1391,9 +1392,9 @@ impl<'a> Types<'a> {
                 lams(
                     &binders,
                     c::TmTree::LetE {
-                        ty: Box::new(moved_ty),
-                        value: Box::new(moved),
-                        body: Box::new(inner?),
+                        ty: Arc::new(moved_ty),
+                        value: Arc::new(moved),
+                        body: Arc::new(inner?),
                     },
                 ),
             ),
@@ -1550,7 +1551,7 @@ fn open(t: &c::TmTree, n: usize, prefix: &str) -> (Tele, c::TmTree) {
     {
         let x = format!("${prefix}{}", out.len());
         t = instantiate(&body, &var(&x));
-        out.push((x, *domain));
+        out.push((x, Arc::unwrap_or_clone(domain)));
     }
     (out, t)
 }

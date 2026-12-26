@@ -736,8 +736,8 @@ mod tests {
             assert_eq!(checked.sigs.target, target);
             let whole = proverb_types::check_for_target(&resolved, 1, true, target);
             assert_eq!(whole.errors(), 0, "{}", whole.render(&resolved));
-            let every = proverb_types::typed_out::emit_std_named(&resolved, &whole);
-            let prefix = proverb_types::typed_out::emit_std_named(&resolved, &checked);
+            let every = proverb_types::typed_out::emit_std_named(&resolved, &whole, 1);
+            let prefix = proverb_types::typed_out::emit_std_named(&resolved, &checked, 0);
             assert!(!every.is_empty());
             assert_eq!(every.len(), prefix.len());
             for (expected, actual) in every.into_iter().zip(prefix) {
@@ -780,7 +780,7 @@ mod tests {
             assert_eq!(restored.resolved.use_image_work(), (rows, 0));
             let emit = |p: &Prefix| {
                 let (r, c) = checked_source(p).expect("check every library body");
-                proverb_types::typed_out::emit_std_named(&r, &c)
+                proverb_types::typed_out::emit_std_named(&r, &c, 0)
             };
             assert_eq!(emit(&clean), emit(&restored));
             assert_eq!(restored.types.function_image_work(), (functions, functions));

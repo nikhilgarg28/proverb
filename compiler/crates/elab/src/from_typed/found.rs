@@ -17,6 +17,7 @@ use super::{Body, R, Values, map_now, ranges};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_typed as t;
+use std::sync::Arc;
 
 /// What a path of a `match` found.
 pub(super) enum Found {
@@ -302,7 +303,7 @@ impl<'b> Body<'b> {
                         f: f.clone(),
                     },
                     snapshot: c::TmTree::Field {
-                        t: Box::new(snapshot.clone()),
+                        t: Arc::new(snapshot.clone()),
                         f: f.clone(),
                     },
                 };

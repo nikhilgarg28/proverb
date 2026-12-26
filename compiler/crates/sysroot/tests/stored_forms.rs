@@ -2,6 +2,7 @@
 //! is postcard, which does not describe itself, so a form that leaves empty
 //! fields out of JSON must write them all there.
 use proverb_core::chapter13 as c;
+use std::sync::Arc;
 
 fn round_trip<T>(st: &mut proverb_store::terms::Store, v: &T)
 where
@@ -121,7 +122,7 @@ fn an_id_of_another_store_or_sort_is_refused() {
     let shape = c::tree::shape_id(
         st,
         &c::ShapeTree::Scalar {
-            r#type: Box::new(c::TmTree::Var { x: "t".into() }),
+            r#type: Arc::new(c::TmTree::Var { x: "t".into() }),
         },
     );
     let bytes = postcard::to_allocvec(&shape.0.0).unwrap();
