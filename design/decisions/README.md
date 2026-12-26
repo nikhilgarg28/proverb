@@ -186,6 +186,7 @@ when it is out of date.
 | [Use IntoIterator as the canonical name for by-value iteration](into-iterator-name.md) | 2026-12-20 | gen.std.iter, ops.for.consume, std.iter.into | — |
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
 | [**Keep Lean simple, no performance work; it is the oracle**](keep-lean-simple-oracle.md) | 2026-12-12 05:30Z | Lean | D59 |
+| [The trusted kernel checks arithmetic certificates itself, with a Lean proof of the rule](kernel-checks-arithmetic-certificates.md) | 2026-12-25 21:49Z | `logic.hole.linear.certificate` (RFC 0147), `trusted.kernel.linear` | — |
 | [Agent, on Nikhil's deferral: the key of a `using` block may leave it as a part of a dependent tuple, whose type does not name it; what is held at the key does not](key-leaves-block-in-a-tuple.md) | 2026-12-23 | `fn.result.logical`, `ops.using.key` | — |
 | [A label is a point with an optional `needs`, a loop or block has an optional `gives`, and asm labels follow the same rules](labels-are-points-with-needs.md) | 2026-12-25 03:48Z, 04:00Z | `ops.label.needs`, `ops.block.gives`, `ops.loop.label.unused` (proposed), `asm.label`, `logic.kept` | — |
 | [A plain block may take a label, and `break` with it leaves the block](labels-on-plain-blocks.md) (superseded by [blocks-give-values](blocks-give-values.md), for "None take arguments" only) | 2026-12-24 20:40Z | `ops.block.label` (proposed) | — |
