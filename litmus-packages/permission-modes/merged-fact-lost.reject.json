@@ -1,5 +1,5 @@
 {
-  "question": "Is what was known of one side still known after the other side was used?",
+  "question": "Is what was known of one side still known after the other side was lent?",
   "spec": [
     "core.check.merged",
     "perm.merged"
@@ -9,10 +9,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::perm::{Fungible, Merged};\n\n#[derive(Phantom)]\npub struct Tally { count: Nat }\nimpl Fungible for Tally { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }\n\nfn reset() needs(t: &mut Tally) gives(@(final!(t).count === 0)) { t = Tally { count: 0 }; }\nfn bump() needs(t: &mut Tally) { t = Tally { count: t.count + 1 }; }\nfn ready() needs(t: &Tally, @(t.count === 0)) {}\npub fn go() needs(m: &mut Merged<Tally, Tally>) {\n    reset() # (&mut m.left);\n    bump() # (&mut m.right);\n    ready() # (&m.left, _);\n}\n"
+    "app/main.prvb": "use std::alloc::{Arena, ArenaKey, Malloc};\nuse std::ops::abort;\nuse std::perm::Merged;\n\nfn fill<k: ArenaKey>() needs(&mut Arena<k, Malloc>, &Heap) {}\nfn calm<k: ArenaKey>() needs(a: &Arena<k, Malloc>, @(a.live() === 0)) {}\n\npub fn go<k: ArenaKey>() needs(m: &mut Merged<Arena<k, Malloc>, Arena<k, Malloc>>, h: &Heap, &Abort) {\n    if !m.left.is_unused() { abort() }\n    fill() # (&mut m.right, &h);\n    calm() # (&m.left, _);\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "count"
+    "contains": "live"
   }
 }

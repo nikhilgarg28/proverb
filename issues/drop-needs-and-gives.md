@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0049; a `Drop` for `Vec`, `Box` and whatever holds one; a `Drop` that waits (RFC 0150); handles in the Rust bridge (RFC 0048 draft)
-- **Rules:** `perm.tuple.parts`, `perm.merged`, `core.check.merged`, `gen.trait.perm.modes`, `values.drop.contract`, `values.drop.call`, `values.drop.order`, `values.drop.before-gives`, `values.drop.discard`, `values.drop.fields`, `values.drop.derive`, `values.drop.param`, `mem.containers.drop`, `perm.tuple.mut`, `gen.trait.perm`, `gen.std.iter`, `fn.closure.needs.type`, `mem.containers`, `mem.alloc.heap`, `values.drop.trait`, `values.drop.discharges`, `types.class.discard`, `types.class.discard.fields`, `fn.contract.ambient`
+- **Rules:** `perm.tuple.parts`, `perm.merged`, `core.check.merged`, `gen.trait.perm.modes`, `values.drop.contract`, `values.drop.call`, `values.drop.order`, `values.drop.before-gives`, `values.drop.discard`, `values.drop.fields`, `values.drop.derive`, `values.drop.param`, `mem.containers.drop`, `perm.tuple.mut`, `gen.trait.perm`, `gen.std.iter`, `fn.closure.needs.type`, `ops.using.deed`, `mem.containers`, `mem.alloc.heap`, `values.drop.trait`, `values.drop.discharges`, `types.class.discard`, `types.class.discard.fields`, `fn.contract.ambient`
 
 ## Question
 
@@ -12,7 +12,8 @@ permission types, and should every trait that leaves borrowed
 permissions to its implementations state them as `Needs` and `NeedsMut`,
 as
 [RFC 0049](../design/rfcs/0049-drop-contracts.md) proposes? The table has
-all the choices. N6 and N8 are open.
+all the choices. N8 is open. The entry of 2026-12-26 on the review lists what
+the text settles without having asked.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
@@ -21,7 +22,7 @@ all the choices. N6 and N8 are open.
 | N3 | May a `&mut` tuple of fungible permissions in a `needs` block be discharged from separate permissions, relaxing `perm.tuple.mut`? | (a) Defer. (b) Relax it in this RFC | **Decided 2026-12-10: (b)**, `perm.tuple.parts`, and with it `NeedsMut` on `Iterator` and the closure traits (`gen.trait.perm.modes`) |
 | N4 | Should associated types have defaults, so that an implementation writes only the types that it uses? | (a) Defer to its own proposal. (b) Add here | **Deferred 2026-12-10** |
 | N5 | When are a scope's permissions let go, against the drops of its run-time values? | (a) After them: each drop may use any permission of the scope. (b) In declaration order with everything else: `let e = entry(); let mut j = journal();` is then rejected | **Decided 2026-12-10: (a)**, `values.drop.order` |
-| N6 | Are tuples of permissions equal if their parts are, so that `(A)` is `A` and `((), ())` is `()`? Blocks `perm.tuple.parts` and bounds such as `F::Needs = ()` on adapters | (a) Yes. (b) No: they are compared as written, and an adapter over parts that need nothing does not satisfy `Needs = ()` | (a). It is a type equality that only tuples of permissions have |
+| N6 | Are tuples of permissions one type if their parts are the same, so that `((), ())` is `()`? | (a) Yes. (b) No: types are compared as written. An entry is still found part by part, and one without parts asks for nothing | (b) since 2026-12-26, before: (a). It is how types are compared today, and nothing here needs more, so the question is withdrawn |
 | N7 | Is a container over `Malloc` `Discard`, so that any code may let it go, since anyone may make a `Malloc`? | (a) Yes, as is every type whose `drop` needs only ambient permissions. (b) No: a `Vec` is dropped where its allocator is in scope, whichever that is | **Decided 2026-12-26: (b)** |
 | N8 | Does the compiler go on making a missing `&mut Malloc` at a call (`fn.contract.ambient`, RFC 0090)? Blocks nothing here | (a) Yes. (b) No: `Ambient` is removed, and a function that uses `Malloc` lists it | (b), so that `Malloc` is passed like any other allocator |
 | N9 | May two parts that borrow the same permission mutably be combined? | (a) No, as in the first versions. (b) Yes, by a type `Merged<A, B>` that asks for each side separately. (c) A rule for `drop` alone | **Decided 2026-12-26: (b)**, `perm.merged` |
@@ -161,3 +162,26 @@ The last two follow from the owner's decisions and were not asked separately.
 `Malloc` is an ambient permission: anyone may make one, and the compiler does so where a call lacks it. It was proposed that a type whose `drop` needs only ambient permissions be `Discard` (N7), so that `fn first<T>(a: T, b: T) -> T` takes a `Vec` over `Malloc`. The owner refused: the compiler should not treat `Malloc` in a special way, and a `Vec` can be dropped as long as what its `drop` needs is in scope.
 
 That raises N8. `Malloc` is the only type in std that is ambient.
+
+### 2026-12-26, third adversarial review
+
+A separate agent read the rewritten text, the rules that it touches and std's code, and reported nine points that had to be fixed and eight smaller ones. It ran nothing of the new rules, because no compiler has them.
+
+| # | Finding | Answer |
+|---|---|---|
+| 1 | Accepted rules forbid taking apart a value whose type implements `Drop`. `Option` would derive it, so `unwrap` and `?` were refused, and so was `let (v, n) = pair;` | `values.drop.contract` tells a type's own `drop` from a supplied one. Only the first keeps a value whole |
+| 2 | After a write to one side of a `Merged`, a fact about the other stayed known, also at a join | Every write or `&mut` loan of a side counts for all of it |
+| 3 | One type for tuples with the same parts gives `p.1` two meanings, and `Merged<A, ()>` as `A` does the same | Both are gone (N6). Only entries go by parts |
+| 4 | An instance that the type's `Drop` passes by could be `Discard` by its fields, and its cleanup was skipped | Such an instance is linear |
+| 5 | A `using` block took its permission before its locals were dropped, so one that borrows could not be dropped in it | It takes it after them (`values.drop.order`) |
+| 6, 7 | The derive failed where one field needs a part of what another needs. The list of permissions could grow exponentially | A call takes the first side that has all of what it needs. The derive lists each type once |
+| 8 | It was not said what generic code sees for an unmarked type parameter | Its `Needs` and `NeedsMut` have no parts |
+| 9 | Accepted rules were missing from the revision table | Added |
+| 10 to 17 | Two examples failed for another reason. Trait values had no case. A parameter could not borrow a `Merged`. Some points were left to the reader | Fixed, with an example for each where one is possible |
+
+The text settles these points without having asked the owner. They are part of what acceptance decides:
+
+- tuples, arrays, closures and trait values get a supplied `drop`;
+- the derive works for types that contain themselves, and is done by the compiler. [Derives go through macros only](../design/decisions/derives-through-macros-only.md) is about implementations that a template can write. A macro does not know what a field's type needs;
+- a `using` block takes its permission after its locals are dropped, which changes `ops.using.deed`;
+- tuples are compared as written (N6).

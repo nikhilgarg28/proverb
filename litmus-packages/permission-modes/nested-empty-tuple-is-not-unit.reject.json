@@ -1,5 +1,5 @@
 {
-  "question": "Is a tuple of permissions with nothing in it the type `()`?",
+  "question": "Is a tuple of two empty tuples the type `()`?",
   "spec": [
     "perm.tuple.parts"
   ],
@@ -9,5 +9,9 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "use std::perm::Fungible;\n\npub trait Source {\n    type Needs: ?Discard + Fungible;\n    type NeedsMut: ?Discard + Fungible;\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut);\n}\n\npub struct Zeros {}\nimpl Source for Zeros {\n    type Needs = ((), ());\n    type NeedsMut = ();\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut) { 0 }\n}\nfn keep<S: Source<Needs = ()>>(s: S) {}\npub fn client() { keep(Zeros {}); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Needs"
   }
 }
