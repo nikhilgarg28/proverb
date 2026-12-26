@@ -6852,7 +6852,12 @@ impl<'p> Kernel<'p> {
         let mut us = vec![];
         for (model, marked) in models.iter().zip(marked) {
             if marked {
-                us.push(self.sort_of(st, l, model)?);
+                let u = if l.is_empty() && matches!(st.tm_view(*model), View::Var { .. }) {
+                    self.type_level(st, *model)?
+                } else {
+                    self.sort_of(st, l, model)?
+                };
+                us.push(u);
             }
         }
         super::levels::instantiate(st, t.interface, &us)
@@ -7428,8 +7433,11 @@ impl<'p> Kernel<'p> {
 
     fn argument_levels(&self, st: &mut Store, params: &[TyParam], s: &[(String, Tm)]) -> Vec<u32> {
         let mut us = Vec::new();
-        for p in params.iter().filter(|p| p.any_level) {
-            for name in [p.name.clone(), model_name(&p.name)] {
+        if !params.iter().any(|p| p.any_level || !p.bounds.is_empty()) {
+            return us;
+        }
+        for n in self.scoped(params.to_vec()).level_vars(st) {
+            for name in [n.clone(), model_name(&n)] {
                 us.push(
                     s.iter()
                         .find(|(n, _)| *n == name)
@@ -7444,7 +7452,7 @@ impl<'p> Kernel<'p> {
     pub fn subst(&self, st: &mut Store, s: &Inst, a: &LogicalTy) -> LogicalTy {
         let terms = self.terms_of(st, s);
         if let LogicalTy::Ty { r#type } = a
-            && s.params.iter().any(|p| p.any_level)
+            && s.params.iter().any(|p| p.any_level || !p.bounds.is_empty())
         {
             let us = self.argument_levels(st, &s.params, &terms);
             if let Some(t) = super::levels::instantiate(st, *r#type, &us) {

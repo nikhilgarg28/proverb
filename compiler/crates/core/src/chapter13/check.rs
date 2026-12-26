@@ -8750,7 +8750,7 @@ fn declaration_checks(
             k.declaration_levels(st, &d.name, &[], [&d.ty])?;
         }
         for (name, sig) in k.functions().admission_signatures() {
-            signature_levels(&k, st, name, &sig.type_params, sig)?;
+            signature_levels(k, st, name, &sig.type_params, sig)?;
         }
     }
     bound_ok(p)?;

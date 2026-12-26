@@ -466,7 +466,14 @@ impl Types<'_> {
         for (&i, u) in info.level_slots.iter().zip(&levels) {
             sorts[i] = u.clone();
         }
+        let vars = info
+            .generics
+            .iter()
+            .cloned()
+            .zip(sorts.iter().cloned())
+            .collect::<Vec<_>>();
         let over_generics = |mut t: c::TmTree| {
+            self.env.field_levels(&mut t, &vars);
             for (x, u) in info.generics.iter().zip(&sorts).rev() {
                 let Some(body) = abstract_var(&t, x, 0) else {
                     return unsupported(node, "a generic proposition with this condition");
@@ -679,11 +686,23 @@ impl<'a> Types<'a> {
                 return unsupported(node, "a proposition whose parameters do not lower");
             }
         };
+        let vars: Vec<_> = info
+            .level_slots
+            .iter()
+            .enumerate()
+            .map(|(i, &slot)| (info.generics[slot].clone(), Level::param(i as u32)))
+            .collect();
         let levels = info
             .level_slots
             .iter()
             .filter_map(|&i| images.get(i))
-            .map(|ty| self.env.level_of(ty))
+            .map(|ty| {
+                if path == self.d.path_of(self.d.path) {
+                    self.env.level_under(ty, &vars)
+                } else {
+                    self.scoped_level(ty)
+                }
+            })
             .collect::<Vec<_>>();
         let mut f = t_::apps(t_::at_levels(name, levels), images);
         let params = &info.params;
@@ -758,7 +777,7 @@ impl<'a> Types<'a> {
         let domain = self.logical_type(l.node, l.ty)?;
         let body = s.under(Some(*x), |s| self.exists(node, rest, body, s))?;
         Ok(t_::apps(
-            t_::at_levels(path, [self.env.level_of(&domain)]),
+            t_::at_levels(path, [self.scoped_level(&domain)]),
             [domain.clone(), t_::lam(domain, body)],
         ))
     }

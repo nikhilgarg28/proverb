@@ -4298,8 +4298,8 @@ def rangeCovers (lo hi n : KTm) : Bool :=
 /-- Instantiate a signature's universes before inserting the caller's terms. -/
 private def substLogical (P : Program) (params : List TyParam) (σ : List (String × KTm))
     (A : KTy) : KTy :=
-  let us := (params.filter (·.anyLevel)).flatMap fun p =>
-    [p.name, modelName p.name].map fun x => ((σ.lookup x).map P.typeLevel).getD 1
+  let us := { P with scope := params }.levelVars.map fun x =>
+    ((σ.lookup x).map P.typeLevel).getD 1
   match A with
   | .ty a => .ty ((a.atLevels us).subst σ)
   | _ => A.subst σ

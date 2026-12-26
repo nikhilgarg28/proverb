@@ -143,6 +143,33 @@ impl Env {
             .collect()
     }
 
+    /// Mirror Core's level_vars: direct parameters first, then unfixed
+    /// associated types in dictionary order, each with two independent sorts.
+    pub(super) fn runtime_level_names(&self, ps: &[c::TyParam]) -> Vec<String> {
+        let mut names: Vec<_> = ps
+            .iter()
+            .filter(|p| p.any_level)
+            .map(|p| p.name.clone())
+            .collect();
+        for p in ps {
+            for (key, iface, bound) in self.slots(p) {
+                let slots = self.adt_slots(&iface.name);
+                let start = iface.params.len() - iface.assocs.len() - iface.supers.len();
+                for (j, n) in iface.assocs.iter().enumerate() {
+                    if slots.contains(&(start + j))
+                        && !bound.is_some_and(|b| b.bindings.iter().any(|(x, _)| x == n))
+                    {
+                        names.push(k::assoc_name(&p.name, &key, n));
+                    }
+                }
+            }
+        }
+        names
+            .into_iter()
+            .flat_map(|n| [n.clone(), k::model_name(&n)])
+            .collect()
+    }
+
     /// What the variables of a bound on the trait `tr` stand for where its
     /// dictionary is `dict` and its interface's associated types have the
     /// models `assocs`, each by the end of its name ([`k::dict_name`]).
@@ -228,34 +255,26 @@ impl Env {
                 self.snap_shapes.remove(name);
                 return false;
             }
+            let levels = self
+                .core_params(name)
+                .map(|(ps, _)| self.runtime_level_names(ps))
+                .unwrap_or_default();
             let decl = SnapDecl {
                 name: name.to_string(),
                 // Lowering a closed helper already needs the level arguments
                 // of a named snapshot. Core fills the remaining types later.
                 params: (found.params.iter())
                     .map(|x| {
-                        let ty =
-                            self.core_params(name)
-                                .and_then(|(ps, _)| {
-                                    ps.iter().filter(|q| q.any_level).enumerate().find_map(
-                                        |(i, q)| {
-                                            let j = if x == &q.name {
-                                                0
-                                            } else if x == &k::model_name(&q.name) {
-                                                1
-                                            } else {
-                                                return None;
-                                            };
-                                            let u = proverb_core::proof_kernel::Level::param(
-                                                2 * i as u32 + j,
-                                            );
-                                            Some(c::LogicalTy::Ty {
-                                                r#type: c::tree::id(st, &c::TmTree::Sort { u }),
-                                            })
-                                        },
-                                    )
-                                })
-                                .unwrap_or(c::LogicalTy::None);
+                        let ty = levels
+                            .iter()
+                            .position(|n| n == x)
+                            .map(|i| {
+                                let u = proverb_core::proof_kernel::Level::param(i as u32);
+                                c::LogicalTy::Ty {
+                                    r#type: c::tree::id(st, &c::TmTree::Sort { u }),
+                                }
+                            })
+                            .unwrap_or(c::LogicalTy::None);
                         (x.clone(), ty)
                     })
                     .collect(),

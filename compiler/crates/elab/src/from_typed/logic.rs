@@ -821,7 +821,13 @@ impl<'s> Scope<'s> {
 /// what `c` is: `Bool.rec` into `c = b -> ty` at `c`, then `Eq.refl c`.
 /// `then` and `els` stand under that fact, `ty` and `c` outside it. `level`
 /// is 1 for values and 0 for proofs.
-fn branch(ty: &c::TmTree, c: c::TmTree, level: u32, then: c::TmTree, els: c::TmTree) -> c::TmTree {
+fn branch(
+    ty: &c::TmTree,
+    c: c::TmTree,
+    level: proverb_core::proof_kernel::Level,
+    then: c::TmTree,
+    els: c::TmTree,
+) -> c::TmTree {
     let bool_ = || t_::c("Bool", &[]);
     let motive = c::TmTree::Lam {
         domain: Arc::new(bool_()),
@@ -843,7 +849,10 @@ fn branch(ty: &c::TmTree, c: c::TmTree, level: u32, then: c::TmTree, els: c::TmT
     };
     let refl = t_::apps(t_::c("Eq.refl", &[1]), [bool_(), c.clone()]);
     let (els, then) = (arm(false, els), arm(true, then));
-    t_::apps(t_::c("Bool.rec", &[level]), [motive, els, then, c, refl])
+    t_::apps(
+        t_::at_levels("Bool.rec", [level]),
+        [motive, els, then, c, refl],
+    )
 }
 
 /// The type of the values of a shape (`Shape.asType`): a scalar's type,
@@ -2109,15 +2118,16 @@ impl Types<'_> {
         // a proof's motive is into `Prop`, as is that of a `match` with no
         // arms where a proof is due
         let level = if proves || (never && !s.goal_is_type) {
-            0
-        } else if !never && self.env.large(&self.logical_type(e.node, e.ty)?) {
-            2
+            0.into()
+        } else if never {
+            1.into()
         } else {
-            1
+            self.scoped_level(&self.logical_type(e.node, e.ty)?)
         };
+        let mut levels = self.env.adt_levels(path, &args);
+        levels.push(level);
         Ok(t_::apps(
-            self.env
-                .adt_const(path, &format!("{path}.rec"), &args, Some(level)),
+            t_::at_levels(&format!("{path}.rec"), levels),
             args.into_iter()
                 .chain([motive])
                 .chain(minors)
@@ -8294,7 +8304,8 @@ impl Types<'_> {
             });
         }
         let at = self.d_fn_local(node, *x)?.node;
-        let actual = self.logical_type(at, *ty)?;
+        let mut actual = self.logical_type(at, *ty)?;
+        self.env.field_levels(&mut actual, &self.level_binders());
         if actual != *domain {
             let help = match (&*domain, &actual) {
                 (c::TmTree::Const { name: expected, .. }, c::TmTree::Const { name: found, .. })
@@ -8821,8 +8832,14 @@ impl Types<'_> {
             .collect()
     }
 
-    fn scoped_level(&self, ty: &c::TmTree) -> proverb_core::proof_kernel::Level {
-        self.env.level_under(ty, &self.level_binders())
+    pub(super) fn scoped_level(&self, ty: &c::TmTree) -> proverb_core::proof_kernel::Level {
+        let vars = self.level_binders();
+        if vars.is_empty() || !matches!(ty, c::TmTree::App { .. }) {
+            return self.env.level_under(ty, &vars);
+        }
+        let mut ty = ty.clone();
+        self.env.field_levels(&mut ty, &vars);
+        self.env.level_under(&ty, &vars)
     }
 
     fn logical_constant(&self, path: &str, args: &[c::TmTree]) -> c::TmTree {
@@ -9896,9 +9913,9 @@ impl Types<'_> {
             _ => self.logical_type(e.node, e.ty)?,
         };
         let level = if proves {
-            0
+            0.into()
         } else {
-            1 + u32::from(self.env.large(&ty))
+            self.scoped_level(&ty)
         };
         // the condition is a `bool`; a proposition is decided where it is
         // written, with `decide!` (`logic.decide`)
@@ -12050,7 +12067,16 @@ impl super::Env {
                 if let T::Const { name, levels } = head {
                     let path = name
                         .strip_suffix(".rec")
-                        .or_else(|| name.strip_suffix(".mk"))
+                        .or_else(|| {
+                            name.rsplit_once('.').and_then(|(owner, ctor)| {
+                                // Constructors take the levels of their parent,
+                                // including named enum alternatives such as List.Cons.
+                                (ctor == "mk"
+                                    || !self.adt_slots(owner).is_empty()
+                                        && levels.len() == self.adt_slots(owner).len())
+                                .then_some(owner)
+                            })
+                        })
                         .unwrap_or(name);
                     if name == "Eq.rec"
                         && let (Some(carrier), Some(level)) = (args.last(), levels.last_mut())
@@ -12070,14 +12096,13 @@ impl super::Env {
                         args.reverse();
                         let motive = if name.ends_with(".rec") {
                             let mut result = levels.last().cloned();
-                            if path.ends_with(".interface") && result != Some(0.into()) {
-                                if let Some(c::TmTree::Lam { body, .. }) =
+                            if result != Some(0.into())
+                                && let Some(c::TmTree::Lam { body, .. }) =
                                     args.iter().find_map(|v| {
                                         matches!(&**v, c::TmTree::Lam { .. }).then_some(&**v)
                                     })
-                                {
-                                    result = Some(self.level_under(body, vars));
-                                }
+                            {
+                                result = Some(self.level_under(body, vars));
                             }
                             result
                         } else {
@@ -12144,7 +12169,7 @@ impl super::Env {
         self.level_under(ty, &[])
     }
 
-    fn level_under(
+    pub(super) fn level_under(
         &self,
         ty: &c::TmTree,
         vars: &[(String, proverb_core::proof_kernel::Level)],
@@ -12229,11 +12254,8 @@ impl super::Env {
 
     pub(super) fn classify_records(&mut self, ds: &[&t::TypedDecl]) {
         for d in ds {
-            match d.lang.as_deref() {
-                Some("typed.record") => {
-                    self.large_types.insert(d.path_of(d.path).to_string());
-                }
-                _ => {}
+            if d.lang.as_deref() == Some("typed.record") {
+                self.large_types.insert(d.path_of(d.path).to_string());
             }
         }
         if self.large_types.is_empty() {

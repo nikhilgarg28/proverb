@@ -4288,7 +4288,7 @@ fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> boo
             return false;
         };
         let params = ind.params as usize;
-        if levels != [1]
+        if levels.last() != Some(&1)
             || ind.ctors.len() != 1
             || args.len() != params + 2
             || args.iter().any(|a| occurs(st, t, *a))
@@ -6129,7 +6129,10 @@ fn field_type_of(st: &Store, name: &str, levels: &[u32], args: &[Tm]) -> Option<
     let [.., motive, case] = *args else {
         return None;
     };
-    if !name.ends_with(".rec") || levels != [1] || args.iter().any(|&a| has_loose(st, a)) {
+    if !name.ends_with(".rec")
+        || levels.last() != Some(&1)
+        || args.iter().any(|&a| has_loose(st, a))
+    {
         return None;
     }
     let View::Lam { body: ty, .. } = st.tm_view(motive) else {
@@ -6304,7 +6307,7 @@ fn returned_match(
         let Some((rec, levels, args)) = spine(st, fact) else {
             continue;
         };
-        if !rec.ends_with(".rec") || levels != [1] {
+        if !rec.ends_with(".rec") || levels.last() != Some(&1) {
             continue;
         }
         // A generic enum maps its payloads with explicit cases. The

@@ -21,6 +21,8 @@ pub struct Signature {
     pub assocs: BTreeSet<String>,
     pub fields: BTreeSet<usize>,
     pub record: bool,
+    #[serde(default)]
+    pub typed_record: bool,
     /// The built-in model projection represents the model variable
     /// already provided for every type parameter.
     pub model: bool,
@@ -45,6 +47,7 @@ fn initial(d: &t::TypedDecl) -> Signature {
     let mut sig = Signature {
         model: d.lang.as_deref() == Some("model"),
         record: d.lang.as_deref() == Some("typed.record"),
+        typed_record: d.lang.as_deref() == Some("typed.record"),
         ..Signature::default()
     };
     if let D::Trait(tr) = &d.kind {
@@ -113,7 +116,24 @@ fn parts(d: &t::TypedDecl, table: &Table, ty: t::TyId, names: &mut BTreeSet<Stri
                 .get(d.path_of(*r#trait))
                 .is_some_and(|t| t.assocs.contains(name))
             {
-                names.insert(name.clone());
+                // Only a free projection has its own level. A binding
+                // such as K: Corp<Stake = S> takes S's level instead.
+                if let Some(Ty::Param(receiver)) = args.first().map(|u| d.ty(*u))
+                    && let Some(bound) = params(d)
+                        .iter()
+                        .find(|p| &p.name == receiver)
+                        .and_then(|p| p.bounds.iter().find(|b| b.r#trait == *r#trait))
+                {
+                    if let Some((_, ty)) = bound.bindings.iter().find(|(n, _)| n == name) {
+                        if let Ty::Param(x) = d.ty(*ty) {
+                            names.insert(x.clone());
+                        }
+                    } else {
+                        names.insert(format!("{receiver}::{name}"));
+                    }
+                } else {
+                    names.insert(name.clone());
+                }
             }
             false
         }
@@ -278,7 +298,9 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
                 .iter()
                 .all(|q| q.logical && q.bounds.is_empty() && !q.r#const)
             || !f.params.iter().all(|p| parametric(d, p.ty))
-            || (!parametric(d, f.ret) && f.attrs.lang.as_deref() != Some("funext"))
+            || (!parametric(d, f.ret)
+                && !matches!(d.ty(f.ret), Ty::Adt { .. })
+                && f.attrs.lang.as_deref() != Some("funext"))
         {
             continue;
         }
@@ -322,7 +344,11 @@ impl<'a> Walk<'a, '_> {
             match self.d.ty(t) {
                 Ty::Adt { path, .. } => {
                     let name = self.d.path_of(*path).rsplit("::").next().unwrap();
-                    if name == "Rec" {
+                    if self
+                        .table
+                        .get(self.d.path_of(*path))
+                        .is_some_and(|s| s.typed_record)
+                    {
                         format!("`{name}` is a typed record")
                     } else {
                         format!("`{name}` holds a typed record")
@@ -334,10 +360,11 @@ impl<'a> Walk<'a, '_> {
             let Some(sig) = self.table.get(self.d.path_of(self.d.path)) else {
                 return;
             };
-            let Some(n) = names
-                .into_iter()
-                .find(|n| sig.params.iter().any(|(p, m)| p == n && *m) || sig.assocs.contains(n))
-            else {
+            let Some(n) = names.into_iter().find(|n| {
+                sig.params.iter().any(|(p, m)| p == n && *m)
+                    || sig.assocs.contains(n)
+                    || n.contains("::")
+            }) else {
                 return;
             };
             format!("`{n}` may be a type that holds typed records")
@@ -749,7 +776,10 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
             || !f.wheres.is_empty()
             || !f.needs.is_empty()
             || !f.gives.is_empty()
-            || !matches!(d.ty(f.ret), Ty::Proof(_) | Ty::Prop | Ty::Snap(_))
+            || !matches!(
+                d.ty(f.ret),
+                Ty::Proof(_) | Ty::Prop | Ty::Snap(_) | Ty::Param(_) | Ty::Assoc { .. }
+            )
             || f.params.iter().any(|p| match d.ty(p.ty) {
                 Ty::Param(_)
                 | Ty::Assoc { .. }
@@ -776,6 +806,13 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
         for q in &f.type_params {
             for (j, b) in q.bounds.iter().enumerate() {
                 let tr = d.path_of(b.r#trait);
+                // A dictionary's receiver must have the same sort as
+                // its interface's first argument.
+                if let Some(iface) = env.interfaces.get(tr)
+                    && !env.adt_slots(&iface.name).contains(&0)
+                {
+                    marked.remove(&q.name);
+                }
                 let index = q.bounds[..j]
                     .iter()
                     .filter(|a| a.r#trait == b.r#trait)

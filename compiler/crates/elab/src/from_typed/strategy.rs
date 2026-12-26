@@ -258,7 +258,8 @@ impl Gives {
 struct Defines {
     path: Tm,
     arity: usize,
-    /// None where the compiler could not prove the equation.
+    /// The equation name before the call supplies its universe arguments.
+    proof: Tm,
     opens: Option<Opening>,
 }
 
@@ -826,7 +827,12 @@ impl Host<'_, '_> {
             let states = self.logic.declared(proof);
             states.and_then(|states| self.states(path, arity, proof, states))
         };
-        Ok(Defines { path, arity, opens })
+        Ok(Defines {
+            path,
+            arity,
+            opens,
+            proof,
+        })
     }
 
     /// The value of the definition `name`.
@@ -931,7 +937,12 @@ impl Host<'_, '_> {
 
     /// One layer of `t`, where it is a call of the definition `of`.
     fn opened(&mut self, l: &Context, of: Defines, t: Tm) -> Option<Equation> {
-        let Defines { path, arity, opens } = of;
+        let Defines {
+            path,
+            arity,
+            opens,
+            proof,
+        } = of;
         let (f, args) = mk::spine(self.logic.st, t);
         if !same_definition(self.logic.st, f, path)
             || args.len() != arity
@@ -941,6 +952,17 @@ impl Host<'_, '_> {
             return None;
         }
         let at = self.logic.at(l, t)?;
+        // A generic equation has no type until the call supplies its levels.
+        let opens = opens.or_else(|| {
+            let (_, levels, _) = spine(self.logic.st, f)?;
+            if levels.is_empty() {
+                return None;
+            }
+            let name = mk::as_const(self.logic.st, proof)?.to_owned();
+            let proof = mk::c(self.logic.st, &name, &levels);
+            let states = self.logic.declared(proof)?;
+            self.states(f, arity, proof, states)
+        });
         let (right, proof) = match opens? {
             Opening::Body { value, recursive } => {
                 let (_, us, _) = spine(self.logic.st, f)?;
@@ -957,7 +979,7 @@ impl Host<'_, '_> {
                 if !layer.taken {
                     return None;
                 }
-                opening::recursive_equation(self.logic.st, def, path, &args, at, layer.body)?
+                opening::recursive_equation(self.logic.st, def, f, &args, at, layer.body)?
             }
             Opening::Call {
                 proof,
@@ -975,7 +997,7 @@ impl Host<'_, '_> {
                         let args = arguments(self.logic.st, right);
                         self.logic.layer(name, value, &args)
                     }
-                    None => self.logic.layer(path, right, &[]),
+                    None => self.logic.layer(f, right, &[]),
                 };
                 (layer.body, apps(self.logic.st, proof, &args))
             }

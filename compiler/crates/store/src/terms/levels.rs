@@ -141,9 +141,13 @@ impl Store {
             return false;
         };
         bound(a[0])
-            && a[1..]
-                .as_chunks::<2>().0.iter()
-                .all(|x| b[1..].as_chunks::<2>().0.iter().any(|y| x[0] == y[0] && x[1] <= y[1]))
+            && a[1..].as_chunks::<2>().0.iter().all(|x| {
+                b[1..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .any(|y| x[0] == y[0] && x[1] <= y[1])
+            })
     }
 
     pub fn level_at(&mut self, u: u32, args: List) -> Result<u32, String> {

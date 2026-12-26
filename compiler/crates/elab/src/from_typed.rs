@@ -2604,8 +2604,13 @@ impl LogicDef {
         env: &Env,
         d: &proverb_core::proof_kernel::Definition,
     ) -> Result<Vec<proverb_core::proof_kernel::Definition>, String> {
+        let level = if d.level_params == 0 || self.level == 0 {
+            self.level.into()
+        } else {
+            env.level_of(&self.ty)
+        };
         let (result, arity) = if self.recursive {
-            (self.level.into(), 0)
+            (level.clone(), 0)
         } else if self.level == 0 {
             (0.into(), self.parameters.len())
         } else {
@@ -2616,9 +2621,33 @@ impl LogicDef {
                 };
                 result = body;
             }
-            (env.level_of(result), self.parameters.len())
+            let result_level = if d.level_params == 0 {
+                env.level_of(result)
+            } else {
+                // The result has been closed over the parameters. Recover
+                // its free type variables before asking for their levels.
+                let args: Vec<_> = self
+                    .parameters
+                    .iter()
+                    .map(|x| c::TmTree::Var { x: x.clone() })
+                    .collect();
+                let result = holes::instantiate_all(result, &args.iter().collect::<Vec<_>>());
+                let vars = env
+                    .function_slots(&d.name)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &j)| {
+                        (
+                            self.parameters[j].clone(),
+                            proverb_core::proof_kernel::Level::param(i as u32),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                env.level_under(&result, &vars)
+            };
+            (result_level, self.parameters.len())
         };
-        proverb_core::proof_kernel::unfold::definition(d, self.level, result, arity)
+        proverb_core::proof_kernel::unfold::definition(d, level, result, arity)
     }
 }
 
@@ -3370,6 +3399,13 @@ fn elaborate_with_reads(
                     let i = id.0 as usize;
                     i < s.indices.len() || env.logical(d, s.locals[i].ty)
                 });
+            let type_params = tys.ty_params(st, d.node, &s.type_params)?;
+            let vars = env
+                .runtime_level_names(&type_params)
+                .into_iter()
+                .enumerate()
+                .map(|(i, x)| (x, proverb_core::proof_kernel::Level::param(i as u32)))
+                .collect::<Vec<_>>();
             let fields = s
                 .fields
                 .iter()
@@ -3391,7 +3427,10 @@ fn elaborate_with_reads(
                         return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
                     }
                     let mut scope = logic::Scope::new(&logical, &modeled, &names);
-                    let entry = tys.entry_type(d.node, f.ty, &mut scope)?;
+                    let mut entry = tys.entry_type(d.node, f.ty, &mut scope)?;
+                    if !vars.is_empty() {
+                        env.field_levels(&mut entry, &vars);
+                    }
                     Ok((
                         f.name.clone(),
                         c::Ty::Logical {
@@ -3410,7 +3449,7 @@ fn elaborate_with_reads(
                 model,
                 own,
                 name,
-                type_params: tys.ty_params(st, d.node, &s.type_params)?,
+                type_params,
                 indices: (s.indices.iter())
                     .map(|x| {
                         let ty = tys.logical_type(d.node, x.ty)?;
@@ -5628,7 +5667,7 @@ fn admit_filled(
         return Ok(made);
     }
     let d = proverb_core::proof_kernel::Definition {
-        level_params: env.function_slots(&name).len() as u32,
+        level_params: env.function_slots(name).len() as u32,
         r#type: def.ty.lowered(st, env.type_decls()).or_else(refused)?,
         value,
         name: name.clone(),
@@ -8402,11 +8441,10 @@ impl Types<'_> {
                 }),
             });
         }
-        let vars: Vec<_> = sig
-            .type_params
-            .iter()
-            .filter(|p| p.any_level)
-            .flat_map(|p| [p.name.clone(), c::kernel::model_name(&p.name)])
+        let vars: Vec<_> = self
+            .env
+            .runtime_level_names(&sig.type_params)
+            .into_iter()
             .enumerate()
             .map(|(i, n)| {
                 (

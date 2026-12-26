@@ -110,7 +110,7 @@ impl Level {
         }
         let words = s.level_parts(u).expect("validated level");
         let mut out = (words[0] != 0).then(|| Self::Num(words[0]));
-        for p in words[1..].chunks_exact(2) {
+        for p in words[1..].as_chunks::<2>().0 {
             let mut l = Self::param(p[0]);
             for _ in 0..p[1] {
                 l = Self::Succ { u: Box::new(l) };
