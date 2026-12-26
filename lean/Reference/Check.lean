@@ -7379,12 +7379,14 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
 
 end Founded
 
-/-! ## Recursive logical types (`types.logical.recursive`, RFC 0031)
+/-! ## Recursive logical types (`types.logical.recursive`, RFC 0031, and
+`types.group.logical`, RFC 0127)
 
-A logical struct or enum mentions itself as the whole type of a field or of
-a tuple component, or as an argument of a logical declaration at a parameter
-that one uses the same way, always at its own parameters, and never through
-another declaration. -/
+The declarations that contain each other form a group. A logical struct or
+enum mentions itself or a type of its group as the whole type of a field or
+of a tuple component, or as an argument of a logical declaration at a
+parameter that one uses the same way, always at its own parameters. The
+members of a group take the same parameters, and are all logical. -/
 namespace Recursive
 
 /-- Where a type sits in a field's type. -/
@@ -7407,7 +7409,8 @@ partial def places (adts : Std.HashMap String Adt) (place : Place) (t : Ty) : Li
     | some _, _ => (ts.zip (List.range ts.length)).flatMap fun (a, j) => places adts (.argument key j) a
   | .arrow a b => all [a, b]
   | .assoc _ _ ts => all ts
-  | .array e _ | .slice e | .ptr e | .snap e => all [e]
+  | .array e _ | .slice e | .snap e => all [e]
+  -- what a pointer points at is not part of its value
   | _ => []
 
 /-- The types a declaration holds, each with where it is written. -/
@@ -7419,6 +7422,26 @@ def parts (w : World) (a : Adt) : List (Ty × Nat) :=
   let held := (a.fields.zip fields).toList.map fun (field, n) => (field.ty, n)
   held ++ (a.variants.zip ((written "VariantList" "Variant").map name)).toList.flatMap
     fun ((_, payload), n) => payload.map (·, n)
+
+/-- The declarations a declaration contains (`types.group`), logical or not. -/
+def contained (w : World) (adts : Std.HashMap String Adt) (key : String) : List String :=
+  match w.adts[key]? with
+  | none => []
+  | some a => (parts w a).flatMap fun (t, _) => (places adts .whole t).filterMap fun (t, _) =>
+    match t with
+    | .adt k _ => some k
+    | _ => none
+
+/-- Whether `start` is `goal` or contains it, at any depth. -/
+def leadsTo (w : World) (adts : Std.HashMap String Adt) (start goal : String) : Bool := Id.run do
+  let mut seen : Std.HashSet String := Std.HashSet.ofList [start]
+  let mut todo := [start]
+  while !todo.isEmpty do
+    if todo.contains goal then return true
+    let next := (todo.flatMap (contained w adts)).eraseDups.filter (!seen.contains ·)
+    seen := seen.insertMany next
+    todo := next
+  return false
 
 def check (w : World) (skipped : Nat → Bool) : Array (Nat × String × Nat) := Id.run do
   let logical := w.adts.toList.filter fun (_, a) => a.kind != "UnionItem" && hasClass w a.file a.node "Logical"
@@ -7446,33 +7469,21 @@ def check (w : World) (skipped : Nat → Bool) : Array (Nat × String × Nat) :=
   let mut out := #[]
   for (key, a, uses) in held do
     if skipped a.file then continue
-    let itself := Ty.adt key ((List.range a.generics.size).map .param)
+    let own := (List.range a.generics.size).map Ty.param
     let refused := uses.find? fun ((t : Ty), (place : Place), (_ : Nat)) =>
       match t with
-      | .adt k _ => k == key && (t != itself || match place with
-        | .whole => false
-        | .argument c j => ((usable[c]?).getD #[])[j]? != some true
-        | .other => true)
+      | .adt k args =>
+        let placed := match place with
+          | .whole => true
+          | .argument c j => ((usable[c]?).getD #[])[j]? == some true
+          | .other => false
+        let sameParameters := match adts[k]? with
+          | some other => other.generics.map (·.kind) == a.generics.map (·.kind)
+          -- a run-time type
+          | none => false
+        !(placed && sameParameters && args == own) && leadsTo w adts k key
       | _ => false
     if let some (_, _, n) := refused then out := out.push (a.file, "P0239", n)
-  -- a cycle through other declarations (`types.logical.recursive.mutual`)
-  let mentioned : String → List (String × Nat) := fun key =>
-    (((held.find? (·.1 == key)).map (·.2.2)).getD []).filterMap fun ((t : Ty), (_ : Place), (n : Nat)) =>
-    match t with
-    | .adt k _ => if k != key && adts.contains k then some (k, n) else none
-    | _ => none
-  for (key, a, _) in held do
-    if skipped a.file then continue
-    for (first, n) in mentioned key do
-      let mut seen := [first]
-      let mut todo := [first]
-      while !todo.isEmpty do
-        let next := (todo.flatMap fun k => (mentioned k).map (·.1)).eraseDups.filter (!seen.contains ·)
-        seen := seen ++ next
-        todo := next
-      if seen.contains key then
-        out := out.push (a.file, "P0239", n)
-        break
   return out
 
 end Recursive
