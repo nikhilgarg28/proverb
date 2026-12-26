@@ -40,7 +40,7 @@ struct Uses<T: Tagged> {
 fn last<T: Tagged>(first: T, second: T) -> T needs(&Heap, &Abort) {
     let mut list: Vec<Uses<T>, Malloc> = Vec::new();
     let mut last = first;
-    list.push(Uses { of: second, n: T::tag(), is: _ });
+    list.push(Uses { of: second, n: T::tag(), is: _ }).or_abort();
     loop {
         if list.len() == 0 {
             let empty = logical::len_zero(Vec::elems(snap!(list)), _);
@@ -59,7 +59,7 @@ fn last<T: Tagged>(first: T, second: T) -> T needs(&Heap, &Abort) {
 fn main() -> u32 needs(Heap, Abort) {
     let mut list: Vec<Uses<Over<Over<Leaf>>>, Malloc> = Vec::new();
     let of = Over { inner: Over { inner: Leaf { x: 2 } } };
-    list.push(Uses { of: of, n: <Over<Over<Leaf>> as Tagged>::tag(), is: _ });
+    list.push(Uses { of: of, n: <Over<Over<Leaf>> as Tagged>::tag(), is: _ }).or_abort();
     let mut sum = 0u32;
     loop {
         if list.len() == 0 {

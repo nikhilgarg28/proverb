@@ -31,7 +31,7 @@ use std::heap::{
     filled,
     filled_is,
 };
-use std::ops::{abort, unreachable};
+use std::ops::unreachable;
 
 // Project a proof without moving fields out of the owning record.
 logic fn carry<p: Prop>(h: @(p)) -> @(p) {
@@ -850,7 +850,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         self.grow()
     }
 
-    fn try_push(&mut self, x: T) -> (r: Result<(), T>)
+    fn push(&mut self, x: T) -> (r: Result<(), T>)
         needs(&Heap, alloc: &mut A)
         gives(
             @(
@@ -1555,28 +1555,10 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 }
 
-impl<T: ?Discard> Vec<T, Malloc> {
-    fn push(&mut self, x: T)
-        needs(&Heap, &Abort, alloc: &mut Malloc)
-        gives(
-            @(
-                Self::elems(snap!(final!(self)))
-                    === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
-            ),
-            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1),
-        )
-    {
-        match self.try_push(x) {
-            Ok(_unit) => {}
-            Err(_returned) => abort(),
-        }
-    }
-}
-
 impl<T, A: ?Discard + Allocator> Vec<T, A> {
     fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil)) {
         while self.len > 0 {
-            self.pop();
+            let _ = self.pop();
         }
         let me = snap!(self);
         let measured = self.elems_len();
