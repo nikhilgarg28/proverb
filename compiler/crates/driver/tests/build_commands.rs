@@ -11658,13 +11658,14 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
 /// wait for a later step and are listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
-    // `Box` in a signature, and foreign objects in `Own`
+    // `Box` in a signature, foreign objects in `Foreign`, and a root by value
     let objects = [
         "box-may-be-null.accept.json",
-        "own-in-generic-code.reject.json",
-        "own-of-a-proverb-object.reject.json",
+        "foreign-in-generic-code.reject.json",
+        "foreign-of-a-proverb-object.reject.json",
         "proverb-object.accept.json",
         "right-from-an-export.reject.json",
+        "roots-taken.accept.json",
     ];
     // `Option` and `Result` as results, `extern enum`, `CStr`
     let results = [
