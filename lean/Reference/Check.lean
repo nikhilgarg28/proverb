@@ -985,7 +985,7 @@ def operator (f : SFile) (n : Nat) : String := Id.run do
 
 /-- Whether only `using` calls the function `name` of the trait `key`: those
 of the scope traits and of `Period` (`ops.using.only`, `ops.using.period.only`). -/
-def onlyUsing (w : World) (key : Nat) (name : String) : Bool :=
+def onlyUsing (w : World) (key : String) (name : String) : Bool :=
   let among (items : List String) := items.any (isLang w (.item key))
   (["enter", "exit"].contains name && among ["scope", "scope_mut", "during", "during_mut"]) ||
     (["begin", "end"].contains name && among ["period"])

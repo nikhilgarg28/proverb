@@ -137,12 +137,21 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
       | some parts => heads := heads.push {file := fi, node := n, traitId := key, parts}
   return (heads, skipped)
 
+/-- Whether one of the traits is `Scope` or `ScopeMut` and the other `During`
+or `DuringMut`: no type implements both (`ops.using.period`). -/
+def rivalScopes (w : World) (a b : String) : Bool :=
+  let among (t : String) (items : List String) := items.any (isLang w (.item t))
+  let own := ["scope", "scope_mut"]
+  let shared := ["during", "during_mut"]
+  (among a own && among b shared) || (among a shared && among b own)
+
 def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id.run do
   let (heads, skipped) := implementationHeads w
   let mut errors := #[]
   for i in [:heads.size] do
     let h := heads[i]!
-    if (heads.toList.take i).any (fun g => g.traitId == h.traitId && overlap g.parts h.parts) then
+    if (heads.toList.take i).any (fun g =>
+        (g.traitId == h.traitId || rivalScopes w g.traitId h.traitId) && overlap g.parts h.parts) then
       errors := errors.push (h.file,h.node)
   return (errors,skipped)
 

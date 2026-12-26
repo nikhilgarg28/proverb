@@ -304,6 +304,30 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         roots: FastMap<Head, Vec<usize>>,
         generic: Vec<usize>,
     }
+    impl Group {
+        /// The heads whose receiver may be `receiver`.
+        fn candidates(&self, receiver: &Pattern) -> impl Iterator<Item = &(usize, Vec<Pattern>)> {
+            let (all, some) = match receiver {
+                Pattern::Node(root, _) => (
+                    &[][..],
+                    self.roots.get(root).into_iter().flatten().chain(&self.generic),
+                ),
+                Pattern::Var(_) => (&self.heads[..], None.into_iter().flatten().chain(&[])),
+            };
+            all.iter().chain(some.map(|i| &self.heads[*i]))
+        }
+    }
+    // no type implements a trait of one side and one of the other
+    // (`ops.using.period`)
+    let world = &reader.resolved().world;
+    let sides = [["scope", "scope_mut"], ["during", "during_mut"]]
+        .map(|side| side.map(|item| world.lang_item(item)));
+    let rivals = |id: ItemId| -> Vec<ItemId> {
+        match sides.iter().position(|side| side.contains(&Some(id))) {
+            Some(side) => sides[1 - side].iter().copied().flatten().collect(),
+            None => Vec::new(),
+        }
+    };
     let mut groups: FastMap<ItemId, Group> = FastMap::default();
     for (index, imp) in sigs.impls.iter().enumerate() {
         let Some((Def::Item(trait_id), name)) = &imp.interface else {
@@ -341,26 +365,18 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         else {
             continue;
         };
-        let group = groups.entry(*trait_id).or_default();
         // a done implementation's overlaps are with done ones, found then
-        let candidates: Vec<usize> = match &parts[0] {
-            _ if sigs.done(imp.file) => Vec::new(),
-            Pattern::Node(root, _) => group
-                .roots
-                .get(root)
-                .into_iter()
-                .flatten()
-                .chain(group.generic.iter())
-                .copied()
-                .collect(),
-            Pattern::Var(_) => (0..group.heads.len()).collect(),
+        let earlier = |of: ItemId| {
+            let group = groups.get(&of).filter(|_| !sigs.done(imp.file))?;
+            group
+                .candidates(&parts[0])
+                .find(|(_, ps)| overlap(ps, &parts))
+                .map(|(old, _)| (*old, of))
         };
-        if let Some((old, _)) = candidates
-            .iter()
-            .map(|i| &group.heads[*i])
-            .find(|(_, ps)| overlap(ps, &parts))
-        {
-            let old = &sigs.impls[*old];
+        let same = earlier(*trait_id);
+        let rival = || rivals(*trait_id).into_iter().find_map(earlier);
+        if let Some((old, of)) = same.or_else(rival) {
+            let old = &sigs.impls[old];
             let node = reader.node(imp.file, imp.node);
             let old_node = reader.node(old.file, old.node);
             // The impl token alone keeps labels short, even with large bodies.
@@ -374,9 +390,15 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 .find(|n| n.kind() == proverb_syntax::Kind::Impl)
                 .unwrap_or(old_node)
                 .span();
+            let message = if of == *trait_id {
+                format!("overlapping implementations of `{name}`")
+            } else {
+                let other = &world.item(of).name;
+                format!("a type cannot implement both `{other}` and `{name}`")
+            };
             let mut d = Diagnostic::new(
                 codes::IMPL_OVERLAP,
-                format!("overlapping implementations of `{name}`"),
+                message,
                 span,
                 "this head has an instance in common with an earlier implementation",
             );
@@ -386,9 +408,16 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 let file = reader.resolved().world.file(old.file);
                 d.related(&file.source(), old_span, "the earlier implementation")
             };
-            out.push((imp.file,d.note("bounds, associated outputs and logical indices do not distinguish implementation heads")
-                .help("use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation")));
+            d = if of == *trait_id {
+                d.note("bounds, associated outputs and logical indices do not distinguish implementation heads")
+                    .help("use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation")
+            } else {
+                d.note("a `using` block enters a scope for a key of its own, or for the one its block has begun")
+                    .help("remove one of the two implementations")
+            };
+            out.push((imp.file, d));
         }
+        let group = groups.entry(*trait_id).or_default();
         let at = group.heads.len();
         match &parts[0] {
             Pattern::Node(root, _) => group.roots.entry(*root).or_default().push(at),
