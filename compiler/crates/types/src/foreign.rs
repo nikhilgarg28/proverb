@@ -18,7 +18,7 @@ fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diag
             .help("remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types")
     } else {
         d.note("the rule applies to every defined extern function; no validation checks are inserted")
-            .help("C passes plain values, `extern` structs, `Own`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
+            .help("C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
     }
 }
 pub(crate) struct Values<'a> {
@@ -125,7 +125,7 @@ impl<'a> Values<'a> {
             }
             (Mode::Val, Kind::Adt(id, _)) if self.reader.resolved().world.is_lang(id, "option") => {
                 Err(format!(
-                    "`{}` is not one pointer in C: an `Option` crosses where it holds a `Ptr`, a `Box` or an `Own`",
+                    "`{}` is not one pointer in C: an `Option` crosses where it holds a `Ptr`, a `Box` or a `Foreign`",
                     self.show(t)
                 ))
             }
@@ -139,7 +139,7 @@ impl<'a> Values<'a> {
                     d.name
                 )),
                 // the pointer that it holds (`foreign.own.cross`)
-                _ if Some(id) == self.sigs.own_adt => Ok(()),
+                _ if Some(id) == self.sigs.foreign_adt => Ok(()),
                 _ => self.cached_adt(id),
             },
             (Mode::Val, _) => self.cached_value(t),
@@ -165,7 +165,7 @@ impl<'a> Values<'a> {
     fn pointer(&self, t: Ty) -> bool {
         match self.sigs.interner.global_kind(t) {
             Kind::Std(Std::Ptr, _) => true,
-            Kind::Adt(id, _) => [self.sigs.own_adt, self.sigs.box_adt].contains(&Some(id)),
+            Kind::Adt(id, _) => [self.sigs.foreign_adt, self.sigs.box_adt].contains(&Some(id)),
             _ => false,
         }
     }

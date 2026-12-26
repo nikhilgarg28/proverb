@@ -663,10 +663,10 @@ pub struct Sigs {
     /// contents
     #[serde(skip)]
     pub list_adt: Option<ItemId>,
-    /// std's `Own` (lang item `own`): the right to one foreign object
+    /// std's `Foreign` (lang item `foreign`): the right to one foreign object
     /// (`foreign.own`)
     #[serde(skip)]
-    pub own_adt: Option<ItemId>,
+    pub foreign_adt: Option<ItemId>,
     /// std's `Box` (lang item `box`), which foreign code holds as one pointer
     /// (`foreign.own.cross`)
     #[serde(skip)]
@@ -1941,7 +1941,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let full = self.mk(Kind::Adt(id, l));
         self.note_filled(reference, &parameters, &args, given, full);
         if let Some(d) =
-            crate::objects::own_argument(self.reader, self.file, id, self.interner, &args, list)
+            crate::objects::foreign_argument(self.reader, self.file, id, self.interner, &args, list)
         {
             self.diags.push((self.file, d));
         }
@@ -4066,7 +4066,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs.typed_trait = resolved.world.lang_item("typed");
     runtime_parameters_in_logic(&mut sigs, done);
     sigs.list_adt = resolved.world.lang_item("list");
-    sigs.own_adt = resolved.world.lang_item("own");
+    sigs.foreign_adt = resolved.world.lang_item("foreign");
     sigs.box_adt = resolved.world.lang_item("box");
     sigs.drop_trait = resolved.world.lang_item("drop");
     sigs.unreachable = resolved.world.lang_item("unreachable");

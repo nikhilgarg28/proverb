@@ -186,7 +186,7 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
                 proverb_resolve::lang_attr(file.parsed.tree.node(f.node), &file.text)
             && matches!(
                 item.as_str(),
-                "ref.deref" | "ref_mut.deref_mut" | "ref_mut.freeze" | "own.get" | "own.get_mut"
+                "ref.deref" | "ref_mut.deref_mut" | "ref_mut.freeze" | "foreign.get" | "foreign.get_mut"
             )
         {
             return format!("${item}");
@@ -8103,7 +8103,7 @@ pub fn emit_adt(
     // each parameter with the bounds whose receiver it is (`Asset<C:
     // Charter>`); a bound on another type has no place in a type's tree
     let (mut type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, None, true)?;
-    if Some(adt.item) == sigs.own_adt {
+    if Some(adt.item) == sigs.foreign_adt {
         type_params.iter_mut().for_each(|p| p.maybe_foreign = true);
     }
     if !wheres.is_empty() {

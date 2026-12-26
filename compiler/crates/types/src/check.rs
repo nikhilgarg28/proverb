@@ -6796,7 +6796,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// [`Self::require_size`] of `t`, the type argument for the parameter
-    /// `param` of `callee`: that of an `Own` may be a foreign object.
+    /// `param` of `callee`: that of a `Foreign` may be a foreign object.
     fn require_size_at(&mut self, callee: &FnSig, param: u32, t: Ty, at: Span) -> bool {
         let own = callee
             .self_ty

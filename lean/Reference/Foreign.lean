@@ -47,9 +47,9 @@ private def object (w : World) (key : String) : Option Adt := do
       !hasClass w a.file a.node "Phantom" && !hasClass w a.file a.node "Logical"
     then some a else none
 
-/-- std's `Own`, the right to one object that foreign code made and the duty to
+/-- std's `Foreign`, the right to one object that foreign code made and the duty to
 end it (`foreign.own`). -/
-def ownsForeign (w : World) (key : String) : Bool := isLang w (.item key) "own"
+def ownsForeign (w : World) (key : String) : Bool := isLang w (.item key) "foreign"
 
 /-- std's `Box` of a plain value or of an object, which C holds as one pointer
 (`foreign.own.cross`). -/
@@ -59,7 +59,7 @@ private def boxedObject (w : World) (key : String) : List Ty → Bool
     | _ => false)
   | [] => false
 
-/-- What crosses by value as one pointer: an `Own`, a `Box`, and an `Option` of
+/-- What crosses by value as one pointer: a `Foreign`, a `Box`, and an `Option` of
 either or of an address, null for `None` (`foreign.value`,
 `foreign.own.cross`). -/
 private def pointer (w : World) : Ty → Bool
@@ -160,7 +160,7 @@ partial def heldObject (w : World) (borrowed : Bool) : Ty → Option String
   | _ => none
 
 /-- Whether the function's type parameter `i` may stand for an object of foreign
-code: that of `Own`, in the implementations for it (`foreign.object.foreign`). -/
+code: that of `Foreign`, in the implementations for it (`foreign.object.foreign`). -/
 def mayStandForObject (w : World) (s : FnSig) (i : Nat) : Bool :=
   match s.owner with
   | some (.adt key args) => ownsForeign w key && args.contains (.param i)
@@ -230,7 +230,7 @@ def objectErrors (w : World) : Array (Nat × String × Nat) := Id.run do
       out := out.push (i.file, "P0263", written.back?.getD i.node)
   return out
 
-/-- An `Own` of a type that no import declares, or of plain data that no claim
+/-- A `Foreign` of a type that no import declares, or of plain data that no claim
 lets every thread end, wherever it is written outside std (`foreign.own`,
 `foreign.thread.object`, P0335). -/
 def ownErrors (w : World) : Array (Nat × Nat) := Id.run do
@@ -384,7 +384,7 @@ def foreignPermissions (w : World) (sc : TyScope) (s : FnSig) : Array Nat := Id.
     (w.lang.get? "start").any (w.fnOf[·]?.any fun i => w.fns[i]!.node == s.node && w.fns[i]!.file == s.file)
   then return #[]
   let roots := ["root.abort", "root.heap", "root.globals"]
-  let given := holdsSealed w s.file ("mem.fresh" :: "share" :: "own" :: roots) []
+  let given := holdsSealed w s.file ("mem.fresh" :: "share" :: "foreign" :: roots) []
   let changed := holdsSealed w s.file ("share" :: roots) []
   let name := (f.child s.node "Ident").getD s.node
   let written := (f.child s.node "Ret").bind fun n =>
