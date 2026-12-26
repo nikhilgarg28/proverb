@@ -13,8 +13,5 @@
     "path": "app/src/lib.prvb",
     "contains": "takes 1 argument, and 2 are given"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "A pointer type has no contract in the parser yet (RFC 0135); this is paper source."
-  },
   "issue": "issues/contracts-differ-from-parameters.md"
 }
