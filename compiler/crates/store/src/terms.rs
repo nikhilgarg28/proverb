@@ -62,7 +62,7 @@ pub struct Sym(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct List(pub u32);
 
-/// The node kinds. Kernel terms take the first eight; Core terms (the
+/// The node kinds. Kernel terms take the first ten; Core terms (the
 /// kernel's eight and their own) number theirs from 32, and the snapshot
 /// shapes Core terms name from 48.
 pub mod tag {
@@ -74,6 +74,10 @@ pub mod tag {
     pub const PI: u32 = 6;
     pub const LET_E: u32 = 7;
     pub const NAT: u32 = 8;
+    /// A variable in the scope of a judgement, without and with a value.
+    /// It is never written to a file.
+    pub const LOCAL: u32 = 9;
+    pub const LOCAL_LET: u32 = 10;
     // Core terms
     pub const VAR: u32 = 32;
     pub const FIELD: u32 = 33;
@@ -106,7 +110,7 @@ pub enum Sort {
 /// The sort of a node of `tag`, if `tag` is known.
 pub fn sort(tag: u32) -> Option<Sort> {
     match tag {
-        1..=8 | 32..=43 => Some(Sort::Term),
+        1..=10 | 32..=43 => Some(Sort::Term),
         48..=50 | 52 => Some(Sort::Shape),
         51 => Some(Sort::Part),
         _ => None,
@@ -115,7 +119,7 @@ pub fn sort(tag: u32) -> Option<Sort> {
 
 /// Whether nodes of `tag` are of the kernel's own terms.
 pub fn kernel_tag(tag: u32) -> bool {
-    (1..=8).contains(&tag)
+    (1..=10).contains(&tag)
 }
 
 /// What each operand of a node of a tag is.
@@ -156,6 +160,8 @@ fn ops(t: u32) -> Option<[Op; 3]> {
         tag::APP | tag::LAM | tag::PI => [T, T, Unused],
         tag::LET_E => [T, T, T],
         tag::NAT => [Sym, Unused, Unused],
+        tag::LOCAL => [Num, T, Unused],
+        tag::LOCAL_LET => [Num, T, T],
         tag::VAR | tag::UNREPRESENTED => [Sym, Unused, Unused],
         tag::FIELD => [T, Sym, Unused],
         tag::SET_FIELD => [T, Sym, T],
@@ -238,7 +244,8 @@ impl Node {
 }
 
 /// What a node's term holds, worked out once when the node is made: whether
-/// a Core variable, a hole or a capture occurs in it, and its loose bound
+/// a Core variable, a hole, a capture or a variable in a scope of the
+/// kernel occurs in it, and its loose bound
 /// range, one more than the greatest index of a bound variable that no
 /// binder inside the term binds (0 for a closed term). Walks that change
 /// only variables, holes, captures or loose bound variables skip a subterm
@@ -251,7 +258,8 @@ impl Info {
     const HOLE: u32 = 1 << 30;
     const NOW: u32 = 1 << 29;
     const OTHER_CORE: u32 = 1 << 28;
-    const RANGE: u32 = (1 << 28) - 1;
+    const LOCAL: u32 = 1 << 27;
+    const RANGE: u32 = (1 << 27) - 1;
 
     /// Whether a Core variable occurs.
     pub fn has_var(self) -> bool {
@@ -264,6 +272,10 @@ impl Info {
     /// Whether a capture (`now`) occurs.
     pub fn has_now(self) -> bool {
         self.0 & Info::NOW != 0
+    }
+    /// Whether a variable in a scope of the kernel occurs (`tag::LOCAL`).
+    pub fn has_local(self) -> bool {
+        self.0 & Info::LOCAL != 0
     }
     /// Whether a node of Core occurs (a tag the kernel does not have): a
     /// term with none is a kernel term as it stands.
@@ -281,7 +293,7 @@ impl Info {
     pub fn may_hold(self, part: Info) -> bool {
         part.0 & !Info::RANGE & !self.0 == 0
     }
-    /// The loose bound range, capped at 2^28 - 1.
+    /// The loose bound range, capped at 2^27 - 1.
     pub fn loose(self) -> u32 {
         self.0 & Info::RANGE
     }
@@ -319,6 +331,7 @@ impl Info {
             tag::VAR => Info(Info::VAR),
             tag::HOLE => Info(Info::HOLE),
             tag::NOW => Info(Info::NOW),
+            tag::LOCAL | tag::LOCAL_LET => Info(Info::LOCAL),
             tag::APP => child(a).join(child(b)),
             tag::LAM | tag::PI => child(a).join(child(b).under()),
             tag::LET_E => child(a).join(child(b)).join(child(c).under()),
@@ -355,14 +368,43 @@ impl Info {
 /// and fields are those of `proof_kernel::Term`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
-    Sort { level: u32 },
-    Bound { index: u32 },
-    Constant { name: Sym, levels: List },
-    App { r#fn: Id, arg: Id },
-    Lam { domain: Id, body: Id },
-    Pi { domain: Id, body: Id },
-    LetE { r#type: Id, value: Id, body: Id },
-    Nat { value: Sym },
+    Sort {
+        level: u32,
+    },
+    Bound {
+        index: u32,
+    },
+    Constant {
+        name: Sym,
+        levels: List,
+    },
+    App {
+        r#fn: Id,
+        arg: Id,
+    },
+    Lam {
+        domain: Id,
+        body: Id,
+    },
+    Pi {
+        domain: Id,
+        body: Id,
+    },
+    LetE {
+        r#type: Id,
+        value: Id,
+        body: Id,
+    },
+    Nat {
+        value: Sym,
+    },
+    /// A variable in scope: its level, its type, and its value when a `let`
+    /// binds it (`tag::LOCAL`).
+    Local {
+        level: u32,
+        r#type: Id,
+        value: Option<Id>,
+    },
 }
 
 impl View {
@@ -381,6 +423,16 @@ impl View {
                 body,
             } => n(tag::LET_E, [r#type.0, value.0, body.0]),
             View::Nat { value } => n(tag::NAT, [value.0, 0, 0]),
+            View::Local {
+                level,
+                r#type,
+                value: None,
+            } => n(tag::LOCAL, [level, r#type.0, 0]),
+            View::Local {
+                level,
+                r#type,
+                value: Some(value),
+            } => n(tag::LOCAL_LET, [level, r#type.0, value.0]),
         }
     }
 
@@ -411,6 +463,11 @@ impl View {
                 body: Id(c),
             },
             tag::NAT => View::Nat { value: Sym(a) },
+            tag::LOCAL | tag::LOCAL_LET => View::Local {
+                level: a,
+                r#type: Id(b),
+                value: (n.tag == tag::LOCAL_LET).then_some(Id(c)),
+            },
             _ => return None,
         })
     }
@@ -718,6 +775,9 @@ impl Frozen {
                 if !ok {
                     return Err("a node's operand is out of range".into());
                 }
+            }
+            if matches!(n.tag, tag::LOCAL | tag::LOCAL_LET) {
+                return Err("a variable in scope is in the file".into());
             }
             if n.tag == tag::NAT && !numeral(f.name(n.ops[0])) {
                 return Err("a numeral is not decimal digits".into());
