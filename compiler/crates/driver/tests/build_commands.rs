@@ -4730,6 +4730,41 @@ pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
     );
 }
 
+/// `_` knows that equal structs have equal fields, where a goal or a fact
+/// reads a field of one of them, and follows a chain of such equations.
+#[test]
+fn equal_structs_have_equal_fields() {
+    let w = Workspace::new();
+    for (contract, proves) in [
+        ("needs(@(q === p)) gives(@(q.x === p.x))", true),
+        ("needs(@(p === q)) gives(@(q.a === p.a))", true),
+        (
+            "needs(@(q === p), @(p.a === 4)) gives(@(q.a + 1 === 5))",
+            true,
+        ),
+        ("needs(@(q === p), @(p === r)) gives(@(q.a === r.a))", true),
+        ("needs(@(q === p)) gives(@(q.x === r.x))", false),
+        ("needs(@(q === p)) gives(@(q.a === p.b))", false),
+        ("needs(@(q.a === p.a)) gives(@(q === p))", false),
+        ("needs(@(q === p)) gives(@(q.a === p.a + 1))", false),
+    ] {
+        w.write(
+            "main.prvb",
+            format!(
+                "struct P {{ x: u32, a: Nat, b: Nat }}\n\
+                 fn f(p: &P, q: &P, r: &P) {contract} {{}}\nfn main() -> u32 {{ 42 }}\n"
+            ),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert_eq!(
+            check.status.success(),
+            proves,
+            "{contract}\n{}",
+            text(&check)
+        );
+        assert!(proves || text(&check).contains("P0312"), "{}", text(&check));
+    }
+}
 /// `const Ptr<T>` in an import block is C's `const T *`, which the header
 /// check compares exactly; the mark adds no type (D126, M1-615).
 #[test]
