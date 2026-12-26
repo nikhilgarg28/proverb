@@ -2114,13 +2114,8 @@ fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagno
                     let ty = show_in(reader, &sigs.interner, &f.generics, entry.ty);
                     out.push((
                         f.file,
-                        Diagnostic::new(
-                            codes::NOT_FUNGIBLE,
-                            format!("`{ty}` is not `Fungible`"),
-                            reader.node(f.file, entry.node).span(),
-                            "values of this type cannot be selected by type alone",
-                        )
-                        .help("pass the value as an ordinary parameter or result"),
+                        not_fungible(&ty, reader.node(f.file, entry.node).span())
+                            .help("pass the value as an ordinary parameter or result"),
                     ));
                 }
                 continue;
@@ -3376,4 +3371,14 @@ pub(crate) fn show_in(
         }
         _ => "_".to_string(),
     }
+}
+
+/// A value can be found by its type only where that says which it is.
+fn not_fungible(ty: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        codes::NOT_FUNGIBLE,
+        format!("`{ty}` is not `Fungible`"),
+        at,
+        "values of this type cannot be selected by type alone",
+    )
 }

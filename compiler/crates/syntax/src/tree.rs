@@ -1416,6 +1416,24 @@ impl<'t> Node<'t> {
         self
     }
 
+    /// The single name in an entry of a capture list, a local's or a type's
+    /// (`fn.capture.entry`).
+    pub fn captured_name(self) -> Option<Self> {
+        if let Some(receiver) = self.child(Kind::SelfLower) {
+            return Some(receiver);
+        }
+        let path = self.child(Kind::PathType)?;
+        let mut parts = path.children();
+        let (segment, None) = (parts.next()?, parts.next()) else {
+            return None;
+        };
+        let mut parts = segment.children();
+        let (name, None) = (parts.next()?, parts.next()) else {
+            return None;
+        };
+        (name.kind() == Kind::Ident).then_some(name)
+    }
+
     /// The proof annotation on a declaration, binding or contract entry.
     /// A tuple containing a proof does not itself count as a proof here.
     pub fn proof_annotation(self) -> Option<Self> {

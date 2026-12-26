@@ -1,0 +1,62 @@
+// Closures that list values by type (RFC 0123). Each `check_*` gives the
+// answer that the closures' bodies compute.
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
+
+fn asserted(limit: u32) -> bool needs(&Abort) {
+    both([limit, &Abort] |x| { assert!(x < limit); true })
+}
+
+fn below(limit: &u32) -> bool {
+    let mut ok = false;
+    using<k> limit.lend() as r {
+        ok = both([r, &Alive<k>] |x| x < r.get());
+    }
+    ok
+}
+
+fn first<k: Lifetime>(r: Ref<k, u32>, f: |u32| -> bool) -> bool needs(&Alive<k>) { f(r.get()) }
+
+fn same<k: Lifetime>(r: Ref<k, u32>, other: u32) -> bool needs(&Alive<k>) {
+    first(r, [r, other, &Alive<k>] |x| x == r.get() && x == other)
+}
+
+fn reads(value: &u32, other: u32) -> bool {
+    let mut ok = false;
+    using value.lend() as r { ok = same(r, other); }
+    ok
+}
+
+fn nested(limit: u32) -> bool needs(&Abort) {
+    both([limit, &Abort] |x| both([limit, x, &Abort] |y| { assert!(x < limit); x.wrapping_add(y) < 5 }))
+}
+
+struct limit { _seal: () }
+
+fn named(limit: u32) -> bool { both([limit] |x| x < limit) }
+
+fn mark() -> bool needs(&mut Abort) { true }
+
+fn exclusive() -> bool needs(&mut Abort) { both([&mut Abort] |x| mark()) }
+
+fn stored(limit: u32) -> bool needs(&Abort) {
+    let small = [limit, &Abort] |x: u32| { assert!(x < 9); x < limit };
+    small(1) && !small(8)
+}
+
+fn main() -> u32 needs(Abort) {
+    let mut score = 0u32;
+    let two = 2u32;
+    let five = 5u32;
+    if asserted(5) { score = score.wrapping_add(1); }
+    if below(&five) { score = score.wrapping_add(2); }
+    if !below(&two) { score = score.wrapping_add(4); }
+    if reads(&five, 5) && !reads(&five, 8) { score = score.wrapping_add(8); }
+    if nested(3) { score = score.wrapping_add(16); }
+    if named(3) && !named(2) { score = score.wrapping_add(32); }
+    if exclusive() { score = score.wrapping_add(64); }
+    if stored(5) { score = score.wrapping_add(128); }
+    if score == 255 { 42 } else { score }
+}

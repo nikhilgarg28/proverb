@@ -1244,9 +1244,20 @@ pub(crate) fn contract_requirement(
     goal: &TraitApplication,
 ) -> bool {
     let mut store = crate::ty::Types::new(&sigs.interner);
+    requirement_in(reader, sigs, &mut store, scope, goal)
+}
+
+/// The same for a type of a body, whose types are in `store`.
+pub(crate) fn requirement_in(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    scope: &crate::items::FnSig,
+    goal: &TraitApplication,
+) -> bool {
     let mut solver = Solver::new(sigs, scope.owner);
-    solver.assume(&mut store, &scope.bounds);
-    solver.requirement(reader, &mut store, goal, &|store, root| {
+    solver.assume(store, &scope.bounds);
+    solver.requirement(reader, store, goal, &|store, root| {
         crate::queries::contract_classes(reader, sigs, store, scope, root)
     })
 }

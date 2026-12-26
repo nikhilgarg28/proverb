@@ -1996,6 +1996,55 @@ impl<'c, 'r> Fcx<'c, 'r> {
         crate::implied_places(self.cx.sigs, f, args, self.text)
     }
 
+    /// The types that a closure's capture list has entries by
+    /// (`fn.capture.by-type`). The driver finds each where its node is.
+    fn captured_types(&mut self, closure: Node<'r>) {
+        let entries = closure.child(K::CaptureList);
+        for entry in entries.into_iter().flat_map(|l| l.children()) {
+            let Some(written) = entry.children().find(|c| c.kind().is_type_node()) else {
+                continue;
+            };
+            let local = entry.captured_name().is_some_and(|name| {
+                let def = self.cx.reader.def(self.file, name.index());
+                matches!(def, Some(Def::Local(l)) if self.locals.contains_key(&l.decl))
+            });
+            if local {
+                continue;
+            }
+            let ty = self.lower(written);
+            self.propositions(written);
+            let proof = self.kind(ty) == Kind::Proof;
+            let Some(interface) = self.cx.reader.std().lang_item("fungible") else {
+                continue;
+            };
+            let goal = TraitApplication {
+                interface,
+                receiver: ty,
+                arguments: vec![],
+            };
+            // Without a type for the entry the driver leaves the closure as it
+            // is written, and this error stands.
+            if !proof
+                && !crate::founded::requirement_in(
+                    &self.cx.reader,
+                    self.cx.sigs,
+                    &mut self.tys,
+                    &self.f,
+                    &goal,
+                )
+            {
+                let shown = self.show(ty);
+                self.report(
+                    crate::not_fungible(&shown, written.span()).help(
+                        "list a local by its name, or a type whose values are interchangeable",
+                    ),
+                );
+                continue;
+            }
+            self.exprs.push((written.index(), ty));
+        }
+    }
+
     /// The error for a closure that does not take the `given` arguments that
     /// it is called with.
     fn closure_count(&self, closure: Node<'r>, given: usize) -> Option<Diagnostic> {
@@ -7045,6 +7094,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 _ => None,
             };
+        }
+        if n.kind() == K::ClosureExpr && !self.logic {
+            self.captured_types(n);
         }
         match n.kind() {
             K::WithPerms

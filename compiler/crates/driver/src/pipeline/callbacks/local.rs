@@ -2,7 +2,7 @@
 //! Construction remains at the let, including every alias establishing
 //! a loan. Ordinary resolution and checking run again on the entire block.
 use super::{Edit, K, Tokens, input_type, parameters::arity};
-use proverb_resolve::{Def, Resolved};
+use proverb_resolve::{Def, Resolved, captures};
 use proverb_syntax::quote;
 use proverb_types::{Body, Selected, View};
 use std::collections::HashSet;
@@ -224,10 +224,16 @@ pub(super) fn lower(
             .collect::<HashSet<_>>();
         if let Some(list) = list {
             for entry in list.children().filter(|e| e.kind() == K::Capture) {
-                let ident = entry
-                    .child(K::Ident)
-                    .or_else(|| entry.child(K::SelfLower))?;
-                if !seen.insert(ident.text(src)) || idents.contains(ident.text(src)) {
+                let uses = &resolved.files[file.0 as usize].uses;
+                let local = entry.captured_name().and_then(|name| {
+                    match uses.within(name.index()..name.end_index()).first()?.def {
+                        Def::Local(l) => Some((name, body.locals.get(&l.decl)?)),
+                        _ => None,
+                    }
+                });
+                if let Some((name, _)) = local
+                    && (!seen.insert(name.text(src)) || idents.contains(name.text(src)))
+                {
                     return None;
                 }
                 let capture = Tokens::capture(entry, src);
@@ -241,21 +247,24 @@ pub(super) fn lower(
                 if escapes {
                     return None;
                 }
-                let uses = &resolved.files[file.0 as usize].uses;
-                let local = uses.within(ident.index()..ident.end_index()).first()?;
-                let Def::Local(l) = local.def else {
-                    return None;
-                };
-                let ty = input_type(&view, body.locals.get(&l.decl)?.ty, scope.params, site)?;
                 let alias = format!("{prefix}Alias{}", entry.index() - c.index());
                 let alias = Tokens::invented(alias, entry, src);
-                let mode = if entry.child(K::Mut).is_some() {
-                    quote!("&mut")
+                let (mode, borrow) = if entry.child(K::Mut).is_some() {
+                    (quote!("&mut"), captures::Mode::Exclusive)
                 } else {
-                    quote!("&")
+                    (quote!("&"), captures::Mode::Shared)
                 };
-                receiver_loan |= ident.kind() == K::SelfLower;
-                let param = super::capture_name(ident, src, &prefix);
+                let (param, ty, capture) = if let Some((name, local)) = local {
+                    receiver_loan |= name.kind() == K::SelfLower;
+                    (super::capture_name(name, src, &prefix), local.ty, capture)
+                } else {
+                    let written = entry.children().find(|n| n.kind().is_type_node())?;
+                    let param = format!("_{prefix}Held{}", entry.index() - c.index());
+                    let param = Tokens::invented(param, entry, src);
+                    let ty = *body.exprs.get(&written.index())?;
+                    (param, ty, super::held(written, borrow, src))
+                };
+                let ty = input_type(&view, ty, scope.params, site)?;
                 setup.splice(&quote!("let" [alias] "=" [capture] ";"));
                 inputs.splice(&quote!("," [param] ":" [mode] [ty]));
                 args.splice(&quote!([mode][alias] ","));

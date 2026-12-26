@@ -11692,6 +11692,22 @@ fn derived_laws_are_proved_for_each_shape() {
 }
 
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
+/// RFC 0123. Facts in a closure's list and closures that keep what they
+/// borrow are not built.
+#[test]
+fn closure_list_packages_reach_their_verdicts() {
+    let pending = [
+        "fact-about-a-copy.accept.json",
+        "fact-about-changed.reject.json",
+        "fact-by-name.accept.json",
+        "fact-unproved.reject.json",
+        "fact.accept.json",
+        "proof-about-older-value.reject.json",
+        "stored-exclusive.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("closure-lists", &pending), 19);
+}
+
 #[test]
 fn whole_view_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("whole-view", &[]), 23);
@@ -13846,6 +13862,30 @@ fn a_closure_proves_a_goal_about_an_element_by_cases() {
     );
     let out = w.run(&["run"]);
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+/// An entry of a closure's list may be a type: `[&Abort]` holds a value of
+/// that type from around the closure (`fn.capture.by-type`).
+#[test]
+fn closures_list_values_by_type() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"entries\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-entries-by-type.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
 }
 
 /// The key of a `using` block, a number and a logical parameter in the type
