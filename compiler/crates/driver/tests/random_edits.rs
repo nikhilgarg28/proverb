@@ -965,7 +965,8 @@ pub fn passed<T>(n: u32) -> u32 needs(@(outer<T>(0))) { told<T>(n) }
     let mut files = [
         (
             "lib",
-            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\n".to_owned(),
+            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\n"
+                .to_owned(),
         ),
         ("values", VALUES.to_owned()),
         ("counts", COUNTS.to_owned()),

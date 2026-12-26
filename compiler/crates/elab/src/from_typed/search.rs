@@ -5975,7 +5975,7 @@ fn field_reader(
     n: usize,
 ) -> Option<Tm> {
     let (name, _, args) = spine(st, ty)?;
-    let ind = k.inductive(&name)?;
+    let ind = k.inductive(name)?;
     let value = CtorValue {
         ind,
         ctor: 0,
