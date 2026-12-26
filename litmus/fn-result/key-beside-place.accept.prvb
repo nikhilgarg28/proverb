@@ -1,0 +1,8 @@
+//~ question: May a function return a logical value beside a place?
+//~ spec: fn.result.logical, fn.accessor.mixed
+
+struct Cell { v: u32 }
+
+fn at(c: &Cell) -> (n: Nat, v: &u32) { (0, c.v) }
+
+fn main() {}

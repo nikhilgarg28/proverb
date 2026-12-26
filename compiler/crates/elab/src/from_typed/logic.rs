@@ -123,6 +123,9 @@ pub(super) struct Scope<'s> {
     /// written (`logic.capture`), so a later use does not read its values
     /// again where they may have moved.
     pub(super) stated: &'s [(t::TermId, c::TmTree)],
+    /// In a body, the proofs that hold only once an access ends, each with
+    /// the name of a place the access is to (`fn.contract.release`).
+    unreleased: Option<&'s BTreeMap<t::LocalId, String>>,
     /// The parameters of proofs by closure that no written type types:
     /// each local, the depth of `binders` its binder stands at, and its
     /// type, the domain of the proposition's binder, over the binders
@@ -611,6 +614,7 @@ impl<'s> Scope<'s> {
             let_values: vec![],
             unnamed: vec![],
             stated: &[],
+            unreleased: None,
             inferred: vec![],
             rewrites: vec![],
             recursion: None,
@@ -620,9 +624,16 @@ impl<'s> Scope<'s> {
     }
 
     /// A scope in a body, its current values numbered from `next_id`.
-    pub fn in_body(logical: &'s [t::LocalId], names: &'s [String], next_id: u32) -> Scope<'s> {
+    /// Each proof of `unreleased` waits for the end of an access.
+    pub fn in_body(
+        logical: &'s [t::LocalId],
+        names: &'s [String],
+        unreleased: &'s BTreeMap<t::LocalId, String>,
+        next_id: u32,
+    ) -> Scope<'s> {
         Scope {
             next_id: Some(next_id),
+            unreleased: Some(unreleased),
             ..Scope::new(logical, &[], names)
         }
     }
@@ -5176,6 +5187,9 @@ impl Types<'_> {
                     }
                     return Ok(v);
                 }
+                if let Some(place) = s.unreleased.and_then(|late| late.get(x)) {
+                    return Err(self.not_released(e.node, &s.names[x.0 as usize], place));
+                }
                 if s.logical.contains(x) {
                     return Ok(c::TmTree::Var {
                         x: s.names[x.0 as usize].clone(),
@@ -7877,18 +7891,20 @@ impl Types<'_> {
             && let Some(i) = f.result_parts.iter().position(|p| *p == x)
             && f.ret_places.get(i) == Some(&t::Mode::Mut)
             && let t::Ty::Tuple(parts) = self.d.ty(f.ret)
-            && let Some((_, c::TmTree::Field { t, f })) = s.parts.iter().find(|(p, _)| *p == x)
-            && let c::TmTree::Var { x: result } = &**t
+            && let Some((_, at)) = s.parts.iter().find(|(p, _)| *p == x)
         {
-            return Ok((
-                parts[i],
-                c::TmTree::Field {
-                    t: Box::new(c::TmTree::Var {
-                        x: k::final_name(result),
-                    }),
+            let last = |x: &str| c::TmTree::Var {
+                x: k::final_name(x),
+            };
+            let at = match at {
+                c::TmTree::Var { x } => last(x),
+                c::TmTree::Field { t, f } if let c::TmTree::Var { x } = &**t => c::TmTree::Field {
+                    t: Box::new(last(x)),
                     f: f.clone(),
                 },
-            ));
+                _ => return super::bug(e.node, "a yielded place of another form"),
+            };
+            return Ok((parts[i], at));
         }
         // A named exclusive result is also a place whose final value
         // the caller supplies at release (fn.accessor.final). Its binder
@@ -12780,7 +12796,8 @@ mod specialization_tests {
                 assert_eq!((h.id, h.node), (id, node));
             }
         }
-        let mut body = Scope::in_body(&[], &[], holes::LIMIT);
+        let unreleased = BTreeMap::new();
+        let mut body = Scope::in_body(&[], &[], &unreleased, holes::LIMIT);
         assert!(Types::fresh_proof_slots(t::NodeId(2), &mut body, &requests).is_err());
     }
 

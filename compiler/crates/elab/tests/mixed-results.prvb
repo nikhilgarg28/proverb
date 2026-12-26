@@ -1,0 +1,204 @@
+use std::logical::Snap;
+use std::perm::Fungible;
+
+// An accessor may return owned values, proofs and permissions beside its
+// places. A caller takes the result apart where it calls.
+
+#[derive(!Discard, Phantom)]
+struct Ticket {}
+
+impl Fungible for Ticket {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+fn ticket() -> Ticket {
+    Ticket {}
+}
+
+fn punch(t: Ticket) {
+    let Ticket {} = t;
+}
+
+struct Pair {
+    x: u32,
+    y: u32,
+}
+
+fn open(p: &mut Pair, t: Ticket) -> (x: &mut u32, t: Ticket) {
+    (p.x, t)
+}
+
+fn swapped(p: &mut Pair) -> (
+    y: &mut u32,
+    was: u32,
+    x: &mut u32,
+    both: (u32, bool),
+    h: @(was === p.y),
+) {
+    let was = p.y;
+    (p.y, was, p.x, (p.x, true), _)
+}
+
+fn forwarded(p: &mut Pair) -> (
+    y: &mut u32,
+    was: u32,
+    x: &mut u32,
+    both: (u32, bool),
+    h: @(was === p.y),
+) {
+    swapped(&mut p)
+}
+
+fn either(p: &Pair, c: bool) -> (x: &u32, other: u32) {
+    if c {
+        return (p.x, p.y);
+    }
+    (p.y, p.x)
+}
+
+fn last(p: &mut Pair) -> (x: &mut u32, h: @(final!(p).x === final!(x))) {
+    (p.x, _)
+}
+
+fn set(p: &mut Pair) gives(@(final!(p).x === 6)) {
+    let (x, _h) = &mut last(&mut p);
+    x = 6;
+}
+
+trait Cells {
+    fn cell(&mut self, by: u32) -> (r: &mut u32, was: u32);
+}
+
+impl Cells for Pair {
+    fn cell(&mut self, by: u32) -> (r: &mut u32, was: u32) {
+        (self.y, by)
+    }
+}
+
+fn through<C: Cells>(c: &mut C) -> u32 {
+    let (r, was) = &mut c.cell(4);
+    r = was;
+    was
+}
+
+fn keep<T>(p: &mut Pair, t: T) -> (x: &mut u32, t: T) {
+    (p.x, t)
+}
+
+fn parts() -> u32 {
+    let mut p = Pair { x: 1, y: 2 };
+    {
+        let (x, t) = &mut open(&mut p, ticket());
+        x = 10;
+        punch(t);
+    }
+    let before = p.y;
+    let (y, was, x, (k, yes), h) = swapped(&mut p);
+    prove!(was === before) by h;
+    if y != 2 || was != 2 || x != 10 || k != 10 || !yes {
+        return 1;
+    }
+    {
+        let (y, was, x, _both, _h) = &mut forwarded(&mut p);
+        y = 20;
+        x = was;
+    }
+    if p.x != 2 || p.y != 20 {
+        return 2;
+    }
+    if either(&p, true).0 != 2 || either(&p, false).1 != 2 {
+        return 3;
+    }
+    set(&mut p);
+    if p.x != 6 {
+        return 4;
+    }
+    if through(&mut p) != 4 || p.y != 4 {
+        return 5;
+    }
+    keep(&mut p, (7, true)).0 = 9;
+    if p.x != 9 {
+        return 6;
+    }
+    let (_, kept) = &mut keep(&mut p, 11);
+    if kept != 11 {
+        return 7;
+    }
+    0
+}
+
+// What an owned part holds is dropped where the part ends.
+struct Kept {
+    n: u32,
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {}
+}
+
+fn lend(p: &mut Pair, n: u32) -> (x: &mut u32, k: Kept, n: u32) {
+    (p.x, Kept { n }, n)
+}
+
+fn chosen(p: &mut Pair, c: bool) -> (x: &mut u32, k: Kept, n: u32) {
+    let k = Kept { n: 1 };
+    if c {
+        (p.x, Kept { n: 5 }, 1)
+    } else {
+        let l = Kept { n: 6 };
+        (p.y, k, l.n)
+    }
+}
+
+fn drops() -> u32 {
+    let mut p = Pair { x: 1, y: 2 };
+    lend(&mut p, 3).0 = 4;
+    lend(&mut p, 3);
+    if p.x != 4 {
+        return 1;
+    }
+    let n = lend(&mut p, 3).2;
+    let k = lend(&mut p, 8).1;
+    if n != 3 || k.n != 8 {
+        return 2;
+    }
+    {
+        let (x, _, n) = &mut lend(&mut p, 3);
+        x = n;
+    }
+    if p.x != 3 {
+        return 3;
+    }
+    {
+        let (y, ..) = &mut chosen(&mut p, false);
+        y = 9;
+    }
+    if p.y != 9 {
+        return 4;
+    }
+    for i in 0..3 {
+        let (x, k, _n) = &mut chosen(&mut p, true);
+        if i == 1 {
+            continue;
+        }
+        x = k.n;
+    }
+    if p.x != 5 {
+        return 5;
+    }
+    0
+}
+
+fn main() -> u32 {
+    let a = parts();
+    if a != 0 {
+        return a;
+    }
+    let b = drops();
+    if b != 0 {
+        return 10 ^ b;
+    }
+    42
+}

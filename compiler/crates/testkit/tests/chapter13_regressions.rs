@@ -3913,6 +3913,18 @@ fn a_restated_accessor_may_yield_two_places() {
     }
 }
 
+/// The logical results and the proofs in an accessor's result stand around
+/// the entries of its `gives`, and each entry is compared with the trait's.
+#[test]
+fn a_restated_accessor_may_return_values_beside_its_place() {
+    let source = include_str!("../../elab/tests/restated-mixed-result.prvb");
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let other = source.replace("gives(@(n === 3))", "gives(@(n === 4))");
+    assert!(litmus::report(&other).all().next().is_some(), "accepted");
+}
+
 /// A proof argument left out of a recursive call is found, as one of any
 /// other call is: beside the proof the recursion is on, and beside a measure.
 #[test]

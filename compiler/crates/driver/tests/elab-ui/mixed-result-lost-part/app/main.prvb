@@ -1,0 +1,27 @@
+// A linear part of a result is lost where only another part is used
+// (`fn.accessor.mixed`).
+use std::perm::Fungible;
+
+#[derive(!Discard, Phantom)]
+struct Ticket {}
+
+impl Fungible for Ticket {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+struct Pair {
+    x: u32,
+    y: u32,
+}
+
+fn open(p: &mut Pair, t: Ticket) -> (x: &mut u32, t: Ticket) {
+    (p.x, t)
+}
+
+fn one_part(p: &mut Pair, t: Ticket) {
+    open(&mut p, t).0 = 1;
+}
+
+fn main() {}

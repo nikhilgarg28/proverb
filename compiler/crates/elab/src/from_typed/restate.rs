@@ -242,7 +242,7 @@ pub(super) fn instantiate(
     tys: &super::Types<'_>,
     f: &t::FnDecl,
     names: &[String],
-    st: &super::Store,
+    st: &mut super::Store,
     sig: &c::FnSig,
     calls: &Calls<Input>,
     opened: &mut Sites,
@@ -269,11 +269,11 @@ pub(super) fn instantiate(
     let result = Term::Var {
         x: sig.result.clone(),
     };
-    let parts = tys.result_part_terms(f, &result);
-    let result_final = Term::Var {
-        x: c::kernel::final_name(&sig.result),
-    };
-    let final_parts = tys.result_part_terms(f, &result_final);
+    let layout = tys.accessor_parts(st, f)?;
+    let parts = tys.result_part_terms(f, names, &layout, &sig.result);
+    let final_result = c::kernel::final_name(&sig.result);
+    let final_parts = tys.result_part_terms(f, names, &layout, &final_result);
+    let result_final = Term::Var { x: final_result };
     for (call, (slot, ty)) in calls.iter().zip(entries) {
         let (Some((pred, args)), c::LogicalTy::Ty { r#type }) = (call, ty) else {
             continue;
@@ -522,9 +522,6 @@ pub(super) fn runtime(
 ) -> super::R<Adapter> {
     use c::{Arg, Mode, Operand, Place, Stmt};
     let accessor = matches!(sig.ret, c::FnResult::Places { .. });
-    if accessor && sig.gives.len() != f.gives.len() {
-        return super::unsupported(node, "a restated accessor with a value beside its place");
-    }
     let local = |x: &str| Place::Loc { x: x.to_owned() };
     let operand = |x: &str, ty| {
         if env.classes(&sig.type_params).copy(ty) {
@@ -608,7 +605,13 @@ pub(super) fn runtime(
         };
         // HoldCall only names immediate evidence. RetPlaces unwinds the
         // loan first, so release facts are available at that return.
-        if accessor && f.gives[i].at_release {
+        // Before the entries of `gives` are the logical results, and after
+        // them the proofs in the result list (`fn.accessor.mixed`).
+        let at_release = match i.checked_sub(sig.results).and_then(|i| f.gives.get(i)) {
+            Some(entry) => entry.at_release,
+            None => r#type.any_var(st, &c::kernel::is_final),
+        };
+        if accessor && at_release {
             let goal = c::tree::tree(st, *r#type);
             let steps = folds(
                 &goal,
@@ -782,10 +785,9 @@ pub(super) fn runtime(
         body,
         origins: super::ContractOrigins {
             name: name(path),
-            gives: f
-                .gives
-                .iter()
-                .map(|g| f.locals[g.local.0 as usize].node)
+            // the logical results come first in the Core contract
+            gives: std::iter::repeat_n(node, sig.results)
+                .chain((f.gives.iter()).map(|g| f.locals[g.local.0 as usize].node))
                 .collect(),
             statements,
         },

@@ -1,0 +1,12 @@
+// A proof beside a place is checked where the function returns
+// (`fn.accessor.mixed`).
+struct Pair {
+    x: u32,
+    y: u32,
+}
+
+fn wrong_last(p: &mut Pair) -> (x: &mut u32, h: @(final!(p).y === final!(x))) {
+    (p.x, _)
+}
+
+fn main() {}
