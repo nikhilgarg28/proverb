@@ -4,7 +4,8 @@
     "asm.mem.address",
     "values.alias.exclusive",
     "values.local",
-    "logic.capture"
+    "logic.capture",
+    "core.place.ptr"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
