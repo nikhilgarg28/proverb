@@ -109,35 +109,30 @@ logic fn one_if(b: bool) -> Nat {
 pub logic fn occurrences_total<T: DecidableEq + Copy, xs: List<T>, x: T>() -> @(
     occurrences(xs, x) === total(xs, |v: T| one_at(v, x))
 ) {
-    rewrite occurrences(xs, x) => unfold!(occurrences(xs, x));
-    _
+    prove!(_) by |g: Goal| g.open(names!(occurrences)).check()
 }
 
 pub logic fn one_at_same<T: DecidableEq + Copy>(v: T, x: T, e: @(v === x)) -> @(
     one_at(v, x) === 1
 ) {
-    rewrite one_at(v, x) => unfold!(one_at(v, x));
     let decided = T::decides(v, x);
     let yes: @(T::same(v, x) === true) = _;
-    rewrite T::same(v, x) => true by yes;
-    rewrite one_if(true) => unfold!(one_if(true));
-    _
+    prove!(_) by |g: Goal| g.open(names!(one_at)).substitute().open(names!(one_if)).check()
 }
 
 pub logic fn one_at_other<T: DecidableEq + Copy>(v: T, x: T, e: @(!(v === x))) -> @(
     one_at(v, x) === 0
 ) {
-    rewrite one_at(v, x) => unfold!(one_at(v, x));
     let decided = T::decides(v, x);
-    zero_if(T::same(v, x), _)
+    let none = zero_if(T::same(v, x), _);
+    prove!(_) by |g: Goal| g.open(names!(one_at)).check()
 }
 
 logic fn zero_if(b: bool, e: @(!(b === true))) -> @(one_if(b) === 0) {
-    rewrite one_if(b) => unfold!(one_if(b));
     if b {
         unreachable(_)
     } else {
-        _
+        prove!(_) by |g: Goal| g.open(names!(one_if)).check()
     }
 }
 
@@ -164,8 +159,8 @@ pub logic fn total_all<T: Logical + Copy, xs: List<T>>(
     n: Nat,
     e: @(n === length(xs)),
 ) -> @(total(take_list(n, xs), f) === total(xs, f)) {
-    rewrite n => length(xs) by e;
-    congr(take_whole(xs), |ys: List<T>| total(ys, f))
+    let whole = congr(take_whole(xs), |ys: List<T>| total(ys, f));
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn take_zero<T: Logical + Copy>(xs: List<T>) -> @(take_list(0, xs) === List::Nil) {
@@ -182,15 +177,13 @@ logic fn total_empty<T: Logical + Copy>(xs: List<T>, f: T -> Nat) -> @(
 }
 
 logic fn total_nil<T: Logical + Copy>(f: T -> Nat) -> @(total(List::Nil, f) === 0) {
-    rewrite total(List::Nil, f) => unfold!(total(List::Nil, f));
-    _
+    prove!(_) by |g: Goal| g.open(names!(total)).check()
 }
 
 logic fn total_cons<T: Logical + Copy>(x: T, rest: List<T>, f: T -> Nat) -> @(
     total(List::Cons(x, rest), f) === f(x) + total(rest, f)
 ) {
-    rewrite total(List::Cons(x, rest), f) => unfold!(total(List::Cons(x, rest), f));
-    _
+    prove!(_) by |g: Goal| g.open(names!(total)).check()
 }
 
 // The sum of a first part that starts with `x`, which adds `v`.
