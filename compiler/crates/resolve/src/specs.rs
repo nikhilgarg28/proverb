@@ -725,7 +725,7 @@ fn private(world: &World, file: FileId, out: &mut Report) {
     for n in f.parsed.tree.all() {
         match n.kind() {
             Kind::ForeignBlock => found.push((
-                n.child(Kind::Use).map_or(n.span(), |c| c.span()),
+                n.child(Kind::Import).map_or(n.span(), |c| c.span()),
                 "a C import block is written in the spec".into(),
                 "a C import block in the implementation",
             )),

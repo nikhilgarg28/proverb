@@ -89,7 +89,7 @@ use std::ffi::c_void;
 use std::mem::{MemBlock, Ptr};
 use std::perm::{Abort, Heap};
 
-use "sys/mman.h" {
+import c "sys/mman.h" {
     trusted "mprotect(2) at the rights a page has: fails unless it is at a page's start"
     fn mprotect(p: Ptr<c_void>, size: usize, rights: i32) -> i32;
 }
@@ -208,7 +208,7 @@ fn a_block_goes_back_to_no_allocator() {
              const CALLED: AllocId = hidden();\n\
              struct Own {{ n: u32 }}\n\
              impl Own {{ const ORIGIN: AllocId = INLINE; }}\n\
-             use \"pool.h\" {{\n    trusted \"takes back any block\"\n    \
+             import c \"pool.h\" {{\n    trusted \"takes back any block\"\n    \
              fn pool_free<a: Loc>(p: Ptr<u8>, f: Fresh<a, 4, 16, {origin}>);\n}}\n\
              fn main() {{}}"
         );

@@ -32,6 +32,9 @@ pub const HIDDEN_NAMES: Code = Code(130);
 /// `const` on a type other than `Ptr`, or outside a C import block
 /// (`trust.import.types`).
 pub const CONST_MARK: Code = Code(131);
+/// An `import` of a language the compiler has no provider for
+/// (`mod.import.language`).
+pub const NO_PROVIDER: Code = Code(133);
 
 /// Module specs (RFC 0051), one code per rule of chapter 51.
 pub const SPEC_ITEMS: Code = Code(121);
@@ -84,6 +87,7 @@ pub const ALL: &[Code] = &[
     TRAIT_VALUE_FORM,
     HIDDEN_NAMES,
     CONST_MARK,
+    NO_PROVIDER,
     UNUSED_IMPORT,
     INCOMPLETE_MODULE,
 ];

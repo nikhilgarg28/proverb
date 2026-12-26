@@ -145,7 +145,7 @@ kinds! {
         Forall "forall",
         If "if",
         Impl "impl",
-        OldImport "import",
+        Import "import",
         Use "use",
         In "in",
         OldInterface "interface",

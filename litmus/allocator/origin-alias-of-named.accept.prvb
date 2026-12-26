@@ -8,7 +8,7 @@ use std::mem::Ptr;
 const POOL: AllocId = AllocId::named(100);
 const MINE: AllocId = (POOL);
 
-use "pool.h" {
+import c "pool.h" {
     trusted "takes back a block"
     fn pool_put(p: Ptr<u8>, f: Fresh<{p.loc()}, 64, 16, MINE>);
 }

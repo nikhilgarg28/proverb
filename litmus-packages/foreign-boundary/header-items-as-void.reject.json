@@ -9,9 +9,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "use std::ffi::c_int;\n\nimport c \"unistd.h\" {\n    trusted \"POSIX write(2)\"\n    fn write(fd: c_int, buf: &[u32]) -> isize;\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "`&[u32]` does not match `const void *`"

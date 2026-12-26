@@ -8,7 +8,7 @@
 #[derive(Phantom, !Discard)]
 pub struct Reg<a: Addr> { _seal: () }
 
-use "uart.h" {
+import c "uart.h" {
     trusted "returns the device's status register, which only this module uses"
     fn uart_status() -> (a: Addr, p: Ptr<u32>, r: Reg<a>) gives(@(p.addr === a));
 }

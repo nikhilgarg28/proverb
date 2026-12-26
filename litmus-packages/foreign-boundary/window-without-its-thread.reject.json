@@ -11,9 +11,6 @@
     "app/src/window.h": "struct window;\nstruct window *window_open(void);\nvoid window_draw(struct window *w);\nvoid window_close(struct window *w);\n",
     "app/src/lib.prvb": "use std::ffi::Foreign;\nuse std::thread::{Current, ThreadId};\n\nimport c \"window.h\" {\n    pub struct window;\n    trusted \"a new window\"\n    fn window_open() -> Foreign<window>;\n    trusted \"draws the window\"\n    fn window_draw(w: &mut window);\n    trusted \"ends the window\"\n    fn window_close(w: Foreign<window>);\n}\n\npub fn redraw<t: ThreadId>(w: &mut window<t>) { window_draw(&mut w); }\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "no local of type `Current` is in scope"

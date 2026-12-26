@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "struct CanStop { authority: Abort, id: u32 }\nuse \"grant.h\" {\n    trusted \"hands out the right to stop\"\n    fn grant() -> CanStop;\n}\n"
+    "app/src/lib.prvb": "struct CanStop { authority: Abort, id: u32 }\nimport c \"grant.h\" {\n    trusted \"hands out the right to stop\"\n    fn grant() -> CanStop;\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

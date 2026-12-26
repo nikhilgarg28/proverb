@@ -10,7 +10,7 @@ use std::mem::Ptr;
 
 const LIBC: AllocId = AllocId::named(1);
 
-use "stdlib.h" {
+import c "stdlib.h" {
     trusted "aligned_alloc(3): size fresh bytes at the alignment, or null"
     fn aligned_alloc(align: usize, size: usize)
         -> Option<(a: Loc, n: Nat, p: Ptr<c_void>, f: Fresh<a, n, 4096, LIBC>, at: @(p.loc() === a && n === size))>

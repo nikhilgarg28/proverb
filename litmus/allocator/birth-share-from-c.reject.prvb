@@ -5,7 +5,7 @@
 use foundation::corp::{Corp, Holding};
 use foundation::perm::Charter;
 
-use "pool.h" {
+import c "pool.h" {
     trusted "pool_get: a claim to any stake"
     fn pool_get<S: Charter, K: Corp<Stake = S>, x: S>() -> Holding<S, K, x>; //~ error[P0290]: `Holding`
 }

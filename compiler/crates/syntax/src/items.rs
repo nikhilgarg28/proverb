@@ -44,7 +44,7 @@ impl P<'_> {
 
     pub(crate) fn at_item_start(&self) -> bool {
         self.at_any(ITEM_START)
-            || self.at_any(&[Type, Const, Extern, OldInterface, OldImport])
+            || self.at_any(&[Type, Const, Extern, OldInterface, Import])
             || (self.at(Hash) && self.nth(1) == LBracket)
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
@@ -136,7 +136,7 @@ impl P<'_> {
             Const,
             Pub,
             OldInterface,
-            OldImport,
+            Import,
         ]) || (self.at(Logic) && self.nth(1) == Fn)
     }
 
@@ -230,8 +230,16 @@ impl P<'_> {
             self.bump();
         }
         let kind = match self.nth(0) {
+            Use if self.nth(1) == Str => {
+                self.old_spelling(
+                    "declarations of C code are written in `import c`",
+                    "import c",
+                );
+                self.bump();
+                self.foreign_block()
+            }
             Use => {
-                if vis && (!(self.explicit_modules || self.reexports) || self.nth(1) == Str) {
+                if vis && !(self.explicit_modules || self.reexports) {
                     self.report(|p| {
                         Diagnostic::new(
                             codes::EXPECTED,
@@ -242,15 +250,41 @@ impl P<'_> {
                         .note("a name has one path, through the module that declares it")
                     });
                 }
-                self.import()
+                self.use_item()
             }
-            OldImport => {
-                if self.nth(1) == Str {
-                    self.old_spelling("a C import is written with `use`", "use");
-                } else {
-                    self.old_spelling("an import is written with `use`", "use");
+            Import if self.nth(1) == Str => {
+                self.report(|p| {
+                    let span = p.tok(0).span();
+                    Diagnostic::new(
+                        codes::OLD_SPELLING,
+                        "an `import` names its language",
+                        span,
+                        "the language belongs after this word",
+                    )
+                    .fix("write `import c`", span, "import c")
+                });
+                self.bump();
+                self.foreign_block()
+            }
+            Import if self.nth(1) == Ident && matches!(self.nth(2), Str | LBrace) => {
+                if vis {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "an `import` takes no visibility",
+                            p.tok(0).span(),
+                            "applies to this block",
+                        )
+                        .help("write `pub` on the declarations inside it")
+                    });
                 }
-                self.import()
+                self.bump();
+                self.bump();
+                self.foreign_block()
+            }
+            Import => {
+                self.old_spelling("an import is written with `use`", "use");
+                self.use_item()
             }
             OldInterface => {
                 self.old_spelling("a trait is declared with `trait`", "trait");
@@ -367,7 +401,7 @@ impl P<'_> {
             && (ITEM_START.contains(&self.nth(offset))
                 || matches!(
                     self.nth(offset),
-                    Type | Const | Extern | OldInterface | OldImport
+                    Type | Const | Extern | OldInterface | Import
                 ))
     }
 
@@ -504,18 +538,20 @@ impl P<'_> {
         self.close(m, DeriveArgs);
     }
 
-    fn import(&mut self) -> Kind {
-        self.bump();
-        if self.at(Str) {
-            // a C header: what it declares, as this program is to see it
-            self.bump();
-            if self.at(LBrace) {
-                self.item_list();
-            } else {
-                self.expected("`{` and the declarations taken from the header");
-            }
-            return ForeignBlock;
+    /// The source and the items of an `import` (`mod.import`), after its
+    /// language: what the source declares, as this program is to see it.
+    fn foreign_block(&mut self) -> Kind {
+        self.expect(Str, "a header in quotes");
+        if self.at(LBrace) {
+            self.item_list();
+        } else {
+            self.expected("`{` and the declarations taken from the header");
         }
+        ForeignBlock
+    }
+
+    fn use_item(&mut self) -> Kind {
+        self.bump();
         if self.explicit_modules {
             self.use_tree(0, false);
             self.expect_after(Semi, "after a `use`");

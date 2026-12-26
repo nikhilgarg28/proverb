@@ -1,0 +1,11 @@
+import fortran "blas.h" {
+    trusted "swaps two vectors"
+    fn swap(n: i32) -> i32;
+}
+
+fn f(c: i32) -> i32 {
+    import cpp "vector" {
+        trusted "the size" fn size() -> i32;
+    }
+    c
+}

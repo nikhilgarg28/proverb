@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub spec mod m {\n    use \"zero.h\" { trusted \"returns 0\" fn c_zero() -> (r: u32) gives(@(r === 0)); }\n    pub fn zero() -> (r: u32) gives(@(r === 0));\n}\nimpl mod m {\n    fn zero() -> (r: u32) gives(@(r === 0)) { c_zero() }\n}\n"
+    "app/src/lib.prvb": "pub spec mod m {\n    import c \"zero.h\" { trusted \"returns 0\" fn c_zero() -> (r: u32) gives(@(r === 0)); }\n    pub fn zero() -> (r: u32) gives(@(r === 0));\n}\nimpl mod m {\n    fn zero() -> (r: u32) gives(@(r === 0)) { c_zero() }\n}\n"
   }
 }

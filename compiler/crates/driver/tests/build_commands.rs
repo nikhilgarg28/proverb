@@ -4548,7 +4548,7 @@ fn dependency_trust_checks_each_edge_before_reusing_a_build() {
     };
     let clean = "pub fn sample() -> u32 { 42u32 }";
     let trusted = r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 pub fn sample() -> u32 { 42u32 }
 "#;
     app("");
@@ -4604,7 +4604,7 @@ fn trust_approvals_follow_active_optional_edges_and_cannot_come_from_workspace_d
         r#"
 #[cfg(feature = "foreign")]
 mod runtime {
-    use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+    import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 }
 pub fn run() {}
 "#,
@@ -4665,7 +4665,7 @@ fn dependency_trust_is_enforced_for_run_and_for_test_only_edges() {
     w.write(
         "hal/src/lib.prvb",
         r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 pub fn value() -> u32 { 42u32 }
 "#,
     );
@@ -4708,7 +4708,7 @@ pub fn value() -> u32 { 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 pub fn value() -> u32 { let _ticks = clock(); 42u32 }
 "#,
     );
@@ -4718,7 +4718,7 @@ pub fn value() -> u32 { let _ticks = clock(); 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> u32; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> u32; }
 pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
 "#,
     );
@@ -4777,8 +4777,8 @@ fn a_const_mark_spells_a_pointer_to_const() {
     let import = |params: &str| {
         format!(
             "use std::ffi::{{c_char, c_int}};\n\
-             use \"string.h\" {{ trusted \"C standard\" fn strlen(s: {params}) -> usize; }}\n\
-             use \"unistd.h\" {{ trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: const Ptr<Ptr<c_char>>) -> c_int; }}\n\
+             import c \"string.h\" {{ trusted \"C standard\" fn strlen(s: {params}) -> usize; }}\n\
+             import c \"unistd.h\" {{ trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: const Ptr<Ptr<c_char>>) -> c_int; }}\n\
              fn main() -> u32 {{ 42u32 }}\n"
         )
     };
@@ -4794,7 +4794,7 @@ fn a_const_mark_spells_a_pointer_to_const() {
     // the mark on the inner pointer is `const char **`, not `char *const *`
     let inner = check(
         "use std::ffi::{c_char, c_int};\n\
-         use \"unistd.h\" { trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: Ptr<const Ptr<c_char>>) -> c_int; }\n\
+         import c \"unistd.h\" { trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: Ptr<const Ptr<c_char>>) -> c_int; }\n\
          fn main() -> u32 { 42u32 }\n",
     );
     assert!(
@@ -4805,7 +4805,7 @@ fn a_const_mark_spells_a_pointer_to_const() {
     // the mark outside an import block, and on a type that is not `Ptr`
     for source in [
         "use std::ffi::c_char;\nfn length(s: const Ptr<c_char>) -> usize { 0usize }\nfn main() -> u32 { 42u32 }\n",
-        "use std::ffi::c_int;\nuse \"stdlib.h\" { trusted \"C standard\" fn abs(n: const c_int) -> c_int; }\nfn main() -> u32 { 42u32 }\n",
+        "use std::ffi::c_int;\nimport c \"stdlib.h\" { trusted \"C standard\" fn abs(n: const c_int) -> c_int; }\nfn main() -> u32 { 42u32 }\n",
     ] {
         let misused = check(source);
         assert!(
@@ -5227,7 +5227,7 @@ fn chapter13_accounts_for_declarations_before_export() {
         ("fn claim() -> u32; fn call() -> u32 { claim() }", "P0115"),
         ("fn later() -> u32 { .. }", "P0111"),
         (
-            r#"use "cache.h" { fn reset_cache(); } fn f() { reset_cache(); }"#,
+            r#"import c "cache.h" { fn reset_cache(); } fn f() { reset_cache(); }"#,
             "P0231",
         ),
     ] {
@@ -5244,7 +5244,7 @@ fn chapter13_accounts_for_declarations_before_export() {
     w.write("cache.h", "void unused(void);\n");
     w.write(
         "main.prvb",
-        r#"use "cache.h" { fn unused(); } fn main() {}"#,
+        r#"import c "cache.h" { fn unused(); } fn main() {}"#,
     );
     success(w.run(&args));
 }
@@ -11653,16 +11653,30 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
     );
 }
 
-/// RFC 0115 is built in steps. These examples use nothing but plain values,
-/// borrows, objects and roots of functions that Proverb defines; the others
-/// wait for a later step and are listed with what they need.
+/// RFC 0115 is built in steps. The examples that wait for a later step are
+/// listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
+    // slices in an `import`, checked against the C header
+    let imports = [
+        "header-bytes-as-void.accept.json",
+        "header-items-as-void.reject.json",
+        "header-length-as-int.reject.json",
+        "header-without-const.accept.json",
+        "header-write-through-const.reject.json",
+    ];
     // `Box` in a signature, foreign objects in `Foreign`, and a root by value
     let objects = [
+        "box-after-it-was-given.reject.json",
         "box-may-be-null.accept.json",
+        "foreign-field-holds-a-function.reject.json",
+        "foreign-field-holds-a-proof.reject.json",
+        "foreign-fields-mixed.reject.json",
         "foreign-in-generic-code.reject.json",
+        "foreign-object-built.reject.json",
         "foreign-of-a-proverb-object.reject.json",
+        "foreign-of-plain-data-without-a-claim.reject.json",
+        "imported-struct-with-an-array.accept.json",
         "proverb-object.accept.json",
         "right-from-an-export.reject.json",
         "roots-taken.accept.json",
@@ -11681,35 +11695,69 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "plain-values.accept.json",
         "result-with-error.accept.json",
     ];
+    // borrows in the types of callbacks, and callbacks of generic functions
+    let callbacks = [
+        "callback-in-a-variable.accept.json",
+        "callback-left-out.accept.json",
+        "callback-needs-more.reject.json",
+        "callback-variable-of-another-type.reject.json",
+        "closure-as-context.accept.json",
+        "context-of-another-type.reject.json",
+        "context-with-parameters.accept.json",
+        "context-without-bytes.accept.json",
+        "import-with-a-bound.reject.json",
+        "type-parameter-by-value.reject.json",
+        "typed-context.accept.json",
+    ];
+    // `Current` and `Send`
     let threads = [
+        "callback-on-a-pool.reject.json",
         "closure-with-a-current.accept.json",
+        "context-on-other-threads.accept.json",
+        "current-as-a-context.reject.json",
         "current-behind-a-ref.reject.json",
         "current-behind-an-associated-type.reject.json",
+        "current-given-back.reject.json",
         "current-lent-to-be-changed.reject.json",
         "current-taken.reject.json",
         "current-to-generic-code.reject.json",
         "current-to-marked-code.accept.json",
         "exported-index.reject.json",
         "exported-thread-that-nothing-names.reject.json",
+        "function-with-its-own-rules.accept.json",
+        "kept-context.accept.json",
         "mark-beside-an-unmarked-trait.reject.json",
+        "marked-parameter-to-a-pool.reject.json",
         "permission-of-a-job.accept.json",
+        "state-as-an-object.accept.json",
+        "struct-that-names-a-tied-object.accept.json",
+        "tied-object-without-its-thread.reject.json",
         "two-threads-at-once.reject.json",
+        "window-carried-by-workers.accept.json",
+        "window-on-another-thread.reject.json",
+        "window-on-its-thread.accept.json",
+        "window-used-by-workers.reject.json",
+        "window-without-its-thread.reject.json",
     ];
-    // `[native.<name>]`, which the manifest reader ignores, and `import c`
+    // `[native.<name>]`, which the manifest reader ignores
     let declarations = [
-        "language-as-a-name.accept.json",
         "native-absolute-path.reject.json",
-        "native-library.accept.json",
-        "native-named-twice.accept.json",
         "native-outside-the-package.reject.json",
         "native-two-providers.reject.json",
         "native-without-link.reject.json",
-        "use-a-header.reject.json",
     ];
-    let pending = [&objects[..], &results, &threads, &declarations].concat();
+    let pending = [
+        &imports[..],
+        &objects,
+        &results,
+        &callbacks,
+        &threads,
+        &declarations,
+    ]
+    .concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        20
+        33
     );
 }
 

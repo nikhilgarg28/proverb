@@ -371,7 +371,7 @@ fn a_missing_header_is_reported_at_its_import() {
     assert_eq!(output.status.code(), Some(1), "{error}");
     assert!(
         error.contains("error[P0908]: cannot read the C header `sensor.h`")
-            && error.contains("main.prvb:2:13"),
+            && error.contains("main.prvb:2:18"),
         "{error}"
     );
 }
@@ -414,7 +414,7 @@ fn c_type_names_are_checked_as_c_spells_them() {
     let source = |n: &str| {
         format!(
             "use std::ffi::{{c_char, c_int, c_longlong, c_ulong, c_void}};\n\
-             use \"scale.h\" {{\n\
+             import c \"scale.h\" {{\n\
              trusted \"test header\" fn scale(n: {n}) -> {n};\n\
              trusted \"test header\" fn count(p: Option<Ptr<c_void>>, s: Ptr<c_char>, n: c_ulong) -> c_int;\n\
              }}\nfn main() -> u32 {{ 42 }}\n"
@@ -447,7 +447,7 @@ fn c_type_names_follow_the_target_triple() {
     let scratch = &Workspace::new().0;
     let char_u8 = "use std::ffi::c_char;\nfn a(c: c_char) -> u8 { c }\nfn main() -> u32 { 42 }\n";
     let long_i32 = "use std::ffi::c_long;\nfn b(l: c_long) -> i32 { l }\nfn main() -> u32 { 42 }\n";
-    let probe = "use std::ffi::c_long;\nuse \"h.h\" {\ntrusted \"test header\" fn f(n: c_long) -> c_long;\n}\nfn main() -> u32 { 42 }\n";
+    let probe = "use std::ffi::c_long;\nimport c \"h.h\" {\ntrusted \"test header\" fn f(n: c_long) -> c_long;\n}\nfn main() -> u32 { 42 }\n";
     std::fs::write(scratch.join("h.h"), "long f(long n);\n").unwrap();
     let check = |source: &str, triple: &str| {
         std::fs::write(scratch.join("main.prvb"), source).unwrap();
@@ -514,7 +514,7 @@ fn a_valid_header_without_a_definition_fails_to_link() {
 #[test]
 fn a_header_function_the_c_library_defines_runs() {
     let scratch = &Workspace::new().0;
-    let source = "use \"stdlib.h\" {\n    trusted \"C standard: abs of a value above INT_MIN\" fn abs(n: i32) -> i32;\n}\n\
+    let source = "import c \"stdlib.h\" {\n    trusted \"C standard: abs of a value above INT_MIN\" fn abs(n: i32) -> i32;\n}\n\
         fn main() -> u32 { if abs(0 - 42) == 42 { 42 } else { 1 } }\n";
     let failures = run_source("header-bound", source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));

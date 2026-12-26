@@ -7,14 +7,14 @@ help: write `use`
   |
 1 | use std::vec;
 
-error[P0017]: a C import is written with `use`
+error[P0017]: an `import` names its language
  --> old-spellings.prvb:3:1
   |
 3 | import "stdlib.h" { fn abs(x: i32) -> i32; }
-  | ^^^^^^ not written so
-help: write `use`
+  | ^^^^^^ the language belongs after this word
+help: write `import c`
   |
-3 | use "stdlib.h" { fn abs(x: i32) -> i32; }
+3 | import c "stdlib.h" { fn abs(x: i32) -> i32; }
 
 error[P0017]: a trait is declared with `trait`
  --> old-spellings.prvb:5:1
@@ -63,4 +63,35 @@ error[P0010]: `export` is a reserved word; expected a statement or `}`
    |
 17 | fn f() -> u32 { let export = 1; export }
    |                                 ^^^^^^ expected a statement or `}`
+
+error[P0017]: declarations of C code are written in `import c`
+  --> old-spellings.prvb:19:1
+   |
+19 | use "stdlib.h" { fn abs(x: i32) -> i32; }
+   | ^^^ not written so
+help: write `import c`
+   |
+19 | import c "stdlib.h" { fn abs(x: i32) -> i32; }
+
+error[P0010]: an `import` takes no visibility
+  --> old-spellings.prvb:21:5
+   |
+21 | pub import c "stdlib.h" { fn abs(x: i32) -> i32; }
+   |     ^^^^^^ applies to this block
+help: write `pub` on the declarations inside it
+
+error[P0010]: expected a header in quotes, found `{`
+  --> old-spellings.prvb:23:10
+   |
+23 | import c { fn abs(x: i32) -> i32; }
+   |          ^ expected a header in quotes
+
+error[P0017]: an `import` names its language
+  --> old-spellings.prvb:25:5
+   |
+25 | pub import "stdlib.h" { fn abs(x: i32) -> i32; }
+   |     ^^^^^^ the language belongs after this word
+help: write `import c`
+   |
+25 | pub import c "stdlib.h" { fn abs(x: i32) -> i32; }
 

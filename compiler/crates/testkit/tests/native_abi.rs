@@ -130,7 +130,7 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
         let source = record("Record", fields)
             + r#"
 #[derive(Copy)] pub extern struct Outer { pub prefix: u32, pub record: Record }
-use "echo.h" {
+import c "echo.h" {
     trusted "test C aggregate binding" fn foreign_echo(x: Record) -> Record;
     trusted "test C aggregate binding" fn foreign_echo_alias(x: Record) -> Record;
 }

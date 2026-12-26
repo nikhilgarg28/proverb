@@ -42,7 +42,7 @@ pub struct Chunk<a: Addr> {
     share: Share<Owned, c, s>,
 }
 
-use "pool.h" {
+import c "pool.h" {
     trusted "pool_get: 64 bytes from the C pool, born into Pool"
     fn pool_get() -> (a: Addr, p: Ptr<u8>, k: Chunk<a>) gives(@(p.addr === a));
     trusted "pool_put: returns a chunk with its whole stake, retiring it"

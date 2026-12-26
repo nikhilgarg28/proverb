@@ -48,13 +48,14 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
 
 ## Declarations
 
-A `use` of a C header takes no visibility in either mode. The `::` anchor
+An `import` takes no visibility in either mode. Its name is the language
+of the source in the string (`mod.import`). The `::` anchor
 in a module import starts a dependency path. It cannot follow an existing
 prefix. An alias applies to one entry in an explicit module import.
 
 ```
 file        = shebang? frontmatter? item*
-item        = attr* vis? ( use | function | trait | impl | const | static | module
+item        = attr* vis? ( use | import | function | trait | impl | const | static | module
                          | `extern`? (struct | enum | type-item | prop) )
 attr        = `#` `[` `derive` `(` list(derive-entry) `)` `]`   -- at most one
             | `#` `[` tokens `]`
@@ -64,14 +65,14 @@ derive-entry = `!`? type (`(` list(name (`(` list(derive-entry) `)`)? ) `)`)?
 module      = (`spec` | `impl`)? `mod` name (`;` | `{` (item | `..`)* `}`)
 vis         = `pub` (`(` (root | `in` root (`::` name)*) `)`)?
 root        = `crate` | `self` | `super`
-use         = `use` `::`? use-tree `;` | foreign
+use         = `use` `::`? use-tree `;`
 use-tree    = (name | `self`) ( `as` (name | `_`) | `::` use-tree )?
             | `*` | `{` list(use-tree) `}`
 
 -- Loose files. A loose use has no visibility.
 vis         = `pub` ( `(` (`mod` | `pkg`) `)` )?
-use         = `use` name (`::` name)* (`::` `{` list(name (`as` name)?) `}`)? (`as` name)? `;` | foreign
-foreign     = `use` string `{` (item | `..`)* `}`           -- either mode
+use         = `use` name (`::` name)* (`::` `{` list(name (`as` name)?) `}`)? (`as` name)? `;`
+import      = `import` name string `{` (item | `..`)* `}`   -- either mode
 
 function    = (`trusted` string)? (`logic` | `extern`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
@@ -360,7 +361,7 @@ impl mod api {
     fn get() {}
 }
 
-use "math.h" {
+import c "math.h" {
     extern fn abs(x: i32) -> i32;
 
     extern fn strlen(s: const Ptr<u8>) -> usize;

@@ -1069,7 +1069,7 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
     use proverb_types::typed_out::declaration_errors;
     let (std, types) = prefix();
     let sources = PackageSource::from_example(
-        r#"use "cache.h" { fn reset_cache(); fn unused(); }
+        r#"import c "cache.h" { fn reset_cache(); fn unused(); }
         fn reset_twice() { reset_cache(); reset_cache(); }
         fn main() {}"#,
     );
@@ -1554,7 +1554,7 @@ fn trusted_declarations_leave_other_modules_permissions_alone() {
              use foundation::mem::Loc; use foundation::perm::{{Asset, Charter, Share}}; \
              use std::heap::Grant; use std::mem::Ptr; \
              const POOL: AllocId = AllocId::named(1); {items} \
-             use \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
+             import c \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
         )
     };
     let slot = "pub struct Slot<a: Loc> { pub g: Grant<u32, a, 1> }";

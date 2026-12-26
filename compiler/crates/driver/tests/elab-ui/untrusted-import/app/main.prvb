@@ -1,4 +1,4 @@
-use "cache.h" {
+import c "cache.h" {
     fn reset_cache();
     fn unused();
 }
