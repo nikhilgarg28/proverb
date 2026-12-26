@@ -1,0 +1,102 @@
+//! `db/log_writer.cc`: records of any length, cut to fit the blocks of a log.
+use std::perm::{Abort, Heap};
+
+import c "log_writer_c.h" {
+    /// Where the log goes: a file, and the `Status` of the last write to it.
+    pub struct log_sink;
+
+    trusted "appends to the file, and returns whether that worked"
+    fn log_sink_append(to: &mut log_sink, bytes: &[u8]) -> bool needs(&Heap, &Abort);
+
+    trusted "flushes the file, and returns whether that worked"
+    fn log_sink_flush(to: &mut log_sink) -> bool needs(&Heap, &Abort);
+
+    trusted "is the masked checksum of the type and the bytes after it"
+    fn log_checksum(kind: u8, bytes: &[u8]) -> u32;
+}
+
+const BLOCK: usize = 32768;
+
+/// A checksum in 4 bytes, a length in 2 and a type in 1.
+const HEADER: usize = 7;
+
+/// Writes one piece of a record, which has to fit in the block.
+fn emit(to: &mut log_sink, kind: u8, bytes: &[u8]) -> bool
+    needs(&Heap, &Abort, @(bytes.len() <= 0xffff))
+{
+    let crc = log_checksum(kind, &bytes);
+    let header = [
+        u8::truncate(crc),
+        u8::truncate(crc >> 8),
+        u8::truncate(crc >> 16),
+        u8::truncate(crc >> 24),
+        u8::truncate(bytes.len()),
+        u8::truncate(bytes.len() >> 8),
+        kind,
+    ];
+    log_sink_append(&mut to, &header[..]) && log_sink_append(&mut to, &bytes)
+        && log_sink_flush(&mut to)
+}
+
+fn least(a: usize, b: usize) -> (r: usize) gives(@(r <= a), @(r <= b)) {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+/// Where the next header goes: here, or in the next block if this one is too
+/// short for it, which is then filled with zeros.
+fn header_at(to: &mut log_sink, at: usize) -> (r: usize)
+    needs(&Heap, &Abort, @(at <= BLOCK))
+    gives(@(r + HEADER <= BLOCK))
+{
+    let left_over = BLOCK - at;
+    if left_over >= HEADER {
+        return at;
+    }
+    let zeros = [0u8; 6];
+    if left_over > 0 {
+        let _ = log_sink_append(&mut to, &zeros[..left_over]);
+    }
+    0
+}
+
+/// Adds `record` to the log, `at` bytes into a block, and returns where in a
+/// block the log then ends. An empty record is written too. It stops at the
+/// first write that fails.
+pub extern fn log_add_record(to: &mut log_sink, at: usize, record: &[u8]) -> usize
+    needs(&Heap, &Abort)
+{
+    let mut at = at % BLOCK;
+    let mut from = 0usize;
+    let mut begin = true;
+    let mut inside: @(from <= record.len()) = _;
+    let mut in_block: @(at <= BLOCK) = _;
+    loop {
+        at = header_at(&mut to, at);
+        let room = BLOCK - at - HEADER;
+        let left = record.len() - from;
+        let n = least(left, room);
+        let end = n == left;
+        let kind = if begin && end {
+            1u8
+        } else if begin {
+            2u8
+        } else if end {
+            4u8
+        } else {
+            3u8
+        };
+        let ok = emit(&mut to, kind, &record[from..from + n]);
+        at = at + HEADER + n;
+        in_block = _;
+        from = from + n;
+        inside = _;
+        begin = false;
+        if !ok || end {
+            return at;
+        }
+    }
+}

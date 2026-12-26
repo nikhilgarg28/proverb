@@ -1,0 +1,115 @@
+//~ exit 42
+// The elements of a vector as a slice, for any element and any allocator
+// (`mem.trusted`), and a slice appended to a vector in one step.
+use foundation::logical::len;
+use std::alloc::{Allocator, Malloc};
+use std::ops::assert;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+fn digits(xs: &[u32]) -> u32 {
+    let mut n = 0u32;
+    let mut i = 0usize;
+    while i < xs.len() {
+        n = n.wrapping_mul(10).wrapping_add(xs[i]);
+        i += 1;
+    }
+    n
+}
+
+fn bump(xs: &mut [u32]) {
+    let mut i = 0usize;
+    while i < xs.len() {
+        xs[i] = xs[i].wrapping_add(1);
+        i += 1;
+    }
+}
+
+fn size<T: ?Discard>(xs: &[T]) -> usize {
+    xs.len()
+}
+
+fn count<T: ?Discard, A: ?Discard + Allocator>(v: &Vec<T, A>) -> usize {
+    size(&v.as_slice())
+}
+
+fn append<T: Copy, A: ?Discard + Allocator>(v: &mut Vec<T, A>, xs: &[T]) -> bool
+    needs(&Heap, alloc: &mut A)
+{
+    v.extend_from_slice(&xs).is_ok()
+}
+
+// Writing through the slice leaves the number of elements.
+fn bump_all(v: &mut Vec<u32, Malloc>)
+    gives(@(len(Vec::elems(snap!(final!(v)))) === len(Vec::elems(snap!(v)))))
+{
+    bump(&mut v.as_mut_slice());
+}
+
+fn numbers() needs(&Heap, &Abort) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    // This vector has no block yet.
+    assert(count(&v) == 0);
+    bump_all(&mut v);
+    let none: [u32; 0] = [];
+    assert(append(&mut v, &none[..]));
+    assert(count(&v) == 0);
+    v.push(1);
+    v.push(2);
+    // These fit only in a new block.
+    let four = [3u32, 4, 5, 6];
+    assert(append(&mut v, &four[..]));
+    assert(digits(&v.as_slice()) == 123456);
+    // These fit in the block that is there.
+    let two = [7u32, 8];
+    assert(append(&mut v, &two[..]));
+    bump_all(&mut v);
+    assert(digits(&v.as_slice()) == 23456789);
+    v.clear();
+    v.deinit();
+}
+
+// Elements without bytes: the slice has a length and covers no memory.
+fn units() needs(&Heap, &Abort) {
+    let mut v: Vec<(), Malloc> = Vec::new();
+    v.push(());
+    let two = [(), ()];
+    assert(append(&mut v, &two[..]));
+    assert(count(&v) == 3);
+    v.clear();
+    v.deinit();
+}
+
+fn repeats(xs: &[u8]) -> bool {
+    let mut at = 0usize;
+    while at < xs.len() {
+        if xs[at] != 97 + u8::truncate(at % 3) {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+// Many short appends: the buffer grows by doubling.
+fn bytes() needs(&Heap, &Abort) {
+    let mut v: Vec<u8, Malloc> = Vec::new();
+    let word = [97u8, 98, 99];
+    let mut i = 0u32;
+    while i < 1000 {
+        assert(append(&mut v, &word[..]));
+        i += 1;
+    }
+    assert(count(&v) == 3000);
+    assert(v.capacity() <= 6000);
+    assert(repeats(&v.as_slice()));
+    v.clear();
+    v.deinit();
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    numbers();
+    units();
+    bytes();
+    42
+}

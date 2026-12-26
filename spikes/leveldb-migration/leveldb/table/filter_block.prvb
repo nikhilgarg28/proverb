@@ -1,0 +1,229 @@
+//! `table/filter_block.cc`: a builder that C++ holds by its address, and the
+//! search for the filter of a block. The searched bytes come from a file, so
+//! nothing in them can be trusted.
+use std::boxed::Box;
+use std::ffi::Foreign;
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+use crate::util::coding::fixed32;
+
+import c "filter_policy_c.h" {
+    /// A `leveldb::FilterPolicy`, whose methods are virtual and may be a user's.
+    pub struct filter_policy;
+
+    trusted "reads key i from starts[i] to starts[i + 1], and adds to the end of out"
+    fn filter_policy_create(p: &filter_policy, keys: &[u8], starts: &[usize], out: &mut cxx_string)
+        needs(&Heap, &Abort);
+
+    /// A `std::string`.
+    pub struct cxx_string;
+
+    trusted "makes an empty string"
+    fn cxx_string_new() -> Foreign<cxx_string> needs(&Heap, &Abort);
+
+    trusted "deletes the string"
+    fn cxx_string_free(s: Foreign<cxx_string>);
+
+    trusted "is the string's size"
+    fn cxx_string_size(s: &cxx_string) -> usize;
+
+    trusted "copies the bytes to the end of the string"
+    fn cxx_string_append(s: &mut cxx_string, bytes: &[u8]) needs(&Heap, &Abort);
+}
+
+/// One filter for every 2 KiB of the table.
+#[derive(!Discard)]
+pub struct FilterBlockBuilder {
+    /// The keys for the next filter, one after the other, and where each starts.
+    keys: Vec<u8, Malloc>,
+    starts: Vec<usize, Malloc>,
+    /// The filters so far, and where each starts.
+    filters: Foreign<cxx_string>,
+    offsets: Vec<u32, Malloc>,
+}
+
+/// Gives the memory of a vector back.
+fn end<T>(v: Vec<T, Malloc>) {
+    let mut v = v;
+    v.clear();
+    v.deinit();
+}
+
+pub extern fn filter_builder_new() -> Box<FilterBlockBuilder, Malloc> needs(&Heap, &Abort) {
+    Box::new(
+        FilterBlockBuilder {
+            keys: Vec::new(),
+            starts: Vec::new(),
+            filters: cxx_string_new(),
+            offsets: Vec::new(),
+        },
+    )
+}
+
+pub extern fn filter_builder_free(b: Box<FilterBlockBuilder, Malloc>) {
+    let FilterBlockBuilder { keys, starts, filters, offsets } = b.into_inner();
+    end(keys);
+    end(starts);
+    cxx_string_free(filters);
+    end(offsets);
+}
+
+fn generate(b: &mut FilterBlockBuilder, policy: &filter_policy) needs(&Heap, &Abort) {
+    b.offsets.push(u32::truncate(cxx_string_size(&b.filters.get())));
+    if b.starts.len() == 0 {
+        // no key, so an empty filter
+        return;
+    }
+    // so that every key ends where the next one starts
+    b.starts.push(b.keys.len());
+    filter_policy_create(
+        &policy,
+        &b.keys.as_slice(),
+        &b.starts.as_slice(),
+        &mut b.filters.get_mut(),
+    );
+    b.keys.clear();
+    b.starts.clear();
+}
+
+pub extern fn filter_builder_start_block(
+    b: &mut FilterBlockBuilder,
+    policy: &filter_policy,
+    block_offset: u64,
+)
+    needs(&Heap, &Abort)
+{
+    let index = block_offset / 2048;
+    while index > b.offsets.len() as u64 {
+        generate(&mut b, &policy);
+    }
+}
+
+pub extern fn filter_builder_add(b: &mut FilterBlockBuilder, key: &[u8]) needs(&Heap, &Abort) {
+    b.starts.push(b.keys.len());
+    if b.keys.extend_from_slice(&key).is_err() {
+        abort();
+    }
+}
+
+fn put_fixed32(to: &mut cxx_string, v: u32) needs(&Heap, &Abort) {
+    let bytes = [
+        u8::truncate(v),
+        u8::truncate(v >> 8),
+        u8::truncate(v >> 16),
+        u8::truncate(v >> 24),
+    ];
+    cxx_string_append(&mut to, &bytes[..]);
+}
+
+/// The whole filter block, which stays valid until the builder changes.
+pub extern fn filter_builder_finish(
+    b: &mut FilterBlockBuilder,
+    policy: &filter_policy,
+) -> &cxx_string
+    needs(&Heap, &Abort)
+{
+    if b.starts.len() != 0 {
+        generate(&mut b, &policy);
+    }
+    let end_of_filters = u32::truncate(cxx_string_size(&b.filters.get()));
+    let mut i = 0usize;
+    while i < b.offsets.len() {
+        put_fixed32(&mut b.filters.get_mut(), b.offsets.at(i));
+        i = i + 1;
+    }
+    put_fixed32(&mut b.filters.get_mut(), end_of_filters);
+    // the base 2 logarithm of 2 KiB
+    let log = [11u8];
+    cxx_string_append(&mut b.filters.get_mut(), &log[..]);
+    b.filters.get()
+}
+
+/// Where things are in a filter block. The filters end at `offsets`, where a
+/// table of `count` starting points begins, followed by its own position.
+#[derive(Copy, Discard)]
+pub extern struct FilterShape {
+    pub offsets: usize,
+    pub count: usize,
+    pub base_lg: u8,
+}
+
+pub extern fn filter_block_shape(s: &[u8]) -> FilterShape {
+    let n = s.len();
+    // One byte for `base_lg` and four for the position of the table.
+    if n < 5 {
+        return FilterShape { offsets: 0, count: 0, base_lg: 0 };
+    }
+    let last = n - 1;
+    let tail = n - 5;
+    let total = prove!(tail + 5 === n);
+    let base_lg = s[last];
+    let offsets = fixed32(&s, tail) as usize;
+    if offsets > tail {
+        return FilterShape { offsets: 0, count: 0, base_lg: base_lg };
+    }
+    FilterShape { offsets: offsets, count: (tail - offsets) / 4, base_lg: base_lg }
+}
+
+/// Where entry `i` of the table at `offsets` is, and whether it and the next
+/// one are inside a block of `n` bytes.
+fn entry(n: usize, offsets: usize, i: usize) -> (inside: bool, at: usize)
+    gives(@(inside ==> offsets <= at), @(inside ==> at + 8 <= n))
+{
+    if n < 8 {
+        return (false, 0);
+    }
+    let last = n - 8;
+    if offsets > last {
+        return (false, 0);
+    }
+    let room = last - offsets;
+    let most = room / 4;
+    if i > most {
+        return (false, 0);
+    }
+    (true, offsets + i * 4)
+}
+
+/// The filter to ask about a block. With `ask` false there is none to ask, and
+/// `present` is the answer.
+#[derive(Copy, Discard)]
+pub extern struct FilterRange {
+    pub ask: bool,
+    pub present: bool,
+    pub start: usize,
+    pub len: usize,
+}
+
+pub extern fn filter_block_find(s: &[u8], shape: FilterShape, block_offset: u64) -> (r: FilterRange)
+    gives(@(r.start + r.len <= s.len()))
+{
+    // Anything wrong with the filters counts as a possible match.
+    let unknown = FilterRange { ask: false, present: true, start: 0, len: 0 };
+    let index = block_offset >> (shape.base_lg as u32);
+    if index >= shape.count as u64 {
+        return unknown;
+    }
+    // `shape` was kept by C++ in between, so nothing is known about it here.
+    let i = usize::truncate(index);
+    let (inside, at) = entry(s.len(), shape.offsets, i);
+    if !inside {
+        return unknown;
+    }
+    prove(at + 8 <= s.len());
+    prove(shape.offsets <= at);
+    let start = fixed32(&s, at) as usize;
+    let end = fixed32(&s, at + 4) as usize;
+    if start > end {
+        return unknown;
+    }
+    if end <= shape.offsets {
+        let len = end - start;
+        prove(start + len === end);
+        return FilterRange { ask: true, present: true, start: start, len: len };
+    }
+    // An empty filter matches nothing.
+    FilterRange { ask: false, present: start != end, start: 0, len: 0 }
+}

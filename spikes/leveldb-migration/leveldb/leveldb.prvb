@@ -1,0 +1,37 @@
+//! The parts of LevelDB written in Proverb. Each module sits next to the C++
+//! file it took over, and that file keeps the C++ side of its interface.
+pub mod db {
+    pub mod dbformat;
+
+    pub mod filename;
+
+    pub mod log_reader;
+
+    pub mod log_writer;
+
+    pub mod write_batch;
+}
+
+pub mod table {
+    pub mod block;
+
+    pub mod block_builder;
+
+    pub mod filter_block;
+
+    pub mod format;
+}
+
+pub mod util {
+    pub mod bloom;
+
+    pub mod coding;
+
+    pub mod comparator;
+
+    pub mod crc32c;
+
+    pub mod hash;
+
+    pub mod logging;
+}

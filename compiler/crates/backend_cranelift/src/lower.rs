@@ -242,7 +242,7 @@ impl Lower<'_, '_> {
     fn element(&mut self, base: ir::Value, ty: TypeId, ix: Index) -> (ir::Value, TypeId) {
         let (base, t) = match self.shared.p.types[ty.0] {
             Type::Array(t, _) => (base, t),
-            Type::Slice(t) => (
+            Type::Slice(t) | Type::Pointer(t) => (
                 self.b.ins().load(types::I64, MemFlagsData::new(), base, 0),
                 t,
             ),
