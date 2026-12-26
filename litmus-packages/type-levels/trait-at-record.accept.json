@@ -1,0 +1,13 @@
+{
+  "question": "Can a trait with a logical type parameter be implemented at `Rec`?",
+  "spec": [
+    "logic.level.param",
+    "core.level"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::logical::Nat;\nuse foundation::marker::{Copy, Logical};\nuse foundation::typed::Rec;\n\ntrait Weighs<S: Logical + Copy> {\n    logic fn weight(s: S) -> Nat;\n}\n\nstruct Widths {}\n\nimpl Weighs<Rec> for Widths {\n    logic fn weight(s: Rec) -> Nat { s.width }\n}\n\nlogic fn of(r: Rec) -> Nat { <Widths as Weighs<Rec>>::weight(r) }\n"
+  }
+}
