@@ -1,0 +1,14 @@
+//~ question: Is the negated condition unknown after a loop whose `else` block writes what it reads?
+//~ rfc: 0155
+//~ spec: logic.facts.exits, logic.facts.loop-exit
+
+fn f(start: bool, b: bool) {
+    let mut a = start;
+    while a || b {
+        a = b;
+    } else {
+        prove!(!(a || b));
+        a = true;
+    }
+    prove!(!(a || b)); //~ error[P0312]: cannot prove `(!(a || b))`
+}
