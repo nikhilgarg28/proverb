@@ -656,17 +656,22 @@ fn generic_call_requirements_are_checked_with_and_without_body_retention() {
 }
 
 /// What type checking finds, written out: errors, every type found, and
-/// the signatures.
+/// the signatures. The numbers of the types do not depend on the order in
+/// which they were made.
 fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked) -> Vec<u8> {
     let mut out = checked.render(resolved);
     out += &checked.dump(resolved);
+    let (sigs, mut numbered) = checked.sigs.renumbered();
     for body in checked.bodies.iter().flatten() {
-        let mut exprs: Vec<_> = body.exprs.iter().collect();
+        let mut exprs: Vec<_> = body.exprs.iter().map(|(e, t)| (*e, *t)).collect();
         exprs.sort();
+        let (nodes, types): (Vec<_>, Vec<_>) = exprs.into_iter().unzip();
+        let types = numbered(&body.local, &types);
+        let exprs: Vec<_> = nodes.into_iter().zip(types).collect();
         out += &format!("{exprs:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
+    bytes.extend(postcard::to_allocvec(&sigs).unwrap());
     bytes
 }
 

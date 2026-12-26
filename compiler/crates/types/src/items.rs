@@ -826,6 +826,67 @@ impl Sigs {
         matches!(kind, Kind::Adt(id, _) if self.adts.get(&id).is_some_and(|adt| adt.merged))
     }
 
+    /// These signatures with their types numbered in the order the
+    /// declarations name them, and what numbers the types of a body, made
+    /// here or in the body's own arena, after those. How types are numbered depends on when each was made,
+    /// which differs between a program collected with the library and one
+    /// collected after it, so tests that compare the two renumber both.
+    #[doc(hidden)]
+    pub fn renumbered(&self) -> (Sigs, impl FnMut(&Interner, &[Ty]) -> Vec<Ty>) {
+        let mut out = self.clone();
+        let from = self.interner.clone();
+        let in_order = |ids: &mut dyn Iterator<Item = &ItemId>| {
+            let mut ids: Vec<ItemId> = ids.copied().collect();
+            ids.sort_by_key(|id| id.0);
+            ids
+        };
+        let mut into = Interner::default();
+        let mut memo = FastMap::default();
+        let mut mv = |t: Ty| into.import(&from, t, &mut memo);
+        for id in in_order(&mut self.adts.keys()) {
+            if let Some(adt) = out.adts.get_mut(&id) {
+                adt.map_types(&mut mv);
+            }
+        }
+        for i in 0..self.fns.len() {
+            if let Some(f) = out.fns.get_mut(i) {
+                f.map_types(&mut mv);
+            }
+        }
+        for i in 0..self.impls.len() {
+            if let Some(imp) = out.impls.get_mut(i) {
+                imp.map_types(&mut mv);
+            }
+        }
+        for id in in_order(&mut self.traits.keys()) {
+            if let Some(tr) = out.traits.get_mut(&id) {
+                tr.map_types(&mut mv);
+            }
+        }
+        for id in in_order(&mut self.values.keys()) {
+            if let Some(t) = out.values.get_mut(&id) {
+                *t = mv(*t);
+            }
+        }
+        for id in in_order(&mut self.props.keys()) {
+            if let Some(prop) = out.props.get_mut(&id) {
+                prop.map_types(&mut mv);
+            }
+        }
+        for &(t, file, node) in &from.written {
+            let t = into.import(&from, t, &mut memo);
+            Store::written(&mut into, t, file, node);
+        }
+        out.interner = into.clone();
+        let of_body = move |local: &Interner, types: &[Ty]| {
+            let (global, mut memo) = (&from, FastMap::default());
+            let from = crate::ty::View { global, local };
+            let mut mv = |t: &Ty| crate::ty::import_type(&mut into, from, *t, &mut memo);
+            types.iter().map(&mut mv).collect()
+        };
+        (out, of_body)
+    }
+
     /// The default of a type parameter that a declaration of `file` lists.
     /// Only one that is written is a read of that declaration.
     pub(crate) fn default_of(&self, file: FileId, parameter: &Generic) -> Option<Ty> {
@@ -5422,6 +5483,7 @@ impl ImplSig {
         }
         map_bounds(&mut self.bounds, &mut self.equalities, mv);
         self.associated.iter_mut().for_each(|a| a.map_types(mv));
+        self.inherited.iter_mut().for_each(|(_, t)| *t = mv(*t));
     }
 }
 
