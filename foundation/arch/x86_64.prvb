@@ -7,6 +7,20 @@ use foundation::arch::{Address, Mem, Operand, num};
 pub use foundation::arch::{adjacent, consecutive, mem_aligned, no_constant, no_memory};
 use foundation::logical::pow;
 
+// What a CPU of this architecture may have beyond the baseline, named as
+// `cfg(target_feature = ..)` names it.
+#[derive(Logical)]
+pub enum Feature {
+    Bmi2,
+    Popcnt,
+}
+
+pub use self::Feature::{Bmi2, Popcnt};
+
+// The CPU that runs the program has `f`, and the operating system supports
+// it. It is the same during the whole run.
+pub prop Has(f: Feature);
+
 // One empty struct for each register, so each has a type of its own.
 pub mod names {
     pub struct Rax {}
@@ -580,6 +594,50 @@ fn mul(b: u64)
         @(final!(c).get() ==> 0 < final!(hi).get()),
         @(!final!(c).get() ==> final!(hi).get() === 0),
         @(final!(o).get() === final!(c).get()),
+    );
+
+// The whole product of `rdx` and `b`, its low half in `lo` and its high half
+// in `hi`. The flags keep what they hold.
+#[instruction("mulx {hi}, {lo}, {b}")]
+pub trusted "Intel SDM, MULX"
+fn mulx<H: General, L: General>(hi: &mut Gpr<H>, lo: &mut Gpr<L>, b: u64)
+    needs(
+        a: Rdx,
+        @Has(Bmi2),
+        @(matches!(a, Gpr::Set(_))),
+        @(unfold!(no_constant(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(lo), Gpr::Set(_))),
+        @(final!(lo).get() < 18446744073709551616),
+        @(matches!(final!(hi), Gpr::Set(_))),
+        @(final!(hi).get() < 18446744073709551616),
+        @(final!(lo).get() + final!(hi).get() * 18446744073709551616 === a.get() * b),
+    );
+
+// How many bits of `s` are 1.
+#[instruction("popcnt {d}, {s}")]
+pub trusted "Intel SDM, POPCNT"
+fn popcnt<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+        @Has(Popcnt),
+        @(unfold!(no_constant(operand!(s)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() <= 64),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(final!(z).get() ==> s === 0),
+        @(!final!(z).get() ==> 0 < s),
+        @(final!(c) === Flag::Set(false)),
+        @(final!(g) === Flag::Set(false)),
+        @(final!(o) === Flag::Set(false)),
+        @(final!(p) === Flag::Set(false)),
     );
 
 // `d` shifted left by the lowest 6 bits of `rcx`. Nothing is known of the flags.

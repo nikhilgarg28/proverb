@@ -289,11 +289,24 @@ pub fn rejection<'a>(
         && let Some(asked) = f.origins.forms.get(id)
     {
         let at = tree.node(asked.node.0);
+        let Some(operand) = &asked.operand else {
+            let d = Diagnostic::new(
+                crate::codes::PROOF_NOT_FOUND,
+                format!("nothing here proves `{}`", asked.condition),
+                at.span(),
+                "not every CPU has this instruction",
+            )
+            .help(format!(
+                "Ask the caller for the proof, with `needs(@{})`.",
+                asked.condition
+            ));
+            return Ok((f.file, d));
+        };
         let call = at.parent().and_then(|args| args.parent());
         let callee = call.and_then(|call| call.children().find(|c| !c.is_token()));
         let instruction = callee.map_or("this instruction", |f| f.text(text));
         // a condition that no constant meets says nothing about this one
-        let number = match asked.constant {
+        let number = match operand.constant {
             Some(n) if !matches!(e.why.as_deref(), Some(Why::False)) => {
                 format!(", and {n} does not fit")
             }
@@ -303,7 +316,7 @@ pub fn rejection<'a>(
             crate::codes::PROOF_NOT_FOUND,
             format!("`{instruction}` needs `{}`{number}", asked.condition),
             at.span(),
-            asked.is,
+            operand.is,
         );
         for note in failure.notes {
             d = d.note(note);

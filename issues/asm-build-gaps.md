@@ -146,3 +146,9 @@ addresses yet. What else is missing is in 8.
 `operand!` and the conditions of the declared instructions are built. An operand that the CPU cannot
 encode is an error that points at it and names the condition. A value that an instruction stores is now
 known to arithmetic proofs.
+
+### 2026-12-26, features of the CPU (`asm.arch.has`)
+`popcnt` and `mulx` are declared, and ask for `@Has(Popcnt)` and `@Has(Bmi2)`. A call without the proof is an
+error that names the feature. `has_popcnt()` isn't built: it keeps the CPU's answer in an atomic, which
+`foundation` doesn't have yet. Where the program's target has the feature it is to be the constant `true`,
+which code generation fills in, since `foundation` is checked once for every target (RFC 0171, proposed).

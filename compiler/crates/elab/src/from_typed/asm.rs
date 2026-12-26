@@ -166,33 +166,53 @@ pub(super) fn register(r: &t::Register) -> c::Register {
     }
 }
 
-/// A proof that the signature of an instruction asks for, about the form of
-/// its operands (`asm.operand.form.contract`).
+/// A proof that the signature of an instruction asks for: about the form of
+/// its operands (`asm.operand.form.contract`), or that the CPU has a feature
+/// (`asm.arch.has`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Asked {
     /// Its place among the proofs that a call passes.
     entry: usize,
-    /// The last parameter that it speaks of.
-    param: usize,
+    /// The last parameter whose form it speaks of, if it speaks of one.
+    param: Option<usize>,
     /// It as the signature says it, without `unfold!`.
     condition: String,
 }
 
-/// What an instruction asks of the operand written at `node`.
+/// What an instruction asks for, at the operand that has to meet it or else at
+/// the call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskedForm {
     pub node: t::NodeId,
     /// As the instruction's signature says it, without `unfold!`.
     pub condition: String,
+    /// The operand, or `None` for a feature of the CPU.
+    pub operand: Option<AskedOperand>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskedOperand {
     /// What the operand is, in words.
     pub is: &'static str,
     /// The number the operand is, where it is a constant.
     pub constant: Option<u128>,
 }
 
-/// The proofs that the signature of `f` asks for about the form of operands.
+fn asked_operand(arg: Option<&c::Arg>) -> AskedOperand {
+    let (is, constant) = match arg {
+        Some(c::Arg::Val {
+            o: c::Operand::Const { c },
+        }) => ("a constant", c.bits()),
+        Some(c::Arg::Mem { .. } | c::Arg::MemAt { .. }) => ("in memory", None),
+        _ => ("a register", None),
+    };
+    AskedOperand { is, constant }
+}
+
+/// The proofs that the signature of `f` asks for about the form of operands
+/// and the features of the CPU.
 pub(super) fn asked(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Asked> {
-    if f.forms.is_empty() {
+    if f.attrs.instruction.is_none() {
         return vec![];
     }
     let proof = |ty: t::TyId| match &d.tys[ty.0 as usize] {
@@ -205,10 +225,12 @@ pub(super) fn asked(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Asked> {
     let mut out = vec![];
     for (entry, ty) in tys.filter(|ty| t::is_evidence(&d.tys, *ty)).enumerate() {
         let mut last = None;
-        let condition = proof(ty).and_then(|p| said(d, f, p, &mut last));
-        if let (Some(condition), Some(x)) = (condition, last)
-            && let Some(param) = params.iter().position(|p| p.local == x)
-        {
+        let Some(p) = proof(ty) else { continue };
+        let Some(condition) = said(d, f, p, &mut last) else {
+            continue;
+        };
+        let param = last.and_then(|x| params.iter().position(|p| p.local == x));
+        if param.is_some() || feature(d, p) {
             out.push(Asked {
                 entry,
                 param,
@@ -219,9 +241,18 @@ pub(super) fn asked(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Asked> {
     out
 }
 
+/// Whether `e` says that the CPU has a feature (`asm.arch.has`).
+fn feature(d: &t::TypedDecl, e: &t::Expr) -> bool {
+    let t::ExprKind::PropApp { prop, .. } = &e.kind else {
+        return false;
+    };
+    let path = d.path_of(*prop);
+    path.starts_with("foundation::arch::") && path.ends_with("::Has")
+}
+
 /// The condition `e` in words of the source, where it is a call about forms
-/// or several of them with `&&` or `||`. `last` is the last parameter whose
-/// form it names.
+/// or features, or several of them with `&&` or `||`. `last` is the last
+/// parameter whose form it names.
 fn said(
     d: &t::TypedDecl,
     f: &t::FnDecl,
@@ -253,6 +284,13 @@ fn said(
             Some(format!("operand!({})", f.locals[x.0 as usize].name))
         }
         t::ExprKind::Lit(t::Lit::Int(n)) => Some(n.clone()),
+        t::ExprKind::PropApp { prop, args, .. } => {
+            let args: Option<Vec<_>> = args.iter().map(|a| said(d, f, a, last)).collect();
+            let path = d.path_of(*prop);
+            let name = path.rsplit("::").next().unwrap_or(path);
+            Some(format!("{name}({})", args?.join(", ")))
+        }
+        t::ExprKind::Variant { variant, fields } if fields.is_empty() => Some(variant.clone()),
         _ => None,
     }
 }
@@ -890,6 +928,7 @@ impl Body<'_> {
     /// `nodes` are where the arguments are written.
     pub(super) fn ask_forms(
         &mut self,
+        call: t::NodeId,
         path: &str,
         largs: &[c::LArg],
         args: &[c::Arg],
@@ -899,22 +938,22 @@ impl Body<'_> {
             let Some(c::LArg::Term { t }) = largs.get(asked.entry) else {
                 continue;
             };
-            let hole = c::terms::hole(self.st, *t);
-            let (Some(id), Some(&node)) = (hole, nodes.get(asked.param)) else {
+            let Some(id) = c::terms::hole(self.st, *t) else {
                 continue;
             };
-            let (is, constant) = match args.get(asked.param) {
-                Some(c::Arg::Val {
-                    o: c::Operand::Const { c },
-                }) => ("a constant", c.bits()),
-                Some(c::Arg::Mem { .. } | c::Arg::MemAt { .. }) => ("in memory", None),
-                _ => ("a register", None),
+            let (node, operand) = match asked.param {
+                Some(param) => {
+                    let Some(&node) = nodes.get(param) else {
+                        continue;
+                    };
+                    (node, Some(asked_operand(args.get(param))))
+                }
+                None => (call, None),
             };
             let form = AskedForm {
                 node,
                 condition: asked.condition,
-                is,
-                constant,
+                operand,
             };
             self.asked_forms.insert(id, form);
         }

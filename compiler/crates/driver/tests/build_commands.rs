@@ -11956,6 +11956,60 @@ fn main() -> u32 {
     }
 }
 
+/// Instructions that not every CPU has, with the proof that this one does
+/// passed on by the caller (`asm.arch.has`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_uses_instructions_that_need_a_cpu_feature() {
+    if !(is_x86_feature_detected!("popcnt") && is_x86_feature_detected!("bmi2")) {
+        return;
+    }
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{Bmi2, Has, Popcnt, add, mulx, popcnt};
+use \"stdlib.h\" {
+    trusted \"the test asks the CPU before it runs this\"
+    fn abs(x: i32) -> i32 gives(@Has(Popcnt), @Has(Bmi2));
+}
+fn ones(x: u64) -> (r: u64) needs(@Has(Popcnt)) gives(@(r <= 64)) {
+    asm x86_64 [rcx = x] { popcnt(&mut rax, rcx); rax.get() }
+}
+fn mul_add(x: u64, y: u64, z: u64) -> (r: u64)
+    needs(@Has(Bmi2), @(x * y + z < 18446744073709551616))
+    gives(@(r === z + x * y))
+{
+    asm x86_64 [rdx = x, rcx = y, rax = z] {
+        mulx(&mut r9, &mut r8, rcx);
+        add(&mut rax, r8);
+        rax.get()
+    }
+}
+fn main() -> u32 {
+    let _one = abs(1);
+    let n = ones(255);
+    let m = mul_add(3, 4, 5);
+    if n == 8 && m == 17 { 42 } else { 1 }
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// Memory behind a borrow as an operand (`asm.mem.right`, `asm.mem.address`):
 /// at a pointer, at a distance from it and at a register's multiple, read and
 /// written, and what is known of it after the block.

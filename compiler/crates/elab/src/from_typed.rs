@@ -19082,7 +19082,7 @@ impl<'a> Body<'a> {
                 args.extend(entries);
                 largs.extend(self.entries(e.node, needs, false)?);
                 let forms = self.call_forms(e.node, &target, &args)?;
-                self.ask_forms(&target, &largs, &args, &nodes);
+                self.ask_forms(e.node, &target, &largs, &args, &nodes);
                 largs.splice(..0, forms.into_iter().map(|t| c::LArg::Term { t }));
                 largs.splice(..0, self.call_pointers(e.node, &target, &args)?);
                 let counts = self.tys.gives_count(&target);
