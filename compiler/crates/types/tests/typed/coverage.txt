@@ -5,8 +5,8 @@
 2: a call whose implementations the compiler could not find
 2: a declaration with a logical parameter
 2: a value whose model the compiler does not compute
-2: an `extern fn` pointer type
 1: a call the compiler could not resolve to a function
+1: a call through an `extern fn` pointer
 1: a permission field without checked indices
 1: a permission the compiler could not type
 1: a range of a value that is not an array or slice
