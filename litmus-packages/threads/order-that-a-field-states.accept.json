@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::{Above, Locked, MayLock, Mutex};\n\npub struct Lines { count: u32 }\nfn log_in<O: Above<Lines>>(log: &Mutex<Lines>) needs(&mut Locked<O>) {\n    using log.lock_in<O>() as mut l { l.count = l.count.wrapping_add(1); }\n}\n\nstruct Users { count: u32, order: MayLock<Lines> }\nfn add(users: &Mutex<Users>, log: &Mutex<Lines>) needs(&mut Suspend) {\n    using users.lock() as mut u {\n        u.count = u.count.wrapping_add(1);\n        log_in<Users>(log);\n    }\n}\n"
+    "app/main.prvb": "use std::sync::{Above, Locked, MayLock, Mutex};\n\npub struct Lines { count: u32 }\nfn log_in<O: Above<Lines>>(log: &Mutex<Lines>) needs(&mut Locked<O>) {\n    using log.lock_in<O>() as mut l { l.count = l.count.wrapping_add(1); }\n}\n\nstruct Users { count: u32, order: MayLock<Lines> }\nfn add(users: &Mutex<Users>, log: &Mutex<Lines>) needs(&mut Suspend) {\n    using users.lock() as mut u {\n        u.count = u.count.wrapping_add(1);\n        log_in<Users>(&log);\n    }\n}\n"
   }
 }

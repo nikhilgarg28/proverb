@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::{Arc, Mutex};\n\nstruct User { visits: u32 }\nstruct Users { all: Vec<Arc<Mutex<User>>, Malloc> }\n\nfn wrong(users: &Mutex<Users>, user: &Mutex<User>) needs(&mut Suspend) {\n    using user.lock() as mut x {\n        using users.lock_in<User>() as mut u { x.visits = 0; }\n    }\n}\n"
+    "app/main.prvb": "use std::sync::{Arc, Mutex};\n\nstruct User { visits: u32 }\nstruct Users { all: Vec<Arc<Mutex<User>>, Malloc> }\n\nfn wrong(users: &Mutex<Users>, user: &Mutex<User>) needs(&mut Suspend) {\n    using user.lock() as mut x {\n        using users.lock_in<User>() as u { x.visits = 0; }\n    }\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

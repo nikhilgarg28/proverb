@@ -1,0 +1,21 @@
+{
+  "question": "Can a thread hand its own copy of a global to the thread that joins it?",
+  "spec": [
+    "static.thread",
+    "types.class.send"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::{spawn, Current, LocalCell, ThreadId, ThreadLocal};\n\nstatic DEPTH: ThreadLocal<u32> = 0;\n\nfn away<t: ThreadId>() -> Option<LocalCell<t, u32>> needs(&Globals, &Current<t>) { DEPTH.acquire<t>() }\n\nfn take() needs(&Spawn, &mut Suspend, &Abort, globals: &mut Globals) {\n    let own = globals.duplicate();\n    let other = spawn([own] |<t>| away<t>() # (&own)).or_abort();\n    let Some(depth) = other.join() else { return; };\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0134: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "LocalCell"
+  }
+}

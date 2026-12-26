@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** threads, atomics, locks, shared globals, and atomic instructions in asm code
-- **Rules:** `types.borrow.still`, `types.class.send`, `thread.start`, `thread.current`, `thread.join`, `perm.root.duplicate`, `static.shared`, `types.owner.circle`, `std.lock.block`, `std.lock.order`, `asm.instr.atomic`
+- **Rules:** `types.borrow.still`, `types.class.send`, `thread.start`, `fn.closure.generics`, `thread.current`, `thread.join`, `perm.root.duplicate`, `static.shared`, `types.owner.circle`, `std.lock.block`, `std.lock.order`, `asm.instr.atomic`
 
 ## Question
 
@@ -31,14 +31,28 @@ examples in `litmus-packages/threads/`? It settles the native threads of [thread
 14. Globals may be atomics, locks, `Once`, `Lazy`, structs of these, and `ThreadLocal<T>`.
 15. An atomic instruction in asm promises what one call of std does.
 
-### 2026-12-26, found while the rules were written
+### 2026-12-26, found while the rules were written and reviewed
 
-The owner hasn't seen these four before the pull request:
+The owner hasn't seen these before the pull request, except for 3:
 
 1. `try_lock` keeps its caller from waiting too, and `try_acquire` needs `&Deadlock`. Otherwise two threads that each
    got one lock without waiting could wait for the other's.
 2. `lock_in` is refused where the inner type leads back to the outer one, as in a list whose links each hold a lock.
    Two threads could otherwise take two such locks in opposite order.
-3. The check for circles is narrower than first shown. It needs a handle that is shared and one that is open to change, so a chain of locks with one
-   owner each is accepted.
+3. The check for circles needs a handle that is shared and one that is open to change, so a chain of locks with one
+   owner each is accepted. The two may be in different fields.
 4. `Send` and `Current<t>` are defined in this RFC. RFC 0115 has them too and will refer to these.
+5. `Send` looks through pointers, so a `Box<Rc<T>>` lacks it. Generic code says `T: ?Send` to take such a type, and std does so
+   wherever nothing goes to another thread.
+6. Taking two locks at once gives the first one back before it waits for the second. A thread that did not could be part of a
+   circle with one that uses `lock_in`.
+7. A hidden type keeps nothing shared unless its bound says `Keeps<S>`. The answer had it the other way round, with
+   `Keeps<()>` for "nothing", and then every ordinary callback would have needed the word.
+8. Inside a lock block the name is a `RefMut`. `q.push(x)` and `q.field = x` are as shown to the owner, and replacing the whole value is `q.* = x`.
+9. The function of a `Lazy` has no `needs`. With `&Globals` it could wait for itself.
+10. No static holds a root permission, or something that belongs to one thread.
+
+### 2026-12-26, asked
+
+May a closure name the generic parameter of the method that it implements, `spawn([n] |<t>| draw<t>(n))`? Without it a job that calls something tied
+to its thread is a struct with its own `impl Job`. The text assumes yes (`fn.closure.generics`).

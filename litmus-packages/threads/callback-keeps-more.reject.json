@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::{Arc, Keeps, Mutex};\n\ntype Plain = Any<|F: FnMut + Keeps<()>| -> Box<F, Malloc>>;\n\nfn make(log: Arc<Mutex<u32>>) -> Plain needs(&mut Malloc, &Abort) {\n    Plain(Box::new([log] || {}).or_abort())\n}\n"
+    "app/main.prvb": "use std::ops::Invoke;\nuse std::sync::{Arc, Mutex};\n\ntype Plain = Any<|F: Invoke<()>| -> Box<F, Malloc>>;\n\nfn make(log: Arc<Mutex<u32>>) -> Plain needs(&mut Malloc, &Abort) {\n    Plain(Box::new([log] || {}).or_abort())\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

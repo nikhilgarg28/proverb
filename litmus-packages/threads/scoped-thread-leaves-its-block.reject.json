@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::thread::{spawn_scoped, ScopedThread};\n\nfn largest(xs: &[u32]) -> u32 { xs.iter().copied().fold(0, |a, b| if a < b { b } else { a }) }\n\nfn late(a: &[u32]) -> u32 needs(&Spawn, &mut Suspend, &Abort) {\n    let left = using<k> a.lend() as xs {\n        spawn_scoped([xs] || needs(&Alive<k>) { largest(&xs.deref()) }).or_abort()\n    };\n    left.join()\n}\n"
+    "app/main.prvb": "use std::thread::{spawn_scoped, ScopedThread};\n\nfn largest(xs: &[u32]) -> u32 {\n    let mut m = 0;\n    for i in 0..xs.len() { if m < xs[i] { m = xs[i]; } }\n    m\n}\n\nfn late(a: &[u32]) -> u32 needs(&Spawn, &mut Suspend, &Abort) {\n    let left = using<k> a.lend() as xs {\n        spawn_scoped<k>([xs] || needs(&Alive<k>) { largest(&xs.*) }).or_abort()\n    };\n    left.join()\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0134: the example uses syntax that is not parsed yet; this is paper source."

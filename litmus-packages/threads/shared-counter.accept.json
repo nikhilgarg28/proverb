@@ -2,6 +2,7 @@
   "question": "Can two threads add to one counter through `&`?",
   "spec": [
     "mach.atomic",
+    "mach.thread",
     "types.borrow.still"
   ],
   "rfc": "0134",
@@ -9,7 +10,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\nuse std::thread::spawn_scoped;\n\nfn count(hits: &Atomic<u64>) needs(&Spawn, &mut Suspend, &Abort) {\n    using<k> hits.lend() as h {\n        let other = spawn_scoped([h] || needs(&Alive<k>) { h.deref().fetch_add(1, Relaxed); }).or_abort();\n        hits.fetch_add(1, Relaxed);\n        other.join();\n    }\n}\n"
+    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\nuse std::thread::spawn_scoped;\n\nfn count(hits: &Atomic<u64>) needs(&Spawn, &mut Suspend, &Abort) {\n    using<k> hits.lend() as h {\n        let other = spawn_scoped<k>([h] || needs(&Alive<k>) { h.fetch_add(1, Relaxed); }).or_abort();\n        hits.fetch_add(1, Relaxed);\n        other.join();\n    }\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0134: the example uses syntax that is not parsed yet; this is paper source."

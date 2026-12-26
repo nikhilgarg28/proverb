@@ -1,17 +1,17 @@
 {
-  "question": "Can a static of a type that is no handle to its storage be changed?",
+  "question": "Is a circle found in a union?",
   "spec": [
-    "static.shared"
+    "types.owner.circle"
   ],
   "rfc": "0134",
   "issue": "issues/threads-and-shared-memory.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "struct Stats { hits: u64 }\n\nstatic STATS: Stats = Stats { hits: 0 };\n\nfn hit() needs(&Globals) { STATS.hits = 1; }\n"
+    "app/main.prvb": "use std::sync::{Arc, Mutex};\n\nunion Slot { Free(usize), Link(Arc<Mutex<Slot>>) }\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "STATS"
+    "contains": "Slot"
   }
 }

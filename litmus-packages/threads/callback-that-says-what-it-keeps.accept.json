@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::{Keeps, Mutex};\n\nstruct Log { lines: u32 }\n\nstruct Button {\n    plain: Mutex<Vec<Any<|F: FnMut + Keeps<()>| -> Box<F, Malloc>>, Malloc>>,\n    logging: Mutex<Vec<Any<|F: FnMut + Keeps<Log>| -> Box<F, Malloc>>, Malloc>>,\n}\n"
+    "app/main.prvb": "use std::ops::Invoke;\nuse std::sync::{Arc, Keeps, Mutex};\n\nstruct Log { lines: u32 }\n\ntype Plain = Any<|F: Invoke<()>| -> Box<F, Malloc>>;                        // owns nothing shared\ntype Logging = Any<|F: Invoke<()> + Keeps<Mutex<Log>>| -> Box<F, Malloc>>;\n\nstruct Button { on_click: Mutex<Vec<Plain, Malloc>>, on_error: Mutex<Vec<Logging, Malloc>> }\n\nfn make(log: Arc<Mutex<Log>>) -> Logging needs(&mut Malloc, &Abort) {\n    Logging(Box::new([log] || {}).or_abort())\n}\n"
   }
 }

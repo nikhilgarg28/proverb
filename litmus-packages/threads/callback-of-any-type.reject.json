@@ -1,5 +1,5 @@
 {
-  "question": "Can a lock hold callbacks of which nothing is known?",
+  "question": "Can generic code hide a closure of which nothing is known?",
   "spec": [
     "types.owner.hidden"
   ],
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::Mutex;\n\nstruct Button { on_click: Mutex<Vec<Any<|F: FnMut| -> Box<F, Malloc>>, Malloc>> }\n"
+    "app/main.prvb": "use std::ops::Invoke;\n\ntype Plain = Any<|F: Invoke<()>| -> Box<F, Malloc>>;\n\nfn hide<G: Invoke<()>>(g: G) -> Plain needs(&mut Malloc, &Abort) { Plain(Box::new(g).or_abort()) }\n"
   },
   "error": {
     "path": "app/main.prvb",

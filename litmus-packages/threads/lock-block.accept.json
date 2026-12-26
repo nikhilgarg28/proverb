@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::Mutex;\n\nfn push(queue: &Mutex<Vec<u32, Malloc>>, n: u32) -> bool needs(&mut Suspend, &mut Malloc, &Abort) {\n    using queue.lock() as mut q {\n        if q.len() >= 8 { return false; }\n        q.push(n).or_abort();\n        true\n    }\n}\n\nfn pop(queue: &Mutex<Vec<u32, Malloc>>) -> Option<u32> needs(&mut Suspend) {\n    using queue.lock_when(|q| q.len() > 0) as mut q { q.pop() }\n}\n"
+    "app/main.prvb": "use std::sync::Mutex;\nuse std::task::Cancelled;\n\nfn push(queue: &Mutex<Vec<u32, Malloc>>, n: u32) -> bool needs(&mut Suspend, &mut Malloc, &Abort) {\n    using queue.lock() as mut q {\n        if q.len() >= 8 { return false; }\n        q.push(n).or_abort();\n        true\n    }\n}\n\nfn pop(queue: &Mutex<Vec<u32, Malloc>>) -> Result<Option<u32>, Cancelled> needs(&mut Suspend) {\n    using queue.lock_when(|q| q.len() > 0) as q {\n        let mut q = q?;                                // cancelled while it waited: no lock is held\n        Ok(q.pop())\n    }\n}\n"
   }
 }
