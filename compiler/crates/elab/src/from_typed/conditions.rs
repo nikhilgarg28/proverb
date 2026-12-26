@@ -408,18 +408,8 @@ struct Asked<'e> {
     /// The branch for the other value is written on each path that reaches
     /// it, and not once at a join point.
     in_place: bool,
-    /// What that branch knows at a join point, besides what `name` proves.
-    knows: Knows,
     /// Whether the branches use a proof of what the condition came to.
     proved: bool,
-}
-
-/// What the branch at the join point of a condition's paths knows of it.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Knows {
-    /// What the condition came to, and what every path to it knows.
-    Outcome,
-    Nothing,
 }
 
 /// The tests of a condition, with the branch that is not theirs to go on as.
@@ -1006,11 +996,10 @@ impl<'b> Body<'b> {
         on: bool,
         name: Option<t::LocalId>,
         small: bool,
-        knows: Knows,
         proved: bool,
     ) -> R<Asked<'e>> {
         let in_place = !compound(e) || (small && name.is_none());
-        let met = !on_one_path(e, on) || (knows == Knows::Outcome && !on_one_path(e, !on));
+        let met = !on_one_path(e, on) || !on_one_path(e, !on);
         let wanted = proved || name.is_some() || met;
         let mut cond = self.condition(e, wanted, &mut vec![]);
         self.first_test(&mut cond)?;
@@ -1020,7 +1009,6 @@ impl<'b> Body<'b> {
             on,
             name,
             in_place,
-            knows,
             proved: proved || name.is_some(),
         })
     }
@@ -1068,7 +1056,6 @@ impl<'b> Body<'b> {
         let carried = match (cond.outcome(self.st, !on), name) {
             (Some(p), _) if proved => Some(Carried::Came(p)),
             (None, Some(h)) => Some(Carried::Named(self.named_prop(h, node, !on)?)),
-            _ if asked.knows == Knows::Nothing => None,
             _ => {
                 // `!c` is false where `c` is true, which says more than `!!c`
                 while let Form::Not(c) = &cond.form {
@@ -1078,9 +1065,8 @@ impl<'b> Body<'b> {
             }
         };
         let params = self.carry(carried.as_ref());
-        let common = asked.knows == Knows::Outcome;
         let (proof, mut decided) =
-            self.gather(cond, to, carried, params, common, &mut |fx, came| {
+            self.gather(cond, to, carried, params, true, &mut |fx, came| {
                 if let Some(h) = name {
                     fx.named_fact_by(h, node, !on, came)?;
                 }
@@ -1189,7 +1175,7 @@ impl<'b> Body<'b> {
                 true => els.is_none_or(plain_expr),
                 false => plain_block(then),
             };
-        let asked = self.ask(e, on, name, small, Knows::Outcome, false)?;
+        let asked = self.ask(e, on, name, small, false)?;
         if self.ended() {
             return Ok(());
         }
@@ -1290,19 +1276,16 @@ impl<'b> Body<'b> {
     /// The tests of the condition `e`, then what `branch` writes for each
     /// value of it, which ends the path. `name` proves in each what `e` came
     /// to, and where `proved` it is given a proof of that, if `e` states a
-    /// proposition. `when_not` is what else `branch` knows of a compound `e`
-    /// where that is false.
+    /// proposition.
     pub(super) fn branches(
         &mut self,
         e: &t::Expr,
         name: Option<t::LocalId>,
-        when_not: Knows,
         proved: bool,
         branch: &mut Branch<'b, '_>,
     ) -> R<()> {
-        // the branch at the join point is the one that may know nothing
-        let on = compound(e) && (when_not == Knows::Nothing || one_way(e));
-        let asked = self.ask(e, on, name, false, when_not, proved)?;
+        let on = compound(e) && one_way(e);
+        let asked = self.ask(e, on, name, false, proved)?;
         if self.ended() {
             return Ok(());
         }
