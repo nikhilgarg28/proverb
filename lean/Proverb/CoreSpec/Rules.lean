@@ -97,15 +97,25 @@ inductive LentsOk (S : State Tm LT) : List (Place Tm LT) → List (RPlace Tm) �
   | cons {p rp T l ps rps Ts ls} : LentOk K D S p rp T l → LentsOk S ps rps Ts ls →
       LentsOk S (p :: ps) (rp :: rps) (T :: Ts) (l :: ls)
 
-/-- The fresh content of part `i` of a tuple of places, a component of the
-tuple's `v`. -/
-def lentPart (v : Tm) (i : Nat) : Tm := K.part v (.field (toString i))
+/-- The fresh content of a part of a tuple of places: what the components
+`path` lead to in the tuple's `v`. -/
+def lentPart (v : Tm) (path : List Nat) : Tm :=
+  path.foldl (fun t i => K.part t (.field (toString i))) v
+
+/-- The type and the content of a tuple of places of the shape `shape`,
+given those of its parts. -/
+def lentTuple (shape : List Nat) (parts : List (CTy Tm LT × Tm)) : Option (CTy Tm LT × Tm) :=
+  groupFold (fun ps => (.tuple (ps.map (·.1)), K.tuple (.tuple (ps.map (·.1))) (ps.map (·.2))))
+    shape parts
 
 /-- The final content of a tuple of places of types `Ts` whose parts'
-fresh contents are the components of `v`: `v`, unless a part covers an
-array, when it is the tuple of what the parts hold. -/
-def lentTuple (Ts : List (CTy Tm LT)) (ls : List (Lent Tm LT)) (v : Tm) : Tm :=
-  if ls.any (·.whole) then K.tuple (.tuple Ts) (ls.mapIdx fun i l => l.final (lentPart K v i)) else v
+fresh contents `news` are in `v`: `v`, unless a part covers an array, when
+it is the tuple of what the parts hold. -/
+def lentFinal (shape : List Nat) (Ts : List (CTy Tm LT)) (ls : List (Lent Tm LT))
+    (news : List Tm) (v : Tm) : Option Tm :=
+  if ls.any (·.whole) then
+    (lentTuple K shape (Ts.zip (ls.zipWith (·.final ·) news))).map (·.2)
+  else some v
 
 mutual
 /-- A shared tuple of places against the type `U` that the parameter has
@@ -180,17 +190,22 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
       ArgsOk S (.group qs shape proofs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
         (rps.map (·, .shr) ++ held)
-  /-- Each part is written as a `&mut` argument; after the call part `i`
-  holds component `i` of the tuple's fresh content, or, where it covers an
-  array, the array does. -/
-  | muts {S S2 qs rps Ts ts ls x P v as ps σ σ2 ws used held} :
+  /-- Each part is written as a `&mut` argument; after the call it holds
+  what its place in the tuple has in the tuple's fresh content, or, where it
+  covers an array, the array does. The tuple's type is a plain one, so no
+  part's type names the content of another. -/
+  | muts {S S2 qs shape rps Ts ts ls T T' t f paths x P v as ps σ σ2 ws used held} :
       PartsOk K D true S qs rps Ts ts →
-      K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) → LentsOk K D S qs rps Ts ls → S.fresh v →
-      ArgsOk (S.addLogic [(v, K.snap (.tuple (ls.map (·.ty))))]) as ps
-        ((σ.bind x (K.tuple (.tuple Ts) ts)).bind (finalName x) (lentTuple K Ts ls (K.var v)))
+      lentTuple K (mutShape qs.length shape) (Ts.zip ts) = some (T, t) →
+      K.convTy S.logic [] T (K.substTy σ P) → LentsOk K D S qs rps Ts ls → S.fresh v →
+      groupFold .tuple (mutShape qs.length shape) (ls.map (·.ty)) = some T' →
+      groupPaths qs.length (mutShape qs.length shape) = some paths →
+      lentFinal K (mutShape qs.length shape) Ts ls (paths.map (lentPart K (K.var v))) (K.var v)
+        = some f →
+      ArgsOk (S.addLogic [(v, K.snap T')]) as ps ((σ.bind x t).bind (finalName x) f)
         S2 σ2 ws used held →
-      ArgsOk S (.muts qs :: as) ((x, .mut, P) :: ps) σ S2 σ2
-        (ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws)
+      ArgsOk S (.muts qs shape :: as) ((x, .mut, P) :: ps) σ S2 σ2
+        (ls.zipWith (fun l path => (l.place, lentPart K (K.var v) path)) paths ++ ws)
         (rps.map (·, .mut) ++ used) (rps.map (·, .mut) ++ held)
 
 /-- The logical arguments of a call against its `needs` block
@@ -670,7 +685,7 @@ end
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
   | .shr p | .mut p => p.noStatic
-  | .group ps .. | .shrs ps | .muts ps => ps.all (·.noStatic)
+  | .group ps .. | .shrs ps | .muts ps _ => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool
   | .term _ => true

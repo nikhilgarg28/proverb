@@ -260,6 +260,32 @@ def groupPlaces {Tm α : Type} (shape : List Nat) (proofs : List (List Tm)) (lea
   guard (pending.isEmpty && terms.isEmpty && shape.getLast? != some 0)
   return a
 
+/-- Joins `leaves` as `shape` says, in the order `groupPlaces` reads it. -/
+def groupFold {α : Type} (join : List α → α) (shape : List Nat) (leaves : List α) : Option α := do
+  let mut pending := leaves
+  let mut stack : List α := []
+  for n in shape do
+    if n == 0 then
+      let a :: rest := pending | return ← none
+      pending := rest
+      stack := a :: stack
+    else
+      if n > stack.length then return ← none
+      stack := join (stack.take n).reverse :: stack.drop n
+  let [a] := stack | none
+  guard (pending.isEmpty && shape.getLast? != some 0)
+  return a
+
+/-- The shape of a `&mut` tuple of `n` places: `shape`, or the tuple of all
+of them where none is given. -/
+def mutShape (n : Nat) (shape : List Nat) : List Nat :=
+  if shape.isEmpty then List.replicate n 0 ++ [n] else shape
+
+/-- For each leaf of `shape`, in order, the components that lead to it. -/
+def groupPaths (n : Nat) (shape : List Nat) : Option (List (List Nat)) :=
+  groupFold (fun ps => (ps.mapIdx fun i qs => qs.map (i :: ·)).flatten) shape
+    (List.replicate n [[]])
+
 /-- `arg ::= o | &p | &mut p`. -/
 inductive Arg (Tm LT : Type) where
   | val (o : Operand Tm LT)
@@ -271,8 +297,9 @@ inductive Arg (Tm LT : Type) where
   /-- `&((p, ..; t..), ..; t..)`: nested tuples of places, and tuples of
   places that carry proofs (`groupPlaces`). -/
   | group (ps : List (Place Tm LT)) (shape : List Nat) (proofs : List (List Tm) := [])
-  /-- `&mut (p, ..)` -/
-  | muts (ps : List (Place Tm LT))
+  /-- `&mut (p, ..)`, or a nested tuple of places of the shape `shape`
+  (`mutShape`). -/
+  | muts (ps : List (Place Tm LT)) (shape : List Nat := [])
 
 /-- `a ::= t` (`core.syntax.places`): a logical argument is a term. A
 permission is an ordinary struct value passed as an argument (RFC 0080). -/

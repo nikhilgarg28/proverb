@@ -597,9 +597,12 @@ pub enum Arg {
     Shrs {
         ps: Vec<Place>,
     },
-    /// `&mut (p, ..)`.
+    /// `&mut (p, ..)`, or a nested tuple of places of the shape `shape`,
+    /// written as that of `Group` (`mut_shape`).
     Muts {
         ps: Vec<Place>,
+        #[serde(default)]
+        shape: Vec<usize>,
     },
     /// Nested shared places, and shared places that carry proofs
     /// (`core.check.place-tuple.proofs`). The shape records leaf markers and
@@ -647,6 +650,53 @@ fn group_places<'a, T>(
         return None;
     }
     stack.pop()
+}
+
+/// The shape of a `&mut` tuple of `n` places: `shape`, or the tuple of all of
+/// them where none is given.
+fn mut_shape(n: usize, shape: &[usize]) -> std::borrow::Cow<'_, [usize]> {
+    if shape.is_empty() {
+        let flat = std::iter::repeat_n(0, n).chain([n]);
+        return flat.collect::<Vec<_>>().into();
+    }
+    shape.into()
+}
+
+/// Joins `leaves` as `shape` says, in the order `group_places` reads it.
+fn group_fold<T>(
+    shape: &[usize],
+    leaves: impl IntoIterator<Item = T>,
+    mut join: impl FnMut(Vec<T>) -> T,
+) -> Option<T> {
+    let mut leaves = leaves.into_iter();
+    let mut stack = Vec::new();
+    for &n in shape {
+        if n == 0 {
+            stack.push(leaves.next()?);
+        } else {
+            let parts = stack.split_off(stack.len().checked_sub(n)?);
+            stack.push(join(parts));
+        }
+    }
+    if shape.last() == Some(&0) || stack.len() != 1 || leaves.next().is_some() {
+        return None;
+    }
+    stack.pop()
+}
+
+/// For each of the `n` leaves of `shape`, in order, the components that lead
+/// to it.
+fn group_paths(n: usize, shape: &[usize]) -> Option<Vec<Vec<usize>>> {
+    let leaves = std::iter::repeat_n(vec![vec![]], n);
+    let mut paths = group_fold(shape, leaves, |parts| {
+        let below = |(i, mut paths): (usize, Vec<Vec<usize>>)| {
+            paths.iter_mut().for_each(|path| path.push(i));
+            paths
+        };
+        parts.into_iter().enumerate().flat_map(below).collect()
+    })?;
+    paths.iter_mut().for_each(|path| path.reverse());
+    Some(paths)
 }
 
 /// `a ::= t`: a logical argument, a term.

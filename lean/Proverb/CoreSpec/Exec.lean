@@ -910,21 +910,25 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x t)
     pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
       parts.map (fun e => (e.1, Mode.shr)) ++ held)
-  | .muts qs :: as, (x, .mut, P) :: ps, σ => do
+  | .muts qs shape :: as, (x, .mut, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
       let .whole t := c | throw (err "core.check.place-tuple" s!"a part passed for {x} is not whole")
       need (canWrite K S rp) (err "core.check.hold" s!"a part passed for {x} is held, or is not exclusive")
       pure (rp, T, t, ← lent K D O S q rp T)
-    let T := CTy.tuple (parts.map (·.2.1))
+    let shape := mutShape qs.length shape
+    let bad := err "core.check.place-tuple" "invalid shape of a tuple of places"
+    let some (T, t) := lentTuple K shape (parts.map fun e => (e.2.1, e.2.2.1)) | throw bad
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
     let ls := parts.map (·.2.2.2)
     let v ← fresh S
+    let some T' := groupFold .tuple shape (ls.map (·.ty)) | throw bad
+    let some paths := groupPaths qs.length shape | throw bad
+    let news := paths.map (lentPart K (K.var v))
+    let some f := lentFinal K shape (parts.map (·.2.1)) ls news (K.var v) | throw bad
     let (S2, σ2, ws, used, held) ←
-      args (S.addLogic [(v, K.snap (.tuple (ls.map (·.ty))))]) as ps
-        ((σ.bind x (K.tuple T (parts.map (·.2.2.1)))).bind (finalName x)
-          (lentTuple K (parts.map (·.2.1)) ls (K.var v)))
-    pure (S2, σ2, ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws,
+      args (S.addLogic [(v, K.snap T')]) as ps ((σ.bind x t).bind (finalName x) f)
+    pure (S2, σ2, ls.zipWith (fun l t => (l.place, t)) news ++ ws,
       parts.map (fun e => (e.1, Mode.mut)) ++ used, parts.map (fun e => (e.1, Mode.mut)) ++ held)
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
 

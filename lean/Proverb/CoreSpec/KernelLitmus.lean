@@ -3435,6 +3435,19 @@ def orderSig : Sig :=
   { params := [("t", .mut, boolPair)], ret := .owned .bool
     gives := [("pf", .ty (eq boolTy (.field (v (finalName "t")) "0") (.field (v "t") "1")))] }
 
+/-- `fn order_inner(t: &mut (bool, (bool, bool))) ->
+(bool; pf: @((final t).1.0 = t.0))`, trusted. -/
+def orderInnerSig : Sig :=
+  { params := [("t", .mut, .tuple [.bool, boolPair])], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (.field (.field (v (finalName "t")) "1") "0")
+      (.field (v "t") "0")))] }
+
+/-- `fn order_same(t: &mut Same) -> bool` at `sameTuple`, trusted: its last
+component is a proof about the other two. -/
+def orderSameSig : Sig :=
+  { params := [("t", .mut, .tuple [.bool, .bool, .logical (.ty (eq boolTy (.bound 1) (.bound 0)))] [2])],
+    ret := .owned .bool }
+
 /-- `fn first_of(t: &(bool, bool)) -> (bool; pf: @(result = t.0))`, trusted. -/
 def firstOfSig : Sig :=
   { params := [("t", .shr, boolPair)], ret := .owned .bool
@@ -3511,6 +3524,9 @@ def heldYieldCases : List Case :=
     ⟨"an accessor yields two parts of an alias",
       heldNestedSig, heldSplitBody true [.field (loc "x") "0", .field (loc "x") "1"], "ok"⟩ ]
 
+/-- The places `a`, `b` and `y`, lent by `&mut` in the shape given. -/
+def nested (shape : List Nat) : Arg KTm KTy := .muts [loc "a", loc "b", loc "y"] shape
+
 def tupleCases : List Case := heldYieldCases ++ [
   ⟨"an accessor yields by &mut a field another field depends on", fieldPartSig true, fieldPartBody "a",
     "core.check.accessor-def"⟩,
@@ -3529,6 +3545,21 @@ def tupleCases : List Case := heldYieldCases ++ [
     tupleMainSig (v "y"), tupleMainBody "order" (.shrs [loc "a", loc "b"]) "a", "core.check.call"⟩,
   ⟨"a tuple of places with a part of another type",
     tupleMainSig (v "y"), tupleMainBody "order" (.muts [loc "a", loc "y", loc "b"]) "a", "core.check.call"⟩,
+  ⟨"a nested tuple of places lent by &mut, each part written back",
+    tupleMainSig (c "Bool.true"), tupleMainBody "order_inner" (nested [0, 0, 0, 2, 2]) "b", "ok"⟩,
+  ⟨"a nested tuple of places, the first part of the inner tuple",
+    tupleMainSig (v "y"), tupleMainBody "order_inner" (nested [0, 0, 0, 2, 2]) "b", "core.check.join"⟩,
+  ⟨"a nested tuple of places in another shape",
+    tupleMainSig (c "Bool.true"), tupleMainBody "order_inner" (nested [0, 0, 2, 0, 2]) "b", "core.check.call"⟩,
+  ⟨"a nested tuple of places without its shape",
+    tupleMainSig (c "Bool.true"), tupleMainBody "order_inner" (nested []) "b", "core.check.call"⟩,
+  ⟨"a nested tuple of places whose shape leaves out a place",
+    tupleMainSig (c "Bool.true"), tupleMainBody "order_inner" (nested [0, 0, 2]) "b", "core.check.place-tuple"⟩,
+  ⟨"a nested tuple of places whose parts overlap",
+    tupleMainSig (c "Bool.true"),
+    tupleMainBody "order_inner" (.muts [loc "a", loc "b", loc "b"] [0, 0, 0, 2, 2]) "b", "core.check.apart"⟩,
+  ⟨"a tuple of places lent by &mut for a type with a proof",
+    tupleMainSig (c "Bool.true"), tupleMainBody "order_same" (.muts [loc "a", loc "b"]) "a", "core.check.call"⟩,
   ⟨"a tuple of places lent by &, its content the parts'",
     tupleMainSig (c "Bool.true"), tupleMainBody "first_of" (.shrs [loc "a", loc "b"]) "r", "ok"⟩,
   ⟨"a tuple of places lent by &, the fact of another part",
@@ -3966,7 +3997,8 @@ def withDecls (base : Program) : Program :=
     structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true },
       tagStruct, sameDecl, Shares.abortDecl, tokDecl "Tok" false, tokDecl "LinTok" true]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
-    fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
+    fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("order_inner", orderInnerSig),
+      ("order_same", orderSameSig), ("first_of", firstOfSig),
       ("takes_true", takesTrueSig), ("fresh_tag", freshTagSig), ("abort", Shares.abortSig),
       ("pass", passSig)] }
 

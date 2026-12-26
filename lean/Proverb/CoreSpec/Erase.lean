@@ -2297,7 +2297,7 @@ def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
   | .group ps .. | .shrs ps => do
     if mode != .shr then throwE (unsupported "a shared group in another mode")
     return (← ps.mapM fun p => do lendPlaces P mode (← place P p)).flatten
-  | .muts ps => do
+  | .muts ps _ => do
     if mode != .mut then throwE (unsupported "an argument of another mode than its parameter")
     return (← ps.mapM fun p => do lendPlaces P mode (← place P p)).flatten
   | .shr p | .mut p => do

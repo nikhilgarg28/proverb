@@ -1989,32 +1989,49 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     used.extend(parts.iter().map(|e| (e.0.clone(), Mode::Shr)));
                     held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
                 }
-                (Some(Arg::Muts { ps: places }), Some((x, (Mode::Mut, p)))) => {
+                (Some(Arg::Muts { ps: places, shape }), Some((x, (Mode::Mut, p)))) => {
                     let parts = self.parts(&s, x, places, true)?;
-                    let t = Ty::tuple(parts.iter().map(|e| e.1.clone()).collect());
+                    let shape = super::mut_shape(places.len(), shape);
+                    let given = parts.iter().map(|e| (e.1.clone(), e.2));
+                    let (Some((t, v)), Some(paths)) = (
+                        self.lent_tuple(&shape, given),
+                        super::group_paths(places.len(), &shape),
+                    ) else {
+                        fail!(Rule::CheckPlaceTuple, "invalid shape of a tuple of places")
+                    };
                     let w = k.subst_ty(self.st, &inst, p);
                     self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
-                    let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
                     let lents = places
                         .iter()
                         .zip(&parts)
                         .map(|(p, (rp, t, _))| self.lent(&s, p, rp.clone(), t.clone()))
                         .collect::<Chk<Vec<_>>>()?;
                     let fv = self.fresh(&s)?;
-                    let fresh = Ty::tuple(lents.iter().map(|l| l.ty.clone()).collect());
+                    let fresh = lents.iter().map(|l| l.ty.clone());
+                    let fresh = super::group_fold(&shape, fresh, Ty::tuple)
+                        .expect("the parts have this shape");
                     s = s.add_logic([(fv.clone(), k.snap(self.st, &fresh))]);
                     let new = var(self.st, &fv);
-                    let news: Vec<Tm> = (0..lents.len())
-                        .map(|i| k.part(self.st, &new, &RProj::Field(i.to_string())))
-                        .collect();
+                    let mut news = Vec::with_capacity(paths.len());
+                    for path in paths {
+                        news.push(path.iter().fold(new, |t, i| {
+                            k.part(self.st, &t, &RProj::Field(i.to_string()))
+                        }));
+                    }
                     // the fresh tuple itself, unless a part covers an array
-                    // (`lentTuple`)
+                    // (`lentFinal`)
                     let last = if lents.iter().any(|l| l.whole.is_some()) {
-                        let parts = lents.iter().zip(&news);
-                        let parts = parts.map(|(l, v)| self.lent_final(l, *v)).collect();
-                        k.tuple(self.st, &t, parts)
+                        let holds: Vec<(Ty, Tm)> = lents
+                            .iter()
+                            .zip(&parts)
+                            .zip(&news)
+                            .map(|((l, e), v)| (e.1.clone(), self.lent_final(l, *v)))
+                            .collect();
+                        self.lent_tuple(&shape, holds)
+                            .expect("the parts have this shape")
+                            .1
                     } else {
                         new
                     };
@@ -2028,6 +2045,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 _ => fail!(Rule::CheckCall, "the arguments do not match the parameters"),
             }
         }
+    }
+
+    /// The type and the content of a tuple of places of the shape `shape`,
+    /// given those of its parts (`lentTuple`).
+    fn lent_tuple(
+        &mut self,
+        shape: &[usize],
+        parts: impl IntoIterator<Item = (Ty, Tm)>,
+    ) -> Option<(Ty, Tm)> {
+        super::group_fold(shape, parts, |parts| {
+            let (tys, values) = parts.into_iter().unzip();
+            let t = Ty::tuple(tys);
+            let v = self.k.tuple(self.st, &t, values);
+            (t, v)
+        })
     }
 
     /// How the place `p`, resolved to `rp` of type `ty`, is written after a

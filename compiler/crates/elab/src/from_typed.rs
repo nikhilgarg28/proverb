@@ -2692,6 +2692,9 @@ pub enum SourceMessage {
     /// No local of this type, written as the source would, is in scope
     /// for a call's entry (`fn.contract.find`).
     MissingEntry(Box<str>),
+    /// The local of this type that would serve a call's entry already serves
+    /// another one (`fn.contract.find.choice`).
+    TakenEntry(Box<str>),
     /// A binding lent by `&mut` to an entry that is not declared `mut`
     /// (M1-137).
     NotMut(Box<str>),
@@ -2755,6 +2758,7 @@ impl SourceMessage {
             Self::NoHeldAtExit(_) => {
                 "the `using` block is left here without the permission its scope takes back".into()
             }
+            Self::TakenEntry(ty) => format!("this call needs two permissions of type `{ty}`"),
             Self::MissingEntry(ty) => {
                 format!("no local of type `{ty}` is in scope for this call")
             }
@@ -9674,6 +9678,23 @@ impl Types<'_> {
         }
     }
 
+    fn taken_entry(&self, node: t::NodeId, ty: t::TyId) -> Unsupported {
+        Unsupported {
+            node,
+            construct: "an entry that finds its permission taken".into(),
+            internal: false,
+            file: None,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::TakenEntry(self.written(ty).into()),
+                help: "Only entries that borrow it with `&` can share one permission. \
+                       Pass another one with `# (..)`, or add it to this function's `needs`."
+                    .into(),
+            }),
+        }
+    }
+
     fn missing_entry(&self, node: t::NodeId, ty: t::TyId) -> Unsupported {
         Unsupported {
             node,
@@ -10257,12 +10278,12 @@ struct Body<'a> {
     /// The locals each held accessor call took as `needs` entries, and in
     /// which mode: a later call's lookup leaves them as the hold left
     /// them until it is released (`fn.contract.find.choice`).
-    hold_entries: BTreeMap<String, Vec<(t::LocalId, t::Mode)>>,
+    hold_entries: BTreeMap<String, Vec<(Held, t::Mode)>>,
     /// The locals each hold keeps for itself, a part or the whole: logic
     /// cannot read them until it is released.
     exclusive: BTreeMap<String, Vec<String>>,
     /// The locals the latest `value_args` took, for a hold to keep.
-    lent: Vec<(t::LocalId, t::Mode)>,
+    lent: Vec<(Held, t::Mode)>,
     /// The accessor calls an alias names, each with the depth of the block
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
@@ -10437,12 +10458,37 @@ fn is_field_path(p: &c::Place) -> bool {
     }
 }
 
+/// A permission in scope that an entry may take: a local, or the part at
+/// `path` of a tuple that an entry of this function borrows
+/// (`perm.tuple.parts`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Held {
+    local: t::LocalId,
+    path: Vec<u32>,
+}
+
+impl Held {
+    /// Whether the two have a place in common.
+    fn overlaps(&self, other: &Held) -> bool {
+        self.local == other.local && self.path.iter().zip(&other.path).all(|(i, j)| i == j)
+    }
+}
+
+impl From<t::LocalId> for Held {
+    fn from(local: t::LocalId) -> Self {
+        Held {
+            local,
+            path: vec![],
+        }
+    }
+}
+
 /// What a call's lookup for an entry leaves alone (`fn.contract.find.choice`),
 /// each with how it is used. A shared use may share it.
 #[derive(Default)]
 struct Reserved {
-    /// The locals passed for other entries.
-    entries: Vec<(t::LocalId, t::Mode)>,
+    /// The permissions passed for other entries.
+    entries: Vec<(Held, t::Mode)>,
     /// The roots of the places lent by a borrow or an ordinary argument.
     places: Vec<(String, t::Mode)>,
     /// Whether the call writes the local it passes, so that nothing is
@@ -10455,7 +10501,7 @@ fn lent_roots(a: &c::Arg) -> Vec<String> {
     let ps = match a {
         c::Arg::Val { .. } => &[],
         c::Arg::Shr { p } | c::Arg::Mut { p } => std::slice::from_ref(p),
-        c::Arg::Shrs { ps } | c::Arg::Muts { ps } | c::Arg::Group { ps, .. } => &ps[..],
+        c::Arg::Shrs { ps } | c::Arg::Muts { ps, .. } | c::Arg::Group { ps, .. } => &ps[..],
     };
     ps.iter().filter_map(root).map(str::to_string).collect()
 }
@@ -17352,7 +17398,7 @@ impl<'a> Body<'a> {
         let mut out = vec![None; needs.len()];
         // what accessor calls still held took counts as taken
         let mut used = Reserved {
-            entries: self.hold_entries.values().flatten().copied().collect(),
+            entries: self.hold_entries.values().flatten().cloned().collect(),
             places: self.lent_places(args),
             written: false,
         };
@@ -17375,7 +17421,6 @@ impl<'a> Body<'a> {
                 ty,
                 mode: m,
                 explicit: Some(x),
-                projection,
             } = q
             else {
                 continue;
@@ -17384,18 +17429,13 @@ impl<'a> Body<'a> {
             if *m == t::Mode::Mut && !l.mutable && l.name != "_" && self.param_mode(*x).is_none() {
                 return Err(self.tys.not_mut_entry(node, &l.name));
             }
-            let root = projection
-                .as_deref()
-                .and_then(|p| p.first())
-                .map_or(*ty, |p| p.0);
-            written[slot] = self.eligible_entries(node, root, *m, &alone)?.contains(x);
+            written[slot] = (self.eligible_entries(node, *ty, *m, &alone)?).contains(&(*x).into());
         }
         for (slot, q) in ordered_entries(needs) {
             let t::Entry::Perm {
                 ty,
                 mode: m,
                 explicit,
-                ..
             } = q
             else {
                 continue;
@@ -17403,144 +17443,25 @@ impl<'a> Body<'a> {
             if !self.tys.value_entry(*ty) {
                 continue;
             }
-            // With none free, a borrow takes one that is held: the checker
-            // says what holds it. What an accessor's call took is no value
-            // to move, so there a move has none in scope.
-            let found = match self.find_value(node, q, written[slot], &used)? {
-                None => {
-                    let from = if *m == t::Mode::Val { 0 } else { held };
-                    let any = Reserved {
-                        entries: used.entries[from..].to_vec(),
-                        ..Reserved::default()
-                    };
-                    self.find_value(node, q, written[slot], &any)?
-                }
-                found => found,
+            let (ty, m) = (*ty, *m);
+            // a written argument is passed under the ordinary call rules: a
+            // borrowed parameter only as its borrow allows
+            let found = match explicit {
+                Some(x) if written[slot] => Some((*x).into()),
+                Some(_) => return Err(self.tys.missing_entry(node, ty)),
+                // a tuple lent by `&mut` is found part by part
+                // (`perm.tuple.parts`)
+                None if m == t::Mode::Mut && self.has_parts(ty) => None,
+                None => self.find_free(node, ty, m, &used, held)?,
             };
-            let local = match found {
-                Some((root, Some(p))) => {
-                    used.entries.push((root, t::Mode::Shr));
-                    out[slot] = Some(c::Arg::Shr { p });
-                    continue;
-                }
-                Some((local, None)) => Some(local),
-                None => None,
-            };
-            // Prefer a whole place. Only an omitted shared entry may
-            // borrow separate components, including the same place twice.
-            if local.is_none()
-                && explicit.is_none()
-                && *m == t::Mode::Shr
-                && let t::Ty::Tuple(parts) = self.tys.d.ty(*ty)
-                && !parts.is_empty()
-            {
-                enum Step {
-                    Find(t::TyId),
-                    Join(usize),
-                }
-                let mut ps = Vec::with_capacity(parts.len());
-                let mut shape = vec![];
-                let mut pending = vec![Step::Join(parts.len())];
-                pending.extend(parts.iter().rev().copied().map(Step::Find));
-                while let Some(step) = pending.pop() {
-                    let part = match step {
-                        Step::Join(arity) => {
-                            shape.push(arity);
-                            continue;
-                        }
-                        Step::Find(ty) => ty,
-                    };
-                    // A group can itself be available as a single shared
-                    // place. Only decompose when lookup of that place fails.
-                    if let Some(x) = self.find_entry(node, part, t::Mode::Shr, &used)? {
-                        used.entries.push((x, t::Mode::Shr));
-                        ps.push(self.entry_place(x));
-                    } else if let Some((root, p)) = self.shared_component(part, &used) {
-                        used.entries.push((root, t::Mode::Shr));
-                        ps.push(p);
-                    } else if self.tys.unit_entry(part) {
-                        ps.push(self.unit_place());
-                    } else if let t::Ty::Tuple(children) = self.tys.d.ty(part) {
-                        pending.push(Step::Join(children.len()));
-                        pending.extend(children.iter().rev().copied().map(Step::Find));
-                        continue;
-                    } else {
-                        return Err(self.tys.missing_entry(node, *ty));
-                    }
-                    shape.push(0);
-                }
-                out[slot] = Some(if shape.len() == ps.len() + 1 {
-                    c::Arg::Shrs { ps }
-                } else {
-                    c::Arg::Group {
-                        ps,
-                        shape,
-                        proofs: vec![],
-                    }
-                });
+            let Some(found) = found else {
+                out[slot] = Some(self.found_apart(node, ty, m, &mut used, held)?);
                 continue;
-            }
-            // an omitted unit entry: `()` by value, or a fresh unit
-            // temporary of its own for a borrow (`fn.contract.unit`)
-            if local.is_none() && self.tys.unit_entry(*ty) {
-                let unit = c::Operand::Const { c: c::Const::Unit };
-                out[slot] = Some(match m {
-                    t::Mode::Val => c::Arg::Val { o: unit },
-                    t::Mode::Shr | t::Mode::Mut => {
-                        let p = self.unit_place();
-                        if *m == t::Mode::Shr {
-                            c::Arg::Shr { p }
-                        } else {
-                            c::Arg::Mut { p }
-                        }
-                    }
-                });
-                continue;
-            }
-            let Some(local) = local else {
-                // Only omitted arguments may use the ambient fallback.
-                // Lower to a normal temporary so the kernel still checks
-                // construction, ownership and each loan at the call.
-                if explicit.is_none()
-                    && let t::Ty::Adt { path, .. } = self.tys.d.ty(*ty)
-                    && self
-                        .tys
-                        .env
-                        .structs
-                        .get(self.tys.d.path_of(*path))
-                        .is_some_and(|s| s.ambient)
-                {
-                    let ty = self.tys.ty(self.st, node, *ty)?;
-                    let p = c::Place::Loc {
-                        x: self.temp(ty.clone()),
-                    };
-                    let copy = self.copy(&ty);
-                    self.write(
-                        p.clone(),
-                        c::RVal::Struct {
-                            ty,
-                            fields: vec![],
-                            logical: vec![],
-                        },
-                    );
-                    out[slot] = Some(match m {
-                        t::Mode::Shr => c::Arg::Shr { p },
-                        t::Mode::Mut => c::Arg::Mut { p },
-                        t::Mode::Val if copy => c::Arg::Val {
-                            o: c::Operand::Copy { p },
-                        },
-                        t::Mode::Val => c::Arg::Val {
-                            o: c::Operand::Move { p },
-                        },
-                    });
-                    continue;
-                }
-                return Err(self.tys.missing_entry(node, *ty));
             };
-            used.entries.push((local, *m));
-            let p = self.entry_place(local);
-            let copied = *m == t::Mode::Val && {
-                let cty = self.tys.ty(self.st, node, *ty)?;
+            let p = self.held_place(&found);
+            used.entries.push((found, m));
+            let copied = m == t::Mode::Val && {
+                let cty = self.tys.ty(self.st, node, ty)?;
                 self.copy(&cty)
             };
             out[slot] = Some(match m {
@@ -17565,59 +17486,175 @@ impl<'a> Body<'a> {
         Ok(out.into_iter().flatten().collect())
     }
 
-    /// The local that serves the entry `q`, and the place in it to lend
-    /// where that is only a part. `written` says whether the local passed
-    /// with `#`, if any, is of the entry's type.
-    fn find_value(
+    /// Whether an entry of this type is a tuple with components, which a call
+    /// may find one by one (`perm.tuple.parts`).
+    fn has_parts(&self, ty: t::TyId) -> bool {
+        matches!(self.tys.d.ty(ty), t::Ty::Tuple(parts) if !parts.is_empty())
+    }
+
+    /// The permission in scope that serves an entry of type `ty` borrowed or
+    /// moved as `m`, which the call does not write. The first `held` of `used`
+    /// are what accessor calls still hold. With none free, a borrow takes one
+    /// that is held: the checker says what holds it. What an accessor's call
+    /// took is no value to move, so there a move has none in scope.
+    fn find_free(
         &mut self,
         node: t::NodeId,
-        q: &t::Entry,
-        written: bool,
+        ty: t::TyId,
+        m: t::Mode,
         used: &Reserved,
-    ) -> R<Option<(t::LocalId, Option<c::Place>)>> {
-        let t::Entry::Perm {
-            ty,
-            mode: m,
-            explicit,
-            projection,
-        } = q
-        else {
-            return Ok(None);
+        held: usize,
+    ) -> R<Option<Held>> {
+        if let Some(found) = self.find_entry(node, ty, m, used)? {
+            return Ok(Some(found));
+        }
+        let from = if m == t::Mode::Val { 0 } else { held };
+        let any = Reserved {
+            entries: used.entries[from..].to_vec(),
+            ..Reserved::default()
         };
-        // Prefer a whole group when available. An explicit argument
-        // must supply that group. Never replace it by unrelated leaves.
-        for (i, &(group, _)) in projection.iter().flat_map(|path| path.iter().enumerate()) {
-            let root = match explicit {
-                Some(x) if written => *x,
-                Some(_) => return Err(self.tys.missing_entry(node, group)),
-                None => match self.find_entry(node, group, t::Mode::Shr, used)? {
-                    Some(x) => x,
-                    None => continue,
-                },
+        self.find_entry(node, ty, m, &any)
+    }
+
+    /// The argument for an entry that the call does not write and that no one
+    /// permission in scope serves: the parts of a tuple, each found by itself
+    /// (`perm.tuple.parts`), a `()`, or a permission that the call makes.
+    fn found_apart(
+        &mut self,
+        node: t::NodeId,
+        ty: t::TyId,
+        m: t::Mode,
+        used: &mut Reserved,
+        held: usize,
+    ) -> R<c::Arg> {
+        enum Step {
+            Find(t::TyId),
+            Join(usize),
+        }
+        if m == t::Mode::Val || !self.has_parts(ty) {
+            let made = if self.tys.unit_entry(ty) && m == t::Mode::Val {
+                let o = c::Operand::Const { c: c::Const::Unit };
+                return Ok(c::Arg::Val { o });
+            } else if self.tys.unit_entry(ty) {
+                Some(self.unit_place())
+            } else {
+                self.ambient_place(node, ty)?
             };
-            let mut p = self.entry_place(root);
-            for &(_, index) in projection.iter().flat_map(|path| &path[i..]) {
-                p = c::Place::Field {
-                    p: Box::new(p),
-                    f: index.to_string(),
-                };
+            let Some(p) = made else {
+                return Err(self.unmet_entry(node, ty, m, used, held)?);
+            };
+            let copied = m == t::Mode::Val && {
+                let cty = self.tys.ty(self.st, node, ty)?;
+                self.copy(&cty)
+            };
+            return Ok(match m {
+                t::Mode::Shr => c::Arg::Shr { p },
+                t::Mode::Mut => c::Arg::Mut { p },
+                t::Mode::Val if copied => c::Arg::Val {
+                    o: c::Operand::Copy { p },
+                },
+                t::Mode::Val => c::Arg::Val {
+                    o: c::Operand::Move { p },
+                },
+            });
+        }
+        let mut ps = vec![];
+        let mut shape = vec![];
+        let mut pending = vec![Step::Find(ty)];
+        while let Some(step) = pending.pop() {
+            let part = match step {
+                Step::Join(arity) => {
+                    shape.push(arity);
+                    continue;
+                }
+                Step::Find(ty) => ty,
+            };
+            // a shared tuple may be lent as one place, one lent by `&mut` is
+            // found by its parts
+            let found = match m == t::Mode::Mut && self.has_parts(part) {
+                true => None,
+                false => self.find_free(node, part, m, used, held)?,
+            };
+            let p = if let Some(found) = found {
+                let p = self.held_place(&found);
+                used.entries.push((found, m));
+                p
+            } else if let t::Ty::Tuple(children) = self.tys.d.ty(part)
+                && !children.is_empty()
+            {
+                pending.push(Step::Join(children.len()));
+                pending.extend(children.iter().rev().copied().map(Step::Find));
+                continue;
+            } else if self.tys.unit_entry(part) {
+                self.unit_place()
+            } else if let Some(p) = self.ambient_place(node, part)? {
+                p
+            } else {
+                return Err(self.unmet_entry(node, part, m, used, held)?);
+            };
+            if m == t::Mode::Mut {
+                self.wrote(&p);
             }
-            return Ok(Some((root, Some(p))));
+            ps.push(p);
+            shape.push(0);
         }
-        if let Some(x) = explicit {
-            // a written argument is passed under the ordinary call
-            // rules: a borrowed parameter only as its borrow allows
-            return Ok(written.then_some((*x, None)));
+        let flat = shape.len() == ps.len() + 1;
+        Ok(match m {
+            t::Mode::Mut => c::Arg::Muts {
+                ps,
+                shape: if flat { vec![] } else { shape },
+            },
+            _ if flat => c::Arg::Shrs { ps },
+            _ => c::Arg::Group {
+                ps,
+                shape,
+                proofs: vec![],
+            },
+        })
+    }
+
+    /// Why nothing serves an entry of type `ty`: the permission that would has
+    /// been taken for another entry of the call, or there is none.
+    fn unmet_entry(
+        &mut self,
+        node: t::NodeId,
+        ty: t::TyId,
+        m: t::Mode,
+        used: &Reserved,
+        held: usize,
+    ) -> R<Unsupported> {
+        let any = Reserved {
+            entries: used.entries[..held].to_vec(),
+            ..Reserved::default()
+        };
+        Ok(match self.find_entry(node, ty, m, &any)? {
+            Some(_) => self.tys.taken_entry(node, ty),
+            None => self.tys.missing_entry(node, ty),
+        })
+    }
+
+    /// A permission of an ambient type, made for a call that has none in
+    /// scope. It is an ordinary temporary, so the kernel still checks its
+    /// construction, ownership and each loan at the call.
+    fn ambient_place(&mut self, node: t::NodeId, ty: t::TyId) -> R<Option<c::Place>> {
+        let ambient = matches!(self.tys.d.ty(ty), t::Ty::Adt { path, .. }
+            if (self.tys.env.structs.get(self.tys.d.path_of(*path))).is_some_and(|s| s.ambient));
+        if !ambient {
+            return Ok(None);
         }
-        if let Some(x) = self.find_entry(node, *ty, *m, used)? {
-            return Ok(Some((x, None)));
-        }
-        // A shared permission group lends its components for this
-        // call. Only declared needs participate, never arbitrary fields.
-        Ok((*m == t::Mode::Shr)
-            .then(|| self.shared_component(*ty, used))
-            .flatten()
-            .map(|(root, p)| (root, Some(p))))
+        let ty = self.tys.ty(self.st, node, ty)?;
+        let p = c::Place::Loc {
+            x: self.temp(ty.clone()),
+        };
+        self.write(
+            p.clone(),
+            c::RVal::Struct {
+                ty,
+                fields: vec![],
+                logical: vec![],
+            },
+        );
+        Ok(Some(p))
     }
 
     /// The places lent now, by a borrow in force or by the arguments
@@ -17645,37 +17682,44 @@ impl<'a> Body<'a> {
         lent
     }
 
-    fn shared_component(&self, wanted: t::TyId, used: &Reserved) -> Option<(t::LocalId, c::Place)> {
+    /// The parts that lookup finds in `local`, each with its type: those of
+    /// the tuple that an entry of this function borrows (`perm.tuple.parts`),
+    /// for no more than its own borrow allows.
+    fn parts_held(&self, local: t::LocalId, mode: t::Mode) -> Vec<(Held, t::TyId)> {
         let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.tys.d.kind else {
-            return None;
+            return vec![];
         };
-        for root in self.usable_entries(t::Mode::Shr, used) {
-            if !f
-                .needs
-                .iter()
-                .any(|n| n.local == root && n.mode == t::Mode::Shr)
-            {
-                continue;
+        let lends = |n: &t::Need| {
+            n.local == local
+                && match n.mode {
+                    t::Mode::Mut => mode != t::Mode::Val,
+                    t::Mode::Shr => mode == t::Mode::Shr,
+                    t::Mode::Val => false,
+                }
+        };
+        if !f.needs.iter().any(lends) {
+            return vec![];
+        }
+        let mut out = vec![];
+        let mut pending = vec![(vec![], self.f_local_ty(local))];
+        while let Some((path, ty)) = pending.pop() {
+            if let t::Ty::Tuple(parts) = self.tys.d.ty(ty) {
+                for (i, &part) in parts.iter().enumerate().rev() {
+                    pending.push(([&path[..], &[i as u32]].concat(), part));
+                }
             }
-            let mut pending = vec![(self.f_local_ty(root), self.entry_place(root))];
-            while let Some((ty, p)) = pending.pop() {
-                if self.tys.same_ty(ty, wanted) {
-                    return Some((root, p));
-                }
-                if let t::Ty::Tuple(parts) = self.tys.d.ty(ty) {
-                    for (i, &part) in parts.iter().enumerate().rev() {
-                        pending.push((
-                            part,
-                            c::Place::Field {
-                                p: Box::new(p.clone()),
-                                f: i.to_string(),
-                            },
-                        ));
-                    }
-                }
+            if !path.is_empty() {
+                out.push((Held { local, path }, ty));
             }
         }
-        None
+        out
+    }
+
+    fn held_place(&self, held: &Held) -> c::Place {
+        (held.path.iter()).fold(self.entry_place(held.local), |p, i| c::Place::Field {
+            p: Box::new(p),
+            f: i.to_string(),
+        })
     }
 
     fn entry_place(&self, local: t::LocalId) -> c::Place {
@@ -17700,7 +17744,7 @@ impl<'a> Body<'a> {
         p
     }
 
-    /// The local in scope, not moved out, of exactly the type `ty`, that
+    /// The permission in scope, not moved out, of exactly the type `ty`, that
     /// the call's other entries leave usable in `mode` (a shared use may
     /// share a local with another, any other use takes it whole): the
     /// unnamed one that came last, else the named one that came last
@@ -17711,13 +17755,13 @@ impl<'a> Body<'a> {
         ty: t::TyId,
         mode: t::Mode,
         used: &Reserved,
-    ) -> R<Option<t::LocalId>> {
+    ) -> R<Option<Held>> {
         let eligible = self.eligible_entries(node, ty, mode, used)?;
         Ok(eligible
             .iter()
-            .find(|l| self.locals[l.0 as usize].name == "_")
+            .find(|held| self.locals[held.local.0 as usize].name == "_")
             .or(eligible.first())
-            .copied())
+            .cloned())
     }
 
     fn entry_type(&mut self, node: t::NodeId, ty: t::TyId) -> R<c::Ty> {
@@ -17733,7 +17777,7 @@ impl<'a> Body<'a> {
         c::kernel::Impls::new(&c::Program::default(), &self.scope).norm_ty(self.st, ty)
     }
 
-    /// The locals [`Self::find_entry`] may take, latest first. The type is
+    /// The permissions [`Self::find_entry`] may take, latest first. The type is
     /// exact once the body's logical `let`s stand for their values, as
     /// they do in every Core type of the body (`let e: Piece = ..` names
     /// its value).
@@ -17743,17 +17787,18 @@ impl<'a> Body<'a> {
         ty: t::TyId,
         mode: t::Mode,
         used: &Reserved,
-    ) -> R<Vec<t::LocalId>> {
+    ) -> R<Vec<Held>> {
         let candidates: Vec<_> = self.usable_entries(mode, used).collect();
         let mut out = Vec::new();
         let mut wanted = None;
-        for local in candidates {
-            let lty = self.locals[local.0 as usize].ty;
+        for (held, lty) in candidates {
+            let local = held.local;
+            let whole = held.path.is_empty();
             // the type this local was declared at has what its written type
             // does not: an index the typer keeps no term for (`from` of the
             // block `PAGE.acquire()` gave), and the logical results of the
             // call that gave it
-            let named = self.given_with_results.contains(&local);
+            let named = whole && self.given_with_results.contains(&local);
             let declared = named || self.tys.has_open_index(lty);
             // an index that is a term (`{1 << 20}`) can be written twice
             let term = |k: &t::ExprKind| {
@@ -17776,26 +17821,26 @@ impl<'a> Body<'a> {
                             wanted = Some(self.entry_type(node, ty)?);
                         }
                         let own = match self.owned.get(&self.names[local.0 as usize]) {
-                            Some(ty) if declared => Some(self.normal_type(&ty.clone())),
+                            Some(ty) if declared && whole => Some(self.normal_type(&ty.clone())),
                             _ if named => None,
                             _ => self.entry_type(node, lty).ok(),
                         };
                         own == wanted
                     };
             if same {
-                out.push(local);
+                out.push(held);
             }
         }
         Ok(out)
     }
 
-    /// The locals an entry of `mode` may take, whatever their types, latest
-    /// first.
+    /// The permissions an entry of `mode` may take, each with its type,
+    /// latest first.
     fn usable_entries<'s>(
         &'s self,
         mode: t::Mode,
         used: &'s Reserved,
-    ) -> impl Iterator<Item = t::LocalId> + 's {
+    ) -> impl Iterator<Item = (Held, t::TyId)> + 's {
         self.locals
             .iter()
             .enumerate()
@@ -17806,13 +17851,9 @@ impl<'a> Body<'a> {
                 let shared = |m: t::Mode| mode == t::Mode::Shr && m == t::Mode::Shr;
                 let at = self.aliases.get(&local).map_or(Some(x.as_str()), root);
                 let free = used
-                    .entries
+                    .places
                     .iter()
-                    .all(|(other, m)| *other != local || shared(*m))
-                    && used
-                        .places
-                        .iter()
-                        .all(|(lent, m)| Some(lent.as_str()) != at || shared(*m));
+                    .all(|(lent, m)| Some(lent.as_str()) != at || shared(*m));
                 // an exclusive loan only of a binding that allows one, under
                 // the ordinary call rules (`fn.contract.find.choice`)
                 // An unnamed entry is lent as a temporary is (M1-137).
@@ -17840,7 +17881,14 @@ impl<'a> Body<'a> {
                     }
                     None => self.seg.flow.scope.contains(x) && self.seg.flow.whole.contains(x),
                 };
-                (free && lendable && owned && present).then_some(local)
+                (free && lendable && owned && present).then_some((local, l.ty))
+            })
+            .flat_map(move |(local, ty)| {
+                std::iter::once((local.into(), ty)).chain(self.parts_held(local, mode))
+            })
+            .filter(move |(held, _)| {
+                let shared = |m: t::Mode| mode == t::Mode::Shr && m == t::Mode::Shr;
+                (used.entries.iter()).all(|(other, m)| !other.overlaps(held) || shared(*m))
             })
     }
 
@@ -18273,7 +18321,6 @@ impl<'a> Body<'a> {
                 _ => t::Entry::Perm {
                     ty: give,
                     mode: t::Mode::Val,
-                    projection: None,
                     explicit: None,
                 },
             };
@@ -18314,7 +18361,6 @@ impl<'a> Body<'a> {
             {
                 *entry = t::Entry::Perm {
                     ty: give.ty,
-                    projection: None,
                     explicit: None,
                     mode: t::Mode::Val,
                 };
@@ -18617,7 +18663,7 @@ impl<'a> Body<'a> {
                             for p in &ps {
                                 self.wrote(p);
                             }
-                            c::Arg::Muts { ps }
+                            c::Arg::Muts { ps, shape: vec![] }
                         }
                         t::Mode::Val => return unsupported(e.node, "a borrow by value"),
                     }
@@ -18655,7 +18701,7 @@ impl<'a> Body<'a> {
             let overlaps = |q| separation(p, q) != Separation::Disjoint;
             if !args.iter().any(|a| match a {
                 c::Arg::Mut { p } => overlaps(p),
-                c::Arg::Muts { ps } => ps.iter().any(overlaps),
+                c::Arg::Muts { ps, .. } => ps.iter().any(overlaps),
                 c::Arg::Shr { p } => moved && overlaps(p),
                 c::Arg::Shrs { ps } | c::Arg::Group { ps, .. } => moved && ps.iter().any(overlaps),
                 c::Arg::Val { .. } => false,
@@ -21973,7 +22019,7 @@ fn apart_pairs(args: &[c::Arg]) -> usize {
             c::Arg::Group { ps, .. } | c::Arg::Shrs { ps } => {
                 uses.extend(ps.iter().map(|p| (p, false)))
             }
-            c::Arg::Muts { ps } => uses.extend(ps.iter().map(|p| (p, true))),
+            c::Arg::Muts { ps, .. } => uses.extend(ps.iter().map(|p| (p, true))),
         }
     }
     let mut n = 0;

@@ -667,6 +667,8 @@ def nestedPlaces : List (String × Sg × S) :=
     ("pass_whole", onNest, passOn (call "set_whole" [] [.mut x])),
     ("pass_inner", onNest, passOn (call "set_inner" [] [.mut x1])),
     ("pass_parts", onNest, passOn (call "set_parts" [] [.muts [.field x "0", x1]])),
+    ("pass_leaves", onNest,
+      passOn (call "set_parts" [] [.muts [.field x "0", .field x1 "0", .field x1 "1"] [0, 0, 0, 2, 2]])),
     -- a part of generic type, of which a caller writes back what changed
     ("set_second", { typeParams := [{ name := "T" }], params := [("x", .mut, .tuple [u32, T]), ("v", .val, T)], ret := .owned T },
       .var "old" T <| .assign (loc "old") (.replace x1 (.move (loc "v"))) <| .ret (.move (loc "old")) []),
@@ -699,6 +701,7 @@ def nestedPlacesProgram (P : Program) (f : String) : Program :=
 def nestedPlacesCases : List (String × String) :=
   [ ("written part by part", "set_parts"), ("written at once", "set_whole"), ("read and exchanged", "swap_out"),
     ("passed on", "pass_whole"), ("its inner tuple passed on", "pass_inner"), ("passed on as places", "pass_parts"),
+    ("passed on as nested places", "pass_leaves"),
     ("with a part of generic type", "second_of"), ("passed through a bound", "bump_of") ]
 
 /-! ### Types with no value at run time

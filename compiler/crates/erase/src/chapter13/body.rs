@@ -707,7 +707,7 @@ impl Fx<'_, '_> {
                 }
             }
             (CMode::Shr, CArg::Group { ps, .. } | CArg::Shrs { ps })
-            | (CMode::Mut, CArg::Muts { ps }) => {
+            | (CMode::Mut, CArg::Muts { ps, .. }) => {
                 for p in ps {
                     let place = self.place(p)?;
                     self.lend_places(mode, place, out)?;

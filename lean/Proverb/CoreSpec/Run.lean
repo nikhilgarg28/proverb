@@ -582,7 +582,11 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     let some g := groupPlaces shape proofs (← ps.mapM (place P fr))
       | stuck "invalid shared tuple shape"
     bindGroup P T g
-  | .shrs ps | .muts ps => do
+  | .muts ps shape => do
+    let some g := groupPlaces (Tm := KTm) (mutShape ps.length shape) [] (← ps.mapM (place P fr))
+      | stuck "invalid shape of a tuple of places"
+    bindGroup P T g
+  | .shrs ps => do
     pure (.parts (← ps.mapM (place P fr)) T)
 
 /-- A primitive operation on its operands' cells, giving a value P of type

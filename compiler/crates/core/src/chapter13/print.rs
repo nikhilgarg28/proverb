@@ -497,7 +497,12 @@ fn arg(st: &Store, a: &Arg) -> String {
                 .map_or_else(|| "?".into(), |g| grouped(st, &g))
         ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
-        Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
+        Arg::Muts { ps, shape } if shape.is_empty() => format!("&mut {}", places(st, ps)),
+        Arg::Muts { ps, shape } => format!(
+            "&mut {}",
+            super::group_places(shape, &[], ps.iter())
+                .map_or_else(|| "?".into(), |g| grouped(st, &g))
+        ),
     }
 }
 

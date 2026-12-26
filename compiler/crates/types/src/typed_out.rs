@@ -2139,62 +2139,12 @@ impl<'a> Emit<'a> {
         proverb_resolve::lang_attr(decl, self.text)
     }
 
-    /// Unnamed shared tuple needs are groups of loans (`perm.tuple`).
-    /// Walk the declared shape on both sides of the call. A type parameter
-    /// stays one slot even when instantiated with a tuple. Unit is a leaf.
-    fn shared_parts(
-        &self,
-        declared: Ty,
-        actual: t::TyId,
-        path: &mut Vec<(t::TyId, u32)>,
-        emit: &mut impl FnMut(t::TyId, &[(t::TyId, u32)]),
-    ) {
-        if let Kind::Tuple(list) = self.view.kind(declared)
-            && !self.view.list(list).is_empty()
-            && let t::Ty::Tuple(parts) = &self.tys[actual.0 as usize]
-            && parts.len() == self.view.list(list).len()
-        {
-            for (i, (&d, &a)) in self.view.list(list).iter().zip(parts).enumerate() {
-                path.push((actual, i as u32));
-                self.shared_parts(d, a, path, emit);
-                path.pop();
-            }
-        } else {
-            emit(actual, path);
-        }
-    }
-
     /// The entries of `needs`, each a local: a proof of a proposition, or
     /// a root permission.
     fn needs(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<Vec<t::Need>> {
         let mut out = Vec::new();
-        for (i, entry) in crate::items::contract_entries(decl, K::Needs).enumerate() {
+        for entry in crate::items::contract_entries(decl, K::Needs) {
             let (local, mode, ty) = self.contract_entry(entry, f)?;
-            if mode == t::Mode::Shr
-                && entry.child(K::Ident).is_none()
-                && let Some(slot) = f.needs.get(i).and_then(|n| n.permission)
-                && matches!(&self.tys[ty.0 as usize], t::Ty::Tuple(parts) if !parts.is_empty())
-            {
-                let mut leaves = Vec::new();
-                self.shared_parts(f.contract_tys[slot].ty, ty, &mut vec![], &mut |part, _| {
-                    leaves.push(part)
-                });
-                for (j, ty) in leaves.into_iter().enumerate() {
-                    let local = if j == 0 {
-                        self.locals[local.0 as usize].ty = ty;
-                        local
-                    } else {
-                        self.declare(entry, "_", ty, false)
-                    };
-                    out.push(t::Need {
-                        local,
-                        mode,
-                        ty,
-                        after: None,
-                    });
-                }
-                continue;
-            }
             out.push(t::Need {
                 local,
                 mode,
@@ -3174,24 +3124,16 @@ impl<'a> Emit<'a> {
                     None => self.ty_in(n, e.ty, Some(types))?,
                 };
                 let explicit = written.and_then(|arg| self.permission_local(arg));
-                if let (Some(arg), None) = (written, explicit) {
-                    let parts = (e.mode == Mode::Shr && entry.label.is_none()).then_some(e.ty);
-                    self.pass_written(arg, e.mode, ty, parts, &mut out)?;
-                    continue;
-                }
-                let mut emit = |ty, path: &[(t::TyId, u32)]| {
-                    out.push(t::Entry::Perm {
+                out.push(match (written, explicit) {
+                    (Some(arg), None) => {
+                        t::Entry::Passed(Box::new(self.argument(arg, e.mode)?))
+                    }
+                    _ => t::Entry::Perm {
                         ty,
                         explicit,
                         mode: mode(e.mode),
-                        projection: (!path.is_empty()).then(|| path.into()),
-                    })
-                };
-                if e.mode == Mode::Shr && entry.label.is_none() {
-                    self.shared_parts(e.ty, ty, &mut vec![], &mut emit);
-                } else {
-                    emit(ty, &[]);
-                }
+                    },
+                });
             }
         }
         Ok(out)
@@ -3208,77 +3150,6 @@ impl<'a> Emit<'a> {
             return None;
         };
         self.local_index.get(&local.decl).copied()
-    }
-
-    /// Pass the written entry `arg` in mode `m`, which is no local. `parts`
-    /// is the declared type of the entry whose shared parts the callee takes.
-    fn pass_written(
-        &mut self,
-        arg: Node<'a>,
-        m: Mode,
-        ty: t::TyId,
-        parts: Option<Ty>,
-        out: &mut Vec<t::Entry>,
-    ) -> R<()> {
-        let passed = self.argument(arg, m)?;
-        let mut paths = vec![];
-        if let Some(declared) = parts {
-            self.shared_parts(declared, ty, &mut vec![], &mut |ty, path| {
-                paths.push((ty, path.to_vec()))
-            });
-        }
-        self.pass_parts(passed, &paths, out)
-    }
-
-    /// Pass the written entry `arg`, or, where the callee takes the parts
-    /// of a shared tuple, the part at each of `paths`.
-    fn pass_parts(
-        &self,
-        arg: t::Expr,
-        paths: &[(t::TyId, Vec<(t::TyId, u32)>)],
-        out: &mut Vec<t::Entry>,
-    ) -> R<()> {
-        if paths.iter().all(|(_, path)| path.is_empty()) {
-            out.push(t::Entry::Passed(Box::new(arg)));
-            return Ok(());
-        }
-        let t::ExprKind::Borrow { mode, place } = &arg.kind else {
-            unreachable!("a shared entry is passed by a borrow")
-        };
-        let mut root = &**place;
-        while let t::ExprKind::Field { base, .. } = &root.kind {
-            root = base;
-        }
-        if !matches!(root.kind, t::ExprKind::Local(_)) {
-            return Err(Unsupported::new(
-                arg.node.0,
-                "a tuple of permissions passed from the call that makes it",
-            ));
-        }
-        for (leaf, path) in paths {
-            let mut part = (**place).clone();
-            for (i, &(_, field)) in path.iter().enumerate() {
-                part = t::Expr {
-                    node: arg.node,
-                    ty: path.get(i + 1).map_or(*leaf, |p| p.0),
-                    role: part.role,
-                    kind: t::ExprKind::Field {
-                        base: Box::new(part),
-                        field: field.to_string(),
-                    },
-                };
-            }
-            out.push(t::Entry::Passed(Box::new(t::Expr {
-                node: arg.node,
-                ty: part.ty,
-                role: arg.role,
-                kind: t::ExprKind::Borrow {
-                    mode: *mode,
-                    place: Box::new(part),
-                },
-            })));
-        }
-        Ok(())
     }
 
     /// An argument passed in mode `m`: by value, a move or a copy; by `&`
@@ -6200,7 +6071,6 @@ impl<'a> Emit<'a> {
                         ty: self.given_tys[i],
                         mode: t::Mode::Val,
                         explicit,
-                        projection: None,
                     },
                     None => t::Entry::Passed(Box::new(self.value(a)?)),
                 },

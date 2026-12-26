@@ -210,7 +210,9 @@ def arg : Arg KTm KTy → String
   | .mut p => "&mut " ++ place p
   | .group ps shape proofs => "&" ++ ((groupPlaces shape proofs (ps.map place)).map grouped).getD "?"
   | .shrs ps => "&" ++ places ps
-  | .muts ps => "&mut " ++ places ps
+  | .muts ps [] => "&mut " ++ places ps
+  | .muts ps shape =>
+    "&mut " ++ ((groupPlaces shape [] (ps.map place)).map grouped).getD "?"
 
 def larg : LArg KTm KTy → String
   | .term t => term t
