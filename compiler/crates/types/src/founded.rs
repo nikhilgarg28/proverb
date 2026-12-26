@@ -81,7 +81,7 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
             m.size = 1;
             list(&mut m, l);
         }
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
             m.size = 1;
             m.add(&measure(store, generics, e));
         }
@@ -115,9 +115,37 @@ pub(crate) fn names_associated(store: &impl Store, t: Ty) -> bool {
     match store.kind(t) {
         Kind::Associated(..) => true,
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => names_associated(store, e),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
+            names_associated(store, e)
+        }
         Kind::Arrow(a, b) => names_associated(store, a) || names_associated(store, b),
         Kind::FnPtr(l, r, _) => list(l) || names_associated(store, r),
+        _ => false,
+    }
+}
+
+fn is_union(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+    matches!(store.kind(t), Kind::Adt(id, _)
+        if sigs.adts.get(&id).is_some_and(|a| a.kind == crate::items::AdtKind::Union))
+}
+
+/// Whether a type of a head names an associated type. The structural model
+/// of a struct or enum is a type of its own there, not a projection to work
+/// out (RFC 0072), and what is inside it is held to the same rule.
+fn head_names_associated(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+    let inside = |t| head_names_associated(sigs, store, t);
+    let list = |l| (0..store.len(l)).any(|i| inside(store.at(l, i)));
+    match store.kind(t) {
+        Kind::Associated(..) => {
+            // a union's model is its snapshot, not a type of its own
+            // (`types.logical.model.structural`)
+            crate::projection::structural_source(sigs, store, t)
+                .is_none_or(|s| is_union(sigs, store, s) || inside(s))
+        }
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => inside(e),
+        Kind::Arrow(a, b) => inside(a) || inside(b),
+        Kind::FnPtr(l, r, _) => list(l) || inside(r),
         _ => false,
     }
 }
@@ -300,15 +328,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
             .collect();
         let shown_head = show(reader, sigs, &imp.generics, imp.self_ty);
         let at = header(reader, imp.file, imp.node);
-        // The structural model of S<P..> is a nominal logical type
-        // indexed by P.. (RFC 0044 T6). Only its representation here
-        // uses a projection. A replacement model is a real projection.
-        let structural = reader.resolved().world.is_model_relation(*interface)
-            && crate::projection::structural_source(sigs, store, imp.self_ty)
-                .is_some_and(|carrier| !names_associated(store, carrier));
-        if (!structural && names_associated(store, imp.self_ty))
-            || arguments.iter().any(|t| names_associated(store, *t))
-        {
+        if head.iter().any(|t| head_names_associated(sigs, store, *t)) {
             out.push((
                 imp.file,
                 Diagnostic::new(
@@ -556,7 +576,7 @@ fn definition(
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(store, l)
             .into_iter()
             .find_map(|t| definition(reader, imp, store, t, head, shown_head)),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
             definition(reader, imp, store, e, head, shown_head)
         }
         Kind::Arrow(a, b) => definition(reader, imp, store, a, head, shown_head)
@@ -1249,9 +1269,20 @@ pub(crate) fn contract_requirement(
     goal: &TraitApplication,
 ) -> bool {
     let mut store = crate::ty::Types::new(&sigs.interner);
+    requirement_in(reader, sigs, &mut store, scope, goal)
+}
+
+/// `contract_requirement` for a goal whose types are in `store`.
+pub(crate) fn requirement_in(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    scope: &crate::items::FnSig,
+    goal: &TraitApplication,
+) -> bool {
     let mut solver = Solver::new(sigs, scope.owner);
-    solver.assume(&mut store, &scope.bounds);
-    solver.requirement(reader, &mut store, goal, &|store, root| {
+    solver.assume(store, &scope.bounds);
+    solver.requirement(reader, store, goal, &|store, root| {
         crate::queries::contract_classes(reader, sigs, store, scope, root)
     })
 }
@@ -1671,7 +1702,9 @@ pub(crate) fn matches(
             matches(store, p, a, subst) && matches(store, n, m, subst)
         }
         (Kind::Slice(p), Kind::Slice(a)) => matches(store, p, a, subst),
-        (Kind::Lent(p, x), Kind::Lent(a, y)) if x == y => matches(store, p, a, subst),
+        (Kind::Lent(p, x), Kind::Lent(a, y)) | (Kind::Entry(p, x), Kind::Entry(a, y)) if x == y => {
+            matches(store, p, a, subst)
+        }
         (Kind::FnPtr(p, r, x), Kind::FnPtr(a, s, y)) if x == y => {
             lists(p, a, subst) && matches(store, r, s, subst)
         }

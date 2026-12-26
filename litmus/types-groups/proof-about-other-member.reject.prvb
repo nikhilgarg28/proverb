@@ -6,12 +6,12 @@ use std::boxed::Box;
 
 #[derive(!Discard)]
 struct Dir {
-    first: Option<Box<Entry>>,
-    last: Option<Box<Entry>>,
+    first: Option<Box<Entry, Malloc>>,
+    last: Option<Box<Entry, Malloc>>,
     same: @(first === last), //~ error[P0291]: `same` is about parts that contain `Dir` itself
 }
 
 #[derive(!Discard)]
-struct Entry { size: u32, dir: Option<Box<Dir>> }
+struct Entry { size: u32, dir: Option<Box<Dir, Malloc>> }
 
 fn main() {}

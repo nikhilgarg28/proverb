@@ -300,6 +300,143 @@ pub trait Corp: Typed where Self::Stake: Charter {
             )
         ),
     ) -> @(matches!((v.blocks)(i), Option::Some(_)));
+
+    // Is `x` the claim to what is stored at `l`, or a part of it? With the
+    // three laws below and what `keeps` asks of a store, no program loses a
+    // value that may not be lost (`corp.owns`; `Owns.lean`).
+    logic fn owns(x: Self::Stake, l: Loc) -> Prop;
+
+    // A claim to nothing owns nothing.
+    logic fn owns_empty(l: Loc) -> @(!Self::owns(<Self::Stake as Charter>::empty(), l));
+
+    // A joined claim owns what its two parts own.
+    logic fn owns_join(
+        x: Self::Stake,
+        y: Self::Stake,
+        l: Loc,
+        v: @(<Self::Stake as Charter>::valid(<Self::Stake as Charter>::join(x, y))),
+    ) -> @(
+        Self::owns(<Self::Stake as Charter>::join(x, y), l)
+            <==> (Self::owns(x, l) || Self::owns(y, l))
+    );
+
+    // Where the books hold a value that may not be lost, a claim that is
+    // out owns it.
+    logic fn owns_stored(
+        v: View,
+        x: Self::Stake,
+        l: Loc,
+        r: Rec,
+        h: @(Self::books(v, x)),
+        at: @((v.recs)(l) === Option::Some(r)),
+        linear: @(r.copyable === false),
+    ) -> @(Self::owns(x, l));
+}
+
+// No claim that may be out beside `y` owns a part of `l`.
+pub logic fn alone<K: Corp>(y: <K as Corp>::Stake, l: Loc) -> Prop {
+    forall |rest: <K as Corp>::Stake|
+        <<K as Corp>::Stake as Charter>::valid(<<K as Corp>::Stake as Charter>::join(y, rest))
+            ==> !K::owns(rest, l)
+}
+
+// What a store at `l` asks of the claim `y` that comes back. A value that
+// may not be lost needs an owner that is not inside another value, or even
+// inside itself, so the writer is left with the only claim to it.
+pub logic fn keeps<K: Corp>(y: <K as Corp>::Stake, l: Loc, cp: bool) -> Prop {
+    cp === false ==> alone<K>(y, l)
+}
+
+// `alone` and `keeps` from their statements, for Corps outside this module.
+pub logic fn alone_of<K: Corp>(
+    y: <K as Corp>::Stake,
+    l: Loc,
+    h: @(
+        forall |rest: <K as Corp>::Stake|
+            <<K as Corp>::Stake as Charter>::valid(<<K as Corp>::Stake as Charter>::join(y, rest))
+                ==> !K::owns(rest, l)
+    ),
+) -> @(alone<K>(y, l)) {
+    h
+}
+
+pub logic fn keeps_of<K: Corp>(
+    y: <K as Corp>::Stake,
+    l: Loc,
+    cp: bool,
+    h: @(cp === false ==> alone<K>(y, l)),
+) -> @(keeps<K>(y, l, cp)) {
+    h
+}
+
+// A claim that is alone stays so with more beside it.
+pub logic fn keeps_frame<K: Corp>(
+    y: <K as Corp>::Stake,
+    l: Loc,
+    cp: bool,
+    frame: <K as Corp>::Stake,
+    h: @(keeps<K>(y, l, cp)),
+) -> @(keeps<K>(<<K as Corp>::Stake as Charter>::join(y, frame), l, cp)) {
+    let given: @(cp === false ==> alone<K>(y, l)) = h;
+    let opened: @(unfold!(keeps<K>(<<K as Corp>::Stake as Charter>::join(y, frame), l, cp))) =
+        |linear: @(cp === false)| {
+            let only: @(
+                forall |rest: <K as Corp>::Stake|
+                    <<K as Corp>::Stake as Charter>::valid(
+                        <<K as Corp>::Stake as Charter>::join(y, rest),
+                    )
+                        ==> !K::owns(rest, l)
+            ) =
+                given(linear);
+            let beside: @(unfold!(alone<K>(<<K as Corp>::Stake as Charter>::join(y, frame), l))) =
+                |rest: <K as Corp>::Stake| |
+                    ok: @(
+                        <<K as Corp>::Stake as Charter>::valid(
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(y, frame),
+                                rest,
+                            ),
+                        )
+                    ),
+                | {
+                    let all: @(
+                        <<K as Corp>::Stake as Charter>::valid(
+                            <<K as Corp>::Stake as Charter>::join(
+                                y,
+                                <<K as Corp>::Stake as Charter>::join(frame, rest),
+                            ),
+                        )
+                    ) =
+                        foundation::logical::subst(
+                            <<K as Corp>::Stake as Charter>::assoc(y, frame, rest),
+                            |q: <K as Corp>::Stake| <<K as Corp>::Stake as Charter>::valid(q),
+                            ok,
+                        );
+                    let both: @(!K::owns(<<K as Corp>::Stake as Charter>::join(frame, rest), l)) =
+                        only(<<K as Corp>::Stake as Charter>::join(frame, rest))(all);
+                    let parts: @(
+                        K::owns(<<K as Corp>::Stake as Charter>::join(frame, rest), l)
+                            <==> (K::owns(frame, l) || K::owns(rest, l))
+                    ) =
+                        K::owns_join(
+                            frame,
+                            rest,
+                            l,
+                            valid_right<<K as Corp>::Stake>(
+                                y,
+                                <<K as Corp>::Stake as Charter>::join(frame, rest),
+                                all,
+                            ),
+                        );
+                    _
+                };
+            beside
+        };
+    opened
+}
+
+logic fn valid_right<S: Charter>(x: S, y: S, v: @(S::valid(S::join(x, y)))) -> @(S::valid(y)) {
+    S::valid_part(y, x, foundation::logical::subst(S::comm(x, y), |q: S| S::valid(q), v))
 }
 
 // A change of stake that every state of the books allows (the Lean model's
@@ -377,20 +514,19 @@ pub logic fn exchanges_from<K: Corp>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-// Who hands out a block and takes it back (`mem.alloc.id`). `named` gives
-// different ones different names; what a name stands for is the business of
-// the allocator that uses it.
+// Who hands out a block and takes it back (`mem.alloc.id`). An allocator is
+// named by a type, so no two crates name the same one by accident.
 #[derive(Logical, Copy)]
 pub struct AllocId {
-    key: Nat,
+    key: TypeId,
 }
 
 impl AllocId {
     // A C function takes back a block only for an allocator that a constant
     // names this way (`env.fresh`).
-    #[attr(Lang { item: "mem.alloc_id.named" })]
-    pub logic fn named(key: Nat) -> AllocId {
-        AllocId { key }
+    #[attr(Lang { item: "mem.alloc_id.of" })]
+    pub logic fn of<T: ?Discard + Typed>() -> AllocId {
+        AllocId { key: typeid<T>() }
     }
 }
 
@@ -457,17 +593,20 @@ pub logic fn stores<K: Corp, T: ?Discard>(
     cp: bool,
     y: <K as Corp>::Stake,
 ) -> Prop {
-    forall |m: Mem|
-        forall |rest: <K as Corp>::Stake|
-            K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
-                ==> (
-                    (m.tags)(a.addr().blk) === typeid<K>()
-                        && store(m, a, v, cp, stored(m, a, v, cp))
-                        && K::books(
-                            view(stored(m, a, v, cp), typeid<K>()),
-                            <<K as Corp>::Stake as Charter>::join(y, rest),
+    keeps<K>(y, a, cp)
+        && (
+            forall |m: Mem|
+                forall |rest: <K as Corp>::Stake|
+                    K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                        ==> (
+                            (m.tags)(a.addr().blk) === typeid<K>()
+                                && store(m, a, v, cp, stored(m, a, v, cp))
+                                && K::books(
+                                    view(stored(m, a, v, cp), typeid<K>()),
+                                    <<K as Corp>::Stake as Charter>::join(y, rest),
+                                )
                         )
-                )
+        )
 }
 
 // `K` lets a take of the value at `a` change its stake `x` to `y`, and the
@@ -523,24 +662,30 @@ pub logic fn writes<K: Corp, T: ?Discard>(
     cp: bool,
     y: <K as Corp>::Stake,
 ) -> Prop {
-    forall |m: Mem|
-        forall |rest: <K as Corp>::Stake|
-            K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
-                ==> (
-                    (m.tags)(a.addr().blk) === typeid<K>()
-                        && take(m, a, old, cp, with_rec(m, a, Option::None))
-                        && store(
-                            with_rec(m, a, Option::None),
-                            a,
-                            v,
-                            cp,
-                            stored(with_rec(m, a, Option::None), a, v, cp),
+    keeps<K>(y, a, cp)
+        && (
+            forall |m: Mem|
+                forall |rest: <K as Corp>::Stake|
+                    K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                        ==> (
+                            (m.tags)(a.addr().blk) === typeid<K>()
+                                && take(m, a, old, cp, with_rec(m, a, Option::None))
+                                && store(
+                                    with_rec(m, a, Option::None),
+                                    a,
+                                    v,
+                                    cp,
+                                    stored(with_rec(m, a, Option::None), a, v, cp),
+                                )
+                                && K::books(
+                                    view(
+                                        stored(with_rec(m, a, Option::None), a, v, cp),
+                                        typeid<K>(),
+                                    ),
+                                    <<K as Corp>::Stake as Charter>::join(y, rest),
+                                )
                         )
-                        && K::books(
-                            view(stored(with_rec(m, a, Option::None), a, v, cp), typeid<K>()),
-                            <<K as Corp>::Stake as Charter>::join(y, rest),
-                        )
-                )
+        )
 }
 
 // Direct introductions for Corps whose permissions cannot be taken apart.
@@ -569,6 +714,7 @@ pub logic fn writes_of<K: Corp, T: ?Discard>(
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
+    k: @(keeps<K>(y, a, cp)),
     h: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -590,7 +736,8 @@ pub logic fn writes_of<K: Corp, T: ?Discard>(
                     )
     ),
 ) -> @(writes<K, T>(x, a, old, v, cp, y)) {
-    h
+    let opened: @(unfold!(writes<K, T>(x, a, old, v, cp, y))) = _;
+    opened
 }
 
 pub logic fn reads_from_take<K: Corp, T: ?Discard>(
@@ -630,24 +777,30 @@ pub logic fn replaces<K: Corp, T: ?Discard, U: ?Discard>(
     after: bool,
     y: <K as Corp>::Stake,
 ) -> Prop {
-    forall |m: Mem|
-        forall |rest: <K as Corp>::Stake|
-            K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
-                ==> (
-                    (m.tags)(a.addr().blk) === typeid<K>()
-                        && take(m, a, old, before, with_rec(m, a, Option::None))
-                        && store(
-                            with_rec(m, a, Option::None),
-                            a,
-                            v,
-                            after,
-                            stored(with_rec(m, a, Option::None), a, v, after),
+    keeps<K>(y, a, after)
+        && (
+            forall |m: Mem|
+                forall |rest: <K as Corp>::Stake|
+                    K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                        ==> (
+                            (m.tags)(a.addr().blk) === typeid<K>()
+                                && take(m, a, old, before, with_rec(m, a, Option::None))
+                                && store(
+                                    with_rec(m, a, Option::None),
+                                    a,
+                                    v,
+                                    after,
+                                    stored(with_rec(m, a, Option::None), a, v, after),
+                                )
+                                && K::books(
+                                    view(
+                                        stored(with_rec(m, a, Option::None), a, v, after),
+                                        typeid<K>(),
+                                    ),
+                                    <<K as Corp>::Stake as Charter>::join(y, rest),
+                                )
                         )
-                        && K::books(
-                            view(stored(with_rec(m, a, Option::None), a, v, after), typeid<K>()),
-                            <<K as Corp>::Stake as Charter>::join(y, rest),
-                        )
-                )
+        )
 }
 
 // A Corp that can expose an empty state gets the stronger direct
@@ -677,6 +830,7 @@ pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
                             )
                     )
     ) = read;
+    let put: @(unfold!(stores<K, U>(mid, a, v, after, y))) = write;
     let install: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -689,8 +843,30 @@ pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )
-    ) = write;
-    let opened: @(unfold!(replaces<K, T, U>(x, a, old, v, before, after, y))) =
+    ) = _;
+    let step: @(
+        forall |m: Mem|
+            forall |rest: <K as Corp>::Stake|
+                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        (m.tags)(a.addr().blk) === typeid<K>()
+                            && take(m, a, old, before, with_rec(m, a, Option::None))
+                            && store(
+                                with_rec(m, a, Option::None),
+                                a,
+                                v,
+                                after,
+                                stored(with_rec(m, a, Option::None), a, v, after),
+                            )
+                            && K::books(
+                                view(
+                                    stored(with_rec(m, a, Option::None), a, v, after),
+                                    typeid<K>(),
+                                ),
+                                <<K as Corp>::Stake as Charter>::join(y, rest),
+                            )
+                    )
+    ) =
         |m: Mem| |rest: <K as Corp>::Stake| |
             ok: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
         | {
@@ -726,6 +902,7 @@ pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
                 install(with_rec(m, a, Option::None))(rest)(clear);
             _
         };
+    let opened: @(unfold!(replaces<K, T, U>(x, a, old, v, before, after, y))) = _;
     opened
 }
 
@@ -740,7 +917,7 @@ pub logic fn same_type_write<K: Corp, T: ?Discard>(
     h: @(replaces<K, T, T>(x, a, old, v, cp, cp, y)),
 ) -> @(writes<K, T>(x, a, old, v, cp, y)) {
     let step: @(unfold!(replaces<K, T, T>(x, a, old, v, cp, cp, y))) = h;
-    writes_of<K, T>(x, a, old, v, cp, y, step)
+    writes_of<K, T>(x, a, old, v, cp, y, _, _)
 }
 
 // A Corp that can expose an empty state gets the stronger direct
@@ -880,6 +1057,7 @@ pub logic fn stores_frame<K: Corp, T: ?Discard>(
         <<K as Corp>::Stake as Charter>::join(y, frame),
     )
 ) {
+    let all: @(unfold!(stores<K, T>(x, a, v, cp, y))) = ok;
     let access: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -892,13 +1070,14 @@ pub logic fn stores_frame<K: Corp, T: ?Discard>(
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )
-    ) = ok;
+    ) = _;
     stores_of<K, T>(
         <<K as Corp>::Stake as Charter>::join(x, frame),
         a,
         v,
         cp,
         <<K as Corp>::Stake as Charter>::join(y, frame),
+        keeps_frame<K>(y, a, cp, frame, _),
         |m: Mem| |rest: <K as Corp>::Stake| |
             h: @(
                 K::books(
@@ -963,6 +1142,7 @@ pub logic fn stores_of<K: Corp, T: ?Discard>(
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
+    k: @(keeps<K>(y, a, cp)),
     h: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -977,7 +1157,8 @@ pub logic fn stores_of<K: Corp, T: ?Discard>(
                     )
     ),
 ) -> @(stores<K, T>(x, a, v, cp, y)) {
-    h
+    let opened: @(unfold!(stores<K, T>(x, a, v, cp, y))) = _;
+    opened
 }
 
 // `takes` from its statement, for Corps outside this module.

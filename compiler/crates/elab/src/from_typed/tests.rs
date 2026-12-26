@@ -253,6 +253,7 @@ impl B {
             tys: b.tys,
             terms: b.terms,
             kind: t::DeclKind::Fn(t::FnDecl {
+                passed_on: vec![],
                 type_params: vec![],
                 wheres: vec![],
                 generic: vec![],
@@ -1002,7 +1003,7 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     assert!(arms[1].1.0.is_none(), "Empty binds nothing");
     // `s` is moved in the `Dot` arm only; its enum is plain, so the join
     // after the match takes it as unavailable (`values.open.join`).
-    fill_check(&p).expect("a plain scrutinee merges at the join");
+    fill_check(&p.after(c::prelude())).expect("a plain scrutinee merges at the join");
 }
 
 /// The same match on a place: `case` on the place, the payload copied.
@@ -1906,6 +1907,7 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Fn(t::FnDecl {
+            passed_on: vec![],
             wheres: vec![],
             type_params: vec![t::TyParam {
                 name: "Self".into(),
@@ -3998,7 +4000,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         name: "lib::Holding".into(),
         c_abi: false,
         type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],
-        indices: vec!["x".into()],
+        indices: vec![("x".into(), c::LogicalTy::None)],
         fields: vec![("_seal".into(), c::Ty::unit())],
         proofs: vec![],
         plain: true,
@@ -4163,7 +4165,6 @@ fn specialized_projection_selects_only_the_matching_issuer_interface() {
             assocs: vec![],
             defaults: BTreeMap::new(),
             laws: BTreeSet::new(),
-            contract_calls: BTreeMap::new(),
         },
     );
     let tys = Types::new(&env, &d);

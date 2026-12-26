@@ -1,0 +1,13 @@
+{
+  "question": "Does a pointer type in parentheses keep its own contract as a function's result?",
+  "spec": [
+    "syntax.type"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\nfn tick(n: u32) -> u32 needs(&Abort) { n }\nfn pick() -> (fn(u32) -> u32 needs(&Abort)) { tick }\nfn f(a: &Abort) -> u32 {\n    let t = pick();\n    t(1) # (&a)\n}\n"
+  },
+  "issue": "issues/contracts-differ-from-parameters.md"
+}

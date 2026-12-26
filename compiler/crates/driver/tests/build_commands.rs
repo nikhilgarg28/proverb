@@ -817,9 +817,9 @@ fn a_trait_used_only_in_a_type_is_no_unused_import() {
     w.write(
         "main.prvb",
         "\
-use std::alloc::{Allocator, System};
+use std::alloc::{Allocator, Malloc};
 use std::clone::Clone;
-pub struct Known { pub same: @(System::id() === System::id()) }
+pub struct Known { pub same: @(Malloc::id() === Malloc::id()) }
 fn main() -> u32 { 0 }
 ",
     );
@@ -4730,6 +4730,41 @@ pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
     );
 }
 
+/// `_` knows that equal structs have equal fields, where a goal or a fact
+/// reads a field of one of them, and follows a chain of such equations.
+#[test]
+fn equal_structs_have_equal_fields() {
+    let w = Workspace::new();
+    for (contract, proves) in [
+        ("needs(@(q === p)) gives(@(q.x === p.x))", true),
+        ("needs(@(p === q)) gives(@(q.a === p.a))", true),
+        (
+            "needs(@(q === p), @(p.a === 4)) gives(@(q.a + 1 === 5))",
+            true,
+        ),
+        ("needs(@(q === p), @(p === r)) gives(@(q.a === r.a))", true),
+        ("needs(@(q === p)) gives(@(q.x === r.x))", false),
+        ("needs(@(q === p)) gives(@(q.a === p.b))", false),
+        ("needs(@(q.a === p.a)) gives(@(q === p))", false),
+        ("needs(@(q === p)) gives(@(q.a === p.a + 1))", false),
+    ] {
+        w.write(
+            "main.prvb",
+            format!(
+                "struct P {{ x: u32, a: Nat, b: Nat }}\n\
+                 fn f(p: &P, q: &P, r: &P) {contract} {{}}\nfn main() -> u32 {{ 42 }}\n"
+            ),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert_eq!(
+            check.status.success(),
+            proves,
+            "{contract}\n{}",
+            text(&check)
+        );
+        assert!(proves || text(&check).contains("P0312"), "{}", text(&check));
+    }
+}
 /// `const Ptr<T>` in an import block is C's `const T *`, which the header
 /// check compares exactly; the mark adds no type (D126, M1-615).
 #[test]
@@ -5291,8 +5326,8 @@ fn chapter13_checks_unused_initializers() {
             "P0227",
         ),
         ("static PENDING: u32 = 4u32 / 0u32;", "P0300"),
-        ("static mut CELL: u32 = 3u32;", "P0300"),
-        ("static X: u32 = 3u32; const Y: u32 = X;", "P0300"),
+        ("static mut CELL: u32 = true;", "P0200"),
+        ("static X: u32 = 3u32; const Y: u32 = X;", "P0330"),
     ] {
         w.write("main.prvb", format!("{src}\nfn main() {{}}"));
         let out = w.run(&args);
@@ -5304,7 +5339,8 @@ fn chapter13_checks_unused_initializers() {
     }
     w.write(
         "main.prvb",
-        "const X: u32 = 42u32; const Y: u32 = X; static PENDING: u32 = 3u32; fn main() {}",
+        "const X: u32 = 42u32; const Y: u32 = X; static PENDING: u32 = 3u32; \
+         static mut CELL: u32 = 3u32; fn main() {}",
     );
     success(w.run(&args));
 }
@@ -5494,11 +5530,11 @@ fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
 
 #[cfg(feature = "kv")]
 #[test]
-fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
+fn chapter13_linear_proves_only_from_the_facts_of_this_check() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"proofs\"\n");
-    let check = |bound: &str, cache: &str, goal: &str, procedure: &str| {
+    let check = |bound: &str, goal: &str, procedure: &str| {
         w.write(
             "src/lib.prvb",
             format!(
@@ -5507,73 +5543,27 @@ fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
             }}"
             ),
         );
-        w.command(&["check", "--timings", "--verify-incremental"])
-            .env("PROVERB_KV_DIR", w.0.join(cache))
+        w.command(&["check", "--verify-incremental"])
+            .env("PROVERB_KV_DIR", w.0.join("cache"))
             .output()
             .unwrap()
     };
-    let first = success(check("b < c", "plans", "a < c", " by linear"));
-    assert_reuse(&first, "linear-plan", 0, 1);
-    let script = success(
-        w.command(&["check", "--timings", "src/lib.prvb"])
-            .env("PROVERB_KV_DIR", w.0.join("plans"))
-            .output()
-            .unwrap(),
-    );
-    assert!(!text(&script).contains("linear-plan"));
-    let second = success(check("b < c", "plans", "a < c", " by linear"));
-    assert_reuse(&second, "linear-plan", 1, 0);
-    // Natural-number order already handles transitivity. A stored plan
-    // must not displace the earlier rule.
-    let direct = success(check("b < c", "plans", "a < c", ""));
-    assert!(!text(&direct).contains("linear-plan"));
-    // Two strict inequalities imply a gap of at least two. Both forms
-    // now reach arithmetic with the same rows.
-    let gap = |bound, cache, procedure| check(bound, cache, "a + 2 <= c", procedure);
-    for (cache, first, second) in [("plans", " by linear", ""), ("auto", "", " by linear")] {
-        assert_reuse(&success(gap("b < c", cache, first)), "linear-plan", 0, 1);
-        assert_reuse(&success(gap("b < c", cache, second)), "linear-plan", 1, 0);
-        for store in [cache, "fresh"] {
-            let bad = gap("c < b", store, second);
+    // Two strict inequalities imply a gap of at least two.
+    for goal in ["a < c", "a + 2 <= c", "a < b && a + 2 <= c"] {
+        for procedure in ["", " by linear"] {
+            if goal.contains("&&") && !procedure.is_empty() {
+                continue;
+            }
+            success(check("b < c", goal, procedure));
+            let bad = check("c < b", goal, procedure);
             assert!(
                 !bad.status.success() && text(&bad).contains("P0312"),
                 "{}",
                 text(&bad)
             );
+            success(check("b < c", goal, procedure));
         }
-        assert_reuse(&success(gap("b < c", cache, second)), "linear-plan", 1, 0);
     }
-    // A required conjunct shares the standalone plan. The other one
-    // uses an existing premise without reading the store.
-    let both = "a < b && a + 2 <= c";
-    assert_reuse(
-        &success(check("b < c", "plans", both, "")),
-        "linear-plan",
-        1,
-        0,
-    );
-    for cache in ["plans", "fresh"] {
-        let bad = check("c < b", cache, both, "");
-        assert!(
-            !bad.status.success() && text(&bad).contains("P0312"),
-            "{}",
-            text(&bad)
-        );
-    }
-    for cache in ["plans", "fresh"] {
-        let bad = check("c < b", cache, "a < c", " by linear");
-        assert!(
-            !bad.status.success() && text(&bad).contains("P0312"),
-            "{}",
-            text(&bad)
-        );
-    }
-    assert_reuse(
-        &success(check("b < c", "plans", "a < c", " by linear")),
-        "linear-plan",
-        1,
-        0,
-    );
 }
 
 #[test]
@@ -5753,6 +5743,14 @@ fn index_and_range_need_bounds_proofs() {
         (
             "fn f(a: &[u32], i: usize, j: usize) -> u32 needs(@(i < a.len())) { let x = a[i]; let y = a[j]; x + y }",
             "a[j]",
+        ),
+        (
+            "fn f(a: &[u32], i: usize, x: u32) -> u32 { if x < 3 && a[i] < 5 { 1 } else { 2 } }",
+            "a[i]",
+        ),
+        (
+            "fn f(a: &[u32], i: usize) -> u32 { if h: a[i] < 5 { 1 } else { 2 } }",
+            "a[i]",
         ),
     ] {
         w.write("main.prvb", source);
@@ -8853,6 +8851,26 @@ fn direct_scope_calls_are_reserved_for_using() {
     check_package_case("ops-using/enter-called.reject", false, Some("P0229"));
 }
 
+/// `needs` begins a closure's list only where a body in braces follows
+/// (`syntax.closure.needs`). Expansion refuses the list: it must not
+/// compile the closure as if nothing were written.
+#[test]
+fn needs_on_a_closure_is_refused_until_it_is_compiled() {
+    check_package_case("closure-needs/needs-is-a-name.accept", false, None);
+    let w = Workspace::new();
+    let source = "fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
+fn main() needs(&Abort) { let _ok = both(|x| needs(&Abort) { assert!(x < 9); true }); }";
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(d["code"], "P0300", "{d}");
+    assert_eq!(
+        d["primary"]["start"],
+        source.rfind("needs(&Abort)").unwrap()
+    );
+}
+
 fn check_package_case(name: &str, executable: bool, code: Option<&str>) {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
@@ -9997,6 +10015,46 @@ fn main() {{}}
     }
 }
 
+/// The array's length is declared again by the implementation, at another
+/// place than in the spec.
+#[test]
+fn an_implementation_restates_a_logic_member_of_an_array_impl() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"array_member\"\n");
+    let source = r#"
+spec mod sized {
+    use std::logical::{length, ModelOf};
+    pub trait Size {
+        logic fn size(v: ModelOf<Self>) -> Nat;
+    }
+    impl<T, const N: usize> Size for [T; N] {
+        logic fn size(v: ModelOf<Self>) -> Nat;
+    }
+}
+impl mod sized {
+    fn helper() -> u32 { 42 }
+    impl<T, const N: usize> Size for [T; N] {
+        logic fn size(v: ModelOf<Self>) -> Nat { length(v) }
+    }
+}
+fn main() -> u32 { 42 }
+"#;
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "src/main.prvb",
+        source.replace("-> Nat { length(v) }", "-> bool { true }"),
+    );
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && text(&out).contains("error[P0251]"),
+        "{}",
+        text(&out)
+    );
+}
+
 // `const.use`: logical code reads a run-time constant as its value.
 #[test]
 fn contracts_name_run_time_constants() {
@@ -10192,16 +10250,16 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 fn same_storage<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
-    empty: Grant<Box<Vec<T>>, a, FULL>, block: Spent<a, n>,
-) -> (out: Grant<Box<Vec<U>>, a, FULL>, next: Spent<a, n>)
+    empty: Grant<Box<Vec<T, Malloc>, Malloc>, a, FULL>, block: Spent<a, n>,
+) -> (out: Grant<Box<Vec<U, Malloc>, Malloc>, a, FULL>, next: Spent<a, n>)
     needs(
         @(empty.slot() === Slot::Uninit),
-        @(block.size() === layout_size<Box<Vec<T>>>() && block.count() === 1),
-        @(layout_size<Box<Vec<T>>>() === n && layout_size<Box<Vec<U>>>() === n),
-        @(layout_align<Box<Vec<U>>>() <= block.align()),
+        @(block.size() === layout_size<Box<Vec<T, Malloc>, Malloc>>() && block.count() === 1),
+        @(layout_size<Box<Vec<T, Malloc>, Malloc>>() === n && layout_size<Box<Vec<U, Malloc>, Malloc>>() === n),
+        @(layout_align<Box<Vec<U, Malloc>, Malloc>>() <= block.align()),
     )
 {
-    recarve<Box<Vec<T>>, Box<Vec<U>>, a, n>(empty, block)
+    recarve<Box<Vec<T, Malloc>, Malloc>, Box<Vec<U, Malloc>, Malloc>, a, n>(empty, block)
 }
 
 fn main() {}
@@ -10216,8 +10274,8 @@ fn main() {}
             .replace("Loc, FULL", "Loc, Frac, FULL")
             .replace("n: Nat>", "n: Nat, f: Frac>")
             .replace(
-                "empty: Grant<Box<Vec<T>>, a, FULL>",
-                "empty: Grant<Box<Vec<T>>, a, f>",
+                "empty: Grant<Box<Vec<T, Malloc>, Malloc>, a, FULL>",
+                "empty: Grant<Box<Vec<T, Malloc>, Malloc>, a, f>",
             ),
         wrong_block.replace(", a, n>(empty", ", {a}, {n}>(empty"),
         wrong_block,
@@ -10239,9 +10297,9 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 fn move_all<T: ?Discard, a: Loc, b: Loc, n: Nat>(
-    p: Ptr<Box<Vec<T>>>, q: Ptr<Box<Vec<T>>>, len: usize,
-    src: Grants<Box<Vec<T>>, a, n, FULL>, dst: Grants<Box<Vec<T>>, b, n, FULL>,
-) -> (empty: Grants<Box<Vec<T>>, a, n, FULL>, live: Grants<Box<Vec<T>>, b, n, FULL>)
+    p: Ptr<Box<Vec<T, Malloc>, Malloc>>, q: Ptr<Box<Vec<T, Malloc>, Malloc>>, len: usize,
+    src: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, dst: Grants<Box<Vec<T, Malloc>, Malloc>, b, n, FULL>,
+) -> (empty: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, live: Grants<Box<Vec<T, Malloc>, Malloc>, b, n, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === n),
         @(all_init(src.slots())), @(every_is(dst.slots(), snap!(Slot::Uninit))))
     gives(@(every_is(empty.slots(), snap!(Slot::Uninit)) && live.slots() === src.slots()))
@@ -10250,9 +10308,9 @@ fn move_all<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 }
 
 fn resize<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
-    p: Ptr<Box<Vec<T>>>, q: Ptr<Box<Vec<T>>>, len: usize, k: Nat,
-    src: Grants<Box<Vec<T>>, a, n, FULL>, dst: Grants<Box<Vec<T>>, b, m, FULL>,
-) -> (empty: Grants<Box<Vec<T>>, a, n, FULL>, live: Grants<Box<Vec<T>>, b, m, FULL>)
+    p: Ptr<Box<Vec<T, Malloc>, Malloc>>, q: Ptr<Box<Vec<T, Malloc>, Malloc>>, len: usize, k: Nat,
+    src: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, dst: Grants<Box<Vec<T, Malloc>, Malloc>, b, m, FULL>,
+) -> (empty: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, live: Grants<Box<Vec<T, Malloc>, Malloc>, b, m, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === k), @(k <= n && k <= m),
         @(all_init(take(src.slots(), k))), @(every_is(skip(src.slots(), k), snap!(Slot::Uninit))),
         @(every_is(dst.slots(), snap!(Slot::Uninit))))
@@ -10270,8 +10328,8 @@ fn main() {}
     for bad in [
         source.replace(", src, dst)", ", dst, src)"),
         source.replace(
-            "live: Grants<Box<Vec<T>>, b, m,",
-            "live: Grants<Box<Vec<T>>, b, n,",
+            "live: Grants<Box<Vec<T, Malloc>, Malloc>, b, m,",
+            "live: Grants<Box<Vec<T, Malloc>, Malloc>, b, n,",
         ),
     ] {
         w.write("main.prvb", bad);
@@ -10459,7 +10517,7 @@ pub struct Ticket<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>
 }
 
 fn edit<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
-    values: &mut Box<Vec<Box<Ticket<S, K, U, L, x, y>>>>, i: usize,
+    values: &mut Box<Vec<Box<Ticket<S, K, U, L, x, y>, Malloc>, Malloc>, Malloc>, i: usize,
 ) -> (out: &mut Ticket<S, K, U, L, x, y>)
     needs(@(i < len(Vec::elems(Box::value(snap!(values))))))
 {
@@ -11587,4 +11645,363 @@ fn main() {}
         "{}",
         text(&bad)
     );
+}
+
+#[test]
+fn a_write_to_a_part_of_an_accessors_place_keeps_the_rest() {
+    let w = Workspace::new();
+    let source = r#"
+struct Inner { a: [u32; 3], b: (u32, u8) }
+struct Outer { inner: Inner }
+impl Outer {
+    fn get(&mut self) -> &mut Inner { self.inner }
+    fn cells(&mut self) -> &mut [u32; 3] { self.inner.a }
+}
+
+fn main() -> u32 {
+    let mut o = Outer { inner: Inner { a: [1, 2, 3], b: (4, 5) } };
+    o.cells()[1] = 20;
+    o.get().a[2] = 30;
+    o.get().b.0 = 40;
+    if o.inner.a[0] == 1 && o.inner.a[1] == 20 && o.inner.a[2] == 30
+        && o.inner.b.0 == 40 && o.inner.b.1 == 5
+    {
+        42
+    } else {
+        1
+    }
+}
+"#;
+    w.write("main.prvb", source);
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    // The element still needs its bounds proof.
+    w.write("main.prvb", source.replace("o.cells()[1]", "o.cells()[3]"));
+    let bad = w.run(&["check", "main.prvb"]);
+    assert!(!bad.status.success());
+    assert!(
+        text(&bad).contains("error[P0312]: cannot prove that `o.cells()[3]` is in bounds"),
+        "{}",
+        text(&bad)
+    );
+}
+
+#[test]
+fn a_test_calls_the_c_functions_that_a_build_calls() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"distance\"\n");
+    let source = "use \"stdlib.h\" { trusted \"C17 7.22.6.1\" fn abs(x: i32) -> i32; }\n\
+                  pub fn distance(x: i32) -> i32 { abs(x) }\n\
+                  #[test]\n\
+                  fn is_not_negative() needs(Abort) { std::ops::assert(distance(-3) == 3); }\n\
+                  #[test]\n\
+                  fn is_wrong() needs(Abort) { std::ops::assert(distance(-3) == 4); }\n";
+    w.write("src/lib.prvb", source);
+    for profile in [&[][..], &["--release"]] {
+        let args = |filter| [&["test", filter][..], profile].concat();
+        // The second run takes the linked runner from the cache.
+        for _ in 0..2 {
+            success(w.run(&args("is_not_negative")));
+        }
+        let out = w.run(&args("is_wrong"));
+        assert!(!out.status.success());
+        assert!(!text(&out).contains("error["), "{}", text(&out));
+    }
+    // The declaration is checked against its header, as in a build.
+    w.write("src/lib.prvb", source.replace("x: i32)", "x: i64)"));
+    let out = w.run(&["test"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("error[P0909]"), "{}", text(&out));
+}
+
+/// Build `lib<name>.a`, whose one function `host_level` returns `level`,
+/// in `native/` below the workspace.
+fn native_library(w: &Workspace, name: &str, level: u32) {
+    fs::create_dir_all(w.0.join("native")).unwrap();
+    w.write(
+        "native/level.c",
+        format!("#include <stdint.h>\nuint32_t host_level(void) {{ return {level}u; }}\n"),
+    );
+    let run = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        success(
+            command
+                .current_dir(w.0.join("native"))
+                .args(args)
+                .output()
+                .unwrap(),
+        );
+    };
+    let archive = format!("lib{name}.a");
+    let _ = fs::remove_file(w.0.join("native").join(&archive));
+    run("cc", &["-c", "level.c", "-o", "level.o"]);
+    run("ar", &["rcs", &archive, "level.o"]);
+}
+
+/// A program and the package `level` it depends on, which imports a
+/// function of the C library that its manifest names.
+fn native_workspace(app: &str, level: &str) -> Workspace {
+    let w = Workspace::new();
+    for package in ["app", "level"] {
+        fs::create_dir_all(w.0.join(package).join("src")).unwrap();
+    }
+    w.write(
+        "app/Proverb.toml",
+        format!(
+            "[package]\nname = \"app\"\n[dependencies]\n\
+             level = {{ path = \"../level\", trusted = \"*\" }}\n{app}"
+        ),
+    );
+    w.write(
+        "level/Proverb.toml",
+        format!("[package]\nname = \"level\"\nversion = \"1.0.0\"\n{level}"),
+    );
+    w.write("app/src/main.prvb", "fn main() -> u32 { level::get() }\n");
+    w.write(
+        "level/src/level.h",
+        "#include <stdint.h>\nuint32_t host_level(void);\n",
+    );
+    w.write(
+        "level/src/lib.prvb",
+        "use \"level.h\" { trusted \"returns a number\" fn host_level() -> u32; }\n\
+         pub fn get() -> u32 { host_level() }\n\
+         #[test]\nfn is_forty_two() needs(Abort) { std::ops::assert(get() == 42); }\n",
+    );
+    w
+}
+
+const NATIVE_LEVEL: &str = "[native.level]\nlink = \"level\"\n";
+
+#[test]
+fn a_native_library_is_linked_for_the_package_that_names_it_and_its_users() {
+    let w = native_workspace("", NATIVE_LEVEL);
+    native_library(&w, "level", 42);
+    let run = |args: &[&str]| {
+        let mut command = w.command(args);
+        command.env("LIBRARY_PATH", w.0.join("native"));
+        command.output().unwrap()
+    };
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let args = ["run", "app", "--backend", backend, "--profile", profile];
+            let out = run(&args);
+            assert_eq!(out.status.code(), Some(42), "{args:?}\n{}", text(&out));
+        }
+    }
+    let manifest = "level/Proverb.toml";
+    for profile in [&[][..], &["--release"]] {
+        success(run(
+            &[&["test", "--manifest-path", manifest], profile].concat()
+        ));
+    }
+    // Naming the same library again is fine.
+    let user = fs::read_to_string(w.0.join("app/Proverb.toml")).unwrap();
+    w.write("app/Proverb.toml", format!("{user}{NATIVE_LEVEL}"));
+    assert_eq!(run(&["run", "app"]).status.code(), Some(42));
+}
+
+#[test]
+fn a_test_runner_is_linked_again_when_its_native_library_changes() {
+    let w = native_workspace("", NATIVE_LEVEL);
+    native_library(&w, "level", 42);
+    native_library(&w, "loud", 90);
+    let test = || {
+        let mut command = w.command(&["test", "--manifest-path", "level/Proverb.toml"]);
+        command.env("LIBRARY_PATH", w.0.join("native"));
+        command.output().unwrap()
+    };
+    success(test());
+    success(test());
+    let manifest = fs::read_to_string(w.0.join("level/Proverb.toml")).unwrap();
+    // Another library behind the same sources.
+    w.write(
+        "level/Proverb.toml",
+        manifest.replace("link = \"level\"", "link = \"loud\""),
+    );
+    assert!(!test().status.success());
+    // The same name, with other contents.
+    w.write("level/Proverb.toml", manifest);
+    success(test());
+    native_library(&w, "level", 7);
+    assert!(!test().status.success());
+}
+
+#[test]
+fn native_library_tables_are_checked_before_anything_is_linked() {
+    let reject = |app: &str, level: &str, expected: &str| {
+        let w = native_workspace(app, level);
+        let out = w.run(&["build", "app"]);
+        assert!(!out.status.success(), "{level}");
+        assert!(text(&out).contains(expected), "{level}\n{}", text(&out));
+        assert!(!text(&out).contains("linking"), "{}", text(&out));
+    };
+    let table = |fields: &str| format!("[native.level]\n{fields}\n");
+    for (fields, expected) in [
+        ("", "`native.level` needs `link`"),
+        ("link = 3", "`link` must be a string"),
+        (
+            "link = \"\"",
+            "`native.level.link` must be a library's name",
+        ),
+        ("link = \"../liblevel.a\"", "must be a library's name"),
+        ("link = \":liblevel.a\"", "must be a library's name"),
+        (
+            "link = \"level\"\nkind = \"shared\"",
+            "`native.level.kind` must be \"dynamic\" or \"static\"",
+        ),
+        (
+            "link = \"level\"\nkind = \"static\"",
+            "does not support `kind = \"static\"` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nsearch = [\"native\"]",
+            "does not support `search` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nheaders = [\"include\"]",
+            "does not support `headers` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nversion = \"1\"",
+            "unknown key `native.level.version`",
+        ),
+    ] {
+        reject("", &table(fields), expected);
+    }
+    reject(
+        "",
+        "[native]\nlevel = \"level\"\n",
+        "`native.level` must be a table",
+    );
+    // One artifact has one provider of `level`.
+    let w = native_workspace("[native.level]\nlink = \"loud\"\n", NATIVE_LEVEL);
+    let out = w.run(&["build", "app"]);
+    assert!(!out.status.success());
+    for expected in [
+        "two packages of this build name different libraries for `native.level`",
+        "\"level\" here, and \"loud\" in",
+    ] {
+        assert!(text(&out).contains(expected), "{}", text(&out));
+    }
+    // The packages are fine apart from each other.
+    success(w.run(&["check", "level"]));
+}
+
+/// A trait and its subtrait whose contracts call the first one's logic fn.
+const LEAD: &str = r#"
+use foundation::perm::Fungible;
+trait Lead {
+    type Target: ?Discard;
+    type Needs: ?Discard + Fungible;
+    logic fn shows(p: Snap<Self>, v: Snap<Self::Target>) -> Prop;
+    fn lead(&self) -> (r: &Self::Target)
+        needs(&Self::Needs)
+        gives(@(Self::shows(snap!(self), snap!(r))));
+}
+trait LeadMut: Lead {
+    fn lead_mut(&mut self) -> (r: &mut <Self as Lead>::Target)
+        needs(&<Self as Lead>::Needs)
+        gives(@(<Self as Lead>::shows(snap!(self), snap!(r))),
+              @(<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r)))));
+}
+struct Hold<T> { id: u32, value: T }
+impl<T> Lead for Hold<T> {
+    type Target = T;
+    type Needs = ();
+    logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop { v === p.value }
+    fn lead(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(OWN)) { self.value }
+}
+impl<U> LeadMut for Hold<U> {
+    fn lead_mut(&mut self) -> (r: &mut U)
+        needs(&<Self as Lead>::Needs)
+        gives(@(LENT), @(BACK)) { self.value }
+}
+"#;
+
+/// The contract of an implementation may write out the logic fns of the
+/// implementation that meets a supertrait, over snapshots and final values
+/// (`gen.trait.contract.restate`).
+#[test]
+fn a_contract_writes_out_a_supertraits_logic_fn() {
+    let w = Workspace::new();
+    let main = r#"
+fn bump<D: LeadMut + Lead<Target = u32>>(d: &mut D) needs(&<D as Lead>::Needs) { d.lead_mut() = 5; }
+fn main() -> u32 {
+    let mut h = Hold { id: 3, value: 1u32 };
+    let first = h.lead();
+    prove!(first === 1);
+    h.lead_mut() = 9;
+    prove!(h.value === 9);
+    let kept = h.value;
+    bump(&mut h);
+    if first == 1 && kept == 9 && h.value == 5 && h.id == 3 { 0 } else { 1 }
+}
+"#;
+    let unfolded = [
+        "unfold!(Self::shows(snap!(self), snap!(r)))",
+        "unfold!(<Self as Lead>::shows(snap!(self), snap!(r)))",
+        "unfold!(<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r))))",
+    ];
+    let written = [
+        "snap!(r) === snap!(self).value",
+        "snap!(r) === snap!(self).value",
+        "snap!(final!(r)) === snap!(final!(self)).value",
+    ];
+    let trait_own = [
+        "Self::shows(snap!(self), snap!(r))",
+        "<Self as Lead>::shows(snap!(self), snap!(r))",
+        "<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r)))",
+    ];
+    let with = |[own, lent, back]: [&str; 3], main: &str| {
+        LEAD.replace("OWN", own)
+            .replace("LENT", lent)
+            .replace("BACK", back)
+            + main
+    };
+    for (name, forms) in [("unfolded", unfolded), ("written", written)] {
+        w.write("main.prvb", with(forms, main));
+        let out = w.run(&["run", "main.prvb"]);
+        assert!(out.status.success(), "{name}: {}", text(&out));
+    }
+
+    // The trait's own form says nothing about `h.value` to a caller.
+    w.write("main.prvb", with(trait_own, main));
+    let hidden = w.run(&["check", "main.prvb"]);
+    assert!(!hidden.status.success());
+    assert!(text(&hidden).contains("cannot prove"), "{}", text(&hidden));
+
+    // Another contract is refused, at the entry that differs.
+    let stale = "snap!(final!(r)) === snap!(self).value";
+    let stale_call = "unfold!(<Self as Lead>::shows(snap!(self), snap!(final!(r))))";
+    for (name, forms, at) in [
+        (
+            "other-own",
+            ["snap!(r) === snap!(r)", unfolded[1], unfolded[2]],
+            "@(snap!(r) === snap!(r))",
+        ),
+        (
+            "other-lent",
+            [unfolded[0], "snap!(r) === snap!(r)", written[2]],
+            "@(snap!(r) === snap!(r))",
+        ),
+        ("stale", [unfolded[0], unfolded[1], stale], stale),
+        (
+            "stale-call",
+            [unfolded[0], unfolded[1], stale_call],
+            stale_call,
+        ),
+    ] {
+        w.write("main.prvb", with(forms, "fn main() -> u32 { 0 }"));
+        let out = w.run(&["check", "main.prvb"]);
+        assert!(!out.status.success(), "{name}");
+        let out = text(&out);
+        assert!(
+            out.contains("the guarantee does not match the trait declaration"),
+            "{name}: {out}"
+        );
+        assert!(out.contains(at), "{name}: {out}");
+    }
 }

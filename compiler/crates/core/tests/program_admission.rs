@@ -19,9 +19,11 @@ fn read(st: &mut Store, value: Value) -> c::Program {
 fn rejected(value: Value, reason: &str) {
     let mut st = c::new_store();
     let p = read(&mut st, value).after(c::prelude());
-    let error = c::check::check_program(&mut st, &p)
-        .unwrap_err()
-        .to_string();
+    refused(&mut st, &p, reason);
+}
+
+fn refused(st: &mut Store, p: &c::Program, reason: &str) {
+    let error = c::check::check_program(st, p).unwrap_err().to_string();
     assert!(error.contains(reason), "{error}");
 }
 
@@ -156,12 +158,12 @@ fn slice_length_and_its_proof_use_the_checked_target() {
             let body = p["bodies"].as_array_mut().unwrap().last_mut().unwrap();
             assert_eq!(body[0], "main");
             body[1]["var"]["ty"]["int"]["width"] = json!(width);
+            let mut st = c::new_store();
+            let p = read(&mut st, p).complete_after(&mut st, c::prelude());
             if target == width {
-                let mut st = c::new_store();
-                let p = read(&mut st, p).after(c::prelude());
                 c::check::check_program(&mut st, &p).unwrap();
             } else {
-                rejected(p, "core.check.assign");
+                refused(&mut st, &p, "core.check.assign");
             }
         }
     }
@@ -176,7 +178,7 @@ fn cached_library_requires_its_declarations_and_store() {
     let mut fixture: Value = serde_json::from_str(include_str!(
         "../../../../litmus-chapter13/sequence-contents-a-slice-s-len-is-its-list-s-length.accept.json"
     )).unwrap();
-    let mut base = read(&mut st, fixture["program"].take()).after(c::prelude());
+    let mut base = read(&mut st, fixture["program"].take()).complete_after(&mut st, c::prelude());
     c::check::check_program(&mut st, &base).unwrap();
     base.freeze();
     let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
@@ -449,20 +451,20 @@ fn a_changed_initializer_requires_declaration_validation_before_publication() {
     p["erasedFns"] = json!([]);
     p["fns"] = json!([]);
     for init in [
-        json!({"bool":{"value":true}}),
-        json!("unit"),
-        json!({"bool":{"value":false}}),
+        json!({"const":{"c":{"bool":{"value":true}}}}),
+        json!({"const":{"c":"unit"}}),
+        json!({"const":{"c":{"bool":{"value":false}}}}),
     ] {
         p["statics"] = json!([
-            {"name":"unchanged", "ty":"bool", "init":{"bool":{"value":true}}},
+            {"name":"unchanged", "ty":"bool", "init":{"const":{"c":{"bool":{"value":true}}}}},
             {"name":"flag", "ty":"bool", "init":init}
         ]);
         let current = read(&mut st, p.clone()).after(c::prelude());
         let cold = c::check::check_program(&mut st, &current);
-        assert_eq!(cold.is_err(), init == "unit");
+        assert_eq!(cold.is_err(), init["const"]["c"] == "unit");
         let result = live.check(&mut st, &current, 2);
         assert_eq!(result.map(|_| ()), cold);
-        if init == "unit" {
+        if init["const"]["c"] == "unit" {
             continue;
         }
         if let Some(delta) = live.changes() {
@@ -564,7 +566,12 @@ fn live_search_can_read_a_static_that_the_body_does_not_name() {
             goal: &c::LogicalTy,
         ) -> Option<c::Tm> {
             let d = context.static_decl("enabled")?;
-            if matches!(d.init, c::Const::Bool { value: true }) {
+            if matches!(
+                d.init,
+                c::Datum::Const {
+                    c: c::Const::Bool { value: true }
+                }
+            ) {
                 Intro.solve(context, st, l, goal)
             } else {
                 None
@@ -592,8 +599,8 @@ fn live_search_can_read_a_static_that_the_body_does_not_name() {
         (false, false, 2, 0),
     ] {
         p["statics"] = json!([
-            {"name":"enabled","ty":"bool","init":{"bool":{"value":enabled}}},
-            {"name":"other","ty":"bool","init":{"bool":{"value":unrelated}}}
+            {"name":"enabled","ty":"bool","init":{"const":{"c":{"bool":{"value":enabled}}}}},
+            {"name":"other","ty":"bool","init":{"const":{"c":{"bool":{"value":unrelated}}}}}
         ]);
         let mut current = read(&mut st, p.clone()).after(c::prelude());
         let mut control = current.clone();
@@ -917,7 +924,7 @@ fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
         (json!("client"), false),
     ] {
         p["fns"][main][1]["module"] = caller;
-        let full = read(&mut st, p.clone()).after(c::prelude());
+        let full = read(&mut st, p.clone()).complete_after(&mut st, c::prelude());
         let result = live.check(&mut st, &full, 2);
         if accepted {
             result.unwrap();
@@ -927,7 +934,7 @@ fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
         }
     }
     p["structs"][tok]["sealed"] = Value::Null;
-    let full = read(&mut st, p).after(c::prelude());
+    let full = read(&mut st, p).complete_after(&mut st, c::prelude());
     live.check(&mut st, &full, 1).unwrap();
     let kernel = c::kernel::Kernel::new(&mut st, &full);
     assert!(!kernel.destructible(&c::Ty::Bool, None));

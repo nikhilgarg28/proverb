@@ -1,17 +1,16 @@
 use std::boxed::{Box, convert_box};
 use std::mem::{layout_size, layout_align, size_of, align_of};
 use std::perm::{Heap, Abort};
-use std::alloc::Global;
 
 impl Live {
-    fn boxed(input: Box<Packet>) -> Box<Live>
+    fn boxed(input: Box<Packet, Malloc>) -> Box<Live, Malloc>
         needs(valid: @(Box::value(snap!(input)).bits.as_nat() !== 0),
               @(layout_size<Packet>() === layout_size<Live>()),
               @(layout_align<Packet>() === layout_align<Live>()))
     {
         let src = Box::value(snap!(input));
         let legal = Live::legal(src, valid);
-        convert_box<Packet, Packet, Live, Global>(input) # (legal, _, _)
+        convert_box<Packet, Packet, Live, Malloc>(input) # (legal, _, _)
     }
 }
 
@@ -30,7 +29,9 @@ fn main() -> u32 needs(Heap, Abort) {
             let al: @(layout_align<Packet>() === layout_align<Live>()) = _;
             let history: Nat -> Prop = |i: Nat| i === 42;
             let packet = Packet { bits: 42u32, history };
-            let boxed = Box::new(packet);
+            let put = snap!(packet);
+            let boxed: Box<Packet, Malloc> = Box::new(packet).or_abort();
+            let _kept: @(Box::value(snap!(boxed)) === put) = _;
             let valid: @(Box::value(snap!(boxed)).bits.as_nat() !== 0) = _;
             let live = Live::boxed(boxed) # (valid, sz, al);
             let Packet { bits, history: _history } = live.into_inner().encode();

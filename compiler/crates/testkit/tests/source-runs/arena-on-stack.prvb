@@ -6,7 +6,7 @@
 use foundation::logical;
 use foundation::logical::Nat;
 
-use std::alloc::{Allocator, Arena, Global, Issuer, Raw};
+use std::alloc::{Allocator, Arena, Issuer, Raw};
 use std::heap::{Bytes, Receipt};
 use std::mem::{INLINE, MemBlock};
 use std::ops::{abort, assert};
@@ -18,7 +18,7 @@ fn fill<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: 
     let mut list: Vec<u32, A> = Vec::new();
     let mut i: u32 = 0;
     while i < count {
-        assert(list.try_push(i).is_ok());
+        assert(list.push(i).is_ok());
         i = i + 1;
     }
     let mut sum: u32 = 0;
@@ -39,13 +39,13 @@ fn work() -> bool needs(&Heap, &Abort) {
         let align: Nat = Bytes::block_align(snap!(raw.bytes));
         let from: @(issuer === Issuer::Direct(INLINE)) = _;
         let of: @(align === 4096) = _;
-        let (k, arena) = Arena::start_in(raw, 1048576, 4096, Global {});
+        let (k, arena) = Arena::start_in(raw, 1048576, 4096, Malloc {});
         let source: @(k.source === Issuer::Direct(INLINE)) = logical::trans(_, from);
         let whole: @(k.align === 4096) = logical::trans(_, of);
         let mut arena = arena;
-        let small = fill<Arena<k>>(1000);
+        let small = fill<Arena<k, Malloc>>(1000);
         // more than the page holds
-        let large = fill<Arena<k>>(140000);
+        let large = fill<Arena<k, Malloc>>(140000);
         if !arena.is_unused() {
             abort()
         }

@@ -1,0 +1,18 @@
+//~ question: May a crate name its own C allocator by a type that another crate declares?
+//~ spec: mem.alloc.origin, env.fresh
+//~ rfc: 0143
+
+use foundation::corp::{AllocId, Fresh};
+use foundation::mem::Loc;
+use std::ffi::c_void;
+
+const POOL: AllocId = AllocId::of<Malloc>();
+
+use "pool.h" {
+    trusted "takes back a block"
+    fn pool_put<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 64, 16, POOL>); //~ error[P0290]: names a type of another crate
+}
+
+fn main() {}
+
+//~ if-run: a block from malloc could reach pool_put, which knows nothing of it

@@ -807,10 +807,6 @@ impl World {
         .find(|name| self.is_lang(id, name))
     }
 
-    pub fn is_model_relation(&self, id: ItemId) -> bool {
-        self.model_relation(id).is_some()
-    }
-
     /// Whether an item is the language item `name` (`mod.std.lang`).
     pub fn is_lang(&self, id: ItemId, name: &str) -> bool {
         self.lang_item(name) == Some(id)
@@ -1050,7 +1046,7 @@ impl World {
                                 .spec_blocks
                                 .get(&item.file)
                                 .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
-                            && open_item(&spec.parsed, item.node)
+                            && open_item(&spec.parsed, item.node, self.in_std(module))
                     });
                 if open.is_none()
                     && let Some(&spec_item) = self.modules[module.0 as usize]
@@ -1208,7 +1204,10 @@ impl World {
                 .spec_blocks
                 .get(&item.file)
                 .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
-            || !open_declaration(self.files[item.file.0 as usize].parsed.tree.node(item.node))
+            || !open_declaration(
+                self.files[item.file.0 as usize].parsed.tree.node(item.node),
+                self.in_std(self.files[item.file.0 as usize].module),
+            )
         {
             return None;
         }
@@ -1385,15 +1384,19 @@ pub fn is_perm_record(item: Node<'_>) -> bool {
 /// Whether a declaration written directly in a spec is open
 /// (`mod.spec.items`): a function with no body, or a struct whose field list
 /// ends in `..`. A function of a C import block is complete.
-fn open_item(parsed: &Parsed, node: u32) -> bool {
+fn open_item(parsed: &Parsed, node: u32, in_std: bool) -> bool {
     let root = parsed.tree.root();
-    root.children().any(|c| c.index() == node) && open_declaration(parsed.tree.node(node))
+    root.children().any(|c| c.index() == node) && open_declaration(parsed.tree.node(node), in_std)
 }
 
-/// Whether a declaration of a spec is open, wherever it is written.
-pub(crate) fn open_declaration(n: Node<'_>) -> bool {
+/// Whether a declaration of a spec is open, wherever it is written. In
+/// `std`, a function marked `trusted` is complete without a body
+/// (`mod.std.trusted`).
+pub fn open_declaration(n: Node<'_>, in_std: bool) -> bool {
     match n.kind() {
-        Kind::FnItem => n.child(Kind::Block).is_none(),
+        Kind::FnItem => {
+            n.child(Kind::Block).is_none() && !(in_std && n.child(Kind::TrustedNote).is_some())
+        }
         Kind::StructItem => n
             .child(Kind::FieldList)
             .is_some_and(|list| list.child(Kind::Elided).is_some()),

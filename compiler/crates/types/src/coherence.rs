@@ -60,10 +60,25 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
         Kind::Prop => (Head::Prop, vec![]),
         Kind::Proof => (Head::Proof, vec![]),
         Kind::Arrow(a, b) => (Head::Arrow, vec![a, b]),
-        Kind::FnPtr(l, r, ext) => (
-            Head::FnPtr(ext),
-            (0..i.len(l)).map(|n| i.at(l, n)).chain([r]).collect(),
-        ),
+        // One implementation for `fn(&P)` and one for `fn() needs(&P)` would
+        // be for one type of the core, whose pointers have the entries as
+        // their last parameters and results.
+        Kind::FnPtr(l, r, ext) => {
+            let mut inputs = Vec::with_capacity(i.len(l) + 1);
+            let mut results = vec![pattern(sigs, i, r)?];
+            for t in (0..i.len(l)).map(|n| i.at(l, n)) {
+                match i.kind(t) {
+                    Kind::Entry(t, true) => results.push(pattern(sigs, i, t)?),
+                    Kind::Entry(t, false) => inputs.push(pattern(sigs, i, t)?),
+                    _ => inputs.push(pattern(sigs, i, t)?),
+                }
+            }
+            inputs.push(match results.len() {
+                1 => results.remove(0),
+                _ => Pattern::Node(Head::Tuple, results),
+            });
+            return Some(Pattern::Node(Head::FnPtr(ext), inputs));
+        }
         Kind::Lent(t, m) => (Head::Lent(m), vec![t]),
         Kind::Std(s, l) => (Head::Std(s), (0..i.len(l)).map(|n| i.at(l, n)).collect()),
         Kind::Associated(tr, _, l, _) if Some(tr) == sigs.model_trait && i.len(l) == 1 => {
@@ -225,39 +240,13 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
         return None;
     }
 
-    // The structural model of a local record belongs to its declaring
-    // crate. A custom Model implementation can select a foreign type.
-    if world.is_model_relation(trait_id)
-        && let Kind::Associated(model, _, list, _) = sigs.interner.global_kind(imp.self_ty)
-        && world.is_lang(model, "model")
-        && let [of] = sigs.interner.global_list(list)
-        && let Kind::Adt(id, _) = sigs.interner.global_kind(*of)
-        && world.module(world.item(id).module).package == owning_crate
-        && !sigs.impls.iter().any(|other| {
-            matches!(other.interface, Some((Def::Item(t), _)) if t == model)
-                && matches!(sigs.interner.global_kind(other.self_ty), Kind::Adt(other_id, _) if other_id == id)
-        })
-    {
-        return None;
-    }
-
     let args = imp.interface_args.as_ref()?;
     let mut uncovered = None;
     let mut local = None;
-    // `ModelOf<S<..>>` is `S`'s model, so it is local where `S` is
-    // (RFC 0072 impls on structural models)
-    let model = world.lang_item("model");
-    let unwrap_model = |ty: Ty| match sigs.interner.global_kind(ty) {
-        Kind::Associated(t, _, args, _) if Some(t) == model => sigs
-            .interner
-            .global_list(args)
-            .first()
-            .copied()
-            .unwrap_or(ty),
-        _ => ty,
-    };
     for ty in std::iter::once(imp.self_ty).chain(args.iter().copied()) {
-        let ty = unwrap_model(ty);
+        // the structural model of `S` is local exactly when `S` is, and
+        // covers parameters as `S` does
+        let ty = crate::projection::structural_source(sigs, &sigs.interner, ty).unwrap_or(ty);
         match sigs.interner.global_kind(ty) {
             Kind::Adt(id, _) if world.module(world.item(id).module).package == owning_crate => {
                 local = Some(&world.item(id).name);

@@ -1,0 +1,19 @@
+{
+  "question": "Is an operation on a constant of a type parameter rejected without a proof that it succeeds?",
+  "spec": [
+    "const.trait"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Cipher { const BLOCK: usize; }\nfn two<C: Cipher>() -> usize { C::BLOCK * 2 }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot prove that `C::BLOCK * 2` does not overflow"
+  }
+}

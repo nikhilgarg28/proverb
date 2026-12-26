@@ -103,10 +103,8 @@ fn t_closed(t: &TTm) -> bool {
 fn shape_closed(s: &TShape) -> bool {
     match s {
         TShape::Scalar { r#type } | TShape::Proof { prop: r#type } => t_closed(r#type),
-        TShape::Record { fields, .. }
-        | TShape::Enum {
-            variants: fields, ..
-        } => fields.iter().all(|(_, s)| shape_closed(s)),
+        TShape::Record { fields, .. } => fields.iter().all(|(_, s)| shape_closed(s)),
+        TShape::Named { args, .. } => args.iter().all(t_closed),
     }
 }
 
@@ -188,7 +186,13 @@ fn t_atom(t: &TTm) -> String {
 fn t_shape(s: &TShape) -> String {
     match s {
         TShape::Scalar { r#type } | TShape::Proof { prop: r#type } => t_atom(r#type),
-        TShape::Record { name, .. } | TShape::Enum { name, .. } => name.clone(),
+        TShape::Record { name, .. } => name.clone(),
+        TShape::Named { name, args } => {
+            format!(
+                "{name}{}",
+                generics(args.iter().map(t_term).collect(), vec![])
+            )
+        }
     }
 }
 
@@ -389,6 +393,18 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         Ty::Never => "!".into(),
         Ty::Param { name } => name.clone(),
         Ty::Logical { ty: a } => logical_ty(st, a),
+    }
+}
+
+fn datum(d: &Datum) -> String {
+    let all = |xs: &[Datum]| xs.iter().map(datum).collect::<Vec<_>>().join(", ");
+    match d {
+        Datum::Const { c } => constant(c),
+        Datum::Fields { xs } => format!("({})", all(xs)),
+        Datum::Variant { v, xs } => format!("{v}({})", all(xs)),
+        Datum::Array { xs } => format!("[{}]", all(xs)),
+        Datum::Repeated { x } => format!("[{}; _]", datum(x)),
+        Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
     }
 }
 
@@ -650,8 +666,8 @@ fn listed(st: &Store, xs: &[super::Listed]) -> String {
         format!(
             "[{}]",
             commas(xs.iter().map(|l| match &l.value {
-                None => format!("{} -> {}", l.place, l.var),
-                Some(t) => format!("{} -> {} := {}", l.place, l.var, term(st, t)),
+                None => format!("{} -> {}", l.shown(), l.var),
+                Some(t) => format!("{} -> {} := {}", l.shown(), l.var, term(st, t)),
             }))
         )
     }
@@ -1054,6 +1070,11 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::ReturnSystem => "return_system",
             MemOp::EnterInline => "enter_inline",
             MemOp::LeaveInline => "leave_inline",
+            MemOp::InlineBytes => "inline_bytes",
+            MemOp::InlineBlock => "inline_block",
+            MemOp::StaticMark => "static_mark",
+            MemOp::StaticStorage => "static_storage",
+            MemOp::StaticUnmark => "static_unmark",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",
@@ -1149,7 +1170,9 @@ fn struct_decl(st: &Store, s: &StructDecl) -> String {
         s.name,
         generics(
             s.type_params.iter().map(|x| ty_param(st, x)).collect(),
-            s.indices.clone()
+            (s.indices.iter())
+                .map(|(x, a)| format!("{x}: {}", logical_ty(st, a)))
+                .collect()
         ),
         commas(s.fields.iter().map(|(f, t)| format!("{f}: {}", ty(st, t))))
     )
@@ -1265,7 +1288,7 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
         if s.mutable { "mut " } else { "" },
         s.name,
         ty(st, &s.ty),
-        constant(&s.init)
+        datum(&s.init)
     )
 }
 

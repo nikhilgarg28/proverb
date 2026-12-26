@@ -1,0 +1,12 @@
+{
+  "question": "Does a caller prove a `needs` that names a constant from its value?",
+  "spec": [
+    "const.use"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const LIMIT: u32 = 100;\nfn set(x: u32) needs(@(x < LIMIT)) {}\nfn main() { set(99) }\n"
+  }
+}

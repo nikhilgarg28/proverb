@@ -6,13 +6,13 @@ use std::boxed::Box;
 use std::perm::{Abort, Heap};
 
 #[derive(!Discard)]
-struct Node { value: u32, next: Option<Box<Node>> }
+struct Node { value: u32, next: Option<Box<Node, Malloc>> }
 
-fn cons(value: u32, next: Option<Box<Node>>) -> Box<Node> needs(&Heap, &Abort) {
-    Box::new(Node { value, next })
+fn cons(value: u32, next: Option<Box<Node, Malloc>>) -> Box<Node, Malloc> needs(&Heap, &Abort) {
+    Box::new(Node { value, next }).or_abort()
 }
 
-fn free(list: Option<Box<Node>>) needs(&Heap) {
+fn free(list: Option<Box<Node, Malloc>>) needs(&Heap) {
     match list {
         Some(node) => {
             let Node { value: _, next } = node.into_inner();

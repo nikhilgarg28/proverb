@@ -325,7 +325,7 @@ fn checked_library(
     String,
 > {
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
-    let env = Env::on(checked.sigs.target).with(st, &std);
+    let env = Env::on(checked.sigs.target).with_inputs(st, &std, threads);
     let render = |(file, diagnostic): (u32, proverb_syntax::Diagnostic)| {
         let f = &resolved.world.files[file as usize];
         let source = f.source();
@@ -526,11 +526,14 @@ fn elaborate_client(
     cache: Option<crate::from_typed::Replay<'_>>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     if let Some(mut replay) = cache {
-        let env = replay.environment(st, std_env, &own);
+        let env = replay.environment(st, std_env, &own, schedule.threads);
         return after_with_workers(st, &env, &own, library, schedule, identities, Some(replay))
             .map_err(elaboration_stop);
     }
-    let env = std_env.clone().source(&own).with_inputs(st, &own);
+    let env = std_env
+        .clone()
+        .source(&own)
+        .with_inputs(st, &own, schedule.threads);
     after_with_workers(st, &env, &own, library, schedule, identities, cache)
         .map_err(elaboration_stop)
 }
@@ -538,9 +541,9 @@ fn elaborate_client(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_client_cannot_identify_allocators_by_their_implementations() {
-        let text = "use std::alloc::{Allocator, Global, System};
-            logic fn same_ids() -> @(<Global as Allocator>::id() === <System as Allocator>::id()) { _ }
+    fn a_client_cannot_identify_an_allocator_by_its_implementation() {
+        let text = "use std::alloc::{Allocator, Issuer, SYS};
+            logic fn same_ids() -> @(<Malloc as Allocator>::id() === Issuer::Direct(SYS)) { _ }
             fn main() {}";
         let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
         let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -564,7 +567,7 @@ mod tests {
             .map(|(name, _)| *name)
             .filter(|name| name.starts_with("std::alloc::impl#") && name.ends_with("::id"))
             .collect();
-        assert_eq!(wanted.len(), 3);
+        assert_eq!(wanted.len(), 2);
         loop {
             let before = wanted.len();
             for (name, d) in &std_part {
@@ -609,7 +612,9 @@ mod tests {
             .expect_err("the client used a hidden equation");
         assert_eq!(stop.diagnostic.unwrap().0.code, 312);
 
-        let same = text.replace("<System as", "<Global as");
+        let same = text
+            .replace("Issuer::Direct(SYS)", "<Malloc as Allocator>::id()")
+            .replace("Issuer, SYS", "Issuer");
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&same));
         let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -688,6 +693,11 @@ mod tests {
             .find_mut(|d| d.name.ends_with("::NoEvent"))
             .unwrap();
         decl.variants.push(("Present".into(), vec![]));
+        // its snapshot type would be another
+        let of = |c: &str| c::snaps::owner(c).is_some_and(|n| n.ends_with("::NoEvent"));
+        (inhabited.snaps.make_mut()).retain(|d| !d.name.ends_with("::NoEvent"));
+        (inhabited.inductives.make_mut()).retain(|i| !of(&i.name));
+        (inhabited.definitions.make_mut()).retain(|d| !of(&d.name));
         assert_eq!(
             c::check::check_program(st, &inhabited).unwrap_err().rule,
             Rule::CheckCase
@@ -1949,7 +1959,7 @@ logic fn pack<n: Nat>(x: Nat, counted: @(x === n)) -> Snap<Packet<n>> {
         let bad = source
             .replace("pack<n: Nat>", "pack<n: Nat, m: Nat>")
             .replace("Snap<Packet<n>>", "Snap<Packet<m>>");
-        assert!(check_example(&bad).is_err());
+        rejected_proof(&bad);
     }
 
     #[test]
@@ -2103,7 +2113,7 @@ impl Test for S {
         let different = written
             .replace("n === 7", "n === 8")
             .replace("Prop { n === 8 }", "Prop { n === 7 }");
-        assert!(check_example(&different).is_err());
+        rejected_proof(&different);
     }
 
     #[test]

@@ -575,12 +575,9 @@ pub(super) fn map_shape(
                     .map(|(j, (n, s))| Some((n.clone(), go(s, k + j as u32, f)?)))
                     .collect::<Option<_>>()?,
             },
-            c::ShapeTree::Enum { name, variants } => c::ShapeTree::Enum {
+            c::ShapeTree::Named { name, args } => c::ShapeTree::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(n, s)| Some((n.clone(), go(s, k, f)?)))
-                    .collect::<Option<_>>()?,
+                args: args.iter().map(|t| f(t, k)).collect::<Option<_>>()?,
             },
         })
     }
@@ -768,7 +765,7 @@ pub(super) fn fill_in(
 }
 
 pub(super) fn fill_with(
-    search: &search::ProofSearch,
+    search: &search::FactSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -785,7 +782,7 @@ pub(super) fn fill_with(
 /// is read at a hole or joins the context is opened ([`Walk::opened`]), and
 /// only the proof found is closed.
 struct Walk<'a, 'p> {
-    search: &'a search::ProofSearch,
+    search: &'a search::FactSearch,
     k: &'a c::kernel::Kernel<'p>,
     l: Vec<(String, c::LogicalTy)>,
     fresh: u32,
@@ -816,7 +813,7 @@ struct Walk<'a, 'p> {
 
 impl<'a, 'p> Walk<'a, 'p> {
     fn new(
-        search: &'a search::ProofSearch,
+        search: &'a search::FactSearch,
         k: &'a c::kernel::Kernel<'p>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],

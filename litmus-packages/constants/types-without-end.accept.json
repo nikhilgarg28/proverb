@@ -1,0 +1,15 @@
+{
+  "question": "May associated types grow without end if no constant is asked of them?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Level { const N: u32; type Up: Level; }\nstruct S<T> { v: T }\nstruct Unit {}\nimpl Level for Unit { const N: u32 = 0; type Up = S<Unit>; }\nimpl<T: Level> Level for S<T> { const N: u32 = 1; type Up = S<S<T>>; }\nfn above<T: Level>() -> u32 { <T::Up as Level>::N }\nfn main() -> u32 { if above<Unit>() == 1 { 0 } else { 1 } }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

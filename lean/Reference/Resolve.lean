@@ -32,7 +32,7 @@ def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
   [("Ptr", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
-   ("Phantom", "marker"), ("Ambient", "marker"),
+   ("Literal", "marker"), ("Phantom", "marker"), ("Ambient", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("snap", "logical"), ("final", "logical"),
@@ -43,9 +43,9 @@ def prelude : List (String × String) :=
   [("Option", "option"), ("Some", "option"), ("None", "option"),
    ("Result", "result"), ("Ok", "result"), ("Err", "result"),
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
-   ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
+   ("Malloc", "alloc"), ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Drop", "marker"), ("Logical", "marker"),
-   ("Phantom", "marker"), ("Closed", "marker"),
+   ("Literal", "marker"), ("Phantom", "marker"), ("Closed", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
    ("Clone", "clone"), ("Hash", "hash"), ("Debug", "fmt"),
    ("Iterator", "iter"), ("Iterate", "iter"), ("IterateMut", "iter"), ("Consume", "iter"),
@@ -356,13 +356,14 @@ def below (w : World) (m above : Nat) : Bool :=
   a.pkg == b.pkg && a.path.size < b.path.size && a.path.isPrefixOf b.path
 
 /-- Whether a declaration can be seen from a file (`mod.vis`). A private one
-is seen in the modules below its own too (`mod.vis.default`). -/
+is seen in the modules below its own too (`mod.vis.default`), also where the
+module is written as two blocks. -/
 def visible (w : World) (it : Item) (file : Nat) : Bool :=
   let fm := w.files[file]!.module
   match it.vis with
   -- A completed declaration remains visible in the spec that declares it.
   | .file => it.file == file || it.spec.any (·.1 == file) || w.below fm it.module
-  | .modl => it.module == fm
+  | .modl => it.module == fm || (w.files[it.file]!.src.block.isSome && w.below fm it.module)
   | .pkg => w.modules[it.module]!.pkg == w.modules[fm]!.pkg
   | .pub => true
 
@@ -514,11 +515,12 @@ where
 def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
   let name ← words.head?
   let wf := w.files[fi]!
-  -- the file's imports, then, in a module loaded from its module roots,
-  -- its other files' (`moduleImports`)
-  let sources := #[fi] ++ (if w.isLibrary wf.pkg then
-    ((List.range w.files.size).filter fun j => j != fi && w.files[j]!.module == wf.module).toArray
-    else #[])
+  -- the file's imports, then its module's other files': the two blocks of
+  -- a module share theirs (`mod.spec.items`), and so do the files of one
+  -- loaded from its module roots (`moduleImports`)
+  let sources := #[fi] ++ ((List.range w.files.size).filter fun j =>
+    j != fi && w.files[j]!.module == wf.module &&
+      (w.isLibrary wf.pkg || (wf.src.block.isSome && w.files[j]!.src.block.isSome))).toArray
   let imported := sources.toList.findSome? fun j =>
     let f := w.files[j]!.src
     (f.nodes 0).toList.findSome? fun n => Id.run do
@@ -1531,20 +1533,14 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
       if f.has n "For" then
         if let (some (ip, id), some (tp, td)) := (heads[0]?, heads[1]?) then
           if let Def.item i := id then interface := some i
-          -- A structural model relation belongs to the modeled type.
-          -- Only the standard crates' marked relations get this coherence rule.
+          -- A structural model belongs to the modeled type (RFC 0072).
           let mut owner := td
-          if let (.item i, .planned "logical" "ModelOf") := (c.w.canonical id, c.w.canonical td) then
-            let item := c.w.items[i]!
-            let file := c.w.files[item.file]!
-            let (af, an) := item.attributed
-            if c.w.isLibrary file.pkg &&
-                ownModelTraits.contains ((c.w.files[af]!.src.langAttr an).getD "") then
-              let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
-              if let some inner := args.back?.bind (fun a => f.child a "PathType") then
-                if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then
-                  if let some tok := (f.children seg).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t)) then
-                    if let some (_, d) := (← get).uses.reverse.find? (·.1 == tok) then owner := d
+          if let .planned "logical" "ModelOf" := c.w.canonical td then
+            let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
+            if let some inner := args.back?.bind (fun a => f.child a "PathType") then
+              if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then
+                if let some tok := (f.children seg).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t)) then
+                  if let some (_, d) := (← get).uses.reverse.find? (·.1 == tok) then owner := d
           -- a crate loaded from its module roots is checked whole, by the
           -- types (`mod.coherence`): the standard crates
           if let (some im, some tm) := (origin id, origin owner) then
@@ -1724,6 +1720,8 @@ partial def closure (n : Nat) : M Unit := do
   push
   for c in f.nodes n do
     if f.kind c == "Params" then params c "param"
+    -- what each call supplies (`fn.closure.needs`)
+    else if f.kind c == "Needs" then contract c "held"
     else visit c
   pop
 

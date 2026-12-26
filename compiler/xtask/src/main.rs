@@ -99,6 +99,9 @@ fn main() -> ExitCode {
                 .unwrap_or(2000),
         ),
         Some("diff-library") => proof_library::compare(&root),
+        Some("diff-programs") => {
+            proof_library::compare_programs(&root, flag(&args, "--only").as_deref())
+        }
         Some("diff-run") if args.iter().any(|a| a == "--fuzz") => {
             let number = |name: &str, default: u64| match flag(&args, name) {
                 None => Some(default),
@@ -174,6 +177,7 @@ fn usage() -> bool {
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
          \x20 diff-library           every logical declaration of std, proofs included, checked by Lean's kernel\n\
+         \x20 diff-programs [--only <text>]  the same for each example program that checks, after std\n\
          \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\
@@ -542,15 +546,16 @@ fn check(root: &Path) -> bool {
             };
             let all = {
                 use proverb_testkit::litmus;
-                let mut errors: Vec<_> =
-                    if number >= 300 || matches!(number, 224 | 227 | 230 | 237 | 239 | 256 | 267) {
-                        litmus::report(code).all().map(|e| e.code.clone()).collect()
-                    } else {
-                        litmus::front_end(code)
-                            .into_iter()
-                            .map(|e| e.code)
-                            .collect()
-                    };
+                let mut errors: Vec<_> = if number >= 300
+                    || matches!(number, 224 | 227 | 230 | 237 | 239 | 256 | 262 | 267 | 291)
+                {
+                    litmus::report(code).all().map(|e| e.code.clone()).collect()
+                } else {
+                    litmus::front_end(code)
+                        .into_iter()
+                        .map(|e| e.code)
+                        .collect()
+                };
                 errors.sort();
                 errors.dedup();
                 errors
@@ -636,6 +641,11 @@ fn check(root: &Path) -> bool {
     // The compiler's prelude is the specification's.
     for e in stdgen::prelude_differs(root) {
         r.error("spec/16-modules.md", e);
+    }
+
+    // The declarations the specification quotes are the library's.
+    for (chapter, e) in stdgen::quotes_differ(root) {
+        r.error(chapter, e);
     }
 
     // The decision register.

@@ -3,7 +3,61 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-26
+
+### Parts of registers and addresses as arguments (RFC 0153, accepted, not built)
+
+- The core gets a form for `rcx.u32()` as an input of an instruction, and for the address that `lea` takes
+  ([chapter 153](spec/153-proposed-asm-parts.md)). The text of an instruction names a part as `{d:32}`.
+
+### Memory behind a borrow in asm code (RFC 0149, accepted, not built)
+
+- `p.addr()` is the virtual address of a pointer, a `u64` (`mem.addr`). The pair of allocation and offset
+  that had the name becomes `p.block_addr()`, of type `BlockAddr`.
+- An instruction reads and writes memory behind a borrow, as in `rdi.at(8).mem(&n)`, with a proof that
+  the address is that of the place ([chapter 149](spec/149-proposed-asm-borrowed-memory.md)).
+
 ## 2026-12-25
+
+### C allocators named by types (RFC 0143, accepted, not built)
+
+- `AllocId::of<T>()` replaces `AllocId::named(k)`, so two packages can't name
+  one allocator by accident.
+- `Vec::push` and `Box::new` return a `Result`, over every allocator, and
+  `or_abort()` ends the program instead. `try_push` and `try_new_in` go away.
+
+### Following a type to its value (RFC 0148, accepted, not on main yet)
+
+- `x.*` is the value that a `Box`, `Ref`, `RefMut`, `Vec` or `Static` leads to, and any type can
+  implement `Deref` to do the same (`ops.deref`, `ops.deref.trait`). The prefix `*x` goes.
+- `&x` lends `x` itself. A dot and an index follow one type by themselves, as in Zig
+  (`ops.deref.explicit`, `ops.deref.dot`, `ops.deref.index`).
+
+### Arenas over any allocator (RFC 0152, accepted, on main)
+
+- `Arena<k, B>` takes its pages from any allocator `B`. Before, it needed a first page and took later ones
+  from the global heap. It can start in a page of its caller's, has a fixed
+  size over `NoPages`, and `reset` empties it for the next use (`mem.alloc.arena`).
+- A receipt's `Issuer` says who takes memory back: a C allocator, or the ledger of one written in Proverb.
+  It replaces an `AllocId` with a mark `direct` (`heap.bytes`, `mem.alloc.id`).
+- The trusted rule for two borrowed shares is One-or-two: their stakes are equal or have a valid join.
+  Validate-two, trusted before and in need of a proof that the stakes differ, follows from it (`perm.rules.validate-two.borrowed`).
+- A logical member of an implementation may name an index that the implementation's type fixes
+  (`core.check.trait`). Such a member was refused before.
+
+### Constants (RFC 0138, accepted, partly on main)
+
+- A `const` follows the same rules in a module, a function, an `impl` and a trait. A type and a contract may
+  name one, and its value may use operators, `if`, `size_of`, fields and `len()`
+  (`const.item`, `const.expr`, `const.trait`, `types.arg.const`).
+- A text constant is `const NAME: Static<str> = "north";`, passed as `&NAME.*`.
+
+### Named allocators (RFC 0139, accepted, not built)
+
+- `Malloc`, the C library's allocator, replaces `System` and `Global`, and
+  needs no import. No item names an allocator for the whole program.
+- `Box`, `Vec` and `Arena` always name their allocator.
+- A call or variable whose type nothing says is the error `P0334`.
 
 ### `by search` (RFC 0144, accepted, being built)
 
@@ -21,6 +75,12 @@ only the current rules; the history lives here.
 - Chapter 4 says that they are sugar for a longer parameter and result list, and
   that `Fungible` is the only extra requirement on an entry. No rule changes. The
   rules that differ are in `issues/contracts-differ-from-parameters.md`.
+- RFC 0135 (accepted, being built) makes five of the rules that differ behave as they do
+  for parameters and results: what a call gives leaves a block, an `if` and a `match`;
+  `final!` is allowed in a result's type; a result list may hold places and values; a
+  function with entries has a function pointer, whose type has the same `needs` and
+  `gives`; and an entry has no condition. `main`
+  keeps taking the root permissions only through `needs`.
 
 ### Tuples of places that carry proofs (RFC 0136, accepted, not built)
 
@@ -36,6 +96,20 @@ only the current rules; the history lives here.
 - An entry may be a type: `[r, &Alive<k>, @(i < n)] |x| ..`. A permission listed
   as `&T` is held while the closure lives, like any borrow, and a fact is proved
   where the closure is written.
+
+### `static mut` for every type (RFC 0128, accepted, being built)
+
+- `COUNT.acquire()` returns an `Option<StaticCell<T>>`, one linear value that
+  reads and writes the storage in place, and `COUNT.release(cell)` takes it back
+  ([chapter 128](spec/128-proposed-static-mut.md)). Before, `acquire` put a
+  permission in scope that no program could name.
+- The name of a static is a `StaticMut<T>`, so a function can take any by `&`.
+- A page is a `static mut` of type `MemBlock` that starts as `MemBlock::UNINIT`,
+  and `into_raw` and `from_raw` exchange its cell for a `Fresh` and back.
+- An initializer is a constant expression and calls no function (P0330).
+- A union may declare `Literal` if every payload has it; RFC 0052 allowed none.
+- A program with a static aligned to more than 4096, or one that hands out the
+  bytes of an empty `MemBlock`, is not built.
 
 ### Asm code in the core (RFC 0140, accepted, not built)
 
@@ -58,7 +132,7 @@ only the current rules; the history lives here.
   proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
 - A label that nothing names is reported with a warning. Before, it was an error.
 
-### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+### A Corp says who owns each stored value (RFC 0118)
 
 - `trait Corp` gets `owns` and three laws, and a store of a value that may not be
   lost asks that no other claim owns a part of the place (`corp.owns`). A program
@@ -92,7 +166,23 @@ only the current rules; the history lives here.
   No rule changes: `trust.abi.foreign` leaves their convention to the
   implementation, and `extern fn` keeps the C convention.
 
+### Any trait on the model of a struct or enum (RFC 0072, accepted, being built)
+
+- `impl<T: Ordered> Before for ModelOf<Maybe<T>>` is allowed for every trait, with
+  any type arguments, and such a model may also be a trait argument of the
+  implementation (`core.check.impl.founded`, `gen.impl.coherence`,
+  `mod.coherence.orphan`). Before, the compiler allowed it for five traits it
+  knew by name.
+
 ## 2026-12-24
+
+### A loop keeps what is known of the fields it does not write (RFC 0125, accepted, being built)
+
+- A join point and a loop list the fields written, such as `p.x`, instead of
+  the whole struct (`core.check.join`, `core.check.loop`, `elab.join`). What is
+  known of `p.y` stays known after a loop that writes only `p.x`
+  (`logic.version`). Before, the loop forgot it, and an `if` carried one fact
+  for each field it had not written.
 
 ### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)
 
@@ -247,6 +337,31 @@ only the current rules; the history lives here.
   left it out.
 - A `return` accepts the same open locals as `end` (`core.check.return`).
   It asked for "moved-out or plain", which the model never did.
+
+### The signatures of std's slices, arrays and references are in files of their own
+
+- `std::slice`, `std::array` and `std::lifetime` are now module specs
+  (RFC 0051). `api.prvb` has the types, signatures and contracts, and
+  `body.prvb` the implementation. The names and contracts are the same.
+- A trusted declaration of `std` can now stand in a spec without a body, as
+  `mod.spec.items` says. All of `std::lifetime`'s are in its `api.prvb`. The
+  compiler asked the implementation to write them.
+- A logic member of an `impl` for `[T; N]` can be declared in a spec and
+  written in the implementation. The compiler refused it with P0300.
+
+### Slice operations are methods with Rust's names
+
+- `std::slice` had 103 free functions. The ones Rust has are now methods on
+  `[T]`, with Rust's argument order: `s.last()` takes no index,
+  `s.binary_search(&k)` returns a `Result`, and callbacks go by value. Where
+  Rust returns an `Option`, they take a proof and return the value itself.
+  The other functions are gone. Indexing, `std::mem::replace` and a comparison
+  with `s.len()` say the same.
+- Element, split and bulk-write contracts promise snapshots, so a type whose
+  model leaves out a field keeps that field too.
+- A proof inside an accessor's entry that is known at once no longer rests on
+  an entry known only when the access ends (`fn.accessor.yield`). The
+  compiler rejected its own output for such a call.
 
 ### Named results are one dependent tuple (RFC 0077, accepted, being built)
 

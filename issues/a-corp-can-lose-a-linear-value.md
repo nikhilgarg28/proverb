@@ -1,7 +1,8 @@
 # A program can lose a linear value through a Corp it writes itself
 
 - **Kind:** soundness
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the build of RFC 0118 (PR #723)
 - **Blocks:** nothing
 - **Rules:** `corp.trait`, `corp.owns`, `core.sound.statement`
 
@@ -153,3 +154,10 @@ A separate session reviewed the RFC and found no way left to lose a value in
 safe code. Its findings changed the text: which values count, what no Corp can
 do any more, and what the model does and does not cover. The model now has the
 adopting and releasing of a block, which the program above starts with.
+
+### 2026-12-25, project thread "Build arenas in std"
+RFC 0118 is built. A Corp states `owns` and proves its three laws, and a store
+or write of a value that may not be lost asks that no other claim owns a part of
+the place. `litmus/machine/corp-value-unowned.reject.prvb` has a Corp that says
+no claim owns anything, as `Sink` would have to, and its last law is refused. A
+full Corp that keeps such a value runs in `testkit/tests/source-runs/own-corp.prvb`.

@@ -119,8 +119,9 @@ fn tuples(root: &Path) -> Result<String, String> {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::{PartialEquiv, TotalOrder, ModelOf, sym};\n\
-         use std::option::Option;\n",
+         use std::logical::{PartialEquiv, TotalOrder, ModelOf, subst};\n\
+         use std::option::Option;\n\
+         use std::proof::Goal;\n",
     );
     for n in 0..=TUPLE_ARITY {
         out.push('\n');
@@ -687,6 +688,108 @@ fn prelude_gains(chapter: &str) -> Names {
         .collect()
 }
 
+/// The chapters whose plain code blocks quote the library's declarations.
+const QUOTES_STD: &[&str] = &[
+    "spec/array.md",
+    "spec/index.md",
+    "spec/lifetime-projections.md",
+];
+
+/// Each public declaration that a chapter quotes and that neither `std` nor
+/// `foundation` has in the same words, with its chapter. White space, line
+/// comments and the comma after a last item do not count.
+pub fn quotes_differ(root: &Path) -> Vec<(&'static str, String)> {
+    let library: String = ["std", "foundation"]
+        .iter()
+        .flat_map(|package| crate::repo::files(&root.join(package), "prvb"))
+        .map(|path| plain(&fs::read_to_string(path).unwrap_or_default()))
+        .collect();
+    let mut out = Vec::new();
+    for &chapter in QUOTES_STD {
+        let text = fs::read_to_string(root.join(chapter)).unwrap_or_default();
+        let quoted = quoted_declarations(&text);
+        if quoted.is_empty() {
+            out.push((chapter, "quotes no declaration of the library".to_string()));
+        }
+        for declaration in quoted.iter().filter(|d| !declares(&library, d)) {
+            let first = declaration.lines().next().unwrap_or_default().trim();
+            out.push((
+                chapter,
+                format!("no declaration in std or foundation reads as `{first}` does here"),
+            ));
+        }
+    }
+    out
+}
+
+/// The text without line comments, white space and trailing commas.
+fn plain(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(|line| line.chars().filter(|c| !c.is_whitespace()))
+        .collect::<String>()
+        .replace(",)", ")")
+        .replace(",>", ">")
+        .replace(",]", "]")
+}
+
+/// Whether the library declares it: all of it for a trait, and for a
+/// function everything up to its body.
+fn declares(library: &str, declaration: &str) -> bool {
+    let wanted = plain(declaration);
+    if wanted.ends_with('}') {
+        return library.contains(&wanted);
+    }
+    let signature = wanted.trim_end_matches(';');
+    library
+        .match_indices(signature)
+        .any(|(at, _)| library[at + signature.len()..].starts_with(['{', ';']))
+}
+
+/// The public declarations in the code blocks that name no language, each
+/// from a line that starts with `pub`.
+fn quoted_declarations(chapter: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for block in chapter.split("```").skip(1).step_by(2) {
+        let Some(code) = block.strip_prefix('\n') else {
+            continue;
+        };
+        let mut rest = code;
+        while let Some(line) = rest.split_inclusive('\n').next() {
+            let mut end = line.len();
+            if line.trim_start().starts_with("pub ") {
+                end = end_of_declaration(rest);
+                out.push(rest[..end].to_string());
+            }
+            rest = &rest[end..];
+        }
+    }
+    out
+}
+
+/// Where a declaration ends: after its `;` or its braces, or, for a
+/// signature written without a `;`, at an empty line, at the end of the
+/// impl or at the end of the block.
+fn end_of_declaration(text: &str) -> usize {
+    let mut depth = 0usize;
+    for (at, c) in text.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            // the end of the impl around it
+            '}' if depth == 0 => return at,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && matches!(c, ';' | '}') {
+            return at + 1;
+        }
+        if depth == 0 && text[at..].starts_with("\n\n") {
+            return at;
+        }
+    }
+    text.len()
+}
+
 /// Where the compiler's table of the prelude and the specification's
 /// (`mod.prelude`) differ: a name each has that the other has not, or has
 /// in another module. The compiler may have the names that an accepted RFC
@@ -828,4 +931,78 @@ fn stable_iterator_methods_have_declarations_and_proverb_calls() {
         );
         assert!(calls.contains(name), "missing Proverb call for {name}");
     }
+}
+
+#[test]
+fn a_chapter_quotes_the_declarations_of_its_plain_blocks() {
+    let chapter = "\
+Text about `pub` things.
+
+```
+impl<T> [T] {
+    pub fn first(&self) -> (x: &T)
+        needs(@(0 < self.len()));
+
+    pub fn len(&self) -> usize
+}
+```
+
+```proverb
+pub fn an_example() {}
+```
+
+```
+pub trait Index<I> {
+    type Output;
+
+    fn index(&self, i: I) -> &Self::Output;
+}
+
+pub fn take(s: &[u32])
+    -> usize
+
+pub fn last()
+```
+";
+    let quoted: Vec<String> = quoted_declarations(chapter)
+        .iter()
+        .map(|d| plain(d))
+        .collect();
+    assert_eq!(
+        quoted,
+        [
+            "pubfnfirst(&self)->(x:&T)needs(@(0<self.len()));",
+            "pubfnlen(&self)->usize",
+            "pubtraitIndex<I>{typeOutput;fnindex(&self,i:I)->&Self::Output;}",
+            "pubfntake(s:&[u32])->usize",
+            "pubfnlast()",
+        ]
+    );
+}
+
+#[test]
+fn a_quote_is_the_whole_signature() {
+    let library = plain(
+        "
+        impl<T> [T] {
+            // What a caller must show.
+            pub fn first(&self) -> (x: &T)
+                needs(
+                    @(0 < self.len()),
+                )
+            {
+                self[0]
+            }
+            pub fn len(&self) -> usize gives(@(true)) { 0 }
+        }",
+    );
+    let declares = |quote| declares(&library, quote);
+    assert!(declares(
+        "pub fn first(&self) -> (x: &T) needs(@(0 < self.len()));"
+    ));
+    assert!(!declares(
+        "pub fn first(&self) -> (x: &T) needs(@(1 < self.len()));"
+    ));
+    // std promises more than the quote says
+    assert!(!declares("pub fn len(&self) -> usize;"));
 }

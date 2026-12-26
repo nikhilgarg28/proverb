@@ -3,7 +3,7 @@ import Proverb.CoreSpec.Export
 
 /-!
 `core-instances <dir>`: follow the instances (`gen.recursion`,
-`CoreSpec.Instances`) of each chapter 13 program of a directory that the rest
+`mem.block.uninit`, `CoreSpec.Instances`) of each chapter 13 program of a directory that the rest
 of Core accepts, and print one JSON line per program: its name and how many
 instances each function has, or the error. `cargo xtask lean-compare
 instances` compares these with the compiler's check.
@@ -18,8 +18,7 @@ def readJson {α : Type} [FromJson α] (path : System.FilePath) : IO α := do
 
 def main (args : List String) : IO UInt32 := do
   let [dir] := args | IO.eprintln "usage: core-instances <directory>"; return 2
-  Lean.initSearchPath (← Lean.findSysroot)
-  let env ← Lean.importModules #[{module := `Init}] {}
+  let env ← Proverb.ProofKernel.initial
   let prelude : Exported ← readJson (dir ++ "/prelude.json")
   let paths := (← System.FilePath.readDir dir).map (·.path)
     |>.filter (fun p => p.extension == some "json" && p.fileName != some "prelude.json")
@@ -27,7 +26,7 @@ def main (args : List String) : IO UInt32 := do
   -- each program independently, in parallel; the rows printed in order
   let rows ← paths.mapM fun path => IO.asTask do
     let f : Fixture ← readJson path
-    if f.error.any (·.rule != "gen.recursion") then return none
+    if f.error.any fun e => !Instances.rules.contains e.rule then return none
     let P := (f.program.after prelude).program env
     let found := match Instances.followAt P with
       | .ok count => ("instances", Json.mkObj (count.toList.map fun (g, n) => (g, toJson n)))

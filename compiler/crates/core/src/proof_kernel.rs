@@ -9,6 +9,7 @@
 pub mod corpus;
 mod inductive;
 pub use inductive::{Ctor, Inductive};
+mod linear;
 mod memo;
 mod prelude;
 mod record;
@@ -223,45 +224,27 @@ impl std::ops::Deref for Num {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct ContextId(usize);
 
-/// The binders a term is checked under, innermost last: each one's type,
-/// and its value when it is a `let` (a local definition, unfolded where
-/// reduction reaches it, as Lean's kernel does), with the identity of the
-/// context it ends.
+/// A telescope: the variables that judgements from outside may name, the
+/// outermost first. Each is a [`Node::Local`] whose level is its place
+/// here. A term that comes in with bound variables beyond its own binders
+/// means these ([`Kernel::open`]), and one that goes out is turned back
+/// ([`Kernel::close`]).
+///
+/// The rules need none of it. A variable carries its type and value, so
+/// what a term's type is, what it reduces to and what it equals depend on
+/// the term alone, and each is worked out once however the telescope grows.
 #[derive(Default)]
 struct Context {
-    // Diagnostic only. A definition can report a binding precisely if
-    // this node belongs to its leading chain of lets.
-    mismatched_let: Option<Id>,
-    entries: Vec<(Id, Option<Id>, ContextId)>,
-    /// How many entries are `let`s: with none, a term's normal form does
-    /// not depend on the context unless the term is contextual.
-    lets: usize,
+    variables: Vec<Id>,
+    /// The identity of the telescope that ends at each variable.
+    ids: Vec<ContextId>,
 }
 
 impl Context {
-    fn id(&self) -> ContextId {
-        self.entries
-            .last()
-            .map_or(ContextId::default(), |&(.., id)| id)
-    }
-    fn pop(&mut self) {
-        if let Some((_, Some(_), _)) = self.entries.pop() {
-            self.lets -= 1;
-        }
-    }
-    /// The first `n` entries: what a failed check left bound is let go.
+    /// The first `n` variables.
     fn truncate(&mut self, n: usize) {
-        while self.entries.len() > n {
-            self.pop();
-        }
-    }
-    /// The type and value of the binder of index `i`, as written there.
-    fn entry(&self, i: u32) -> Option<(Id, Option<Id>)> {
-        self.entries
-            .iter()
-            .rev()
-            .nth(i as usize)
-            .map(|&(t, v, _)| (t, v))
+        self.variables.truncate(n);
+        self.ids.truncate(n);
     }
 }
 /// A term's head, read from the store: names and numerals with their
@@ -269,7 +252,15 @@ impl Context {
 #[derive(Clone, Debug)]
 enum Node {
     Sort(u32),
+    /// A variable of a binder inside the term, by how many binders are
+    /// between. Judgements are made of terms with none that no binder of
+    /// the term binds: a binder is entered by putting a [`Node::Local`] in.
     Bound(u32),
+    /// A variable in scope: its level, its type, and its value when a `let`
+    /// binds it (a local definition, unfolded where reduction reaches it, as
+    /// Lean's kernel does). The level is above that of every variable the
+    /// type and the value name, and tells the variables of one scope apart.
+    Local(u32, Id, Option<Id>),
     Constant(Name, List),
     App(Id, Id),
     Lam(Id, Id),
@@ -385,18 +376,21 @@ struct Kernel {
     /// The text of each symbol and the value of each numeral, by symbol.
     names: Vec<Option<Arc<str>>>,
     numerals: Vec<Option<Arc<BigUint>>>,
-    /// Whether each term is contextual, by id; `None` for an id the kernel
+    /// What each term needs around it, by id; `None` for an id the kernel
     /// has not taken in yet (made in the store by Core, or held by a store
     /// below this one), which [`Kernel::take`] checks and fills.
-    contextual: Vec<Option<bool>>,
+    needs: Vec<Option<Needs>>,
     /// A successful external read with no rewriting, by term id. This
-    /// records syntax and constant visibility only. A type judgement still
-    /// depends on its telescope. Cleared on reservation and truncated to
-    /// the common prefix when changing stores.
+    /// records syntax and constant visibility only. Cleared on reservation
+    /// and truncated to the common prefix when changing stores. A term that
+    /// names a variable in scope is not kept here but in `read_open`.
     read_back: Vec<bool>,
-    // The number of outer binders needed by each term. An index of u32::MAX
-    // still needs one more binder than can be represented by an index.
-    required_binders: Vec<u64>,
+    /// The same for a term that names variables in scope, with a telescope
+    /// that holds them all: its length and its identity.
+    read_open: Memo<Id, (u32, ContextId)>,
+    /// The same for the variables alone, of terms the kernel made
+    /// ([`Kernel::stands_under`]).
+    stands: Memo<Id, (u32, ContextId)>,
     definitions: Memo<String, Admitted>,
     /// The definitions of a library checked when it was built
     /// ([`Kernel::admit_checked`]): admitted by name, and read in (their
@@ -413,34 +407,42 @@ struct Kernel {
     /// be named ([`CheckedLogicEnv::reserve`]).
     reserved: HashSet<String>,
     primitive_types: Memo<(String, Vec<u32>), Id>,
-    // Successful inference only, under the full binder telescope and reduction
-    // mode, or under none for a closed term ([`Kernel::context_of`]).
-    // Definition environments extend immutably; admitted names never change.
-    contexts: Memo<(ContextId, Id, Option<Id>), ContextId>,
-    inferred: Memo<(ContextId, Id, bool), Id>,
+    /// The identity of each telescope: of the one before its last variable,
+    /// and that variable.
+    contexts: Memo<(ContextId, Id), ContextId>,
+    /// The type of each term that was checked to have one. Definition
+    /// environments extend immutably; admitted names never change.
+    inferred: Memo<(Id, bool), Id>,
     /// The types [`Kernel::known_type`] read, keyed as `inferred` is. A
     /// term here was not checked, so `infer` never takes its answer here.
-    known_types: Memo<(ContextId, Id, bool), Id>,
-    normalized: Memo<(ContextId, Id), Id>,
+    known_types: Memo<(Id, bool), Id>,
+    normalized: Memo<Id, Id>,
     /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
     /// order asked; an error is not kept. Comparing two applications asks
     /// about their arguments several times over (before unfolding, after,
     /// and along the spine), so without this the work doubles or worse with
     /// each level of nesting.
-    compared: Memo<(ContextId, Id, Id, bool), bool>,
+    compared: Memo<(Id, Id, bool), bool>,
     // Source comparison computes primitives/beta/let while preserving the
     // compact names of sealed declarations. It must not reuse delta-reduction
     // entries from ordinary kernel checking (or populate that cache).
-    comparison_normalized: Memo<(ContextId, Id), Id>,
+    comparison_normalized: Memo<Id, Id>,
     preserve_definitions: bool,
     /// `Nat.div` and `Nat.mod` of numerals are unfolded rather than
     /// computed natively: only in tests that compare the two.
     unfold_quotients: bool,
-    shifted: Memo<(Id, u32, u32), Id>,
     /// A term with values put in for its outer binders
     /// ([`Kernel::put_values`]), by the term, the values and the binders
     /// above it.
     instantiated: Memo<(Id, Values, u32), Id>,
+    /// [`Kernel::shift`].
+    shifted: Memo<(Id, u32, u32), Id>,
+    /// The way back, keyed alike: a term with variables in scope turned
+    /// into outer binders ([`Kernel::close`]).
+    closed_over: Memo<(Id, Values, u32), Id>,
+    /// A term with the variables of `let`s from a level on replaced by
+    /// their values ([`Kernel::leave_lets`]).
+    left: Memo<(Id, u32), Id>,
     values: ValueLists,
     /// The lineage of the store the tables and caches were last filled
     /// under ([`CheckedLogicEnv::with_store`]).
@@ -448,10 +450,41 @@ struct Kernel {
     /// The number of the next context made: numbers are never reused, so
     /// a cache entry of a context forgotten is never found again.
     next_context: usize,
-    /// The ids `contextual` and `read_back` were filled at since
+    /// The ids `needs` and `read_back` were filled at since
     /// [`Kernel::mark`].
     filled: Option<Vec<usize>>,
     read: Option<Vec<usize>>,
+    /// Diagnostic only: the `let` whose value was last found not to have
+    /// its type, and how many binders it is under in the term whose
+    /// inference failed. Each binder that the failure passes on its way out
+    /// is added, so a definition can report the `let` as it was written.
+    mismatched_let: Option<(Id, u32)>,
+}
+
+/// What a term needs around it to mean something.
+#[derive(Clone, Copy, Default)]
+struct Needs {
+    /// The number of outer binders. An index of u32::MAX still needs one
+    /// more binder than can be represented by an index.
+    binders: u64,
+    /// One more than the highest level of a variable in scope it names,
+    /// counting those its variables' types and values name; 0 for none.
+    level: u32,
+}
+
+impl Needs {
+    fn and(self, other: Needs) -> Needs {
+        Needs {
+            binders: self.binders.max(other.binders),
+            level: self.level.max(other.level),
+        }
+    }
+    fn under_binder(self) -> Needs {
+        Needs {
+            binders: self.binders.saturating_sub(1),
+            ..self
+        }
+    }
 }
 impl Kernel {
     /// Note what the tables take in from here on, for [`Self::back`].
@@ -468,9 +501,13 @@ impl Kernel {
         self.normalized.mark();
         self.comparison_normalized.mark();
         self.compared.mark();
-        self.shifted.mark();
+        self.closed_over.mark();
+        self.left.mark();
+        self.read_open.mark();
+        self.stands.mark();
         self.values.index.mark();
         self.instantiated.mark();
+        self.shifted.mark();
     }
 
     /// Take back all the tables took in since [`Self::mark`]. Every answer
@@ -480,8 +517,8 @@ impl Kernel {
     /// stay, and no number is used again.
     fn back(&mut self) {
         for at in self.filled.take().into_iter().flatten() {
-            if let Some(contextual) = self.contextual.get_mut(at) {
-                *contextual = None;
+            if let Some(needs) = self.needs.get_mut(at) {
+                *needs = None;
             }
         }
         for at in self.read.take().into_iter().flatten() {
@@ -499,16 +536,20 @@ impl Kernel {
         self.normalized.back();
         self.comparison_normalized.back();
         self.compared.back();
-        self.shifted.back();
+        self.closed_over.back();
+        self.left.back();
+        self.read_open.back();
+        self.stands.back();
         self.values.index.back();
         self.instantiated.back();
+        self.shifted.back();
     }
 
     /// Forget every table entry and cached result that names a node past
     /// the first `nodes` or a symbol past the first `syms`.
     fn forget_past(&mut self, (nodes, syms, _): (u32, u32, u32)) {
         let n = nodes as usize;
-        if self.contextual.len() <= n && self.names.len() <= syms as usize {
+        if self.needs.len() <= n && self.names.len() <= syms as usize {
             return;
         }
         // a checked definition read in past what is kept is read in again
@@ -526,9 +567,8 @@ impl Kernel {
         }
         self.inductives.forget_past(nodes);
         self.inductive_types.forget_past(nodes);
-        self.contextual.truncate(n);
+        self.needs.truncate(n);
         self.read_back.truncate(n);
-        self.required_binders.truncate(n);
         self.names.truncate(syms as usize);
         self.numerals.truncate(syms as usize);
         self.primitive_types.forget_past(nodes);
@@ -538,20 +578,21 @@ impl Kernel {
         self.normalized.forget_past(nodes);
         self.comparison_normalized.forget_past(nodes);
         self.compared.forget_past(nodes);
-        self.shifted.forget_past(nodes);
+        self.closed_over.forget_past(nodes);
+        self.left.forget_past(nodes);
+        self.read_open.forget_past(nodes);
+        self.stands.forget_past(nodes);
         self.values.index.forget_past(nodes);
         self.instantiated.forget_past(nodes);
+        self.shifted.forget_past(nodes);
     }
 
-    fn bind(&mut self, context: &mut Context, domain: Id) {
-        self.bind_entry(context, domain, None);
-    }
-    /// Enter the body of `let x: ty = value`: `x` stands for `value`.
-    fn bind_let(&mut self, context: &mut Context, ty: Id, value: Id) {
-        self.bind_entry(context, ty, Some(value));
-    }
-    fn bind_entry(&mut self, context: &mut Context, ty: Id, value: Option<Id>) {
-        let key = (context.id(), ty, value);
+    /// Extend `context` by a variable of type `ty`, with `value` where a
+    /// `let` binds it.
+    fn bind(&mut self, context: &mut Context, ty: Id, value: Option<Id>) -> Result<()> {
+        let level = u32::try_from(context.variables.len()).map_err(|_| "too many variables")?;
+        let variable = self.local(level, ty, value)?;
+        let key = (context.ids.last().copied().unwrap_or_default(), variable);
         let id = match self.contexts.get(&key) {
             Some(&id) => id,
             None => {
@@ -561,16 +602,29 @@ impl Kernel {
                 id
             }
         };
-        context.entries.push((ty, value, id));
-        if value.is_some() {
-            context.lets += 1;
+        context.variables.push(variable);
+        context.ids.push(id);
+        Ok(())
+    }
+    /// The variable in scope of this level, type and value.
+    fn local(&mut self, level: u32, ty: Id, value: Option<Id>) -> Result<Id> {
+        let around = value.map_or(self.needs(ty), |v| self.needs(ty).and(self.needs(v)));
+        if around.binders > 0 || around.level > level {
+            return Err("a variable's type names what is not in scope before it".into());
         }
+        level.checked_add(1).ok_or("too many variables")?;
+        Ok(self.intern(Node::Local(level, ty, value)))
     }
 
     fn node(&self, id: Id) -> Node {
         match self.store.view(id) {
             View::Sort { level } => Node::Sort(level),
             View::Bound { index } => Node::Bound(index),
+            View::Local {
+                level,
+                r#type,
+                value,
+            } => Node::Local(level, r#type, value),
             View::Constant { name, levels } => Node::Constant(self.name_of(name), levels),
             View::App { r#fn, arg } => Node::App(r#fn, arg),
             View::Lam { domain, body } => Node::Lam(domain, body),
@@ -635,23 +689,30 @@ impl Kernel {
     fn levels(&self, l: List) -> Vec<u32> {
         self.store.items(l)
     }
-    fn binders(&self, id: Id) -> u64 {
-        self.required_binders[id.0 as usize]
+    fn needs(&self, id: Id) -> Needs {
+        self.needs[id.0 as usize].expect("a term the kernel has taken in")
     }
-    fn is_contextual(&self, id: Id) -> bool {
-        self.contextual[id.0 as usize].expect("a term the kernel has taken in")
+    fn binders(&self, id: Id) -> u64 {
+        self.needs(id).binders
+    }
+    /// The first level above every variable in scope that `id` names.
+    fn level(&self, id: Id) -> u32 {
+        self.needs(id).level
     }
     /// Whether the kernel has taken `id` in: checked it and filled its
     /// tables.
     fn taken(&self, id: Id) -> bool {
-        self.contextual
-            .get(id.0 as usize)
-            .is_some_and(Option::is_some)
+        self.needs.get(id.0 as usize).is_some_and(Option::is_some)
     }
     fn intern(&mut self, n: Node) -> Id {
         let view = match &n {
             Node::Sort(level) => View::Sort { level: *level },
             Node::Bound(index) => View::Bound { index: *index },
+            Node::Local(level, r#type, value) => View::Local {
+                level: *level,
+                r#type: *r#type,
+                value: *value,
+            },
             Node::Constant(name, levels) => View::Constant {
                 name: name.sym,
                 levels: *levels,
@@ -684,50 +745,32 @@ impl Kernel {
     /// Fill the tables of `i`, whose head is `n` and whose parts the kernel
     /// has taken in.
     fn fill(&mut self, i: Id, n: &Node) {
-        if let Node::Constant(name, _) = n {
-            // whether it is contextual depends on its definition's value;
-            // a checked library read in fails only if its build was wrong,
-            // and the constant is then unknown where it is used
-            let _ = self.read_in(name);
-        }
-        let binders = |id: Id| self.binders(id);
-        let required = match &n {
-            Node::Bound(index) => u64::from(*index) + 1,
-            Node::App(function, argument) => binders(*function).max(binders(*argument)),
+        let of = |id: Id| self.needs(id);
+        let needs = match n {
+            Node::Bound(index) => Needs {
+                binders: u64::from(*index) + 1,
+                level: 0,
+            },
+            // what its type and value name is below its level
+            Node::Local(level, ..) => Needs {
+                binders: 0,
+                level: *level + 1,
+            },
+            Node::App(function, argument) => of(*function).and(of(*argument)),
             Node::Lam(domain, body) | Node::Pi(domain, body) => {
-                binders(*domain).max(binders(*body).saturating_sub(1))
+                of(*domain).and(of(*body).under_binder())
             }
-            Node::Let(ty, value, body) => binders(*ty)
-                .max(binders(*value))
-                .max(binders(*body).saturating_sub(1)),
-            Node::Sort(_) | Node::Constant(..) | Node::Nat(_) => 0,
-        };
-        let contextual = match &n {
-            Node::Constant(name, _) => {
-                *name == "Eq.rec"
-                    || self
-                        .definitions
-                        .get(name.as_str())
-                        .is_some_and(|d| !d.opaque && self.is_contextual(d.value))
-            }
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                self.is_contextual(*a) || self.is_contextual(*b)
-            }
-            Node::Let(a, b, c) => {
-                self.is_contextual(*a) || self.is_contextual(*b) || self.is_contextual(*c)
-            }
-            _ => false,
+            Node::Let(ty, value, body) => of(*ty).and(of(*value)).and(of(*body).under_binder()),
+            Node::Sort(_) | Node::Constant(..) | Node::Nat(_) => Needs::default(),
         };
         let at = i.0 as usize;
-        if self.contextual.len() <= at {
-            self.contextual.resize(at + 1, None);
-            self.required_binders.resize(at + 1, 0);
+        if self.needs.len() <= at {
+            self.needs.resize(at + 1, None);
         }
         if let Some(filled) = &mut self.filled {
             filled.push(at);
         }
-        self.contextual[at] = Some(contextual);
-        self.required_binders[at] = required;
+        self.needs[at] = Some(needs);
     }
     /// Whether `name` is a constant the environment knows, at `levels`
     /// universe levels.
@@ -760,13 +803,28 @@ impl Kernel {
     /// checks a tree, and fill its tables. An interned node can predate
     /// reservation of a constructor. Only a successful read since the
     /// last reservation can stand in for visiting its children again.
-    fn take(&mut self, id: Id) -> Result<Id> {
-        self.take_node(id, &mut HashMap::default())
+    ///
+    /// The variables in scope that it names must be those of `context`: a
+    /// variable is taken at its word on its type and value, which were
+    /// checked when the telescope took it in.
+    fn take(&mut self, context: &Context, id: Id) -> Result<Id> {
+        let id = self.take_node(context, id, &mut HashMap::default())?;
+        self.open(context, id)
     }
 
-    fn take_node(&mut self, id: Id, rewritten: &mut HashMap<Id, Id>) -> Result<Id> {
+    fn take_node(
+        &mut self,
+        context: &Context,
+        id: Id,
+        rewritten: &mut HashMap<Id, Id>,
+    ) -> Result<Id> {
         let at = id.0 as usize;
         if self.read_back.get(at) == Some(&true) {
+            return Ok(id);
+        }
+        if let Some(&(length, telescope)) = self.read_open.get(&id)
+            && context.ids.get(length as usize - 1) == Some(&telescope)
+        {
             return Ok(id);
         }
         if !rewritten.is_empty()
@@ -774,10 +832,15 @@ impl Kernel {
         {
             return Ok(out);
         }
-        let result = self.read_node(id, rewritten)?;
+        let result = self.read_node(context, id, rewritten)?;
         // A noncanonical numeral can change every enclosing node. Never
         // return the original id on a later visit in that case.
-        if result == id {
+        if result == id && self.level(id) > 0 {
+            // all of its variables were found among the first ones
+            let length = self.level(id);
+            let telescope = context.ids[length as usize - 1];
+            self.read_open.insert(id, (length, telescope));
+        } else if result == id {
             if at >= self.read_back.len() {
                 self.read_back.resize(at + 1, false);
             }
@@ -793,14 +856,25 @@ impl Kernel {
         Ok(result)
     }
 
-    fn read_node(&mut self, id: Id, rewritten: &mut HashMap<Id, Id>) -> Result<Id> {
+    fn read_node(
+        &mut self,
+        context: &Context,
+        id: Id,
+        rewritten: &mut HashMap<Id, Id>,
+    ) -> Result<Id> {
         let Some(view) = self.store.kernel_view(id) else {
             return Err("a term of the logic that is not of the kernel".into());
         };
-        let mut child = |id| self.take_node(id, rewritten);
+        let mut child = |id| self.take_node(context, id, rewritten);
         let node = match view {
             View::Sort { level } => Node::Sort(level),
             View::Bound { index } => Node::Bound(index),
+            View::Local { level, .. } => {
+                return match context.variables.get(level as usize) {
+                    Some(&variable) if variable == id => Ok(id),
+                    _ => Err("unbound logical variable".into()),
+                };
+            }
             View::Constant { name, levels } => {
                 let text = self.store.name(name);
                 self.check_constant(text, self.store.items(levels).len())?;
@@ -855,12 +929,46 @@ impl Kernel {
         }
         Ok(id)
     }
+    /// That the variables in scope that `id`, a term the kernel has taken
+    /// in or made, names are those of `context`.
+    fn stands_under(&mut self, context: &Context, id: Id) -> Result<()> {
+        let length = self.level(id);
+        if length == 0 {
+            return Ok(());
+        }
+        let Some(&telescope) = context.ids.get(length as usize - 1) else {
+            return Err("unbound logical variable".into());
+        };
+        let here = Some(&(length, telescope));
+        if self.stands.get(&id) == here || self.read_open.get(&id) == here {
+            return Ok(());
+        }
+        match self.node(id) {
+            Node::Local(level, ..) => {
+                if context.variables[level as usize] != id {
+                    return Err("unbound logical variable".into());
+                }
+            }
+            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                self.stands_under(context, a)?;
+                self.stands_under(context, b)?;
+            }
+            Node::Let(t, v, b) => {
+                self.stands_under(context, t)?;
+                self.stands_under(context, v)?;
+                self.stands_under(context, b)?;
+            }
+            Node::Sort(_) | Node::Bound(_) | Node::Constant(..) | Node::Nat(_) => {}
+        }
+        self.stands.insert(id, (length, telescope));
+        Ok(())
+    }
     fn input_shared(&mut self, t: &SharedTerm) -> Result<Id> {
         if !t.is_stored() {
             return self.input(t);
         }
         let id = t.intern(&mut self.store)?;
-        self.take(id)
+        self.take(&Context::default(), id)
     }
     fn input(&mut self, t: &Term) -> Result<Id> {
         let node = match t {
@@ -892,6 +1000,9 @@ impl Kernel {
         match &self.node(e) {
             Node::Sort(level) => Term::Sort { level: *level },
             Node::Bound(index) => Term::Bound { index: *index },
+            Node::Local(..) => {
+                panic!("a term with a variable in scope is closed before it goes out")
+            }
             Node::Constant(name, levels) => Term::Constant {
                 name: name.to_string(),
                 levels: self.levels(*levels),
@@ -918,6 +1029,125 @@ impl Kernel {
             },
         }
     }
+    /// `e` as judgements are made of it: its bound variables beyond its own
+    /// binders are the innermost ones of `context`.
+    fn open(&mut self, context: &Context, e: Id) -> Result<Id> {
+        let binders = self.binders(e);
+        let Some(outer) = (context.variables.len() as u64).checked_sub(binders) else {
+            return Err("unbound logical variable".into());
+        };
+        self.instantiate(e, &context.variables[outer as usize..])
+    }
+    /// A term from outside that stands under `context`.
+    fn input_under(&mut self, context: &Context, t: &Term) -> Result<Id> {
+        let e = self.input(t)?;
+        self.open(context, e)
+    }
+    /// `e`, whose variables in scope are those of `context`, for outside.
+    fn output_under(&mut self, context: &Context, e: Id) -> Result<Term> {
+        let e = self.close(e, &context.variables, 0)?;
+        Ok(self.output(e))
+    }
+    /// The way back from [`Self::instantiate`]: `e` under binders for
+    /// `variables` (outermost first, of the levels from that of the first
+    /// one on), each turned into the bound variable. `e` itself stands under
+    /// `depth` more binders.
+    fn close(&mut self, e: Id, variables: &[Id], depth: u32) -> Result<Id> {
+        let Some(&first) = variables.first() else {
+            return Ok(e);
+        };
+        let Node::Local(from, ..) = self.node(first) else {
+            return Err("only a variable in scope can be bound".into());
+        };
+        if self.level(e) <= from {
+            return Ok(e);
+        }
+        let list = variables
+            .iter()
+            .fold(Values::NONE, |list, &v| self.values.push(list, v));
+        self.close_from(e, (variables, from, list), depth)
+    }
+    fn close_from(&mut self, e: Id, by: (&[Id], u32, Values), depth: u32) -> Result<Id> {
+        let (variables, from, list) = by;
+        if self.level(e) <= from {
+            return Ok(e);
+        }
+        if let Some(&v) = self.closed_over.get(&(e, list, depth)) {
+            return Ok(v);
+        }
+        let node = match self.node(e) {
+            Node::Local(level, ..) => {
+                // not below `from`: `e` names no higher level than its own
+                let at = (level - from) as usize;
+                if variables.get(at) != Some(&e) {
+                    return Err("a variable went out of its scope".into());
+                }
+                let inner = (variables.len() - 1 - at) as u32;
+                Node::Bound(inner.checked_add(depth).ok_or("binder index overflow")?)
+            }
+            Node::App(f, a) => Node::App(
+                self.close_from(f, by, depth)?,
+                self.close_from(a, by, depth)?,
+            ),
+            Node::Lam(a, b) => Node::Lam(
+                self.close_from(a, by, depth)?,
+                self.close_from(b, by, depth + 1)?,
+            ),
+            Node::Pi(a, b) => Node::Pi(
+                self.close_from(a, by, depth)?,
+                self.close_from(b, by, depth + 1)?,
+            ),
+            Node::Let(t, v, b) => Node::Let(
+                self.close_from(t, by, depth)?,
+                self.close_from(v, by, depth)?,
+                self.close_from(b, by, depth + 1)?,
+            ),
+            other => other,
+        };
+        let out = self.intern(node);
+        self.closed_over.insert((e, list, depth), out);
+        Ok(out)
+    }
+    /// `e` with every variable of a `let` from level `from` on replaced by
+    /// its value: what it is outside those `let`s.
+    fn leave_lets(&mut self, e: Id, from: u32) -> Result<Id> {
+        if self.level(e) <= from {
+            return Ok(e);
+        }
+        if let Some(&v) = self.left.get(&(e, from)) {
+            return Ok(v);
+        }
+        let out = match self.node(e) {
+            Node::Local(_, _, Some(value)) => self.leave_lets(value, from)?,
+            Node::Local(..) => return Err("a variable went out of its scope".into()),
+            Node::App(f, a) => {
+                let node = Node::App(self.leave_lets(f, from)?, self.leave_lets(a, from)?);
+                self.intern(node)
+            }
+            Node::Lam(a, b) => {
+                let node = Node::Lam(self.leave_lets(a, from)?, self.leave_lets(b, from)?);
+                self.intern(node)
+            }
+            Node::Pi(a, b) => {
+                let node = Node::Pi(self.leave_lets(a, from)?, self.leave_lets(b, from)?);
+                self.intern(node)
+            }
+            Node::Let(t, v, b) => {
+                let node = Node::Let(
+                    self.leave_lets(t, from)?,
+                    self.leave_lets(v, from)?,
+                    self.leave_lets(b, from)?,
+                );
+                self.intern(node)
+            }
+            _ => e,
+        };
+        self.left.insert((e, from), out);
+        Ok(out)
+    }
+    /// `e` under `amount` more binders, put in above its innermost `cutoff`.
+    /// Variables in scope do not move: this is for terms that stand under
+    /// binders as written, such as an inductive declaration's.
     fn shift(&mut self, e: Id, amount: u32, cutoff: u32) -> Result<Id> {
         if amount == 0 || u64::from(cutoff) >= self.binders(e) {
             return Ok(e);
@@ -953,7 +1183,7 @@ impl Kernel {
         Ok(value)
     }
     /// `e`, under binders for `values` (outermost first, each a term of the
-    /// context outside them all), with every one replaced by its value.
+    /// place outside them all), with every one replaced by its value.
     fn instantiate(&mut self, e: Id, values: &[Id]) -> Result<Id> {
         if self.binders(e) == 0 {
             return Ok(e);
@@ -1039,37 +1269,38 @@ impl Kernel {
         self.instantiated.insert((e, by.list, depth), out);
         Ok(out)
     }
-    /// `e`, under a chain of lets binding `values`. A projection of a pair
-    /// in sight is the part it names: the other part, and the values only it
-    /// names, are then never put in.
-    fn part_under_lets(&mut self, e: Id, values: &[Id]) -> Result<Id> {
-        let mut e = e;
+    /// `e`, under a chain of lets binding `values`, and how many of them it
+    /// is still under. A projection of a pair in sight is the part it names:
+    /// the other part, and the values only it names, are then never put in.
+    fn part_under_lets(&mut self, e: Id, values: &[Id]) -> (Id, usize) {
+        let (mut e, mut under) = (e, values.len());
         loop {
             match self.node(e) {
-                Node::Bound(i) if (i as usize) < values.len() => {
-                    let value = values[values.len() - 1 - i as usize];
-                    e = self.shift(value, i + 1, 0)?;
+                Node::Bound(i) if (i as usize) < under => {
+                    under -= 1 + i as usize;
+                    e = values[under];
                 }
                 Node::App(..) => {
                     let (head, args) = self.spine(e);
                     let at = match self.node(head) {
                         Node::Constant(n, _) if n == "PSigma.fst" => 2,
                         Node::Constant(n, _) if n == "PSigma.snd" => 3,
-                        _ => return Ok(e),
+                        _ => return (e, under),
                     };
-                    let Some(&whole) = args.get(2) else {
-                        return Ok(e);
+                    // the arguments of a projected function stay where they are
+                    let &[_, _, whole] = args.as_slice() else {
+                        return (e, under);
                     };
-                    let whole = self.part_under_lets(whole, values)?;
+                    let (whole, within) = self.part_under_lets(whole, &values[..under]);
                     let (pair, parts) = self.spine(whole);
                     if parts.len() != 4
                         || !matches!(self.node(pair), Node::Constant(n, _) if n == "PSigma.mk")
                     {
-                        return Ok(e);
+                        return (e, under);
                     }
-                    e = self.apps(parts[at], &args[3..]);
+                    (e, under) = (parts[at], within);
                 }
-                _ => return Ok(e),
+                _ => return (e, under),
             }
         }
     }
@@ -1100,31 +1331,18 @@ impl Kernel {
         }
         e
     }
-    fn whnf(&mut self, context: &mut Context, e: Id) -> Result<Id> {
-        self.whnf_until(context, e, |_, _| false)
+    fn whnf(&mut self, e: Id) -> Result<Id> {
+        self.whnf_until(e, |_, _| false)
     }
     /// [`Self::whnf`], but for a term on the way that `stop` holds of, which
     /// is returned as it is.
-    fn whnf_until(
-        &mut self,
-        context: &mut Context,
-        e: Id,
-        stop: fn(&Self, Id) -> bool,
-    ) -> Result<Id> {
-        // Under a `let`, a term that mentions a binder may reduce by
-        // unfolding it.
-        let scope = if self.is_contextual(e) || (context.lets > 0 && self.binders(e) > 0) {
-            context.id()
-        } else {
-            ContextId::default()
-        };
-        let key = (scope, e);
+    fn whnf_until(&mut self, e: Id, stop: fn(&Self, Id) -> bool) -> Result<Id> {
         let cache = if self.preserve_definitions {
             &self.comparison_normalized
         } else {
             &self.normalized
         };
-        if let Some(&v) = cache.get(&key) {
+        if let Some(&v) = cache.get(&e) {
             return Ok(v);
         }
         let mut value = e;
@@ -1139,13 +1357,11 @@ impl Kernel {
                         values.push(v);
                         body = b;
                     }
-                    let body = self.part_under_lets(body, &values)?;
-                    Some(self.instantiate_lets(body, &values)?)
+                    let (body, under) = self.part_under_lets(body, &values);
+                    Some(self.instantiate_lets(body, &values[..under])?)
                 }
-                Node::Bound(i) => match context.entry(i) {
-                    Some((_, Some(v))) => Some(self.shift(v, i + 1, 0)?),
-                    _ => None,
-                },
+                Node::Bound(_) => return Err("unbound logical variable".into()),
+                Node::Local(_, _, value) => value,
                 Node::Constant(n, _) if n == "Nat.zero" => Some(self.mk_nat(BigUint::zero())),
                 Node::Constant(n, _) => {
                     self.read_in(&n)?;
@@ -1154,13 +1370,11 @@ impl Kernel {
                         .filter(|d| !d.opaque && !self.preserve_definitions)
                         .map(|d| d.value)
                 }
-                Node::App(..) if !self.unfold_quotients => {
-                    match self.native_quotient(context, value)? {
-                        Some(v) => Some(v),
-                        None => self.whnf_app(context, value)?,
-                    }
-                }
-                Node::App(..) => self.whnf_app(context, value)?,
+                Node::App(..) if !self.unfold_quotients => match self.native_quotient(value)? {
+                    Some(v) => Some(v),
+                    None => self.whnf_app(value)?,
+                },
+                Node::App(..) => self.whnf_app(value)?,
                 Node::Sort(_) | Node::Lam(..) | Node::Pi(..) | Node::Nat(_) => None,
             };
             match next {
@@ -1173,14 +1387,14 @@ impl Kernel {
         } else {
             &mut self.normalized
         };
-        cache.insert(key, value);
+        cache.insert(e, value);
         Ok(value)
     }
     /// `Nat.div`, `Nat.mod`, `Nat.land`, `Nat.lor` or `Nat.xor` of two
     /// numerals, computed natively, when the admitted definition is the
     /// prelude's (`Admitted::native`): the same value its unfolding reaches,
     /// in one step. `n / 0` is `0` and `n % 0` is `n`.
-    fn native_quotient(&mut self, context: &mut Context, e: Id) -> Result<Option<Id>> {
+    fn native_quotient(&mut self, e: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(e);
         let Node::Constant(name, _) = self.node(head) else {
             return Ok(None);
@@ -1197,8 +1411,8 @@ impl Kernel {
         {
             return Ok(None);
         }
-        let a = self.whnf(context, args[0])?;
-        let b = self.whnf(context, args[1])?;
+        let a = self.whnf(args[0])?;
+        let b = self.whnf(args[1])?;
         let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) else {
             return Ok(None);
         };
@@ -1217,12 +1431,12 @@ impl Kernel {
     /// An application of several arguments whose head reduces to nested
     /// functions, with as many arguments put into the body as it takes, in
     /// one pass.
-    fn beta(&mut self, context: &mut Context, value: Id) -> Result<Option<Id>> {
+    fn beta(&mut self, value: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(value);
         if args.len() < 2 {
             return Ok(None);
         }
-        let mut body = self.whnf(context, head)?;
+        let mut body = self.whnf(head)?;
         let mut taken = 0;
         while taken < args.len()
             && let Node::Lam(_, b) = self.node(body)
@@ -1237,27 +1451,25 @@ impl Kernel {
         Ok(Some(self.apps(applied, &args[taken..])))
     }
     /// One step of an application: beta, or a primitive's reduction.
-    fn whnf_app(&mut self, context: &mut Context, value: Id) -> Result<Option<Id>> {
+    fn whnf_app(&mut self, value: Id) -> Result<Option<Id>> {
         let Node::App(f, a) = self.node(value) else {
             return Ok(None);
         };
-        if let Some(applied) = self.beta(context, value)? {
+        if let Some(applied) = self.beta(value)? {
             return Ok(Some(applied));
         }
-        let f = self.whnf(context, f)?;
+        let f = self.whnf(f)?;
         if let Node::Lam(_, b) = self.node(f) {
             return Ok(Some(self.instantiate(b, &[a])?));
         }
         let rebuilt = self.app(f, a);
-        Ok(
-            if let Some(reduced) = self.reduce_primitive(context, rebuilt)? {
-                Some(reduced)
-            } else if rebuilt != value {
-                Some(rebuilt)
-            } else {
-                None
-            },
-        )
+        Ok(if let Some(reduced) = self.reduce_primitive(rebuilt)? {
+            Some(reduced)
+        } else if rebuilt != value {
+            Some(rebuilt)
+        } else {
+            None
+        })
     }
     /// The `t` of `Nat.succ t` and of `Nat.add t n` for a numeral `n`, as
     /// written.
@@ -1277,28 +1489,24 @@ impl Kernel {
     /// element. They are reduced from the last one out, so that each finds
     /// the one under it reduced and the stack does not grow with their
     /// number.
-    fn whnf_summand(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+    fn whnf_summand(&mut self, e: Id) -> Result<Id> {
         let mut waiting = vec![];
         let mut under = e;
-        while let sum = self.whnf_until(context, under, |k, t| k.under_units(t).is_some())?
+        while let sum = self.whnf_until(under, |k, t| k.under_units(t).is_some())?
             && let Some(t) = self.under_units(sum)
-            && !self.sum_or_product_never_numeral(context, t)?
+            && !self.sum_or_product_never_numeral(t)?
         {
             waiting.push(under);
             under = t;
         }
         while let Some(e) = waiting.pop() {
-            self.whnf(context, e)?;
+            self.whnf(e)?;
         }
-        self.whnf(context, e)
+        self.whnf(e)
     }
     /// Constructor view of a well-typed natural, including open successors.
-    fn natural_constructor(
-        &mut self,
-        context: &mut Context,
-        value: Id,
-    ) -> Result<Option<Option<Id>>> {
-        let value = self.whnf(context, value)?;
+    fn natural_constructor(&mut self, value: Id) -> Result<Option<Option<Id>>> {
+        let value = self.whnf(value)?;
         match self.node(value) {
             Node::Nat(n) if n.is_zero() => Ok(Some(None)),
             Node::Nat(n) => Ok(Some(Some(self.mk_nat(&*n - BigUint::one())))),
@@ -1395,7 +1603,7 @@ impl Kernel {
     /// `e` is a sum or a product that does not reduce to a numeral, read off
     /// its operands. A sum is a numeral only when both operands are; a
     /// product is one only when both are, or when the second is `0`.
-    fn sum_or_product_never_numeral(&mut self, context: &mut Context, e: Id) -> Result<bool> {
+    fn sum_or_product_never_numeral(&mut self, e: Id) -> Result<bool> {
         let (head, args) = self.spine(e);
         let (Node::Constant(name, _), [a, b]) = (self.node(head), args.as_slice()) else {
             return Ok(false);
@@ -1403,11 +1611,11 @@ impl Kernel {
         if !matches!(name.as_str(), "Nat.add" | "Nat.mul") {
             return Ok(false);
         }
-        let b = self.whnf(context, *b)?;
+        let b = self.whnf(*b)?;
         match self.node(b) {
             Node::Nat(n) if n.is_zero() && name == "Nat.mul" => Ok(false),
             Node::Nat(_) => {
-                let a = self.whnf(context, *a)?;
+                let a = self.whnf(*a)?;
                 Ok(!matches!(self.node(a), Node::Nat(_)))
             }
             _ => Ok(true),
@@ -1416,42 +1624,42 @@ impl Kernel {
     /// The operands of `x * k` are such that `x` does not reduce to a numeral
     /// and `k` has a unit to take off, as written: a numeral other than `0`,
     /// or `t + n`.
-    fn open_multiple(&mut self, context: &mut Context, operands: &[Id]) -> Result<bool> {
+    fn open_multiple(&mut self, operands: &[Id]) -> Result<bool> {
         let &[x, k] = operands else {
             return Ok(false);
         };
         if self.units(k).1.is_zero() {
             return Ok(false);
         }
-        let x = self.whnf(context, x)?;
+        let x = self.whnf(x)?;
         Ok(!matches!(self.node(x), Node::Nat(_)))
     }
     /// `e` is `Nat.sub a n` where `a` reduces to neither a numeral nor a
     /// successor.
-    fn difference_of_stuck(&mut self, context: &mut Context, e: Id) -> Result<bool> {
+    fn difference_of_stuck(&mut self, e: Id) -> Result<bool> {
         let (head, args) = self.spine(e);
         if args.len() != 2 || !matches!(self.node(head), Node::Constant(n, _) if n == "Nat.sub") {
             return Ok(false);
         }
-        Ok(self.natural_constructor(context, args[0])?.is_none())
+        Ok(self.natural_constructor(args[0])?.is_none())
     }
-    fn reduce_primitive(&mut self, context: &mut Context, e: Id) -> Result<Option<Id>> {
+    fn reduce_primitive(&mut self, e: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(e);
         let Node::Constant(name, levels) = self.node(head) else {
             return Ok(None);
         };
-        if let Some(reduced) = self.reduce_recursor(context, head, &name, &args)? {
+        if let Some(reduced) = self.reduce_recursor(head, &name, &args)? {
+            return Ok(Some(reduced));
+        }
+        if let Some(reduced) = self.reduce_projection(&name, &args)? {
             return Ok(Some(reduced));
         }
         // Constructor numerals share one canonical representation.
         // Whether a sum or a product is one is read off its operands. It is
         // not reduced to find out: that would take a frame per unit of `n`
         // in `x + n` and in `(x + 1) * n`.
-        if name == "Nat.succ"
-            && args.len() == 1
-            && !self.sum_or_product_never_numeral(context, args[0])?
-        {
-            let a = self.whnf_summand(context, args[0])?;
+        if name == "Nat.succ" && args.len() == 1 && !self.sum_or_product_never_numeral(args[0])? {
+            let a = self.whnf_summand(args[0])?;
             if let Node::Nat(n) = self.node(a) {
                 return Ok(Some(self.mk_nat(&*n + BigUint::one())));
             }
@@ -1461,8 +1669,8 @@ impl Kernel {
         // out, for the same reason.
         if name == "Nat.pred"
             && args.len() == 1
-            && !self.difference_of_stuck(context, args[0])?
-            && let Some(constructor) = self.natural_constructor(context, args[0])?
+            && !self.difference_of_stuck(args[0])?
+            && let Some(constructor) = self.natural_constructor(args[0])?
         {
             return Ok(Some(match constructor {
                 Some(pred) => pred,
@@ -1470,7 +1678,7 @@ impl Kernel {
             }));
         }
         if ["Nat.add", "Nat.mul", "Nat.sub"].contains(&name.as_str()) && args.len() == 2 {
-            let b = self.whnf(context, args[1])?;
+            let b = self.whnf(args[1])?;
             if matches!(self.node(b),Node::Nat(n) if n.is_zero()) {
                 return Ok(Some(if name == "Nat.mul" {
                     self.mk_nat(BigUint::zero())
@@ -1484,9 +1692,9 @@ impl Kernel {
             let a = if !matches!(self.node(b), Node::Nat(_)) {
                 args[0]
             } else if name == "Nat.add" {
-                self.whnf_summand(context, args[0])?
+                self.whnf_summand(args[0])?
             } else {
-                self.whnf(context, args[0])?
+                self.whnf(args[0])?
             };
             if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
                 let (a, b): (&BigUint, &BigUint) = (&a, &b);
@@ -1519,7 +1727,7 @@ impl Kernel {
                     if name == "Nat.sub" {
                         return Ok(Some(self.sub_numeral(inner, offset)));
                     }
-                    let a = self.whnf(context, args[0])?;
+                    let a = self.whnf(args[0])?;
                     if let Node::Nat(c) = self.node(a) {
                         return Ok(Some(self.add_numeral(inner, &*c * offset)));
                     }
@@ -1541,7 +1749,7 @@ impl Kernel {
                     }));
                 }
             }
-            if let Some(Some(pred)) = self.natural_constructor(context, b)? {
+            if let Some(Some(pred)) = self.natural_constructor(b)? {
                 let recursive = self.apps(head, &[args[0], pred]);
                 let value = if name == "Nat.add" {
                     let succ = self.constant("Nat.succ");
@@ -1556,14 +1764,32 @@ impl Kernel {
                 return Ok(Some(value));
             }
         }
+        if name == "Lin.ok" && args.len() == 2 {
+            let (s, c) = (self.whnf(args[0])?, self.whnf(args[1])?);
+            if let (Node::Nat(s), Node::Nat(c)) = (self.node(s), self.node(c)) {
+                let ok = linear::ok(&self.name_of(s.sym), &self.name_of(c.sym));
+                return Ok(Some(self.constant(if ok {
+                    "Bool.true"
+                } else {
+                    "Bool.false"
+                })));
+            }
+        }
+        if name == "Lin.Holds" && args.len() == 1 {
+            let s = self.whnf(args[0])?;
+            if let Node::Nat(s) = self.node(s) {
+                let digits = self.name_of(s.sym);
+                return Ok(Some(self.linear_statement(&digits)));
+            }
+        }
         // The deciders of equality and order: on numerals they compute, as
         // in Lean's kernel; on constructors they take Lean's defining
         // equations (`beq 0 0 = true`, `beq 0 (n+1) = beq (n+1) 0 = false`,
         // `beq (n+1) (m+1) = beq n m`; `ble 0 m = true`, `ble (n+1) 0 =
         // false`, `ble (n+1) (m+1) = ble n m`).
         if matches!(name.as_str(), "Nat.beq" | "Nat.ble") && args.len() == 2 {
-            let a = self.whnf(context, args[0])?;
-            let b = self.whnf(context, args[1])?;
+            let a = self.whnf(args[0])?;
+            let b = self.whnf(args[1])?;
             let bool_ = |k: &mut Self, yes: bool| {
                 Ok(Some(k.constant(if yes {
                     "Bool.true"
@@ -1580,11 +1806,11 @@ impl Kernel {
                 return bool_(self, yes);
             }
             let beq = name == "Nat.beq";
-            let ca = self.natural_constructor(context, a)?;
+            let ca = self.natural_constructor(a)?;
             if !beq && ca == Some(None) {
                 return bool_(self, true);
             }
-            let cb = self.natural_constructor(context, b)?;
+            let cb = self.natural_constructor(b)?;
             match (ca, cb) {
                 (Some(None), Some(None)) => return bool_(self, true),
                 (Some(None), Some(Some(_))) => return bool_(self, false),
@@ -1603,7 +1829,7 @@ impl Kernel {
             }
         }
         if matches!(name.as_str(), "PSigma.fst" | "PSigma.snd") && args.len() >= 3 {
-            let pair = self.whnf(context, args[2])?;
+            let pair = self.whnf(args[2])?;
             let (constructor, fields) = self.spine(pair);
             if matches!(self.node(constructor),Node::Constant(n,_) if n == "PSigma.mk")
                 && fields.len() == 4
@@ -1615,20 +1841,19 @@ impl Kernel {
             }
         }
         if name == "Eq.rec" && args.len() >= 6 {
-            let proof = self.whnf(context, args[5])?;
+            let proof = self.whnf(args[5])?;
             let (constructor, fields) = self.spine(proof);
             let refl = matches!(self.node(constructor),Node::Constant(n,_) if n == "Eq.refl")
                 && fields.len() == 2;
             // Lean's proof irrelevance also permits K reduction when both
             // endpoints are definitionally equal, including eta and proof
-            // irrelevance, even if the equality proof is opaque. The
-            // context-sensitive result is never cached across telescopes.
-            if refl || self.equal(context, args[1], args[4])? {
+            // irrelevance, even if the equality proof is opaque.
+            if refl || self.equal(args[1], args[4])? {
                 return Ok(Some(self.apps(args[3], &args[6..])));
             }
         }
         if name == "Nat.le.rec" && args.len() >= 6 {
-            let proof = self.whnf(context, args[5])?;
+            let proof = self.whnf(args[5])?;
             let (constructor, fields) = self.spine(proof);
             if matches!(self.node(constructor),Node::Constant(n,_) if n == "Nat.le.refl")
                 && fields.len() == 1
@@ -1647,7 +1872,7 @@ impl Kernel {
             }
         }
         if name == "PUnit.rec" && args.len() >= 3 {
-            let value = self.whnf(context, args[2])?;
+            let value = self.whnf(args[2])?;
             // Lean's singleton record eta exposes the constructor for data
             // PUnit. Its Prop instance has proof irrelevance, but a neutral
             // proof does not trigger this data-recursion reduction.
@@ -1658,7 +1883,7 @@ impl Kernel {
             }
         }
         if name == "Int.rec" && args.len() >= 4 {
-            let integer = self.whnf(context, args[3])?;
+            let integer = self.whnf(args[3])?;
             let (constructor, fields) = self.spine(integer);
             if let [magnitude] = fields.as_slice() {
                 let branch = match self.node(constructor) {
@@ -1673,7 +1898,7 @@ impl Kernel {
             }
         }
         if name == "Bool.rec" && args.len() >= 4 {
-            let value = self.whnf(context, args[3])?;
+            let value = self.whnf(args[3])?;
             let chosen = match self.node(value) {
                 Node::Constant(n, _) if n == "Bool.false" => Some(args[1]),
                 Node::Constant(n, _) if n == "Bool.true" => Some(args[2]),
@@ -1685,7 +1910,7 @@ impl Kernel {
         }
         if name == "Nat.rec"
             && args.len() >= 4
-            && let Some(constructor) = self.natural_constructor(context, args[3])?
+            && let Some(constructor) = self.natural_constructor(args[3])?
         {
             let reduced = if let Some(predecessor) = constructor {
                 let rec = self.intern(Node::Constant(name, levels));
@@ -1708,52 +1933,38 @@ impl Kernel {
         self.primitive_types.insert(key, ty);
         Ok(ty)
     }
-    /// The context that an answer about the terms `ts` depends on: the empty
-    /// one when all are closed. The kernel reads the context only at a
-    /// variable ([`Context::entry`]), so a closed term has the same type in
-    /// each, and two closed terms are equal in all or in none.
-    fn context_of(&self, context: &Context, ts: &[Id]) -> ContextId {
-        // of a term it has not taken in, the kernel does not know the binders
-        debug_assert!(ts.iter().all(|t| self.taken(*t)));
-        if ts.iter().all(|t| self.binders(*t) == 0) {
-            ContextId::default()
-        } else {
-            context.id()
-        }
-    }
-
-    fn infer(&mut self, context: &mut Context, e: Id) -> Result<Id> {
-        let key = (self.context_of(context, &[e]), e, self.preserve_definitions);
+    fn infer(&mut self, e: Id) -> Result<Id> {
+        let key = (e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
         }
-        let ty = self.type_uncached(context, e, true)?;
+        let ty = self.type_uncached(e, true)?;
         self.inferred.insert(key, ty);
         Ok(ty)
     }
-    /// The type of `e`, which is known to have one in `context`: `infer`
+    /// The type of `e`, which is known to have one: `infer`
     /// without its checks. No argument, annotation or `let` value is
     /// compared with the type it is to have, so a large proof given to a
     /// function is not read. Of a term that has no type, the answer means
     /// nothing.
-    fn known_type(&mut self, context: &mut Context, e: Id) -> Result<Id> {
-        let key = (self.context_of(context, &[e]), e, self.preserve_definitions);
+    fn known_type(&mut self, e: Id) -> Result<Id> {
+        let key = (e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
         }
         if let Some(&ty) = self.known_types.get(&key) {
             return Ok(ty);
         }
-        let ty = self.type_uncached(context, e, false)?;
+        let ty = self.type_uncached(e, false)?;
         self.known_types.insert(key, ty);
         Ok(ty)
     }
     /// [`Self::infer`] or, not to `check`, [`Self::known_type`].
-    fn type_of(&mut self, context: &mut Context, e: Id, check: bool) -> Result<Id> {
+    fn type_of(&mut self, e: Id, check: bool) -> Result<Id> {
         if check {
-            self.infer(context, e)
+            self.infer(e)
         } else {
-            self.known_type(context, e)
+            self.known_type(e)
         }
     }
     /// The type of an application. To `check` it, each argument's type is
@@ -1761,15 +1972,14 @@ impl Kernel {
     /// into the types that follow in one pass each: putting in one argument
     /// at a time would rewrite the rest of the function's type once for
     /// every argument before it.
-    fn type_of_app(&mut self, context: &mut Context, e: Id, check: bool) -> Result<Id> {
+    fn type_of_app(&mut self, e: Id, check: bool) -> Result<Id> {
         // from the longest application under `e` whose type is known
         let mut args = vec![];
         let mut head = e;
         while let Node::App(f, a) = self.node(head) {
             args.push(a);
             head = f;
-            let scope = self.context_of(context, &[head]);
-            let key = (scope, head, self.preserve_definitions);
+            let key = (head, self.preserve_definitions);
             if self.inferred.contains_key(&key) || !check && self.known_types.contains_key(&key) {
                 break;
             }
@@ -1777,13 +1987,13 @@ impl Kernel {
         args.reverse();
         // the function's type, under the parameters of `args[put..i]`, whose
         // number is `list`
-        let mut ft = self.type_of(context, head, check)?;
+        let mut ft = self.type_of(head, check)?;
         let mut put = 0;
         let mut list = Values::NONE;
         for (i, &a) in args.iter().enumerate() {
             if !matches!(self.node(ft), Node::Pi(..)) {
                 ft = self.put_values(ft, &args[put..i], list, 0)?;
-                ft = self.whnf(context, ft)?;
+                ft = self.whnf(ft)?;
                 put = i;
                 list = Values::NONE;
             }
@@ -1792,10 +2002,10 @@ impl Kernel {
             };
             if check {
                 let domain = self.put_values(domain, &args[put..i], list, 0)?;
-                let at = self.infer(context, a)?;
-                if !self.equal(context, at, domain)? {
+                let at = self.infer(a)?;
+                if !self.equal(at, domain)? {
                     // which kind of argument, for the diagnostic only
-                    return Err(if self.sort_of(context, domain)? == 0 {
+                    return Err(if self.sort_of(domain)? == 0 {
                         WRONG_PROOF.into()
                     } else {
                         WRONG_ARGUMENT.into()
@@ -1808,15 +2018,13 @@ impl Kernel {
         self.put_values(ft, &args[put..], list, 0)
     }
 
-    fn type_uncached(&mut self, context: &mut Context, e: Id, check: bool) -> Result<Id> {
+    fn type_uncached(&mut self, e: Id, check: bool) -> Result<Id> {
         let out = match self.node(e) {
             Node::Sort(u) => self.intern(Node::Sort(
                 u.checked_add(1).ok_or("universe level overflow")?,
             )),
-            Node::Bound(i) => {
-                let (ty, _) = context.entry(i).ok_or("unbound logical variable")?;
-                self.shift(ty, i.checked_add(1).ok_or("binder index overflow")?, 0)?
-            }
+            Node::Bound(_) => return Err("unbound logical variable".into()),
+            Node::Local(_, ty, _) => ty,
             Node::Constant(n, us) => {
                 self.read_in(&n)?;
                 if let Some(d) = self.definitions.get(n.as_str()) {
@@ -1828,70 +2036,100 @@ impl Kernel {
                 }
             }
             Node::Nat(_) => self.constant("Nat"),
-            Node::App(..) => self.type_of_app(context, e, check)?,
-            Node::Lam(domain, body) => {
-                if check {
-                    self.sort_of(context, domain)?;
-                }
-                self.bind(context, domain);
-                let bt = self.type_of(context, body, check)?;
-                context.pop();
-                self.intern(Node::Pi(domain, bt))
-            }
-            Node::Pi(domain, body) => {
-                let u = self.sort_at(context, domain, check)?;
-                self.bind(context, domain);
-                let v = self.sort_at(context, body, check)?;
-                context.pop();
-                self.intern(Node::Sort(if v == 0 { 0 } else { u.max(v) }))
-            }
-            Node::Let(..) => {
-                // A let is a definition, not an arbitrary value with this
-                // type: the body is checked with the bound name standing
-                // for its checked value (unfolded where reduction reaches
-                // it), and its type has the values put in, all at once.
-                // Not substituting into the body keeps a chain of lets
-                // linear: each value is checked once, where it is bound.
-                let mut values = vec![];
-                let mut e = e;
-                let body = loop {
-                    let Node::Let(ty, value, body) = self.node(e) else {
-                        break Ok(e);
-                    };
-                    if check {
-                        let checked = self.sort_of(context, ty).and_then(|_| {
-                            let vt = self.infer(context, value)?;
-                            if self.equal(context, vt, ty)? {
-                                Ok(())
-                            } else {
-                                context.mismatched_let = Some(e);
-                                Err("let value does not have its annotated type".into())
-                            }
-                        });
-                        if let Err(m) = checked {
-                            break Err(m);
-                        }
-                    }
-                    self.bind_let(context, ty, value);
-                    values.push(value);
-                    e = body;
-                };
-                let bt = body.and_then(|b| self.type_of(context, b, check));
-                for _ in &values {
-                    context.pop();
-                }
-                self.instantiate_lets(bt?, &values)?
-            }
+            Node::App(..) => self.type_of_app(e, check)?,
+            Node::Lam(..) => self.type_of_lam(e, check)?,
+            Node::Pi(..) => self.type_of_pi(e, check)?,
+            Node::Let(..) => self.type_of_let(e, check)?,
         };
         Ok(out)
     }
-    fn sort_of(&mut self, context: &mut Context, e: Id) -> Result<u32> {
-        self.sort_at(context, e, true)
+    /// The type of nested functions, whose binders are entered together: the
+    /// variables are put into the body in one pass, and its type is closed
+    /// over them in one.
+    fn type_of_lam(&mut self, e: Id, check: bool) -> Result<Id> {
+        let from = self.level(e);
+        let (mut domains, mut variables, mut body) = (vec![], vec![], e);
+        while let Node::Lam(domain, inner) = self.node(body) {
+            let ty = self.instantiate(domain, &variables)?;
+            if check {
+                let sort = self.sort_of(ty);
+                self.under_failed(sort, &variables)?;
+            }
+            variables.push(self.local(from + variables.len() as u32, ty, None)?);
+            domains.push(domain);
+            body = inner;
+        }
+        let body = self.instantiate(body, &variables)?;
+        let ty = self.type_of(body, check);
+        let ty = self.under_failed(ty, &variables)?;
+        let ty = self.close(ty, &variables, 0)?;
+        Ok((domains.into_iter().rev()).fold(ty, |ty, domain| self.intern(Node::Pi(domain, ty))))
+    }
+    /// The type of nested function types, entered as [`Self::type_of_lam`]
+    /// enters functions.
+    fn type_of_pi(&mut self, e: Id, check: bool) -> Result<Id> {
+        let from = self.level(e);
+        let (mut sorts, mut variables, mut body) = (vec![], vec![], e);
+        while let Node::Pi(domain, inner) = self.node(body) {
+            let ty = self.instantiate(domain, &variables)?;
+            let sort = self.sort_at(ty, check);
+            sorts.push(self.under_failed(sort, &variables)?);
+            variables.push(self.local(from + variables.len() as u32, ty, None)?);
+            body = inner;
+        }
+        let body = self.instantiate(body, &variables)?;
+        let sort = self.sort_at(body, check);
+        let sort = self.under_failed(sort, &variables)?;
+        // a function type into a proposition is one
+        let sort = (sorts.into_iter().rev()).fold(sort, |v, u| if v == 0 { 0 } else { u.max(v) });
+        Ok(self.intern(Node::Sort(sort)))
+    }
+    /// The type of the body of a chain of lets. A let is a definition, not
+    /// an arbitrary value with this type: the body is checked with the bound
+    /// name standing for its checked value (unfolded where reduction reaches
+    /// it), and its type has the values put in, all at once. Not
+    /// substituting them into the body keeps a chain of lets linear: each
+    /// value is checked once, where it is bound.
+    fn type_of_let(&mut self, e: Id, check: bool) -> Result<Id> {
+        let from = self.level(e);
+        let (mut variables, mut body) = (vec![], e);
+        while let Node::Let(ty, value, inner) = self.node(body) {
+            let ty = self.instantiate(ty, &variables)?;
+            let value = self.instantiate(value, &variables)?;
+            if check {
+                let checked = self.sort_of(ty).and_then(|_| self.infer(value));
+                let vt = self.under_failed(checked, &variables)?;
+                if !self.equal(vt, ty)? {
+                    self.mismatched_let = Some((body, variables.len() as u32));
+                    return Err("let value does not have its annotated type".into());
+                }
+            }
+            variables.push(self.local(from + variables.len() as u32, ty, Some(value))?);
+            body = inner;
+        }
+        let body = self.instantiate(body, &variables)?;
+        let ty = self.type_of(body, check);
+        let ty = self.under_failed(ty, &variables)?;
+        self.leave_lets(ty, from)
+    }
+    /// `result`, worked out with `variables` put in for binders. When it
+    /// failed at a `let`, that `let` is noted as it stands under them.
+    fn under_failed<T>(&mut self, result: Result<T>, variables: &[Id]) -> Result<T> {
+        if result.is_err()
+            && let Some((failed, depth)) = self.mismatched_let.take()
+        {
+            let written = self.close(failed, variables, depth)?;
+            self.mismatched_let = Some((written, depth + variables.len() as u32));
+        }
+        result
+    }
+    fn sort_of(&mut self, e: Id) -> Result<u32> {
+        self.sort_at(e, true)
     }
     /// The universe of the type `e`, checked as [`Self::type_of`] does.
-    fn sort_at(&mut self, context: &mut Context, e: Id, check: bool) -> Result<u32> {
-        let ty = self.type_of(context, e, check)?;
-        let ty = self.whnf(context, ty)?;
+    fn sort_at(&mut self, e: Id, check: bool) -> Result<u32> {
+        let ty = self.type_of(e, check)?;
+        let ty = self.whnf(ty)?;
         match self.node(ty) {
             Node::Sort(u) => Ok(u),
             _ => Err("expected a logical type".into()),
@@ -1903,7 +2141,7 @@ impl Kernel {
     /// Two transparent definitions can present the same operation under
     /// different names. Compare the functions on abstract inputs before
     /// forcing applications to large operands.
-    fn same_operation(&mut self, context: &mut Context, f: Id, g: Id) -> Result<bool> {
+    fn same_operation(&mut self, f: Id, g: Id) -> Result<bool> {
         if f == g {
             return Ok(true);
         }
@@ -1922,12 +2160,12 @@ impl Kernel {
         if left.opaque || right.opaque || left.ty != right.ty {
             return Ok(false);
         }
-        self.equal(context, f, g)
+        self.equal(f, g)
     }
 
-    fn head_without_definitions(&mut self, context: &mut Context, term: Id) -> Result<Id> {
+    fn head_without_definitions(&mut self, term: Id) -> Result<Id> {
         let old = std::mem::replace(&mut self.preserve_definitions, true);
-        let result = self.whnf(context, term);
+        let result = self.whnf(term);
         self.preserve_definitions = old;
         result
     }
@@ -1937,8 +2175,8 @@ impl Kernel {
     /// single beta step before reducing an open arithmetic expression
     /// (for example, subtraction modulo 2^128). A miss leaves ordinary
     /// conversion in charge. Never open an opaque definition.
-    fn projected_body(&mut self, context: &mut Context, term: Id) -> Result<Option<Id>> {
-        let selected = self.head_without_definitions(context, term)?;
+    fn projected_body(&mut self, term: Id) -> Result<Option<Id>> {
+        let selected = self.head_without_definitions(term)?;
         if selected == term {
             return Ok(None);
         }
@@ -1956,29 +2194,28 @@ impl Kernel {
         let Node::Lam(_, body) = self.node(def.value) else {
             return Ok(None);
         };
-        let arg = self.head_without_definitions(context, *arg)?;
+        let arg = self.head_without_definitions(*arg)?;
         self.instantiate(body, &[arg]).map(Some)
     }
 
-    /// Whether `a` and `b`, which each have a type in `context`, are equal.
+    /// Whether `a` and `b`, which each have a type, are equal.
     /// A caller checks them first: here their types are only read
     /// ([`Self::known_type`]). Reduction keeps a term's type, and the parts
     /// of a term that has one have one too, so the same holds of every pair
     /// that is compared on the way.
-    fn equal(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
+    fn equal(&mut self, a: Id, b: Id) -> Result<bool> {
         if a == b {
             return Ok(true);
         }
-        let scope = self.context_of(context, &[a, b]);
-        let key = (scope, a, b, self.preserve_definitions);
+        let key = (a, b, self.preserve_definitions);
         if let Some(&same) = self.compared.get(&key) {
             return Ok(same);
         }
-        let same = self.equal_uncached(context, a, b)?;
+        let same = self.equal_uncached(a, b)?;
         self.compared.insert(key, same);
         Ok(same)
     }
-    fn equal_uncached(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
+    fn equal_uncached(&mut self, a: Id, b: Id) -> Result<bool> {
         // `t + j` and `u + k`, as numerals of `Nat.succ` over `t` and `u`,
         // are equal exactly when their difference over the smaller offset
         // is: compared so, not one unit at a time.
@@ -1988,7 +2225,7 @@ impl Kernel {
             let m = (&j).min(&k).clone();
             let a = self.add_numeral(t, j - &m);
             let b = self.add_numeral(u, k - &m);
-            return self.equal(context, a, b);
+            return self.equal(a, b);
         }
         // `t - j` and `u - k` over `t` and `u` that are neither numerals
         // nor successors are `j` and `k` units of `Nat.pred` over them,
@@ -1997,22 +2234,19 @@ impl Kernel {
         let (u, k) = self.pred_offset(b);
         if j > BigUint::zero()
             && k > BigUint::zero()
-            && self.natural_constructor(context, t)?.is_none()
-            && self.natural_constructor(context, u)?.is_none()
+            && self.natural_constructor(t)?.is_none()
+            && self.natural_constructor(u)?.is_none()
         {
             let m = (&j).min(&k).clone();
             let a = self.sub_numeral(t, j - &m);
             let b = self.sub_numeral(u, k - &m);
-            return self.equal(context, a, b);
+            return self.equal(a, b);
         }
         // A name bound by a `let` stands for its value: unfold it alone,
         // before reducing the other side.
         for (x, y) in [(a, b), (b, a)] {
-            if let Node::Bound(i) = self.node(x)
-                && let Some((_, Some(v))) = context.entry(i)
-            {
-                let v = self.shift(v, i + 1, 0)?;
-                return self.equal(context, v, y);
+            if let Node::Local(_, _, Some(v)) = self.node(x) {
+                return self.equal(v, y);
             }
         }
         // The same constant applied to equal arguments is equal, without
@@ -2025,17 +2259,17 @@ impl Kernel {
         // products are equal only when their operands are.
         if fa == fb
             && matches!(self.node(fa), Node::Constant(name, _) if name == "Nat.mul")
-            && self.open_multiple(context, &xs)?
-            && self.open_multiple(context, &ys)?
+            && self.open_multiple(&xs)?
+            && self.open_multiple(&ys)?
         {
-            return Ok(self.equal(context, xs[0], ys[0])? && self.equal(context, xs[1], ys[1])?);
+            return Ok(self.equal(xs[0], ys[0])? && self.equal(xs[1], ys[1])?);
         }
         if !self.preserve_definitions && fa != fb {
             for (head, term, other) in [(fa, a, b), (fb, b, a)] {
                 if matches!(self.node(head), Node::Constant(name, _) if name == "PSigma.fst") {
-                    let projected = self.head_without_definitions(context, term)?;
+                    let projected = self.head_without_definitions(term)?;
                     if projected != term {
-                        return self.equal(context, projected, other);
+                        return self.equal(projected, other);
                     }
                 }
             }
@@ -2043,14 +2277,14 @@ impl Kernel {
         if !xs.is_empty()
             && xs.len() == ys.len()
             && matches!(self.node(fa), Node::Constant(..))
-            && self.same_operation(context, fa, fb)?
+            && self.same_operation(fa, fb)?
         {
             let mut same = true;
             let pairs = xs.iter().zip(&ys);
             // what a recursor is stuck on first, as below
             let stuck_on = pairs.clone().next_back().filter(|_| self.is_recursor(fa));
             for (x, y) in stuck_on.into_iter().chain(pairs) {
-                if !self.equal(context, *x, *y)? {
+                if !self.equal(*x, *y)? {
                     same = false;
                     break;
                 }
@@ -2061,13 +2295,13 @@ impl Kernel {
         }
         if !self.preserve_definitions && fa != fb {
             for (head, term, other) in [(fb, b, a), (fa, a, b)] {
-                if self.is_recursor(head) && self.projected_body(context, term)? == Some(other) {
+                if self.is_recursor(head) && self.projected_body(term)? == Some(other) {
                     return Ok(true);
                 }
             }
         }
-        let a = self.whnf(context, a)?;
-        let b = self.whnf(context, b)?;
+        let a = self.whnf(a)?;
+        let b = self.whnf(b)?;
         if a == b {
             return Ok(true);
         }
@@ -2075,7 +2309,6 @@ impl Kernel {
         let nb = self.node(b);
         match (&na, &nb) {
             (Node::Sort(u), Node::Sort(v)) => return Ok(u == v),
-            (Node::Bound(i), Node::Bound(j)) if i == j => return Ok(true),
             (Node::Nat(x), Node::Nat(y)) => return Ok(x.sym == y.sym),
             (Node::Constant(n, us), Node::Constant(m, vs)) if n == m && us == vs => {
                 return Ok(true);
@@ -2089,36 +2322,43 @@ impl Kernel {
                 if self.is_recursor(self.head(a)) {
                     std::mem::swap(&mut first, &mut last);
                 }
-                if self.equal(context, first.0, first.1)? && self.equal(context, last.0, last.1)? {
+                if self.equal(first.0, first.1)? && self.equal(last.0, last.1)? {
                     return Ok(true);
                 }
             }
-            (Node::Pi(d, b), Node::Pi(e, c)) | (Node::Lam(d, b), Node::Lam(e, c)) => {
-                if !self.equal(context, *d, *e)? {
-                    return Ok(false);
-                }
-                self.bind(context, *d);
-                let same = self.equal(context, *b, *c)?;
-                context.pop();
-                if same {
-                    return Ok(true);
+            (Node::Pi(..), Node::Pi(..)) | (Node::Lam(..), Node::Lam(..)) => {
+                match self.equal_binders(a, b)? {
+                    Some(true) => return Ok(true),
+                    // the types of their first variables differ
+                    None => return Ok(false),
+                    Some(false) => {}
                 }
             }
             _ => {}
         }
         // Proof irrelevance only after establishing that both values have the
         // same proposition as their type. Prop itself is not a proposition.
-        let at = self.known_type(context, a)?;
-        if self.sort_at(context, at, false)? == 0 {
-            let bt = self.known_type(context, b)?;
-            if self.equal(context, at, bt)? {
+        let at = self.known_type(a)?;
+        if self.sort_at(at, false)? == 0 {
+            let bt = self.known_type(b)?;
+            if self.equal(at, bt)? {
                 return Ok(true);
             }
         }
-        let at_reduced = self.whnf(context, at)?;
+        let at_reduced = self.whnf(at)?;
         if matches!(self.node(at_reduced), Node::Constant(n, _) if n == "PUnit") {
-            let bt = self.known_type(context, b)?;
-            return self.equal(context, at, bt);
+            let bt = self.known_type(b)?;
+            return self.equal(at, bt);
+        }
+        for (x, y) in [(a, b), (b, a)] {
+            if let Some(same) = self.structure_eta(x, y)? {
+                return Ok(same);
+            }
+        }
+        let head = self.head(at_reduced);
+        if matches!(self.node(head), Node::Constant(n, _) if self.is_unit(&n)) {
+            let bt = self.known_type(b)?;
+            return self.equal(at, bt);
         }
         // The eta rule for the fixed dependent-pair record. Check the
         // complete record type before comparing its dependent projections.
@@ -2129,8 +2369,8 @@ impl Kernel {
         let b_pair = matches!(self.node(b_head),Node::Constant(n,_) if n == "PSigma.mk")
             && b_fields.len() == 4;
         if a_pair {
-            let bt = self.known_type(context, b)?;
-            if !self.equal(context, at, bt)? {
+            let bt = self.known_type(b)?;
+            if !self.equal(at, bt)? {
                 return Ok(false);
             }
             let Node::Constant(_, levels) = self.node(a_head) else {
@@ -2141,40 +2381,59 @@ impl Kernel {
             let fst = self.apps(fst, &[a_fields[0], a_fields[1], b]);
             let snd = self.mk_constant("PSigma.snd", &levels);
             let snd = self.apps(snd, &[a_fields[0], a_fields[1], b]);
-            return Ok(
-                self.equal(context, a_fields[2], fst)? && self.equal(context, a_fields[3], snd)?
-            );
+            return Ok(self.equal(a_fields[2], fst)? && self.equal(a_fields[3], snd)?);
         } else if b_pair {
-            return self.equal(context, b, a);
+            return self.equal(b, a);
         }
-        // Function eta, with a fresh binder and capture-avoiding lifting.
+        // Function eta, at a fresh variable.
         if let Node::Lam(domain, body) = na {
-            let bt = self.known_type(context, b)?;
-            let bt = self.whnf(context, bt)?;
+            let bt = self.known_type(b)?;
+            let bt = self.whnf(bt)?;
             if let Node::Pi(other, _) = self.node(bt) {
-                if !self.equal(context, domain, other)? {
+                if !self.equal(domain, other)? {
                     return Ok(false);
                 }
-                let shifted = self.shift(b, 1, 0)?;
-                let var = self.intern(Node::Bound(0));
-                let applied = self.app(shifted, var);
-                self.bind(context, domain);
-                let same = self.equal(context, body, applied)?;
-                context.pop();
-                return Ok(same);
+                let level = self.level(a).max(self.level(b));
+                let variable = self.local(level, domain, None)?;
+                let body = self.instantiate(body, &[variable])?;
+                let applied = self.app(b, variable);
+                return self.equal(body, applied);
             }
         } else if matches!(nb, Node::Lam(..)) {
-            return self.equal(context, b, a);
+            return self.equal(b, a);
         }
         Ok(false)
     }
-    fn check(&mut self, term: Id, ty: Id) -> Result<()> {
-        self.check_in(&mut Context::default(), term, ty)
+    /// Whether two functions, or two function types, have equal types of
+    /// their variables and equal bodies; `None` when the types of the first
+    /// variables differ. The binders both have are entered together, up to
+    /// where the two are one term.
+    fn equal_binders(&mut self, a: Id, b: Id) -> Result<Option<bool>> {
+        let from = self.level(a).max(self.level(b));
+        let (mut a, mut b, mut variables) = (a, b, vec![]);
+        while a != b {
+            let (d, e, x, y) = match (self.node(a), self.node(b)) {
+                (Node::Pi(d, x), Node::Pi(e, y)) | (Node::Lam(d, x), Node::Lam(e, y)) => {
+                    (d, e, x, y)
+                }
+                _ => break,
+            };
+            let d = self.instantiate(d, &variables)?;
+            let e = self.instantiate(e, &variables)?;
+            if !self.equal(d, e)? {
+                return Ok((!variables.is_empty()).then_some(false));
+            }
+            variables.push(self.local(from + variables.len() as u32, d, None)?);
+            (a, b) = (x, y);
+        }
+        let a = self.instantiate(a, &variables)?;
+        let b = self.instantiate(b, &variables)?;
+        self.equal(a, b).map(Some)
     }
-    fn check_in(&mut self, context: &mut Context, term: Id, ty: Id) -> Result<()> {
-        let sort = self.sort_of(context, ty)?;
-        let inferred = self.infer(context, term)?;
-        if !self.equal(context, inferred, ty)? {
+    fn check(&mut self, term: Id, ty: Id) -> Result<()> {
+        let sort = self.sort_of(ty)?;
+        let inferred = self.infer(term)?;
+        if !self.equal(inferred, ty)? {
             return Err(mismatch(sort));
         }
         Ok(())
@@ -2235,9 +2494,9 @@ impl Kernel {
         self.fresh(&d.name)?;
         let ty = self.input_shared(&d.r#type)?;
         let value = self.input_shared(&d.value)?;
-        let mut context = Context::default();
-        if let Err(why) = self.check_in(&mut context, value, ty) {
-            if let Some(failed) = context.mismatched_let {
+        self.mismatched_let = None;
+        if let Err(why) = self.check(value, ty) {
+            if let Some((failed, _)) = self.mismatched_let.take() {
                 let term = Box::new(self.output(failed));
                 let mut body = value;
                 while let Node::Lam(_, inner) = self.node(body) {
@@ -2290,9 +2549,6 @@ impl Kernel {
                 native,
             },
         );
-        if !d.opaque_body && self.is_contextual(value) {
-            self.names_contextual(&d.name);
-        }
     }
 
     /// The definition `name` as admitted here, or taken as checked.
@@ -2300,47 +2556,6 @@ impl Kernel {
         match self.definitions.get(name) {
             Some(admitted) => Some(&admitted.source),
             None => self.checked_defs.get(name),
-        }
-    }
-
-    /// The definition `name`, admitted just now, unfolds to a contextual
-    /// term, so every term that names it is contextual. Terms an edit kept
-    /// ([`CheckedLogicEnv::revise`]) were taken in under the definition it
-    /// replaced, and may be marked otherwise: they are let go, to be taken
-    /// in again when next used. So are those that name a definition the
-    /// edit left out, whose own replacement is yet to come. One walk is
-    /// then enough for the whole edit, and most edits need none.
-    ///
-    /// No cached result names such a term: an edit keeps none, and nothing
-    /// is checked that names a definition before it is admitted.
-    fn names_contextual(&mut self, name: &str) {
-        let named = self.constant(name);
-        if self.is_contextual(named) {
-            return;
-        }
-        for at in 0..self.contextual.len() {
-            if self.contextual[at].is_none() {
-                continue;
-            }
-            let id = Id(at as u32);
-            let stale = match self.store.view(id) {
-                View::Constant { name, levels } => {
-                    let levels = self.store.items(levels).len();
-                    id == named || self.check_constant(self.store.name(name), levels).is_err()
-                }
-                // a term's parts are made before it
-                _ => {
-                    let mut stale = false;
-                    (self.store).children(id, &mut |part| stale |= !self.taken(part));
-                    stale
-                }
-            };
-            if stale {
-                self.contextual[at] = None;
-                if let Some(read) = self.read_back.get_mut(at) {
-                    *read = false;
-                }
-            }
         }
     }
 }
@@ -2495,13 +2710,7 @@ impl CheckedLogicEnv {
 
     /// Drop the kept telescope when it names a node past the first `nodes`.
     fn forget_telescope_past(&mut self, nodes: u32) {
-        let ok = |i: Id| i.0 < nodes;
-        if !self
-            .telescope
-            .entries
-            .iter()
-            .all(|&(t, v, _)| ok(t) && v.is_none_or(ok))
-        {
+        if self.telescope.variables.iter().any(|v| v.0 >= nodes) {
             self.telescope = Context::default();
         }
     }
@@ -2706,8 +2915,7 @@ impl CheckedLogicEnv {
         let mut kernel = Kernel {
             names: k.names.clone(),
             numerals: k.numerals.clone(),
-            contextual: k.contextual.clone(),
-            required_binders: k.required_binders.clone(),
+            needs: k.needs.clone(),
             inductives: k.inductives.clone(),
             inductive_types: k.inductive_types.clone(),
             ctor_of: k.ctor_of.clone(),
@@ -2772,18 +2980,24 @@ impl CheckedLogicEnv {
     /// been declared together before the definitions admitted so far: those
     /// that follow no definition are admitted now, the others after theirs
     /// ([`Self::admit_following`]). One that rests on a definition admitted
-    /// so far is refused, since it would not come where it is declared. An
-    /// error leaves the environment not to be used again.
+    /// so far comes where it is declared only after the last of them; before
+    /// it is refused. An error leaves the environment not to be used again.
     pub(crate) fn declare(&mut self, more: impl IntoIterator<Item = Inductive>) -> Result<()> {
         self.own();
         let declared = self.inductives.len();
         let inductives = Arc::make_mut(&mut self.inductives);
         inductives.extend(more);
         let more = &inductives[declared..];
-        if let Some(i) = more.iter().find(|i| self.kernel.rests_on_definition(i)) {
+        let last = self.definitions.last().map(|d| d.name.as_str());
+        let here = |i: &Inductive| last.is_some() && i.after.as_deref() == last;
+        if let Some(i) = (more.iter()).find(|i| !here(i) && self.kernel.rests_on_definition(i)) {
             return Err(format!("{} rests on a definition before it", i.name));
         }
-        self.kernel.admit_inductives_after(more, None)
+        self.kernel.admit_inductives_after(more, None)?;
+        match last {
+            Some(_) => self.kernel.admit_inductives_after(more, last),
+            None => Ok(()),
+        }
     }
     /// Admit the inductive declarations that follow the definition admitted
     /// last. [`Self::admit`] does both; a caller that says which of them
@@ -2951,21 +3165,24 @@ impl CheckedLogicEnv {
             reserved: &self.reserved,
         }
     }
-    /// Whether `ty`, a closed type, is a proposition: a proof of it is
-    /// never unfolded.
-    pub fn is_proposition(&mut self, ty: &Term) -> Result<bool> {
+    /// Whether the definition `d` of this environment is a proof, its type a
+    /// proposition: it is never unfolded.
+    pub fn is_proof(&mut self, d: &Definition) -> Result<bool> {
         self.own();
-        let input = self.kernel.input(ty)?;
-        let sort = self.kernel.infer(&mut Context::default(), input)?;
-        let sort = self.kernel.whnf(&mut Context::default(), sort)?;
-        Ok(self.kernel.output(sort) == Term::Sort { level: 0 })
+        let ty = match self.kernel.definitions.get(&d.name) {
+            Some(admitted) => admitted.ty,
+            None => self.kernel.input_shared(&d.r#type)?,
+        };
+        let sort = self.kernel.infer(ty)?;
+        let sort = self.kernel.whnf(sort)?;
+        Ok(matches!(self.kernel.node(sort), Node::Sort(0)))
     }
     /// Infer a closed term's type while checking every subterm. Elaborators
     /// may use this to construct candidates.
     pub fn infer(&mut self, term: Term) -> Result<CheckedTerm> {
         self.own();
         let input = self.kernel.input(&term)?;
-        let ty = self.kernel.infer(&mut Context::default(), input)?;
+        let ty = self.kernel.infer(input)?;
         Ok(CheckedTerm {
             inductives: self.inductives.clone(),
             definitions: self.definitions.clone(),
@@ -2991,12 +3208,12 @@ impl CheckedLogicEnv {
         term: &Term,
     ) -> Result<Term> {
         self.own();
-        fn go(k: &mut Kernel, context: &mut Context, term: Id) -> Result<Id> {
-            let term = k.whnf(context, term)?;
+        fn go(k: &mut Kernel, term: Id) -> Result<Id> {
+            let term = k.whnf(term)?;
             let node = k.node(term);
             let result = match node {
                 Node::App(f, a) => {
-                    let f = go(k, context, f)?;
+                    let f = go(k, f)?;
                     // The last field of PSigma.mk.{u,0} is a checked proof.
                     // Forcing it here would expand, for example, a compact
                     // induction up to a 128-bit maximum into one step per Nat.
@@ -3006,15 +3223,16 @@ impl CheckedLogicEnv {
                     let proof_field = prefix.len() == 3
                         && matches!(k.node(head),
                         Node::Constant(name, levels) if name == "PSigma.mk" && k.levels(levels).get(1) == Some(&0));
-                    let a = if proof_field { a } else { go(k, context, a)? };
+                    let a = if proof_field { a } else { go(k, a)? };
                     k.intern(Node::App(f, a))
                 }
                 Node::Lam(domain, body) | Node::Pi(domain, body) => {
                     let lambda = matches!(node, Node::Lam(..));
-                    let domain = go(k, context, domain)?;
-                    k.bind(context, domain);
-                    let body = go(k, context, body)?;
-                    context.pop();
+                    let domain = go(k, domain)?;
+                    let variable = k.local(k.level(term), domain, None)?;
+                    let body = k.instantiate(body, &[variable])?;
+                    let body = go(k, body)?;
+                    let body = k.close(body, &[variable], 0)?;
                     k.intern(if lambda {
                         Node::Lam(domain, body)
                     } else {
@@ -3025,13 +3243,13 @@ impl CheckedLogicEnv {
             };
             Ok(result)
         }
-        let mut context = self.checked_context(domains)?;
-        let term = self.kernel.input(term)?;
-        self.kernel.infer(&mut context, term)?;
+        let context = self.checked_context(domains)?;
+        let term = self.kernel.input_under(&context, term)?;
+        self.kernel.infer(term)?;
         let old = std::mem::replace(&mut self.kernel.preserve_definitions, true);
-        let result = go(&mut self.kernel, &mut context, term);
+        let result = go(&mut self.kernel, term);
         self.kernel.preserve_definitions = old;
-        result.map(|result| self.kernel.output(result))
+        self.kernel.output_under(&context, result?)
     }
     /// The type of an open term under a checked telescope, as the kernel
     /// infers it (unreduced). A proof-building convenience: the candidate
@@ -3042,10 +3260,10 @@ impl CheckedLogicEnv {
         term: &Term,
     ) -> Result<Term> {
         self.own();
-        let mut context = self.checked_context(domains)?;
-        let term = self.kernel.input(term)?;
-        let ty = self.kernel.infer(&mut context, term)?;
-        Ok(self.kernel.output(ty))
+        let context = self.checked_context(domains)?;
+        let term = self.kernel.input_under(&context, term)?;
+        let ty = self.kernel.infer(term)?;
+        self.kernel.output_under(&context, ty)
     }
 
     /// The weak head normal form of an open term under a checked telescope.
@@ -3055,11 +3273,11 @@ impl CheckedLogicEnv {
         term: &Term,
     ) -> Result<Term> {
         self.own();
-        let mut context = self.checked_context(domains)?;
-        let term = self.kernel.input(term)?;
-        self.kernel.infer(&mut context, term)?;
-        let term = self.kernel.whnf(&mut context, term)?;
-        Ok(self.kernel.output(term))
+        let context = self.checked_context(domains)?;
+        let term = self.kernel.input_under(&context, term)?;
+        self.kernel.infer(term)?;
+        let term = self.kernel.whnf(term)?;
+        self.kernel.output_under(&context, term)
     }
 
     /// The weak head normal form of an open term under a checked telescope
@@ -3071,8 +3289,8 @@ impl CheckedLogicEnv {
         term: &Term,
     ) -> Result<Term> {
         self.own();
-        let mut context = self.checked_context(domains)?;
-        whnf_opaque(&mut self.kernel, &mut context, term)
+        let context = self.checked_context(domains)?;
+        whnf_opaque(&mut self.kernel, &context, term)
     }
 
     /// The universe level of an open type under a checked telescope.
@@ -3082,9 +3300,9 @@ impl CheckedLogicEnv {
         ty: &Term,
     ) -> Result<u32> {
         self.own();
-        let mut context = self.checked_context(domains)?;
-        let ty = self.kernel.input(ty)?;
-        self.kernel.sort_of(&mut context, ty)
+        let context = self.checked_context(domains)?;
+        let ty = self.kernel.input_under(&context, ty)?;
+        self.kernel.sort_of(ty)
     }
 
     /// Expose the head of a checked type, including beneath its Pi telescope.
@@ -3092,20 +3310,21 @@ impl CheckedLogicEnv {
     /// still check the candidate against the original obligation.
     pub fn reduce_type(&mut self, ty: Term) -> Result<Term> {
         self.own();
-        fn go(k: &mut Kernel, context: &mut Context, term: Id) -> Result<Id> {
-            let term = k.whnf(context, term)?;
+        fn go(k: &mut Kernel, term: Id) -> Result<Id> {
+            let term = k.whnf(term)?;
             if let Node::Pi(domain, body) = k.node(term) {
-                k.bind(context, domain);
-                let body = go(k, context, body)?;
-                context.pop();
+                let variable = k.local(k.level(term), domain, None)?;
+                let body = k.instantiate(body, &[variable])?;
+                let body = go(k, body)?;
+                let body = k.close(body, &[variable], 0)?;
                 Ok(k.intern(Node::Pi(domain, body)))
             } else {
                 Ok(term)
             }
         }
         let ty = self.kernel.input(&ty)?;
-        self.kernel.sort_of(&mut Context::default(), ty)?;
-        let reduced = go(&mut self.kernel, &mut Context::default(), ty)?;
+        self.kernel.sort_of(ty)?;
+        let reduced = go(&mut self.kernel, ty)?;
         Ok(self.kernel.output(reduced))
     }
     /// Check an open judgement under a fully validated dependent telescope.
@@ -3129,8 +3348,8 @@ impl CheckedLogicEnv {
         domains: impl IntoIterator<Item = &'a Term>,
         judgements: impl IntoIterator<Item = (&'t Term, &'t Term)>,
     ) -> Result<()> {
-        let mut context = self.checked_context(domains)?;
-        check_judgements(&mut self.kernel, &mut context, judgements)
+        let context = self.checked_context(domains)?;
+        check_judgements(&mut self.kernel, &context, judgements)
     }
 
     /// The first of `candidates` definitionally equal to `target`, all
@@ -3144,8 +3363,8 @@ impl CheckedLogicEnv {
         candidates: &[Term],
     ) -> Result<Option<usize>> {
         self.own();
-        let mut context = self.checked_context(domains)?;
-        first_equal(&mut self.kernel, &mut context, target, candidates)
+        let context = self.checked_context(domains)?;
+        first_equal(&mut self.kernel, &context, target, candidates)
     }
 
     fn checked_context<'a>(
@@ -3162,12 +3381,7 @@ impl CheckedLogicEnv {
         &mut self,
         entries: impl IntoIterator<Item = (&'a Term, Option<&'a Term>)>,
     ) -> Result<Context> {
-        let entries = entries.into_iter();
-        let mut context = Context {
-            mismatched_let: None,
-            entries: Vec::with_capacity(entries.size_hint().0),
-            lets: 0,
-        };
+        let mut context = Context::default();
         for (domain, value) in entries {
             check_entry(&mut self.kernel, &mut context, domain, value)?;
         }
@@ -3176,7 +3390,7 @@ impl CheckedLogicEnv {
 
     /// The number of entries of the kept telescope.
     pub fn telescope_len(&self) -> usize {
-        self.telescope.entries.len()
+        self.telescope.variables.len()
     }
 
     /// Keep the first `keep` entries of the kept telescope and extend it
@@ -3184,7 +3398,7 @@ impl CheckedLogicEnv {
     /// entries. When one does not check, the telescope keeps those before
     /// it and the error is returned.
     pub fn set_telescope(&mut self, keep: usize, more: &[(Term, Option<Term>)]) -> Result<()> {
-        self.extend_telescope(keep, more, Kernel::input)
+        self.extend_telescope(keep, more, Kernel::input_under)
     }
 
     /// As [`Self::set_telescope`], reading the proposed entries in the
@@ -3194,17 +3408,17 @@ impl CheckedLogicEnv {
         keep: usize,
         more: &[(Id, Option<Id>)],
     ) -> Result<()> {
-        self.extend_telescope(keep, more, |k, id| k.take(*id))
+        self.extend_telescope(keep, more, |k, context, id| k.take(context, *id))
     }
 
     fn extend_telescope<T>(
         &mut self,
         keep: usize,
         more: &[(T, Option<T>)],
-        input: impl Fn(&mut Kernel, &T) -> Result<Id>,
+        input: impl Fn(&mut Kernel, &Context, &T) -> Result<Id>,
     ) -> Result<()> {
         self.own();
-        if keep > self.telescope.entries.len() {
+        if keep > self.telescope.variables.len() {
             return Err("a telescope kept longer than it is".into());
         }
         self.telescope.truncate(keep);
@@ -3221,15 +3435,15 @@ impl CheckedLogicEnv {
     fn in_telescope<T>(
         &mut self,
         extra: &[(Term, Option<Term>)],
-        f: impl FnOnce(&mut Kernel, &mut Context) -> Result<T>,
+        f: impl FnOnce(&mut Kernel, &Context) -> Result<T>,
     ) -> Result<T> {
         let mut context = std::mem::take(&mut self.telescope);
-        let keep = context.entries.len();
+        let keep = context.variables.len();
         let kernel = &mut self.kernel;
         let result = extra
             .iter()
             .try_for_each(|(d, v)| check_entry(kernel, &mut context, d, v.as_ref()))
-            .and_then(|()| f(kernel, &mut context));
+            .and_then(|()| f(kernel, &context));
         context.truncate(keep);
         self.telescope = context;
         result
@@ -3246,35 +3460,30 @@ impl CheckedLogicEnv {
         let record = self.record.clone();
         self.in_telescope(extra, |k, c| {
             check_judgements(k, c, [(term, ty)])?;
-            let (term, ty) = (k.input(term)?, k.input(ty)?);
-            record.typed(k, c, term, ty);
-            Ok(())
+            let (term, ty) = (k.input_under(c, term)?, k.input_under(c, ty)?);
+            record.typed(k, c, term, ty)
         })
     }
 
     /// The type of `term` under the kept telescope, and the universe that
     /// type is in: `term : A : Sort u`.
     pub fn infer_sort_id_here(&mut self, term: Id) -> Result<(Id, u32)> {
-        self.own();
-        let record = self.record.clone();
-        self.in_telescope(&[], |k, c| {
-            let a = k.infer(c, term)?;
-            let u = k.sort_of(c, a)?;
-            record.typed(k, c, term, a);
-            Ok((a, u))
-        })
+        self.here([term])?;
+        let a = self.kernel.infer(term)?;
+        let u = self.kernel.sort_of(a)?;
+        self.record
+            .typed(&mut self.kernel, &self.telescope, term, a)?;
+        Ok((a, u))
     }
 
     /// The universe the type `ty` is in, under the kept telescope.
     pub fn sort_id_here(&mut self, ty: Id) -> Result<u32> {
-        self.own();
-        let record = self.record.clone();
-        self.in_telescope(&[], |k, c| {
-            let u = k.sort_of(c, ty)?;
-            let sort = k.intern(Node::Sort(u));
-            record.typed(k, c, ty, sort);
-            Ok(u)
-        })
+        self.here([ty])?;
+        let u = self.kernel.sort_of(ty)?;
+        let sort = self.kernel.intern(Node::Sort(u));
+        self.record
+            .typed(&mut self.kernel, &self.telescope, ty, sort)?;
+        Ok(u)
     }
 
     /// [`Self::equal_under`] under the kept telescope.
@@ -3288,7 +3497,22 @@ impl CheckedLogicEnv {
     /// under one telescope interns it once.
     pub fn input_here(&mut self, term: &Term) -> Result<Id> {
         self.own();
-        self.kernel.input(term)
+        self.kernel.input_under(&self.telescope, term)
+    }
+
+    /// Run `f` on the store the environment works in. What it makes there
+    /// is not of the kernel until it is taken in ([`Self::take_here`]).
+    pub(crate) fn in_store<T>(&mut self, f: impl FnOnce(&mut Store) -> T) -> T {
+        f(&mut self.kernel.store)
+    }
+
+    /// Extend the kept telescope by a variable of the type `ty`, with
+    /// `value` where a `let` binds it, as [`Self::set_stored_telescope`]
+    /// does: the variable.
+    pub(crate) fn bind_stored(&mut self, ty: Id, value: Option<Id>) -> Result<Id> {
+        let at = self.telescope.variables.len();
+        self.set_stored_telescope(at, &[(ty, value)])?;
+        Ok(self.telescope.variables[at])
     }
 
     /// Take an external term in the current store. A stored ID alone
@@ -3299,70 +3523,70 @@ impl CheckedLogicEnv {
     ) -> Result<Id> {
         let id = prepare(&mut self.kernel.store)?;
         self.own();
-        self.kernel.take(id)
+        self.kernel.take(&self.telescope, id)
+    }
+
+    /// That `ids`, terms that came from here, stand under the kept
+    /// telescope: it may have changed since.
+    fn here<const N: usize>(&mut self, ids: [Id; N]) -> Result<()> {
+        self.own();
+        (ids.into_iter()).try_for_each(|id| self.kernel.stands_under(&self.telescope, id))
+    }
+
+    /// `id`, which came from here, under binders for the last `n` variables
+    /// of the kept telescope.
+    pub(crate) fn bind_here(&mut self, id: Id, n: usize) -> Result<Id> {
+        self.own();
+        let from = self.telescope.variables.len().saturating_sub(n);
+        let variables = &self.telescope.variables[from..];
+        self.kernel.close(id, variables, 0)
     }
 
     /// [`Self::check_here`] at interned terms, with no extra entries.
     pub fn check_ids_here(&mut self, term: Id, ty: Id) -> Result<()> {
-        self.own();
-        let record = self.record.clone();
-        self.in_telescope(&[], |k, c| {
-            let sort = k.sort_of(c, ty)?;
-            let inferred = k.infer(c, term)?;
-            if !k.equal(c, inferred, ty)? {
-                return Err(mismatch(sort));
-            }
-            record.typed(k, c, term, ty);
-            Ok(())
-        })
+        self.here([term, ty])?;
+        self.kernel.check(term, ty)?;
+        self.record
+            .typed(&mut self.kernel, &self.telescope, term, ty)
     }
 
     /// Two interned types, each well formed, equal under the kept
     /// telescope.
     pub fn equal_types_here(&mut self, a: Id, b: Id) -> Result<bool> {
-        self.own();
-        let record = self.record.clone();
-        self.in_telescope(&[], |k, c| {
-            k.sort_of(c, a)?;
-            k.sort_of(c, b)?;
-            let equal = k.equal(c, a, b)?;
-            if equal {
-                record.equal(k, c, a, b)?;
-            }
-            Ok(equal)
-        })
+        self.here([a, b])?;
+        let k = &mut self.kernel;
+        k.sort_of(a)?;
+        k.sort_of(b)?;
+        let equal = k.equal(a, b)?;
+        if equal {
+            self.record.equal(k, &self.telescope, a, b)?;
+        }
+        Ok(equal)
     }
 
     /// [`Self::equal_here`] at interned terms ([`Self::input_here`]).
     pub fn equal_ids_here(&mut self, left: Id, right: Id) -> Result<bool> {
-        self.own();
-        let record = self.record.clone();
-        self.in_telescope(&[], |k, c| {
-            let left_type = k.infer(c, left)?;
-            let right_type = k.infer(c, right)?;
-            let equal = k.equal(c, left_type, right_type)? && k.equal(c, left, right)?;
-            if equal {
-                record.equal(k, c, left, right)?;
-            }
-            Ok(equal)
-        })
+        self.here([left, right])?;
+        let equal = equal_ids(&mut self.kernel, left, right)?;
+        if equal {
+            (self.record).equal(&mut self.kernel, &self.telescope, left, right)?;
+        }
+        Ok(equal)
     }
 
     /// [`Self::first_equal_here`] at interned terms; a candidate that does
     /// not type check is passed over.
     pub fn first_equal_ids_here(&mut self, target: Id, candidates: &[Id]) -> Result<Option<usize>> {
-        self.own();
-        let record = self.record.clone();
-        self.in_telescope(&[], |k, c| {
-            k.infer(c, target)?;
-            for (i, &u) in candidates.iter().enumerate() {
-                if checked_equal(k, c, u, target) {
-                    record.equal(k, c, u, target)?;
-                    return Ok(Some(i));
-                }
-            }
-            Ok(None)
-        })
+        self.here([target])?;
+        let (k, telescope) = (&mut self.kernel, &self.telescope);
+        k.infer(target)?;
+        let equal = candidates
+            .iter()
+            .position(|&u| k.stands_under(telescope, u).is_ok() && checked_equal(k, u, target));
+        if let Some(i) = equal {
+            self.record.equal(k, telescope, candidates[i], target)?;
+        }
+        Ok(equal)
     }
 
     /// [`Self::first_equal_under`] under the kept telescope.
@@ -3428,40 +3652,37 @@ impl CheckedLogicEnv {
     pub fn whnf_unfolding_here(&mut self, term: &Term, name: &str) -> Result<Term> {
         let term = self.input_here(term)?;
         let result = self.whnf_unfolding_id_here(term, name)?;
-        Ok(self.kernel.output(result))
+        self.kernel.output_under(&self.telescope, result)
     }
 
     /// As in check_ids_here, the term has already passed input or take.
     pub(crate) fn whnf_unfolding_id_here(&mut self, term: Id, name: &str) -> Result<Id> {
-        self.own();
-        self.in_telescope(&[], |k, c| {
-            k.read_in(name)?;
-            let value = match k.definitions.get(name) {
-                Some(a) if !a.opaque => a.value,
-                _ => return Err(format!("`{name}` is not a definition to unfold")),
-            };
-            let (head, args) = k.spine(term);
-            if !matches!(k.node(head), Node::Constant(n, _) if n == name) {
-                return Err(format!("not an application of `{name}`"));
-            }
-            let body = k.apps(value, &args);
-            whnf_opaque_id(k, c, body)
-        })
+        self.here([term])?;
+        let k = &mut self.kernel;
+        k.read_in(name)?;
+        let value = match k.definitions.get(name) {
+            Some(a) if !a.opaque => a.value,
+            _ => return Err(format!("`{name}` is not a definition to unfold")),
+        };
+        let (head, args) = k.spine(term);
+        if !matches!(k.node(head), Node::Constant(n, _) if n == name) {
+            return Err(format!("not an application of `{name}`"));
+        }
+        let body = k.apps(value, &args);
+        whnf_opaque_id(k, body)
     }
 
     /// The weak head normal form of a term under the kept telescope, which
     /// types it.
     pub(crate) fn whnf_id_here(&mut self, term: Id) -> Result<Id> {
-        self.own();
-        self.in_telescope(&[], |k, c| {
-            k.infer(c, term)?;
-            k.whnf(c, term)
-        })
+        self.here([term])?;
+        self.kernel.infer(term)?;
+        self.kernel.whnf(term)
     }
 
     pub(crate) fn whnf_opaque_id_here(&mut self, term: Id) -> Result<Id> {
-        self.own();
-        self.in_telescope(&[], |k, c| whnf_opaque_id(k, c, term))
+        self.here([term])?;
+        whnf_opaque_id(&mut self.kernel, term)
     }
 
     /// [`Self::check_in_context`] under a telescope with `let` entries:
@@ -3473,8 +3694,8 @@ impl CheckedLogicEnv {
         ty: &Term,
     ) -> Result<()> {
         self.own();
-        let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
-        check_judgements(&mut self.kernel, &mut context, [(term, ty)])
+        let context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
+        check_judgements(&mut self.kernel, &context, [(term, ty)])
     }
 
     /// [`Self::equal_in_context`] under a telescope with `let` entries.
@@ -3485,8 +3706,8 @@ impl CheckedLogicEnv {
         right: &Term,
     ) -> Result<bool> {
         self.own();
-        let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
-        equal_terms(&mut self.kernel, &mut context, left, right)
+        let context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
+        equal_terms(&mut self.kernel, &context, left, right)
     }
 
     /// [`Self::first_equal_in_context`] under a telescope with `let` entries.
@@ -3497,8 +3718,8 @@ impl CheckedLogicEnv {
         candidates: &[Term],
     ) -> Result<Option<usize>> {
         self.own();
-        let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
-        first_equal(&mut self.kernel, &mut context, target, candidates)
+        let context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
+        first_equal(&mut self.kernel, &context, target, candidates)
     }
 
     /// [`Self::whnf_opaque_in_context`] under a telescope with `let` entries.
@@ -3508,14 +3729,14 @@ impl CheckedLogicEnv {
         term: &Term,
     ) -> Result<Term> {
         self.own();
-        let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
-        whnf_opaque(&mut self.kernel, &mut context, term)
+        let context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
+        whnf_opaque(&mut self.kernel, &context, term)
     }
 
     pub fn check_proof(&mut self, term: Term, proposition: Term) -> Result<CheckedProof> {
         self.own();
         let ty = self.kernel.input(&proposition)?;
-        if self.kernel.sort_of(&mut Context::default(), ty)? != 0 {
+        if self.kernel.sort_of(ty)? != 0 {
             return Err("the expected proposition does not have type Prop".into());
         }
         self.check(term, proposition).map(CheckedProof)
@@ -3543,7 +3764,7 @@ fn check_entry(
     domain: &Term,
     value: Option<&Term>,
 ) -> Result<()> {
-    check_entry_with(k, context, domain, value, Kernel::input)
+    check_entry_with(k, context, domain, value, Kernel::input_under)
 }
 
 fn check_entry_with<T>(
@@ -3551,36 +3772,36 @@ fn check_entry_with<T>(
     context: &mut Context,
     domain: &T,
     value: Option<&T>,
-    input: impl Fn(&mut Kernel, &T) -> Result<Id>,
+    input: impl Fn(&mut Kernel, &Context, &T) -> Result<Id>,
 ) -> Result<()> {
-    let domain = input(k, domain)?;
-    k.sort_of(context, domain)?;
-    match value {
+    let domain = input(k, context, domain)?;
+    k.sort_of(domain)?;
+    let value = match value {
         Some(value) => {
-            let value = input(k, value)?;
-            let inferred = k.infer(context, value)?;
-            if !k.equal(context, inferred, domain)? {
+            let value = input(k, context, value)?;
+            let inferred = k.infer(value)?;
+            if !k.equal(inferred, domain)? {
                 return Err(WRONG_ENTRY.into());
             }
-            k.bind_let(context, domain, value);
+            Some(value)
         }
-        None => k.bind(context, domain),
-    }
-    Ok(())
+        None => None,
+    };
+    k.bind(context, domain, value)
 }
 
 /// Open judgements `term : ty` under `context`.
 fn check_judgements<'t>(
     k: &mut Kernel,
-    context: &mut Context,
+    context: &Context,
     judgements: impl IntoIterator<Item = (&'t Term, &'t Term)>,
 ) -> Result<()> {
     for (term, ty) in judgements {
-        let expected = k.input(ty)?;
-        k.sort_of(context, expected)?;
-        let value = k.input(term)?;
-        let inferred = k.infer(context, value)?;
-        if !k.equal(context, inferred, expected)? {
+        let expected = k.input_under(context, ty)?;
+        k.sort_of(expected)?;
+        let value = k.input_under(context, term)?;
+        let inferred = k.infer(value)?;
+        if !k.equal(inferred, expected)? {
             return Err(WRONG_VALUE.into());
         }
     }
@@ -3588,54 +3809,55 @@ fn check_judgements<'t>(
 }
 
 /// Two open terms of equal types, equal under `context`.
-fn equal_terms(k: &mut Kernel, context: &mut Context, left: &Term, right: &Term) -> Result<bool> {
-    let left = k.input(left)?;
-    let right = k.input(right)?;
-    let left_type = k.infer(context, left)?;
-    let right_type = k.infer(context, right)?;
-    Ok(k.equal(context, left_type, right_type)? && k.equal(context, left, right)?)
+fn equal_terms(k: &mut Kernel, context: &Context, left: &Term, right: &Term) -> Result<bool> {
+    let left = k.input_under(context, left)?;
+    let right = k.input_under(context, right)?;
+    equal_ids(k, left, right)
+}
+
+fn equal_ids(k: &mut Kernel, left: Id, right: Id) -> Result<bool> {
+    let left_type = k.infer(left)?;
+    let right_type = k.infer(right)?;
+    Ok(k.equal(left_type, right_type)? && k.equal(left, right)?)
 }
 
 /// The first of `candidates` definitionally equal to `target`; one that
 /// does not type check is passed over.
 fn first_equal(
     k: &mut Kernel,
-    context: &mut Context,
+    context: &Context,
     target: &Term,
     candidates: &[Term],
 ) -> Result<Option<usize>> {
-    let target = k.input(target)?;
-    k.infer(context, target)?;
+    let target = k.input_under(context, target)?;
+    k.infer(target)?;
     for (i, c) in candidates.iter().enumerate() {
-        let Ok(c) = k.input(c) else {
+        let Ok(c) = k.input_under(context, c) else {
             continue;
         };
-        if checked_equal(k, context, c, target) {
+        if checked_equal(k, c, target) {
             return Ok(Some(i));
         }
     }
     Ok(None)
 }
 
-/// Whether `candidate` type checks and equals `target`, which does. What a
-/// failed check left bound is let go, so the next candidate is asked about
-/// in the same context.
-fn checked_equal(k: &mut Kernel, context: &mut Context, candidate: Id, target: Id) -> bool {
-    let bound = context.entries.len();
-    let same = (k.infer(context, candidate)).and_then(|_| k.equal(context, candidate, target));
-    context.truncate(bound);
+/// Whether `candidate` type checks and equals `target`, which does.
+fn checked_equal(k: &mut Kernel, candidate: Id, target: Id) -> bool {
+    let same = (k.infer(candidate)).and_then(|_| k.equal(candidate, target));
     same.unwrap_or(false)
 }
 
 /// The head normal form of an open term, unfolding no named definition.
-fn whnf_opaque(k: &mut Kernel, context: &mut Context, term: &Term) -> Result<Term> {
-    let term = k.input(term)?;
-    whnf_opaque_id(k, context, term).map(|id| k.output(id))
+fn whnf_opaque(k: &mut Kernel, context: &Context, term: &Term) -> Result<Term> {
+    let term = k.input_under(context, term)?;
+    let head = whnf_opaque_id(k, term)?;
+    k.output_under(context, head)
 }
 
-fn whnf_opaque_id(k: &mut Kernel, context: &mut Context, term: Id) -> Result<Id> {
-    k.infer(context, term)?;
-    k.head_without_definitions(context, term)
+fn whnf_opaque_id(k: &mut Kernel, term: Id) -> Result<Id> {
+    k.infer(term)?;
+    k.head_without_definitions(term)
 }
 
 /// Check the entire environment and final judgement. Used for comparison;
@@ -3666,7 +3888,7 @@ mod quotient_tests {
             arg: Box::new(Term::Nat { value: b.into() }),
         };
         let e = k.input(&term).unwrap();
-        let v = k.whnf(&mut Context::default(), e).unwrap();
+        let v = k.whnf(e).unwrap();
         match k.node(v) {
             Node::Nat(n) => (*n.value).clone(),
             other => panic!("{name} {a} {b} reduced to {other:?}"),
@@ -3748,10 +3970,11 @@ mod quotient_tests {
         }
     }
 
-    /// The type of a closed term, and whether two closed terms are equal,
-    /// are found once and used in every context; an open term's are not.
+    /// What was found of a term is used again in every scope that holds its
+    /// variables: when a scope grows, and for a closed term everywhere. The
+    /// first variables of two scopes, of two types, are two variables.
     #[test]
-    fn closed_terms_are_read_once_for_every_context() {
+    fn a_term_is_read_once_for_every_scope() {
         let mut k = Kernel::default();
         let nat = k.constant("Nat");
         let bool_ = k.constant("Bool");
@@ -3761,19 +3984,28 @@ mod quotient_tests {
         let closed = k.app(id, two);
 
         let mut one = Context::default();
-        k.bind(&mut one, nat);
+        k.bind(&mut one, nat, None).unwrap();
         let mut other = Context::default();
-        k.bind(&mut other, bool_);
+        k.bind(&mut other, bool_, None).unwrap();
+        let mine = k.open(&one, x).unwrap();
+        let theirs = k.open(&other, x).unwrap();
+        assert_eq!(k.infer(mine), Ok(nat));
+        assert_eq!(k.infer(theirs), Ok(bool_));
 
-        assert_eq!(k.infer(&mut one, closed), Ok(nat));
-        assert_eq!(k.equal(&mut one, closed, two), Ok(true));
-        let (types, answers) = (k.inferred.len(), k.compared.len());
-        assert_eq!(k.infer(&mut other, closed), Ok(nat));
-        assert_eq!(k.equal(&mut other, closed, two), Ok(true));
-        assert_eq!((k.inferred.len(), k.compared.len()), (types, answers));
-
-        assert_eq!(k.infer(&mut one, x), Ok(nat));
-        assert_eq!(k.infer(&mut other, x), Ok(bool_));
+        let open = k.app(id, mine);
+        for e in [closed, open] {
+            assert_eq!(k.infer(e), Ok(nat));
+        }
+        assert_eq!(k.equal(open, mine), Ok(true));
+        let found = |k: &Kernel| (k.inferred.len(), k.compared.len(), k.normalized.len());
+        let before = found(&k);
+        k.bind(&mut one, bool_, None).unwrap();
+        let written = k.intern(Node::Bound(1));
+        let written = k.app(id, written);
+        assert_eq!(k.open(&one, written), Ok(open));
+        assert_eq!(k.infer(open), Ok(nat));
+        assert_eq!(k.equal(open, mine), Ok(true));
+        assert_eq!(found(&k), before);
     }
 
     /// `x + 2^64` for an open `x` reduces one unit at a time, and is
@@ -3788,7 +4020,7 @@ mod quotient_tests {
             })
             .unwrap();
         let mut context = Context::default();
-        k.bind(&mut context, nat);
+        k.bind(&mut context, nat, None).unwrap();
         let add = |a: Term, b: Term| Term::App {
             r#fn: Box::new(Term::App {
                 r#fn: Box::new(Term::Constant {
@@ -3802,12 +4034,15 @@ mod quotient_tests {
         let x = Term::Bound { index: 0 };
         let big = |n: &str| Term::Nat { value: n.into() };
         let one = k
-            .input(&add(x.clone(), big("18446744073709551616")))
+            .input_under(&context, &add(x.clone(), big("18446744073709551616")))
             .unwrap();
         let other = k
-            .input(&add(add(x, big("18446744073709551615")), big("1")))
+            .input_under(
+                &context,
+                &add(add(x, big("18446744073709551615")), big("1")),
+            )
             .unwrap();
-        assert!(k.equal(&mut context, one, other).unwrap());
+        assert!(k.equal(one, other).unwrap());
     }
 
     /// `x + 2^64` against a numeral or `y + 2^64`: every unit both sides
@@ -3817,10 +4052,11 @@ mod quotient_tests {
         let mut k = Kernel::default();
         let nat = k.constant("Nat");
         let mut context = Context::default();
-        k.bind(&mut context, nat);
-        k.bind(&mut context, nat);
-        let x = k.input(&Term::Bound { index: 0 }).unwrap();
-        let y = k.input(&Term::Bound { index: 1 }).unwrap();
+        k.bind(&mut context, nat, None).unwrap();
+        k.bind(&mut context, nat, None).unwrap();
+        let &[y, x] = context.variables.as_slice() else {
+            unreachable!()
+        };
         let width = BigUint::one() << 64usize;
         let zero = k.mk_nat(BigUint::zero());
         let one = k.mk_nat(BigUint::one());
@@ -3840,7 +4076,7 @@ mod quotient_tests {
         ] {
             let head = k.constant(name);
             let e = k.apps(head, &[a, b]);
-            let got = k.whnf(&mut context, e).unwrap();
+            let got = k.whnf(e).unwrap();
             let want = want.unwrap_or_else(|(a, b)| k.apps(head, &[a, b]));
             assert!(got == want, "{name}");
         }
@@ -3853,10 +4089,11 @@ mod quotient_tests {
         let mut k = Kernel::default();
         let nat = k.constant("Nat");
         let mut context = Context::default();
-        k.bind(&mut context, nat);
-        k.bind(&mut context, nat);
-        let x = k.input(&Term::Bound { index: 0 }).unwrap();
-        let y = k.input(&Term::Bound { index: 1 }).unwrap();
+        k.bind(&mut context, nat, None).unwrap();
+        k.bind(&mut context, nat, None).unwrap();
+        let &[y, x] = context.variables.as_slice() else {
+            unreachable!()
+        };
         let mul = k.constant("Nat.mul");
         let wide = BigUint::one() << 64usize;
         let n = k.mk_nat(wide.clone());
@@ -3868,7 +4105,7 @@ mod quotient_tests {
         let (x_far, y_far, three_far) = (times(x, far), times(y, far), times(three, far));
         let three_x = times(three, x);
         let split = k.add_numeral(three_x, wide * 3u32);
-        assert!(k.equal(&mut context, three_far, split).unwrap());
+        assert!(k.equal(three_far, split).unwrap());
         for (a, b) in [
             (xn, yn),
             (next_n, xn),
@@ -3877,7 +4114,7 @@ mod quotient_tests {
             (x_far, y_far),
             (three_far, x_far),
         ] {
-            assert!(!k.equal(&mut context, a, b).unwrap());
+            assert!(!k.equal(a, b).unwrap());
         }
     }
 
@@ -3915,12 +4152,12 @@ mod quotient_tests {
         let mut k = Kernel::default();
         let nat = k.constant("Nat");
         let mut context = Context::default();
-        k.bind(&mut context, nat);
-        k.bind(&mut context, nat);
+        k.bind(&mut context, nat, None).unwrap();
+        k.bind(&mut context, nat, None).unwrap();
         // each term with its normal form and its value at one point
         let mut leaves: Vec<(Id, Value, u64)> = vec![];
         for (i, at) in [(0, 1009), (1, 2003)] {
-            let x = k.input(&Term::Bound { index: i }).unwrap();
+            let x = context.variables[1 - i as usize];
             leaves.push((x, (0, Some(Stuck::Var(i))), at));
         }
         for n in 0..4u32 {
@@ -3947,7 +4184,7 @@ mod quotient_tests {
         let (mut same, mut different) = (0, 0);
         for (i, (s, u, at)) in all.iter().enumerate() {
             for (t, v, other) in all[i + 1..].iter().take(60) {
-                let got = k.equal(&mut context, *s, *t).unwrap();
+                let got = k.equal(*s, *t).unwrap();
                 assert_eq!(got, u == v, "{u:?} and {v:?}");
                 same += u32::from(got);
                 different += u32::from(!got && at == other);
@@ -3966,10 +4203,11 @@ mod quotient_tests {
         }
         let nat = k.constant("Nat");
         let mut context = Context::default();
-        k.bind(&mut context, nat);
-        k.bind(&mut context, nat);
-        let x = k.input(&Term::Bound { index: 0 }).unwrap();
-        let y = k.input(&Term::Bound { index: 1 }).unwrap();
+        k.bind(&mut context, nat, None).unwrap();
+        k.bind(&mut context, nat, None).unwrap();
+        let &[y, x] = context.variables.as_slice() else {
+            unreachable!()
+        };
         let bound = k.mk_nat(BigUint::one() << 64usize);
         let below = k.mk_nat((BigUint::one() << 64usize) - BigUint::one());
         let [x1, y1] = [x, y].map(|t| k.add_numeral(t, 1u32.into()));
@@ -3985,8 +4223,8 @@ mod quotient_tests {
             ] {
                 let a = k.apps(f, &a);
                 let b = k.apps(f, &b);
-                assert!(!k.equal(&mut context, a, b).unwrap(), "{name}");
-                assert!(k.equal(&mut context, a, a).unwrap(), "{name}");
+                assert!(!k.equal(a, b).unwrap(), "{name}");
+                assert!(k.equal(a, a).unwrap(), "{name}");
             }
         }
     }
@@ -3996,8 +4234,8 @@ mod quotient_tests {
         let mut k = Kernel::default();
         let nat = k.constant("Nat");
         let mut context = Context::default();
-        k.bind(&mut context, nat);
-        let x = k.input(&Term::Bound { index: 0 }).unwrap();
+        k.bind(&mut context, nat, None).unwrap();
+        let x = context.variables[0];
         let width = BigUint::one() << 64usize;
         let sum = k.add_numeral(x, width.clone());
         // In the other direction, a - (x + 2^64) stays stuck on
@@ -4006,17 +4244,17 @@ mod quotient_tests {
         let open = k.apps(sub, &[sum, sum]);
         let inner = k.apps(sub, &[sum, x]);
         let compact = k.sub_numeral(inner, width.clone());
-        assert!(k.equal(&mut context, open, compact).unwrap());
-        assert!(!k.equal(&mut context, open, x).unwrap());
+        assert!(k.equal(open, compact).unwrap());
+        assert!(!k.equal(open, x).unwrap());
         for delta in [0u32, 1, 7] {
             let less = k.sub_numeral(sum, &width - delta);
             let expected = k.add_numeral(x, delta.into());
-            assert!(k.equal(&mut context, less, expected).unwrap());
+            assert!(k.equal(less, expected).unwrap());
             let more = k.sub_numeral(sum, &width + delta);
             let expected = k.sub_numeral(x, delta.into());
-            assert!(k.equal(&mut context, more, expected).unwrap());
+            assert!(k.equal(more, expected).unwrap());
             if delta != 0 {
-                assert!(!k.equal(&mut context, more, less).unwrap());
+                assert!(!k.equal(more, less).unwrap());
             }
         }
     }
@@ -4036,7 +4274,7 @@ mod quotient_tests {
             })
             .unwrap();
         let mut context = Context::default();
-        k.bind(&mut context, nat);
+        k.bind(&mut context, nat, None).unwrap();
         let op = |name: &str, a: Term, b: Term| Term::App {
             r#fn: Box::new(Term::App {
                 r#fn: Box::new(Term::Constant {
@@ -4058,11 +4296,15 @@ mod quotient_tests {
                 .map(|m| (name, Term::Nat { value: m.into() }))
             })
         {
-            let one = k.input(&op(name, x.clone(), mask.clone())).unwrap();
-            let other = k.input(&op(name, mask.clone(), x.clone())).unwrap();
-            let _ = k.equal(&mut context, one, other).unwrap();
+            let one = k
+                .input_under(&context, &op(name, x.clone(), mask.clone()))
+                .unwrap();
+            let other = k
+                .input_under(&context, &op(name, mask.clone(), x.clone()))
+                .unwrap();
+            let _ = k.equal(one, other).unwrap();
             let zero = k.input(&Term::Nat { value: "0".into() }).unwrap();
-            let _ = k.equal(&mut context, one, zero).unwrap();
+            let _ = k.equal(one, zero).unwrap();
         }
     }
 
@@ -4213,14 +4455,17 @@ mod context_tests {
         let inner = k.apps(fst, &[nat, family, outer]);
         let body = lets(&mut k, inner);
         let mut context = Context::default();
-        assert_eq!(k.whnf(&mut context, body).unwrap(), three);
+        k.bind(&mut context, nat, None).unwrap();
+        let body = k.open(&context, body).unwrap();
+        assert_eq!(k.whnf(body).unwrap(), three);
         // the value of `y`, which only the other parts name, is a new term
         let before = k.store.len();
-        let y_whole = k.app(b0, three);
+        let y_whole = k.app(context.variables[0], three);
         assert!(y_whole.0 >= before);
         let second = k.apps(snd, &[nat, family, outer]);
         let body = lets(&mut k, second);
-        assert_eq!(k.whnf(&mut context, body).unwrap(), y_whole);
+        let body = k.open(&context, body).unwrap();
+        assert_eq!(k.whnf(body).unwrap(), y_whole);
     }
 
     /// Forgetting a value forgets every list that holds it, and a list made
@@ -4306,7 +4551,6 @@ mod let_tests {
             }))
             .unwrap();
         }
-        let mut context = Context::default();
         let f = k.input(&c("identity")).unwrap();
         for (name, expected) in [
             ("same_identity", true),
@@ -4314,11 +4558,11 @@ mod let_tests {
             ("constant_zero", false),
         ] {
             let g = k.input(&c(name)).unwrap();
-            assert_eq!(k.same_operation(&mut context, f, g).unwrap(), expected);
+            assert_eq!(k.same_operation(f, g).unwrap(), expected);
             let n = k.mk_nat(128u32.into());
             let lhs = k.app(f, n);
             let rhs = k.app(g, n);
-            assert_eq!(k.equal(&mut context, lhs, rhs).unwrap(), expected);
+            assert_eq!(k.equal(lhs, rhs).unwrap(), expected);
         }
     }
 
@@ -4331,22 +4575,23 @@ mod let_tests {
         let nat = k.constant("Nat");
         let add = k.constant("Nat.add");
         let mut context = Context::default();
-        k.bind(&mut context, nat);
-        k.bind(&mut context, nat);
-        let mut x = k.intern(Node::Bound(1));
-        let mut y = k.intern(Node::Bound(0));
+        k.bind(&mut context, nat, None).unwrap();
+        k.bind(&mut context, nat, None).unwrap();
+        let &[mut x, mut y] = context.variables.as_slice() else {
+            unreachable!()
+        };
         for _ in 0..60 {
             x = k.apps(add, &[x, x]);
             y = k.apps(add, &[y, y]);
         }
-        assert!(!k.equal(&mut context, x, y).unwrap());
+        assert!(!k.equal(x, y).unwrap());
     }
 
-    /// An answer kept for one context is not given in another, where a
-    /// variable stands for something else, nor when definitions are kept
-    /// folded.
+    /// An answer kept for one variable is not given for another in its
+    /// place, which stands for something else, nor when definitions are
+    /// kept folded.
     #[test]
-    fn a_kept_comparison_is_of_its_context_and_mode() {
+    fn a_kept_comparison_is_of_its_variables_and_mode() {
         let mut k = Kernel::default();
         k.admit(&Arc::new(Definition {
             name: "five".into(),
@@ -4366,13 +4611,14 @@ mod let_tests {
             (Some(five), true),
         ] {
             let mut context = Context::default();
-            k.bind_entry(&mut context, nat, value);
-            assert_eq!(k.equal(&mut context, x, five).unwrap(), expected);
+            k.bind(&mut context, nat, value).unwrap();
+            let x = k.open(&context, x).unwrap();
+            assert_eq!(k.equal(x, five).unwrap(), expected);
         }
         let named = k.constant("five");
         for (folded, expected) in [(false, true), (true, false), (false, true)] {
             k.preserve_definitions = folded;
-            let same = k.equal(&mut Context::default(), named, five).unwrap();
+            let same = k.equal(named, five).unwrap();
             assert_eq!(same, expected);
         }
     }
@@ -4389,11 +4635,11 @@ mod let_tests {
             let Ok(e) = checks.input(&request.term) else {
                 continue;
             };
-            let Ok(ty) = checks.infer(&mut Context::default(), e) else {
+            let Ok(ty) = checks.infer(e) else {
                 continue;
             };
             let e = reads.input(&request.term).unwrap();
-            let known = reads.known_type(&mut Context::default(), e).unwrap();
+            let known = reads.known_type(e).unwrap();
             assert_eq!(reads.output(known), checks.output(ty), "{name}");
             read += 1;
         }
@@ -4436,14 +4682,12 @@ mod let_tests {
         ] {
             let mut k = Kernel::default();
             let e = k.input(&term).unwrap();
-            let context = &mut Context::default();
             if let Node::App(f, _) = k.node(e) {
-                assert!(k.known_type(context, f).is_ok(), "{term:?}");
+                assert!(k.known_type(f).is_ok(), "{term:?}");
             }
             for _ in 0..2 {
-                assert!(k.known_type(context, e).is_ok(), "{term:?}");
-                assert!(k.infer(context, e).is_err(), "{term:?}");
-                context.truncate(0);
+                assert!(k.known_type(e).is_ok(), "{term:?}");
+                assert!(k.infer(e).is_err(), "{term:?}");
             }
         }
     }
@@ -4480,19 +4724,18 @@ mod let_tests {
         let nat = k.constant("Nat");
         let succ = k.constant("Nat.succ");
         let mut context = Context::default();
-        k.bind(&mut context, nat);
-        let x = k.intern(Node::Bound(0));
-        for _ in 0..4 {
-            let value = k.app(succ, x);
-            k.infer(&mut context, value).unwrap();
-            k.bind_let(&mut context, nat, value);
+        k.bind(&mut context, nat, None).unwrap();
+        for i in 0..4 {
+            let value = k.app(succ, context.variables[i]);
+            k.infer(value).unwrap();
+            k.bind(&mut context, nat, Some(value)).unwrap();
         }
-        let first = k.intern(Node::Bound(4));
+        let (first, x) = (context.variables[0], context.variables[4]);
         for e in [x, first] {
-            k.infer(&mut context, e).unwrap();
+            k.infer(e).unwrap();
         }
         let checked = k.inferred.len();
-        assert!(!k.equal(&mut context, x, first).unwrap());
+        assert!(!k.equal(x, first).unwrap());
         assert_eq!(k.inferred.len(), checked);
         assert!(!k.known_types.is_empty());
     }
@@ -4540,7 +4783,7 @@ mod let_tests {
             let motive = k.intern(Node::Lam(nat, nat));
             let count = k.mk_constant("Nat.rec", &[1]);
             let count = k.apps(count, &[motive, zero, step, all]);
-            let value = k.whnf(&mut Context::default(), count).unwrap();
+            let value = k.whnf(count).unwrap();
             assert!(matches!(k.node(value), Node::Nat(n) if *n.value == units));
         }
     }
@@ -4582,6 +4825,78 @@ mod let_tests {
 mod take_tests {
     use super::*;
 
+    /// A stored variable is one of the kept telescope's or it is refused: it
+    /// is taken at its word on its type, so none may come from elsewhere.
+    #[test]
+    fn a_stored_variable_must_be_in_the_telescope() {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let constant = |name: &str| Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        };
+        env.set_telescope(0, &[(constant("Nat"), None)]).unwrap();
+        let (x, nat) = (Term::Bound { index: 0 }, constant("Nat"));
+        let [x, nat] = [x, nat].map(|t| env.input_here(&t).unwrap());
+        env.check_ids_here(x, nat).unwrap();
+        // a proof of `False` that no one gave
+        let forged = |env: &mut CheckedLogicEnv, level| {
+            let falsehood = env.input_here(&constant("False")).unwrap();
+            env.take_here(|st| {
+                Ok(st.mk(View::Local {
+                    level,
+                    r#type: falsehood,
+                    value: None,
+                }))
+            })
+        };
+        for level in 0..2 {
+            assert!(forged(&mut env, level).is_err());
+        }
+        // nor one that has gone out of the telescope since
+        let succ = env.input_here(&constant("Nat.succ")).unwrap();
+        let next = |env: &mut CheckedLogicEnv| {
+            env.take_here(|st| Ok(st.mk(View::App { r#fn: succ, arg: x })))
+        };
+        let open = next(&mut env).unwrap();
+        env.set_telescope(0, &[(constant("Bool"), None)]).unwrap();
+        assert!(next(&mut env).is_err());
+        assert!(env.check_ids_here(open, nat).is_err());
+        assert!(env.check_ids_here(x, nat).is_err());
+        assert_eq!(env.first_equal_ids_here(nat, &[open, nat]), Ok(Some(1)));
+        env.set_telescope(0, &[(constant("Nat"), None)]).unwrap();
+        env.check_ids_here(open, nat).unwrap();
+    }
+
+    /// Copies of one environment agree on what a variable is, also where a
+    /// copy works over the store another opened its binders in: the same
+    /// place with another type is another variable.
+    #[test]
+    fn copies_of_an_environment_agree_on_variables() {
+        let base = CheckedLogicEnv::new(vec![]).unwrap();
+        let first = |env: &mut CheckedLogicEnv, st: &mut Store, name: &str| {
+            let ty = Term::Constant {
+                name: name.into(),
+                levels: vec![],
+            };
+            env.with_store(st, |env| {
+                env.set_telescope(0, &[(ty.clone(), None)]).unwrap();
+                let x = env.input_here(&Term::Bound { index: 0 }).unwrap();
+                let ty = env.input_here(&ty).unwrap();
+                assert_eq!(env.infer_sort_id_here(x).unwrap(), (ty, 1));
+                x
+            })
+        };
+        let mut st = Store::new();
+        let nat = first(&mut base.fork(), &mut st, "Nat");
+        let st = Arc::new(st);
+        let [one, other] = ["Bool", "Nat"].map(|name| {
+            let mut over = Store::over_sealed(st.clone());
+            first(&mut base.fork(), &mut over, name)
+        });
+        assert!(one != nat);
+        assert_eq!(other, nat);
+    }
+
     #[test]
     fn stored_telescope_checks_values_and_keeps_only_the_valid_prefix() {
         let mut env = CheckedLogicEnv::new(vec![]).unwrap();
@@ -4611,11 +4926,14 @@ mod take_tests {
         let nil = k.store.constant("List.nil", &[]);
         let nat = k.store.constant("Nat", &[]);
         let app = k.store.app(nil, nat);
-        assert_eq!(k.take(app).unwrap(), app);
+        assert_eq!(k.take(&Context::default(), app).unwrap(), app);
         env.reserve(&["List".into()]);
         let k = &mut env.kernel;
         let tree = stored::unfold(&k.store, app).unwrap();
-        assert_eq!(k.take(app).unwrap_err(), k.input(&tree).unwrap_err());
+        assert_eq!(
+            k.take(&Context::default(), app).unwrap_err(),
+            k.input(&tree).unwrap_err()
+        );
     }
 
     #[test]
@@ -4646,9 +4964,9 @@ mod take_tests {
         let n = k.store.mk(View::Nat { value: digits });
         let succ = k.store.constant("Nat.succ", &[]);
         let app = k.store.app(succ, n);
-        let canonical = k.take(app).unwrap();
+        let canonical = k.take(&Context::default(), app).unwrap();
         assert_ne!(canonical, app);
-        assert_eq!(k.take(app), Ok(canonical));
+        assert_eq!(k.take(&Context::default(), app), Ok(canonical));
     }
 
     #[test]
@@ -4662,9 +4980,12 @@ mod take_tests {
             expected = k.store.app(expected, expected);
         }
         let mut rewritten = HashMap::default();
-        assert_eq!(k.take_node(raw, &mut rewritten), Ok(expected));
+        assert_eq!(
+            k.take_node(&Context::default(), raw, &mut rewritten),
+            Ok(expected)
+        );
         assert_eq!(rewritten.len(), 19);
-        assert_eq!(k.take(raw), Ok(expected));
+        assert_eq!(k.take(&Context::default(), raw), Ok(expected));
     }
 
     #[test]
@@ -4674,7 +4995,7 @@ mod take_tests {
             let digits = k.store.sym(value);
             let id = k.store.mk(View::Nat { value: digits });
             assert_eq!(
-                k.take(id),
+                k.take(&Context::default(), id),
                 k.input(&Term::Nat {
                     value: value.into()
                 })
@@ -4797,7 +5118,7 @@ mod take_tests {
         let succ = k.store.constant("Nat.succ", &[]);
         let two = k.store.nat("2");
         let outside = k.store.app(succ, two);
-        let taken = k.take(outside).unwrap();
+        let taken = k.take(&Context::default(), outside).unwrap();
         assert_eq!(taken, outside);
         let tree = Term::App {
             r#fn: Box::new(Term::Constant {
@@ -4807,15 +5128,15 @@ mod take_tests {
             arg: Box::new(Term::Nat { value: "2".into() }),
         };
         assert_eq!(k.input(&tree).unwrap(), outside);
-        let v = k.whnf(&mut Context::default(), taken).unwrap();
+        let v = k.whnf(taken).unwrap();
         assert!(matches!(k.node(v), Node::Nat(n) if *n.value == BigUint::from(3u32)));
         // a numeral with leading zeros is taken in as the one without
         let zeros = k.store.nat("002");
         let app = k.store.app(succ, zeros);
-        assert_eq!(k.take(app).unwrap(), outside);
+        assert_eq!(k.take(&Context::default(), app).unwrap(), outside);
         // an unknown constant is refused, as in a tree
         let bad = k.store.constant("Nope", &[]);
-        assert!(k.take(bad).is_err());
+        assert!(k.take(&Context::default(), bad).is_err());
     }
 }
 

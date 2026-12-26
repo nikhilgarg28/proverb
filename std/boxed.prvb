@@ -3,18 +3,18 @@
 //
 // A `Box<T, A>` owns one cell of `T` in the Heap, made from a block that
 // the allocator `A` handed out. It does not store its allocator: a call
-// that allocates or frees takes it through `needs(&mut A)`. Over `Global`
-// the caller can omit the allocator. Heap and Abort still come from the caller.
+// that allocates or frees takes it through `needs(&mut A)`. Over `Malloc`
+// the caller can omit the allocator. Heap still comes from the caller.
 
-use std::alloc::{Allocator, Global};
-use std::perm::{Abort, Heap};
+use std::alloc::Allocator;
+use std::perm::Heap;
 use std::mem::representation::{Encode, Decode};
 use foundation::mem::{layout_align, layout_size};
 
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` gives the
 // block back to `A`, and a box is dropped as any value is.
 #[derive(!Discard)]
-pub struct Box<T: ?Discard, A: ?Discard + Allocator = Global> {
+pub struct Box<T: ?Discard, A: ?Discard + Allocator> {
     ..,
 }
 
@@ -23,7 +23,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     pub logic fn value(self: Snap<Self>) -> Snap<T>;
 
     // `x` in a new box, or `x` back if the allocator has no room.
-    pub fn try_new_in(x: T) -> (r: Result<Self, T>)
+    pub fn new(x: T) -> (r: Result<Self, T>)
         needs(&Heap, alloc: &mut A)
         gives(
             @(
@@ -54,18 +54,10 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
         gives(@(snap!(x) === Self::value(snap!(self))));
 }
 
-impl<T: ?Discard> Box<T, Global> {
-    // `x` in a new box; ends the run if the system has no room
-    // (`mem.alloc.failure`).
-    pub fn new(x: T) -> (b: Self)
-        needs(&Heap, &Abort, alloc: &mut Global)
-        gives(@(Self::value(snap!(b)) === snap!(x)));
-}
-
 // An exclusive allocation between taking its old value and putting a
 // new one back. The receipt and empty cell stay together.
 #[derive(!Discard)]
-pub struct VacantBox<T: ?Discard, A: ?Discard + Allocator = Global> {
+pub struct VacantBox<T: ?Discard, A: ?Discard + Allocator> {
     ..,
 }
 

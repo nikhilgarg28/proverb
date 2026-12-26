@@ -6,12 +6,14 @@ use foundation::corp::{AllocId, Fresh};
 use foundation::logical;
 use foundation::logical::Nat;
 use foundation::mem::{Loc, is_pow2};
-use std::alloc::{Arena, Global, Issuer, Raw};
+use std::alloc::{Arena, Issuer, Raw};
 use std::heap::{Bytes, Receipt};
 use std::ops::abort;
 use std::perm::{Abort, Heap};
 
-const POOL: AllocId = AllocId::named(1);
+struct Pool {}
+
+const POOL: AllocId = AllocId::of<Pool>();
 
 #[attr(Erase)]
 fn give_back<a: Loc>() -> Fresh<a, 64, 16, POOL> needs(f: Fresh<a, 64, 16, POOL>) {
@@ -31,7 +33,7 @@ fn through_an_arena<a: Loc>(
     let align: Nat = Bytes::block_align(snap!(page.bytes));
     let from: @(issuer === Issuer::Direct(POOL)) = _;
     let of: @(align === 16) = _;
-    let (k, arena) = Arena::start_in(page, 64, 16, Global {});
+    let (k, arena) = Arena::start_in(page, 64, 16, Malloc {});
     let source: @(k.source === Issuer::Direct(POOL)) = logical::trans(_, from);
     let whole: @(k.align === 16) = logical::trans(_, of);
     if !arena.is_unused() {

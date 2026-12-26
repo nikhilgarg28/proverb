@@ -1,0 +1,121 @@
+//~ exit 42
+// Facts about types that hold themselves behind a pointer: a list through
+// `Box`, one of any type, trees through `Vec`, one of them inside a tuple, and
+// an enum. The fields of
+// `Box` and `Vec` that are proofs speak of the pointer's address and of the
+// size of what it points at, not of its value.
+
+use foundation::mem::Loc;
+use std::boxed::Box;
+use std::logical::Snap;
+use std::perm::{Abort, Heap};
+use std::proof::Goal;
+use std::vec::Vec;
+
+#[derive(!Discard)]
+struct Node {
+    value: u32,
+    next: Option<Box<Node, Malloc>>,
+}
+
+#[derive(!Discard)]
+struct Chain<T: ?Discard> {
+    value: T,
+    next: Option<Box<Chain<T>, Malloc>>,
+}
+
+#[derive(!Discard)]
+struct Tree {
+    value: u32,
+    kids: Vec<Tree, Malloc>,
+}
+
+#[derive(!Discard)]
+struct Trie {
+    end: bool,
+    edges: Vec<(u8, Trie), Malloc>,
+}
+
+#[derive(!Discard)]
+enum Sum {
+    Leaf(u32),
+    Two(Box<Sum, Malloc>, Box<Sum, Malloc>),
+}
+
+fn node(value: u32, next: Option<Box<Node, Malloc>>) -> (n: Node)
+    gives(@(n.value === value), @(snap!(n).next === snap!(next)))
+{
+    Node { value, next }
+}
+
+fn value(n: &Node) -> (v: u32) gives(@(v === n.value)) {
+    n.value
+}
+
+fn chain<T: ?Discard>(value: T) -> (c: Chain<T>) gives(@(snap!(c).value === snap!(value))) {
+    Chain { value, next: None }
+}
+
+fn tree(value: u32) -> (t: Tree) gives(@(t.value === value)) {
+    Tree { value, kids: Vec::new() }
+}
+
+fn trie(end: bool) -> (t: Trie) gives(@(t.end === end)) {
+    Trie { end, edges: Vec::new() }
+}
+
+fn leaf(v: u32) -> (s: Sum) gives(@(snap!(s) === Sum::Leaf(snap!(v)))) {
+    Sum::Leaf(v)
+}
+
+// Its proof uses the values of `T` and what it says only the layout, so a
+// use of it by name does not find a `T`: any will do.
+logic fn element_zero<T: ?Discard>(a: Loc) -> @(a.elem<T>(0) === a) {
+    let _same: @(forall |x: Snap<T>| x === x) = |_x: Snap<T>| _;
+    prove!(_) by |g: Goal| g.simplify(names!(Loc::elem_zero)).check()
+}
+
+logic fn at_element_zero<T: ?Discard>(a: Loc, f: Loc -> Nat) -> @(f(a.elem<T>(0)) === f(a)) {
+    prove!(_) by |g: Goal| g.simplify(names!(element_zero)).check()
+}
+
+// Ends the list and gives the sum of its values.
+fn sum(n: Node) -> u32 needs(&mut Malloc) {
+    let Node { value, next } = n;
+    match next {
+        None => value,
+        Some(rest) => value.wrapping_add(sum(rest.into_inner())),
+    }
+}
+
+// a trait's interface is over the snapshot type of what implements it
+trait First {
+    fn first(&self) -> u32;
+}
+
+impl First for Node {
+    fn first(&self) -> u32 {
+        self.value
+    }
+}
+
+#[derive(!Discard)]
+struct Queue {
+    front: Node,
+}
+
+impl First for Queue {
+    fn first(&self) -> u32 {
+        self.front.first()
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let last = node(2, None);
+    let _two: @(last.value === 2) = _;
+    let middle = node(30, Some(Box::new(last).or_abort()));
+    let list = node(10, Some(Box::new(middle).or_abort()));
+    let ten = value(&list);
+    let _is_ten: @(ten === 10) = _;
+    sum(list)
+}

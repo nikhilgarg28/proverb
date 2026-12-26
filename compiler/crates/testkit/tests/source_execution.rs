@@ -39,6 +39,13 @@ fn a_claim_lends_a_cell_beside_a_field_of_its_own() {
 }
 
 #[test]
+fn a_snapshot_type_names_the_implementation_of_a_parameter_s_bound() {
+    assert_source_returns_42(include_str!(
+        "source-runs/dictionary-in-a-snapshot-type.prvb"
+    ));
+}
+
+#[test]
 fn part_of_a_block_is_a_cell_and_the_whole_goes_back() {
     assert_source_returns_42(include_str!("source-runs/split-bytes.prvb"));
 }
@@ -212,7 +219,7 @@ use std::alloc::Allocator;
 use std::arena::{Arena, ArenaKey};
 use std::perm::Heap;
 
-fn lend_and_return<k: ArenaKey, j: ArenaKey>(one: &mut Arena<k>, two: &mut Arena<j>)
+fn lend_and_return<k: ArenaKey, j: ArenaKey>(one: &mut Arena<k, Malloc>, two: &mut Arena<j, Malloc>)
     needs(&Heap)
 {
     let power: @(is_pow2(4)) = pow2_is_pow2(2);
@@ -301,7 +308,7 @@ fn a_live_vec_cannot_be_retyped_as_empty() {
 use foundation::logical::List;
 use std::vec::Vec;
 
-fn reject(v: Vec<u32>) -> Vec<f32>
+fn reject(v: Vec<u32, Malloc>) -> Vec<f32, Malloc>
     needs(live: @(matches!(Vec::elems(snap!(v)), List::Cons(_, _))))
 {
     v.retype_empty<f32>()
@@ -334,8 +341,8 @@ use foundation::mem::{layout_size, layout_align};
 use std::boxed::Box;
 
 fn rebox<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
-    b: Box<Ticket<S, K, U, L, x, y>>
-) -> (r: Box<LiveWord<S, K, U, L, x, y>>)
+    b: Box<Ticket<S, K, U, L, x, y>, Malloc>
+) -> (r: Box<LiveWord<S, K, U, L, x, y>, Malloc>)
     needs(
         valid: @(Box::value(snap!(b)).bits.as_nat() !== 0),
         @(layout_size<Ticket<S, K, U, L, x, y>>() === layout_size<LiveWord<S, K, U, L, x, y>>()),
@@ -378,7 +385,8 @@ fn a_wider_value_cannot_refill_a_smaller_box() {
 use std::perm::{Heap, Abort};
 
 fn main() -> u32 needs(Heap, Abort) {
-    let (old, storage) = Box::new(42u32).into_parts();
+    let b: Box<u32, Malloc> = Box::new(42u32).or_abort();
+    let (old, storage) = b.into_parts();
     let wider = storage.fill(42u64);
     let _new = wider.into_inner();
     old
@@ -402,6 +410,11 @@ fn a_member_of_a_generic_implementation_gives_a_result_with_its_proof() {
     assert_source_returns_42(include_str!(
         "source-runs/dependent-result-of-generic-impl.prvb"
     ));
+}
+
+#[test]
+fn a_logical_argument_keeps_the_value_its_local_had_at_the_call() {
+    assert_source_returns_42(include_str!("source-runs/index-argument-of-a-local.prvb"));
 }
 
 #[test]
@@ -491,6 +504,51 @@ fn main() -> u32 {{ 42 }}"
     };
     borrowed("i !== j").unwrap();
     assert!(borrowed("i <= j").is_err());
+}
+
+/// A fact on the elements of an array that was written to leaves the proofs
+/// after it alone: its condition stays the bounds proof of the elements.
+#[test]
+fn a_fact_on_all_elements_keeps_the_condition_they_rely_on() {
+    assert_source_returns_42(include_str!("source-runs/lengths-in-conditions.prvb"));
+}
+
+/// A condition that reads elements tells each branch what it found, by name
+/// too, and is refused where an index may be out of bounds.
+#[test]
+fn conditions_state_what_they_read_of_elements() {
+    let source = include_str!("source-runs/conditions-on-elements.prvb");
+    assert_source_returns_42(source);
+    // what the branch doesn't know is still refused
+    let wrong = source.replace(
+        "prove!(v[i] <= 5);\n        v[i]",
+        "prove!(v[i] < 5);\n        v[i]",
+    );
+    assert_ne!(wrong, source);
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    let error = check(&wrong).unwrap_err();
+    assert!(error.contains("example::both"), "{error}");
+    let open = "fn main() -> u32 { 42 }
+        fn f(v: &[u32], i: usize, x: u32) -> u32 {
+            if x < 3 && v[i] < 5 { 1 } else { 2 }
+        }";
+    let error = check(open).unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
+/// A contract that fixes a slice's length to a number leaves the bounds of
+/// `s[k..]` provable, and still refuses one past the end.
+#[test]
+fn a_slice_of_a_length_that_a_contract_fixes_can_be_cut() {
+    assert_source_returns_42(include_str!("source-runs/slice-of-known-length.prvb"));
+    assert_eq!(
+        first_code(
+            "fn f(s: &[u32]) needs(@(s.len() === 3)) { let _t = &s[4..]; } fn main() -> u32 { 42 }"
+        ),
+        "P0312"
+    );
 }
 
 /// The length of an array of copies is its type's: nothing counts them.
@@ -759,6 +817,13 @@ fn erase_concrete_and_recursive_trait_evidence() {
 #[test]
 fn a_measured_logic_fn_opens_at_run_time_values() {
     assert_source_returns_42(include_str!("source-runs/unfold-measured-at-places.prvb"));
+}
+
+/// A type that holds itself through `Box` or `Vec` has facts about its
+/// values (`types.snapshot.recursive`).
+#[test]
+fn lists_and_trees_have_facts() {
+    assert_source_returns_42(include_str!("source-runs/facts-about-lists-and-trees.prvb"));
 }
 
 /// A logic fn with a measure may match on the value it measures, and its
@@ -1334,6 +1399,24 @@ fn a_law_denies_a_member_or_goes_on_from_it() {
     assert_source_returns_42(include_str!("source-runs/laws-over-members.prvb"));
 }
 
+/// A Corp that is not the Heap keeps a value that may not be lost, because it
+/// says which claim owns it (`corp.owns`). If it says that no claim does, its
+/// law `owns_stored` has no proof.
+#[test]
+fn a_programs_own_corp_keeps_a_value_that_may_not_be_lost() {
+    let text = include_str!("source-runs/own-corp.prvb");
+    assert_source_returns_42(text);
+    let owns = "claimed((x.at)(l.addr().blk)) === true";
+    assert_eq!(text.matches(owns).count(), 1);
+    let error = proverb_testkit::checked::with_program(
+        &text.replace(owns, "true === false"),
+        proverb_target::Target::host(),
+        |_, _| (),
+    )
+    .unwrap_err();
+    assert!(error.contains("the strategy found no proof"), "{error}");
+}
+
 #[test]
 fn a_named_matches_states_its_guard_of_the_pattern_s_bindings() {
     assert_source_returns_42(include_str!("source-runs/named-matches.prvb"));
@@ -1459,6 +1542,78 @@ fn const_parameters_size_types_and_functions() {
 #[test]
 fn a_loop_s_exit_knows_what_its_condition_came_to() {
     assert_source_returns_42(include_str!("source-runs/loop-exit-results.prvb"));
+}
+
+#[test]
+fn a_loop_or_branch_keeps_the_fields_it_does_not_write() {
+    assert_source_returns_42(include_str!("source-runs/unwritten-fields.prvb"));
+}
+
+/// After a loop that writes one field, a fact on that field is still about
+/// the value it holds.
+#[test]
+fn a_fact_on_the_field_a_loop_writes_is_known_after_it() {
+    let source = r"
+union Reg { Unset, Set(u64) }
+struct Cpu { rax: Reg, rcx: Reg }
+fn get(s: &Reg) -> (r: u64) needs(@(matches!(s, Reg::Set(_)))) gives(@(s === Reg::Set(r))) { loop {} }
+fn dec(d: &mut Reg, x: u64) -> (r: u64) needs(@(d === Reg::Set(x)), @(0 < x)) gives(@(final!(d) === Reg::Set(r)), @(r + 1 === x)) { loop {} }
+fn f(cpu: &mut Cpu, len: u64) needs(@(0 < len)) {
+    cpu.rcx = Reg::Set(len);
+    cpu.rax = Reg::Set(0);
+    let mut n: u64 = len;
+    let mut regs: @(cpu.rcx === Reg::Set(n)) = _;
+    let mut e: @(0 < n) = _;
+    loop {
+        n = dec(&mut cpu.rcx, n);
+        regs = _;
+        if n == 0 { break; }
+        e = _;
+    }
+    get(&cpu.rax);
+    get(&cpu.rcx);
+}
+fn main() {}
+";
+    let report = proverb_testkit::litmus::report(source);
+    let errors: Vec<_> = report.all().map(|e| e.rendered.clone()).collect();
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+/// A field that a round or a branch writes, by itself or with all of its
+/// local, is a new version (`logic.version`), and nothing is known of it
+/// after them.
+#[test]
+fn a_loop_or_branch_forgets_the_fields_it_writes() {
+    const TYPES: &str = "struct P { x: u32, y: u32 } struct S { at: P, size: u32 } \
+        fn set(x: &mut u32) { x = 7; } ";
+    const P: &str = "let mut p = P { x: 1, y: 1 };";
+    const S: &str = "let mut s = S { at: P { x: 1, y: 1 }, size: 1 };";
+    for body in [
+        format!("{P} for i in 0..n {{ p.y = i; }} prove!(p.y === 1);"),
+        format!("{P} for i in 0..n {{ prove!(p.y === 1); p.y = i; }}"),
+        format!("{P} for i in 0..n {{ p.x = i; }} prove!(p === P {{ x: 1, y: 1 }});"),
+        format!("{P} for i in 0..n {{ set(&mut p.y); }} prove!(p.y === 1);"),
+        format!("{P} for i in 0..n {{ p.x = i; p = P {{ x: 1, y: i }}; }} prove!(p.y === 1);"),
+        format!(
+            "{P} for i in 0..n {{ if i == 3 {{ p.y = 2; break; }} p.x = i; }} prove!(p.y === 1);"
+        ),
+        format!("{P} for i in 0..n {{ for j in 0..n {{ p.y = j; }} p.x = i; }} prove!(p.y === 1);"),
+        format!("{P} if n == 3 {{ p.y = 2; }} else {{ p.x = 2; }} prove!(p.y === 1);"),
+        format!(
+            "{P} match n {{ 0 => {{ p.x = 2; }} 1 => {{ p.y = 2; }} _ => {{}} }} prove!(p.y === 1);"
+        ),
+        format!("{S} for i in 0..n {{ s.at.y = i; }} prove!(s.at.y === 1);"),
+        format!(
+            "{S} if n == 3 {{ s.at.x = 2; }} else {{ s.at = P {{ x: 1, y: 2 }}; }} prove!(s.at.y === 1);"
+        ),
+        "let mut t: (u32, u32) = (1, 1); for i in 0..n { t.1 = i; } prove!(t.1 === 1);".to_string(),
+    ] {
+        let source = format!("{TYPES}fn f(n: u32) {{ {body} }}");
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
 }
 
 /// What a loop's exit knows of its condition is about the values the

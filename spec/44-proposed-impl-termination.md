@@ -32,7 +32,32 @@ implementations by types only, and a logical argument's equality is a
 proof obligation (`gen.trait.logical`), not a search step.
 
 An implementation's head, `H` and `A..` in `impl<..> Tr<A..> for H`,
-names no associated type.
+names no associated type. The structural model
+(`types.logical.model.structural`) of a run-time struct or enum,
+`ModelOf<S<B..>>`, is not an associated type in a head: it is a type of its
+own there, with the name `ModelOf` around `S<B..>`, and its size is that of
+`S<B..>` and one more. It may stand anywhere in a head, and `B..` obey this
+paragraph as the arguments of any other type do. `S` is not a union and not
+`Logical`, and no `Model` is implemented for `S` at any arguments. No trait
+is named in this rule.
+
+A head is matched as it is written: `ModelOf<S<B..>>` is an instance of
+`ModelOf<S<C..>>` exactly when `S<B..>` is an instance of `S<C..>`, and of no
+other type. Coherence (`gen.impl.coherence`) compares two such types as it
+compares the structs or enums inside them. Two of them may be equal as types
+when their arguments have equal snapshots and models: on a 64-bit target
+`ModelOf<Wrap<usize>>` is the type `ModelOf<Wrap<u64>>`. Their heads still do
+not overlap, on any target. A call selects by the type as written, and what it
+selects is a part of its meaning, so the members of the two implementations
+are different functions.
+
+So `impl<T: Ordered> Before for ModelOf<Maybe<T>>` is allowed, and so are
+`impl<T> Tag for ModelOf<Pair<T, T>>` and `impl Tag for
+ModelOf<Pair<u8, bool>>` side by side. `ModelOf<Meters>` for a `Meters`
+with a written `impl Model` is an error in a head, since its model is the
+written type; `ModelOf<T>` for a type parameter, `ModelOf<bool>`, and the
+model of a union or of a logical struct are errors too. Outside a head, as in
+a bound, `ModelOf<..>` is the associated type that it is written as.
 
 ## Rules
 

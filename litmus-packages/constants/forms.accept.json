@@ -1,0 +1,13 @@
+{
+  "question": "Are operators, conversions, sizes, fields, elements, lengths and `if` constant expressions?",
+  "spec": [
+    "const.expr",
+    "const.eval.supplied"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "#[derive(Literal)]\nstruct Config { depth: u8, size: usize }\n\nconst BLOCK: usize = 4096;\nconst BASE: Config = Config { depth: 4, size: BLOCK * 2 };\nconst PRIMES: [u32; 4] = [2, 3, 5, 7];\nconst SHIFT: u32 = if BLOCK > 1024 { 12 } else { 10 };\nconst DEPTH: u32 = BASE.depth as u32;\nconst SEVEN: u32 = PRIMES[3];\nconst COUNT: usize = PRIMES.len();\nconst BYTES: usize = size_of<[u32; 4]>() + 1;\nfn all() -> (r: u32) gives(@(r === 27)) { SHIFT + DEPTH + SEVEN + 4 }\nfn sizes() -> (r: usize) gives(@(r === 21)) { COUNT + BYTES }\nfn main() {}\n"
+  }
+}

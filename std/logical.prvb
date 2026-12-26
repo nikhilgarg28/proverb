@@ -4,6 +4,7 @@
 // `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and
 // `final` are declared by `mod.std.builtin` and have no source.
 
+use foundation::proof::Goal;
 pub use foundation::logical::{
     Model,
     PartialEquiv,
@@ -65,6 +66,7 @@ pub use foundation::logical::{
     project_read,
     take_list,
     drop_list,
+    splice_list,
     take_length,
     drop_length,
     project_view,
@@ -108,28 +110,24 @@ impl TotalOrder for Nat {
     logic fn le_decidable(a: Nat, b: Nat) -> @(
         <Nat as TotalOrder>::le(a, b) || !<Nat as TotalOrder>::le(a, b)
     ) {
-        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
         if decide!(a <= b) {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
         } else {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
         }
     }
 
     logic fn le_refl(a: Nat) -> @(<Nat as TotalOrder>::le(a, a)) {
-        rewrite <Nat as TotalOrder>::le(a, a) => unfold!(<Nat as TotalOrder>::le(a, a));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
     }
 
     logic fn le_total(a: Nat, b: Nat) -> @(
         <Nat as TotalOrder>::le(a, b) || <Nat as TotalOrder>::le(b, a)
     ) {
-        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
-        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
         if decide!(a <= b) {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
         } else {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
         }
     }
 
@@ -140,10 +138,7 @@ impl TotalOrder for Nat {
         ab: @(<Nat as TotalOrder>::le(a, b)),
         bc: @(<Nat as TotalOrder>::le(b, c)),
     ) -> @(<Nat as TotalOrder>::le(a, c)) {
-        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
-        rewrite <Nat as TotalOrder>::le(b, c) => unfold!(<Nat as TotalOrder>::le(b, c));
-        rewrite <Nat as TotalOrder>::le(a, c) => unfold!(<Nat as TotalOrder>::le(a, c));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
     }
 
     logic fn le_antisym(
@@ -152,17 +147,13 @@ impl TotalOrder for Nat {
         ab: @(<Nat as TotalOrder>::le(a, b)),
         ba: @(<Nat as TotalOrder>::le(b, a)),
     ) -> @(a == b) {
-        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
-        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
     }
 
     logic fn le_of_equiv(a: Nat, b: Nat, eq: @(a == b)) -> @(
         <Nat as TotalOrder>::le(a, b) && <Nat as TotalOrder>::le(b, a)
     ) {
-        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
-        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
     }
 }
 
@@ -174,28 +165,24 @@ impl TotalOrder for Int {
     logic fn le_decidable(a: Int, b: Int) -> @(
         <Int as TotalOrder>::le(a, b) || !<Int as TotalOrder>::le(a, b)
     ) {
-        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
         if decide!(a <= b) {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
         } else {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
         }
     }
 
     logic fn le_refl(a: Int) -> @(<Int as TotalOrder>::le(a, a)) {
-        rewrite <Int as TotalOrder>::le(a, a) => unfold!(<Int as TotalOrder>::le(a, a));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
     }
 
     logic fn le_total(a: Int, b: Int) -> @(
         <Int as TotalOrder>::le(a, b) || <Int as TotalOrder>::le(b, a)
     ) {
-        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
-        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
         if decide!(a <= b) {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
         } else {
-            _
+            prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
         }
     }
 
@@ -206,10 +193,7 @@ impl TotalOrder for Int {
         ab: @(<Int as TotalOrder>::le(a, b)),
         bc: @(<Int as TotalOrder>::le(b, c)),
     ) -> @(<Int as TotalOrder>::le(a, c)) {
-        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
-        rewrite <Int as TotalOrder>::le(b, c) => unfold!(<Int as TotalOrder>::le(b, c));
-        rewrite <Int as TotalOrder>::le(a, c) => unfold!(<Int as TotalOrder>::le(a, c));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
     }
 
     logic fn le_antisym(
@@ -218,17 +202,13 @@ impl TotalOrder for Int {
         ab: @(<Int as TotalOrder>::le(a, b)),
         ba: @(<Int as TotalOrder>::le(b, a)),
     ) -> @(a == b) {
-        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
-        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
     }
 
     logic fn le_of_equiv(a: Int, b: Int, eq: @(a == b)) -> @(
         <Int as TotalOrder>::le(a, b) && <Int as TotalOrder>::le(b, a)
     ) {
-        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
-        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
     }
 }
 
@@ -236,14 +216,12 @@ impl TotalOrder for Int {
 // body in a client of the logical module.
 impl Nat {
     pub logic fn order_le(a: Nat, b: Nat) -> @(<Nat as TotalOrder>::le(a, b) <==> a <= b) {
-        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Nat as TotalOrder>::le))
     }
 }
 
 impl Int {
     pub logic fn order_le(a: Int, b: Int) -> @(<Int as TotalOrder>::le(a, b) <==> a <= b) {
-        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Int as TotalOrder>::le))
     }
 }
