@@ -13,8 +13,8 @@ use std::vec::Vec;
 
 fn fill<A: ?Discard + Allocator>() -> u32 needs(&Heap, &Abort, &mut A) {
     let mut v: Vec<u32, A> = Vec::new();
-    assert(v.try_push(40).is_ok());
-    assert(v.try_push(2).is_ok());
+    assert(v.push(40).is_ok());
+    assert(v.push(2).is_ok());
     let mut sum: u32 = 0;
     while let Some(x) = v.pop() { sum = sum.wrapping_add(x); }
     v.clear();

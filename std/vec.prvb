@@ -9,8 +9,8 @@
 
 use foundation::logical::{List, Nat, Snap, append, get, len, set, snapshots};
 use foundation::mem::{layout_align, layout_size};
-use std::alloc::{Allocator, Issuer, Malloc};
-use std::perm::{Abort, Heap};
+use std::alloc::{Allocator, Issuer};
+use std::perm::Heap;
 
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` drops the
 // elements and gives the block back to `A`.
@@ -34,7 +34,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     pub fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n));
 
     // Appends `x`, or gives `x` back if the allocator has no room.
-    pub fn try_push(&mut self, x: T) -> (r: Result<(), T>)
+    pub fn push(&mut self, x: T) -> (r: Result<(), T>)
         needs(&Heap, alloc: &mut A)
         gives(
             @(
@@ -122,20 +122,6 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     // Ends an empty vector and gives its block back. `drop` will do this
     // after dropping the elements, once it may take `needs`.
     pub fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil));
-}
-
-impl<T: ?Discard> Vec<T, Malloc> {
-    // Appends `x`; ends the run if the system has no room
-    // (`mem.alloc.failure`).
-    pub fn push(&mut self, x: T)
-        needs(&Heap, &Abort, alloc: &mut Malloc)
-        gives(
-            @(
-                Self::elems(snap!(final!(self)))
-                    === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
-            ),
-            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1),
-        );
 }
 
 // Elements that can be copied.

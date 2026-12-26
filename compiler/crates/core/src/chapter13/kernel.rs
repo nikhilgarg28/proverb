@@ -3377,11 +3377,13 @@ impl<'p> Impls<'p, '_> {
 
     /// An associated snapshot may mention an implementation parameter, one
     /// of `params`, or an associated type of one, by its snapshot type,
-    /// model type, model function or layout, even when the trait has no
-    /// indices. Instantiate those variables in both the requirements and
-    /// the outputs of an implementation (`Kernel.bindingTerms`). `evs` is
+    /// model type, model function or layout, or a bound's dictionary, even
+    /// when the trait has no indices. Instantiate those variables in both the
+    /// requirements and the outputs of an implementation
+    /// (`Kernel.bindingTerms`). `evs` is
     /// the evidence of each parameter's bounds, by which its associated
-    /// types are read; `indices` has the terms of the const parameters.
+    /// types and dictionaries are read; `indices` has the terms of the const
+    /// parameters.
     fn binding_terms<'a>(
         &self,
         st: &mut Store,
@@ -3398,6 +3400,7 @@ impl<'p> Impls<'p, '_> {
         };
         // an associated type with logical parameters is a function of them
         let mut variables: Vec<(String, Ty, Vec<Ty>)> = vec![];
+        let mut dicts: Vec<(String, super::Ev)> = vec![];
         for (a, t) in types {
             if matches!(t, Ty::Const { .. }) {
                 continue;
@@ -3417,6 +3420,12 @@ impl<'p> Impls<'p, '_> {
                 let b = formal.subst(types);
                 let es = lookup(evs, a.as_str()).map_or(&[][..], |es| es);
                 let e = self.slot_ev(st, q, es, &formal);
+                let dict = dict_name(a, &key);
+                if let Some(e) = &e
+                    && mentions(st, &|x| x == dict)
+                {
+                    dicts.push((dict, e.clone()));
+                }
                 let traits = &self.program.traits;
                 let assocs = traits.iter().find(|tr| tr.name == b.r#trait);
                 for (tr, n) in assocs
@@ -3439,6 +3448,12 @@ impl<'p> Impls<'p, '_> {
         }
         let mut terms = indices.to_vec();
         let mut shapes = None;
+        for (dict, e) in dicts {
+            let k = shapes.get_or_insert_with(|| self.shapes());
+            if let Some(w) = k.ev_dict(st, Walk::TOP, &e) {
+                terms.push((dict, w));
+            }
+        }
         for (variable, t, over) in &variables {
             // what the variable's type gives each of its logical variables
             // (`type_var_context`, `Kernel::type_terms`)
@@ -3453,20 +3468,7 @@ impl<'p> Impls<'p, '_> {
                 if !mentions(st, &|x| x == name) {
                     continue;
                 }
-                // Shape construction uses the program and scope only. It
-                // must not admit the program as part of resolving a trait.
-                let k = shapes.get_or_insert_with(|| {
-                    Kernel::from_admission(
-                        self.program,
-                        Err(Unadmitted {
-                            decl: String::new(),
-                            why: "shape calculation only".into(),
-                            binding: None,
-                        }),
-                        Functions::default(),
-                    )
-                    .scoped(self.scope.to_vec())
-                });
+                let k = shapes.get_or_insert_with(|| self.shapes());
                 let term = term(k, st, t);
                 let term = over.iter().rev().fold(term, |body, u| {
                     let domain = k.model_image(st, u);
@@ -3476,6 +3478,18 @@ impl<'p> Impls<'p, '_> {
             }
         }
         terms
+    }
+
+    /// A kernel for the shapes of types, which take the program and the scope
+    /// only: resolving a trait must not admit the program.
+    fn shapes(&self) -> Kernel<'p> {
+        let unadmitted = Unadmitted {
+            decl: String::new(),
+            why: "shape calculation only".into(),
+            binding: None,
+        };
+        Kernel::from_admission(self.program, Err(unadmitted), Functions::default())
+            .scoped(self.scope.to_vec())
     }
 
     /// The bound `bound recv k via` stands for: the `k`-th bound of the

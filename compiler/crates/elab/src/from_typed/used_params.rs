@@ -14,8 +14,8 @@
 //! parameter. Were it to say less, the kernel would refuse the fn, whose
 //! value would name a variable that it does not bind.
 
+use super::visit::Visit;
 use super::{BTreeMap, BTreeSet, t};
-use t::ExprKind as K;
 
 /// How much is used of a type parameter, each more than the one before.
 #[derive(
@@ -157,14 +157,6 @@ impl<'a, F: Fn(&str, usize) -> Used> Walk<'a, F> {
         self.used.fill(Used::All);
     }
 
-    fn tys(&mut self, tys: &[t::TyId]) {
-        tys.iter().for_each(|u| self.ty(*u));
-    }
-
-    fn ty(&mut self, ty: t::TyId) {
-        self.of_type(ty, Used::All);
-    }
-
     /// Uses the type `ty`: all of it, or its layout alone.
     fn of_type(&mut self, ty: t::TyId, how: Used) {
         if how == Used::Nothing || !self.seen.insert((ty.0, how)) {
@@ -211,11 +203,15 @@ impl<'a, F: Fn(&str, usize) -> Used> Walk<'a, F> {
             t::Ty::FnPtr { .. } | t::Ty::Closure(_) => self.every(),
         }
     }
+}
 
-    fn terms(&mut self, terms: &[t::TermId]) {
-        for e in terms {
-            self.expr(self.d.term(*e));
-        }
+impl<'a, F: Fn(&str, usize) -> Used> Visit<'a> for Walk<'a, F> {
+    fn tree(&self) -> &'a t::TypedDecl {
+        self.d
+    }
+
+    fn ty(&mut self, ty: t::TyId) {
+        self.of_type(ty, Used::All);
     }
 
     fn call(&mut self, callee: &'a t::Callee) {
@@ -232,241 +228,7 @@ impl<'a, F: Fn(&str, usize) -> Used> Walk<'a, F> {
         }
     }
 
-    fn impls(&mut self, impls: &'a [t::ImplRef]) {
-        for r in impls {
-            match r {
-                t::ImplRef::Impl {
-                    args,
-                    indices,
-                    impls,
-                    ..
-                } => {
-                    self.tys(args);
-                    self.terms(indices);
-                    self.impls(impls);
-                }
-                t::ImplRef::Bound(r, ty) => {
-                    self.tys(&r.args);
-                    self.ty(*ty);
-                }
-                t::ImplRef::Builtin { elems, impls, .. } => {
-                    self.tys(elems);
-                    self.impls(impls);
-                }
-            }
-        }
-    }
-
-    fn exprs(&mut self, es: impl IntoIterator<Item = &'a t::Expr>) {
-        es.into_iter().for_each(|e| self.expr(e));
-    }
-
-    fn block(&mut self, b: &'a t::Block) {
-        for s in &b.stmts {
-            match s {
-                t::Stmt::Let { pat, init, els, .. } => {
-                    self.pat(pat);
-                    self.exprs(init);
-                    els.iter().for_each(|b| self.block(b));
-                }
-                t::Stmt::Expr(e) => self.expr(e),
-                t::Stmt::Rewrite { from, to, proof } => {
-                    self.exprs([&**from, &**to]);
-                    self.exprs(proof.as_deref());
-                }
-            }
-        }
-        self.exprs(b.tail.as_deref());
-    }
-
-    fn pat(&mut self, p: &'a t::Pat) {
-        self.ty(p.ty);
-        match &p.kind {
-            t::PatKind::Bind { sub, .. } => sub.iter().for_each(|p| self.pat(p)),
-            t::PatKind::Tuple(ps) | t::PatKind::Variant { fields: ps, .. } => {
-                ps.iter().for_each(|p| self.pat(p));
-            }
-            t::PatKind::Struct { fields, .. } => fields.iter().for_each(|(_, p)| self.pat(p)),
-            _ => {}
-        }
-    }
-
-    fn links(&mut self, links: &'a [t::Link]) {
-        for l in links {
-            match l {
-                t::Link::Test(e) | t::Link::Named { test: e, .. } => self.expr(e),
-                t::Link::Let { pat, value } => {
-                    self.pat(pat);
-                    self.expr(value);
-                }
-            }
-        }
-    }
-
-    fn entries(&mut self, entries: &'a [t::Entry]) {
-        for e in entries {
-            match e {
-                t::Entry::Hole => {}
-                t::Entry::Given(e) | t::Entry::Passed(e) => self.expr(e),
-                t::Entry::Perm { .. } => self.every(),
-            }
-        }
-    }
-
-    fn proof(&mut self, proof: &'a Option<t::PrimProof>) {
-        if let Some(t::PrimProof::Term(e)) = proof {
-            self.expr(e);
-        }
-    }
-
-    fn expr(&mut self, e: &'a t::Expr) {
-        self.ty(e.ty);
-        match &e.kind {
-            K::Lit(_)
-            | K::Local(_)
-            | K::Static(_)
-            | K::ConstParam(_)
-            | K::Hole
-            | K::Names(_)
-            | K::Component { .. }
-            | K::Final(_)
-            | K::Abort => {}
-            K::FnItem(callee) => self.call(callee),
-            K::Call {
-                callee,
-                args,
-                needs,
-            } => {
-                self.call(callee);
-                self.exprs(args);
-                self.entries(needs);
-            }
-            K::Same { callee, args } => {
-                self.call(callee);
-                self.exprs(args);
-            }
-            K::Decided { call, by } => {
-                self.expr(call);
-                self.call(by);
-            }
-            K::Field { base, .. } | K::Len { base } => self.expr(base),
-            K::Index {
-                base,
-                index,
-                via,
-                proof,
-            } => {
-                self.exprs([&**base, &**index]);
-                via.iter().for_each(|c| self.call(c));
-                self.proof(proof);
-            }
-            K::Deref { base, via } => {
-                self.expr(base);
-                via.iter().for_each(|c| self.call(c));
-            }
-            K::Use { place, .. } | K::Borrow { place, .. } => self.expr(place),
-            K::Tuple(es) | K::Array(es) => self.exprs(es),
-            K::Struct { fields, base } => {
-                self.exprs(fields.iter().map(|(_, e)| e));
-                self.exprs(base.as_deref());
-            }
-            K::Variant { fields, .. } => self.exprs(fields),
-            K::Prim { args, proof, .. } => {
-                self.exprs(args);
-                self.proof(proof);
-            }
-            K::LogicOp { args, .. } | K::Builtin { args, .. } => self.exprs(args),
-            K::Cast { value, proof } => {
-                self.expr(value);
-                self.proof(proof);
-            }
-            K::Transport { value, proofs } => {
-                self.expr(value);
-                self.exprs(proofs);
-            }
-            K::Block(b) => self.block(b),
-            K::If {
-                cond, then, els, ..
-            } => {
-                self.expr(cond);
-                self.block(then);
-                self.exprs(els.as_deref());
-            }
-            K::IfLet {
-                links, then, els, ..
-            } => {
-                self.links(links);
-                self.block(then);
-                self.exprs(els.as_deref());
-            }
-            K::Match { scrutinee, arms } => {
-                self.expr(scrutinee);
-                for a in arms {
-                    self.pat(&a.pat);
-                    self.exprs(&a.guard);
-                    self.expr(&a.body);
-                }
-            }
-            K::Matches {
-                scrutinee,
-                pat,
-                guard,
-            } => {
-                self.expr(scrutinee);
-                self.pat(pat);
-                self.exprs(guard.as_deref());
-            }
-            K::Quant { body, .. } => self.expr(body),
-            K::Lambda { params, body } => {
-                params.iter().for_each(|(_, ty)| self.ty(*ty));
-                self.expr(body);
-            }
-            K::Apply { fun: f, args } | K::ApplyProof { proof: f, args } => {
-                self.expr(f);
-                self.exprs(args);
-            }
-            K::PropApp { types, args, .. } => {
-                self.tys(types);
-                self.exprs(args);
-            }
-            K::PropBuild {
-                witnesses, proofs, ..
-            } => {
-                self.exprs(witnesses);
-                self.exprs(proofs);
-            }
-            K::Prove(e)
-            | K::Unfold { call: e }
-            | K::Assume(e)
-            | K::Decide(e)
-            | K::Classical(e)
-            | K::Model(e)
-            | K::ToInt(e)
-            | K::Snap(e)
-            | K::Take(e)
-            | K::ByProof(e)
-            | K::Named { cond: e, .. } => self.expr(e),
-            // forms of running code, or ones a logic fn rarely has
-            K::IndexRange { .. }
-            | K::SequenceWrite { .. }
-            | K::FreshField { .. }
-            | K::PlaceTuple { .. }
-            | K::Repeat { .. }
-            | K::Closure(_)
-            | K::CallPtr { .. }
-            | K::CompoundAssign { .. }
-            | K::Assign { .. }
-            | K::Loop { .. }
-            | K::While { .. }
-            | K::WhileLet { .. }
-            | K::For { .. }
-            | K::TryBlock { .. }
-            | K::Continued(_)
-            | K::Using { .. }
-            | K::Break { .. }
-            | K::Continue { .. }
-            | K::Return(_)
-            | K::Giving { .. } => self.every(),
-        }
+    fn unread(&mut self) {
+        self.every();
     }
 }

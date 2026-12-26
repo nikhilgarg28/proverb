@@ -13,7 +13,7 @@ fn sum_to<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc
     let mut list: Vec<u32, A> = Vec::new();
     let mut n: u32 = 0;
     while n < count {
-        if list.try_push(n).is_err() { break; }
+        if list.push(n).is_err() { break; }
         n = n + 1;
     }
     let mut sum: u32 = 0;
