@@ -1,0 +1,16 @@
+//~ question: Do two borrowed Shares that cannot be parts of one whole have the same stake?
+//~ spec: perm.rules.validate-two.borrowed
+//~ rfc: 0152
+
+use foundation::perm::{Asset, Charter, Share};
+
+fn same_stake<C: Charter, k: Asset<C>, x: C, y: C>(
+    a: &Share<C, k, x>,
+    b: &Share<C, k, y>,
+    apart: @(!C::valid(C::join(x, y))),
+) -> @(x === y) {
+    let either = Share::one_or_two(&a, &b);
+    _
+}
+
+fn main() -> u32 { 0 }

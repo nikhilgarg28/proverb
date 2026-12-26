@@ -4271,6 +4271,7 @@ impl Types<'_> {
             return out;
         };
         let runtime = self.env.runtime_params.get(path);
+        let used = self.env.used_params.get(path);
         for g in generics {
             let a = &g.name;
             if g.r#const {
@@ -4280,7 +4281,7 @@ impl Types<'_> {
             // an implementation's run-time parameter: its four variables
             // (`Env::runtime_params`)
             if runtime.is_some_and(|r| r.contains(a)) {
-                out.extend(type_vars(a));
+                out.extend(super::used_params::taken(used, a, type_vars(a)));
                 continue;
             }
             out.push(k::model_name(a));
@@ -7945,19 +7946,80 @@ impl Types<'_> {
         self.static_decl(self.d.path_of(x))
     }
 
-    /// What logic reads a static as whose initializer is `init`, of the type
-    /// `ty`. It never changes, so that is its literal.
-    pub(super) fn static_value(&self, ty: t::TyId, init: &t::Expr) -> Option<c::TmTree> {
-        match (&init.kind, self.d.ty(ty)) {
-            (t::ExprKind::Lit(t::Lit::Int(digits)), t::Ty::Int(i)) => {
+    /// The snapshot of a constant expression, evaluated (`const.expr`): what
+    /// logic reads a static as that starts with it, since a static never
+    /// changes.
+    pub(super) fn static_value(&self, e: &t::Expr) -> R<c::TmTree> {
+        use t::ExprKind as K;
+        let all = |es: &[t::Expr]| {
+            es.iter()
+                .map(|e| self.static_value(e))
+                .collect::<R<Vec<_>>>()
+        };
+        Ok(match &e.kind {
+            K::Lit(t::Lit::Int(digits)) if let t::Ty::Int(i) = self.d.ty(e.ty) => {
                 let (width, signed) = self.int(*i);
-                Some(t_::int_const(digits.parse().ok()?, width, signed))
+                let Ok(value) = digits.parse() else {
+                    return unsupported(e.node, "an integer literal beyond 128 bits");
+                };
+                t_::int_const(value, width, signed)
             }
-            (t::ExprKind::Lit(t::Lit::Bool(b)), _) => {
-                Some(t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[]))
+            K::Lit(t::Lit::Bool(b)) => t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[]),
+            K::Lit(t::Lit::Char(scalar)) => t_::char_const(u128::from(*scalar)),
+            K::Lit(t::Lit::Unit) => t_::c("PUnit.unit", &[1]),
+            K::Tuple(es) if es.is_empty() => t_::c("PUnit.unit", &[1]),
+            K::Tuple(es) => c::TmTree::Record {
+                s: self.snapshot_shape(e.node, e.ty)?,
+                values: all(es)?,
+            },
+            K::Struct { fields, base: None } => {
+                let s = self.snapshot_shape(e.node, e.ty)?;
+                let Some(parts) = self.env.fields_of(&s) else {
+                    return unsupported(e.node, "a struct of this type");
+                };
+                let values = parts
+                    .iter()
+                    .map(|(f, _)| match fields.iter().find(|(g, _)| g == f) {
+                        Some((_, x)) => self.static_value(x),
+                        None => unsupported(e.node, "a struct with a field left out"),
+                    })
+                    .collect::<R<_>>()?;
+                c::TmTree::Record { s, values }
             }
-            _ => None,
-        }
+            K::Variant { variant, fields } => c::TmTree::Variant {
+                s: self.snapshot_shape(e.node, e.ty)?,
+                v: variant.clone(),
+                values: all(fields)?,
+            },
+            K::Array(es) if let t::Ty::Array { elem, .. } = self.d.ty(e.ty) => {
+                t_::array_of(self.snapshot_type(e.node, *elem)?, all(es)?)
+            }
+            K::Repeat { value, len } => t_::array_repeated(
+                self.snapshot_type(e.node, value.ty)?,
+                len_tm(len),
+                self.static_value(value)?,
+            ),
+            _ => return unsupported(e.node, "this static initializer"),
+        })
+    }
+
+    /// The value of the `static mut` named `x`, of type `ty`
+    /// ([`c::kernel::static_mut_value`]).
+    pub(super) fn static_mut_value(
+        &self,
+        at: t::NodeId,
+        ty: t::TyId,
+        x: &str,
+    ) -> Option<c::TmTree> {
+        let s = self.snapshot_shape(at, ty).ok()?;
+        let fields: Vec<_> = (self.env.fields_of(&s)?.into_iter())
+            .map(|(_, field)| {
+                let first =
+                    (self.env.variants_of(&field)).and_then(|vs| Some(vs.first()?.0.clone()));
+                (field, first)
+            })
+            .collect();
+        Some(c::kernel::static_mut_value(s, fields, x))
     }
 
     /// The snapshot of a run-time place a signature names.
@@ -9214,6 +9276,7 @@ impl Types<'_> {
         // snapshot type, model type, model function and layout
         // (`Env::runtime_params`)
         let runtime = self.env.runtime_params.get(path);
+        let used = self.env.used_params.get(path);
         let mut out = vec![];
         for (i, (u, g)) in callee.types.iter().zip(generics.iter()).enumerate() {
             if g.r#const || runtime.is_some_and(|r| r.contains(&g.name)) {
@@ -9223,7 +9286,8 @@ impl Types<'_> {
                         "a call that leaves an implementation's parameter to be found",
                     );
                 }
-                out.extend(self.arg_terms(node, *u)?);
+                let terms = self.arg_terms(node, *u)?;
+                out.extend(super::used_params::taken(used, &g.name, terms));
                 continue;
             }
             out.push(match self.d.ty(*u) {
@@ -9407,6 +9471,7 @@ impl Types<'_> {
         // an implementation's run-time parameters: each one's four
         // variables (`Env::runtime_params`)
         let runtime = self.env.runtime_params.get(self.d.path_of(self.d.path));
+        let used = self.env.used_params.get(self.d.path_of(self.d.path));
         let is_runtime = |q: &t::TyParam| runtime.is_some_and(|r| r.contains(&q.name));
         let var = |x: String| c::TmTree::Var { x };
         let mut out: Vec<(String, c::TmTree)> = vec![];
@@ -9414,7 +9479,8 @@ impl Types<'_> {
             if q.r#const {
                 out.extend(const_var_binders(self.env.pointer_width, &q.name));
             } else if is_runtime(q) {
-                out.extend(type_var_binders(self.env.pointer_width, &q.name));
+                let vars = type_var_binders(self.env.pointer_width, &q.name);
+                out.extend(super::used_params::taken(used, &q.name, vars));
             } else {
                 out.push((q.name.clone(), c::TmTree::Sort { u: 1 }));
             }
@@ -10662,6 +10728,7 @@ impl Types<'_> {
         }
         let mut adapter = (with_body && self.env.restated.contains(path)).then(|| {
             Box::new(super::restate::logical(
+                self.env,
                 path,
                 &binders,
                 &domains,

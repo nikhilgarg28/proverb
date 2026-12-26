@@ -1537,6 +1537,7 @@ def selfFactCases : List TraitCase :=
   let link (v next : KTm) : KTm := .record chain (.ofList [v, next])
   let last : KTm := .variant maybeChain "None" .nil
   let x := v "x"
+  let vine := shapeOf "Vine"
   let bush := shapeOf "Bush"
   let leaf (n : Nat) : KTm := .variant bush "Leaf" (.ofList [byte n])
   let H := KTm.shapeTy (heldOf (.shapeTy bush))
@@ -1571,6 +1572,10 @@ def selfFactCases : List TraitCase :=
    case (one "Bush") [(U8, read (leaf 7) 0, byte 0)] "core.check.join" "a match on a leaf of a tree is not the fork's",
    case (one "Bush") [(U8, read (.field (v "h") "value") 9, read (.field (v "h") "value") 9)] "ok"
      "a match on a part of a tree" (more := [("h", .shr, held (one "Bush"))]),
+   -- a tuple holds its components, so a type may contain itself through one
+   case (one "Vine") [(U8, .field x "v", .field x "v"), (.shapeTy vine, .setField x "v" (byte 3), .setField x "v" (byte 3))]
+     "ok" "a fact about a struct that contains itself inside a tuple"
+     [{ name := "Vine", fields := [("v", u8), ("next", maybe (.tuple [.bool, held (one "Vine")]))] }],
    -- only the snapshot of a type that contains itself is its model
    { case (one "Modeled") [(c "ModeledM", .model x (c "ModeledM"), .model x (c "ModeledM"))] "core.check.join"
        "a list with a structural model"
@@ -1785,11 +1790,11 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
 /-- `static LIMIT: u8 = 5`. -/
-def limit (init : Const := .int 5 8 false false) (mutable := false) : StaticDecl :=
-  { name := "LIMIT", ty := u8, init, mutable }
+def limit (init : Const := .int 5 8 false false) : StaticDecl :=
+  { name := "LIMIT", ty := u8, init := .const init }
 
 /-- A string literal's static: `str`, initialized with its text. -/
-def hello : StaticDecl := { name := "%str0", ty := .str, init := .str "hello" }
+def hello : StaticDecl := { name := "%str0", ty := .str, init := .const (.str "hello") }
 
 /-! ## Joins (`core.check.join`, `values.open.join`) -/
 
@@ -1842,6 +1847,97 @@ def keepBody (value : Option KTm) (other : Operand KTm KTy) : S :=
     (.ret (.copy (loc "r")) [.term (refl boolTy (v "b"))])
     (.case (.copy (loc "c")) "h" [("true", none, arm (.copy (loc "b"))), ("false", none, arm other)]))
 
+/-- A join point or loop that lists fields of a local, `p.0 -> v`
+(`core.check.join`, `core.check.loop`): the other fields keep what they hold
+at the statement, so every arrival must leave them that.
+`fn keep(c: bool, b: bool) -> (bool; pf: @(result = b))` starts with
+`var p: (bool, bool) := (true, b)`. -/
+def partCases : List TraitCase :=
+  let two : Ty := .tuple [.bool, .bool]
+  let p := loc "p"
+  let at_ (f : String) : Place KTm KTy := .field p f
+  let no : Operand KTm KTy := .const (.bool false)
+  let start (T : Ty) (r : RVal KTm KTy) (rest : S) : S := .var "p" T (.assign p r rest)
+  let pairOf : S → S := start two (.tuple [.const (.bool true), .copy (loc "b")])
+  let claim (q : Place KTm KTy) (t : KTm := v "b") : S := .ret (.copy q) [.term (refl boolTy t)]
+  -- `q := false`, the locals of `opened` open for it
+  let write (opened : List (Place KTm KTy)) (q : Place KTm KTy) (rest : S) : S :=
+    opened.foldr .unpack (.clear q (.assign q (.use no) (opened.foldl (fun s o => .pack o [] s) rest)))
+  let swap (q : Place KTm KTy) (rest : S) : S :=
+    .var "o" .bool (.assign (loc "o") (.replace q no) (.endE "o" rest))
+  let jump : S := .jump "j" []
+  let branch (listed : List (Listed KTm)) (body yes no : S) : S :=
+    .join "j" listed [] body (.case (.copy (loc "c")) "h" [("true", none, yes), ("false", none, no)])
+  let first : List (Listed KTm) := [{ place := "p", fields := ["0"], var := "pv" }]
+  let case (name : String) (body : S) (expect : String) : TraitCase := { name, sig := keepSig, body, expect }
+  -- `loop l[head] exit[exit] { case c { true => round; continue | false => break } } <claim>`
+  let rounds (head exit : List (Listed KTm)) (round : S → S) (after : S) : S :=
+    pairOf (.loop "l" head [] [] exit []
+      (.case (.copy (loc "c")) "h" [("true", none, round (.continue "l" [])), ("false", none, .break "l" [])]) after)
+  let left : List (Listed KTm) := [{ place := "p", fields := ["0"], var := "pe" }]
+  -- `var p: ((bool, bool), bool) := ((true, b), true)`
+  let inner (rest : S) : S := .var "i" two (.assign (loc "i") (.tuple [.const (.bool true), .copy (loc "b")])
+    (start (.tuple [two, .bool]) (.tuple [.copy (loc "i"), .const (.bool true)]) rest))
+  let inside : List (Listed KTm) := [{ place := "p", fields := ["0", "0"], var := "pv" }]
+  let holder : StructDecl := { name := "Holder", fields := [("x", .bool), ("y", .bool),
+    ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true, proofs := ["check"] }
+  let held (f : String) (expect : String) : TraitCase :=
+    { name := s!"the field {f} of a struct whose proof mentions x listed", structs := [holder]
+      sig := { params := [("c", .val, .bool), ("p", .mut, .named "Holder" [] [] [])], ret := .owned .bool }
+      body := .join "j" [{ place := "p", fields := [f], var := "pv" }] [] (.ret no [])
+        (.case (.copy (loc "c")) "h" [("true", none, jump), ("false", none, jump)]), expect }
+  [ case "a field listed, the other keeps its value"
+      (pairOf (branch first (claim (at_ "1")) (write [p] (at_ "0") jump) jump)) "ok",
+    case "a field listed and written without opening its local"
+      (pairOf (branch first (claim (at_ "1")) (swap (at_ "0") jump) jump)) "ok",
+    case "a field listed, another written"
+      (pairOf (branch first (claim (at_ "1")) (write [p] (at_ "1") jump) jump)) "core.check.join",
+    case "a field listed, another written without opening the local"
+      (pairOf (branch first (claim (at_ "1")) (swap (at_ "1") jump) jump)) "core.check.join",
+    case "a field listed, all of its local written"
+      (pairOf (branch first (claim (at_ "1"))
+        (.clear p (.assign p (.tuple [no, no]) jump)) jump)) "core.check.join",
+    case "a listed field's value is not known"
+      (pairOf (branch first (claim (at_ "0") (c "Bool.true")) (write [p] (at_ "0") jump) jump)) "core.check.join",
+    case "a listed field defined as the value every path leaves"
+      (pairOf (branch [{ place := "p", fields := ["0"], var := "pv", value := some (v "b") }] (claim (at_ "0"))
+        (.unpack p (.clear (at_ "0") (.assign (at_ "0") (.use (.copy (loc "b"))) (.pack p [] jump))))
+        (.unpack p (.clear (at_ "0") (.assign (at_ "0") (.use (.copy (loc "b"))) (.pack p [] jump)))))) "ok",
+    case "a listed field defined as a value one path does not leave"
+      (pairOf (branch [{ place := "p", fields := ["0"], var := "pv", value := some (v "b") }] (claim (at_ "0"))
+        (.unpack p (.clear (at_ "0") (.assign (at_ "0") (.use (.copy (loc "b"))) (.pack p [] jump))))
+        jump)) "core.check.join",
+    case "a listed field defined as a value of another type"
+      (pairOf (branch [{ place := "p", fields := ["0"], var := "pv", value := some (c "Nat.zero") }] (claim (at_ "1"))
+        jump jump)) "core.check.join",
+    case "both fields listed, each its own variable"
+      (pairOf (branch (first ++ [{ place := "p", fields := ["1"], var := "pw", value := some (v "b") }])
+        (claim (at_ "1")) (write [p] (at_ "0") jump) jump)) "ok",
+    case "a local left open where a field of it is listed"
+      (pairOf (branch first (claim (at_ "1"))
+        (.unpack p (.clear (at_ "0") (.assign (at_ "0") (.use no) jump))) jump)) "core.check.join",
+    case "a listed field that is moved-out"
+      (pairOf (branch first (claim (at_ "1")) (.unpack p (.clear (at_ "0") jump)) jump)) "core.check.join",
+    case "a field listed that the local does not have"
+      (pairOf (branch [{ place := "p", fields := ["2"], var := "pv" }] (claim (at_ "1")) jump jump)) "core.syntax.places",
+    case "a field of a field listed, the rest keeps its value"
+      (inner (branch inside (claim (.field (at_ "0") "1")) (write [p, at_ "0"] (.field (at_ "0") "0") jump) jump)) "ok",
+    case "a field of a field listed, the one beside it written"
+      (inner (branch inside (claim (.field (at_ "0") "1")) (write [p, at_ "0"] (.field (at_ "0") "1") jump) jump))
+      "core.check.join",
+    held "y" "ok", held "x" "core.check.call.part",
+    case "a loop lists a field, the other keeps its value"
+      (rounds first left (write [p] (at_ "0")) (claim (at_ "1"))) "ok",
+    case "a loop lists a field, its round writes another"
+      (rounds first left (write [p] (at_ "1")) (claim (at_ "1"))) "core.check.join",
+    -- a plain local its head does not list is unavailable in the next round
+    case "a loop lists a field at its exit and not at its head"
+      (rounds [] left (write [p] (at_ "0")) (claim (at_ "1"))) "core.check.pack",
+    case "a listed local declared again at another type"
+      (.var "p" .bool (branch [{ place := "p", var := "pv" }] (.ret (.copy p) [.term (refl boolTy (v "b"))])
+        (.endE "p" (.var "p" u8 (.assign p (.use (.const (.int 1 8 false false))) jump)))
+        (.assign p (.use (.copy (loc "b"))) jump))) "core.check.join" ]
+
 /-- A join's variable defined as the value every arrival leaves its place
 (`core.check.join`). -/
 def keepCases : List TraitCase := [
@@ -1852,7 +1948,7 @@ def keepCases : List TraitCase := [
   { name := "a variable not defined knows nothing of the value", sig := keepSig,
     body := keepBody none (.copy (loc "b")), expect := "core.check.join" },
   { name := "a variable defined as a value of another type", sig := keepSig,
-    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }]
+    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases
 
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path
@@ -1919,10 +2015,6 @@ def staticCases : List TraitCase := [
     body := .ret (.copy (.stat "LIMIT")) [.term (refl (intTy 8 false) (intConst 5 8 false))], expect := "ok" },
   { name := "a static whose initializer has another type", statics := [limit (.bool true)],
     sig := fiveSig 5, body := fiveBody 5, expect := "core.check.static" },
-  { name := "a static mut is not a place of the core", statics := [limit (mutable := true)],
-    sig := fiveSig 5,
-    body := .ret (.copy (.stat "LIMIT")) [.term (refl (intTy 8 false) (intConst 5 8 false))],
-    expect := "core.check.static" },
   { name := "a string literal's static held shared", statics := [hello], sig := callerSig,
     body := .hold "h" false (.stat "%str0") [] (.release "h" [] (retBool true)), expect := "ok" },
   { name := "a string literal's static held by &mut", statics := [hello], sig := callerSig,
@@ -4542,7 +4634,7 @@ def seqCases : List TraitCase :=
     { name, sig, body, expect }
   let textLength (want : Nat) (expect : String) : TraitCase :=
     { name := s!"UTF8 text length claimed to be {want}"
-      statics := [{ name := "%text", ty := .str, init := .str "é🙂" }]
+      statics := [{ name := "%text", ty := .str, init := .const (.str "é🙂") }]
       sig := { ret := .owned usz
                gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat want)))] }
       body := lenBody (.stat "%text") (refl (c "Nat") (.nat want))

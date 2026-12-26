@@ -1,0 +1,11 @@
+//~ question: Do logical indices tell two model heads apart?
+//~ spec: gen.impl.coherence
+//~ rfc: 0072
+
+use std::logical::ModelOf;
+
+struct Tagged<n: Nat> { v: u8 }
+trait Tag: Logical { logic fn tag(a: Self) -> Nat; }
+
+impl Tag for ModelOf<Tagged<0>> { logic fn tag(a: Self) -> Nat { 0 } }
+impl Tag for ModelOf<Tagged<1>> { logic fn tag(a: Self) -> Nat { 1 } } //~ error[P0235]: the heads differ only in a logical index

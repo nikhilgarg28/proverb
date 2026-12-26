@@ -315,12 +315,50 @@ fn check(
         return Some(p);
     }
     if let Some(goal) = prop_of(a)
+        && let Some(p) = comparison(plans, k, st, l, goal, failure)
+    {
+        return Some(p);
+    }
+    if let Some(goal) = prop_of(a)
         && let Some(known) = Measured::of(k, st, l, goal)
     {
         let p = check_aside(plans, k, st, &known.scope, &prop(known.goal), failure)?;
         return known.restore(st, p);
     }
     check_aside(plans, k, st, l, a, failure)
+}
+
+/// The comparison `goal` by reflexivity or by [`super::linear`], which prove
+/// nearly all that hold. So they come before the steps for goals of every
+/// kind, each of which reads the whole scope to find that it proves no
+/// comparison.
+fn comparison(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<Tm> {
+    let compares = match head_const(st, goal) {
+        Some("Nat.le" | "Int.le" | "Int.lt") => true,
+        Some("Eq") => eq_parts(st, goal)
+            .is_some_and(|[ty, ..]| is_const(st, ty, "Nat") || is_const(st, ty, "Int")),
+        _ => false,
+    };
+    if !compares {
+        return None;
+    }
+    if let Some(p) = reflexivity(k, st, l, goal) {
+        return Some(p);
+    }
+    match super::linear::prove_id(k, st, l, goal, plans) {
+        Ok(p) => Some(p),
+        Err(why) => {
+            *failure = Some(why);
+            None
+        }
+    }
 }
 
 /// [`check`], once the lengths of the arrays written out are known.
@@ -545,6 +583,11 @@ impl c::check::Search for ProofSearch {
             Ok(p) => return Ok(p),
             Err(why) => why,
         };
+        if !super::holes::is_written(id)
+            && let Some(p) = by_laws(self.plans(), kernel, st, &l, a)
+        {
+            return Ok(p);
+        }
         if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, &l, a)) {
             return Err(Some(Why::Note(UNREPRESENTED.into())));
         }
@@ -801,12 +844,45 @@ fn proof(
     }
     let goal = prop(goal);
     // what the search proposes is checked before it is taken
-    let p = search.solution(id, hole, k, st, l, &goal)?;
+    let p = match search.solution(id, hole, k, st, l, &goal) {
+        Ok(p) => p,
+        // a written proof and a strategy are not to be replaced
+        Err(why)
+            if super::holes::is_written(id) || matches!(st.tm_view(hole), View::App { .. }) =>
+        {
+            return Err(why);
+        }
+        Err(why) => by_laws(search.plans(), k, st, l, &goal).ok_or(why)?,
+    };
     if !has_type(k, st, l, p, &goal) {
         return Err(None);
     }
     fills.push((id, p));
     Ok(())
+}
+
+/// The search's proof of `goal` with the laws of each `==` that it or a fact
+/// in scope is about (`logic.hole.laws`). Asked only where the facts alone
+/// give no proof, so that a goal they prove costs nothing more.
+fn by_laws(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::LogicalTy,
+) -> Option<Tm> {
+    let mut laws = vec![];
+    for (x, a) in l {
+        laws.extend(super::laws::entries(k, st, x, a));
+    }
+    laws.extend(super::laws::concrete_entries(k, st, l, prop_of(goal)?));
+    if laws.is_empty() {
+        return None;
+    }
+    let named = laws.iter().map(|(x, p, _)| (x.clone(), prop(*p)));
+    let l: Vec<_> = l.iter().cloned().chain(named).collect();
+    let proof = check(plans, k, st, &l, goal, &mut None)?;
+    super::term::lets(st, proof, &laws)
 }
 
 /// The newest fact in `l` whose type converts to `a`.
@@ -3028,7 +3104,8 @@ fn abstract_outside_proofs(st: &mut Store, t: Tm, target: Tm, depth: u32) -> Opt
 }
 
 /// `t` with each field of a value that is written out, whole or by the fields
-/// that were assigned, replaced by that field's value.
+/// that were assigned, replaced by that field's value, and each value whose
+/// field was assigned the value it had replaced by that value.
 pub(super) fn written_fields(
     snaps: &LayeredVec<SnapDecl>,
     st: &mut Store,
@@ -3045,8 +3122,10 @@ pub(super) fn written_fields(
         Ok::<_, std::convert::Infallible>(written_fields(snaps, st, x, memo))
     })
     .unwrap_or_else(|never| match never {});
-    if let View::Field { t: of, f } = st.tm_view(r) {
-        r = field(snaps, st, of, f);
+    match st.tm_view(r) {
+        View::Field { t: of, f } => r = field(snaps, st, of, f),
+        View::SetField { t: of, f, v } if field(snaps, st, of, f) == v => r = of,
+        _ => {}
     }
     memo.insert(t, r);
     r
@@ -3182,7 +3261,8 @@ fn models_step(
         .filter(|(x, _)| !outer.iter().any(|(y, _)| x == y))
         .map(|(x, _)| mk::var(st, x))
         .collect();
-    let added = models_of_equations(k, st, l, goal, &known, &new);
+    let mut added = models_of_equations(k, st, l, goal, &known, &new);
+    added.extend(field_reads_of_equations(k, st, l, goal, &known, &new));
     with_facts(st, l, MODELS, added, |st, wider| {
         solve_reporting(k, st, wider, a, true, None, &mut None)
             .or_else(|| side_left(k, st, wider, goal, Sides::Far))
@@ -3232,7 +3312,11 @@ fn derive_with(
     {
         return found;
     }
-    let found = derive_reporting(k, st, l, a, plans, &mut None);
+    let found = goal
+        .and_then(|goal| {
+            by_a_fact(st, l, goal).or_else(|| comparison(plans, k, st, l, goal, &mut None))
+        })
+        .or_else(|| derive_reporting(k, st, l, a, plans, &mut None));
     if let Some(goal) = goal {
         k.keep_found(l, goal, found);
     }
@@ -3862,6 +3946,15 @@ fn rewrite_within(
         else {
             continue;
         };
+        // The goal may hold a proof about `t`, such as the range of a length
+        // (`s[1..]` ends at `s.len()`): of `v` that would prove nothing.
+        let about = abstract_term(st, goal, t, 0)?;
+        let motive = mk::lam(st, ty, about);
+        let sort = mk::sort(st, 0);
+        let family = mk::pi(st, ty, sort);
+        if !has_type(k, st, l, motive, &prop(family)) {
+            continue;
+        }
         // Along a value that no equation in scope rewrites (a constructor
         // at type variables, a numeral), any derivation of the goal: `t`
         // leaves it and nothing rewritable enters, so a chain of rewrites
@@ -5675,6 +5768,267 @@ fn record_fields_of_equations(
     out
 }
 
+/// A side of an equation between values of one struct.
+struct StructSide {
+    value: Tm,
+    /// `value` with a model function at its head applied.
+    applied: Tm,
+    /// The place or value whose model the side is, with its fields' names.
+    model_of: Option<(Tm, Vec<String>)>,
+}
+
+impl StructSide {
+    /// `value`, of the model type `model`.
+    fn of(
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        value: Tm,
+        model: &str,
+    ) -> StructSide {
+        let applied = beta_head(st, value);
+        let model_of = if let View::Model { t: inner, .. } = st.tm_view(applied)
+            && let Some(s) = place_shape(k, st, l, inner)
+            && let ShapeView::Named { name, .. } = st.shape_view(s)
+            && model.strip_suffix(".model") == Some(st.name(name))
+            && let Some(fields) = k.types().fields_of(st, s)
+        {
+            let names = fields.into_iter().map(|(f, _)| st.name(f).to_string());
+            Some((inner, names.collect()))
+        } else {
+            None
+        };
+        StructSide {
+            value,
+            applied,
+            model_of,
+        }
+    }
+
+    /// The field `f` takes from the side, as the facts state it: of a place,
+    /// its own field.
+    fn field(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        f: Tm,
+    ) -> Tm {
+        let read = mk::app(st, f, self.value);
+        let mut read = reduce_head(k, st, l, read).unwrap_or(read);
+        let Some((inner, fields)) = &self.model_of else {
+            return read;
+        };
+        for name in fields {
+            let field = mk::field(st, *inner, name);
+            if let Some(as_read) = k.as_read(st, l, &field)
+                && let Some(written) = rewrite_term(st, read, as_read, field)
+            {
+                read = written;
+            }
+        }
+        read
+    }
+}
+
+/// The equations of the fields that the goal or a fact reads of a side of an
+/// equation in scope between two values of one struct: `x.f = y.f` from
+/// `x = y`, where `x.f` or `y.f` occurs. Such a side may be unknown, as what
+/// an accessor's contract says its place holds, where [`injections_of`]
+/// needs both written out. A field that nothing reads adds no fact.
+fn field_reads_of_equations(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    known: &Facts,
+    new: &[Tm],
+) -> Vec<(Tm, Tm)> {
+    let mut equations = vec![];
+    for &(h, b) in known {
+        if !new.iter().any(|&x| occurs(st, x, h)) {
+            continue;
+        }
+        let Some([ty, x, y]) = eq_parts(st, b) else {
+            continue;
+        };
+        let Some(model) = head_const(st, ty).map(str::to_string) else {
+            continue;
+        };
+        let of = k.inductives().find(|i| i.name == model);
+        if x == y || of.is_none_or(|i| i.ctors.len() != 1) {
+            continue;
+        }
+        let sides = [x, y].map(|side| StructSide::of(k, st, l, side, &model));
+        equations.push((h, ty, sides, vec![]));
+    }
+    if equations.is_empty() {
+        return vec![];
+    }
+    // what reads each: the function from the struct to the field
+    let scope: Vec<Tm> = known.iter().map(|&(_, t)| t).chain([goal]).collect();
+    let mut of_places = vec![];
+    each_of(st, &scope, value_parts, &mut |u| {
+        match st.tm_view(u) {
+            View::App { f, a } if field_type_read(st, f).is_some() => {
+                for (_, _, sides, reads) in &mut equations {
+                    if sides
+                        .iter()
+                        .any(|side| a == side.value || a == side.applied)
+                    {
+                        reads.push(f);
+                    }
+                }
+            }
+            View::Field { t, f } => of_places.push((t, st.name(f).to_string())),
+            _ => {}
+        }
+        false
+    });
+    for (_, ty, [x, y], reads) in &mut equations {
+        for (at, name) in &of_places {
+            let position = [&*x, &*y].into_iter().find_map(|side| {
+                let (inner, fields) = side.model_of.as_ref()?;
+                let i = fields.iter().position(|f| f == name)?;
+                (inner == at).then_some((i, fields.len()))
+            });
+            if let Some((i, n)) = position
+                && let Some(f) = field_reader(k, st, *ty, i, n)
+            {
+                reads.push(f);
+            }
+        }
+    }
+    // A field read of one side is read of the other, which another equation
+    // may take further: what an object held before two calls, between them
+    // and after them.
+    let mut read_of: FxMap<Tm, Vec<Tm>> = FxMap::default();
+    loop {
+        let mut grew = false;
+        for (_, _, sides, reads) in &mut equations {
+            let values = [sides[0].applied, sides[1].applied];
+            for of in values {
+                add_new(reads, read_of.get(&of).map_or(&[][..], |fs| fs));
+            }
+            for of in values {
+                grew |= add_new(read_of.entry(of).or_default(), reads);
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    let mut out = vec![];
+    for (h, ty, [x, y], _) in equations {
+        for f in read_of[&x.applied].clone() {
+            let Some(fty) = field_type_read(st, f) else {
+                continue;
+            };
+            let at_x = mk::app(st, f, x.value);
+            let value = mk::bound(st, 1);
+            let read = mk::app(st, f, value);
+            let body = tm!(st, ["Eq" @[1] fty at_x read]);
+            let refl = tm!(st, ["Eq.refl" @[1] fty at_x]);
+            let proof = Along::new(ty, x.value, y.value, h).forward(st, body, refl);
+            let [a, b] = [&x, &y].map(|side| side.field(k, st, l, f));
+            if a != b {
+                out.push((proof, tm!(st, ["Eq" @[1] fty a b])));
+            }
+        }
+    }
+    out
+}
+
+/// Adds to `all` those of `more` it lacks, in order; whether there were any.
+fn add_new(all: &mut Vec<Tm>, more: &[Tm]) -> bool {
+    let had = all.len();
+    for t in more {
+        if !all.contains(t) {
+            all.push(*t);
+        }
+    }
+    all.len() > had
+}
+
+/// The shape of `t`, a variable or a field of one.
+fn place_shape(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: Tm,
+) -> Option<c::Shape> {
+    match st.tm_view(t) {
+        View::Var { x } => {
+            let x = st.name(x);
+            let (_, ty) = l.iter().rev().find(|(y, _)| y == x)?;
+            match ty {
+                c::LogicalTy::Snap { s } => Some(*s),
+                _ => None,
+            }
+        }
+        View::Field { t, f } => {
+            let of = place_shape(k, st, l, t)?;
+            let fields = k.types().fields_of(st, of)?;
+            fields.into_iter().find(|(name, _)| *name == f).map(|p| p.1)
+        }
+        _ => None,
+    }
+}
+
+/// The function that takes a value of the struct type `ty`, of `n` fields, to
+/// its field `i`, as elaboration writes a field read (`project_field`).
+/// `None` where the type of a field names another.
+fn field_reader(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    ty: Tm,
+    i: usize,
+    n: usize,
+) -> Option<Tm> {
+    let (name, _, args) = spine(st, ty)?;
+    let ind = k.inductives().find(|ind| ind.name == name)?;
+    let value = CtorValue {
+        ind,
+        ctor: 0,
+        params: args.clone(),
+        fields: vec![],
+        written: None,
+    };
+    let (fields, _) = value.telescope(st, 0)?;
+    if fields.len() != n || fields.iter().any(|f| has_loose(st, *f)) {
+        return None;
+    }
+    let motive = mk::lam(st, ty, fields[i]);
+    let mut case = mk::bound(st, (n - 1 - i) as u32);
+    for f in fields.iter().rev() {
+        case = mk::lam(st, *f, case);
+    }
+    let rec = mk::c(st, &format!("{}.rec", ind.name), &[1]);
+    Some(mk::apps(st, rec, args.into_iter().chain([motive, case])))
+}
+
+/// The type of the field that `f` takes a struct to, where `f` is the
+/// struct's recursor whose one case is that field, and the type names no
+/// other field.
+fn field_type_read(st: &Store, f: Tm) -> Option<Tm> {
+    let (name, levels, args) = spine(st, f)?;
+    let [.., motive, case] = args[..] else {
+        return None;
+    };
+    if !name.ends_with(".rec") || levels != [1] || has_loose(st, f) {
+        return None;
+    }
+    let View::Lam { body: ty, .. } = st.tm_view(motive) else {
+        return None;
+    };
+    let (mut case, mut fields) = (case, 0);
+    while let View::Lam { body, .. } = st.tm_view(case) {
+        (case, fields) = (body, fields + 1);
+    }
+    let field = matches!(st.tm_view(case), View::Bound { i } if i < fields);
+    (field && !has_loose(st, ty)).then_some(ty)
+}
+
 /// `False` from a fact that is a closed comparison its decider refutes,
 /// or an implication from a fact in scope to one (the half of a `<==>`
 /// whose other side the facts decide): the decider's `refute` lemma at
@@ -5830,7 +6184,10 @@ fn returned_match(
     });
     let known = facts(k, st, l);
     let wanted = prop(goal);
-    for &(proof, fact) in props {
+    let tags = selector.map_or_else(Vec::new, |t| written_tags(k, st, l, t, &known));
+    // a fact in a conjunction, too
+    let parts = known.iter().filter(|part| !props.contains(part));
+    for &(proof, fact) in props.iter().chain(&tags).chain(parts) {
         let Some((rec, levels, args)) = spine(st, fact) else {
             continue;
         };
@@ -5843,7 +6200,7 @@ fn returned_match(
             continue;
         };
         if selector == Some(t)
-            && let Some(p) = tag_certificate(st, goal, fact, proof)
+            && let Some(p) = tag_certificate(k, st, l, goal, fact, proof)
             && has_type(k, st, l, p, &wanted)
         {
             return Some(p);
@@ -5864,7 +6221,7 @@ fn returned_match(
             let body = abstract_term(st, fact, model, 1)?;
             let p = Along::new(ty, left, right, h).transport(st, body, proof);
             if selector == Some(result)
-                && let Some(q) = tag_certificate(st, goal, moved, p)
+                && let Some(q) = tag_certificate(k, st, l, goal, moved, p)
                 && has_type(k, st, l, q, &wanted)
             {
                 return Some(q);
@@ -5880,20 +6237,19 @@ fn returned_match(
 }
 
 /// A source union match selects one variant using a proof of its tag.
-/// The source predicate reads the model and Core reads the snapshot.
-/// Reuse the written tag test with identity proofs in place of its
-/// boolean literals. No arm is searched. The kernel checks that the
-/// given predicate really is that same test, including every payload.
-fn tag_certificate(st: &mut Store, goal: Tm, fact: Tm, proof: Tm) -> Option<Tm> {
-    fn identity(st: &mut Store, arm: Tm) -> Option<Tm> {
-        if let View::Lam { domain, body } = st.tm_view(arm) {
-            let body = identity(st, body)?;
-            return Some(mk::lam(st, domain, body));
-        }
-        bool_value(st, arm)?;
-        let is = bool_eq(st, arm, true);
-        Some(tm!(st, [fun is {0}]))
-    }
+/// Core's tag test `goal` of a snapshot from a `fact` that matches on its
+/// model. No arm is searched: at the variant the test accepts, the test
+/// computes to `true = true`; at any other, the fact must compute to `False`
+/// (`matches!`) or to the test itself (a `match` into `bool`). The kernel
+/// checks the certificate, so that the fact really excludes those variants.
+fn tag_certificate(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    fact: Tm,
+    proof: Tm,
+) -> Option<Tm> {
     let (_, _, args) = spine(st, goal)?;
     let View::Cases { s, t, arms, .. } = st.tm_view(*args.get(1)?) else {
         return None;
@@ -5901,21 +6257,105 @@ fn tag_certificate(st: &mut Store, goal: Tm, fact: Tm, proof: Tm) -> Option<Tm> 
     if !matches!(st.tm_view(t), View::Var { .. }) {
         return None;
     }
+    // the fact and the goal about any value of the shape
+    let (from, to) = (
+        abstract_term(st, fact, t, 0)?,
+        abstract_term(st, goal, t, 1)?,
+    );
     let family = {
         let snap = mk::shape_ty(st, s);
-        let (from, to) = (
-            abstract_term(st, fact, t, 0)?,
-            abstract_term(st, goal, t, 1)?,
-        );
         tm!(st, [fun snap [pi from to]])
     };
-    let arms = st
-        .tms_items(arms)
+    let arms = st.tms_items(arms);
+    let arms = variants(k, st, s)?
         .into_iter()
-        .map(|arm| identity(st, arm))
+        .zip(arms)
+        .map(|((variant, fields), mut arm)| {
+            for _ in &fields {
+                let View::Lam { body, .. } = st.tm_view(arm) else {
+                    return None;
+                };
+                arm = body;
+            }
+            let accepted = bool_value(st, arm)?;
+            let variant = st.name(variant).to_string();
+            let values: Vec<Tm> = (0..fields.len() as u32)
+                .rev()
+                .map(|i| mk::bound(st, i))
+                .collect();
+            let value = mk::variant(st, s, &variant, &values);
+            let given = instantiate(st, from, value);
+            let tested = bool_eq(st, arm, true);
+            let shown = if accepted {
+                let refl = decided_as(st, true);
+                tm!(st, [fun given refl])
+            } else {
+                // the fact read at a payload of new names
+                let mut scope = l.to_vec();
+                let names: Vec<Tm> = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, field)| {
+                        let x = format!("$payload{i}");
+                        scope.push((x.clone(), prop(*field)));
+                        mk::var(st, &x)
+                    })
+                    .collect();
+                let named = mk::variant(st, s, &variant, &names);
+                let at_names = instantiate(st, from, named);
+                let read = computed_values(k, st, &scope, at_names);
+                if is_const(st, read, "False") {
+                    tm!(st, [fun given ["False.elim" @[0] tested {0}]])
+                } else {
+                    tm!(st, [fun tested {0}])
+                }
+            };
+            Some(lams(st, &fields, shown))
+        })
         .collect::<Option<Vec<_>>>()?;
     let tag = mk::cases(st, s, t, family, 0, &arms);
     Some(mk::app(st, tag, proof))
+}
+
+/// Which constructor the model of `selected` has, by an equation in scope
+/// between it and a written one: each as a `match` that is `True` there and
+/// `False` elsewhere, with its proof.
+fn written_tags(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    selected: Tm,
+    known: &Facts,
+) -> Vec<(Tm, Tm)> {
+    let mut out = vec![];
+    for &(h, b) in known {
+        let Some([ty, x, y]) = eq_parts(st, b) else {
+            continue;
+        };
+        let e = Along::new(ty, x, y, h);
+        // the equation from the written value to the model
+        let e = if modeled(st, y) == Some(selected) {
+            e
+        } else if modeled(st, x) == Some(selected) {
+            e.back(st)
+        } else {
+            continue;
+        };
+        let Some(written) = CtorValue::of(k, st, l, e.t) else {
+            continue;
+        };
+        let ctor = written.ctor;
+        let at = |st: &mut Store, j, _| konst(st, if j == ctor { "True" } else { "False" });
+        let Some(motive) = written.by_cases(st, at, None) else {
+            continue;
+        };
+        let intro = konst(st, "True.intro");
+        let proof = e.forward(st, motive, intro);
+        // the motive is under the value and its equation
+        let fact = instantiate(st, motive, h);
+        out.push((proof, instantiate(st, fact, e.v)));
+    }
+    out
 }
 
 /// `t` with each model and case analysis of a value written out computed
@@ -6345,6 +6785,36 @@ mod comparison_tests {
         assert!(has_type(&k, st, &l, proof, &super::prop(first)));
         assert!(field_writeback(&k, st, &l[..3], first).is_none());
         assert!(field_writeback(&k, st, &l, second).is_none());
+    }
+
+    #[test]
+    fn a_field_assigned_the_value_it_had_is_no_change() {
+        let st = &mut c::new_store();
+        let field = |t: &T, f: &str| T::Field {
+            t: Box::new(t.clone()),
+            f: f.into(),
+        };
+        let set = |t: T, f: &str, v: T| T::SetField {
+            t: Box::new(t),
+            f: f.into(),
+            v: Box::new(v),
+        };
+        let old = var("old");
+        let kept = set(old.clone(), "0", field(&old, "0"));
+        let both = set(kept.clone(), "1", field(&old, "1"));
+        let other = set(old.clone(), "0", field(&old, "1"));
+        let changed = set(set(old.clone(), "0", var("new")), "0", field(&old, "0"));
+        let whole = id(st, &old);
+        for (t, expected) in [
+            (&kept, whole),
+            (&both, whole),
+            (&other, id(st, &other)),
+            (&changed, id(st, &changed)),
+        ] {
+            let t = id(st, t);
+            let read = written_fields(&LayeredVec::default(), st, t, &mut FxMap::default());
+            assert_eq!(read, expected);
+        }
     }
 
     #[test]
