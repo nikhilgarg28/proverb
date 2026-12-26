@@ -3755,11 +3755,11 @@ def foreignCases : List TraitCase :=
   -- the right to end an object of foreign code
   let anyT : TyParam := { name := "T", maybeForeign := true }
   let own : StructDecl :=
-    { name := "Own", typeParams := [anyT], linear := true, sealed := some "std",
+    { name := "Foreign", typeParams := [anyT], linear := true, sealed := some "std",
       fields := [("pointer", .ptr (.param "T")), ("now", .logical (.ty (c "Nat")))] }
   let list : StructDecl :=
     { name := "list", foreign := true, fields := [(foreignRest, .logical (.ty (c "Nat")))] }
-  let ownOf (t : Ty) : Ty := .named "Own" [t] [] []
+  let ownOf (t : Ty) : Ty := .named "Foreign" [t] [] []
   let held (name : String) (mode : Mode) (t : Ty) (owner := own) (expect := "core.check.foreign") :
       TraitCase :=
     { case_ name { params := [("a", mode, ownOf t)], ret := .owned (ownOf t), cAbi := true } pair expect
@@ -3904,8 +3904,8 @@ def foreignObjectCases : List TraitCase :=
   -- holds a pointer to one
   let T : Ty := .param "T"
   let any : TyParam := { name := "T", maybeForeign := true }
-  let ownOf (t : Ty) : Ty := .named "Own" [t] [] []
-  let own : StructDecl := { name := "Own", typeParams := [any], fields := [("p", .ptr T)] }
+  let ownOf (t : Ty) : Ty := .named "Foreign" [t] [] []
+  let own : StructDecl := { name := "Foreign", typeParams := [any], fields := [("p", .ptr T)] }
   let unit : Ty := .tuple []
   let done : S := .ret (.const .unit) []
   let generic (name expect : String) (sig : Sig) (s : S) (holds := own) : TraitCase :=

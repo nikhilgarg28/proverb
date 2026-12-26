@@ -8439,8 +8439,8 @@ impl Types<'_> {
                     "ref.deref"
                         | "ref_mut.deref_mut"
                         | "ref_mut.freeze"
-                        | "own.get"
-                        | "own.get_mut"
+                        | "foreign.get"
+                        | "foreign.get_mut"
                         | "mem.range_slice"
                         | "mem.range_slice_mut"
                 ) && f.attrs.trusted
