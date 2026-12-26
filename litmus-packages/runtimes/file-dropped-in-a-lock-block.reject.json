@@ -1,0 +1,17 @@
+{
+  "question": "Can a file be closed while a lock is held?",
+  "spec": [
+    "std.io.close"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fs::File;\nuse std::sync::Mutex;\n\nfn replace(count: &Mutex<u32>, f: File) needs(&mut Suspend) {\n    using count.lock() as mut n {\n        let old = f;\n        n = n.wrapping_add(1);\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

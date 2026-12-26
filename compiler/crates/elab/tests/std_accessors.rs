@@ -43,7 +43,7 @@ fn program(probes: &[(&str, &str)]) -> Vec<PackageSource> {
 }
 
 /// The file of std that holds the accessors' bodies.
-fn bodies(sources: &mut [PackageSource]) -> &mut String {
+fn bodies(sources: &mut [PackageSource]) -> &mut proverb_syntax::SourceText {
     let mut files = sources
         .iter_mut()
         .filter(|package| package.standard)
@@ -71,7 +71,9 @@ fn brackets_refuse_an_accessor_that_does_more_than_lend_the_element() {
                     .collect();
                 lends.sort_unstable();
                 assert_eq!(lends.len(), PROBES.len(), "an accessor for each receiver");
-                text.insert_str(lends[nth], "let _work = self.len();\n        ");
+                let mut changed = text.to_string();
+                changed.insert_str(lends[nth], "let _work = self.len();\n        ");
+                *text = changed.into();
                 let refused = elaborate(sources).expect_err(receiver);
                 assert!(
                     refused.contains("without an exact element projection"),

@@ -7,11 +7,56 @@ use super::{
 };
 use crate::{IntegerValue, Operand, Result, Static, TypeId};
 use proverb_core::chapter13::{self as c, Ty};
+use proverb_core::intern::Name;
+use std::sync::Arc;
 
 pub(super) struct Recipe {
     pub item: Static,
     pub types: Vec<RTy>,
+    /// For a member table, how to name its entries, and how many it has.
+    /// They are its first words, and the first functions it refers to.
+    pub members: Option<(Members, usize)>,
+    /// The functions it refers to after those.
     pub imports: Vec<Instance>,
+}
+
+/// The functions of one member table. Its first words are the trait's
+/// runtime members, in order.
+pub(super) struct Members {
+    family: Name,
+    label: String,
+    types: Arc<[Ty]>,
+    evidence: Arc<[c::Ev]>,
+    receiver: ClosedType,
+    arguments: Arc<[u8]>,
+}
+
+impl Members {
+    /// The name of the trait.
+    pub fn family(&self) -> Name {
+        self.family
+    }
+
+    pub fn entry(&self, member: &str) -> Instance {
+        let key = InstanceKey::Thunk {
+            r#trait: self.family,
+            member: member.into(),
+            receiver: self.receiver.clone(),
+            arguments: self.arguments.clone(),
+        };
+        let name = format!("{}.{member}", self.label);
+        Instance::new(&name, self.types.clone(), self.evidence.clone(), key)
+    }
+
+    /// What stands for a member that nothing calls through a table.
+    pub fn uncalled(&self, member: &str) -> Instance {
+        let key = InstanceKey::Uncalled {
+            r#trait: self.family,
+            member: member.into(),
+        };
+        let name = format!("{}.{member}<uncalled>", self.family);
+        Instance::new(&name, vec![], vec![], key)
+    }
 }
 
 impl Recipe {
@@ -24,12 +69,29 @@ impl Recipe {
                 variants: vec![],
             },
             types: vec![storage],
+            members: None,
             imports: vec![],
         }
     }
 
+    pub fn entries(&self) -> usize {
+        self.members.as_ref().map_or(0, |(_, count)| *count)
+    }
+
+    /// The functions it refers to, where every member has its own entry.
+    pub fn functions(&self, cx: &Cx<'_>) -> Result<Vec<Instance>> {
+        let mut functions = Vec::with_capacity(self.entries() + self.imports.len());
+        if let Some((members, _)) = &self.members {
+            let names = runtime_members(cx, &members.family)?;
+            functions.extend(names.iter().map(|(name, _)| members.entry(name)));
+        }
+        functions.extend(self.imports.iter().cloned());
+        Ok(functions)
+    }
+
     fn address(&mut self, instance: Instance) {
-        self.item.init.push(Operand::Function(self.imports.len()));
+        let function = self.entries() + self.imports.len();
+        self.item.init.push(Operand::Function(function));
         self.imports.push(instance);
     }
 
@@ -113,7 +175,7 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Static) -> Result<()> {
 }
 
 pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
-    let mut out = Recipe::new(s.decl.name.clone(), s.storage.clone());
+    let mut out = Recipe::new(s.decl.name.clone(), s.storage);
     if let Some(text) = s.decl.init.text() {
         out.item.init = text
             .bytes()
@@ -143,8 +205,7 @@ pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
     Ok(out)
 }
 
-/// The static of `table` at the concrete type `t`, which `at` tells apart
-/// ([`Cx::closed_type`]), `evidence` the type's
+/// The static of `table` at the concrete type `t`, `evidence` the type's
 /// evidence for a member table's trait (`core.check.evidence`): its thunks
 /// call the functions the implementation it names gives.
 pub(super) fn table(
@@ -155,37 +216,29 @@ pub(super) fn table(
     at: &ClosedType,
 ) -> Result<Recipe> {
     let Table::Members(bound) = table else {
-        let mut out = Recipe::new(format!("record for {at}"), RTy::Record(0));
+        let mut out = Recipe::new(format!("record for {at}"), RTy::record(0));
         out.record(cx, t)?;
         return Ok(out);
     };
     let family = &bound.r#trait;
     let label = c::print::bound(cx.st, bound);
-    let mut out = Recipe::new(
-        format!("{label} table for {at}"),
-        RTy::Table(family.clone()),
-    );
-    let members = runtime_members(cx, family)?;
-    if !members.is_empty() {
-        let types: Vec<_> = std::iter::once(t.clone())
-            .chain(bound.args.iter().cloned())
-            .collect();
-        // A type argument may select a different implementation even
-        // when it has no runtime value. Do not require its layout here.
-        let arguments = method_arguments(cx.st, &bound.args)?;
-        for (name, _) in members {
-            out.address(Instance {
-                name: format!("{label}.{name}"),
-                types: types.clone(),
-                key: InstanceKey::Thunk {
-                    r#trait: family.clone(),
-                    member: name.clone(),
-                    receiver: Box::new(at.clone()),
-                    arguments: arguments.clone(),
-                },
-                evidence: evidence.to_vec(),
-            });
-        }
+    let mut out = Recipe::new(format!("{label} table for {at}"), RTy::table(family));
+    let entries = runtime_members(cx, family)?.len();
+    if entries > 0 {
+        let members = Members {
+            family: family.as_str().into(),
+            label,
+            types: std::iter::once(t.clone())
+                .chain(bound.args.iter().cloned())
+                .collect(),
+            evidence: evidence.into(),
+            receiver: at.clone(),
+            // A type argument may select a different implementation even
+            // when it has no runtime value. Do not require its layout here.
+            arguments: method_arguments(cx.st, &bound.args)?.into(),
+        };
+        out.item.init.extend((0..entries).map(Operand::Function));
+        out.members = Some((members, entries));
     }
     for a in &trait_decl(cx, family)?.assocs {
         out.record(cx, &assoc_at(cx, bound, t, evidence, a))?;
@@ -198,25 +251,21 @@ pub(super) fn table(
 /// cleanup.
 fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Result<Instance> {
     Ok(if rt.is_runtime() && !cx.plain(t) {
-        Instance {
-            name: RECORD_DROP.to_string(),
-            types: vec![t.clone()],
-            key: InstanceKey::RecordDrop(Some(cx.closed_type(t, &[])?)),
-            evidence: vec![],
-        }
+        let key = InstanceKey::RecordDrop(Some(cx.closed_type(t, &[])?));
+        Instance::new(RECORD_DROP, vec![t.clone()], vec![], key)
     } else {
-        Instance {
-            name: RECORD_DROP_NONE.to_string(),
-            types: vec![],
-            key: InstanceKey::RecordDrop(None),
-            evidence: vec![],
-        }
+        Instance::new(
+            RECORD_DROP_NONE,
+            vec![],
+            vec![],
+            InstanceKey::RecordDrop(None),
+        )
     })
 }
 
 /// The associated type `a` of the trait of `b`, at its arguments, at the
 /// concrete type `t`.
-fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, evidence: &[c::Ev], a: &str) -> Ty {
+pub(super) fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, evidence: &[c::Ev], a: &str) -> Ty {
     cx.close(
         &Ty::Assoc {
             r#trait: b.r#trait.clone(),

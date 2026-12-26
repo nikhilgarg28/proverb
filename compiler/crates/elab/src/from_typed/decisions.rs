@@ -140,8 +140,7 @@ fn is_constructor(k: &Kernel<'_>, st: &Store, name: &str, t: Tm) -> bool {
     };
     match name {
         "Bool" => ["Bool.true", "Bool.false"].contains(&head),
-        _ => (k.inductives().find(|i| i.name == name))
-            .is_some_and(|i| i.ctors.iter().any(|ctor| ctor.name == head)),
+        _ => (k.inductive(name)).is_some_and(|i| i.ctors.iter().any(|ctor| ctor.name == head)),
     }
 }
 
@@ -151,7 +150,7 @@ fn constructors(k: &Kernel<'_>, name: &str) -> Option<Constructors> {
     if name == "Bool" {
         return Some(Constructors::bool());
     }
-    let ind = k.inductives().find(|i| i.name == name)?;
+    let ind = k.inductive(name)?;
     let fields = |ctor: &Term| {
         let (mut fields, mut t) = (vec![], ctor);
         while let Term::Pi { domain, body } = t {

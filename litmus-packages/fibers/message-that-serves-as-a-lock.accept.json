@@ -1,0 +1,13 @@
+{
+  "question": "Does `&Deadlock` show for a lock that is made of a channel?",
+  "spec": [
+    "suspend.primitive"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Sender, Stop};\n\npub struct Turn {}\n\n// Whoever has the one `Turn` waits for `inbox` with it, so two of these can wait for each other.\nfn with_the_turn(turns: &mut Receiver<Turn>, back: &Sender<Turn>, inbox: &mut Receiver<u32>) -> Result<u32, Stop>\n    needs(&mut Suspend)\n{\n    let turn = turns.recv()?;\n    let n = inbox.recv();\n    let _ = back.send(turn);\n    n\n}\n"
+  }
+}

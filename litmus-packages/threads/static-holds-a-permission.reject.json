@@ -1,0 +1,17 @@
+{
+  "question": "Can a function leave an `Abort` in a global for one that lists only `&Globals`?",
+  "spec": [
+    "static.shared.class"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\n\nstatic SPARE: Mutex<Option<Abort>> = None;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Abort"
+  }
+}
