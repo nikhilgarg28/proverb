@@ -1,0 +1,16 @@
+{
+  "question": "Is a struct rejected that has a field as long as the struct, and one byte more?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct S { b: [u8; size_of<S>() + 1] }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own size"
+  }
+}

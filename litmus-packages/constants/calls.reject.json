@@ -1,0 +1,16 @@
+{
+  "question": "Is an initializer that calls a function rejected?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn four() -> u32 { 4 }\nconst TOP: u32 = four();\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "a constant cannot call a function"
+  }
+}
