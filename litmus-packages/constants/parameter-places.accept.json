@@ -1,0 +1,14 @@
+{
+  "question": "May every kind of generic declaration have const and logical parameters?",
+  "spec": [
+    "types.param.const",
+    "types.param.const.value",
+    "gen.trait.logical"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Ring<const N: usize> { buf: [u8; N] }\ntrait Hash<const BITS: u32> { fn hash(&self) -> u64; }\ntrait Within<n: Nat> { fn depth(&self) -> (r: usize) gives(@(r <= n)); }\ntype Page<const N: usize> = [u8; N];\nfn capacity<const N: usize>(r: &Ring<N>) -> (c: usize) gives(@(c === N)) { N }\nfn first(p: &Page<8>) -> u8 { p[0] }\nfn main() {}\n"
+  }
+}

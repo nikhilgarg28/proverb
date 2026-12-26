@@ -5291,8 +5291,8 @@ fn chapter13_checks_unused_initializers() {
             "P0227",
         ),
         ("static PENDING: u32 = 4u32 / 0u32;", "P0300"),
-        ("static mut CELL: u32 = 3u32;", "P0300"),
-        ("static X: u32 = 3u32; const Y: u32 = X;", "P0300"),
+        ("static mut CELL: u32 = true;", "P0200"),
+        ("static X: u32 = 3u32; const Y: u32 = X;", "P0330"),
     ] {
         w.write("main.prvb", format!("{src}\nfn main() {{}}"));
         let out = w.run(&args);
@@ -5304,7 +5304,8 @@ fn chapter13_checks_unused_initializers() {
     }
     w.write(
         "main.prvb",
-        "const X: u32 = 42u32; const Y: u32 = X; static PENDING: u32 = 3u32; fn main() {}",
+        "const X: u32 = 42u32; const Y: u32 = X; static PENDING: u32 = 3u32; \
+         static mut CELL: u32 = 3u32; fn main() {}",
     );
     success(w.run(&args));
 }
@@ -11627,4 +11628,161 @@ fn main() {}
         "{}",
         text(&bad)
     );
+}
+
+#[test]
+fn a_write_to_a_part_of_an_accessors_place_keeps_the_rest() {
+    let w = Workspace::new();
+    let source = r#"
+struct Inner { a: [u32; 3], b: (u32, u8) }
+struct Outer { inner: Inner }
+impl Outer {
+    fn get(&mut self) -> &mut Inner { self.inner }
+    fn cells(&mut self) -> &mut [u32; 3] { self.inner.a }
+}
+
+fn main() -> u32 {
+    let mut o = Outer { inner: Inner { a: [1, 2, 3], b: (4, 5) } };
+    o.cells()[1] = 20;
+    o.get().a[2] = 30;
+    o.get().b.0 = 40;
+    if o.inner.a[0] == 1 && o.inner.a[1] == 20 && o.inner.a[2] == 30
+        && o.inner.b.0 == 40 && o.inner.b.1 == 5
+    {
+        42
+    } else {
+        1
+    }
+}
+"#;
+    w.write("main.prvb", source);
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    // The element still needs its bounds proof.
+    w.write("main.prvb", source.replace("o.cells()[1]", "o.cells()[3]"));
+    let bad = w.run(&["check", "main.prvb"]);
+    assert!(!bad.status.success());
+    assert!(
+        text(&bad).contains("error[P0312]: cannot prove that `o.cells()[3]` is in bounds"),
+        "{}",
+        text(&bad)
+    );
+}
+
+/// A trait and its subtrait whose contracts call the first one's logic fn.
+const LEAD: &str = r#"
+use foundation::perm::Fungible;
+trait Lead {
+    type Target: ?Discard;
+    type Needs: ?Discard + Fungible;
+    logic fn shows(p: Snap<Self>, v: Snap<Self::Target>) -> Prop;
+    fn lead(&self) -> (r: &Self::Target)
+        needs(&Self::Needs)
+        gives(@(Self::shows(snap!(self), snap!(r))));
+}
+trait LeadMut: Lead {
+    fn lead_mut(&mut self) -> (r: &mut <Self as Lead>::Target)
+        needs(&<Self as Lead>::Needs)
+        gives(@(<Self as Lead>::shows(snap!(self), snap!(r))),
+              @(<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r)))));
+}
+struct Hold<T> { id: u32, value: T }
+impl<T> Lead for Hold<T> {
+    type Target = T;
+    type Needs = ();
+    logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop { v === p.value }
+    fn lead(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(OWN)) { self.value }
+}
+impl<U> LeadMut for Hold<U> {
+    fn lead_mut(&mut self) -> (r: &mut U)
+        needs(&<Self as Lead>::Needs)
+        gives(@(LENT), @(BACK)) { self.value }
+}
+"#;
+
+/// The contract of an implementation may write out the logic fns of the
+/// implementation that meets a supertrait, over snapshots and final values
+/// (`gen.trait.contract.restate`).
+#[test]
+fn a_contract_writes_out_a_supertraits_logic_fn() {
+    let w = Workspace::new();
+    let main = r#"
+fn bump<D: LeadMut + Lead<Target = u32>>(d: &mut D) needs(&<D as Lead>::Needs) { d.lead_mut() = 5; }
+fn main() -> u32 {
+    let mut h = Hold { id: 3, value: 1u32 };
+    let first = h.lead();
+    prove!(first === 1);
+    h.lead_mut() = 9;
+    prove!(h.value === 9);
+    let kept = h.value;
+    bump(&mut h);
+    if first == 1 && kept == 9 && h.value == 5 && h.id == 3 { 0 } else { 1 }
+}
+"#;
+    let unfolded = [
+        "unfold!(Self::shows(snap!(self), snap!(r)))",
+        "unfold!(<Self as Lead>::shows(snap!(self), snap!(r)))",
+        "unfold!(<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r))))",
+    ];
+    let written = [
+        "snap!(r) === snap!(self).value",
+        "snap!(r) === snap!(self).value",
+        "snap!(final!(r)) === snap!(final!(self)).value",
+    ];
+    let trait_own = [
+        "Self::shows(snap!(self), snap!(r))",
+        "<Self as Lead>::shows(snap!(self), snap!(r))",
+        "<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r)))",
+    ];
+    let with = |[own, lent, back]: [&str; 3], main: &str| {
+        LEAD.replace("OWN", own)
+            .replace("LENT", lent)
+            .replace("BACK", back)
+            + main
+    };
+    for (name, forms) in [("unfolded", unfolded), ("written", written)] {
+        w.write("main.prvb", with(forms, main));
+        let out = w.run(&["run", "main.prvb"]);
+        assert!(out.status.success(), "{name}: {}", text(&out));
+    }
+
+    // The trait's own form says nothing about `h.value` to a caller.
+    w.write("main.prvb", with(trait_own, main));
+    let hidden = w.run(&["check", "main.prvb"]);
+    assert!(!hidden.status.success());
+    assert!(text(&hidden).contains("cannot prove"), "{}", text(&hidden));
+
+    // Another contract is refused, at the entry that differs.
+    let stale = "snap!(final!(r)) === snap!(self).value";
+    let stale_call = "unfold!(<Self as Lead>::shows(snap!(self), snap!(final!(r))))";
+    for (name, forms, at) in [
+        (
+            "other-own",
+            ["snap!(r) === snap!(r)", unfolded[1], unfolded[2]],
+            "@(snap!(r) === snap!(r))",
+        ),
+        (
+            "other-lent",
+            [unfolded[0], "snap!(r) === snap!(r)", written[2]],
+            "@(snap!(r) === snap!(r))",
+        ),
+        ("stale", [unfolded[0], unfolded[1], stale], stale),
+        (
+            "stale-call",
+            [unfolded[0], unfolded[1], stale_call],
+            stale_call,
+        ),
+    ] {
+        w.write("main.prvb", with(forms, "fn main() -> u32 { 0 }"));
+        let out = w.run(&["check", "main.prvb"]);
+        assert!(!out.status.success(), "{name}");
+        let out = text(&out);
+        assert!(
+            out.contains("the guarantee does not match the trait declaration"),
+            "{name}: {out}"
+        );
+        assert!(out.contains(at), "{name}: {out}");
+    }
 }

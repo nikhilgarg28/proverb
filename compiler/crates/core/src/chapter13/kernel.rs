@@ -1923,6 +1923,58 @@ fn admit_except(
     Ok(env)
 }
 
+/// The kernel's constant for the key of the `static mut` named `x`
+/// (`Kernel.staticKey`).
+fn static_key(x: &str) -> String {
+    format!("Static#{x}")
+}
+
+/// Which static `x` is, a number of which nothing is known
+/// (`static.mut.handle`): a definition whose body the kernel does not
+/// unfold. So no proof shows that two statics are one, or that they are not
+/// (`Kernel.staticKeyDefinition`).
+pub(super) fn static_key_definition(x: &str, i: usize) -> Definition {
+    Definition {
+        name: static_key(x),
+        r#type: Term::Constant {
+            name: "Nat".into(),
+            levels: vec![],
+        }
+        .into(),
+        value: Term::Nat {
+            value: i.to_string(),
+        }
+        .into(),
+        opaque_body: true,
+    }
+}
+
+/// The value of the `static mut` named `x` at `s`, the shape of its type: its
+/// key, a storage and a mark of which the value says that they are
+/// unwritten. Any bytes are such a union, so the value stays true whatever is
+/// written there, and no read of the place gives what they are
+/// (`Kernel.staticMutValue`). `fields` has the shape of each field, and the
+/// first variant of one that is a union.
+pub fn static_mut_value(
+    s: super::ShapeTree,
+    fields: impl IntoIterator<Item = (super::ShapeTree, Option<String>)>,
+    x: &str,
+) -> super::TmTree {
+    use super::TmTree;
+    let values = fields
+        .into_iter()
+        .map(|(s, unwritten)| match unwritten {
+            Some(v) => TmTree::Variant {
+                s,
+                v,
+                values: vec![],
+            },
+            None => super::tree::c(&static_key(x), &[]),
+        })
+        .collect();
+    TmTree::Record { s, values }
+}
+
 /// A checked library image and its admitted environment. The image is
 /// trusted by the toolchain. Reuse requires the same declarations and
 /// the same term ids, including in bodies and implementation witnesses.
@@ -1992,7 +2044,7 @@ use super::functions::Functions;
 
 struct Declarations<'p> {
     functions: Functions<'p>,
-    immutable: crate::intern::FxMap<&'p str, usize>,
+    statics: crate::intern::FxMap<&'p str, usize>,
 }
 
 /// What a checking worker read of the environment since it was last asked.
@@ -2023,10 +2075,10 @@ pub struct Kernel<'p> {
     /// Whether each struct or enum asked about has its own model or holds a
     /// value that does ([`Kernel::declares_own`]).
     own_inside: Rc<RefCell<std::collections::HashMap<String, bool>>>,
-    /// Each implementation's head as the kernel spells its model, its
-    /// parameters free, by the implementation's index, found when the
-    /// search first reads a logical type by them ([`Kernel::logical_witness`]).
-    head_images: Rc<RefCell<std::collections::HashMap<usize, Option<Rc<super::TmTree>>>>>,
+    /// The relations whose laws the proof search reads, by the definition
+    /// of each (`logic.hole.laws`): the search finds them when it first
+    /// meets one. The kernel trusts none of it.
+    relations: Rc<std::cell::OnceCell<std::sync::Arc<Relations>>>,
     /// The context of the last judgement, lowered, which `env` keeps
     /// checked: shared with `env`.
     tele: Rc<RefCell<Telescope>>,
@@ -2039,6 +2091,20 @@ pub struct Kernel<'p> {
     images: Images,
     pub scope: Vec<TyParam>,
 }
+
+/// The definitions that give a relation, an implementation's `==`, its laws:
+/// each takes the generic arguments the relation takes, and the evidence
+/// its own implementation asks for besides.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Relation {
+    /// How many generic arguments the relation takes before the two values.
+    pub generics: usize,
+    /// Each law, by the trait member it is, and its definition.
+    pub laws: Vec<(&'static str, String)>,
+}
+
+/// [`Relation`]s by the name of the relation's definition.
+pub type Relations = crate::intern::FxMap<String, Relation>;
 
 /// An enum type with the shape of its snapshots, if it has one, which names
 /// the types of all its variants: a `case` builds it once for its arms.
@@ -2178,6 +2244,7 @@ enum Scalar {
 pub struct Shared<'k, 'p> {
     program: &'p Program,
     declarations: std::sync::Arc<Declarations<'p>>,
+    relations: Option<std::sync::Arc<Relations>>,
     logic: Ref<'k, CheckedLogicEnv>,
 }
 
@@ -2188,6 +2255,7 @@ impl<'p> Shared<'_, 'p> {
     pub fn worker(&self) -> impl FnOnce() -> Kernel<'p> + Send + use<'_, 'p> {
         let logic: &CheckedLogicEnv = &self.logic;
         let declarations = self.declarations.clone();
+        let relations = self.relations.clone();
         let program = self.program;
         move || Kernel {
             program,
@@ -2197,7 +2265,7 @@ impl<'p> Shared<'_, 'p> {
             held: Rc::default(),
             recursive: Rc::default(),
             own_inside: Rc::default(),
-            head_images: Rc::default(),
+            relations: Rc::new(relations.map_or_else(Default::default, Into::into)),
             tele: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
@@ -2531,89 +2599,6 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Opt
         }
         _ => (p == t).then_some(()),
     }
-}
-
-/// Matches the model `p` of an implementation's head, its parameters free
-/// variables named by `vars`, against the logical type `t`, under `depth`
-/// binders: a parameter takes the subterm at its place, which names none of
-/// the binders, the same one at each place.
-fn match_image(
-    vars: &[&str],
-    s: &mut Vec<(String, super::TmTree)>,
-    p: &super::TmTree,
-    t: &super::TmTree,
-    depth: u32,
-) -> bool {
-    use super::TmTree as T;
-    match (p, t) {
-        (T::Var { x }, _) if vars.contains(&x.as_str()) => {
-            if !closed_under(t, depth) {
-                return false;
-            }
-            match s.iter().find(|(a, _)| a == x) {
-                Some((_, u)) => u == t,
-                None => {
-                    s.push((x.clone(), t.clone()));
-                    true
-                }
-            }
-        }
-        (T::App { f: f1, a: a1 }, T::App { f: f2, a: a2 }) => {
-            match_image(vars, s, f1, f2, depth) && match_image(vars, s, a1, a2, depth)
-        }
-        (
-            T::Lam {
-                domain: d1,
-                body: b1,
-            },
-            T::Lam {
-                domain: d2,
-                body: b2,
-            },
-        )
-        | (
-            T::Pi {
-                domain: d1,
-                body: b1,
-            },
-            T::Pi {
-                domain: d2,
-                body: b2,
-            },
-        ) => match_image(vars, s, d1, d2, depth) && match_image(vars, s, b1, b2, depth + 1),
-        _ => p == t,
-    }
-}
-
-/// `t` names none of the `depth` binders it sits under.
-fn closed_under(t: &super::TmTree, depth: u32) -> bool {
-    use super::TmTree as T;
-    fn go(t: &super::TmTree, depth: u32, d: u32) -> bool {
-        match t {
-            T::Bound { i } => *i < d || *i >= d + depth,
-            T::App { f, a } => go(f, depth, d) && go(a, depth, d),
-            T::Lam { domain, body } | T::Pi { domain, body } => {
-                go(domain, depth, d) && go(body, depth, d + 1)
-            }
-            T::LetE { ty, value, body } => {
-                go(ty, depth, d) && go(value, depth, d) && go(body, depth, d + 1)
-            }
-            T::Field { t, .. } => go(t, depth, d),
-            T::SetField { t, v, .. } => go(t, depth, d) && go(v, depth, d),
-            T::Record { values, .. } | T::Variant { values, .. } => {
-                values.iter().all(|v| go(v, depth, d))
-            }
-            T::IsBool { t, .. } => go(t, depth, d),
-            T::Var { .. }
-            | T::Sort { .. }
-            | T::Const { .. }
-            | T::Nat { .. }
-            | T::ShapeTy { .. } => true,
-            // anything else is taken as naming a binder
-            _ => depth == 0,
-        }
-    }
-    go(t, depth, 0)
 }
 
 pub fn match_tys(vars: &[&str], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty]) -> Option<()> {
@@ -4476,12 +4461,10 @@ impl<'p> Kernel<'p> {
     ) -> Kernel<'p> {
         let mut declarations = Declarations {
             functions,
-            immutable: Default::default(),
+            statics: Default::default(),
         };
         for (i, item) in program.statics.iter().enumerate() {
-            if !item.mutable {
-                declarations.immutable.entry(&item.name).or_insert(i);
-            }
+            declarations.statics.entry(&item.name).or_insert(i);
         }
         Kernel {
             program,
@@ -4491,7 +4474,7 @@ impl<'p> Kernel<'p> {
             held: Rc::default(),
             recursive: Rc::default(),
             own_inside: Rc::default(),
-            head_images: Rc::default(),
+            relations: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
@@ -4536,8 +4519,8 @@ impl<'p> Kernel<'p> {
         .scope_context(st)
     }
 
-    pub(super) fn immutable_position(&self, name: &str) -> Option<usize> {
-        self.declarations.immutable.get(name).copied()
+    pub(super) fn static_position(&self, name: &str) -> Option<usize> {
+        self.declarations.statics.get(name).copied()
     }
 
     /// Keep the admitted declarations, with a fresh telescope. No
@@ -4565,6 +4548,7 @@ impl<'p> Kernel<'p> {
         Shared {
             program: self.program,
             declarations: self.declarations.clone(),
+            relations: self.relations.get().cloned(),
             logic: Ref::map(self.env.borrow(), |env| {
                 env.as_ref().expect("admission checked before dispatch")
             }),
@@ -4582,7 +4566,7 @@ impl<'p> Kernel<'p> {
             held: Rc::clone(&self.held),
             recursive: Rc::clone(&self.recursive),
             own_inside: Rc::clone(&self.own_inside),
-            head_images: Rc::clone(&self.head_images),
+            relations: Rc::clone(&self.relations),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
             found: RefCell::default(),
@@ -4621,11 +4605,6 @@ impl<'p> Kernel<'p> {
         } else {
             found.insert(l.into(), [(goal, proof)].into_iter().collect());
         }
-    }
-
-    /// Whether `name` is one of the type parameters this kernel is under.
-    fn has_type_param(&self, name: &str) -> bool {
-        self.scope.iter().any(|q| q.name == name && !q.r#const)
     }
 
     /// The proof that the variable `name` fits `usize`, and the range it is
@@ -4973,140 +4952,13 @@ impl<'p> Kernel<'p> {
         self.program
     }
 
-    /// The const argument whose number is the term `n`, where it is a
-    /// numeral or a const parameter in scope.
-    fn len_named(&self, n: &super::TmTree) -> Option<Len> {
-        match n {
-            super::TmTree::Nat { n } => Some(Len::Lit { n: n.parse().ok()? }),
-            super::TmTree::Var { x } => (self.scope.iter())
-                .any(|q| q.r#const && q.name == *x)
-                .then(|| Len::Param { name: x.clone() }),
-            _ => None,
-        }
-    }
-
-    /// The dictionary of the logical type `x` for the trait `i`, which has
-    /// no parameters: the witness of the implementation that applies
-    /// (`logic.hole.laws`); or the variable of a
-    /// bound in scope; `None` when there is neither.
-    pub fn logical_witness(&self, st: &mut Store, x: Tm, i: &str) -> Option<Tm> {
-        let t = self.ty_of_model(st, x, i, FUEL);
-        // the dictionary of the evidence elaboration's search finds
-        let e = self.impls().search_evidence(st, &t, i, &[])?;
-        self.ev_dict(st, Walk::TOP, &e)
-    }
-
-    /// The logical type `x`, as the kernel spells it, as programs write it:
-    /// the model of the type [`Kernel::logical_witness`] finds it to be.
-    pub fn written_type(&self, st: &mut Store, x: Tm, i: &str) -> Tm {
-        match self.ty_of_model(st, x, i, FUEL) {
-            Ty::Logical {
-                ty: LogicalTy::Ty { r#type },
-            } => r#type,
-            t => self.model_image(st, &t),
-        }
-    }
-
-    /// The type whose model is the logical type `x`, as far as the heads of
-    /// `i`'s implementations without trait arguments spell it: the head of
-    /// the one implementation whose model matches `x`, at the types its
-    /// parameters' models match, found the same way; a type parameter in
-    /// scope by its name; `x` itself as a logical type where none matches.
-    /// A const parameter is matched by its number.
-    /// A relation is over its type's model, not its snapshot: `[T]`'s model
-    /// is the plain list.
-    fn ty_of_model(&self, st: &mut Store, x: Tm, i: &str, fuel: u32) -> Ty {
-        let logical = Ty::Logical {
-            ty: LogicalTy::Ty { r#type: x },
-        };
-        if fuel == 0 {
-            return logical;
-        }
-        let xt = super::tree::tree(st, x);
-        match &xt {
-            super::TmTree::Var { x: v } if self.has_type_param(v) => {
-                return Ty::Param { name: v.clone() };
-            }
-            super::TmTree::App { .. }
-            | super::TmTree::Const { .. }
-            | super::TmTree::ShapeTy { .. } => {}
-            // any other variable, or a type no implementation's head spells
-            _ => return logical,
-        }
-        let mut found = None;
-        // `i`'s implementations first; then any other's, the type being
-        // the same whichever spells it
-        let all = self.program.impls.iter().enumerate();
-        let impls = all.clone().filter(|(_, m)| m.r#trait == i);
-        let others = all.filter(|(_, m)| m.r#trait != i);
-        for (at, m) in impls.chain(others) {
-            if !m.args.is_empty() || !m.indices.is_empty() || matches!(m.ty, Ty::Param { .. }) {
-                continue;
-            }
-            let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
-            let models: Vec<String> = (m.type_params.iter())
-                .map(|q| match q.r#const {
-                    true => q.name.clone(),
-                    false => model_name(&q.name),
-                })
-                .collect();
-            let cached = self.head_images.borrow().get(&at).cloned();
-            let head = match cached {
-                Some(h) => h,
-                None => {
-                    // the head's model as the kernel spells types, its
-                    // parameters types in its context
-                    let head = self.model_image(st, &m.ty);
-                    let sort = mk::sort(st, 1);
-                    let ctx: Vec<(String, LogicalTy)> = vars
-                        .iter()
-                        .map(|v| v.to_string())
-                        .chain(models.iter().cloned())
-                        .map(|v| (v, LogicalTy::Ty { r#type: sort }))
-                        .collect();
-                    let h = self
-                        .lowered(st, &ctx, head)
-                        .map(|h| Rc::new(super::tree::tree(st, h)));
-                    self.head_images.borrow_mut().insert(at, h.clone());
-                    h
-                }
-            };
-            let Some(head) = head else {
-                continue;
-            };
-            let mut s = vec![];
-            let pattern: Vec<&str> = models.iter().map(String::as_str).collect();
-            if !match_image(&pattern, &mut s, &head, &xt, 0) {
-                continue;
-            }
-            // each parameter at what its model matched
-            let at = |(v, a): (&&str, &String)| {
-                let (_, u) = s.iter().find(|(b, _)| b == a)?;
-                Some((v.to_string(), u.clone()))
-            };
-            let Some(s) = vars.iter().zip(&models).map(at).collect::<Option<Vec<_>>>() else {
-                continue;
-            };
-            found = Some((m, s));
-            break;
-        }
-        let Some((m, s)) = found else {
-            return logical;
-        };
-        let mut sigma = vec![];
-        for ((a, u), q) in s.into_iter().zip(&m.type_params) {
-            let t = if q.r#const {
-                let Some(arg) = self.len_named(&u) else {
-                    return logical;
-                };
-                Ty::Const { arg }
-            } else {
-                let u = super::tree::id(st, &u);
-                self.ty_of_model(st, u, i, fuel - 1)
-            };
-            sigma.push((a, t));
-        }
-        m.ty.subst_types(&sigma)
+    /// The relations of the program, found by `find` the first time.
+    pub fn relations(
+        &self,
+        find: impl FnOnce(&'p Program) -> Relations,
+    ) -> std::sync::Arc<Relations> {
+        let found = || std::sync::Arc::new(find(self.program));
+        self.relations.get_or_init(found).clone()
     }
 
     /// The dictionary of the supertrait `s` of the trait an implementation
@@ -5298,6 +5150,28 @@ impl<'p> Kernel<'p> {
             }
         }
         out
+    }
+
+    /// A static whose place has the type `t` is aligned to no more than a
+    /// target guarantees (`static.align`, `Kernel.staticAligned`). Text has
+    /// the alignment of a byte.
+    pub(crate) fn static_aligned(&self, st: &mut Store, t: &Ty) -> bool {
+        use super::tree;
+        if *t == Ty::Str {
+            return true;
+        }
+        let max = tree::nat(super::layout::max_size(self.usize()));
+        let layout = self.layout(st, t);
+        let layout = tree::tree(st, layout);
+        let log = tree::apps(tree::c("Layout.log", &[]), [max, layout]);
+        let most = tree::nat(proverb_target::STATIC_ALIGN.ilog2().into());
+        let within = tree::apps(tree::c("Nat.ble", &[]), [log, most]);
+        let yes = || tree::c("Bool.true", &[]);
+        let is_within = tree::eq(tree::bool_ty(), within, yes());
+        let proof = tree::apps(tree::c("Eq.refl", &[1]), [tree::bool_ty(), yes()]);
+        let (proof, r#type) = (tree::id(st, &proof), tree::id(st, &is_within));
+        self.check(st, &[], &proof, &LogicalTy::Ty { r#type })
+            .is_ok()
     }
 
     /// The layout of a runtime type ([`super::layout`]). A type
@@ -7939,6 +7813,173 @@ impl<'p> Kernel<'p> {
             ),
             _ => self.fields_of_named(st, t),
         }
+    }
+
+    /// `T`, if `t` is the union `Slot<T>` (`mem.slot`): a variant without a
+    /// payload, then one with a `T` (`Kernel.slotOf`).
+    fn slot_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
+        let [(_, empty), (_, full)] = &self.union(st, t)?[..] else {
+            return None;
+        };
+        match (empty.as_slice(), full.as_slice()) {
+            ([], [t]) => Some(t.clone()),
+            _ => None,
+        }
+    }
+
+    /// `T`, if `t` is a `StaticMut<T>` (`static.mut.handle`): a struct of
+    /// the static's key, a logical number, its storage, a `Slot<T>`, and the
+    /// mark that says whether the storage is held, a `Slot<bool>`
+    /// (`Kernel.staticMutOf`).
+    pub fn static_mut_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
+        let fields = self.fields_of(st, t)?;
+        let [
+            (
+                _,
+                Ty::Logical {
+                    ty: LogicalTy::Ty { r#type: key },
+                },
+            ),
+            (_, storage),
+            (_, mark),
+        ] = &fields[..]
+        else {
+            return None;
+        };
+        if *key != mk::c(st, "Nat", &[]) || self.slot_of(st, mark)? != Ty::Bool {
+            return None;
+        }
+        self.slot_of(st, storage)
+    }
+
+    /// The value of `d` at the closed type `t`, or why it is none
+    /// (`core.check.static`, `Kernel.datumValue`). Data has no logical part,
+    /// and builds a sealed struct only where it is written in that struct's
+    /// module, `module`.
+    pub(super) fn datum(
+        &self,
+        st: &mut Store,
+        t: &Ty,
+        d: &super::Datum,
+        module: Option<&str>,
+    ) -> Result<Tm, &'static str> {
+        use super::Datum;
+        const OTHER: &str = "the initializer has another type";
+        let t = self.norm_ty(st, t);
+        let each = |st: &mut Store, us: &[Ty], xs: &[Datum]| {
+            if us.len() != xs.len() {
+                return Err("the initializer has another number of parts than its type");
+            }
+            if us.iter().any(|u| matches!(u, Ty::Logical { .. })) {
+                return Err("the initializer's type has a logical part");
+            }
+            us.iter()
+                .zip(xs)
+                .map(|(u, x)| self.datum(st, u, x, module))
+                .collect()
+        };
+        match d {
+            Datum::Const { c } => {
+                let u = super::check::const_ty(c).map_err(|_| "the constant is out of range")?;
+                if self.norm_ty(st, &u) != t {
+                    return Err(OTHER);
+                }
+                Ok(self.const_(st, c))
+            }
+            Datum::Fields { xs } => {
+                let fs = self.fields_of(st, &t).ok_or(OTHER)?;
+                if matches!(t, Ty::Named { .. }) && !self.destructible(&t, module) {
+                    return Err("the initializer builds a sealed struct");
+                }
+                let (names, us): (Vec<_>, Vec<_>) = fs.into_iter().unzip();
+                let ts: Vec<Tm> = each(st, &us, xs)?;
+                Ok(match t {
+                    Ty::Tuple { .. } => self.tuple(st, &t, ts),
+                    _ => {
+                        let fs: Vec<_> = names.into_iter().zip(ts).collect();
+                        self.struct_(st, &t, &fs)
+                    }
+                })
+            }
+            Datum::Variant { v, xs } => {
+                if !matches!(t, Ty::Named { .. }) {
+                    return Err(OTHER);
+                }
+                let vs = match self.variants(st, &t) {
+                    Some(vs) => vs,
+                    None => self.union(st, &t).ok_or(OTHER)?,
+                };
+                let (_, us) = vs
+                    .iter()
+                    .find(|(w, _)| w == v)
+                    .ok_or("the initializer's type has no such variant")?;
+                let ts = each(st, us, xs)?;
+                let at = self.enum_at(st, &t);
+                Ok(self.variant(st, at, v, ts))
+            }
+            Datum::Array { xs } => {
+                let Ty::Array {
+                    elem,
+                    len: Len::Lit { n },
+                } = &t
+                else {
+                    return Err(OTHER);
+                };
+                if *n != xs.len() as u64 {
+                    return Err("the initializer has another number of parts than its type");
+                }
+                let ts = xs
+                    .iter()
+                    .map(|x| self.datum(st, elem, x, module))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(self.array(st, elem, &ts))
+            }
+            Datum::Repeated { x } => {
+                let Ty::Array {
+                    elem,
+                    len: len @ Len::Lit { .. },
+                } = &t
+                else {
+                    return Err(OTHER);
+                };
+                let x = self.datum(st, elem, x, module)?;
+                Ok(self.repeated(st, elem, &x, len))
+            }
+            Datum::Within { m, x } => self.datum(st, &t, x, Some(m)),
+        }
+    }
+
+    /// The value of the static `d`: its initializer's, if it is not a
+    /// `static mut` ([`static_mut_value`]).
+    pub(super) fn static_value(&self, st: &mut Store, d: &super::StaticDecl) -> Tm {
+        if !d.mutable {
+            return self
+                .datum(st, &d.ty, &d.init, None)
+                .unwrap_or_else(|why| mk::unrepresented(st, why));
+        }
+        match self.static_mut_shapes(st, &d.ty) {
+            Some((s, fields)) => super::tree::id(st, &static_mut_value(s, fields, &d.name)),
+            None => mk::unrepresented(st, "a static mut"),
+        }
+    }
+
+    /// The shape of the struct type `t` and what [`static_mut_value`] takes
+    /// of its fields.
+    #[expect(clippy::type_complexity)]
+    fn static_mut_shapes(
+        &self,
+        st: &mut Store,
+        t: &Ty,
+    ) -> Option<(super::ShapeTree, Vec<(super::ShapeTree, Option<String>)>)> {
+        let whole = self.shape_of_ty(st, t)?;
+        let fields = (self.fields_of(st, t)?.iter())
+            .map(|(_, u)| {
+                let s = self.shape_of_ty(st, u)?;
+                let first = self.union(st, u).and_then(|vs| Some(vs.first()?.0.clone()));
+                Some((super::tree::shape_tree(st, s), first))
+            })
+            .collect::<Option<_>>()?;
+        Some((super::tree::shape_tree(st, whole), fields))
     }
 
     /// The field `f` of `t` is mentioned by the type of a sibling, which
