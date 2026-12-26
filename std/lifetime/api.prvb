@@ -136,9 +136,7 @@ impl<k: Lifetime, T: ?Discard> Deref for RefMut<k, T> {
         true
     }
 
-    fn deref(&self) -> (r: &T)
-        needs(&Self::Needs)
-        gives(@(Self::shows(snap!(self), snap!(r))));
+    fn deref(&self) -> (r: &T) needs(&Self::Needs) gives(@(Self::shows(snap!(self), snap!(r))));
 }
 
 impl<k: Lifetime, T: ?Discard> DerefMut for RefMut<k, T> {

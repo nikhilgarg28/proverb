@@ -23,10 +23,7 @@ impl<k: Lifetime, T: ?Discard> Deref for Ref<k, T> {
 }
 
 impl<k: Lifetime, T: ?Discard> Deref for RefMut<k, T> {
-    fn deref(&self) -> (r: &T)
-        needs(&Self::Needs)
-        gives(@(Self::shows(snap!(self), snap!(r))))
-    {
+    fn deref(&self) -> (r: &T) needs(&Self::Needs) gives(@(Self::shows(snap!(self), snap!(r)))) {
         self.read_place()
     }
 }

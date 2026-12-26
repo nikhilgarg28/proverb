@@ -12029,7 +12029,7 @@ fn write<k: Lifetime>(m: RefMut<k, Point>) -> u32 needs(&Alive<k>) {
 }
 fn first<D: ?Discard + Deref<Target = Point>>(d: &D) -> u32 needs(&D::Needs) { d.deref().x }
 fn main() -> u32 needs(Heap, Abort) {
-    let mut b = Box::new(3u32);
+    let mut b: Box<u32, Malloc> = Box::new(3u32).or_abort();
     b.deref_mut() = 5;
     let held: @(Box::value(snap!(b)) === snap!(5u32)) = _;
     let n = b.deref();
@@ -12037,7 +12037,7 @@ fn main() -> u32 needs(Heap, Abort) {
     let mut p = Point { x: 1, y: 2 };
     let a = using p.lend() as r { read(r) };
     let c = using p.lend_mut() as r { write(r) };
-    let d = Box::new(Point { x: 7, y: 2 });
+    let d: Box<Point, Malloc> = Box::new(Point { x: 7, y: 2 }).or_abort();
     let e = first(&d);
     let p2 = d.into_inner();
     if b.into_inner() == n && a == 1 && c == 6 && p.y == 9 && e == 7 && p2.y == 2 { 42 } else { 1 }
