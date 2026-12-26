@@ -100,18 +100,32 @@ instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
       pure { trait, args, indices, bindings }
 
 /-- A listed place is the pair `[x, v]`, or `[x, v, t]` when its variable
-is defined as `t`, so joins that define nothing keep their form. -/
+is defined as `t`, so joins that define nothing keep their form. A field
+`x.f` below the local is `[x, f]`. -/
 instance {Tm : Type} [ToJson Tm] : ToJson (Listed Tm) where
-  toJson xv := match xv.value with
-    | none => Json.arr #[toJson xv.place, toJson xv.var]
-    | some t => Json.arr #[toJson xv.place, toJson xv.var, toJson t]
+  toJson xv :=
+    let at_ := if xv.fields.isEmpty then toJson xv.place else toJson (xv.place :: xv.fields)
+    match xv.value with
+    | none => Json.arr #[at_, toJson xv.var]
+    | some t => Json.arr #[at_, toJson xv.var, toJson t]
 
 instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
   fromJson? j := do
+    let path (x : Json) : Except String (String × List String) :=
+      match x with
+      | .str x => pure (x, [])
+      | x => do
+        let place :: fields := (← Lean.fromJson? x : List String)
+          | throw "a listed place names no local"
+        pure (place, fields)
     let xs ← j.getArr?
     match xs.toList with
-    | [x, v] => pure { place := ← Lean.fromJson? x, var := ← Lean.fromJson? v }
-    | [x, v, t] => pure { place := ← Lean.fromJson? x, var := ← Lean.fromJson? v, value := some (← Lean.fromJson? t) }
+    | [x, v] => do
+      let (place, fields) ← path x
+      pure { place, fields, var := ← Lean.fromJson? v }
+    | [x, v, t] => do
+      let (place, fields) ← path x
+      pure { place, fields, var := ← Lean.fromJson? v, value := some (← Lean.fromJson? t) }
     | _ => throw "a listed place is not a pair or a triple"
 
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
@@ -289,7 +303,7 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for KTy, OwnModel, StructDecl, TraitDecl, Impl, StaticDecl
+deriving instance ToJson, FromJson for Datum, KTy, OwnModel, StructDecl, TraitDecl, Impl, StaticDecl
 
 instance (priority := high) : ToJson TraitDecl where
   toJson t := match instToJsonTraitDecl.toJson t with

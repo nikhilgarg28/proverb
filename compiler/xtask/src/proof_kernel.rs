@@ -26,6 +26,7 @@ pub fn compare(root: &Path, generated: usize) -> bool {
             corpus::arbitrary(generated)
                 .into_iter()
                 .chain(corpus::arbitrary_propositions(generated))
+                .chain(corpus::damaged_certificates(generated))
                 .map(|(n, r)| (n, r, None)),
         )
         .collect::<Vec<_>>();

@@ -807,10 +807,6 @@ impl World {
         .find(|name| self.is_lang(id, name))
     }
 
-    pub fn is_model_relation(&self, id: ItemId) -> bool {
-        self.model_relation(id).is_some()
-    }
-
     /// Whether an item is the language item `name` (`mod.std.lang`).
     pub fn is_lang(&self, id: ItemId, name: &str) -> bool {
         self.lang_item(name) == Some(id)

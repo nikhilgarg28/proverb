@@ -11,6 +11,6 @@
     "app/main.prvb": "use std::lifetime::Alive;\n\nfn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\n\nfn below(limit: &u32) -> bool {\n    let mut ok = false;\n    using<k> limit.lend() as r {\n        ok = both([r] |x| needs(&Alive<k>) { x < r.get() });\n    }\n    ok\n}\n\n// below(4) => true\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
+    "app/main.prvb": "RFC 0091: `cargo xtask check` does not read capture lists yet."
   }
 }

@@ -5,7 +5,7 @@ use std::logical::{DecidableEq, Equiv, ExactEquiv, False, ModelOf, PartialEquiv,
 use std::proof::Goal;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
-#[derive(Model(derive(DecidableEq)))]
+#[derive(Literal, Model(derive(DecidableEq)))]
 pub enum Result<T: ?Discard, E: ?Discard> {
     Ok(T),
     Err(E),

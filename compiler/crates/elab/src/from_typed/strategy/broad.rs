@@ -22,7 +22,7 @@ use proverb_store::terms::Store;
 use super::super::deciders::{self, Decider};
 use super::super::decision::Decision;
 use super::super::decisions;
-use super::super::linear::prove_id as linear;
+use super::super::linear::prove as linear;
 use super::super::search::{constructors_differ, injections_of, prop, prop_of};
 use super::super::term::{
     Along, At, Tm, abstract_term, app, args_of, beta_head, bind_var, bool_eq, bool_value, each,
@@ -977,7 +977,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             return None;
         }
         let logic = &mut self.host.logic;
-        linear(logic.k, logic.st, &b.l, p, None).ok()
+        linear(logic.k, logic.st, &b.l, p).ok()
     }
 
     /// A proof of `p` that takes no search of its own.

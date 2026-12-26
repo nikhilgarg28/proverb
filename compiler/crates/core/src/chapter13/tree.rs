@@ -375,6 +375,32 @@ pub fn array_ty(e: Tm, n: Tm) -> Tm {
     )
 }
 
+/// The snapshot of the array of the elements `xs`, of snapshot type `E`
+/// (`Kernel.array`).
+pub fn array_of(e: Tm, xs: Vec<Tm>) -> Tm {
+    let n = nat(xs.len() as u128);
+    let nil = app(c("List.Nil", &[]), e.clone());
+    let list = xs.into_iter().rev().fold(nil, |rest, x| {
+        apps(c("List.Cons", &[]), [e.clone(), x, rest])
+    });
+    let length = apps(c("Eq.refl", &[1]), [c("Nat", &[]), n.clone()]);
+    array_mk(e, n, list, length)
+}
+
+/// The snapshot of `[x; n]` (`Kernel.repeated`).
+pub fn array_repeated(e: Tm, n: Tm, x: Tm) -> Tm {
+    let of = |f| apps(c(f, &[]), [e.clone(), n.clone(), x.clone()]);
+    let (list, length) = (of("List.replicate"), of("List.length_replicate"));
+    array_mk(e, n, list, length)
+}
+
+fn array_mk(e: Tm, n: Tm, list: Tm, length: Tm) -> Tm {
+    apps(
+        c("PSigma.mk", &[1, 0]),
+        [list_ty(e.clone()), array_range(e, n), list, length],
+    )
+}
+
 /// The list of an array's snapshot `x`.
 pub fn array_list(e: Tm, n: Tm, x: Tm) -> Tm {
     apps(

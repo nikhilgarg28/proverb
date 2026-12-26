@@ -171,6 +171,7 @@ impl Replay<'_> {
         st: &mut Store,
         base: &Env,
         decls: &[impl std::borrow::Borrow<t::TypedDecl> + Sync],
+        threads: usize,
     ) -> Arc<Env> {
         let (prefix, env) = if let Some(old) = &mut self.cache.previous
             && let Some(stage) = &self.staged
@@ -185,7 +186,7 @@ impl Replay<'_> {
         } else {
             (
                 Box::new(base.clone()),
-                Arc::new(base.clone().source(decls).with_inputs(st, decls)),
+                Arc::new(base.clone().source(decls).with_inputs(st, decls, threads)),
             )
         };
         self.client = Some((prefix, env.clone()));
@@ -300,7 +301,7 @@ fn same_runtime_header(
             let (t::DeclKind::Fn(f), t::DeclKind::Fn(g)) = (kind, &b.kind) else {
                 return false;
             };
-            let t::FnDecl { body, locals, unwritten: _, $($param),+ } = f;
+            let t::FnDecl { body, locals, unwritten: _, passed_on: _, $($param),+ } = f;
             !f.attrs.erased
                 && body.is_some() == g.body.is_some()
                 $(&& $field == &b.$field)+

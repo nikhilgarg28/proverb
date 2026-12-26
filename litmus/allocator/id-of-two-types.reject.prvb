@@ -1,0 +1,26 @@
+//~ question: Can a block from one library go to the free of another, when each names its allocator by a type?
+//~ spec: mem.alloc.origin, env.fresh
+//~ rfc: 0143
+
+use foundation::corp::{AllocId, Fresh};
+use foundation::mem::Loc;
+use std::ffi::c_void;
+
+struct Je {}
+struct Mi {}
+
+const JE: AllocId = AllocId::of<Je>();
+const MI: AllocId = AllocId::of<Mi>();
+
+use "mimalloc.h" {
+    trusted "mi_free: takes back a block that mimalloc gave"
+    fn mi_free<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 64, 16, MI>) needs(@(p.loc() === a));
+}
+
+fn swap<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 64, 16, JE>) needs(@(p.loc() === a)) {
+    mi_free(p, f) //~ error[P0200]: expected `Fresh<a, 64, 16, MI>`
+}
+
+fn main() {}
+
+//~ if-run: memory from jemalloc would reach mimalloc's free, which would corrupt both

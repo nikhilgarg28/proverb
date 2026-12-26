@@ -25,13 +25,6 @@ impl Timings {
         self.stages
             .push(json!({"stage":stage, "ms":0.0, "work_ms":ms}));
     }
-    pub fn proof_plans(&mut self, search: &proverb_elab::from_typed::ProofSearch) {
-        let (hits, misses) = search.take_counts();
-        if hits + misses > 0 {
-            self.reuse("linear-plan", hits, misses);
-        }
-    }
-
     pub fn reuse(&mut self, stage: &str, reused: usize, recomputed: usize) {
         self.stages
             .push(json!({"stage":stage, "ms":0.0, "reused":reused, "recomputed":recomputed}));

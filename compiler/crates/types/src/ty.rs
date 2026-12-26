@@ -288,11 +288,16 @@ pub enum Kind {
     BoundVar(u32, u32),
     /// `fn(P1, .., Pn) -> R` (`fn.pointer`), or `extern fn(..) -> R` when
     /// the flag is set (`fn.pointer.extern`): its parameters, each a type
-    /// or a `Lent` one, and its result.
+    /// or a `Lent` one, then the entries of its `needs` and of its `gives`,
+    /// each an `Entry`, and its result.
     FnPtr(List, Ty, bool),
     /// A parameter of a function pointer type passed by `&` or, when the
     /// flag is set, by `&mut`. Only in a `FnPtr`'s parameter list.
     Lent(Ty, bool),
+    /// An entry of a function pointer type's contract, of `gives` when the
+    /// flag is set and else of `needs`: a type or a `Lent` one. Only in a
+    /// `FnPtr`'s list, after the parameters.
+    Entry(Ty, bool),
 }
 
 /// A type binder's bound includes `?Discard`.
@@ -354,7 +359,8 @@ impl Kind {
             | Kind::KeyPart(ty, _)
             | Kind::Slice(ty)
             | Kind::HiddenValue(ty)
-            | Kind::Lent(ty, _) => one(ty),
+            | Kind::Lent(ty, _)
+            | Kind::Entry(ty, _) => one(ty),
             Kind::Array(a, b) | Kind::Arrow(a, b) | Kind::Equal(a, b) => one(a) && one(b),
             _ => true,
         }
@@ -572,7 +578,8 @@ impl Interner {
                 | Kind::Equal(..)
                 | Kind::BoundVar(..)
                 | Kind::FnPtr(..)
-                | Kind::Lent(..) => {}
+                | Kind::Lent(..)
+                | Kind::Entry(..) => {}
             }
         }
         Some(())
@@ -745,6 +752,7 @@ pub(crate) fn import_type(
         }
         Kind::KeyPart(t, i) => Kind::KeyPart(import_type(into, from, t, memo), i),
         Kind::Lent(t, m) => Kind::Lent(import_type(into, from, t, memo), m),
+        Kind::Entry(t, m) => Kind::Entry(import_type(into, from, t, memo), m),
         Kind::Trait(id, l) => Kind::Trait(id, list(into, from, l, memo)),
         Kind::Equal(a, b) => Kind::Equal(
             import_type(into, from, a, memo),
@@ -755,6 +763,47 @@ pub(crate) fn import_type(
     let moved = into.mk(kind);
     memo.insert(ty.0, moved);
     moved
+}
+
+/// A function pointer type as it is written (`syntax.type`): `shown` is the
+/// text of each part of its list `parts`, and `result` that of its result
+/// `ret`, empty for `()`.
+pub(crate) fn pointer_text(
+    ext: &str,
+    store: &impl Store,
+    parts: List,
+    shown: &[String],
+    ret: Ty,
+    result: &str,
+) -> String {
+    let of = |entry: Option<bool>| {
+        (shown.iter().enumerate())
+            .filter(|&(i, _)| match store.kind(store.at(parts, i)) {
+                Kind::Entry(_, gives) => entry == Some(gives),
+                _ => entry.is_none(),
+            })
+            .map(|(_, s)| s.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut out = format!("{ext}fn({})", of(None));
+    if !result.is_empty() {
+        // the contract after a result is the outer type's
+        let own = matches!(store.kind(ret), Kind::FnPtr(l, ..)
+            if (0..store.len(l)).any(|i| matches!(store.kind(store.at(l, i)), Kind::Entry(..))));
+        out += &if own {
+            format!(" -> ({result})")
+        } else {
+            format!(" -> {result}")
+        };
+    }
+    for (word, gives) in [("needs", false), ("gives", true)] {
+        let entries = of(Some(gives));
+        if !entries.is_empty() {
+            out += &format!(" {word}({entries})");
+        }
+    }
+    out
 }
 
 /// Where types are made: the declarations' interner, or a body's.
@@ -866,6 +915,10 @@ pub trait Store {
                 let t = self.subst_at(t, values, named, depth);
                 self.mk(Kind::Lent(t, m))
             }
+            Kind::Entry(t, g) => {
+                let t = self.subst_at(t, values, named, depth);
+                self.mk(Kind::Entry(t, g))
+            }
             Kind::Adt(id, l) => {
                 let l = each(self, l, depth);
                 self.mk(Kind::Adt(id, l))
@@ -923,6 +976,10 @@ pub trait Store {
             Kind::Lent(t, m) => {
                 let t = self.subst_own(t, decls, values);
                 self.mk(Kind::Lent(t, m))
+            }
+            Kind::Entry(t, g) => {
+                let t = self.subst_own(t, decls, values);
+                self.mk(Kind::Entry(t, g))
             }
             Kind::Adt(id, l) => {
                 let l = each(self, l);
@@ -1011,6 +1068,10 @@ pub trait Store {
             Kind::Lent(t, m) => {
                 let t = self.subst(t, args);
                 self.mk(Kind::Lent(t, m))
+            }
+            Kind::Entry(t, g) => {
+                let t = self.subst(t, args);
+                self.mk(Kind::Entry(t, g))
             }
             Kind::Trait(id, l) => {
                 let l = each(self, l);

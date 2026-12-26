@@ -1,0 +1,77 @@
+//~ exit 42
+// An arena whose first page is a `static mut`: the page costs no stack and no
+// call to the system. Its later pages come from the heap on demand. The static
+// takes the page back once nothing is lent, so the next caller finds it there
+// (`mem.block.raw`, `static.mut.cell`).
+use foundation::logical;
+use foundation::logical::Nat;
+
+use std::alloc::{Allocator, Arena, Issuer, Raw};
+use std::heap::{Bytes, Receipt};
+use std::mem::{INLINE, MemBlock};
+use std::ops::{abort, assert};
+use std::perm::{Abort, Globals, Heap};
+use std::vec::Vec;
+
+static mut PAGE: MemBlock<1048576, 4096> = MemBlock::UNINIT;
+
+// Lists of growing length, written into and read back.
+fn fill<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+    let mut list: Vec<u32, A> = Vec::new();
+    let mut i: u32 = 0;
+    while i < count {
+        assert(list.try_push(i).is_ok());
+        i = i + 1;
+    }
+    let mut sum: u32 = 0;
+    while let Some(x) = list.pop() {
+        sum = sum.wrapping_add(x);
+    }
+    list.clear();
+    list.deinit();
+    sum
+}
+
+fn work() -> bool needs(&Globals, &Heap, &Abort) {
+    let Some(cell) = PAGE.acquire() else {
+        return false;
+    };
+    let (a, p) = MemBlock::into_raw(cell);
+    let _here: @(a === PAGE.loc()) = _;
+    let raw = Raw<a, 1048576>::adopt<4096, INLINE>(p);
+    let issuer: Issuer = Receipt::issuer(snap!(raw.ticket));
+    let align: Nat = Bytes::block_align(snap!(raw.bytes));
+    let from: @(issuer === Issuer::Direct(INLINE)) = _;
+    let of: @(align === 4096) = _;
+    let (k, arena) = Arena::start_in(raw, 1048576, 4096, Malloc {});
+    let source: @(k.source === Issuer::Direct(INLINE)) = logical::trans(_, from);
+    let whole: @(k.align === 4096) = logical::trans(_, of);
+    let mut arena = arena;
+    let small = fill<Arena<k, Malloc>>(1000);
+    // more than the page holds
+    let large = fill<Arena<k, Malloc>>(140000);
+    // the page is in use
+    let taken = PAGE.acquire();
+    let alone = match taken {
+        Some(_other) => abort(),
+        None => true,
+    };
+    if !arena.is_unused() {
+        abort()
+    }
+    let (raw, _malloc) = arena.finish_in<a, 1048576>();
+    let issued: @(raw.ticket.issuer() === Issuer::Direct(INLINE)) = logical::trans(_, source);
+    let aligned: @(raw.bytes.block_align() === 4096) = logical::trans(_, whole);
+    let (q, back) = raw.release<4096, INLINE>();
+    let cell = MemBlock<1048576, 4096>::from_raw<a>(q);
+    PAGE.release(cell);
+    alone && small == 499500 && large == 1209995408
+}
+
+fn main() -> u32 needs(Globals, Heap, Abort) {
+    if work() && work() {
+        42
+    } else {
+        1
+    }
+}

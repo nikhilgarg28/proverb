@@ -1,0 +1,170 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+struct StaticMut<T> { key: Nat, storage: Slot<T>, mark: Slot<bool> }
+
+#[plain]
+struct Turn<; k: Nat> {  }
+
+#[linear]
+struct Held<; k: Nat> {  }
+
+#[plain]
+#[copy]
+struct Limits { low: u8, high: u8 }
+
+#[plain]
+#[copy]
+struct Aligned<const A: usize> { b: u8 }
+
+enum Opt { None, Some(bool) }
+
+#[plain]
+enum Maybe<T: ?Discard> { Some(T), None }
+
+#[plain]
+enum Slot<T> { Empty, Full(T) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+static mut FIRST: StaticMut<u8> = 7u8;
+
+static mut SECOND: StaticMut<u8> = 7u8;
+
+static mut WIDE: StaticMut<u64> = 9u64;
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+#[intrinsic(static_mark)]
+fn mark<T>(self: &StaticMut<T>) -> (result: val (bool, Turn<; self.key>));
+
+#[intrinsic(static_storage)]
+fn storage<T>(self: &StaticMut<T>, t: Turn<; self.key>) -> (result: val (Ptr<T>, Held<; self.key>));
+
+#[intrinsic(static_unmark)]
+fn unmark<T>(self: &StaticMut<T>, h: Held<; self.key>) -> (result: val ());
+
+fn acquire<T>(self: &StaticMut<T>) -> (result: val Maybe<(Ptr<T>, Held<; self.key>)>) {
+    var m: (bool, Turn<; self.key>);
+    m := mark<T>(&self);
+    destruct m;
+    var free: bool;
+    free := copy m.0;
+    var t: Turn<; self.key>;
+    t := move m.1;
+    case copy free as h of {
+        true => {
+            var g: (Ptr<T>, Held<; self.key>);
+            g := storage<T>(&self, move t);
+            var r: Maybe<(Ptr<T>, Held<; self.key>)>;
+            r := Maybe<(Ptr<T>, Held<; self.key>)>::Some(move g);
+            return (move r)
+        }
+        false => {
+            var r: Maybe<(Ptr<T>, Held<; self.key>)>;
+            r := Maybe<(Ptr<T>, Held<; self.key>)>::None();
+            return (move r)
+        }
+    }
+}
+
+fn same<; x: Nat, y: Nat>(; same: Eq.{1} Nat x y) -> (result: val ());
+
+fn known(x: u8; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) x @0ee91c26) -> (result: val u8) {
+    return (copy x)
+}
+
+#[intrinsic(load)]
+fn load<T: ?Discard>(p: Ptr<T>) -> (result: val T);
+
+#[intrinsic(store)]
+fn store<T: ?Discard>(p: Ptr<T>, v: T) -> (result: val ());
+
+fn main() -> (result: val u8) {
+    var a: Maybe<(Ptr<u8>, Held<; Static#FIRST>)>;
+    a := acquire<u8>(&static FIRST);
+    case move a as was_a of {
+        Some(ga) => {
+            destruct ga;
+            var pa: Ptr<u8>;
+            pa := copy ga.0;
+            var ha: Held<; Static#FIRST>;
+            ha := move ga.1;
+            var storeda: ();
+            storeda := store<u8>(copy pa, 40u8);
+            var b: Maybe<(Ptr<u8>, Held<; Static#SECOND>)>;
+            b := acquire<u8>(&static SECOND);
+            case move b as was_b of {
+                Some(gb) => {
+                    destruct gb;
+                    var pb: Ptr<u8>;
+                    pb := copy gb.0;
+                    var hb: Held<; Static#SECOND>;
+                    hb := move gb.1;
+                    var x: u8;
+                    x := load<u8>(copy pb);
+                    var backa: ();
+                    backa := unmark<u8>(&static FIRST, move ha);
+                    var backb: ();
+                    backb := unmark<u8>(&static SECOND, move hb);
+                    return (copy x)
+                }
+                None() => {
+                    var backa: ();
+                    backa := unmark<u8>(&static FIRST, move ha);
+                    return (2u8)
+                }
+            }
+        }
+        None() => {
+            return (1u8)
+        }
+    }
+}
+
+@9b1b4ca2 := fun _: Nat.le 20 (Nat.add 20 #0) => Nat.le.step 20 (Nat.add 20 #1) #0
+@c7663101 := fun _: Nat => @9b1b4ca2
+@d6314aca := Nat.rec.{0} (fun _: Nat => Nat.le 20 (Nat.add 20 #0)) (Nat.le.refl 20) @c7663101 235
+@0ee91c26 := PSigma.mk.{1, 0} Nat u8.fits 20 @d6314aca

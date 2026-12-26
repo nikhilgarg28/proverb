@@ -36,6 +36,7 @@ pub struct Selected {
     pub own_library: bool,
     pub dependencies: Vec<Dependency>,
     pub features: Features,
+    pub native: Vec<crate::native::Library>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,7 +68,7 @@ impl DependencySource {
     }
 }
 
-fn bad(path: &Path, message: impl Into<String>) -> Failure {
+pub(crate) fn bad(path: &Path, message: impl Into<String>) -> Failure {
     let mut failure = Failure::new(
         903,
         message,
@@ -77,7 +78,7 @@ fn bad(path: &Path, message: impl Into<String>) -> Failure {
     failure
 }
 
-fn table<'a>(manifest: &'a Table, name: &str, path: &Path) -> Result<Option<&'a Table>> {
+pub(crate) fn table<'a>(manifest: &'a Table, name: &str, path: &Path) -> Result<Option<&'a Table>> {
     manifest
         .get(name)
         .map(|v| {
@@ -87,7 +88,7 @@ fn table<'a>(manifest: &'a Table, name: &str, path: &Path) -> Result<Option<&'a 
         .transpose()
 }
 
-fn string<'a>(entry: &'a Table, name: &str, path: &Path) -> Result<Option<&'a str>> {
+pub(crate) fn string<'a>(entry: &'a Table, name: &str, path: &Path) -> Result<Option<&'a str>> {
     entry
         .get(name)
         .map(|v| {
@@ -423,7 +424,7 @@ fn package_fields(
     for key in manifest.keys() {
         match key.as_str() {
             "manifest-version" | "package" | "lib" | "bin" | "test" | "cfg" | "dependencies"
-            | "target" | "dev-dependencies" | "workspace" | "features" => {}
+            | "target" | "dev-dependencies" | "workspace" | "features" | "native" => {}
             "patch" => {
                 table(manifest, "patch", path)?;
             }
@@ -555,6 +556,7 @@ fn select_inner(
     )?;
     let features = Features::read(&manifest, &feature_keys, &path)?;
     Ok(Some(Selected {
+        native: crate::native::read(&manifest, &path)?,
         workspace_manifest: workspace.map(|root| root.manifest),
         manifest: path,
         root,

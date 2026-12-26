@@ -25,10 +25,6 @@ use std::process::Command;
 /// The declarations with a judgement that Lean's kernel doesn't finish: it
 /// refuses none of them. See `issues/lean-unfinished-judgements.md`.
 const UNFINISHED: &[&str] = &[
-    "std::prim::impl#7401e0184f7628d95be906d7eae1c41fdec4a89c700894bebd441c1c9bd39f36::negative",
-    "std::prim::impl#ea9a8141b57fc2e77b5554e58a3766db12e789213d10f3aff0bf51f44d1b86e8::negative",
-    "std::prim::impl#fe67bbe80216210a786e07b89bd2ce17c847f65eee4873db0510cb62dd6cc9df::negative",
-    "std::prim::impl#e2822ea62fa27715df08c8b938b015ef2dbe3a6d7b2429eae9fdc3bc3ae769d0::negative",
     "std::prim::impl#14467380913d0c930bbbfaa22e802b2b2ca38af2a07f07c5dc0b0f2440daea83::wrapping_sub",
     "std::prim::impl#14467380913d0c930bbbfaa22e802b2b2ca38af2a07f07c5dc0b0f2440daea83::overflowing_sub",
     "std::prim::impl#35b8c9854fe7912357b437c1542912dcccec30ccc33b5231c2ac7f0b86c4659f::not",

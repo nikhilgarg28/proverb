@@ -4,7 +4,7 @@ use super::{HarnessOptions, Options, Test, Timings, backend_error, publish_repor
 use crate::pipeline::{self, Chapter13, Metadata, Result};
 use proverb_codegen::{DirectPublication, Publication, VerifiedProgram};
 use proverb_core::chapter13::check::FillingSession;
-use proverb_elab::from_typed::ProofSearch;
+use proverb_elab::from_typed::FactSearch;
 use proverb_erase::chapter13::{LibraryInstances, LiveSession, Revision};
 use proverb_sysroot::Library;
 use std::collections::{BTreeMap, BTreeSet};
@@ -133,13 +133,8 @@ pub(super) struct Target<'lib> {
     pub(super) frontend: crate::pipeline::FrontendSession,
     library: &'lib Library,
     instances: Option<Arc<LibraryInstances>>,
-    live: Option<Admission<'lib>>,
+    live: Option<LiveSession<FillingSession<'lib, FactSearch>>>,
     published: Published,
-}
-
-struct Admission<'lib> {
-    search: ProofSearch,
-    session: LiveSession<FillingSession<'lib, ProofSearch>>,
 }
 
 #[derive(Default)]
@@ -196,19 +191,10 @@ impl Target<'_> {
             },
         };
         let reference = crate::build::proof_reference(source, options, timings, st, program);
-        // The first load supplies this target's cache context. A live
-        // target retains one search policy for the lifetime of its fills.
-        let live = self.live.get_or_insert_with(|| {
-            let search = crate::cache::proof_search(loaded.cache.as_ref());
-            Admission {
-                session: LiveSession::with_search(search.clone(), self.library.kernel.as_deref()),
-                search,
-            }
+        let live = (self.live).get_or_insert_with(|| {
+            LiveSession::with_search(FactSearch, self.library.kernel.as_deref())
         });
-        let result = timings.measure("chapter13-check", || {
-            live.session.check_and_fill(st, program, plan)
-        });
-        timings.proof_plans(&live.search);
+        let result = timings.measure("chapter13-check", || live.check_and_fill(st, program, plan));
         crate::build::compare_proofs(
             result.as_ref().map(|actual| actual.checked().program()),
             reference,

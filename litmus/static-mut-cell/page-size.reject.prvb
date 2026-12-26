@@ -1,0 +1,17 @@
+//~ question: Does a block smaller than the MemBlock become one?
+//~ spec: mem.block.raw
+//~ rfc: 0128
+
+use foundation::corp::Fresh;
+use foundation::mem::{Loc, aligned};
+use std::mem::{INLINE, MemBlock, StaticCell};
+
+fn back<a: Loc>(
+    q: Ptr<u8>,
+    block: Fresh<a, 10, 16, INLINE>,
+    at: @(q.loc() === a),
+    aligned: @(aligned(a, 16)),
+) -> StaticCell<MemBlock<10, 16>> {
+    MemBlock<10, 16>::from_raw<a>(q) //~ error[P0312]: a MemBlock<10, 16> takes 16 bytes
+}
+//~ if-run: storing a MemBlock through the cell writes 6 bytes past the block

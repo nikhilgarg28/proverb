@@ -1214,7 +1214,7 @@ impl P<'_> {
         complete
     }
 
-    /// `move |x, y: T| -> R body`
+    /// `move |x, y: T| -> R body`, or `|x| needs(&A) { .. }`
     fn closure(&mut self) {
         self.eat(Move);
         if self.at(Pipe) {
@@ -1225,7 +1225,29 @@ impl P<'_> {
         if self.eat(Arrow) {
             self.ty_no_arrow();
         }
+        if self.at_closure_needs() {
+            self.contract();
+            if self.at(LBrace) {
+                self.block();
+                return;
+            }
+        }
         self.expr();
+    }
+
+    /// Whether the current token is the word that begins a closure's
+    /// `needs(..)` (`syntax.closure.needs`). The word stays an ordinary
+    /// name: it begins the list only where the body's `{` follows the list,
+    /// and where that `{` cannot begin the block of a `match` or an `if`.
+    fn at_closure_needs(&mut self) -> bool {
+        use crate::parser::{GenericTables, NO_PAIR};
+        if self.no_struct || !self.at_word(0, "needs") || self.nth(1) != LParen {
+            return false;
+        }
+        let toks = self.toks;
+        let tables = self.generic.get_or_insert_with(|| GenericTables::new(toks));
+        let close = tables.pairs[self.pos + 1];
+        close != NO_PAIR && toks[close as usize + 1].kind == LBrace
     }
 
     /// `|x, y: T|`, with the current token the first `|`.

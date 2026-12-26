@@ -1,0 +1,88 @@
+// The place and the right to a `static mut` (`static.mut.handle`): the spec.
+// The bodies are in static_mut_impl.prvb.
+use foundation::corp::Fresh;
+use foundation::mem::{Loc, aligned, is_pow2, layout_align, layout_size};
+use std::inline::INLINE;
+use std::mem_block::MemBlock;
+use std::logical::Snap;
+use std::perm::Globals;
+
+// What the name of a `static mut NAME: T` stands for: storage for a `T`, and
+// a mark that says whether the storage is with the static or held by a cell.
+//
+//     static mut COUNT: u32 = 0;
+//
+//     let Some(mut cell) = COUNT.acquire() else { return None; };
+//     let n = cell.get().wrapping_add(1);
+//     cell.get_mut() = n;
+//     COUNT.release(cell);
+#[attr(Lang { item: "mem.static_mut" })]
+pub struct StaticMut<T> {
+    ..,
+}
+
+// The right to a stored `T` (`static.mut.cell`): at run time, the pointer to
+// it. It goes back with `release`, or is turned into something else that must
+// be given back.
+#[derive(!Discard)]
+pub struct StaticCell<T> {
+    ..,
+}
+
+impl<T> StaticMut<T> {
+    // Where the storage is. It is the same at every use of the static.
+    pub logic fn loc(self: Snap<Self>) -> Loc;
+
+    // The storage, if no cell holds it.
+    pub fn acquire(&self) -> (r: Option<StaticCell<T>>)
+        needs(&Globals)
+        gives(
+            @(
+                match snap!(r) {
+                    Option::Some(cell) => StaticCell::loc(cell) === Self::loc(snap!(self)),
+                    Option::None => true,
+                }
+            ),
+        );
+
+    // Gives the storage back, for the next `acquire`.
+    pub fn release(&self, cell: StaticCell<T>)
+        needs(@(StaticCell::loc(snap!(cell)) === Self::loc(snap!(self))));
+}
+
+impl<T> StaticCell<T> {
+    pub logic fn loc(self: Snap<Self>) -> Loc;
+
+    pub logic fn value(self: Snap<Self>) -> Snap<T>;
+
+    pub fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self))));
+
+    pub fn get_mut(&mut self) -> (e: &mut T)
+        gives(
+            @(snap!(e) === Self::value(snap!(self))),
+            @(Self::value(snap!(final!(self))) === snap!(final!(e))),
+            @(Self::loc(snap!(final!(self))) === Self::loc(snap!(self))),
+        );
+}
+
+impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
+    // Turns the right to a stored page into its bytes, which an allocator
+    // can take. Only a page of exactly `N` bytes is one block.
+    pub fn into_raw(cell: StaticCell<Self>) -> (a: Loc, q: Ptr<u8>)
+        needs(@(layout_size<Self>() === N))
+        gives(
+            Fresh<a, N, ALIGN, INLINE>,
+            @(q.loc() === a && a === StaticCell::loc(snap!(cell))),
+            @(aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
+        );
+
+    // Makes the bytes a stored page again. Whatever they hold is a `MemBlock`.
+    pub fn from_raw<a: Loc>(q: Ptr<u8>) -> (cell: StaticCell<Self>)
+        needs(
+            block: Fresh<a, N, ALIGN, INLINE>,
+            at: @(q.loc() === a && aligned(a, ALIGN) && N > 0),
+            @(layout_size<Self>() === N),
+            @(layout_align<Self>() === ALIGN),
+        )
+        gives(@(StaticCell::loc(snap!(cell)) === a));
+}

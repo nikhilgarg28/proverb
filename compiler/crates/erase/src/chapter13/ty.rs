@@ -9,7 +9,8 @@
 //! layout. Target-sized integers retain their identity until dispatch is fixed.
 
 use proverb_core::chapter13::kernel::TypesOnly;
-use proverb_core::chapter13::{self as c, Len, Ty, TyParam};
+use proverb_core::chapter13::terms::{Terms, View};
+use proverb_core::chapter13::{self as c, Len, LogicalTy, Ty, TyParam};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
@@ -813,6 +814,39 @@ impl<'p> Cx<'p> {
                 Ok((f.clone(), ty))
             })
             .collect()
+    }
+
+    /// `T`, if `t` is a `StaticMut<T>` (`static.mut.handle`), by its shape:
+    /// a key, a `Slot<T>` and a `Slot<bool>` (`Kernel::static_mut_of`).
+    pub(crate) fn static_mut_of(&self, t: &Ty) -> Option<Ty> {
+        let nat = |key: &Ty| {
+            matches!(key, Ty::Logical { ty: LogicalTy::Ty { r#type } }
+                if matches!(self.st.tm_view(*r#type), View::Const { name, .. }
+                    if self.st.name(name) == "Nat"))
+        };
+        match self.struct_fields(t).ok()?.as_slice() {
+            [(_, key), (_, storage), (_, mark)] if nat(key) => {
+                (self.slot_of(mark)? == Ty::Bool).then(|| self.slot_of(storage))?
+            }
+            _ => None,
+        }
+    }
+
+    /// `T`, if `t` is a union that holds nothing or a `T` (`Kernel.slotOf`).
+    fn slot_of(&self, t: &Ty) -> Option<Ty> {
+        let Ty::Named { name, .. } = t else {
+            return None;
+        };
+        if !self.enums.get(name.as_str())?.union {
+            return None;
+        }
+        match self.enum_variants(t).ok()?.as_slice() {
+            [(_, empty), (_, full)] if empty.is_empty() => match full.as_slice() {
+                [held] => Some(held.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// The variants of an enum type, each with its payload as closed types.

@@ -580,6 +580,10 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
             ty_text(v, w, r)
         ),
         Kind::Lent(t, m) => format!("{}{}", if m { "&mut " } else { "&" }, ty_text(v, w, t)),
+        Kind::Entry(t, gives) => {
+            let word = if gives { "gives" } else { "needs" };
+            format!("{word} {}", ty_text(v, w, t))
+        }
         Kind::Numeral(n) => n.to_string(),
         Kind::ValueParam(i) => format!("param{i}"),
         Kind::FieldParam(i) => format!("field{i}"),
@@ -618,6 +622,13 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
     let mut out = Answer::default();
     for (i, f) in sigs.fns.iter().enumerate() {
         if w.beside_std(f.file) && !alone {
+            continue;
+        }
+        // the reference reads no run-time constant's initializer, nor the
+        // function the compiler makes of one with parts
+        let made_of_constant =
+            !f.logic && w.file(f.file).parsed.tree.node(f.node).kind().name() == "ConstItem";
+        if made_of_constant {
             continue;
         }
         let fa = out.files.entry(file_key(w, f.file)).or_default();

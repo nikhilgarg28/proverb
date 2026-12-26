@@ -20,6 +20,8 @@ pub struct TestArtifacts<'a> {
     cache: Option<&'a TargetCache>,
     context: Option<blake3::Hash>,
     optimize: bool,
+    /// Linker arguments for the native libraries that the packages name.
+    libraries: &'a [String],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -36,7 +38,11 @@ struct Runner {
 }
 
 impl TestArtifacts<'_> {
-    pub fn new(cache: Option<&TargetCache>, optimize: bool) -> TestArtifacts<'_> {
+    pub fn new<'a>(
+        cache: Option<&'a TargetCache>,
+        optimize: bool,
+        libraries: &'a [String],
+    ) -> TestArtifacts<'a> {
         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
         let context = cache.and_then(|_| compiler_context(&cc));
         TestArtifacts {
@@ -44,6 +50,7 @@ impl TestArtifacts<'_> {
             cache,
             context,
             optimize,
+            libraries,
         }
     }
 
@@ -90,6 +97,7 @@ impl TestArtifacts<'_> {
             for object in objects {
                 hash.update(hash_file(object)?.as_bytes());
             }
+            encode(hash, &self.libraries);
             Some(())
         });
         let path = self.path(key);
@@ -105,7 +113,11 @@ impl TestArtifacts<'_> {
                     flag.push(deps);
                     command.arg("-Xlinker").arg(flag);
                 }
-                command.args(objects).arg("-o").arg(path);
+                command
+                    .args(objects)
+                    .arg("-o")
+                    .arg(path)
+                    .args(self.libraries);
             },
         )?;
         if let (Some(cache), Some(revision), Some(key), Some(path)) =
@@ -158,6 +170,7 @@ impl TestArtifacts<'_> {
     fn runner_revision(&self, source: Option<[u8; 32]>) -> Option<[u8; 32]> {
         self.key("test-runner", |hash| {
             hash.update(&source?);
+            encode(hash, &self.libraries);
             Some(())
         })
         .map(|hash| *hash.as_bytes())

@@ -308,7 +308,15 @@ the embedded library, declare a separate file from its parent module.
 mod tests;
 ```
 
-Put ordinary `#[test]` functions in that file. See
-[test/tests.prvb](test/tests.prvb). Only files selected from `lib.prvb`
-with tests disabled are embedded. Inline test text in a production
+Put ordinary `#[test]` functions in that file, or in modules that it
+declares when there are many, as [slice/tests.prvb](slice/tests.prvb)
+does. See [test/tests.prvb](test/tests.prvb). Only files selected from
+`lib.prvb` with tests disabled are embedded. Inline test text in a production
 file would still be part of that file.
+
+A test in std sees what is private to its module and cannot show that
+something is refused. Programs that have only std's public contracts are
+in the compiler's
+[source-runs](../compiler/crates/testkit/tests/source-runs), such as
+`slice-contracts.prvb`, and calls that the contracts must exclude are in
+[std-refusals](../compiler/crates/testkit/tests/std-refusals).

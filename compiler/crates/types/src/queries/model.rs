@@ -21,6 +21,14 @@ pub enum Mode {
     Mut,
 }
 
+/// What a type in a function pointer type's list is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Slot {
+    Param(Mode),
+    Needs(Mode),
+    Gives(Mode),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Param(String),
@@ -35,7 +43,7 @@ pub enum Ty {
     /// a const argument
     Number(u64),
     Slice(Box<Ty>),
-    FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
+    FnPtr(Vec<(Slot, Ty)>, Box<Ty>),
     ExternFn(Vec<Ty>, Box<Ty>),
 }
 

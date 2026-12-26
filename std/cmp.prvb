@@ -8,6 +8,7 @@ pub use foundation::cmp::{PartialEq, Eq};
 use foundation::option::Option;
 use std::logical::{False, ModelOf, TotalOrder};
 
+#[derive(Literal)]
 pub enum Ordering {
     Less,
     Equal,

@@ -1,0 +1,26 @@
+//~ exit 42
+// The end of `s[k..]` is `s.len()` with the proof that it is in range, so a
+// contract that fixes the length to a number does not rewrite the bounds.
+fn empty(s: &[u32]) -> u32 needs(@(s.len() === 0)) {
+    let rest = &s[0..];
+    rest.len() as u32
+}
+
+fn after(s: &[u32]) -> u32 needs(@(s.len() === 3)) {
+    let rest = &s[1..];
+    rest[0].wrapping_add(rest[1])
+}
+
+fn at_the_end(s: &[u32]) -> u32 needs(@(s.len() === 3)) {
+    let rest = &s[3..];
+    rest.len() as u32
+}
+
+fn main() -> u32 {
+    let a = [5u32, 20, 22];
+    if empty(&a[..0]) == 0 && at_the_end(&a[..]) == 0 {
+        after(&a[..])
+    } else {
+        0
+    }
+}

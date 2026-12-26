@@ -34,7 +34,7 @@ use proverb_store::terms::Store;
 
 use c::TmTree as Tree;
 
-use super::search::{self, ProofSearch, by_compute, has_type, prop, prop_of};
+use super::search::{self, FactSearch, by_compute, has_type, prop, prop_of};
 use super::term::{
     Along, At, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, head_const, is_const, konst,
     occurs, pi, spine, tm,
@@ -284,8 +284,24 @@ struct Rule {
     says: Tm,
     binders: Vec<Binder>,
     /// Its type and sides, where it states an equation in whose left side
-    /// every parameter that is no proof occurs.
+    /// every parameter that is no proof occurs, but for those `any` gives.
     states: Option<(At, Tm, Tm)>,
+    /// What is passed for a type parameter that only the lemma's proof uses:
+    /// the lemma is about every type, and says the same of each.
+    any: Vec<(Tm, Tm)>,
+}
+
+/// A value of the type `ty` for one of the variables of a type parameter
+/// that nothing reads: the type `Nat` for its snapshot type and its model,
+/// and then its model function from the one to the other.
+fn any_type(st: &mut Store, ty: Tm) -> Option<Tm> {
+    let nat = konst(st, "Nat");
+    if ty == mk::sort(st, 1) {
+        return Some(nat);
+    }
+    let (from, to) = pi(st, ty)?;
+    let itself = mk::bound(st, 0);
+    (from == nat && to == nat).then(|| mk::lam(st, nat, itself))
 }
 
 enum Later {
@@ -298,7 +314,7 @@ struct Host<'a, 'p> {
     logic: Logic<'a, 'p>,
     /// The hole it fills.
     hole: u32,
-    search: &'a ProofSearch,
+    search: &'a FactSearch,
     /// The crate being checked.
     within: String,
     /// `foundation::proof::`, the module of the types.
@@ -325,7 +341,7 @@ struct Host<'a, 'p> {
 /// The proof of `want` that the strategy of `hole` finds, a hole applied to
 /// its [`request`].
 pub(super) fn prove(
-    search: &ProofSearch,
+    search: &FactSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -344,7 +360,7 @@ pub(super) fn prove(
     };
     let mut strategy = *strategy;
     let direct = match mk::as_const(st, strategy) {
-        Some(LINEAR) => match linear::prove_id(k, st, l, want, search.plans()) {
+        Some(LINEAR) => match linear::prove(k, st, l, want) {
             Ok(proof) => return Ok(proof),
             Err(why) => Some(("linear", Some(why.reason()))),
         },
@@ -866,17 +882,33 @@ impl Host<'_, '_> {
             says: self.logic.settle(states),
             proof: lemma,
         };
-        let states = equation(self.logic.st, states)
-            .map(|e| (e.at, e.left, e.right))
-            .filter(|(_, left, _)| {
-                let mut values = binders.iter().filter(|b| !b.premise);
-                values.all(|b| occurs(self.logic.st, b.var, *left))
-            });
+        let states = equation(self.logic.st, states).map(|e| (e.at, e.left, e.right));
+        let mut any = vec![];
+        let states = states.filter(|(_, left, right)| {
+            let st = &mut *self.logic.st;
+            let premises = binders.iter().filter(|b| b.premise).map(|b| b.ty);
+            let read: Vec<Tm> = premises.chain([*left, *right]).collect();
+            for b in binders.iter().filter(|b| !b.premise) {
+                if occurs(st, b.var, *left) {
+                    continue;
+                }
+                if read.iter().any(|t| occurs(st, b.var, *t)) {
+                    return false;
+                }
+                let ty = replaced(st, b.ty, &any);
+                match any_type(st, ty) {
+                    Some(value) => any.push((b.var, value)),
+                    None => return false,
+                }
+            }
+            true
+        });
         Rule {
             lemma,
             says,
             binders,
             states,
+            any,
         }
     }
 
@@ -980,7 +1012,8 @@ impl Host<'_, '_> {
                 let needs = self.logic.settle(needs);
                 self.check(&l, needs)
             } else {
-                values.iter().find(|(x, _)| *x == b.var).map(|(_, v)| *v)
+                let mut values = values.iter().chain(&rule.any);
+                values.find(|(x, _)| *x == b.var).map(|(_, v)| *v)
             };
             let Some(value) = value else {
                 return Ok(None);
@@ -1664,7 +1697,7 @@ impl Host<'_, '_> {
             }
             "linear" => {
                 let (k, st) = (self.logic.k, &mut *self.logic.st);
-                let proof = linear::prove_id(k, st, &l, want, self.search.plans());
+                let proof = linear::prove(k, st, &l, want);
                 ("linear", proof.ok())
             }
             _ => {

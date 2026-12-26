@@ -1,0 +1,265 @@
+// Each function needs or claims more than the contracts of std's slices give.
+use std::clone::Clone;
+use std::iter::Produce;
+use std::logical::{List, Model, ModelOf, TotalOrder, modify, snapshots};
+use std::ops::{Index, IndexMut};
+use std::slice::{permutation, stable_reordering};
+
+fn clone_from_a_longer_slice<T: Clone>(s: &mut [T], src: &[T]) needs(@(s.len() <= src.len())) {
+    s.clone_from_slice(&src); //~ error[P0312]
+}
+
+fn fill_with_changes_nothing<F: Produce<Output = u32>>(s: &mut [u32], f: F)
+    needs(&F::Needs)
+    gives(@(final!(s) === s))
+{ //~ error[P0312]
+    s.fill_with(f);
+}
+
+fn select_at_the_length(s: &mut [u32], i: usize) needs(@(i <= s.len())) {
+    let (_a, _x, _b) = &mut s.select_nth_unstable(i); //~ error[P0312]
+}
+
+fn selection_puts_larger_elements_first<T: ?Discard + Model + Ord>(s: &mut [T], i: usize)
+    needs(@(i < s.len()))
+{
+    let (a, x, _b) = &mut s.select_nth_unstable(i);
+    let _wrong: @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as TotalOrder>::le(x, a[k])) = _; //~ error[P0312]
+}
+
+fn selection_and_a_write_change_nothing(s: &mut [u32], i: usize)
+    needs(@(i < s.len()))
+    gives(@(final!(s) === s))
+{ //~ error[P0312]
+    let (_a, x, _b) = &mut s.select_nth_unstable(i);
+    x = 42;
+}
+
+struct Parcel {
+    value: u32,
+}
+
+fn swap_with_one_bound(s: &mut [Parcel], i: usize, j: usize) needs(@(i < s.len())) {
+    s.swap(i, j); //~ error[P0312]
+}
+
+fn swap_changes_nothing<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
+    needs(@(i < s.len()), @(j < s.len()))
+    gives(@(final!(s) === s))
+{ //~ error[P0312]
+    s.swap(i, j);
+}
+
+fn swap_unequal_lengths(a: &mut [u32], b: &mut [u32]) {
+    a.swap_with_slice(&mut b); //~ error[P0312]
+}
+
+fn rotate_left_too_far(s: &mut [u32], k: usize) {
+    s.rotate_left(k); //~ error[P0312]
+}
+
+fn rotate_right_too_far(s: &mut [u32], k: usize) {
+    s.rotate_right(k); //~ error[P0312]
+}
+
+fn copy_within_from_past_the_end(s: &mut [u32]) needs(@(1 <= s.len())) {
+    s.copy_within(1..2, 0); //~ error[P0312]
+}
+
+fn copy_within_to_past_the_end(s: &mut [u32]) needs(@(1 <= s.len())) {
+    let n = s.len();
+    s.copy_within(0..1, n); //~ error[P0312]
+}
+
+fn copy_within_changes_nothing(s: &mut [u32]) needs(@(2 <= s.len())) gives(@(final!(s) === s)) { //~ error[P0312]
+    s.copy_within(0..1, 1);
+}
+
+fn reverse_changes_nothing(s: &mut [u32]) gives(@(final!(s) === s)) { //~ error[P0312]
+    s.reverse();
+}
+
+fn index_mut_without_a_bound(s: &mut [u32], i: usize) -> &mut u32 needs(&()) {
+    <[u32] as IndexMut<usize>>::index_mut(&mut s, i) //~ error[P0312]
+}
+
+// Only the elements at other indices stay, not the one that is lent.
+fn index_mut_keeps_the_lent_element<T: IndexMut<I>, I>(v: &mut T, i: I) -> (
+    r: &mut <T as Index<I>>::Output,
+)
+    needs(&<T as Index<I>>::Needs, &(), valid: @(T::in_bounds(v, i)))
+    gives(
+        @(forall |j: ModelOf<I>| T::in_bounds(v, j) ==> j === i ==> T::in_bounds(final!(v), j)),
+        @(
+            forall |j: ModelOf<I>|
+                j === i
+                    ==> forall |before: @(T::in_bounds(v, j))|
+                        forall |after: @(T::in_bounds(final!(v), j))|
+                            T::index_value(final!(v), j, after) === T::index_value(v, j, before)
+        ),
+    )
+{
+    v.index_mut(i) //~ error[P0312]
+}
+
+fn write_lands_at_zero<T: Copy>(s: &mut [T], i: usize, v: T) needs(@(i < s.len())) {
+    let old: List<Snap<T>> = snapshots<T>(snap!(s));
+    let value: Snap<T> = snap!(v);
+    s[i] = v;
+    let after: List<Snap<T>> = snapshots<T>(snap!(s));
+    let _update: @(after === modify(old, 0, |_x: Snap<T>| value)) = _; //~ error[P0312]
+}
+
+fn write_keeps_the_old_value<T: Copy>(s: &mut [T], i: usize, v: T) needs(@(i < s.len())) {
+    let old: List<Snap<T>> = snapshots<T>(snap!(s));
+    s[i] = v;
+    let after: List<Snap<T>> = snapshots<T>(snap!(s));
+    let _update: @(after === modify(old, i, |x: Snap<T>| x)) = _; //~ error[P0312]
+}
+
+logic fn value_without_a_bound<T: Index<I>, I>(v: ModelOf<T>, i: ModelOf<I>) -> ModelOf<T::Output> {
+    T::index_value(v, i, _) //~ error[P0312]
+}
+
+logic fn value_with_the_bound_of_another<T: Index<I>, I>(
+    v: ModelOf<T>,
+    i: ModelOf<I>,
+    j: ModelOf<I>,
+    h: @(T::in_bounds(v, j)),
+) -> ModelOf<T::Output> {
+    T::index_value(v, i, _) //~ error[P0312]
+}
+
+fn copy_unequal_lengths(s: &mut [u32], src: &[u32]) {
+    s.copy_from_slice(&src); //~ error[P0312]
+}
+
+fn fill_with_another_value(s: &mut [u32]) needs(@(0 < s.len())) {
+    s.fill(41u32);
+    let _wrong: @(s[0] === 42) = _; //~ error[P0312]
+}
+
+fn search_without_order(s: &[u32], key: &u32) {
+    let _r = s.binary_search(&key); //~ error[P0312]
+}
+
+fn search_a_falling_slice(key: &u32) {
+    let xs = [2u32, 1u32];
+    let _r = xs[..].binary_search(&key); //~ error[P0312]
+}
+
+fn insertion_point_as_an_index(s: &[u32], key: &u32) -> u32 {
+    if !s.check_sorted() {
+        return 0;
+    }
+    match s.binary_search(&key) {
+        Ok(i) => s[i],
+        Err(i) => s[i], //~ error[P0312]
+    }
+}
+
+fn search_finds_the_first_match(s: &[u32], key: &u32) {
+    if !s.check_sorted() {
+        return;
+    }
+    match s.binary_search(&key) {
+        Ok(i) => {
+            let _first: @(0 < i ==> !(s[0] == key)) = _; //~ error[P0312]
+        },
+        Err(_) => {},
+    }
+}
+
+fn unstable_sort_is_stable<T: ?Discard + Model + Ord>(s: &mut [T])
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+        @(
+            stable_reordering(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                snapshots<T>(snap!(s)),
+                snapshots<T>(snap!(final!(s))),
+            )
+        ),
+    )
+{
+    s.sort_unstable() //~ error[P0312]
+}
+
+fn sort_orders_downward<T: ?Discard + Model + Ord>(s: &mut [T])
+    gives(
+        @(
+            forall |j: Nat|
+                j < final!(s).len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < final!(s).len()
+                                ==> <ModelOf<T> as TotalOrder>::le(final!(s)[j], final!(s)[k])
+        ),
+    )
+{
+    s.sort() //~ error[P0312]
+}
+
+fn sort_changes_nothing(s: &mut [u32]) gives(@(final!(s) === s)) { //~ error[P0312]
+    s.sort();
+}
+
+fn strip_an_unknown_prefix(s: &[u32], p: &[u32]) -> usize {
+    let v = &s.strip_prefix(&p); //~ error[P0312]
+    v.len()
+}
+
+fn strip_an_unknown_suffix(s: &[u32], p: &[u32]) -> usize {
+    let v = &s.strip_suffix(&p); //~ error[P0312]
+    v.len()
+}
+
+fn swap_with_the_other_bound(s: &mut [u32], i: usize) needs(@(0 < s.len())) {
+    s.swap(0, i); //~ error[P0312]
+}
+
+fn split_first_mut_of_any(s: &mut [u32]) {
+    let (e, _r) = &mut s.split_first_mut(); //~ error[P0312]
+    e = 0;
+}
+
+fn first_mut_of_any(s: &mut [u32]) {
+    let e = &mut s.first_mut(); //~ error[P0312]
+    e = 2;
+}
+
+fn last_mut_of_any(s: &mut [u32]) {
+    let e = &mut s.last_mut(); //~ error[P0312]
+    e = 2;
+}
+
+fn split_mut_anywhere(s: &mut [u32], mid: usize) -> usize {
+    let (a, _b) = &mut s.split_at_mut(mid); //~ error[P0312]
+    a.len()
+}
+
+fn split_anywhere(s: &[u32], mid: usize) -> usize {
+    let (a, _b) = &s.split_at(mid); //~ error[P0312]
+    a.len()
+}
+
+fn last_of_any(s: &[u32]) -> u32 { //~ error[P0312]
+    s.last()
+}
+
+fn first_of_any(s: &[u32]) -> u32 { //~ error[P0312]
+    s.first()
+}
+
+fn split_first_of_any(s: &[u32]) -> u32 {
+    let (x, _r) = &s.split_first(); //~ error[P0312]
+    x
+}
+
+fn emptiness_is_upside_down(s: &[u32]) -> (r: bool) gives(@(r <==> 0 < s.len())) {
+    s.is_empty() //~ error[P0312]
+}

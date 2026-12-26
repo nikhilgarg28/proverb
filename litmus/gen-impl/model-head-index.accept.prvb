@@ -1,0 +1,10 @@
+//~ question: May a model head name a struct with a logical index?
+//~ spec: core.check.impl.founded
+//~ rfc: 0072
+
+use std::logical::ModelOf;
+
+struct Tagged<n: Nat> { v: u8 }
+trait Tag: Logical { logic fn tag(a: Self) -> Nat; }
+
+impl<n: Nat> Tag for ModelOf<Tagged<n>> { logic fn tag(a: Self) -> Nat { 0 } }
