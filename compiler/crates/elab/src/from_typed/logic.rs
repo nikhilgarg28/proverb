@@ -6490,6 +6490,7 @@ impl Types<'_> {
             id,
             node,
             callee: callee.to_string(),
+            below: None,
         });
         Ok(id)
     }
@@ -9106,6 +9107,7 @@ impl Types<'_> {
                     id,
                     node,
                     callee: h.callee.clone(),
+                    below: h.below.clone(),
                 });
             } else {
                 s.next_id = Some(index as u32 + 1);
@@ -10342,7 +10344,14 @@ impl Types<'_> {
         };
         let here = self.measure_here(&measure, n, s);
         let smaller = t_::nat_lt(at_call.clone(), here.clone());
+        let asked = s.holes.as_ref().map_or(0, Vec::len);
         let mut proof = self.hole(node, smaller, callee.1, s)?;
+        let me = this_name(&s.this);
+        if me != callee.1
+            && let Some(hole) = s.holes.iter_mut().flatten().nth(asked)
+        {
+            hole.below = Some(me);
+        }
         // below the measure as this arm reads it, so below the fn's own
         if let Some(b) = &s.bound {
             let depth = s.binders.len();
@@ -13412,6 +13421,7 @@ mod specialization_tests {
                         id: request,
                         node: t::NodeId(1),
                         callee: name.into(),
+                        below: None,
                     }],
                 )
             } else {
@@ -13460,6 +13470,7 @@ mod specialization_tests {
             id,
             node: t::NodeId(1),
             callee: "helper".into(),
+            below: None,
         });
         for offset in [0, 2] {
             let node = t::NodeId(10 + offset);

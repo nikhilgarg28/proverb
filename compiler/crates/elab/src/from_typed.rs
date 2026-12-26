@@ -2878,7 +2878,16 @@ impl From<Unproved> for SourceError {
         Self {
             file: value.file,
             code: 312,
-            message: SourceMessage::Plain(Unproved::MESSAGE),
+            message: match &value.below {
+                Some(f) => SourceMessage::Text(
+                    format!(
+                        "cannot prove that `{}`'s measure here is less than `{f}`'s",
+                        value.callee
+                    )
+                    .into(),
+                ),
+                None => SourceMessage::Plain(Unproved::MESSAGE),
+            },
             help: value.help(),
         }
     }
@@ -2891,6 +2900,9 @@ pub struct Unproved {
     /// The fn whose `needs` it is; empty for a proof written as `_` or
     /// asked for by `prove!`.
     pub callee: String,
+    /// The fn whose measure that of `callee` is to be below, where that is
+    /// what it proves.
+    pub below: Option<String>,
     /// What the search says of its failure, if anything.
     pub why: Option<String>,
 }
@@ -2903,6 +2915,12 @@ impl Unproved {
         if let Some(why) = &self.why {
             let (first, rest) = why.split_at(why.chars().next().map_or(0, char::len_utf8));
             return format!("{}{rest}.", first.to_uppercase());
+        }
+        if let Some(f) = &self.below {
+            return format!(
+                "`{f}` and `{}` call each other, so each call goes to a smaller measure. Call it at a smaller value, or give one of them a larger measure, such as `2 * n + 1` for `2 * n`.",
+                self.callee
+            );
         }
         if self.callee.is_empty() {
             return "Establish the fact with `needs` or an `if` around it, or write its proof."
@@ -6497,8 +6515,12 @@ fn unfilled(
     let hole = holes.iter().find(|h| h.id == id);
     let node = hole.map_or(node, |h| h.node);
     let unproved = |why| {
-        let callee = hole.map(|h| h.callee.clone()).unwrap_or_default();
-        let e = Unproved { file, callee, why };
+        let e = Unproved {
+            file,
+            callee: hole.map(|h| h.callee.clone()).unwrap_or_default(),
+            below: hole.and_then(|h| h.below.clone()),
+            why,
+        };
         error(node, "a proof", Some(e.into()), false)
     };
     match why {
