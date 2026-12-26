@@ -6926,6 +6926,33 @@ impl<'p> Kernel<'p> {
         .unwrap_or(false)
     }
 
+    /// Which of `us` [`Self::same`] finds equal to `t`, under `l` compared
+    /// with the last context once for all of them.
+    pub fn same_each(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        t: Tm,
+        us: &[Tm],
+    ) -> Vec<bool> {
+        let written = || us.iter().map(|u| *u == t).collect();
+        if us.iter().all(|u| *u == t) {
+            return written();
+        }
+        self.under(st, l, |scope, ids, env| {
+            let lowered = interned(ids, env, scope, t)?;
+            let mut same = |u: Tm| {
+                let u = interned(ids, env, scope, u)?;
+                env.equal_ids_here(lowered, u)
+            };
+            Ok(us
+                .iter()
+                .map(|u| *u == t || same(*u).unwrap_or(false))
+                .collect())
+        })
+        .unwrap_or_else(|_| written())
+    }
+
     /// `t` with its head reduced by beta, let, iota and primitive steps,
     /// unfolding no named definition; `None` when the kernel does not
     /// represent it or it is already in that form. A proof-search
