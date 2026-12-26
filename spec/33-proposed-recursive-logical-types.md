@@ -68,16 +68,20 @@ P0239.
 
 r[types.logical.size]
 Every logical struct and enum `T<A1, .., An>` has a pure logic fn
-`T::size_by(t: T<A1, .., An>, s1: A1 -> Nat, .., sn: An -> Nat) -> Nat`,
-and with no type parameters `T::size(t: T) -> Nat`, equal to `size_by`
-with none, given by the compiler. A value's size is one more than the sum
-over its fields of: `si` of a field of type `Ai`; `D::size_by` of a field
-of a logical struct or enum type `D<B..>`, given the size of each `B`; the
-sum of the components of a tuple; and 0 for any other field. For each
-variant `V` the compiler gives `T::size_eq_V`, the equation stating that
-sum for a value built with `V`. `size_by` and `size` are public; each
-equation is visible where `V`'s fields are. A source declaration named
-`size_by`, `size` or `size_eq_V` on `T` clashes (P0219).
+`T::measure_by(t: T<A1, .., An>, s1: A1 -> Nat, .., sm: Am -> Nat) -> Nat`,
+given by the compiler, with one function `si` for each type parameter whose
+values `T` holds, in the order of the parameters. A parameter that only names
+something, as an allocator's does, has none. A type that takes no such function
+also has `T::measure(t: T) -> Nat`, equal to `measure_by` with none. The
+measure of a value is one more than the sum over its fields of: `si` of a field
+of type `Ai`; `D::measure_by` of a field of a logical struct or enum type
+`D<B..>`, given the measure of each `B` it holds; the sum of the components of a
+tuple; and nothing for any other field. For each variant `V` the compiler gives
+`T::measure_eq_V`, the equation stating that sum for a value built with `V`, in
+which a field that counts nothing does not appear. `measure_by` and `measure` are
+public; each equation is visible where `V`'s fields are. A type may declare a
+member named `measure_by`, `measure` or `measure_eq_V` itself, and the name then
+means the declared one.
 
 r[logic.fn.total.nested]
 In [logic.fn.total](05-logic.md), a recursive call is structural when its
