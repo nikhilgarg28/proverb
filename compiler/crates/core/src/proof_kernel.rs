@@ -1765,7 +1765,7 @@ impl Kernel {
             }
         }
         if name == "Lin.ok" && args.len() == 2 {
-            let (s, c) = (self.whnf(context, args[0])?, self.whnf(context, args[1])?);
+            let (s, c) = (self.whnf(args[0])?, self.whnf(args[1])?);
             if let (Node::Nat(s), Node::Nat(c)) = (self.node(s), self.node(c)) {
                 let ok = linear::ok(&self.name_of(s.sym), &self.name_of(c.sym));
                 return Ok(Some(self.constant(if ok {
@@ -1776,7 +1776,7 @@ impl Kernel {
             }
         }
         if name == "Lin.Holds" && args.len() == 1 {
-            let s = self.whnf(context, args[0])?;
+            let s = self.whnf(args[0])?;
             if let Node::Nat(s) = self.node(s) {
                 let digits = self.name_of(s.sym);
                 return Ok(Some(self.linear_statement(&digits)));
