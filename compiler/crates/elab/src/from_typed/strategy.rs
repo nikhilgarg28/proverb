@@ -284,8 +284,24 @@ struct Rule {
     says: Tm,
     binders: Vec<Binder>,
     /// Its type and sides, where it states an equation in whose left side
-    /// every parameter that is no proof occurs.
+    /// every parameter that is no proof occurs, but for those `any` gives.
     states: Option<(At, Tm, Tm)>,
+    /// What is passed for a type parameter that only the lemma's proof uses:
+    /// the lemma is about every type, and says the same of each.
+    any: Vec<(Tm, Tm)>,
+}
+
+/// A value of the type `ty` for one of the variables of a type parameter
+/// that nothing reads: the type `Nat` for its snapshot type and its model,
+/// and then its model function from the one to the other.
+fn any_type(st: &mut Store, ty: Tm) -> Option<Tm> {
+    let nat = konst(st, "Nat");
+    if ty == mk::sort(st, 1) {
+        return Some(nat);
+    }
+    let (from, to) = pi(st, ty)?;
+    let itself = mk::bound(st, 0);
+    (from == nat && to == nat).then(|| mk::lam(st, nat, itself))
 }
 
 enum Later {
@@ -866,17 +882,33 @@ impl Host<'_, '_> {
             says: self.logic.settle(states),
             proof: lemma,
         };
-        let states = equation(self.logic.st, states)
-            .map(|e| (e.at, e.left, e.right))
-            .filter(|(_, left, _)| {
-                let mut values = binders.iter().filter(|b| !b.premise);
-                values.all(|b| occurs(self.logic.st, b.var, *left))
-            });
+        let states = equation(self.logic.st, states).map(|e| (e.at, e.left, e.right));
+        let mut any = vec![];
+        let states = states.filter(|(_, left, right)| {
+            let st = &mut *self.logic.st;
+            let premises = binders.iter().filter(|b| b.premise).map(|b| b.ty);
+            let read: Vec<Tm> = premises.chain([*left, *right]).collect();
+            for b in binders.iter().filter(|b| !b.premise) {
+                if occurs(st, b.var, *left) {
+                    continue;
+                }
+                if read.iter().any(|t| occurs(st, b.var, *t)) {
+                    return false;
+                }
+                let ty = replaced(st, b.ty, &any);
+                match any_type(st, ty) {
+                    Some(value) => any.push((b.var, value)),
+                    None => return false,
+                }
+            }
+            true
+        });
         Rule {
             lemma,
             says,
             binders,
             states,
+            any,
         }
     }
 
@@ -980,7 +1012,8 @@ impl Host<'_, '_> {
                 let needs = self.logic.settle(needs);
                 self.check(&l, needs)
             } else {
-                values.iter().find(|(x, _)| *x == b.var).map(|(_, v)| *v)
+                let mut values = values.iter().chain(&rule.any);
+                values.find(|(x, _)| *x == b.var).map(|(_, v)| *v)
             };
             let Some(value) = value else {
                 return Ok(None);
