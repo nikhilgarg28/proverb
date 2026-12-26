@@ -182,6 +182,8 @@ kinds! {
 
         // items
         Attr,
+        // `decidable(p)` of `#[decidable(p)]`
+        Decidable,
         CfgExpr,
         AttributedForm,
         AbortExpr,
@@ -222,6 +224,8 @@ kinds! {
         Bound,
         DeriveArgs,
         DeriveArg,
+        // `align(e)` in `#[repr(align(e))]`
+        ReprAlign,
         WhereClause,
         WherePred,
         Params,
@@ -324,6 +328,7 @@ kinds! {
         UnfoldExpr,
         AssumeExpr,
         DecideExpr,
+        ClassicalExpr,
         // `names!(f, ..)`: what a strategy may use
         NamesExpr,
         ModelExpr,

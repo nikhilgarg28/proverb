@@ -1,0 +1,18 @@
+//~ question: Is a method of a trait implemented for a tuple type called on a tuple with a dot?
+//~ spec: mod.method.outside, mod.method.clash
+
+trait Wide { fn wide(&self) -> u32; fn pick(self, other: u32) -> u32; }
+impl<T, U> Wide for (T, U) {
+    fn wide(&self) -> u32 { 2 }
+    fn pick(self, other: u32) -> u32 { other }
+}
+impl Wide for (u8, u8, u8) {
+    fn wide(&self) -> u32 { 3 }
+    fn pick(self, other: u32) -> u32 { 0 }
+}
+
+fn main() -> u32 {
+    let pair = (1u8, true);
+    let triple = (1u8, 2u8, 3u8);
+    if pair.wide() == 2 && triple.wide() == 3 { pair.pick(42) } else { 0 }
+}

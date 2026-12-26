@@ -1,0 +1,11 @@
+//~ question: May a logical type take a type that contains it as a function's argument?
+//~ spec: types.group.logical
+//~ rfc: 0127
+
+#[derive(Logical)]
+enum Expr { Lit(Nat), Run(Statement) }
+
+#[derive(Logical)]
+enum Statement { Skip, Check(Expr -> Prop) } //~ error[P0239]: `Check` holds a function of `Expr`, which contains `Statement`
+
+fn main() {}

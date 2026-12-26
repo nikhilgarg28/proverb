@@ -26,6 +26,7 @@ use super::logic::Scope;
 use super::trees::{abstract_var, beta_head};
 use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::lower::TypeDecls;
 use proverb_core::chapter13::tree as t_;
 use proverb_core::proof_kernel::{Ctor, Definition, Inductive};
 use proverb_store::terms::Store;
@@ -98,36 +99,42 @@ impl PendingProp {
 
     /// The kernel's declaration, the proofs its conditions leave found by
     /// the search from what stands before each in its arm.
-    pub(super) fn filled(&self, k: &c::kernel::Kernel<'_>, st: &mut Store) -> R<Inductive> {
+    pub(super) fn filled(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        types: TypeDecls<'_>,
+    ) -> R<Inductive> {
         let mut filled = self.clone();
         for (_, ty) in &mut filled.ctors {
             if ty.holes().is_empty() {
                 continue;
             }
-            let term = c::tree::id(st, ty);
+            let term = t_::id(st, ty);
             let filled = super::holes::fill(k, st, term, &[]).map_err(|e| {
                 let form = "a condition whose proofs stand under this form";
                 super::unfilled(e, self.file, self.node, &self.holes, form).in_file(self.file)
             })?;
-            *ty = c::tree::tree(st, filled);
+            *ty = t_::tree(st, filled);
         }
-        filled.inductive()
+        filled.inductive(st, types)
     }
 
     /// The constants it uses, itself apart.
     pub(super) fn uses(&self) -> std::collections::BTreeSet<&str> {
-        let mut used = super::holes::constants(&self.ty);
+        let mut used = self.ty.constants();
         for (_, ty) in &self.ctors {
-            used.extend(super::holes::constants(ty));
+            used.extend(ty.constants());
         }
         used.remove(self.name.as_str());
         used
     }
 
-    /// The kernel's declaration, once nothing is left to find.
-    pub(super) fn inductive(&self) -> R<Inductive> {
-        let lower = |t: &c::TmTree| {
-            t_::lower_closed(t).or_else(|_| {
+    /// The kernel's declaration, once nothing is left to find, `types` those
+    /// its conditions may name.
+    pub(super) fn inductive(&self, st: &mut Store, types: TypeDecls<'_>) -> R<Inductive> {
+        let mut lower = |t: &c::TmTree| {
+            t_::lower_closed_at(st, types, t).or_else(|_| {
                 unsupported(
                     self.node,
                     "a proposition the proof checker does not represent",
@@ -187,6 +194,14 @@ fn shift_outside(t: &c::TmTree, keep: usize, by: u32) -> c::TmTree {
     map_free(t, keep as u32, &|j, d| c::TmTree::Bound { i: j + by + d })
 }
 
+/// The proofs still to find in `t`. The current values it reads
+/// (`TmTree::Now`) are listed with them, and are none.
+fn proof_holes(t: &c::TmTree) -> impl Iterator<Item = u32> {
+    t.holes()
+        .into_iter()
+        .filter_map(|(id, place)| place.is_none().then_some(id))
+}
+
 fn is_dependent(part: &c::TmTree, before: usize) -> bool {
     let names_one = std::cell::Cell::new(false);
     map_free(part, 0, &|j, d| {
@@ -195,7 +210,7 @@ fn is_dependent(part: &c::TmTree, before: usize) -> bool {
         }
         c::TmTree::Bound { i: j + d }
     });
-    names_one.get() || !part.holes().is_empty()
+    names_one.get() || proof_holes(part).next().is_some()
 }
 
 /// An arm's condition from its parts, part `k` under a binder for each
@@ -539,6 +554,16 @@ impl Applied<'_> {
     }
 }
 
+/// A proof taken apart by a `let` that binds no witness.
+pub(super) struct PartsApart {
+    /// The arm's whole condition, and its proof.
+    pub prop: c::TmTree,
+    pub value: c::TmTree,
+    /// Each name with its proposition and its proof, under a binder for the
+    /// proof of the whole.
+    pub named: Vec<(t::LocalId, c::TmTree, c::TmTree)>,
+}
+
 /// A smaller name of a lemma that recurses on a proof
 /// (`logic.fn.total.prop`), or the parameter itself.
 #[derive(Clone)]
@@ -811,15 +836,15 @@ impl<'a> Types<'a> {
     /// `t`, whose holes are another declaration's, with holes of its own
     /// where it stands: each is the same proposition, found again.
     fn with_own_holes(&self, node: t::NodeId, t: c::TmTree, s: &mut Scope) -> R<c::TmTree> {
-        let mut own: Vec<(u32, c::TmTree)> = vec![];
-        for (id, _) in t.holes() {
+        let mut own: Vec<(u32, u32)> = vec![];
+        for id in proof_holes(&t) {
             if !own.iter().any(|(x, _)| *x == id) {
                 let new = self.fresh_hole(node, "", s)?;
                 s.strategies.push((new, node));
-                own.push((id, c::TmTree::Hole { id: new }));
+                own.push((id, new));
             }
         }
-        Ok(if own.is_empty() { t } else { t.fill(&own) })
+        Ok(if own.is_empty() { t } else { t.renumber(&own) })
     }
 
     /// Whether a `match` with these arms on `scrutinee` takes a proof
@@ -912,6 +937,77 @@ impl<'a> Types<'a> {
                     of.all().chain([goal.clone()]).chain(minors).chain([proof]),
                 )
             }
+        })
+    }
+
+    /// `let P::Arm @ (h, ..) = e;`, where that is `P`'s one arm and has no
+    /// witnesses (`logic.prop.match.let`).
+    pub(super) fn parts_apart(&self, pat: &t::Pat, e: &t::Expr, s: &mut Scope) -> R<PartsApart> {
+        let t::PatKind::Proof { names, .. } = &pat.kind else {
+            unreachable!("the caller found a pattern of a proof");
+        };
+        let proof = self.term(e, s)?;
+        let prop = self.taken_apart(e, &proof, s)?;
+        let of = prop.as_ref().and_then(|p| self.applied(p));
+        let (Some(prop), Some(of)) = (&prop, of) else {
+            return unsupported(pat.node, "a `let` on a proof of this proposition");
+        };
+        let [arm] = &of.info.arms.as_ref().expect("with arms")[..] else {
+            return unsupported(pat.node, "a `let` on a proof with several arms");
+        };
+        if arm.witnesses > 0 {
+            return unsupported(pat.node, "a witness bound outside a proof");
+        }
+        let n = arm.parts.len();
+        let tele = self.with_own_holes(pat.node, of.here(&arm.tele), s)?;
+        let parts = parts_of(&tele, n);
+        let whole = Whole::of(&parts);
+        let every = t::Pat {
+            node: pat.node,
+            ty: pat.ty,
+            kind: t::PatKind::Wild,
+        };
+        let value = self.match_proof(
+            pat.node,
+            e,
+            proof,
+            prop,
+            &whole.ty,
+            &mut |_| Some(&every),
+            &mut |_, _, _| {
+                let inside: Vec<_> = parts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| shift_outside(p, i, n as u32))
+                    .collect();
+                let bound: Vec<_> = (0..n as u32)
+                    .rev()
+                    .map(|i| c::TmTree::Bound { i })
+                    .collect();
+                Ok(Whole::of(&inside).of_parts(&bound))
+            },
+            s,
+        )?;
+        let named = if names.len() == n {
+            let proved = whole.parts_of(1, c::TmTree::Bound { i: 0 });
+            names
+                .iter()
+                .enumerate()
+                .filter_map(|(i, x)| {
+                    let part = beta_head(at(&shift_outside(&parts[i], i, 1), &proved[..i], 0));
+                    Some(((*x)?, part, proved[i].clone()))
+                })
+                .collect()
+        } else {
+            let all = names.first().copied().flatten();
+            all.map(|x| (x, shift(&whole.ty, 1), c::TmTree::Bound { i: 0 }))
+                .into_iter()
+                .collect()
+        };
+        Ok(PartsApart {
+            prop: whole.ty,
+            value,
+            named,
         })
     }
 
@@ -1529,7 +1625,7 @@ fn definition(name: String, ty: &c::TmTree, value: &c::TmTree) -> Option<Definit
     Some(Definition {
         name,
         r#type: t_::lower_closed(ty).ok()?,
-        value: t_::lower_closed(value).ok()?.into(),
+        value: t_::lower_closed(value).ok()?,
         opaque_body: false,
     })
 }

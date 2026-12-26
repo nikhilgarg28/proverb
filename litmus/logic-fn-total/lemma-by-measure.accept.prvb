@@ -1,0 +1,28 @@
+//~ question: May a lemma prove its proposition by recursion on a measure, calling itself at a predecessor?
+//~ spec: logic.fn.total
+
+use std::proof::Goal;
+
+logic fn succ_step(k: Nat, m: Nat, ih: @((k + 1) * m === k * m + m)) -> @((k + 1) * (m + 1) === k * (m + 1) + (m + 1)) {
+    let l: @((k + 1) * (m + 1) === (k + 1) * m + (k + 1)) = _;
+    let r: @(k * (m + 1) === k * m + k) = _;
+    _
+}
+
+// `(k + 1) * n === k * n + n`, by induction on `n`.
+#[decreases(n)]
+logic fn succ_mul(k: Nat, n: Nat) -> @((k + 1) * n === k * n + n) {
+    if decide!(n === 0) {
+        let z: @(n === 0) = _;
+        let zero = prove!((k + 1) * 0 === k * 0 + 0);
+        prove!(_) by |g: Goal| g.substitute().check()
+    } else {
+        let p: @(1 <= n) = _;
+        let m: Nat = n - 1;
+        let e: @(n === m + 1) = _;
+        let s: @((k + 1) * (m + 1) === k * (m + 1) + (m + 1)) = succ_step(k, m, succ_mul(k, m));
+        prove!(_) by |g: Goal| g.substitute().check()
+    }
+}
+
+fn main() {}

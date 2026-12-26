@@ -1,0 +1,17 @@
+{
+  "question": "May a closure use a label of its own that a loop around the closure also has?",
+  "spec": [
+    "ops.loop.label",
+    "ops.loop.label.distinct"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn run(f: |u32| -> u32) -> u32 { f(1) }\nfn g(c: bool) -> u32 {\n    'a: loop {\n        let r = run(|x: u32| { 'a: loop { if x > 0 { break 'a 1; } break 'a 2; } });\n        if c { break 'a r; } else { return 3; }\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

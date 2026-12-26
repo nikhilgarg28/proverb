@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant that needs itself found if only a trait value leads to it?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Tagged { const N: u32; }\ntrait Family { type Next: Tagged; }\nstruct Wrap<F> { f: F }\nstruct Unit {}\nimpl Family for Unit { type Next = Wrap<Unit>; }\nimpl<F: Family> Tagged for Wrap<F> { const N: u32 = <F::Next as Tagged>::N; }\ntype AnyFamily = Any<|F: Family| -> Box<F, Malloc>>;\nfn tag<F: Family>(f: &F) -> u32 { <F::Next as Tagged>::N }\nfn ask(d: &AnyFamily) -> u32 { let AnyFamily(f) = d; tag(&f.*) }\nfn main() -> u32 { ask(&AnyFamily(Box::new(Unit {}))) }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a postfix `.*` awaits its grammar, RFC 0148"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, does a shift find its count in `rcx`, and leave what `rcx` holds known?",
+  "spec": [
+    "asm.reg.read",
+    "asm.instr.needs"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::shl_cl;\nfn shifted(x: u64, n: u32) -> (r: u64, m: u32)\n    gives(@(m === n))\n{\n    asm x86_64 [rax = x, rcx = n as u64] {\n        shl_cl(&mut rax);\n        (rax.get(), rcx.u32())\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

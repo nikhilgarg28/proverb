@@ -1,0 +1,74 @@
+//~ exit 9
+// A trait's logic may name an associated type of a supertrait, directly, in
+// a law and through a third trait: at a type parameter it is that
+// parameter's, and at a type it is the one its implementation gives.
+use std::logical::{ModelOf, Nat};
+use std::proof::Goal;
+
+trait Store { type Key; fn key(&self) -> <Self as Store>::Key; }
+trait Owned: Store {
+    logic fn owns(k: ModelOf<<Self as Store>::Key>) -> Prop;
+    logic fn all(k: ModelOf<<Self as Store>::Key>) -> @(Self::owns(k));
+}
+trait Best: Owned {
+    logic fn best() -> ModelOf<<Self as Store>::Key>;
+    logic fn is_best(k: ModelOf<<Self as Store>::Key>, e: @(Self::best() === k), h: @(Self::owns(k))) -> @(Self::owns(Self::best()));
+}
+
+// a type of its own
+struct Nine {}
+impl Store for Nine { type Key = u32; fn key(&self) -> u32 { 9 } }
+impl Owned for Nine {
+    logic fn owns(k: Nat) -> Prop { k === k }
+    logic fn all(k: Nat) -> @(Self::owns(k)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::owns)).check()
+    }
+}
+impl Best for Nine {
+    logic fn best() -> Nat { 9 }
+    logic fn is_best(k: Nat, e: @(Self::best() === k), h: @(Self::owns(k))) -> @(Self::owns(Self::best())) {
+        prove!(_) by |g: Goal| g.substitute().check()
+    }
+}
+
+// a type whose associated type is a type parameter's
+struct Wrap<T> { inner: T }
+impl<T: Store> Store for Wrap<T> {
+    type Key = <T as Store>::Key;
+    fn key(&self) -> <T as Store>::Key { self.inner.key() }
+}
+impl<T: Store> Owned for Wrap<T> {
+    logic fn owns(k: ModelOf<<T as Store>::Key>) -> Prop { k === k }
+    logic fn all(k: ModelOf<<T as Store>::Key>) -> @(Self::owns(k)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::owns)).check()
+    }
+}
+
+// a generic logic fn
+logic fn kept<S: Owned>(k: ModelOf<<S as Store>::Key>, h: @(S::owns(k))) -> @(S::owns(k)) { S::all(k) }
+
+// run-time functions whose only bound is a trait below `Store`
+fn pass<S: Owned>(k: &<S as Store>::Key) needs(h: @(S::owns(k))) gives(@(S::owns(k))) { kept<S>(k, h); }
+fn through<S: Best>(k: &<S as Store>::Key) needs(h: @(S::owns(k)), e: @(S::best() === k)) gives(@(S::owns(S::best()))) {
+    pass<S>(&k);
+    S::is_best(k, e, h);
+}
+
+// a bound that fixes the supertrait's type
+fn fixed<S: Store<Key = u32> + Owned>(k: u32) needs(h: @(S::owns(k))) gives(@(S::owns(k))) { kept<S>(k, h); }
+
+fn wrapped<T: Store>(k: &<T as Store>::Key) gives(@(<Wrap<T> as Owned>::owns(k))) {
+    let h = <Wrap<T> as Owned>::all(k);
+    kept<Wrap<T>>(k, h);
+    pass<Wrap<T>>(&k);
+}
+
+fn main() -> u32 {
+    let w = Wrap { inner: Nine {} };
+    let k = w.key();
+    let _h = <Nine as Owned>::all(k);
+    pass<Nine>(&k);
+    fixed<Nine>(k);
+    wrapped<Nine>(&k);
+    if k == 9 { k } else { 1 }
+}

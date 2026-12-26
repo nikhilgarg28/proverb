@@ -1,0 +1,35 @@
+//~ question: Is an index still known to be in bounds after another element is written?
+//~ spec: mem.containers
+//~ rfc: 0090
+
+use foundation::logical::len;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+fn swap(v: &mut Vec<u32, Malloc>, i: usize, j: usize)
+    needs(@(i < len(Vec::elems(snap!(v)))), @(j < len(Vec::elems(snap!(v)))))
+    gives(@(len(Vec::elems(snap!(final!(v)))) === len(Vec::elems(snap!(v)))))
+{
+    let a: u32 = v.at(i);
+    let b: u32 = v.at(j);
+    v.at_mut(i) = b;
+    v.at_mut(j) = a;
+}
+
+// A length stated as a number bounds a literal index.
+fn last(v: &Vec<u32, Malloc>, two: @(len(Vec::elems(snap!(v))) === 2)) -> u32 {
+    v.at(1)
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    v.push(7);
+    v.push(3);
+    swap(&mut v, 0, 1);
+    let x = last(&v, _);
+    v.clear();
+    v.deinit();
+    x
+}
+
+//~ run: main() => 7

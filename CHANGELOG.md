@@ -3,7 +3,129 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-25
+
+### Following a type to its value (RFC 0148, accepted, not on main yet)
+
+- `x.*` is the value that a `Box`, `Ref`, `RefMut`, `Vec` or `Static` leads to, and any type can
+  implement `Deref` to do the same (`ops.deref`, `ops.deref.trait`). The prefix `*x` goes.
+- `&x` lends `x` itself. A dot and an index follow one type by themselves, as in Zig
+  (`ops.deref.explicit`, `ops.deref.dot`, `ops.deref.index`).
+
+### Constants (RFC 0138, accepted, partly on main)
+
+- A `const` follows the same rules in a module, a function, an `impl` and a trait. A type and a contract may
+  name one, and its value may use operators, `if`, `size_of`, fields and `len()`
+  (`const.item`, `const.expr`, `const.trait`, `types.arg.const`).
+- A text constant is `const NAME: Static<str> = "north";`, passed as `&NAME.*`.
+
+### Named allocators (RFC 0139, accepted, not built)
+
+- `Malloc`, the C library's allocator, replaces `System` and `Global`, and
+  needs no import. No item names an allocator for the whole program.
+- `Box`, `Vec` and `Arena` always name their allocator.
+- A call or variable whose type nothing says is the error `P0334`.
+
+### `by search` (RFC 0144, accepted, being built)
+
+- `search` is in the prelude beside `check`, `compute` and `linear`, so
+  `prove!(_) by search` replaces `prove!(_) by |g: Goal| g.search(names!())`
+  (`logic.prove.strategy`).
+
+### Equal structs have equal fields (RFC 0141, accepted, not on main yet)
+
+- From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
+  goal or a fact reads (`logic.hole.fact`). Before, that needed a written proof.
+
+### What `needs` and `gives` are
+
+- Chapter 4 says that they are sugar for a longer parameter and result list, and
+  that `Fungible` is the only extra requirement on an entry. No rule changes. The
+  rules that differ are in `issues/contracts-differ-from-parameters.md`.
+- RFC 0135 (accepted, being built) makes five of the rules that differ behave as they do
+  for parameters and results: what a call gives leaves a block, an `if` and a `match`;
+  `final!` is allowed in a result's type; a result list may hold places and values; a
+  function with entries has a function pointer, whose type has the same `needs` and
+  `gives`; and an entry has no condition. `main`
+  keeps taking the root permissions only through `needs`.
+
+### Tuples of places that carry proofs (RFC 0136, accepted, not built)
+
+- A tuple of borrowed places may carry proofs about them, `(&xs, &i, h)`, as a
+  tuple by value can ([chapter 136](spec/136-proposed-places-with-proofs.md)).
+
+### Closures list everything they use (RFC 0123, accepted, not built)
+
+- The list in front of a run-time closure names the permissions and facts that
+  its body uses, as well as the values
+  ([chapter 123](spec/123-proposed-closure-lists.md)). Before, a stored closure
+  took its permissions from what the body needed.
+- An entry may be a type: `[r, &Alive<k>, @(i < n)] |x| ..`. A permission listed
+  as `&T` is held while the closure lives, like any borrow, and a fact is proved
+  where the closure is written.
+
+### Asm code in the core (RFC 0140, accepted, not built)
+
+- A `match` on a union by `&` or `&mut` tells what the union holds, as a `match` on an enum does
+  ([chapter 140](spec/140-proposed-asm-core.md)). Before, the arm could use the payload and knew
+  nothing about the union.
+- The core writes an asm block as two statements, and its labels as a group of join points.
+
+### Memory operands of asm code in the core (RFC 0142, accepted, not built)
+
+- The core writes an instruction's operand in memory as a kind of argument of its own, for places in
+  the function's own frame ([chapter 142](spec/142-proposed-asm-memory-operands.md)). Nothing changes
+  in what a source program means.
+
+### Labels in asm code (RFC 0130, accepted, not built)
+
+- Asm code has its own rule for the token `'next` (`syntax.asm.label`). RFC 0121 took it
+  from RFC 0097, which stays proposed.
+- An entry of a label's `needs` may have a name, and may be an erased value that is not a
+  proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
+- A label that nothing names is reported with a warning. Before, it was an error.
+
+### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+
+- `trait Corp` gets `owns` and three laws, and a store of a value that may not be
+  lost asks that no other claim owns a part of the place (`corp.owns`). A program
+  can then no longer lose such a value through a Corp it writes itself.
+- A place that several claims own, like the inside of a lock, can't take such a
+  value until a later RFC. std has no such type.
+
+### Asm code (RFC 0121, accepted, not built)
+
+- An `asm x86_64 { .. }` block runs exactly the instructions that it names, for
+  x86-64 and aarch64 ([chapter 121](spec/121-proposed-asm-code.md)).
+  Registers are places, each instruction is a function of `foundation::arch` with
+  a trusted contract, and control flow is labels and jumps. The rest is proved.
+- An `if` whose test is `cfg!(..)` leaves out the branch that is not selected, in
+  all code (`cfg.helpers`). Before, both branches were checked.
+- `cfg!` is an error in a signature or a contract (`cfg.placement`). Before, a
+  contract could contain it.
+- A contract may speak of the address of a parameter, `xs.ptr().addr()`
+  (`asm.mem.address`).
+
+### `let` takes a proof apart in any function (RFC 0131, accepted, being built)
+
+- `let Within::Is @ (low, high) = h;` may stand in a function that produces a
+  value, also one that runs, if the proposition has one arm without witnesses
+  (`logic.prop.match.let`). Before, the code after it had to produce a proof.
+
+### Small values travel in registers (RFC 0129, accepted, not built)
+
+- Ordinary functions will pass and return values of up to four words in registers,
+  and arrays of small numbers in vector registers.
+  No rule changes: `trust.abi.foreign` leaves their convention to the
+  implementation, and `extern fn` keeps the C convention.
+
 ## 2026-12-24
+
+### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)
+
+- Before, the limit was 32 of each (`logic.hole.linear.facts`). A loop unrolled
+  by hand, or a routine written instruction by instruction, passes it with about
+  15 to 30 steps.
 
 ### A denied conclusion denies the premise (RFC 0119, accepted, being built)
 
@@ -79,6 +201,37 @@ only the current rules; the history lives here.
   `b === c`, and `p` from `decide!(p) === true`, and it reads an equation both ways
   (`logic.hole.goal`, `logic.hole.fact`).
 
+### A range of the whole array has the array's contents (RFC 0106, accepted, being built)
+
+- `a[..]`, `a[0..]` and `a[0..3]` on an array of 3 have the array's own
+  element list in Core, so facts carry between them and `a`
+  (`core.check.element`, `core.check.call.part`, `core.check.alias`). Before,
+  Core described them by a different term, and `sort(&mut a[..])` followed by
+  `binary_search(&a[..], &key)` was refused.
+- A contract about `a[0..hi]` called with `hi` equal to the full length no
+  longer matches the caller's `a[..]` by itself.
+
+### References to parts (`life.project`, `life.project.exclusive`, `life.split`)
+
+- `project_ref`, `project_mut` and `split_mut` turn a storable reference into
+  one to a part, chosen by a value that implements `Part`, `PartMut` or
+  `Split`. Slice elements, ranges and splits are ordinary checked code over
+  them, and a program can write its own selectors.
+- The three are the only functions that build a `Ref` or `RefMut` or change
+  one in place. A trusted function may now have a body, checked like any
+  other (`mod.std.trusted.checked`). The compiler no longer recognises
+  projections by the shape of std's source.
+- A shared part may be a static; an exclusive part always comes from the
+  whole. Writing to a `static` is reported as P0228.
+
+### Slice chapter for methods
+
+- `spec/slice.md` states what holds for every slice method and where they
+  differ from Rust. It no longer repeats about 100 signatures, which std's own
+  source states and the compiler checks. `spec/array.md` drops the cursor
+  functions that are gone.
+- `spec/index.md` lists `splice_list`, the snapshots a released range leaves.
+
 ### A `using` block may use up its permission (RFC 0109, accepted, being built)
 
 - The block may pass the permission `enter` gave it by value. It must hold
@@ -100,6 +253,19 @@ only the current rules; the history lives here.
 - A proposition refers to itself only as a whole part of a condition,
   possibly under `forall` or on the right of `==>` (`logic.prop.decl.recursive`).
 
+### References to parts (`life.project`, `life.project.exclusive`, `life.split`)
+
+- `project_ref`, `project_mut` and `split_mut` turn a storable reference into
+  one to a part, chosen by a value that implements `Part`, `PartMut` or
+  `Split`. Slice elements, ranges and splits are ordinary checked code over
+  them, and a program can write its own selectors.
+- The three are the only functions that build a `Ref` or `RefMut` or change
+  one in place. A trusted function may now have a body, checked like any
+  other (`mod.std.trusted.checked`). The compiler no longer recognises
+  projections by the shape of std's source.
+- A shared part may be a static; an exclusive part always comes from the
+  whole. Writing to a `static` is reported as P0228.
+
 ### Core does not end a value whose `drop` was skipped (RFC 0114, accepted)
 
 - An open place whose type implements `Drop` does not end, by `end` or at a
@@ -108,6 +274,31 @@ only the current rules; the history lives here.
   left it out.
 - A `return` accepts the same open locals as `end` (`core.check.return`).
   It asked for "moved-out or plain", which the model never did.
+
+### The signatures of std's slices, arrays and references are in files of their own
+
+- `std::slice`, `std::array` and `std::lifetime` are now module specs
+  (RFC 0051). `api.prvb` has the types, signatures and contracts, and
+  `body.prvb` the implementation. The names and contracts are the same.
+- A trusted declaration of `std` can now stand in a spec without a body, as
+  `mod.spec.items` says. All of `std::lifetime`'s are in its `api.prvb`. The
+  compiler asked the implementation to write them.
+- A logic member of an `impl` for `[T; N]` can be declared in a spec and
+  written in the implementation. The compiler refused it with P0300.
+
+### Slice operations are methods with Rust's names
+
+- `std::slice` had 103 free functions. The ones Rust has are now methods on
+  `[T]`, with Rust's argument order: `s.last()` takes no index,
+  `s.binary_search(&k)` returns a `Result`, and callbacks go by value. Where
+  Rust returns an `Option`, they take a proof and return the value itself.
+  The other functions are gone. Indexing, `std::mem::replace` and a comparison
+  with `s.len()` say the same.
+- Element, split and bulk-write contracts promise snapshots, so a type whose
+  model leaves out a field keeps that field too.
+- A proof inside an accessor's entry that is known at once no longer rests on
+  an entry known only when the access ends (`fn.accessor.yield`). The
+  compiler rejected its own output for such a call.
 
 ### Named results are one dependent tuple (RFC 0077, accepted, being built)
 
@@ -174,6 +365,27 @@ only the current rules; the history lives here.
   its own trait (`ops.using.head`). An entry uses the held place as an
   argument is used, so an earlier hold of it excludes the entry
   (`core.check.enter`).
+
+## 2026-12-21
+
+### Bounded indexing (`ops.index`)
+
+`Index::index_value` now takes a proof of validity. Previously it required
+a result even for invalid indices. `IndexMut` now specifies the selected
+cell on entry and release and requires preservation of every other
+valid element. One bound and one call suffice.
+
+Runtime element brackets on arrays and slices now select the std
+accessors, including for elements without `Discard`. The checked
+projection keeps a loan on the selected cell. Returning two exclusive
+element loans requires evidence that their indices differ.
+
+### Accessor release proofs (RFC 0102)
+
+An explicit proof closure at an accessor return can bind the future
+snapshots left by the borrower. The slice library uses these proofs to
+derive its read guarantees from the logical list operations. For raw
+writes, pass the list proofs explicitly or use a checked accessor.
 
 ## 2026-12-20
 

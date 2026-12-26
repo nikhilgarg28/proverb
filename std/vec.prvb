@@ -1,4 +1,153 @@
-// Growable arrays.
+// A growable array (`mem.containers`, as RFC 0090 revises it): the spec.
+// The bodies are in vec_impl.prvb.
 //
-// Still to be written here: `Vec` and `VecIn`. Until then the compiler finds
-// these names here with no declaration (`issues/compiler-reads-std.md`).
+// A `Vec<T, A>` owns a run of cells of `T` in the Heap, made from one
+// block that the allocator `A` handed out; the first `len` hold its
+// elements. It does not store its allocator: a call that allocates or
+// frees takes it through `needs(&mut A)`, and reading and writing
+// elements needs none. A zero-sized `T` takes no memory.
+
+use foundation::logical::{List, Nat, Snap, append, get, len, set};
+use foundation::mem::{layout_align, layout_size};
+use std::alloc::{Allocator, Issuer, Malloc};
+use std::perm::{Abort, Heap};
+
+// Linear until `Drop` may take `needs` (RFC 0049): then `drop` drops the
+// elements and gives the block back to `A`.
+#[derive(!Discard)]
+pub struct Vec<T: ?Discard, A: ?Discard + Allocator> {
+    ..,
+}
+
+impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
+    // The elements, in order.
+    pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
+
+    // An empty vector, which holds no memory.
+    pub fn new() -> (v: Self)
+        gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0));
+
+    // The number of elements.
+    pub fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self)))));
+
+    // How many elements fit without allocating.
+    pub fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n));
+
+    // Appends `x`, or gives `x` back if the allocator has no room.
+    pub fn try_push(&mut self, x: T) -> (r: Result<(), T>)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(
+                match snap!(r) {
+                    Ok(_) => Self::elems(snap!(final!(self)))
+                        === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
+                        && len(Self::elems(snap!(final!(self))))
+                            === len(Self::elems(snap!(self))) + 1,
+                    Err(y) => y === snap!(x)
+                        && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
+                }
+            ),
+        );
+
+    // Removes the last element.
+    pub fn pop(&mut self) -> (r: Option<T>)
+        gives(
+            @(
+                match snap!(r) {
+                    Some(x) => Self::elems(snap!(self))
+                        === append(Self::elems(snap!(final!(self))), List::Cons(x, List::Nil))
+                        && len(Self::elems(snap!(self)))
+                            === len(Self::elems(snap!(final!(self)))) + 1,
+                    None => Self::elems(snap!(self)) === List::Nil
+                        && Self::elems(snap!(final!(self))) === List::Nil,
+                }
+            ),
+        );
+
+    // Element `i`, read in place.
+    pub fn at(&self, i: usize) -> (e: &T)
+        needs(bound: @(i < len(Self::elems(snap!(self)))))
+        gives(@(snap!(e) === get(Self::elems(snap!(self)), i)));
+
+    // Element `i`, written in place.
+    pub fn at_mut(&mut self, i: usize) -> (e: &mut T)
+        needs(bound: @(i < len(Self::elems(snap!(self)))))
+        gives(
+            @(snap!(e) === get(Self::elems(snap!(self)), i)),
+            @(
+                Self::elems(snap!(final!(self)))
+                    === set(Self::elems(snap!(self)), i, snap!(final!(e)))
+            ),
+            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self)))),
+        );
+
+    // Reuse an empty buffer without touching the allocator. Equal widths
+    // preserve capacity, including the synthetic zero-sized allocation.
+    pub fn retype_empty<U: ?Discard>(self) -> (v: Vec<U, A>)
+        needs(
+            @(Self::elems(snap!(self)) === List::Nil),
+            width: @(layout_size<T>() === layout_size<U>()),
+            weaker: @(layout_align<U>() <= layout_align<T>()),
+        )
+        gives(@(Vec::elems(snap!(v)) === List::Nil));
+
+    // The vector without its allocator's type, and back. `id` is another
+    // name for the allocator.
+    pub fn into_parts(self, id: Issuer, named: @(A::id() === id)) -> (p: Parts<T>)
+        gives(
+            @(Parts::elems(snap!(p)) === Self::elems(snap!(self))),
+            @(Parts::is_from(snap!(p), id)),
+        );
+
+    pub fn from_parts(
+        p: Parts<T>,
+        id: Issuer,
+        kept: @(Parts::is_from(snap!(p), id)),
+        named: @(A::id() === id),
+    ) -> (v: Self)
+        gives(@(Self::elems(snap!(v)) === Parts::elems(snap!(p))));
+
+    // Ends an empty vector and gives its block back. `drop` will do this
+    // after dropping the elements, once it may take `needs`.
+    pub fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil));
+}
+
+impl<T: ?Discard> Vec<T, Malloc> {
+    // Appends `x`; ends the run if the system has no room
+    // (`mem.alloc.failure`).
+    pub fn push(&mut self, x: T)
+        needs(&Heap, &Abort, alloc: &mut Malloc)
+        gives(
+            @(
+                Self::elems(snap!(final!(self)))
+                    === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
+            ),
+            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1),
+        );
+}
+
+// Elements that may be let go.
+impl<T, A: ?Discard + Allocator> Vec<T, A> {
+    // Drops every element; the block stays.
+    pub fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil));
+}
+
+// A vector whose type does not say which allocator its block is from. A
+// proof does (`is_from`), and only as a `Vec` over that allocator can it grow
+// or give the block back.
+#[derive(!Discard)]
+pub struct Parts<T: ?Discard> {
+    ..,
+}
+
+impl<T: ?Discard> Parts<T> {
+    // The elements, in order.
+    pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
+
+    // The block, if it has one, is from the allocator `id`.
+    pub logic fn is_from(p: Snap<Self>, id: Issuer) -> Prop;
+
+    // No elements and no block, for the allocator `id`.
+    pub fn new(id: Issuer) -> (p: Self)
+        gives(@(Self::elems(snap!(p)) === List::Nil), @(Self::is_from(snap!(p), id)));
+}

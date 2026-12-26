@@ -1,0 +1,21 @@
+{
+  "question": "Is a `gives` on a block without a label an error?",
+  "spec": [
+    "ops.block.gives",
+    "syntax.loop.label"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() {\n    gives(@(1 <= 2)) { }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "label"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

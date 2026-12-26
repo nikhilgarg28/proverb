@@ -17,6 +17,7 @@ def main : IO Unit := do
     ("another unit",{request with caller := ⟨3,some (.declaration 7)⟩},false),
     ("malformed cross-unit parent",{request with caller := ⟨5,some (.declaration 7)⟩},false),
     ("unrelated receiver",{request with caller := ⟨1,some (.declaration 8)⟩},false),
+    ("model and runtime carrier",{request with caller := ⟨1,some (.structuralModel 7)⟩},false),
     ("free caller cannot open member",{request with caller := ⟨1,none⟩},false),
     ("free helper in ancestor",{request with caller := ⟨1,none⟩,owner := ⟨0,none⟩},true),
     ("default has no body authority",{request with explicitBody := false},false),

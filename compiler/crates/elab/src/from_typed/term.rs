@@ -7,9 +7,11 @@
 //! that matters to it.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::snaps::{SnapDecl, field_names};
 use proverb_core::chapter13::terms::{Terms, View, mk};
+use proverb_core::layered::LayeredVec;
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Id, Store};
+use proverb_store::terms::{Id, Store, Sym};
 
 pub(super) use c::Tm;
 
@@ -74,10 +76,10 @@ pub(super) fn head(st: &Store, mut t: Tm) -> Tm {
 /// The arguments of `t` where it is the constant `name`, at any universe
 /// levels, applied to `N` terms.
 pub(super) fn args_of<const N: usize>(st: &Store, t: Tm, name: &str) -> Option<[Tm; N]> {
-    match spine(st, t) {
-        Some((f, _, args)) if f == name => args.try_into().ok(),
-        _ => None,
+    if head_const(st, t) != Some(name) {
+        return None;
     }
+    mk::spine(st, t).1.try_into().ok()
 }
 
 /// `u`, `A`, `a` and `b` of `Eq.{u} A a b`.
@@ -91,6 +93,45 @@ pub(super) fn eq_at(st: &Store, t: Tm) -> Option<(u32, [Tm; 3])> {
 /// `A`, `a` and `b` of `Eq.{1} A a b`, an equation of data.
 pub(super) fn eq_parts(st: &Store, t: Tm) -> Option<[Tm; 3]> {
     eq_at(st, t).and_then(|(u, args)| (u == 1).then_some(args))
+}
+
+/// The type `ty` that an equation is at, in the universe `level`: 1 for the
+/// data of a program, 2 for logical data that holds types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct At {
+    pub(super) ty: Tm,
+    pub(super) level: u32,
+}
+
+impl At {
+    /// A type of data.
+    pub(super) fn data(ty: Tm) -> At {
+        At { ty, level: 1 }
+    }
+
+    /// `x = y`.
+    pub(super) fn eq(self, st: &mut Store, x: Tm, y: Tm) -> Tm {
+        let At { ty, level } = self;
+        tm!(st, ["Eq" @[level] ty x y])
+    }
+
+    /// The proof of `x = x`.
+    pub(super) fn refl(self, st: &mut Store, x: Tm) -> Tm {
+        let At { ty, level } = self;
+        tm!(st, ["Eq.refl" @[level] ty x])
+    }
+
+    /// The equation `h : t = v`.
+    pub(super) fn along(self, t: Tm, v: Tm, h: Tm) -> Along {
+        let At { ty, level } = self;
+        Along { level, ty, t, v, h }
+    }
+}
+
+/// `Eq.{u} A a b`, an equation of values: `A` at `u`, `a` and `b`.
+pub(super) fn equation(st: &Store, t: Tm) -> Option<(At, Tm, Tm)> {
+    let (level, [ty, a, b]) = eq_at(st, t)?;
+    (level != 0).then_some((At { ty, level }, a, b))
 }
 
 /// `P` and `Q` of `(_: P) -> Q`, `Q` under the binder.
@@ -190,18 +231,29 @@ pub(super) fn visit(st: &Store, t: Tm, f: &mut dyn FnMut(Tm, u32) -> bool) {
 
 /// Whether `t` has a part that is a term `f` accepts.
 pub(super) fn any(st: &Store, t: Tm, f: &mut dyn FnMut(Tm) -> bool) -> bool {
-    fn go(st: &Store, id: Id, seen: &mut FxMap<Id, ()>, f: &mut dyn FnMut(Tm) -> bool) -> bool {
-        if seen.insert(id, ()).is_some() {
-            return false;
+    any_part(st, t, &mut FxMap::default(), f)
+}
+
+/// [`any`] for one of several terms: `seen` keeps what `f` said of the parts
+/// of those asked about before, so that parts they share are read once.
+pub(super) fn any_part(
+    st: &Store,
+    t: Tm,
+    seen: &mut FxMap<Id, bool>,
+    f: &mut dyn FnMut(Tm) -> bool,
+) -> bool {
+    fn go(st: &Store, id: Id, seen: &mut FxMap<Id, bool>, f: &mut dyn FnMut(Tm) -> bool) -> bool {
+        if let Some(&found) = seen.get(&id) {
+            return found;
         }
-        if c::terms::is_tm(st, id) && f(Tm::from(id)) {
-            return true;
+        let mut found = c::terms::is_tm(st, id) && f(Tm::from(id));
+        if !found {
+            st.children(id, &mut |c| found = found || go(st, c, seen, f));
         }
-        let mut found = false;
-        st.children(id, &mut |c| found = found || go(st, c, seen, f));
+        seen.insert(id, found);
         found
     }
-    go(st, t.0, &mut FxMap::default(), f)
+    go(st, t.0, seen, f)
 }
 
 /// `t` rebuilt with each part `p` that is a term, `d` of `t`'s binders in,
@@ -282,16 +334,18 @@ pub(super) fn abstract_var(st: &mut Store, t: Tm, x: &str, depth: u32) -> Option
     abstract_term(st, t, x, depth)
 }
 
+/// Whether `target` is seen to occur nowhere in `id` without a look
+/// inside: a term's parts are made before it, and what they hold it holds.
+pub(super) fn lacks(st: &Store, id: Id, target: Tm) -> bool {
+    id.0 < target.0.0 || !st.info(id).may_hold(st.info(target.0))
+}
+
 /// `t` with each occurrence of `target`, a term with no loose binder,
 /// replaced by the bound variable `depth` binders outside `t`.
 pub(super) fn abstract_term(st: &mut Store, t: Tm, target: Tm, depth: u32) -> Option<Tm> {
-    bind(
-        st,
-        t,
-        // a term's parts are made before it: an older one has it nowhere
-        &|_, id| id.0 < target.0.0,
-        &|_, u| (u == target).then_some(depth),
-    )
+    bind(st, t, &|st, id| lacks(st, id, target), &|_, u| {
+        (u == target).then_some(depth)
+    })
 }
 
 /// `t` under the binders of `names`, outermost first: each name bound.
@@ -375,18 +429,26 @@ pub(super) fn lets(st: &mut Store, body: Tm, defs: &[(String, Tm, Tm)]) -> Optio
     Some(out)
 }
 
+/// `t` with each current value written as that of its place, whichever read
+/// of the place it is.
+pub(super) fn by_place(st: &mut Store, t: Tm) -> Tm {
+    let reads: Vec<(u32, Tm)> = (t.holes(st).into_iter())
+        .filter_map(|(id, x)| Some((id, mk::now(st, 0, &x?))))
+        .collect();
+    t.fill(st, &reads)
+}
+
 /// `t` occurs in `u`, where [`abstract_term`] would replace it.
 pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
     let (mut found, mut left) = (false, false);
-    let target = t.0.0;
     fn go(st: &Store, id: Id, depth: u32, w: &mut Walk<'_>) {
-        if *w.left || id.0 < w.target && !st.info(id).has_now() {
+        if *w.left || lacks(st, id, w.target) && !st.info(id).has_now() {
             return;
         }
         if w.seen.insert((id, depth), ()).is_some() {
             return;
         }
-        if id.0 == w.target {
+        if id == w.target.0 {
             // a bound variable replaced by itself is no occurrence
             *w.found |= st.tm_view(Tm::from(id)) != (View::Bound { i: depth });
             return;
@@ -401,7 +463,7 @@ pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
         });
     }
     struct Walk<'a> {
-        target: u32,
+        target: Tm,
         /// Whether the target is a bound variable, so that depth matters.
         binders: bool,
         found: &'a mut bool,
@@ -409,7 +471,7 @@ pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
         seen: FxMap<(Id, u32), ()>,
     }
     let mut w = Walk {
-        target,
+        target: t,
         binders: matches!(st.tm_view(t), View::Bound { .. }),
         found: &mut found,
         left: &mut left,
@@ -530,6 +592,16 @@ pub(super) fn each(
     parts: fn(&Store, Tm) -> Vec<Tm>,
     f: &mut dyn FnMut(Tm) -> bool,
 ) {
+    each_of(st, &[t], parts, f);
+}
+
+/// [`each`] for the terms `ts`: a part they share is visited once.
+pub(super) fn each_of(
+    st: &Store,
+    ts: &[Tm],
+    parts: fn(&Store, Tm) -> Vec<Tm>,
+    f: &mut dyn FnMut(Tm) -> bool,
+) {
     fn go(
         st: &Store,
         t: Tm,
@@ -544,7 +616,10 @@ pub(super) fn each(
             go(st, p, parts, seen, f);
         }
     }
-    go(st, t, parts, &mut FxMap::default(), f);
+    let mut seen = FxMap::default();
+    for t in ts {
+        go(st, *t, parts, &mut seen, f);
+    }
 }
 
 /// The parts of an application, a function and a function type, for
@@ -555,6 +630,28 @@ pub(super) fn plain_parts(st: &Store, t: Tm) -> Vec<Tm> {
         View::App { f, a } => vec![f, a],
         View::Lam { domain, body } | View::Pi { domain, body } => vec![domain, body],
         _ => vec![],
+    }
+}
+
+/// The field `f` of the value `t`, read through the updates and record values
+/// that write it.
+pub(super) fn field(snaps: &LayeredVec<SnapDecl>, st: &mut Store, t: Tm, f: Sym) -> Tm {
+    let mut of = t;
+    loop {
+        match st.tm_view(of) {
+            View::SetField { f: g, v, .. } if g == f => return v,
+            View::SetField { t, .. } => of = t,
+            View::Record { s, values } => {
+                if let Some(fields) = field_names(snaps, st, s)
+                    && let Some(i) = fields.iter().position(|g| *g == f)
+                    && let Some(&v) = st.tms_items(values).get(i)
+                {
+                    return v;
+                }
+                return st.tm(View::Field { t: of, f });
+            }
+            _ => return st.tm(View::Field { t: of, f }),
+        }
     }
 }
 
@@ -609,6 +706,49 @@ mod tests {
     }
 
     #[test]
+    fn a_definition_named_in_a_case_analysis_or_its_shape_is_used() {
+        use c::tree::{id, lam, var};
+        let st = &mut c::new_store();
+        let one = mk::nat(st, 1);
+        let defs = ["scrutinee", "shape", "arm"].map(|x| (x.to_string(), one, one));
+        let shape = c::ShapeTree::Named {
+            name: "E".into(),
+            args: vec![var("shape")],
+        };
+        let t = c::TmTree::Cases {
+            s: shape,
+            t: Box::new(var("scrutinee")),
+            r: Box::new(lam(c::tree::c("Nat", &[]), c::tree::c("Nat", &[]))),
+            u: 1,
+            arms: vec![var("arm")],
+        };
+        let t = id(st, &t);
+        assert_eq!(used(st, t, &defs), defs);
+    }
+
+    #[test]
+    fn a_part_that_terms_share_is_read_once() {
+        let st = &mut c::new_store();
+        let [f, x, y] = ["f", "x", "y"].map(|x| mk::var(st, x));
+        let shared = tm!(st, [f x]);
+        let ts = [tm!(st, [f shared]), tm!(st, [shared y])];
+        let mut visited = vec![];
+        each_of(st, &ts, plain_parts, &mut |t| {
+            visited.push(t);
+            false
+        });
+        assert_eq!(visited, [ts[0], f, shared, x, ts[1], y]);
+        let (mut seen, mut asked) = (FxMap::default(), 0);
+        let found = ts.map(|t| {
+            any_part(st, t, &mut seen, &mut |t| {
+                asked += 1;
+                t == y
+            })
+        });
+        assert_eq!((found, asked), ([false, true], visited.len()));
+    }
+
+    #[test]
     fn opening_the_binders_undoes_closing_them() {
         let st = &mut c::new_store();
         let [a, b, f] = ["a", "b", "f"].map(|x| mk::var(st, x));
@@ -623,29 +763,16 @@ mod tests {
     }
 
     #[test]
-    fn abstraction_counts_record_fields_but_not_enum_alternatives() {
+    fn abstraction_counts_record_fields_but_not_arguments() {
         use c::{ShapeTree as S, TmTree as T};
         let target = c::tree::var("P");
         let proof = |prop: T| S::Proof {
             prop: Box::new(prop),
         };
         let shape = |before: T, after: T| {
-            let x = S::Scalar {
-                r#type: Box::new(T::Bound { i: 0 }),
-            };
-            let variants = ["A", "B"].map(|name| {
-                let fields = vec![("x".into(), x.clone()), ("p".into(), proof(after.clone()))];
-                (
-                    name.into(),
-                    S::Record {
-                        name: name.into(),
-                        fields,
-                    },
-                )
-            });
-            let choice = S::Enum {
+            let choice = S::Named {
                 name: "Choice".into(),
-                variants: variants.into(),
+                args: vec![T::Bound { i: 0 }, after],
             };
             T::ShapeTy {
                 s: S::Record {
@@ -654,18 +781,42 @@ mod tests {
                 },
             }
         };
-        // Both alternatives see the outer first field and their own x.
+        // Both arguments see the outer first field.
         // The existing reference to the first field keeps its binder.
         let st = &mut c::new_store();
         let p = c::tree::id(st, &target);
         let both = c::tree::id(st, &shape(target.clone(), target.clone()));
-        let expected = c::tree::id(st, &shape(T::Bound { i: 1 }, T::Bound { i: 3 }));
+        let expected = c::tree::id(st, &shape(T::Bound { i: 1 }, T::Bound { i: 2 }));
         assert_eq!(abstract_term(st, both, p, 1), Some(expected));
         // A match already equal to its replacement is not an occurrence.
-        for (i, found) in [(2, false), (1, true)] {
+        for (i, found) in [(1, false), (2, true)] {
             let bound = mk::bound(st, i);
             let u = c::tree::id(st, &shape(target.clone(), T::Bound { i }));
             assert_eq!(occurs(st, bound, u), found);
         }
+    }
+
+    /// A part with no variable is kept for a target that has one, also where
+    /// it was made after the target.
+    #[test]
+    fn a_part_without_the_target_is_kept() {
+        let st = &mut c::new_store();
+        let [x, f] = ["x", "f"].map(|x| mk::var(st, x));
+        let target = tm!(st, [f x]);
+        let one = mk::nat(st, 1);
+        let plain = tm!(st, ["Nat.add" one one]);
+        assert!(plain.0.0 > target.0.0 && lacks(st, plain.0, target));
+        let t = tm!(st, [fun plain ["g" plain [f x] {0}]]);
+        assert!(!lacks(st, t.0, target));
+        assert_eq!(
+            abstract_term(st, t, target, 0),
+            Some(tm!(st, [fun plain ["g" plain {1} {0}]]))
+        );
+        assert!(occurs(st, target, t) && !occurs(st, target, plain));
+        // a target with no variable is looked for in every part
+        assert_eq!(
+            abstract_term(st, plain, one, 0),
+            Some(tm!(st, ["Nat.add" {0} {0}]))
+        );
     }
 }

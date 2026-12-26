@@ -1,0 +1,90 @@
+// An implementation for an indexed type may name the type's indices in its
+// logical members (`core.check.trait`). A call that selects it takes them
+// from the receiver's type, and one through a bound finds them in the
+// witness it is given.
+use foundation::logical::Nat;
+use foundation::option::Option;
+use std::proof::Goal;
+
+trait Named {
+    logic fn id() -> Nat;
+
+    fn get(&self) -> (n: u32) gives(@(n === Self::id()));
+
+    // its result has a part whose type names the ones before it
+    fn open(&self) -> Option<(m: Nat, n: u32, h: @(n === m && m === Self::id()))>;
+}
+
+struct X<k: Nat> {
+    x: u32,
+    is: @(x === k),
+}
+
+impl<k: Nat> Named for X<k> {
+    logic fn id() -> Nat {
+        k
+    }
+
+    fn get(&self) -> (n: u32) gives(@(n === Self::id())) {
+        let is = Self::id_is();
+        let here = self.is;
+        self.x
+    }
+
+    fn open(&self) -> Option<(m: Nat, n: u32, h: @(n === m && m === Self::id()))> {
+        let is = Self::id_is();
+        let here = self.is;
+        let m: Nat = k;
+        Some((m, self.x, _))
+    }
+}
+
+impl<k: Nat> X<k> {
+    logic fn id_is() -> @(<Self as Named>::id() === k) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as Named>::id)).check()
+    }
+}
+
+fn read<T: Named>(x: &T) -> (n: u32) gives(@(n === T::id())) {
+    x.get()
+}
+
+fn difference<T: Named, U: Named>(x: &T, y: &U, same: @(T::id() === U::id())) -> (n: u32)
+    gives(@(n === 0))
+{
+    let a = x.get();
+    let b = y.get();
+    a - b
+}
+
+fn total<k: Nat>(x: &X<k>, y: &X<k>) -> (m: u32) gives(@(m === k)) {
+    let is = X<k>::id_is();
+    let n = difference(&x, &y, _);
+    let direct = match x.open() {
+        Some((_m, n, _h)) => n,
+        None => 0,
+    };
+    let zero: @(n === 0) = _;
+    let through = read(&x);
+    if direct == through {
+        through + n
+    } else {
+        through
+    }
+}
+
+logic fn as_nat(n: Nat) -> Nat {
+    n
+}
+
+fn make(x: u32) -> (k: Nat, r: X<k>) gives(@(k === x)) {
+    let k: Nat = as_nat(x);
+    let of: @(k === x) = prove!(as_nat(x) === unfold!(as_nat(x)));
+    let r: X<k> = X { x, is: _ };
+    (k, r)
+}
+
+fn main() -> u32 {
+    let (_k, x) = make(42);
+    total(&x, &x)
+}

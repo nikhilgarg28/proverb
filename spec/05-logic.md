@@ -178,6 +178,23 @@ record which witness it was built with. `Among::At(0) @ _` and
 `Among::At(1) @ _` are one proof of `Among(5, [5, 5])`; a function that
 returned "the" index would have to return both.
 
+r[logic.prop.match.let]
+Where the declaration has one arm and that arm has no witnesses, a `let` that
+takes a proof apart binds only proofs. It may stand wherever a `let` may, also
+in a function that runs, and the code after it may produce any value: each
+part is a fact there, as in the arm of a match, and each name is bound to the
+proof of its part. If the arm has witnesses, the code after the `let` is the arm of a
+match, so it produces a proof (`logic.prop.match.proof`).
+
+```
+prop Within(n: Nat, low: Nat, high: Nat) { Is => { low <= n && n < high } }
+
+fn read(xs: &[u32], i: usize, h: @Within(i, 0, xs.len())) -> u32 {
+    let Within::Is @ (_, below) = h;    // below: @(i < xs.len())
+    xs[i]
+}
+```
+
 r[logic.prop.witness]
 When a caller needs a witness as a value, the value is returned as a value:
 a logical result ([fn.result.logical](04-functions.md)), a logical field, or
@@ -387,6 +404,11 @@ equation of their models, `T`'s model function applied to `x` and to `y`:
 from `snap!(a) === snap!(b)`, `a === b` is known. The equation is a fact in
 scope or is read out of one as above. Search does not go the other way: an
 equation of models does not make one of snapshots known, for any `T`.
+An equation `x === y` between two values of one struct also gives
+`x.f === y.f`, for each field `f` that the goal or a fact in scope reads of
+`x`, of `y`, or of a value that such equations link to them. A field that
+nothing reads gives no fact, and neither does one whose type depends on
+another field.
 
 ```proverb
 logic fn either(p: bool, q: bool, r: bool,
@@ -395,6 +417,9 @@ logic fn either(p: bool, q: bool, r: bool,
 logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
 
 fn same<T>(a: &T, b: &T, h: @(snap!(a) === snap!(b))) { prove!(a === b); }
+
+struct Point { x: u32, y: u32 }
+fn field(p: &Point, q: &Point, h: @(p === q)) { prove!(p.x === q.x); }
 
 fn denied(x: u32, y: u32, h: @(y > 3 ==> x < 7)) {
     if x >= 7 { prove!(y <= 3); }
@@ -452,8 +477,8 @@ whose divisor `m` is a positive numeral, or such a power, has the facts
 `a % m < m` and `a === (a / m) * m + a % m` (the prelude's `Nat.mod_lt` and
 `Nat.div_mod_eq`), so a right shift by a constant count gives
 `r * 2^n <= x < (r + 1) * 2^n` (`ops.result-facts`). No other call is
-computed. At most 32 facts and
-32 atoms are considered; a problem past either limit is not proved.
+computed. At most 64 facts and
+64 atoms are considered; a problem past either limit is not proved.
 
 r[logic.hole.linear.split]
 Two forms split a problem into cases, each of which must be refuted: a fact

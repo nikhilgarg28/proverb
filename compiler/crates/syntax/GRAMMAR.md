@@ -237,7 +237,7 @@ parentheses:
 |---|---|
 | `snap!`, `model!`, `final!` | one place |
 | `held!` | one value |
-| `decide!` | one proposition |
+| `decide!`, `classical!` | one proposition |
 | `matches!` | an expression, a pattern and an optional `if` guard |
 | `assume!` | one proposition, or `_` |
 | `cfg!` | one configuration predicate |
@@ -366,6 +366,11 @@ struct Buffer<T, const N: usize = 4> {
     ..,
 }
 
+#[repr(align(ALIGN))]
+struct Aligned<T, const ALIGN: usize> {
+    value: T,
+}
+
 enum Maybe<T> {
     No,
     Yes(T),
@@ -429,6 +434,7 @@ prop Ready(x: u32) {
     }
 }
 
+#[decidable(prove!(valid(x) <==> x > 0))]
 logic fn valid(x: u32) -> Prop {
     x > 0
 }
@@ -528,6 +534,7 @@ fn reasoning() {
     unfold!(valid(0));
     assume!(true);
     decide!(false);
+    classical!(false);
     assert!(a);
     assert_eq!(x, y);
     let state = (snap!(x), model!(x), final!(x), held!(x), cfg!(test));

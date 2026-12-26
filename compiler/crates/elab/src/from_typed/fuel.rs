@@ -4,7 +4,10 @@
 //! The fn's body is lowered once, as the functional `f.body`, which takes
 //! the fn's binders and then `r`, the recursion: each recursive call
 //! `f(ys)` is `r ys hy`, `hy` the proof (a hole for the search) that the
-//! call's measure is below the fn's own. Then
+//! call's measure is below the fn's own. In an arm of a `match` on a value
+//! the measure mentions, the hole is stated at the arm's constructor, and a
+//! proof that the `match` takes, that the measure there is at most the
+//! fn's own, completes `hy` (`Bound` in `logic.rs`). Then
 //!
 //! * `f.fuel k xs h`, for `h: m(xs) < k`, is `Nat.rec` on `k`: at `0`, `h`
 //!   is absurd; at `k + 1`, `f.body xs` with `f.fuel k` as the recursion;
@@ -22,8 +25,10 @@
 //!   that agree at every call, by congruence through the body (`cong`):
 //!   applications by the prelude's `Eq.congrArg'`, `Eq.congrFun'`,
 //!   `Eq.congr'`, and eliminations by the same elimination of the
-//!   equation. A form congruence does not pass (a recursive call's result
-//!   in a type, a function value built from one) is refused.
+//!   equation. A function that makes recursive calls, as the right side
+//!   of `Bool.and_then` is, passes by what is done with it (`binding`). A
+//!   form congruence does not pass (a recursive call's result in a type)
+//!   is refused.
 //!
 //! Every term built here is checked by the kernel when admitted.
 
@@ -34,8 +39,6 @@ use proverb_core::chapter13::Tm;
 use proverb_core::chapter13::kernel::Kernel;
 use proverb_core::chapter13::terms::{self, Terms, View, mk};
 use proverb_core::chapter13::tree::{app, apps};
-use proverb_core::layered::LayeredVec;
-use proverb_core::proof_kernel::Inductive;
 use proverb_store::terms::Store;
 
 use super::binding;
@@ -132,7 +135,7 @@ fn vars(xs: &[String]) -> Vec<c::TmTree> {
 
 /// `t`, a term over the binders `xs` (outermost first), with each of them
 /// written as its name.
-fn named(t: &c::TmTree, xs: &[String]) -> c::TmTree {
+pub(super) fn named(t: &c::TmTree, xs: &[String]) -> c::TmTree {
     let n = xs.len() as u32;
     map_free(t, 0, &|j, d| {
         if j < n {
@@ -222,7 +225,6 @@ pub fn rec_value(shape: &Fuel, f: &str, args: &[c::TmTree]) -> c::TmTree {
     let names = Names(Cell::new(0));
     let n = shape.domains.len();
     let ys = names.many("y", n);
-    let hy = names.fresh("hy");
     let at_args = map_free(&shape.measure, 0, &|j, d| {
         let j = j as usize;
         if j < n {
@@ -233,16 +235,25 @@ pub fn rec_value(shape: &Fuel, f: &str, args: &[c::TmTree]) -> c::TmTree {
             }
         }
     });
-    // under the binders `ys`
+    // `args` may read run-time places, which are never abstracted, so they
+    // are put in where the binders `ys` are indices already
     let at_args = super::holes::shift(&at_args, n as u32);
-    lams(
-        &shape.tele(&ys),
-        lam(
-            &hy,
-            le(succ(shape.m(&ys)), at_args),
-            apps(k(f, &[]), vars(&ys)),
-        ),
-    )
+    let closed = |t: c::TmTree, names: &[String]| {
+        binding::under(t, names).expect("a term over named variables abstracts")
+    };
+    let smaller = c::TmTree::Lam {
+        domain: Box::new(le(closed(succ(shape.m(&ys)), &ys), at_args)),
+        body: Box::new(apps(
+            k(f, &[]),
+            (1..=n as u32).rev().map(|i| c::TmTree::Bound { i }),
+        )),
+    };
+    let tele = shape.tele(&ys).into_iter().enumerate();
+    tele.rev()
+        .fold(smaller, |body, (j, (_, domain))| c::TmTree::Lam {
+            domain: Box::new(closed(domain, &ys[..j])),
+            body: Box::new(body),
+        })
 }
 
 /// A definition this module builds, before lowering.
@@ -369,7 +380,6 @@ pub type Refused = &'static str;
 pub fn equation(
     kernel: &Kernel,
     st: &mut Store,
-    inductives: &LayeredVec<Inductive>,
     f: &str,
     shape: &Fuel,
     functional: &c::TmTree,
@@ -423,8 +433,10 @@ pub fn equation(
             let x = mk::var(st, x);
             b = terms::instantiate(st, body, x);
         }
+        let recursion = (REC.to_string(), shape.rec_ty(&names, &xs));
         let ctx = binders
             .iter()
+            .chain([&recursion])
             .map(|(x, d)| {
                 let r#type = c::tree::id(st, d);
                 (x.clone(), c::LogicalTy::Ty { r#type })
@@ -432,7 +444,6 @@ pub fn equation(
             .collect();
         let mut cx = Cong {
             kernel,
-            inductives,
             names: &names,
             ctx,
             r1: mk::var(st, &r1),
@@ -637,7 +648,6 @@ pub fn equation(
 struct Cong<'a> {
     kernel: &'a Kernel<'a>,
     st: &'a mut Store,
-    inductives: &'a LayeredVec<Inductive>,
     names: &'a Names,
     /// The binders in scope, outermost first, each named.
     ctx: Vec<(String, c::LogicalTy)>,
@@ -786,11 +796,102 @@ impl Cong<'_> {
                 {
                     return Ok(Some(p));
                 }
+                if args.iter().any(|&a| self.binds_rec(a)) {
+                    return self.binding(t, head, &name, args);
+                }
                 self.applied(head, &args)
             }
             View::Var { .. } => self.applied(head, &args),
             _ => Err("a recursive call under a binder"),
         }
+    }
+
+    /// The type `body` under a binder of type `domain`, outside it. `None`
+    /// where it depends on the value bound, also when reduced: the motive of
+    /// an `if` is constant only then.
+    fn constant(&mut self, domain: Tm, body: Tm) -> Result<Option<Tm>, Refused> {
+        if let Some(ty) = outside(self.st, body) {
+            return Ok(Some(ty));
+        }
+        let saved = self.ctx.len();
+        let (x, var) = self.bind("t", domain);
+        let ty = terms::instantiate(self.st, body, var);
+        let ty = self.whnf(ty);
+        self.ctx.truncate(saved);
+        let ty = ty?;
+        Ok((!ty.any_var(self.st, &|y| y == x)).then_some(ty))
+    }
+
+    /// Whether `t` is a function whose body makes recursive calls.
+    fn binds_rec(&self, t: Tm) -> bool {
+        matches!(self.st.tm_view(t), View::Lam { body, .. } if has_rec(self.st, body))
+    }
+
+    /// Congruence through `t`, the definition `name` (`head`) at `args`, some
+    /// of them functions that make recursive calls, as the right side of
+    /// `Bool.and_then` is. Two functions are not equal because their results
+    /// are, so the equation is one of what `name` does with them.
+    fn binding(
+        &mut self,
+        t: Tm,
+        head: Tm,
+        name: &str,
+        args: Vec<Tm>,
+    ) -> Result<Option<Tm>, Refused> {
+        let saved = self.ctx.len();
+        let constant = self.over_results(head, &args);
+        self.ctx.truncate(saved);
+        if let Some((head, args)) = constant? {
+            return self.applied(head, &args);
+        }
+        let unfolded = self.kernel.unfold_head(self.st, &self.ctx, &t, name);
+        match unfolded.filter(|&u| u != t) {
+            Some(u) => self.cong(u),
+            None => Err("a recursive call under a binder"),
+        }
+    }
+
+    /// `head args` as a function of the arguments that make recursive calls,
+    /// and those arguments, where one that is a function is constant and
+    /// stands as its result: `Bool.and_then a (fun _ => b)` is
+    /// `(fun a b => Bool.and_then a (fun _ => b)) a b`. `None` where one uses
+    /// its argument.
+    fn over_results(&mut self, head: Tm, args: &[Tm]) -> Result<Option<(Tm, Vec<Tm>)>, Refused> {
+        let (mut call, mut binders, mut calls) = (head, vec![], vec![]);
+        for &a in args {
+            if !has_rec(self.st, a) {
+                call = mk::app(self.st, call, a);
+                continue;
+            }
+            let ty = self.infer_whnf(call)?;
+            let View::Pi { domain, .. } = self.st.tm_view(ty) else {
+                return Err("an application of a value that is not a function");
+            };
+            let (ty, result, of) = match self.st.tm_view(a) {
+                View::Lam { body, .. } => {
+                    let body = head_reduce(self.st, body);
+                    let function = self.whnf(domain)?;
+                    let View::Pi { domain, body: ty } = self.st.tm_view(function) else {
+                        return Err("a function of another type");
+                    };
+                    let (Some(result), Some(ty)) = (outside(self.st, body), outside(self.st, ty))
+                    else {
+                        return Ok(None);
+                    };
+                    (ty, result, Some(domain))
+                }
+                _ => (domain, a, None),
+            };
+            let (x, var) = self.bind("c", ty);
+            binders.push((x, ty));
+            calls.push(result);
+            let value = match of {
+                Some(domain) => mk::lam(self.st, domain, var),
+                None => var,
+            };
+            call = mk::app(self.st, call, value);
+        }
+        Ok(Some((bind_lams(self.st, &binders, call), calls)))
     }
 
     /// Congruence through an application `head args`, `head` with no
@@ -812,7 +913,7 @@ impl Cong<'_> {
             let pa = if a_sort == 0 { None } else { self.cong(a)? };
             let (a1, a2) = (self.with_rec(a, self.r1), self.with_rec(a, self.r2));
             if pf.is_some() || pa.is_some() {
-                let Some(beta) = outside(self.st, body) else {
+                let Some(beta) = self.constant(alpha, body)? else {
                     return Err("a recursive call's result in a type");
                 };
                 if self.sort(beta)? != 1 || (pa.is_some() && a_sort != 1) {
@@ -843,23 +944,24 @@ impl Cong<'_> {
     /// elimination, arm by arm. `None` when the recursive calls are
     /// elsewhere than in the arms.
     fn split(&mut self, head: Tm, ind: &str, args: &[Tm]) -> Result<Option<Tm>, Refused> {
-        let params = match ind {
-            "Bool" | "Nat" | "Int" => 0,
-            _ => match self.inductives.iter().find(|i| i.name == ind) {
-                Some(i) => i.params as usize,
-                None => return Ok(None),
-            },
-        };
-        // The recursor's telescope: parameters, motive, minors, major.
+        // The recursor's telescope: parameters, motive, minors, major. Its
+        // result is the motive at the major, which says where the motive is.
         let mut rty = self.infer_whnf(head)?;
         let mut count: usize = 0;
         while let View::Pi { body, .. } = self.st.tm_view(rty) {
             count += 1;
             rty = body;
         }
-        let Some(minors) = count.checked_sub(params + 2) else {
+        let (motive, at) = mk::spine(self.st, rty);
+        let View::Bound { i: after } = self.st.tm_view(motive) else {
             return Ok(None);
         };
+        let after = after as usize;
+        // a family with an index is not a type of values
+        if at.len() != 1 || after == 0 || after >= count {
+            return Ok(None);
+        }
+        let (params, minors) = (count - 1 - after, after - 1);
         let major_at = params + 1 + minors;
         if args.len() <= major_at {
             return Ok(None);

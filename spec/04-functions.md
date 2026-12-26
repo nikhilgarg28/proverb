@@ -1,5 +1,23 @@
 # 4. Functions
 
+## `needs` and `gives` are sugar
+
+`needs` and `gives` are sugar for a longer parameter list and a longer
+result list. They exist so that a program does not have to thread the same
+values through every call by hand. A call may leave an entry out, and the
+value is then found by its type, so an entry's type must be `Fungible`
+([fn.contract.entries](80-proposed-permissions-as-structs.md)). That is the
+only extra requirement on an entry. In every other regard the language
+treats an entry of `needs` as it treats a parameter, and an entry of `gives`
+as it treats a result.
+
+The two forms are consistent and not interchangeable. A function is called as it
+is declared: with `fn f(a: A) needs(b: B)` a call is `f(a)` or `f(a) # (b)`,
+and `f(a, b)` is an error. With `fn f(a: A, b: B)` it is the other way round.
+
+*(informative)* Some rules do not follow this yet. They are listed in
+[contracts-differ-from-parameters](../issues/contracts-differ-from-parameters.md).
+
 ## Declarations
 
 r[fn.decl]
@@ -125,6 +143,14 @@ each permission is found by exact type, with each named result
 gives for it. An explicit proof is attached to the returned expression
 with `#`.
 
+r[fn.contract.release]
+At an accessor return, a proof entry written as a closure binds one
+snapshot per mutable result, in result order. Each parameter has type
+`Snap<T>` for the corresponding `&mut T`. Shared results add no binder.
+The proof is applied to the arbitrary snapshots used to restore those
+places and checked against the guarantee at release. These names are
+local to the proof. They cannot be used by runtime code.
+
 r[fn.contract.final]
 In a `gives` block, `final!(x)` names the value that the `&mut` parameter `x`
 has when the function returns, and `x` alone names its value at entry.
@@ -183,7 +209,8 @@ The place an accessor yields must come from its caller. The result
 expression of an accessor body must be rooted in one of:
 
 - a parameter taken by `&` or `&mut`, or a part of one;
-- a constant, or a string or byte literal;
+- a constant, a static ([static.read](03-values-and-places.md)), or a string
+  or byte literal;
 - an alias of a place so rooted ([values.alias.result](03-values-and-places.md));
 - the place yielded by another accessor call whose borrowed arguments are
   themselves so rooted;

@@ -72,9 +72,7 @@ fn shape(s: &mut Shape, depth: u32, index: &dyn Fn(&Tm) -> Option<u32>) -> Optio
             .iter_mut()
             .enumerate()
             .try_for_each(|(j, (_, s))| shape(s, depth + j as u32, index)),
-        Shape::Enum { variants, .. } => variants
-            .iter_mut()
-            .try_for_each(|(_, s)| shape(s, depth, index)),
+        Shape::Named { args, .. } => args.iter_mut().try_for_each(|t| rewrite(t, depth, index)),
     }
 }
 
@@ -146,9 +144,7 @@ fn visit_shape(s: &Shape, k: u32, go: &mut dyn FnMut(&Tm, u32) -> Option<()>) ->
             .iter()
             .enumerate()
             .try_for_each(|(j, (_, s))| visit_shape(s, k + j as u32, go)),
-        Shape::Enum { variants, .. } => {
-            variants.iter().try_for_each(|(_, s)| visit_shape(s, k, go))
-        }
+        Shape::Named { args, .. } => args.iter().try_for_each(|t| go(t, k)),
     }
 }
 
@@ -192,23 +188,12 @@ mod tests {
     }
 
     #[test]
-    fn cases_include_payload_shapes_and_arm_binders() {
+    fn cases_include_their_shape_and_arm_binders() {
         let term = |ty, argument, result, arm| Tm::Cases {
             u: 1,
-            s: Shape::Enum {
+            s: Shape::Named {
                 name: "E".into(),
-                variants: vec![(
-                    "A".into(),
-                    Shape::Record {
-                        name: "A".into(),
-                        fields: vec![(
-                            "field".into(),
-                            Shape::Scalar {
-                                r#type: Box::new(ty),
-                            },
-                        )],
-                    },
-                )],
+                args: vec![ty],
             },
             t: Box::new(argument),
             r: Box::new(result),

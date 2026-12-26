@@ -1,0 +1,76 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+struct After<T> { a: u8, b: T }
+
+struct Word { a: u8, b: usize }
+
+struct At<T, const A: usize> { v: T }
+
+struct Line { n: u32 }
+
+enum Opt { None, Some(bool) }
+
+#[plain]
+enum Tagged<T> { Empty, Full(T) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+#[intrinsic(align_of)]
+fn query<T: ?Discard>() -> (result: val usize);
+
+fn main() -> (result: val usize; pf: @2eecd6f0) {
+    var n: usize;
+    n := query<At<u8, 0>>();
+    return (copy n; Eq.refl.{1} Nat 1)
+}
+
+@dbe45ed5 := Layout.field 9223372036854775807 (Layout.placed 0 0 Bool.false) (Layout.scalar 9223372036854775807 0)
+@bd29c7c4 := Layout.whole 9223372036854775807 @dbe45ed5
+@408be2c3 := Layout.aligned 9223372036854775807 0 @bd29c7c4
+@8f800b77 := Layout.align 9223372036854775807 @408be2c3
+@2eecd6f0 := Eq.{1} Nat @8f800b77 1

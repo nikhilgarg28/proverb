@@ -1,0 +1,14 @@
+{
+  "question": "The same for a `match` arm and a `break`?",
+  "spec": [
+    "elab.loop.writes",
+    "elab.join"
+  ],
+  "rfc": "0132",
+  "issue": "issues/loop-forgets-writes-that-leave.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn small(m: u32) needs(@(m < 2)) { let _m = m; }\n\nfn f(o: Option<u32>, b: bool) -> u32 {\n    let mut m = 0u32;\n    loop {\n        small(m);\n        match o {\n            Some(_) => { if b { m = 9; break; } }\n            None => {}\n        }\n    }\n    m\n}\n"
+  }
+}

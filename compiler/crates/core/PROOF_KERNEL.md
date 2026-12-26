@@ -456,11 +456,11 @@ are not silently instantiated, including a quantified result returned by a
 zero-argument trait member. Ordinary declared member parameters remain distinct
 from binders inside their results.
 
-Universals over propositions (`forall |p: Prop| ...`) are represented. Universals
-over proof values (`forall |h: @P| ...`) remain explicitly unsupported until
-source quantifier provenance follows proof-domain facts through the search
-context; their kernel representation alone cannot distinguish them from an
-implication. Existential library propositions remain work. An unannotated proof
+Universals over propositions (`forall |p: Prop| ...`) are represented. A universal
+over a proof value (`forall |h: @P| ...`) can use the evidence in its
+codomain, for example as the bounds argument of a read. A constant
+codomain remains unsupported because the resulting kernel term alone
+cannot distinguish the quantifier from an implication. Existential library propositions remain work. An unannotated proof
 closure has mathematical parameter types, but reading a structural model field
 inside it still needs an explicit `ModelOf<...>` annotation for source provenance.
 The native tests and actual-kernel corpus check dependent typing and emitted

@@ -201,8 +201,8 @@ logic fn auth_has<a: ArenaId, s: Set<Nat>, i: Nat>()
 struct Handle<a: ArenaId> { idx: u32, deed: Live(a, idx) }       // move-only: it owns its slot
 
 struct Arena<a: ArenaId, T> {
-    slots: Vec<Option<T>>,
-    free: Vec<u32>,
+    slots: Vec<Option<T>, Malloc>,
+    free: Vec<u32, Malloc>,
     vals: Map<Nat, ModelOf<T>>,                                  // logical: live keys and what each holds
     auth: Deed<AuthSet>(a.asset, auth(vals.keys())),
     live: @(forall |i: Nat| vals.has(i) ==> i < slots.len() && slots[i] === Some(vals[i])),

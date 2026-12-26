@@ -1,0 +1,91 @@
+use std::cmp::Ordering;
+use std::result::Result;
+use std::slice::SliceOrder;
+use std::test::{TestResult, expect};
+
+#[test]
+fn sort_certifies_last_match_and_insertion() -> TestResult {
+    let mut data = [4u32, 2u32, 1u32, 2u32];
+    let view = &mut data[..];
+    view.sort();
+    let hit = 2u32;
+    let miss = 3u32;
+    let last = view.binary_search(&hit);
+    let cut = view.binary_search(&miss);
+    expect(last == Ok(2) && cut == Err(3))
+}
+
+#[test]
+fn overlapping_copy_reads_original_elements() -> TestResult {
+    let mut data = [1u32, 2u32, 3u32, 4u32];
+    data[..].copy_within(0..3, 1);
+    expect(data[0] == 1 && data[1] == 1 && data[2] == 2 && data[3] == 3)
+}
+
+struct Falling {}
+
+impl SliceOrder<u32> for Falling {
+    fn compare(&mut self, a: &u32, b: &u32) -> Ordering {
+        b.cmp(&a)
+    }
+}
+
+// Says that every element comes before every other one.
+struct Inconsistent {}
+
+impl SliceOrder<u32> for Inconsistent {
+    fn compare(&mut self, _a: &u32, _b: &u32) -> Ordering {
+        Ordering::Less
+    }
+}
+
+// Scrambled values below 16, so that most of them repeat.
+fn scrambled() -> [u32; 100] {
+    let mut data = [0u32; 100];
+    let mut seed = 7u32;
+    let mut i = 0usize;
+    while i < data.len() {
+        seed = seed.wrapping_mul(1103515245u32).wrapping_add(12345u32);
+        data[i] = (seed / 65536u32) % 16u32;
+        i += 1;
+    }
+    data
+}
+
+fn same_prefix(a: &[u32], b: &[u32], n: usize) -> bool {
+    let mut i = 0usize;
+    while i < n {
+        if i >= a.len() || i >= b.len() || a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// Every length up to 100 gives heaps with a last parent of either kind.
+// The insertion sort is the reference for what each result holds.
+#[test]
+fn unstable_sorts_agree_with_the_stable_sort() -> TestResult {
+    let start = scrambled();
+    let mut n = 0usize;
+    let mut ok = true;
+    while n <= 100 {
+        let next = n + 1;
+        let mut want = start;
+        want[..n].sort();
+        let mut natural = start;
+        natural[..n].sort_unstable();
+        let mut down = start;
+        down[..n].sort_unstable_by(Falling {});
+        down[..n].reverse();
+        let mut mixed = start;
+        mixed[..n].sort_unstable_by(Inconsistent {});
+        mixed[..n].sort();
+        ok = ok && same_prefix(&natural[..], &want[..], 100)
+            && same_prefix(&down[..], &want[..], 100)
+            && same_prefix(&mixed[..], &want[..], 100);
+        n = next;
+    }
+    expect(ok)
+}

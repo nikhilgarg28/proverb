@@ -1,0 +1,27 @@
+//~ question: Can a fact read the fields of two runtime types that contain each other?
+//~ spec: types.group, types.group.snapshot, core.decl.inductive.group
+//~ rfc: 0127
+
+use std::boxed::Box;
+
+#[derive(!Discard)]
+enum Expr {
+    Lit(u32),
+    Block(Box<Statement, Malloc>, Box<Expr, Malloc>),
+}
+
+#[derive(!Discard)]
+struct Statement {
+    line: u32,
+    value: Option<Box<Expr, Malloc>>,
+}
+
+fn empty(line: u32) -> (s: Statement) gives(@(s.line === line), @(s.value === None)) {
+    Statement { line, value: None }
+}
+
+fn literal(x: u32) -> (e: Expr) gives(@(e === Expr::Lit(x))) {
+    Expr::Lit(x)
+}
+
+fn main() {}

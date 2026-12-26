@@ -1,0 +1,53 @@
+//~ question: May an implementation's law name a member of its `where` bound's trait through its own associated type?
+//~ spec: gen.trait.laws, gen.impl
+
+use std::perm::Charter;
+use std::proof::Goal;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+trait Ledger where Self::Part: Charter {
+    type Part;
+    logic fn ok(x: Self::Part) -> Prop;
+    logic fn keep(x: Self::Part, y: Self::Part, h: @(Self::ok(<Self::Part as Charter>::join(x, y)))) -> @(Self::ok(x));
+}
+
+struct Book {}
+
+impl Ledger for Book {
+    type Part = Piece;
+    logic fn ok(x: Piece) -> Prop { x === x }
+    logic fn keep(x: Piece, y: Piece, h: @(Self::ok(<Self::Part as Charter>::join(x, y)))) -> @(Self::ok(x)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::ok)).check()
+    }
+}
+
+fn main() {}

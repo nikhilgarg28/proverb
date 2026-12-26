@@ -1,0 +1,11 @@
+//~ question: Does an equation between two `Int` terms leave a proposition about `Nat` as it is, so that a fact stated with the `Int` term does not prove it?
+//~ spec: logic.eq.replace
+
+use std::proof::Goal;
+
+logic fn back(k: Nat, n: Nat, d: @(n !== 0), s: @((k + 1) * ((n - 1) + 1) === k * ((n - 1) + 1) + ((n - 1) + 1))) -> @((k + 1) * n === k * n + n) {
+    let e: @((n - 1) + 1 === n) = _;
+    prove!(_) by |g: Goal| g.substitute().check() //~ error[P0312]: the strategy found no proof
+}
+
+fn main() {}

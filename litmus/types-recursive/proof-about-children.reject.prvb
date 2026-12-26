@@ -1,0 +1,15 @@
+//~ question: May a proof field of a struct that holds itself be about its own children?
+//~ spec: types.snapshot.recursive.proof
+//~ rfc: 0108
+
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Pair {
+    value: u32,
+    left: Option<Box<Pair, Malloc>>,
+    right: Option<Box<Pair, Malloc>>,
+    same: @(left === right), //~ error[P0291]: `same` is about parts that contain `Pair` itself
+}
+
+fn main() {}

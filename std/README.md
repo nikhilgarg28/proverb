@@ -9,7 +9,8 @@ names need no import is the table of `mod.prelude`.
 Declare a single-file module in [lib.prvb](lib.prvb) and put its contents
 in `std/<module>.prvb`. The generator keeps `prim.template` and
 `range.template` beside their generated files. The two blocks of
-`std::iter` share a directory and have explicit paths in the crate root.
+`std::iter`, `std::ascii` and `std::num` share a directory each and have
+explicit paths in the crate root.
 
 ## What is here
 
@@ -22,10 +23,16 @@ in `std/<module>.prvb`. The generator keeps `prim.template` and
 | `lifetime` | Opaque `Lifetime`, shared `Ref`, borrowed `Alive`, copy reads and shared accessors |
 | `ops` | `assert` |
 | `test` | Consuming test reports, unit and Result conversions, and the Boolean `expect` helper |
-| `prim` | Integer methods generated from `prim.template` |
+| `prim` | Integer methods and the Boolean total order |
 | `perm` | Checked `Charter` laws, opaque assets, and primitive shares |
 | [`iter`](iter/README.md) | Lazy adapters and consumers over `Iterator::next`, plus the owning conversion `Consume::into_iter`, publicly re-exported as `std::IntoIterator` |
-| `mem`, `alloc`, `vec`, `boxed`, `text`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
+| [`ascii`, `num`](num/README.md) | ASCII classes and case of bytes and byte slices, and integers read from bytes |
+| `slice` | [Borrowed slice signatures](../spec/slice.md), bounds predicates, shared and exclusive loans, checked writes and exact partitions |
+| `array` | [Array reference iterators, ranges and borrowed steps](../spec/array.md) |
+| [`mem`](mem.prvb) | Layout queries, replacement, exchange and conversions through a shared representation |
+| [`heap`](heap/heap.prvb), [`alloc`](alloc.prvb) | Typed cells and runs, allocation, carving and return |
+| [`boxed`](boxed.prvb), [`vec`](vec.prvb) | Linear containers, mutable access and storage reuse |
+| `text`, `hash`, `fmt` | Planned modules |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by
 `mod.std.builtin`. What the other modules will declare waits on the
@@ -34,6 +41,92 @@ until it is written, the compiler finds those names in their modules with
 no declaration (`PLANNED` in `compiler/crates/resolve/src/names.rs`,
 [issues/compiler-reads-std.md](../issues/compiler-reads-std.md)), so that
 programs import them from where they will be.
+
+## Converting values and reusing storage
+
+[`std::mem::representation`](representation.prvb) supplies
+`convert<R, T, U>(x)`. The caller proves
+`U::accepts(T::encoded(snap!(x)))`. A type can expose a lemma or a
+constructor that discharges this from a simpler precondition. The
+[checked client](../compiler/crates/elab/tests/representation.prvb)
+uses a nonzero word and preserves a function-valued history.
+
+* The source implements `Encode<R>`. It moves the actual representation
+  out and proves the snapshot agrees with its logical description.
+* The destination implements `Decode<R>` and `Encode<R>`. Its decoder
+  consumes that representation, restores any proof fields and proves
+  that encoding the result describes the same representation. A linear
+  holding must travel in the value. A proof about its snapshot cannot
+  supply it.
+* Choose R to express what must survive. Equality in R alone says
+  nothing about padding or the physical layout of a struct.
+
+For IEEE floats, use `u32` as the representation for `f32` and `u64`
+for `f64`. The [word codecs](../compiler/crates/testkit/tests/source-runs/word-codecs.prvb)
+preserve every bit, including signed zero and NaN payloads. Calling
+`to_bits()` on a float snapshot gives the matching unsigned snapshot.
+`TotalDecode` provides the destination proof for every word.
+
+```proverb
+use std::mem::representation::{Encode, TotalDecode, convert};
+
+let bits = 0x7fc01234u32;
+let legal = f32::accepts_all(u32::encoded(snap!(bits)));
+let x = convert<u32, u32, f32>(bits) # (legal);
+```
+
+`std::boxed::convert_box<R, T, U, A>(b)` converts the payload in the
+same allocation. Supply the destination proof above for `Box::value`,
+plus equal size and alignment. For user-defined types the layout queries
+are opaque. The [Box client](../compiler/crates/testkit/tests/representation-box.prvb)
+compares `size_of` and `align_of` and calls the function in the branch
+where both equalities hold. The checks belong to the caller. The helper
+takes the old value, converts it and writes the result with `fill`.
+It does not promise a zero-instruction cast.
+
+For other conversions, `into_parts` returns the value and a vacant box.
+Use `fill` for a new value of equal size and alignment, or `release` to
+return the vacancy to the original allocator.
+
+An empty Vec supports `retype_empty<U>()` for equal element widths and
+a destination alignment no stricter than the original. Both paths keep
+the original allocator receipt private. Neither requires a new allocation
+to change the type.
+
+## Returning storage to an allocator
+
+`Raw<a, n>` keeps the pointer, its location proof, the bytes, a linear
+receipt and the proof `paired` that the receipt and bytes agree on alignment.
+The indices already require the same base and length. The receipt holds
+the machine's original birth record. Keep it while carving the bytes into
+cells. A full set of empty cells and the matching `Spent` recover the bytes.
+
+When unpacking a raw allocation, keep `paired` in scope. Reconstruct it
+with `Raw { ptr, at, bytes, ticket, paired: _ }` after proving the returned
+bytes kept their alignment. The standard carving and return operations
+give this equality. The proof and receipt are erased. Box and Vec carry
+both internally. Callers of those containers need no additional arguments.
+An empty synthetic allocation returns through `forget_nothing`.
+
+## Sharing a Heap cell and changing its type
+
+`halves(grant)` gives two read grants for the same slot. Each works with
+`p.via(&g)`. The grants can travel independently through `range`, `join`,
+`split_at` and `single`. The library tracks each cell’s side privately,
+so joining adjacent ranges does not require their sides to match.
+Use `whole(l, r)` in either order with a proof of `l.slot === r.slot`.
+Only the full grant supports mutation, taking the value or changing
+the cell’s type.
+
+The [cell example](../compiler/crates/testkit/tests/source-runs/half-reads.prvb)
+reads twice and then calls `convert_at<u32, u32, f32>(a, grant, p, old)`.
+The type arguments select the representation, source and destination.
+The caller establishes that the pointer addresses the grant, that the
+slot holds the snapshot `old`, that the decoder accepts the encoding
+and that both layouts have equal size and alignment. The method takes
+the actual value, retypes the empty cell and installs the decoded value.
+It returns the new pointer, the decoded snapshot and a full grant for
+the same location. The original allocation receipt stays with the caller.
 
 ## Logical equality
 
@@ -84,8 +177,14 @@ and requires its own guarantee on each component.
   gap is listed in the issue above: a missing contract promises less, and
   is never trusted.
 - **Generated files.** `cargo xtask std` generates the `prim.prvb` module
-  from `prim.template`.
-  Edit the template; `cargo xtask check` checks the generated files.
+  from `prim.template`, the Boolean implementations in `prim-bool.template` and
+  the methods only `u8` has in `prim-u8.template`.
+  Tuple comparison uses `tuple/order.template` for the logical laws and
+  `tuple/compare.template` to prove the direction of each runtime
+  comparison.
+  The helpers compare borrowed components in order and inspect the last
+  component only if the prefix compared equal. `cargo xtask check` checks
+  the generated files.
 - **Built in.** Manifest builds load the embedded crate from `lib.prvb` and
   follow its module declarations. The primitive inherent implementations
   share the `std::prim` module. `proverb typecheck --std std` checks

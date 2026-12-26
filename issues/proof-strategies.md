@@ -143,3 +143,40 @@ fn f(h: @(forall |i: Nat| i < 5 ==> i < 9)) {
 ```
 
 `h(3, _)` works. Until this does, bind the premise with `let` first.
+
+### 2026-12-24, structs and tuples in a strategy
+
+A step failed on most goals that read a field of a run-time struct or of a
+tuple. Core reads a field by its name from a variable, and a step puts a call
+where a variable was, as in `same(p).len`. Now the steps work on structs as the
+kernel has them, nested pairs and projections of any term, and what they leave
+to `check` and to the errors is written with the field names again.
+
+The model of a run-time struct or enum, `ModelOf<S>`, is written out in the
+same way. So `search` also proves a goal about an enum in a field from what is
+known of the field, such as `pen_grey(p) === 0` from
+`p.shade === Shade::Plain`.
+
+What stays open, all of it about finding a proof, so no program is wrongly
+accepted:
+
+- `search` doesn't open a call under a field inside arithmetic. With
+  `h: @(pair(a, b).0 + 1 === n)`, `g.search(names!(pair))` doesn't prove
+  `a + 1 === n`, and `g.learn(names!(pair)).check()` does. A logical struct
+  behaves the same.
+- `search` takes the values for a `forall` from calls, so
+  `forall |p: Span| p.from === n`, which has none, is not used. `h(p)` works.
+- `search` doesn't try the values of a `bool` or an enum parameter: from
+  `p(true)` and `p(false)` it doesn't find `p(b)`. An `if b` around two proofs
+  works.
+- An error writes a field of a logical struct as `match p { .. }`.
+
+### 2026-12-26, `matches!` on a snapshot
+
+With `s, t: Snap<E>` for an enum `E`, `e: @(s === t)` and
+`h: @(matches!(t, E::Yes(_)))`, `g.search(names!())` proves
+`matches!(s, E::Yes(_))`. `g.substitute().check()` and `_` don't, and the error
+writes the goal as `..`. With `ModelOf<E>` in place of `Snap<E>`,
+`g.substitute().check()` proves it. Such a `matches!` was refused (P0300) until
+the snapshot types of RFC 0108 were built, so nothing worked before that stopped
+working.
