@@ -5550,14 +5550,20 @@ impl Types<'_> {
                     K::Model(inner) => &**inner,
                     _ => &**base,
                 };
-                let ty = match place.kind {
-                    K::Final(x) => self.final_snapshot(place, x, s)?.0,
+                // of an element, as `xs[i].len()`, the type is its snapshot's
+                let element = self.element_snapshot(place, s)?;
+                let ty = match (&element, &place.kind) {
+                    (Some((ty, _)), _) => *ty,
+                    (_, K::Final(x)) => self.final_snapshot(place, *x, s)?.0,
                     _ => place.ty,
                 };
                 match self.d.ty(ty) {
                     t::Ty::Array { len, .. } => Ok(len_tm(len)),
                     ty @ (t::Ty::Slice(_) | t::Ty::Str) => {
-                        let at = self.snapshot(place, s)?;
+                        let at = match element {
+                            Some((_, at)) => at,
+                            None => self.snapshot(place, s)?,
+                        };
                         let e_ty = if let t::Ty::Slice(elem) = ty {
                             self.snapshot_type(e.node, *elem)?
                         } else {
@@ -8874,26 +8880,47 @@ impl Types<'_> {
         // binders) and calls with written evidence on the normal path.
         if self.env.list_get.as_deref() == Some(path)
             && let [list, index] = args
-            && let Some((place, ty)) = match &list.kind {
-                t::ExprKind::Model(place) if !self.rooted_in_binder(place, s) => {
-                    Some((&**place, place.ty))
-                }
-                t::ExprKind::Final(x) => Some((list, self.final_snapshot(list, *x, s)?.0)),
-                _ => None,
-            }
             && matches!(needs, [t::Entry::Hole])
+            && let Some((ty, base)) = match &list.kind {
+                t::ExprKind::Model(place) if !self.rooted_in_binder(place, s) => {
+                    match self.d.ty(place.ty) {
+                        t::Ty::Array { .. } | t::Ty::Slice(_) => {
+                            Some((place.ty, self.snapshot(place, s)?))
+                        }
+                        _ => None,
+                    }
+                }
+                t::ExprKind::Final(x) => Some(self.final_snapshot(list, *x, s)?),
+                // an element of an element, as in `xs[i][j]`
+                _ => self.element_snapshot(list, s)?,
+            }
             && let Some((elem, len)) = match self.d.ty(ty) {
                 t::Ty::Array { elem, len } => Some((*elem, Some(len_tm(len)))),
                 t::Ty::Slice(elem) => Some((*elem, None)),
                 _ => None,
             }
         {
-            let base = self.snapshot(place, s)?;
             let i = self.term(index, s)?;
             let value = self.element(e.node, elem, len, base, i, s)?;
             return Ok(Some((elem, value)));
         }
         Ok(None)
+    }
+
+    /// The type and snapshot of `e` where it is an element of a run-time
+    /// array or slice, as logic writes one ([`Self::index_snapshot`]).
+    fn element_snapshot(&self, e: &t::Expr, s: &mut Scope) -> R<Option<(t::TyId, c::TmTree)>> {
+        match &e.kind {
+            t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+            } => self.index_snapshot(e, self.d.path_of(callee.item), args, needs, s),
+            t::ExprKind::Model(place) | t::ExprKind::Use { place, .. } => {
+                self.element_snapshot(place, s)
+            }
+            _ => Ok(None),
+        }
     }
 
     /// The snapshot of the element at `i`, of type `elem`, of an array or
