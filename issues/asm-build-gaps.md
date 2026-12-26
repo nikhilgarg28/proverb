@@ -82,6 +82,10 @@ and falls short of a rule or an example.
    - Reads of a register as a signed number, a `bool` or a `char` are not built.
    - `movzx8` and the other instructions without a form for a constant accept one, and the assembler
      refuses the line. That goes with `operand!`, as in 1.
+9. **Facts with a condition.** The search uses `p ==> r + 1 === n` where the goal is its conclusion. It
+   does not use it as a step of an arithmetic proof unless `p` stands in scope as written, though it
+   splits an `||` for that. This is so in all code. So a contract of an instruction says what happens
+   where a number wraps by one equation, as `add` and `inc` do, or by an `||`, as `dec` and `loop_` do.
 
 ## Verification
 

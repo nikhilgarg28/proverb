@@ -11695,10 +11695,10 @@ fn main() { }
 fn an_if_on_cfg_in_asm_code_is_no_jump() {
     let w = Workspace::new();
     let imports = "use foundation::arch::x86_64::{inc, jmp, mov};\n";
-    let main = "fn main() -> u32 { if f(41) == 42 { 42 } else { 1 } }\n";
+    let main = "fn main() -> u32 { if f(40) == 42 { 42 } else { 1 } }\n";
     let program = |code: &str| {
         format!(
-            "{imports}fn f(x: u64) -> (r: u64) needs(@(x < 100)) gives(@(r === x + 1)) {{
+            "{imports}fn f(x: u64) -> (r: u64) needs(@(x < 100)) gives(@(r === x + 2)) {{
     asm x86_64 [rax = x] {{
         {code}
         rax.get()
@@ -11713,7 +11713,7 @@ fn an_if_on_cfg_in_asm_code_is_no_jump() {
             "if cfg!(target_arch = \"x86_64\") {
             let acc = &mut rax;
             inc(&mut acc);
-            if !cfg!(true) { jmp('missing); } else if cfg!(true) { mov(&mut rcx, 7); }
+            if !cfg!(true) { jmp('missing); } else if cfg!(true) { inc(&mut acc); }
         } else {
             mov(&mut acc, 0);
         }",
@@ -11732,7 +11732,7 @@ fn an_if_on_cfg_in_asm_code_is_no_jump() {
         "main.ll",
     ]));
     let ir = std::fs::read_to_string(w.0.join("main.ll")).unwrap();
-    assert!(ir.contains(r"inc rax\0Amov rcx, 7"), "{ir}");
+    assert!(ir.contains(r"inc rax\0Ainc rax"), "{ir}");
     for (code, message) in [
         (
             "if cfg!(true) { let acc = &mut rax; inc(&mut acc); } inc(&mut acc);",

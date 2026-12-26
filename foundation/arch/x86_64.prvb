@@ -429,8 +429,8 @@ fn inc<D: General>(d: &mut Gpr<D>)
         @(matches!(final!(g), Flag::Set(_))),
         @(matches!(final!(o), Flag::Set(_))),
         @(matches!(final!(p), Flag::Set(_))),
-        @(d.get() < 18446744073709551615 ==> final!(d).get() === d.get() + 1),
-        @(d.get() === 18446744073709551615 ==> final!(d).get() === 0),
+        // the result is zero exactly where it wraps
+        @(final!(d).get() + num(final!(z).get()) * 18446744073709551616 === d.get() + 1),
         @(final!(z).get() ==> final!(d).get() === 0),
         @(!final!(z).get() ==> 0 < final!(d).get()),
         @(final!(g).get() ==> 9223372036854775808 <= final!(d).get()),
@@ -449,8 +449,8 @@ fn dec<D: General>(d: &mut Gpr<D>)
         @(matches!(final!(g), Flag::Set(_))),
         @(matches!(final!(o), Flag::Set(_))),
         @(matches!(final!(p), Flag::Set(_))),
-        @(0 < d.get() ==> final!(d).get() + 1 === d.get()),
-        @(d.get() === 0 ==> final!(d).get() === 18446744073709551615),
+        @((0 < d.get() && final!(d).get() + 1 === d.get())
+            || (d.get() === 0 && final!(d).get() === 18446744073709551615)),
         @(final!(z).get() ==> final!(d).get() === 0),
         @(!final!(z).get() ==> 0 < final!(d).get()),
         @(final!(g).get() ==> 9223372036854775808 <= final!(d).get()),
@@ -638,8 +638,8 @@ fn loop_(to: Label) -> (taken: bool)
     gives(
         @(matches!(final!(n), Gpr::Set(_))),
         @(final!(n).get() < 18446744073709551616),
-        @(0 < n.get() ==> final!(n).get() + 1 === n.get()),
-        @(n.get() === 0 ==> final!(n).get() === 18446744073709551615),
+        @((0 < n.get() && final!(n).get() + 1 === n.get())
+            || (n.get() === 0 && final!(n).get() === 18446744073709551615)),
         @(taken ==> 0 < final!(n).get()),
         @(!taken ==> final!(n).get() === 0),
     );
