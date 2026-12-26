@@ -4199,6 +4199,53 @@ fn specialized_projection_selects_only_the_matching_issuer_interface() {
 }
 
 #[test]
+fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
+    use c::tree::{app, apps, bound, c, pi, var};
+    let env = Env::empty(64);
+    let carrier = app(c("List", &[]), var("Self"));
+    let interface = Interface {
+        name: "Bag.interface".into(),
+        params: vec!["Self".into(), "Item".into()],
+        members: vec![
+            ("empty".into(), carrier.clone()),
+            ("add".into(), pi(var("Item"), carrier)),
+            // its type names an earlier member and a parameter
+            (
+                "law".into(),
+                pi(
+                    var("Item"),
+                    apps(var(&logic::field_var("add")), [bound(0), var("Self")]),
+                ),
+            ),
+        ],
+        wheres: vec![],
+        supers: vec![],
+        families: BTreeMap::new(),
+        projections: Default::default(),
+        assocs: vec![],
+        defaults: BTreeMap::new(),
+        laws: BTreeSet::from(["law".into()]),
+    };
+    // An argument may name another parameter, and a binder of the caller.
+    for args in [[var("Item"), var("Self")], [bound(0), c("Nat", &[])]] {
+        for at in 0..interface.members.len() {
+            let witness = app(var("dict"), bound(1));
+            let expected = logic::project_field(
+                &env,
+                (&interface.name, &interface.params),
+                &interface.members,
+                &[false, false, true],
+                &args,
+                at,
+                witness.clone(),
+            );
+            let read = interface.projection(&env, &args, at, witness);
+            assert_eq!(read, expected, "member {at}");
+        }
+    }
+}
+
+#[test]
 fn semantic_equality_specializes_only_the_carrier_level() {
     use c::tree::{app, c};
     let d = logical_adt(false);
