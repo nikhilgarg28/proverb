@@ -83,6 +83,9 @@ predate numbered RFCs without changing their status.
 | [142-proposed-asm-memory-operands](142-proposed-asm-memory-operands.md) | How the core writes a variable or stack data as an operand of an instruction (RFC 0142, accepted, not built) |
 | [149-proposed-asm-borrowed-memory](149-proposed-asm-borrowed-memory.md) | Addresses, and memory behind a borrow as an operand of an instruction (RFC 0149, accepted, not built) |
 | [153-proposed-asm-parts](153-proposed-asm-parts.md) | Parts of registers, and addresses as numbers, as arguments of instructions (RFC 0153, accepted, not built) |
+| [134-proposed-threads](134-proposed-threads.md) | Threads, atomics, locks, shared statics, `Send`, and types that can't own themselves (RFC 0134, proposed) |
+| [150-proposed-waiting-and-fibers](150-proposed-waiting-and-fibers.md) | Waiting, fibers, groups, cancelling and `select` (RFC 0150, proposed) |
+| [151-proposed-runtimes-and-io](151-proposed-runtimes-and-io.md) | Runtimes of one's own, std's I/O, and simulation (RFC 0151, proposed) |
 | [136-proposed-places-with-proofs](136-proposed-places-with-proofs.md) | Tuples of places that carry proofs (RFC 0136, accepted, not built) |
 | [138-proposed-constants](138-proposed-constants.md) | Constants in modules, functions, implementations and traits, and as text (RFC 0138, accepted, being built) |
 | [139-proposed-named-allocators](139-proposed-named-allocators.md) | Allocators named by their types, with no global one (RFC 0139, accepted, not built) |
