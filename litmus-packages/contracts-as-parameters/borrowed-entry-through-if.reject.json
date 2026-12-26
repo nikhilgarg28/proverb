@@ -1,0 +1,16 @@
+{
+  "question": "Can a `let` name a borrowed entry that the branches of an `if` give?",
+  "spec": [
+    "fn.contract.tail"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\nstruct Held { x: u32, a: Abort }\nfn look(h: &Held) -> (x: &u32) gives(&Abort) { h.x # (h.a) }\nfn f(c: bool, g: &Held, h: &Held) -> u32 {\n    let x # _a = if c { look(&g) } else { look(&h) };\n    x\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a borrowed entry does not leave"
+  }
+}
