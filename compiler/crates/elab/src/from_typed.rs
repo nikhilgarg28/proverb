@@ -8436,8 +8436,8 @@ impl Types<'_> {
                     "ref.deref"
                         | "ref_mut.deref_mut"
                         | "ref_mut.freeze"
-                        | "own.get"
-                        | "own.get_mut"
+                        | "foreign.get"
+                        | "foreign.get_mut"
                         | "c.str.from_bytes"
                         | "c.str.first_bytes"
                 ) && f.attrs.trusted

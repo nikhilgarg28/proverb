@@ -18,7 +18,7 @@ struct LinTok { _seal: () }
 struct Wire { left: bool, right: bool }
 
 #[linear]
-struct Own<T: ?Foreign> { pointer: Ptr<T>, now: Nat, more: bool }
+struct Foreign<T: ?Foreign> { pointer: Ptr<T>, now: Nat, more: bool }
 
 struct list { %rest: Nat }
 
@@ -71,7 +71,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[c_abi]
-fn external(a: Own<list>) -> (result: val Own<list>) {
+fn external(a: Foreign<list>) -> (result: val Foreign<list>) {
     return (move a)
 }
 

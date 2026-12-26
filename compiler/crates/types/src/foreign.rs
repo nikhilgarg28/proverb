@@ -18,7 +18,7 @@ fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diag
             .help("remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values")
     } else {
         d.note("the rule applies to every defined extern function; no validation checks are inserted")
-            .help("C passes plain values, `extern` structs, `Own`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
+            .help("C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
     }
 }
 pub(crate) struct Values<'a> {
@@ -127,7 +127,7 @@ impl<'a> Values<'a> {
             }
             // nothing is said about how one lies in memory (`foreign.result`)
             (_, Kind::Adt(id, _)) if self.tagged(id).is_some() => Err(format!(
-                "`{}` crosses only as a result, and only an `Option` of a `Ptr`, a `Box` or an `Own` is one pointer in C",
+                "`{}` crosses only as a result, and only an `Option` of a `Ptr`, a `Box` or a `Foreign` is one pointer in C",
                 self.show(t)
             )),
             // the pointer that it holds (`foreign.own.cross`)
@@ -140,7 +140,7 @@ impl<'a> Values<'a> {
                     d.name
                 )),
                 // the pointer that it holds (`foreign.own.cross`)
-                _ if Some(id) == self.sigs.own_adt => {
+                _ if Some(id) == self.sigs.foreign_adt => {
                     match self.c_text(interner.global_list(args)[0]) {
                         true => Err("a `CStr` crosses only behind `&`".into()),
                         false => Ok(()),
@@ -217,7 +217,7 @@ impl<'a> Values<'a> {
     fn pointer(&self, t: Ty) -> bool {
         match self.sigs.interner.global_kind(t) {
             Kind::Std(Std::Ptr, _) => true,
-            Kind::Adt(id, _) => [self.sigs.own_adt, self.sigs.box_adt].contains(&Some(id)),
+            Kind::Adt(id, _) => [self.sigs.foreign_adt, self.sigs.box_adt].contains(&Some(id)),
             _ => false,
         }
     }
@@ -252,8 +252,8 @@ impl<'a> Values<'a> {
             Kind::Adt(id, args) if let Some((name, _)) = self.tagged(id) => {
                 join(name, interner.global_list(args))
             }
-            Kind::Adt(id, args) if Some(id) == self.sigs.own_adt => {
-                join("Own", interner.global_list(args))
+            Kind::Adt(id, args) if Some(id) == self.sigs.foreign_adt => {
+                join("Foreign", interner.global_list(args))
             }
             // the allocator is no part of the name, so two of them clash
             Kind::Adt(id, args) if Some(id) == self.sigs.box_adt => {
