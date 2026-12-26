@@ -330,12 +330,16 @@ pub(crate) struct ImportIndex {
     /// the module-level globs, each an error once the names its module
     /// uses are known
     pub(crate) globs: Vec<Glob>,
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_sets")]
     pub(crate) method_traits: HashMap<ModuleId, HashSet<ItemId>>,
     /// In a module with a spec, the traits of `method_traits` that only
     /// imports written inside an implementation bind: no candidates for
     /// member lookup in the spec (`mod.spec.closed`, RFC 0051)
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_sets")]
     pub(crate) implementation_traits: HashMap<ModuleId, HashSet<ItemId>>,
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_set")]
     pub(crate) public_items: HashSet<ItemId>,
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_set")]
     pub(crate) public_modules: HashSet<ModuleId>,
     /// each module-level entry that can go unused, by leaf (U1)
     pub(crate) notes: Vec<Option<ImportNote>>,

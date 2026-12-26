@@ -619,7 +619,7 @@ pub struct Sigs {
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
     /// The traits that require themselves (`core.check.trait.acyclic`):
     /// no query runs over a program that holds one.
-    #[serde(serialize_with = "crate::record::sorted_set")]
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_set")]
     pub(crate) self_requiring_traits: std::collections::HashSet<ItemId>,
     #[serde(skip)]
     pub(crate) short_heads: std::sync::Arc<crate::associated::HeadIndex>,

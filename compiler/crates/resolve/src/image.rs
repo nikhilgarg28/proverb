@@ -107,6 +107,14 @@ impl StdPrefix {
 mod tests {
     use super::*;
 
+    /// Each table of std's own hash has an order of its own, in one process
+    /// too.
+    #[test]
+    fn the_same_library_gives_the_same_bytes() {
+        let bytes = |threads| StdPrefix::new(Target::host(), threads).write();
+        assert!(bytes(1) == bytes(0));
+    }
+
     #[test]
     fn the_resolved_library_reads_back() {
         let made = StdPrefix::new(Target::host(), 0);

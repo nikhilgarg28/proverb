@@ -11,7 +11,9 @@ use std::sync::Arc;
 /// implementation, which are made again.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Rest {
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_map")]
     held_inline: finite::HeldInline,
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_set")]
     invalid_associated_traits: HashSet<ItemId>,
     short_heads: associated::HeadIndex,
     foreign_aliases: record::ItemTable<Ty>,
@@ -150,5 +152,19 @@ impl LibrarySignatures {
             merged: items::Merged::done(sigs, resolved),
             reports,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each table of std's own hash has an order of its own, in one process
+    /// too.
+    #[test]
+    fn the_same_library_gives_the_same_bytes() {
+        let std = proverb_resolve::StdPrefix::new(proverb_target::Target::host(), 0);
+        let bytes = |threads| TypesPrefix::new(&std, threads).write();
+        assert!(bytes(1) == bytes(0));
     }
 }

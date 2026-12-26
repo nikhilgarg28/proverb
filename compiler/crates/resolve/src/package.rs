@@ -11,7 +11,9 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PackageId(pub u32);
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize, serde::Deserialize,
+)]
 pub struct ModuleId(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct FileId(pub u32);
@@ -376,6 +378,7 @@ pub struct World {
     crate_edges: Vec<Option<crate::CrateEdges>>,
     pub(crate) imports: crate::imports::ImportIndex,
     /// Organized module declarations carry visibility at their parent binding.
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_map")]
     pub organized_modules: HashMap<ModuleId, Vis>,
     pub packages: Vec<Package>,
     pub modules: Vec<Module>,
@@ -384,6 +387,7 @@ pub struct World {
     pub items: Vec<Item>,
     /// every item of every module, by name: for the help that says which
     /// module declares a name that was not found
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_map")]
     pub by_name: HashMap<String, Vec<ItemId>>,
     /// the package the compiler loaded as the standard library (`mod.std`)
     pub std: Option<PackageId>,
@@ -396,6 +400,7 @@ pub struct World {
     /// `mod.foundation.basics`): each module's re-exported names, and what
     /// they name, for files that look a name up outside the import index (a
     /// package without module roots, or `std` loaded without its own).
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_map")]
     pub reexports: HashMap<(ModuleId, String), Def>,
     /// The language items (`mod.std.lang`, RFC 0018): each declaration of
     /// `std` marked `#[attr(Lang { item: "name" })]`, by its name. A name
@@ -403,21 +408,26 @@ pub struct World {
     pub lang: FastMap<String, ItemId>,
     /// The blocks of modules with a spec (`mod.spec`, RFC 0051), by the
     /// file that holds each block's items.
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_map")]
     pub spec_blocks: HashMap<FileId, SpecBlockAt>,
     /// For each open function or struct of a spec that its implementation
     /// completes, the spec's declaration (`mod.spec.restate`,
     /// `mod.spec.fields`). The item itself is the implementation's copy: the
     /// merged module has one declaration, with the spec's visibility.
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_map")]
     pub spec_declarations: HashMap<ItemId, (FileId, u32)>,
     /// Each node of an implementation that completes one of a spec, the
     /// spec's node: the copy of an open item and its listed fields. Its
     /// visibility is the spec's (`mod.spec`).
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_map")]
     pub completions: HashMap<(FileId, u32), (FileId, u32)>,
     /// The spec's nodes of `spec_declarations`: open declarations that an
     /// implementation completes.
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_set")]
     pub completed: HashSet<(FileId, u32)>,
     /// The file that declares each organized module's file, and where it
     /// writes the module's name, by file; none for a crate root.
+    #[serde(serialize_with = "proverb_syntax::hash::sorted_map")]
     pub declared_in: HashMap<FileId, (FileId, Span)>,
     /// An implementation's declaration whose name the spec declares
     /// complete, or another kind: written again (`mod.spec.final`). It is

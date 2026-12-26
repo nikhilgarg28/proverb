@@ -369,16 +369,6 @@ where
     }
 }
 
-/// A set written in order, for the same reason as [`Map`].
-pub fn sorted_set<S: serde::Serializer, K: Serialize + Ord>(
-    set: &std::collections::HashSet<K>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    let mut keys: Vec<_> = set.iter().collect();
-    keys.sort_unstable();
-    serializer.collect_seq(keys)
-}
-
 /// The declarations of items, by item.
 pub type ItemTable<T> = Map<ItemKey, T>;
 
