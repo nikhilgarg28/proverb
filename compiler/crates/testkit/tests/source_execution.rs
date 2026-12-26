@@ -493,6 +493,13 @@ fn main() -> u32 {{ 42 }}"
     assert!(borrowed("i <= j").is_err());
 }
 
+/// A fact on the elements of an array that was written to leaves the proofs
+/// after it alone: its condition stays the bounds proof of the elements.
+#[test]
+fn a_fact_on_all_elements_keeps_the_condition_they_rely_on() {
+    assert_source_returns_42(include_str!("source-runs/lengths-in-conditions.prvb"));
+}
+
 /// A contract that fixes a slice's length to a number leaves the bounds of
 /// `s[k..]` provable, and still refuses one past the end.
 #[test]
@@ -772,6 +779,13 @@ fn erase_concrete_and_recursive_trait_evidence() {
 #[test]
 fn a_measured_logic_fn_opens_at_run_time_values() {
     assert_source_returns_42(include_str!("source-runs/unfold-measured-at-places.prvb"));
+}
+
+/// A type that holds itself through `Box` or `Vec` has facts about its
+/// values (`types.snapshot.recursive`).
+#[test]
+fn lists_and_trees_have_facts() {
+    assert_source_returns_42(include_str!("source-runs/facts-about-lists-and-trees.prvb"));
 }
 
 /// A logic fn with a measure may match on the value it measures, and its

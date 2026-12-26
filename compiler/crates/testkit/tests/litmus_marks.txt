@@ -1,7 +1,11 @@
 allocator/ambient-with-private-field.reject.prvb:7 P0282: reported
 allocator/arena-finish-in-use.reject.prvb:11 P0312: reported
+allocator/arena-finish-keeps-page.reject.prvb:13 P0312: reported
+allocator/arena-reset-in-use.reject.prvb:15 P0312: reported
+allocator/arena-slice-to-malloc.reject.prvb:14 P0312: reported
 allocator/birth-claim-from-c.reject.prvb:11 P0290: reported
 allocator/birth-share-from-c.reject.prvb:10 P0290: reported
+allocator/borrowed-shares-may-be-one.reject.prvb:12 P0312: reported
 allocator/box-drop-without-arena.reject.prvb:8 P0311: reported
 allocator/box-not-allocator.reject.prvb:9 P0225: reported
 allocator/bytes-too-large.reject.prvb:12 P0312: reported
@@ -12,6 +16,7 @@ allocator/fresh-unstated.reject.prvb:10 P0290: reported
 allocator/grants-join-not-adjacent.reject.prvb:12 P0312: reported
 allocator/grants-split-past-end.reject.prvb:10 P0312: reported
 allocator/heap-not-ambient.reject.prvb:9 P0224: not yet: this type
+allocator/id-names-type-index.reject.prvb:27 P0312: reported
 allocator/mem-block-early-return.reject.prvb:25 P0316: reported
 allocator/mem-block-in-use.reject.prvb:14 P0316: reported
 allocator/move-hole.reject.prvb:21 P0312: reported
@@ -241,6 +246,16 @@ gen-impl/member-contracts-boundaries.reject.prvb:4 P0200: reported
 gen-impl/member-guarantees-structure-variant-2.reject.prvb:11 P0200: reported
 gen-impl/member-guarantees-structure-variant-3.reject.prvb:11 P0200: reported
 gen-impl/member-guarantees-structure.reject.prvb:11 P0200: reported
+gen-impl/model-head-foreign.reject.prvb:8 P0109: reported
+gen-impl/model-head-index-overlap.reject.prvb:11 P0235: reported
+gen-impl/model-head-logical.reject.prvb:11 P0236: reported
+gen-impl/model-head-missing.reject.prvb:16 P0225: reported
+gen-impl/model-head-overlap.reject.prvb:11 P0235: reported
+gen-impl/model-head-overlap.reject.prvb:15 P0235: reported
+gen-impl/model-head-parameter.reject.prvb:10 P0236: reported
+gen-impl/model-head-parameter.reject.prvb:11 P0236: reported
+gen-impl/model-head-union.reject.prvb:10 P0236: reported
+gen-impl/model-head-written-model.reject.prvb:12 P0236: reported
 gen-impl/nat-models-impl-identity-variant-2.reject.prvb:16 P0312: reported
 gen-impl/overlapping.reject.prvb:10 P0235: reported
 gen-impl/overrides-agree-variant-2.reject.prvb:4 P0200: reported
@@ -698,7 +713,7 @@ mem-cell/cell-freed-with-value-inside.reject.prvb:12 P0200: wrong: reported on l
 mem-containers/box-after-move.reject.prvb:11 P0310: reported
 mem-containers/container-not-released.reject.prvb:10 P0311: not yet: this type
 mem-containers/deinit-nonempty.reject.prvb:13 P0312: not yet: this type
-mem-containers/linked-list-value.reject.prvb:11 P0312: reported
+mem-containers/linked-list-value.reject.prvb:11 P0312: wrong: accepted
 mem-containers/vec-index-past-end.reject.prvb:11 P0312: reported
 mem-containers/vec-not-released.reject.prvb:8 P0311: reported
 mem-containers/vec-without-allocator.reject.prvb:5 P0201: reported
@@ -1259,7 +1274,7 @@ types-recursive/array-of-itself.reject.prvb:10 P0291: core rejects
 types-recursive/list-wrong-value.reject.prvb:11 P0312: reported
 types-recursive/proof-about-children.reject.prvb:12 P0291: not yet: the snapshot type of this type
 types-recursive/proof-about-length.reject.prvb:14 P0291: core rejects
-types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: the snapshot type of a recursive type
+types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: a recursive call that is not structural
 types-slice/array-loan-width.reject.prvb:8 P0312: stopped: P0100 on line 5
 types-slice/range-length.reject.prvb:8 P0312: reported
 types-static/form-generic-unknown.reject.prvb:10 P0200: wrong: reports P0334

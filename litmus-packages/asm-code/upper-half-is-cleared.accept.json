@@ -1,0 +1,16 @@
+{
+  "question": "On x86-64, does an addition on 32 bits that wraps leave the upper half of the register 0?",
+  "spec": [
+    "asm.instr.text"
+  ],
+  "rfc": "0153",
+  "issue": "issues/asm-parts-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::add32;\nfn wraps() -> (r: u64)\n    gives(@(r === 0))\n{\n    asm x86_64 [rax = 4294967295] {\n        add32(&mut rax, 1);        // 0; `add` on 8 bytes would give 4294967296\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
