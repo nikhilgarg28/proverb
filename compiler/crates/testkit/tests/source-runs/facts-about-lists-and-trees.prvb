@@ -88,6 +88,28 @@ fn sum(n: Node) -> u32 needs(&mut Malloc) {
     }
 }
 
+// a trait's interface is over the snapshot type of what implements it
+trait First {
+    fn first(&self) -> u32;
+}
+
+impl First for Node {
+    fn first(&self) -> u32 {
+        self.value
+    }
+}
+
+#[derive(!Discard)]
+struct Queue {
+    front: Node,
+}
+
+impl First for Queue {
+    fn first(&self) -> u32 {
+        self.front.first()
+    }
+}
+
 fn main() -> u32 needs(Heap, Abort) {
     let last = node(2, None);
     let _two: @(last.value === 2) = _;
