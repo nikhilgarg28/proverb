@@ -5,6 +5,31 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### Threads and shared memory (RFC 0134, accepted, not built)
+
+- `spawn` starts a thread with what its closure lists, and every thread is joined (`thread.start`, `thread.join`).
+- `&x` means for all threads that `x` doesn't change (`types.borrow.still`). `Send` is on by default, and `Current<t>`
+  is the right to what belongs to one thread.
+- Atomics have all orders, and one that is too weak for its proof is an error (`mach.atomic.step`).
+- `using m.lock() as mut x { .. }` can't deadlock with another lock block (`std.lock.block`, `std.lock.order`).
+- Statics may be shared, and there are `ThreadLocal<T>` and `Lazy<T>`. A type can't own itself through a handle that is
+  shared and open to change (`types.owner.circle`).
+- A closure may name type parameters, as in `[n]<t> |x| ..` ([chapter 134](spec/134-proposed-threads.md)).
+
+### Waiting, fibers and cancelling (RFC 0150, accepted, not built)
+
+- A function that may wait lists `&mut Suspend`, the same one for threads and fibers (`perm.suspend`).
+- Fibers, groups, pools, cancelling and a fair `select` are a library ([chapter 150](spec/150-proposed-waiting-and-fibers.md)).
+- What enters or leaves a `using` block may need permissions (`ops.using.needs`).
+
+### Runtimes, I/O and simulation (RFC 0151, accepted, not built)
+
+- A runtime is a `Policy` and a `Driver`, and std has the rest (`rt.parts`).
+- std gets files, sockets, time, processes and channels, with one `Read` and one `Write`. Printing lists `&mut Suspend`,
+  and `debug!` never waits (`std.io.print`, `text.debug.late`).
+- `sim::check` runs a test with made-up time, network and disk, and replays it from its seed
+  ([chapter 151](spec/151-proposed-runtimes-and-io.md)).
+
 ### What is known after a loop (RFC 0155, accepted, not on main yet)
 
 - After any construct, a fact is known if every path that arrives there has it (`logic.facts.exits`).

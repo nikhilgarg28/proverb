@@ -1,0 +1,13 @@
+{
+  "question": "Does a function that waits for a message list `&mut Suspend` and nothing else?",
+  "spec": [
+    "perm.suspend"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\n\nfn total(inbox: &mut Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend) {\n    let first = inbox.recv()?;\n    let second = inbox.recv()?;\n    Ok(first.wrapping_add(second))\n}\n"
+  }
+}

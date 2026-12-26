@@ -1,0 +1,13 @@
+{
+  "question": "Can a program see an error that the system has only when it closes a file?",
+  "spec": [
+    "std.io.close"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fs::File;\nuse std::io::IoError;\n\nfn done(f: File) -> Result<(), IoError> needs(&mut Suspend) {\n    f.sync()?;                                 // on an error the `drop` closes the file\n    f.close()                                  // closes it too, and says how that went\n}\n"
+  }
+}

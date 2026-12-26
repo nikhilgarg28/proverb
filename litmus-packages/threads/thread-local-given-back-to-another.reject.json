@@ -1,0 +1,17 @@
+{
+  "question": "Can a thread give back one of its globals in place of another?",
+  "spec": [
+    "static.thread"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::{Current, ThreadId, ThreadLocal};\n\nstatic DEPTH: ThreadLocal<u32> = 0;\nstatic COUNT: ThreadLocal<u32> = 0;\n\nfn mix<t: ThreadId>() needs(&Globals, &Current<t>) {\n    let Some(depth) = DEPTH.acquire<t>() else { return; };\n    COUNT.release<t>(depth);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "loc"
+  }
+}

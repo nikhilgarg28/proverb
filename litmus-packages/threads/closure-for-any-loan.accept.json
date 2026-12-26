@@ -1,0 +1,16 @@
+{
+  "question": "Can a closure be kept for longer than what each call lends it?",
+  "spec": [
+    "fn.closure.generics"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Click { fn click<k: Lifetime>(&self, x: Ref<k, u32>) -> bool needs(&Alive<k>); }\n\nstruct Button<F: Click> { on_click: F }\n\nfn press<F: Click>(b: &Button<F>, x: u32) -> bool {\n    using x.lend() as at { b.on_click.click(at) }\n}\n\nfn twice(limit: u32) -> bool {\n    let b = Button { on_click: [limit]<k> |x: Ref<k, u32>| x.get() < limit };\n    press(&b, 1) && press(&b, 9)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0134: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

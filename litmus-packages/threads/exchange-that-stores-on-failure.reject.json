@@ -1,0 +1,17 @@
+{
+  "question": "Can the order of the failing case of a `compare_exchange` be a release, though nothing is stored then?",
+  "spec": [
+    "mach.atomic"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Atomic, AcqRel, Release};\n\nfn claim(flag: &Atomic<bool>) -> Result<bool, bool> { flag.compare_exchange(false, true, AcqRel, Release) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "LoadOrder"
+  }
+}

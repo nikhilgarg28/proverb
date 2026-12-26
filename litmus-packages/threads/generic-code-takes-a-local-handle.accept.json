@@ -1,0 +1,13 @@
+{
+  "question": "Can generic code take a type that has to stay on one thread?",
+  "spec": [
+    "types.class.send"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::rc::Rc;\n\nfn first<T: ?Send>(a: T, b: T) -> T { a }\n\nfn older(a: Rc<u32>, b: Rc<u32>) -> Rc<u32> { first(a, b) }\n"
+  }
+}
