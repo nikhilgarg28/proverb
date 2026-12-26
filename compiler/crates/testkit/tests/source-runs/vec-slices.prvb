@@ -2,7 +2,7 @@
 // The elements of a vector as a slice, for any element and any allocator
 // (`mem.trusted`), and a slice appended to a vector in one step.
 use foundation::logical::len;
-use std::alloc::Allocator;
+use std::alloc::{Allocator, Malloc};
 use std::ops::assert;
 use std::perm::{Abort, Heap};
 use std::vec::Vec;
@@ -40,14 +40,14 @@ fn append<T: Copy, A: ?Discard + Allocator>(v: &mut Vec<T, A>, xs: &[T]) -> bool
 }
 
 // Writing through the slice leaves the number of elements.
-fn bump_all(v: &mut Vec<u32>)
+fn bump_all(v: &mut Vec<u32, Malloc>)
     gives(@(len(Vec::elems(snap!(final!(v)))) === len(Vec::elems(snap!(v)))))
 {
     bump(&mut v.as_mut_slice());
 }
 
 fn numbers() needs(&Heap, &Abort) {
-    let mut v: Vec<u32> = Vec::new();
+    let mut v: Vec<u32, Malloc> = Vec::new();
     // This vector has no block yet.
     assert(count(&v) == 0);
     bump_all(&mut v);
@@ -71,7 +71,7 @@ fn numbers() needs(&Heap, &Abort) {
 
 // Elements without bytes: the slice has a length and covers no memory.
 fn units() needs(&Heap, &Abort) {
-    let mut v: Vec<()> = Vec::new();
+    let mut v: Vec<(), Malloc> = Vec::new();
     v.push(());
     let two = [(), ()];
     assert(append(&mut v, &two[..]));
@@ -93,7 +93,7 @@ fn repeats(xs: &[u8]) -> bool {
 
 // Many short appends: the buffer grows by doubling.
 fn bytes() needs(&Heap, &Abort) {
-    let mut v: Vec<u8> = Vec::new();
+    let mut v: Vec<u8, Malloc> = Vec::new();
     let word = [97u8, 98, 99];
     let mut i = 0u32;
     while i < 1000 {
