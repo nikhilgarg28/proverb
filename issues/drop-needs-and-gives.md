@@ -186,3 +186,22 @@ The text settles these points without having asked the owner. They are part of w
 - the derive works for types that contain themselves, and is done by the compiler. [Derives go through macros only](../design/decisions/derives-through-macros-only.md) is about implementations that a template can write. A macro does not know what a field's type needs;
 - a `using` block takes its permission after its locals are dropped, which changes `ops.using.deed`;
 - tuples are compared as written (N6).
+
+### 2026-12-26, fourth adversarial review
+
+A second agent read the text with the answers above and reported ten findings and some smaller ones. It confirmed that the earlier ones are closed. It found no way to a false fact through `Merged`.
+
+| # | Finding | Answer |
+|---|---|---|
+| 1 | A function that takes a permission and gives it back was refused: its parameters were dropped before what it gives was found. `std::mem::drop` was one of them | What a function gives is found first and kept. The drops may still borrow it (`values.drop.before-gives`) |
+| 2 | "No value is let go without its `drop`" contradicts `deinit`, which takes a vector apart for every `T: ?Discard` | Whether a type has a `drop` of its own is asked at the types as they are where the code is checked |
+| 3 | `T::NeedsMut` may be a `Merged`, of which there is no value. Generic code could move one, or give it for a type parameter | `Merged` is an unsized type. The two types of a trait may be unsized, so generic code only lends them |
+| 4 | A type whose fields borrow one permission with `&` and with `&mut` got a derive that no caller could satisfy | The derive lists it with `&mut` only. A supplied `drop` is checked as one call |
+| 5 | An instance that a derived `drop` passes by was linear as if declared so, and could not be taken apart | It is linear because of a field, and moving that out ends it |
+| 6 | The end of a period took its permission without a word on the locals | It comes after them, as an `exit` does |
+| 7 | A trait value that hides a lifetime could be dropped where the lifetime is not known | It is linear |
+| 8 | `gen.any.layout` says that a type depends only on what it holds inline. Its drop does not | Revision row added |
+| 9 | An enum with a `drop` of its own had no way to use up a linear payload | Its `drop` may match on `self` |
+| 10 | `Held` and `Remains` still asked whether a type is linear | Revision row added |
+
+One more point is settled without having asked the owner: `Needs` and `NeedsMut` may be unsized (3).

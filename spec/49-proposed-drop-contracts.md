@@ -51,12 +51,14 @@ in place. Each side is a type that an entry may have.
   each time as if the other sides were not there. So one permission may serve
   a part of several sides. It serves at most one part of each, and no other
   entry of the call. A side without parts asks for nothing.
-- *In a body*, a permission `m` that was borrowed as `&mut Merged<A, B>` is
-  found where one of its sides has what is looked for. All that one call takes
-  from `m` comes from one side, the first that has all of it. A call for which
-  no side has all of it is rejected. One case is different: if all that the call
-  takes from `m` is for one `Merged` entry, each side of that entry is looked
-  up by itself, and two of them may come from different sides of `m`.
+- *In a body*, an entry of a call is looked for outside every `Merged` first.
+  If it is not there, it is looked for in the permission `m` that came into
+  scope last among those that were borrowed as a `&mut Merged<A, B>` and have
+  it in one of their sides. All that one call takes from `m` comes from one
+  side, the first that has all of it. A call for which no side has all of it is
+  rejected. One case is different: if all that the call takes from `m` is for
+  one `Merged` entry, each side of that entry is looked up by itself, and two
+  of them may come from different sides of `m`.
 - *Written out*, the sides are the places `m.left`, of type `A`, and
   `m.right`, of type `B`. To write to one side, or to lend it with `&mut`, is
   to write to all of `m`, or to lend all of it. Nothing is then known of the
@@ -65,14 +67,17 @@ in place. Each side is a type that an entry may have.
 - *Borrowed shared*, an entry `&Merged<A, B>` asks for what `&(A, B)` asks
   for, and its body may read both sides at once.
 
-No value of the type `Merged<A, B>` is ever made. A parameter may borrow it,
-as an entry may ([fn.contract.sugar](135-proposed-contracts-as-parameters.md)),
-and it may be given for a type parameter. It is not the type of a field, a
-local or a result, or of a parameter or an entry taken by value. It is
-`Fungible` if `A` and `B` are, and has no other class. Its argument, in
-parentheses or in a `#` list, is `Merged(a, b)`, with an argument for `A` and
-one for `B`, which may be the same place, or one place that the body holds as
-a `Merged` of that type.
+No value of the type `Merged<A, B>` is ever made. It is an unsized type, as
+`str` is, and so is a tuple with a component of an unsized type. A parameter
+may borrow it, as an entry may
+([fn.contract.sugar](135-proposed-contracts-as-parameters.md)). It is not the
+type of a field, a local or a result, or of a parameter or an entry taken by
+value. It is not given for a type parameter
+([types.static](52-proposed-static-data.md), P0263), except for one of `Merged`
+itself. It is `Fungible` if `A` and `B` are, and has no other class. Its
+argument, in parentheses or in a `#` list, is `Merged(a, b)`, with an argument
+for `A` and one for `B`, which may be the same place, or one place that the
+body holds as a `Merged` of that type.
 
 At run time the sides are lent as a tuple of places is, first those of `A`,
 then those of `B`. So the same address may be passed twice, and the backends
@@ -109,9 +114,14 @@ declares two associated types, `Needs` and `NeedsMut`, and the method has
 `needs(&Needs, &mut NeedsMut)`. An implementation defines both, writing `()`
 for one that it does not use. Its method restates the entries as
 [gen.trait.contract](07-generics.md) requires, by those names or with its own
-definitions in their place, and leaves none out. In its body the parts of
-each are separate permissions (`perm.tuple.parts`). `Iterator`, `Drop`, and
-the traits that the library declares for closures to implement
+definitions in their place, and leaves none out. In its body the parts of each
+are separate permissions (`perm.tuple.parts`). Either type may be unsized, as
+the `Target` of `Deref` may ([ops.deref.trait](148-proposed-deref.md)). So where
+generic code does not know which type `T::NeedsMut` is, it may lend a
+permission of it, name it in an entry, a tuple or a `Merged`, and nothing else.
+It is an error to move one, to take or give one by value, or to give the type
+for a type parameter (P0263). `Iterator`, `Drop`, and the traits that the
+library declares for closures to implement
 ([fn.closure.needs.type](133-proposed-closure-needs.md)) are declared so.
 
 ```
@@ -168,6 +178,12 @@ any other, and what is left of it is dropped field by field, each by
 means its own `drop`. The exceptions are the bound `Drop` and the question
 whether a value may be let go.
 
+Whether a type has a `drop` of its own is asked at the types as they are where
+the code is checked. Under a parameter marked `T: ?Discard` without a bound
+`Drop`, the `drop` of `Vec<T, A>` does not apply. There a function of `Vec`'s
+module may take the vector apart, and it may do so whatever `T` is at a call.
+That is how `deinit` and `into_parts` end a container without its `drop`.
+
 r[values.drop.call]
 Wherever a value whose type implements `Drop` is dropped
 ([values.drop](03-values-and-places.md)), the call of its `drop` is checked as
@@ -176,31 +192,35 @@ in scope there, and what it gives enters scope there, unnamed. This holds at
 the end of a scope, at an early exit, for a temporary, for `let _ = e;`, and
 for the old value where a place is assigned. A function in which a value is
 dropped where a need of its `drop` is not met is rejected. The error names the
-value, the point and the need, and where the permission went if it was moved.
-What `drop` gives is then subject to the ordinary rules: a permission that is
-`Discard` may go unused, and a linear one must be consumed. `Gives` is
-declared `?Discard`, so where it is not known, as `T::Gives` under a bound
-`T: Drop`, it must be consumed ([gen.assoc.discard](07-generics.md)). A bound
-`T: Drop<Gives = ()>` leaves nothing to consume.
+value, the point and the need, and where the permission went if it was moved. A
+whole value with a supplied `drop` is checked as one call too, and not as one
+for each field. What `drop` gives is then subject to the ordinary rules: a
+permission that is `Discard` may go unused, and a linear one must be consumed.
+`Gives` is declared `?Discard`, so where it is not known, as `T::Gives` under a
+bound `T: Drop`, it must be consumed ([gen.assoc.discard](07-generics.md)). A
+bound `T: Drop<Gives = ()>` leaves nothing to consume.
 
 r[values.drop.order]
 Drops happen in the order that [values.drop](03-values-and-places.md) gives:
 locals newest first. A permission without a name counts as a local from where
 it came into scope. Proofs, and permissions whose type is `Phantom` and has no
-`drop` of its own, are not part of that order. At the end of a scope
-everything else in it is dropped first. Each call finds its needs among all
-that is still there, the scope's own permissions included. Then the proofs and
-those permissions are let go, under the ordinary rules. So a permission bound
-after the value whose `drop` borrows it is still found. A need that is met by
-a value that exists at run time, as a vector's need for its arena is, is met
-only while that value is there: an allocator declared after the vector is
-dropped before it.
+`drop` of its own, are not part of that order. At the end of a scope everything
+else in it is dropped first, but for what the function gives
+(`values.drop.before-gives`). Each call finds its needs among all that is still
+there, the scope's own permissions included. Then the proofs and those
+permissions are let go, under the ordinary rules. So a permission bound after
+the value whose `drop` borrows it is still found. A need that is met by a value
+that exists at run time, as a vector's need for its arena is, is met only while
+that value is there: an allocator declared after the vector is dropped before
+it.
 
-At the end of a `using` block the drops of its locals come before its `exit`,
-and find the permission that the block holds. What the `exit` consumes is
-taken from the block's place ([ops.using.deed](06-operations.md)) after them.
-Only if the place is empty before the drops, and a local declared in the block
-holds such a permission, is that one taken, and before the drops.
+At the end of a `using` block the drops of its locals come before anything that
+ends the block, its `exit` and the `end` of a period
+([ops.using.period.one](145-proposed-block-lifetimes.md)), and find the
+permission that the block holds. What ends the block takes that permission from
+the block's place ([ops.using.deed](06-operations.md)) after them. Only if the
+place is empty before the drops, and a local declared in the block holds such a
+permission, is that one taken, and before the drops.
 
 What a `drop` gives is in scope from the drop on, as what a call written there
 gives would be, and may fill the empty place of a `using`. At the end of a
@@ -211,36 +231,46 @@ block, is let go there, which is an error if it is linear. Where control joins
 or a loop repeats, the ordinary rules for what each path holds apply.
 
 r[values.drop.before-gives]
-Where a function returns, at the end of its body or at a `return`, its
-parameters and locals are dropped, as `values.drop.order` says, before the
-entries of its `gives` block are found. Its remaining permissions are let go
-after that. So what a `drop` gives there may be what the function gives. This
-holds of a written `drop` too: the fields that it leaves are dropped before
-its own `gives` is found.
+Where a function returns, at the end of its body or at a `return`, the entries
+of its `gives` block that are not written out are looked for first, among what
+is in scope there. What an entry finds is *kept*: it is not dropped, the drops
+may still borrow it, and the function gives it in the state in which they leave
+it. Then the function's parameters and locals are dropped, as
+`values.drop.order` says. An entry that has found nothing takes a permission of
+its type that one of these drops gives, the one given last if there are more.
+That one is kept from then on too. The proofs of the block are found last, and
+the remaining permissions are let go.
+
+An entry that is written out is a value that has been moved before the drops,
+like the function's result. So they do not find it. This rule holds of a
+written `drop` too: the fields that it leaves are dropped before its own
+`gives` is complete.
 
 r[values.drop.discard]
 A type is `Discard` if any code may let its values go. It follows from the
 declarations:
 
 - a struct or enum with a `drop` of its own or a derived one is `Discard` when
-  its `Needs` and `NeedsMut` have no parts and its `Gives` is `()`. An
-  instance to which the implementation does not apply (`values.drop.param`) is
-  linear, as if it were declared `!Discard`, whatever its fields are;
+  its `Needs` and `NeedsMut` have no parts and its `Gives` is `()`. An instance
+  that its own `drop` does not apply to (`values.drop.param`) is linear, as if
+  it were declared `!Discard`, whatever its fields are. One that a derived
+  `drop` does not apply to is linear because of a field, and moving that field
+  out ends it;
 - any other struct or enum is `Discard` when it is not declared `!Discard` and
   the type of every field is `Discard`, a field whose type is a parameter
   counting as that parameter does at the instantiation
   ([types.class.discard.param](02-types.md));
 - a tuple, an array or a closure is `Discard` when every component or capture
-  is. If it is not, but each of them is `Discard` or implements
-  `Drop<Gives = ()>`, the compiler supplies the `drop` that
-  `values.drop.derive` gives a struct with those fields. Otherwise, or where
-  that rule refuses the derive, it is linear. It has no declaration that could
-  say so, and nothing in it is hidden;
+  is. If it is not, but each of them is `Discard` or implements `Drop`, the
+  compiler supplies the `drop` that `values.drop.derive` gives a struct with
+  those fields. Otherwise, or where that rule refuses the derive, it is linear.
+  It has no declaration that could say so, and nothing in it is hidden;
 - a trait value type is `Discard` when its body is
   ([gen.any.class](23-trait-values.md)). If it is not, the compiler supplies
   the `drop` of its body, worked out as `values.drop.derive` says for a struct
-  with that one field, provided that its three types name no hidden type.
-  Otherwise it is linear;
+  with that one field, provided that its three types name nothing that the
+  trait value type binds, neither a hidden type nor a hidden logical value such
+  as a lifetime. Otherwise it is linear;
 - a union declares `!Discard` unless every field is `Discard`.
 
 A type that implements `Drop` and is not `Discard` is not linear either: a
@@ -268,7 +298,9 @@ whose type is a parameter marked `?Discard` does not count
 still initialized at the end of its body. They are dropped there, once, in
 declaration order, each by `values.drop.call` from what the body has in scope.
 So the implementation's needs cover what its fields' drops need, and a linear
-field is consumed in the body as today.
+field is consumed in the body as today. A payload of an enum is taken out by a
+`match` on `self` by value, which only the type's own `drop` may do to it.
+After that nothing of `self` is left to drop.
 
 r[values.drop.derive]
 `#[derive(Drop)]` on a struct or enum asks the compiler to supply its `drop`,
@@ -278,7 +310,10 @@ types are worked out from those of the fields, taken in declaration order, a
 variant's after the previous variant's:
 
 - `Gives` is `()`.
-- `Needs` is the tuple of the fields' `Needs`.
+- `Needs` is made from the parts of the fields' `Needs` (`perm.tuple.parts`),
+  without those that are a side of `NeedsMut` or a part of one, since the
+  field's `drop` finds them there. With no part it is `()`, with one it is that
+  type, and with more it is their tuple.
 - `NeedsMut` is made from the sides of the fields' `NeedsMut`
   (`perm.merged`), where a type that is no `Merged` is one side. With no side
   it is `()`, with one it is that type, and with more it is their `Merged`,
@@ -287,7 +322,8 @@ variant's after the previous variant's:
   without parts.
 - Where a field leads to a type that this working out has met before, as in a
   recursive type, that type adds nothing. What it needs is in the lists
-  already.
+  already, unless a type on the way puts it in a tuple with other permissions.
+  Then the check of the derive finds that something is missing and refuses it.
 
 So the `NeedsMut` of `struct Tree { name: Vec<u8, Malloc>, kids: Vec<Tree, Malloc> }`
 is `Malloc`. The types are worked out once, for the declaration at its own
@@ -300,21 +336,22 @@ type `P` asks it of `P`, and one of type `Vec<P, A>` asks it of `P` and not of
 the allocator `A`. The derive is checked as a written `drop` is. It is refused
 where a field is linear, where what a field's `drop` gives is linear, where
 what a field needs mentions another field, and for a type that contains itself
-with other arguments. Such a type writes its own. What a field's `drop` gives
-that is `Discard` goes unused.
+with other arguments. Such a type writes its own `drop` or is declared
+`!Discard`. What a field's `drop` gives that is `Discard` goes unused.
 
 r[values.drop.param]
-A type parameter or associated type marked `?Discard` and bounded by `Drop`
-may be instantiated with any type that implements `Drop` or is `Discard`. Code
-that it scopes over may let a value of it go where its needs are in scope, by
+A type parameter or associated type marked `?Discard` and bounded by `Drop` may
+be instantiated with any type that implements `Drop` or is `Discard`. Code that
+it scopes over may let a value of it go where its needs are in scope, by
 `values.drop.call`, and otherwise treats the value as linear
-([types.param.discard](02-types.md)). An implementation of `Drop` for a
-generic type may bound by `Drop` a parameter that the type marks `?Discard`,
-and may constrain that parameter's `Gives` to `()`. It constrains neither
-`Needs` nor `NeedsMut`, and adds no other bound to what the type declares.
-Every `Discard` type meets such a bound. An instance to which the
-implementation does not apply is linear (`values.drop.discard`). So no value is
-let go without the `drop` that its declaration writes.
+([types.param.discard](02-types.md)). An implementation of `Drop` for a generic
+type may bound by `Drop` a parameter that the type marks `?Discard`, and may
+constrain that parameter's `Gives` to `()`. It constrains neither `Needs` nor
+`NeedsMut`, and adds no other bound to what the type declares. Every `Discard`
+type meets such a bound. An instance to which the implementation does not apply
+is linear (`values.drop.discard`). So wherever a value is let go implicitly,
+the `drop` that its declaration writes is called. Only code that takes the
+value apart ends it without (`values.drop.contract`).
 
 r[mem.containers.drop]
 `Vec<T, A>` and `Box<T, A>` implement `Drop` where their elements can be
@@ -361,16 +398,19 @@ until the owner decides the RFC.
 | `gen.derive.shape.no-mut` | Unchanged. `Drop` is not derived by shape |
 | `types.class.discard.param` | Its test of a field's type is `Discard` as `values.drop.discard` defines it. A tuple or an array of which a component is not `Discard` has the class that `values.drop.discard` gives it. The standard `Option` and `Result` derive `Drop` |
 | `gen.impl.no-blanket` | The implementations of `Drop` that the compiler supplies (`values.drop.discard`) are a second exception. A written implementation takes its place |
-| `values.open.owned`, `values.place.fresh.rest`, `core.check.end`, `core.check.drop-def`, `core.ctx.own.cell`, `types.class.literal`, `fn.contract.ambient`, `fn.erase` | "Implements `Drop`", "has an implementation of `Drop`" and "has no `Drop`" speak of a `drop` of the type's own (`values.drop.contract`). A value with a supplied one may be open at the end of a scope, and what is left in it is dropped |
-| `core.check.case` | A `case` that takes the value apart needs a type without a `drop` of its own ([the issue](../issues/core-case-on-enum-with-drop.md)). An enum may then have one |
-| `elab.table`, its row on drops | A `drop` of the type's own drops the fields itself, before it returns (`values.drop.fields`), and the caller does not. A derived or supplied one is the drops of the fields. A drop of a value whose type is a parameter marked `?Discard` and bounded by `Drop` is a call of the drop function passed for it, with its needs (`values.drop.param`). It is an error for a marked parameter without that bound |
+| `values.open.owned`, `values.place.fresh.rest`, `core.check.end`, `core.check.drop-def`, `core.ctx.own.cell`, `types.class.literal`, `fn.erase` | "Implements `Drop`", "has an implementation of `Drop`" and "has no `Drop`" speak of a `drop` of the type's own (`values.drop.contract`). A value with a supplied one may be open at the end of a scope, and what is left in it is dropped |
+| `core.check.case` | A `case` that takes the value apart needs a type without a `drop` of its own ([the issue](../issues/core-case-on-enum-with-drop.md)), but for `self` in that `drop`. An enum may then have one |
+| `elab.table`, its row on drops | A `drop` of the type's own drops the fields itself, before it returns (`values.drop.fields`), and the caller does not. A derived or supplied one is the drops of the fields, checked as one call. A drop of a value whose type is a parameter marked `?Discard` and bounded by `Drop` is a call of the drop function passed for it, with its needs (`values.drop.param`). It is an error for a marked parameter without that bound |
 | `perm.tuple.mut` | Replaced by `perm.tuple.parts`. A place of the tuple type may still be lent whole |
 | `perm.tuple` | "Any other tuple of permissions is needed shared only" is removed |
+| `fn.contract.ambient` | An ambient type has no `drop` of its own. A part of an entry and a side of a `Merged` are filled as an entry is |
+| `types.static`, `types.param.type` | `Merged` is an unsized type (`perm.merged`). `Merged` is a third declaration whose own parameters may stand for one |
 | `fn.contract.unit` | Holds for every entry without parts |
 | `fn.contract.sugar` | One more place where an entry differs from a parameter: a `Merged` that is left out is found side by side |
 | `elab.join`, `elab.loop.writes`, `core.check.assign`, `core.check.call.part` | A write to a place in a `Merged`, or a `&mut` loan of one, is a write to all of it (`core.check.merged`) |
-| `ops.using.deed`, `elab.hold` | What an `exit` consumes is taken from the block's place after the block's locals are dropped, as `values.drop.order` says |
+| `ops.using.deed`, `ops.using.period.one`, `elab.hold` | What an `exit`, or the `end` of a period, consumes is taken from the block's place after the block's locals are dropped, as `values.drop.order` says |
 | `gen.any.class`, `gen.any.no-impl` | A trait value type implements `Drop` too, by `values.drop.discard` |
+| `gen.any.layout`, `gen.any.compile` | Only the size and alignment of a type depend on the types it holds inline alone. Its drop may depend on others: the `drop` of a `Box<S, Malloc>` calls that of `S`. A trait value therefore reaches, in the record of each hidden type, the drop of that type, beside its size and alignment |
 | `gen.trait.perm` | Its example and text follow `gen.trait.perm.modes`: `type Needs` and `type NeedsMut`, and `fn total<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &mut I::NeedsMut)` |
 | `gen.std.iter` | `Iterator` is declared as in `gen.trait.perm.modes`. The `Needs` of an adapter is the tuple of its parts', its `NeedsMut` the `Merged` of theirs |
 | `ops.for.iter` | The call of `next` in the expansion borrows the iterator's `Needs` and `NeedsMut` |
@@ -378,7 +418,8 @@ until the owner decides the RFC.
 | `fn.closure.move.needs` | [RFC 0133](133-proposed-closure-needs.md) replaces it. With the two types of `gen.trait.perm.modes`, a closure's `&` entries belong to `Needs` and its `&mut` entries to `NeedsMut` (`fn.closure.needs.type`) |
 | `mem.containers`, `mem.alloc.heap` | "None implements `Drop`" is replaced by `mem.containers.drop`. A container is still ended by a call that takes the allocator where its elements cannot be dropped |
 | `types.param.discard`, `gen.assoc.discard` | An unmarked parameter or associated type cannot be instantiated with a type that is not `Discard` (`values.drop.discard`), linear or not. A marked one bounded by `Drop` may be let go where its needs are in scope (`values.drop.param`) |
-| `values.drop`, `values.open.assign`, `ops.try.linear`, `ops.pat.linear`, `ops.matches`, `types.logical.held` | "Not linear" as the condition for letting a value go reads "its type implements `Drop` or is `Discard`", and the drop is checked by `values.drop.call`. Drop order is as `values.drop.order` adds |
+| `values.drop`, `values.open.assign`, `ops.try.linear`, `ops.pat.linear`, `ops.matches` | "Not linear" as the condition for letting a value go reads "its type implements `Drop` or is `Discard`", and the drop is checked by `values.drop.call`. Drop order is as `values.drop.order` adds |
+| `types.logical.held`, `types.remains` | `Held<T>` is linear if `T` is not `Discard`. For a type that has a `drop` of its own and is not `Discard`, `Remains<T>` is `T` itself, so that no function lets such a value go without its `drop` |
 | `values.drop.fields-out` | Unchanged in what is dropped. Each field dropped at the end of a written `drop` is a checked call (`values.drop.fields`) |
 | `core.check.drop-def` | Each field that is dropped at a return is a checked call, and the type parameters of a `drop` may have the bound that `values.drop.param` allows beside those that the type declares |
 | `core.ctx.drop` | `drop` exists also for a type that implements `Drop` and is not `Discard`, a tuple, an array or a closure included, and for a parameter marked `?Discard` and bounded by `Drop`. In each it is the call with its needs passed |
