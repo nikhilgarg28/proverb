@@ -1,6 +1,6 @@
 # RFC 0149: Memory behind a borrow in asm code
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/asm-memory-behind-a-borrow.md
 - **Supersedes:** none
 

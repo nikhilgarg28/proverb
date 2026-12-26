@@ -1,7 +1,8 @@
 # Memory behind a borrow in asm code
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0149 on a decision card, 2026-12-26
 - **Blocks:** the build of `asm.mem.address` and `asm.mem.right`
 - **Rules:** `mem.addr`, `core.place.ptr`, `core.place.offset`, `core.place.home`, `core.place.ptr.param`, `core.rval.addr`, `core.asm.mem.together`, `asm.mem.wrap`, `core.asm.mem.at`, `asm.mem.address`, `asm.mem.right`
 
@@ -22,3 +23,4 @@ variable for the pointer of each place, and an address with its proof in the ope
 ## Log
 
 - 2026-12-25: opened, with the owner's decision on `p.addr()`.
+- 2026-12-26: the owner accepted the RFC on a decision card, with the names `block_addr()` and `BlockAddr`.
