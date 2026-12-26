@@ -936,10 +936,7 @@ fn split_off_mut<k: Lifetime, T: ?Discard>(
 fn split_off_first<k: Lifetime, T: ?Discard>(slot: &mut Option<Ref<k, [T]>>) -> Option<Ref<k, T>>
     needs(&Alive<k>)
 {
-    match split_off(&mut slot, 1, true) {
-        None => None,
-        Some(head) => project_index(head, 0),
-    }
+    match split_off(&mut slot, 1, true) { None => None, Some(head) => project_index(head, 0) }
 }
 
 fn split_off_first_mut<k: Lifetime, T: ?Discard>(slot: &mut Option<RefMut<k, [T]>>) -> Option<
@@ -991,10 +988,7 @@ fn split_off_last_mut<k: Lifetime, T: ?Discard>(slot: &mut Option<RefMut<k, [T]>
                 None => None,
                 Some((rest, last)) => {
                     slot = Some(rest);
-                    match split_first_ref_mut(last) {
-                        None => None,
-                        Some((x, _empty)) => Some(x),
-                    }
+                    match split_first_ref_mut(last) { None => None, Some((x, _empty)) => Some(x) }
                 },
             }
         },

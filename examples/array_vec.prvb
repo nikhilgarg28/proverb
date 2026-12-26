@@ -42,10 +42,7 @@ impl<T, const N: usize> ArrayVec<T, N> {
         let n = self.len - 1;
         let was = self.inv;
         let full = was.1(n, _); // slots[n] is Full
-        let x = match replace(&mut self.slots[n], Empty) {
-            Full(x) => x,
-            Empty => unreachable(_),
-        };
+        let x = match replace(&mut self.slots[n], Empty) { Full(x) => x, Empty => unreachable(_) };
         self.len = n;
         self.inv = (
             _,
@@ -60,10 +57,7 @@ impl<T, const N: usize> ArrayVec<T, N> {
 
     fn at(&self, i: usize) -> (e: &T) needs(@(i < self.len)) {
         let full = self.inv.1(i, _);
-        match &self.slots[i] {
-            Full(x) => x,
-            Empty => unreachable(_),
-        }
+        match &self.slots[i] { Full(x) => x, Empty => unreachable(_) }
     }
 }
 

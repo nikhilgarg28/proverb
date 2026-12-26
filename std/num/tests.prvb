@@ -10,12 +10,7 @@ fn nonzero_proof() -> TestResult {
     if v != 3u32 {
         return expect(false);
     }
-    expect(
-        match NonZero<i8>::new(0i8) {
-            Some(_n) => false,
-            None => true,
-        },
-    )
+    expect(match NonZero<i8>::new(0i8) { Some(_n) => false, None => true })
 }
 
 fn kind(e: IntErrorKind) -> u8 {
@@ -45,10 +40,7 @@ fn check_u8(s: &[u8], radix: u32, expected: Result<u8, IntErrorKind>) -> bool
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0u8,
@@ -57,14 +49,8 @@ fn check_u8(s: &[u8], radix: u32, expected: Result<u8, IntErrorKind>) -> bool
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }
@@ -85,10 +71,7 @@ fn check_i8(s: &[u8], radix: u32, expected: Result<i8, IntErrorKind>) -> bool
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0i8,
@@ -97,14 +80,8 @@ fn check_i8(s: &[u8], radix: u32, expected: Result<i8, IntErrorKind>) -> bool
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }
@@ -125,10 +102,7 @@ fn check_u16(s: &[u8], radix: u32, expected: Result<u16, IntErrorKind>) -> bool
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0u16,
@@ -137,14 +111,8 @@ fn check_u16(s: &[u8], radix: u32, expected: Result<u16, IntErrorKind>) -> bool
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }
@@ -165,10 +133,7 @@ fn check_i16(s: &[u8], radix: u32, expected: Result<i16, IntErrorKind>) -> bool
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0i16,
@@ -177,14 +142,8 @@ fn check_i16(s: &[u8], radix: u32, expected: Result<i16, IntErrorKind>) -> bool
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }
@@ -205,10 +164,7 @@ fn check_u32(s: &[u8], radix: u32, expected: Result<u32, IntErrorKind>) -> bool
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0u32,
@@ -217,14 +173,8 @@ fn check_u32(s: &[u8], radix: u32, expected: Result<u32, IntErrorKind>) -> bool
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }
@@ -245,10 +195,7 @@ fn check_i32(s: &[u8], radix: u32, expected: Result<i32, IntErrorKind>) -> bool
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0i32,
@@ -257,14 +204,8 @@ fn check_i32(s: &[u8], radix: u32, expected: Result<i32, IntErrorKind>) -> bool
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }
@@ -285,10 +226,7 @@ fn check_u64(s: &[u8], radix: u32, expected: Result<u64, IntErrorKind>) -> bool
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0u64,
@@ -297,14 +235,8 @@ fn check_u64(s: &[u8], radix: u32, expected: Result<u64, IntErrorKind>) -> bool
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }
@@ -325,10 +257,7 @@ fn check_i64(s: &[u8], radix: u32, expected: Result<i64, IntErrorKind>) -> bool
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0i64,
@@ -337,14 +266,8 @@ fn check_i64(s: &[u8], radix: u32, expected: Result<i64, IntErrorKind>) -> bool
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }
@@ -365,10 +288,7 @@ fn check_u128(s: &[u8], radix: u32, expected: Result<u128, IntErrorKind>) -> boo
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0u128,
@@ -377,14 +297,8 @@ fn check_u128(s: &[u8], radix: u32, expected: Result<u128, IntErrorKind>) -> boo
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }
@@ -405,10 +319,7 @@ fn check_i128(s: &[u8], radix: u32, expected: Result<i128, IntErrorKind>) -> boo
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0i128,
@@ -417,14 +328,8 @@ fn check_i128(s: &[u8], radix: u32, expected: Result<i128, IntErrorKind>) -> boo
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }
@@ -445,10 +350,7 @@ fn check_usize(s: &[u8], radix: u32, expected: Result<usize, IntErrorKind>) -> b
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0usize,
@@ -457,14 +359,8 @@ fn check_usize(s: &[u8], radix: u32, expected: Result<usize, IntErrorKind>) -> b
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }
@@ -485,10 +381,7 @@ fn check_isize(s: &[u8], radix: u32, expected: Result<isize, IntErrorKind>) -> b
     };
     match expected {
         Ok(v) => {
-            let same = match plain {
-                Ok(x) => x == v,
-                Err(_e) => false,
-            };
+            let same = match plain { Ok(x) => x == v, Err(_e) => false };
             let valid = match nz {
                 Ok(n) => n.get() == v,
                 Err(IntErrorKind::Zero) => v == 0isize,
@@ -497,14 +390,8 @@ fn check_isize(s: &[u8], radix: u32, expected: Result<isize, IntErrorKind>) -> b
             same && valid
         },
         Err(e) => {
-            let same = match plain {
-                Err(x) => kind(x) == kind(e),
-                Ok(_x) => false,
-            };
-            let valid = match nz {
-                Err(x) => kind(x) == kind(e),
-                Ok(_n) => false,
-            };
+            let same = match plain { Err(x) => kind(x) == kind(e), Ok(_x) => false };
+            let valid = match nz { Err(x) => kind(x) == kind(e), Ok(_n) => false };
             same && valid
         },
     }

@@ -787,10 +787,7 @@ pub enum List<T> {
 // Arrays and slices compare their models element by element.
 logic fn list_equiv<T: PartialEquiv>(a: List<T>, b: List<T>) -> Prop {
     match a {
-        List::Nil => match b {
-            List::Nil => true === true,
-            List::Cons(_, _) => true === false,
-        },
+        List::Nil => match b { List::Nil => true === true, List::Cons(_, _) => true === false },
         List::Cons(x, xs) => match b {
             List::Nil => true === false,
             List::Cons(y, ys) => x == y && list_equiv(xs, ys),
@@ -903,10 +900,7 @@ logic fn list_exact<T: ExactEquiv>(a: List<T>, b: List<T>, h: @(list_equiv(a, b)
 // the number of elements
 #[attr(Lang { item: "list.len" })]
 pub logic fn len<T: Logical + Copy>(l: List<T>) -> Nat {
-    match l {
-        List::Nil => 0,
-        List::Cons(_, rest) => len(rest) + 1,
-    }
+    match l { List::Nil => 0, List::Cons(_, rest) => len(rest) + 1 }
 }
 
 // the first `k` elements, or all of them when there are fewer
@@ -935,10 +929,7 @@ pub logic fn skip<T: Logical + Copy>(l: List<T>, k: Nat) -> List<T> {
 
 // `a`, then `b`
 pub logic fn append<T: Logical + Copy>(a: List<T>, b: List<T>) -> List<T> {
-    match a {
-        List::Nil => b,
-        List::Cons(x, rest) => List::Cons(x, append(rest, b)),
-    }
+    match a { List::Nil => b, List::Cons(x, rest) => List::Cons(x, append(rest, b)) }
 }
 
 // `l` with the element at `i` replaced by `v`; unchanged when `i` is past
@@ -956,10 +947,7 @@ pub logic fn set<T: Logical + Copy>(l: List<T>, i: Nat, v: T) -> List<T> {
 
 // Whether every element of `l` is `x`.
 pub logic fn every_is<T: Logical + Copy>(l: List<T>, x: T) -> Prop {
-    match l {
-        List::Nil => true,
-        List::Cons(h, rest) => h === x && every_is(rest, x),
-    }
+    match l { List::Nil => true, List::Cons(h, rest) => h === x && every_is(rest, x) }
 }
 
 pub logic fn every_nil<A: Logical + Copy>(x: A) -> @(every_is<A>(List::Nil, x)) {
@@ -1064,10 +1052,7 @@ pub logic fn repeat_spec<A: Logical + Copy>(n: Nat, x: A) -> @(
 
 // The first element, or `d` for the empty list.
 pub logic fn head_or<T: Logical + Copy>(l: List<T>, d: T) -> T {
-    match l {
-        List::Nil => d,
-        List::Cons(x, _) => x,
-    }
+    match l { List::Nil => d, List::Cons(x, _) => x }
 }
 
 // The empty list is the only one of length 0.
@@ -1318,10 +1303,7 @@ logic fn room_after<T: Logical + Copy>(l: List<T>, i: Nat, h: @(i < len(l))) -> 
 }
 
 pub logic fn skip_start<A: Logical + Copy>(xs: List<A>) -> @(skip(xs, 0) === xs) {
-    match xs {
-        List::Nil => skip_nil<A>(0),
-        List::Cons(x, rest) => skip_cons_zero(x, rest, 0, _),
-    }
+    match xs { List::Nil => skip_nil<A>(0), List::Cons(x, rest) => skip_cons_zero(x, rest, 0, _) }
 }
 
 logic fn first_split<T: Logical + Copy>(xs: List<T>, h: @(0 < len(xs))) -> @(
@@ -2103,10 +2085,7 @@ pub logic fn view_length<T: Logical + Copy>(
 use foundation::logical::False as Impossible;
 
 pub logic fn drop_zero<X: Logical + Copy>(xs: List<X>) -> @(drop_list(0, xs) === xs) {
-    match xs {
-        List::Nil => _,
-        List::Cons(_x, _s) => _,
-    }
+    match xs { List::Nil => _, List::Cons(_x, _s) => _ }
 }
 
 pub logic fn take_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(

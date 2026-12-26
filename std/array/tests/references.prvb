@@ -76,13 +76,11 @@ fn checked_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: usize
 )
     needs(&Alive<k>)
     gives(
-        @(
-            match out {
-                Some(value) => i < length(parent)
-                    && (forall |h: @(i < length(parent))| value === read_at(parent, i, h)),
-                None => length(parent) <= i,
-            }
-        ),
+        @(match out {
+            Some(value) => i < length(parent)
+                && (forall |h: @(i < length(parent))| value === read_at(parent, i, h)),
+            None => length(parent) <= i,
+        }),
     )
 {
     project_index(parent, i)
@@ -116,14 +114,8 @@ fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
     for mut x in &mut rest {
         x.deref_mut() = 13;
     }
-    match checked_scoped_step(&mut rest) {
-        Some(_) => return false,
-        None => {},
-    }
-    match checked_scoped_step(&mut rest) {
-        Some(_) => return false,
-        None => {},
-    }
+    match checked_scoped_step(&mut rest) { Some(_) => return false, None => {} }
+    match checked_scoped_step(&mut rest) { Some(_) => return false, None => {} }
     let mut empty = rest.into_slice();
     let end = &mut empty.deref_mut();
     if end.len() != 0 {
@@ -149,13 +141,11 @@ fn checked_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize, en
 )
     needs(&Alive<k>, @(start <= end))
     gives(
-        @(
-            match out {
-                None => length(parent) < end,
-                Some(value) => end <= length(parent)
-                    && drop_list<ModelOf<T>>(start, take_list<ModelOf<T>>(end, parent)) === value,
-            }
-        ),
+        @(match out {
+            None => length(parent) < end,
+            Some(value) => end <= length(parent)
+                && drop_list<ModelOf<T>>(start, take_list<ModelOf<T>>(end, parent)) === value,
+        }),
     )
 {
     project_range(parent, start, end)
@@ -180,10 +170,7 @@ fn remaining_view<k: Lifetime, T: ?Discard>(it: &Iter<Refs<k, Ref<k, [T]>>, Ref<
 }
 
 fn is<k: Lifetime>(item: Option<Ref<k, u32>>, want: u32) -> bool needs(&Alive<k>) {
-    match item {
-        Some(v) => v.get() == want,
-        None => false,
-    }
+    match item { Some(v) => v.get() == want, None => false }
 }
 
 fn inspect<k: Lifetime>(r: Ref<k, [u32]>, want: &[u32; 4]) -> bool needs(&Alive<k>) {
@@ -226,10 +213,7 @@ fn inspect<k: Lifetime>(r: Ref<k, [u32]>, want: &[u32; 4]) -> bool needs(&Alive<
         }
         seen += 1;
     }
-    match checked_index(r, seen) {
-        None => {},
-        Some(_) => return false,
-    }
+    match checked_index(r, seen) { None => {}, Some(_) => return false }
     if seen != 4 {
         return false;
     }
@@ -243,14 +227,8 @@ fn inspect<k: Lifetime>(r: Ref<k, [u32]>, want: &[u32; 4]) -> bool needs(&Alive<
     let x = it.next();
     let y = it.next();
     let z = it.next();
-    match it.next() {
-        Some(_) => return false,
-        None => {},
-    }
-    match it.next() {
-        Some(_) => return false,
-        None => {},
-    }
+    match it.next() { Some(_) => return false, None => {} }
+    match it.next() { Some(_) => return false, None => {} }
     if it.source.pos != 4 {
         return false;
     }

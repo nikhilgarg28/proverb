@@ -65,10 +65,7 @@ pub logic fn digits_value(text: List<Nat>, radix: Nat, sofar: Option<Nat>) -> Op
 
 // The value of at least one digit, with no sign.
 pub logic fn numeral_value(text: List<Nat>, radix: Nat) -> Option<Nat> {
-    match text {
-        List::Nil => None,
-        List::Cons(_b, _rest) => digits_value(text, radix, Some(0)),
-    }
+    match text { List::Nil => None, List::Cons(_b, _rest) => digits_value(text, radix, Some(0)) }
 }
 
 // The value of a numeral that may start with `+`.
@@ -84,17 +81,11 @@ pub logic fn unsigned_value(text: List<Nat>, radix: Nat) -> Option<Nat> {
 }
 
 pub logic fn plus(v: Option<Nat>) -> Option<Int> {
-    match v {
-        Some(n) => Some(widen(n)),
-        None => None,
-    }
+    match v { Some(n) => Some(widen(n)), None => None }
 }
 
 pub logic fn minus(v: Option<Nat>) -> Option<Int> {
-    match v {
-        Some(n) => Some(-n),
-        None => None,
-    }
+    match v { Some(n) => Some(-n), None => None }
 }
 
 // The value of a numeral that may start with `+` or `-`.
@@ -111,18 +102,12 @@ pub logic fn signed_value(text: List<Nat>, radix: Nat) -> Option<Int> {
 
 // There is no value, or it is above `most`.
 pub logic fn above(v: Option<Nat>, most: Nat) -> Prop {
-    match v {
-        Some(n) => most < n,
-        None => true,
-    }
+    match v { Some(n) => most < n, None => true }
 }
 
 // There is no value, or it is not from `least` to `most`.
 pub logic fn outside(v: Option<Int>, least: Int, most: Int) -> Prop {
-    match v {
-        Some(n) => n < least || most < n,
-        None => true,
-    }
+    match v { Some(n) => n < least || most < n, None => true }
 }
 
 // What reading digits needs of an unsigned type: its values as numbers,
@@ -135,14 +120,11 @@ pub(crate) trait Magnitude {
     // `self * radix + d`, or `None` if that is above `most`.
     fn with_digit(self, radix: Self, d: Self, most: Self) -> (r: Option<Self>)
         gives(
-            @(
-                match r {
-                    Some(v) => Self::size(v)
-                        === Self::size(self) * Self::size(radix) + Self::size(d)
-                        && Self::size(v) <= Self::size(most),
-                    None => Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d),
-                }
-            ),
+            @(match r {
+                Some(v) => Self::size(v) === Self::size(self) * Self::size(radix) + Self::size(d)
+                    && Self::size(v) <= Self::size(most),
+                None => Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d),
+            }),
         );
 }
 
@@ -168,13 +150,10 @@ pub(crate) fn unsigned<T: Copy + Magnitude>(s: &[u8], radix: u32, most: T) -> (
 )
     needs(@(radix <= 36))
     gives(
-        @(
-            match r {
-                Ok(v) => unsigned_value(s, radix) === Some(T::size(v))
-                    && T::size(v) <= T::size(most),
-                Err(_) => above(unsigned_value(s, radix), T::size(most)),
-            }
-        ),
+        @(match r {
+            Ok(v) => unsigned_value(s, radix) === Some(T::size(v)) && T::size(v) <= T::size(most),
+            Err(_) => above(unsigned_value(s, radix), T::size(most)),
+        }),
     );
 
 // Reads digits that may follow a `+` or a `-`. `most` is the greatest value
@@ -184,15 +163,13 @@ pub(crate) fn signed<T: Copy + Magnitude>(s: &[u8], radix: u32, least: T, most: 
 )
     needs(@(radix <= 36))
     gives(
-        @(
-            match r {
-                Ok(Signed::Positive(v)) => signed_value(s, radix) === plus(Some(T::size(v)))
-                    && T::size(v) <= T::size(most),
-                Ok(Signed::Negative(v)) => signed_value(s, radix) === minus(Some(T::size(v)))
-                    && T::size(v) <= T::size(least),
-                Err(_) => outside(signed_value(s, radix), -T::size(least), T::size(most)),
-            }
-        ),
+        @(match r {
+            Ok(Signed::Positive(v)) => signed_value(s, radix) === plus(Some(T::size(v)))
+                && T::size(v) <= T::size(most),
+            Ok(Signed::Negative(v)) => signed_value(s, radix) === minus(Some(T::size(v)))
+                && T::size(v) <= T::size(least),
+            Err(_) => outside(signed_value(s, radix), -T::size(least), T::size(most)),
+        }),
     );
 
 // A magnitude that `T`, an unsigned type, is read as.
@@ -215,12 +192,10 @@ pub(crate) fn read_unsigned<T: Model, W: Copy + Reads<T>>(text: &[u8], radix: u3
 )
     needs(@(radix <= 36))
     gives(
-        @(
-            match r {
-                Ok(v) => unsigned_value(text, radix) === Some(W::nat(v)),
-                Err(_) => above(unsigned_value(text, radix), W::greatest()),
-            }
-        ),
+        @(match r {
+            Ok(v) => unsigned_value(text, radix) === Some(W::nat(v)),
+            Err(_) => above(unsigned_value(text, radix), W::greatest()),
+        }),
     );
 
 // A magnitude that `T`, a signed type, is read as after its sign.
@@ -251,12 +226,10 @@ pub(crate) fn read_signed<T: Model, W: Copy + ReadsSigned<T>>(text: &[u8], radix
 )
     needs(@(radix <= 36))
     gives(
-        @(
-            match r {
-                Ok(v) => signed_value(text, radix) === Some(W::int(v)),
-                Err(_) => outside(signed_value(text, radix), -W::least(), W::greatest()),
-            }
-        ),
+        @(match r {
+            Ok(v) => signed_value(text, radix) === Some(W::int(v)),
+            Err(_) => outside(signed_value(text, radix), -W::least(), W::greatest()),
+        }),
     );
 
 // A type with a zero, which `NonZero` leaves out.

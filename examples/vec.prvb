@@ -54,12 +54,7 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
 
     fn push<A: Allocator<a>>(&mut self, alloc: &mut A, x: T) -> (r: Result<(), T>)
         gives(
-            @(
-                match r {
-                    Ok(_) => final!(self) === self.push(x),
-                    Err(_) => final!(self) === self,
-                }
-            ),
+            @(match r { Ok(_) => final!(self) === self.push(x), Err(_) => final!(self) === self }),
         )
     {
         if self.len == self.cap {

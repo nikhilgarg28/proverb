@@ -214,10 +214,7 @@ fn result_short_circuit_resumes() needs(Abort) {
                     Ok(n.wrapping_add(1usize))
                 },
             );
-    match outcome {
-        Err(x) => assert(x == 3u32),
-        Ok(_) => assert(false),
-    }
+    match outcome { Err(x) => assert(x == 3u32), Ok(_) => assert(false) }
     assert(it.next() == Some(2u32));
     let ok =
         it
@@ -228,10 +225,7 @@ fn result_short_circuit_resumes() needs(Abort) {
                     Ok(())
                 },
             );
-    match ok {
-        Ok(_) => {},
-        Err(_) => assert(false),
-    }
+    match ok { Ok(_) => {}, Err(_) => assert(false) }
     assert(it.next().is_none());
 }
 

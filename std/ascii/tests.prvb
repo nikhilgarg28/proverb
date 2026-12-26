@@ -199,12 +199,7 @@ fn escape_sequences() -> TestResult {
                 return expect(false);
             }
         }
-        if !(
-            match seq.next() {
-                Some(_b) => false,
-                None => true,
-            }
-        ) {
+        if !(match seq.next() { Some(_b) => false, None => true }) {
             return expect(false);
         }
         b = b.wrapping_add(1u8);
@@ -216,10 +211,7 @@ fn escape_sequences() -> TestResult {
 }
 
 fn matches_byte(actual: Option<u8>, expected: u8) -> bool {
-    match actual {
-        Some(b) => b == expected,
-        None => false,
-    }
+    match actual { Some(b) => b == expected, None => false }
 }
 
 #[test]

@@ -3,31 +3,16 @@ use std::proof::Goal;
 logic fn both(a: Book, b: Book) -> Book {
     match a {
         Book::Nothing => b,
-        Book::Whole(_x) => match b {
-            Book::Nothing => a,
-            _ => Book::Bad,
-        },
+        Book::Whole(_x) => match b { Book::Nothing => a, _ => Book::Bad },
         Book::Bad => Book::Bad,
     }
 }
 
 logic fn both_comm(a: Book, b: Book) -> @(both(a, b) === both(b, a)) {
     match a {
-        Book::Nothing => match b {
-            Book::Nothing => _,
-            Book::Whole(_y) => _,
-            Book::Bad => _,
-        },
-        Book::Whole(_x) => match b {
-            Book::Nothing => _,
-            Book::Whole(_y) => _,
-            Book::Bad => _,
-        },
-        Book::Bad => match b {
-            Book::Nothing => _,
-            Book::Whole(_y) => _,
-            Book::Bad => _,
-        },
+        Book::Nothing => match b { Book::Nothing => _, Book::Whole(_y) => _, Book::Bad => _ },
+        Book::Whole(_x) => match b { Book::Nothing => _, Book::Whole(_y) => _, Book::Bad => _ },
+        Book::Bad => match b { Book::Nothing => _, Book::Whole(_y) => _, Book::Bad => _ },
     }
 }
 
@@ -38,51 +23,28 @@ logic fn both_assoc(a: Book, b: Book, c: Book) -> @(both(both(a, b), c) === both
         Book::Whole(_x) => match b {
             Book::Nothing => _,
             Book::Bad => _,
-            Book::Whole(_y) => match c {
-                Book::Nothing => _,
-                Book::Whole(_z) => _,
-                Book::Bad => _,
-            },
+            Book::Whole(_y) => match c { Book::Nothing => _, Book::Whole(_z) => _, Book::Bad => _ },
         },
     }
 }
 
 logic fn both_none(a: Book) -> @(both(a, Book::Nothing) === a) {
-    match a {
-        Book::Nothing => _,
-        Book::Whole(_x) => _,
-        Book::Bad => _,
-    }
+    match a { Book::Nothing => _, Book::Whole(_x) => _, Book::Bad => _ }
 }
 
 logic fn beside(a: Entry, b: Entry) -> Entry {
     match a {
         Entry::Nothing => b,
-        Entry::Is(_x) => match b {
-            Entry::Nothing => a,
-            _ => Entry::Bad,
-        },
+        Entry::Is(_x) => match b { Entry::Nothing => a, _ => Entry::Bad },
         Entry::Bad => Entry::Bad,
     }
 }
 
 logic fn beside_comm(a: Entry, b: Entry) -> @(beside(a, b) === beside(b, a)) {
     match a {
-        Entry::Nothing => match b {
-            Entry::Nothing => _,
-            Entry::Is(_y) => _,
-            Entry::Bad => _,
-        },
-        Entry::Is(_x) => match b {
-            Entry::Nothing => _,
-            Entry::Is(_y) => _,
-            Entry::Bad => _,
-        },
-        Entry::Bad => match b {
-            Entry::Nothing => _,
-            Entry::Is(_y) => _,
-            Entry::Bad => _,
-        },
+        Entry::Nothing => match b { Entry::Nothing => _, Entry::Is(_y) => _, Entry::Bad => _ },
+        Entry::Is(_x) => match b { Entry::Nothing => _, Entry::Is(_y) => _, Entry::Bad => _ },
+        Entry::Bad => match b { Entry::Nothing => _, Entry::Is(_y) => _, Entry::Bad => _ },
     }
 }
 
@@ -95,21 +57,13 @@ logic fn beside_assoc(a: Entry, b: Entry, c: Entry) -> @(
         Entry::Is(_x) => match b {
             Entry::Nothing => _,
             Entry::Bad => _,
-            Entry::Is(_y) => match c {
-                Entry::Nothing => _,
-                Entry::Is(_z) => _,
-                Entry::Bad => _,
-            },
+            Entry::Is(_y) => match c { Entry::Nothing => _, Entry::Is(_z) => _, Entry::Bad => _ },
         },
     }
 }
 
 logic fn beside_none(a: Entry) -> @(beside(a, Entry::Nothing) === a) {
-    match a {
-        Entry::Nothing => _,
-        Entry::Is(_x) => _,
-        Entry::Bad => _,
-    }
+    match a { Entry::Nothing => _, Entry::Is(_x) => _, Entry::Bad => _ }
 }
 
 // The entry at `i` is what the book says, if both are there.
@@ -158,9 +112,7 @@ logic fn made(
 }
 
 logic fn whole_of(x: Loans) -> @(Loans { book: x.book, entry: x.entry } === x) {
-    match x {
-        Loans { book: _b, entry: _e } => _,
-    }
+    match x { Loans { book: _b, entry: _e } => _ }
 }
 
 // Two stakes are one if they have the same book and the same entries.

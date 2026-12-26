@@ -787,28 +787,14 @@ impl<T: Copy> [T] {
     pub fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = ()>>(&self, mut compare: F) -> (
         r: Result<usize, usize>,
     )
-        gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len(),
-                    Err(i) => i <= self.len(),
-                }
-            ),
-        );
+        gives(@(match r { Ok(i) => i < self.len(), Err(i) => i <= self.len() }));
 
     pub fn binary_search_by_key<K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(
         &self,
         key: &K,
         mut extract: F,
     ) -> (r: Result<usize, usize>)
-        gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len(),
-                    Err(i) => i <= self.len(),
-                }
-            ),
-        );
+        gives(@(match r { Ok(i) => i < self.len(), Err(i) => i <= self.len() }));
 }
 
 impl<T: ?Discard + Model + Ord> [T] {
@@ -839,36 +825,30 @@ impl<T: ?Discard + Model + Ord> [T] {
             ),
         )
         gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
-                        && (
-                            forall |k: Nat|
-                                k < i
-                                    ==> k < self.len()
-                                        ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
-                        )
-                        && (
-                            forall |k: Nat|
-                                i < k
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
-                        ),
-                    Err(i) => i <= self.len()
-                        && (
-                            forall |k: Nat|
-                                k < i
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
-                        )
-                        && (
-                            forall |k: Nat|
-                                i <= k
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
-                        ),
-                }
-            ),
+            @(match r {
+                Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len() ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
+                    )
+                    && (
+                        forall |k: Nat|
+                            i < k
+                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                    ),
+                Err(i) => i <= self.len()
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
+                    )
+                    && (
+                        forall |k: Nat|
+                            i <= k
+                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                    ),
+            }),
         );
 
     pub fn sort(&mut self)

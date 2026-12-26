@@ -97,12 +97,10 @@ impl i128 {
 
     pub fn checked_add(self, b: i128) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 127) || self + b >= pow(2, 127),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 127) || self + b >= pow(2, 127),
+            }),
         )
     {
         ..
@@ -143,12 +141,10 @@ impl i128 {
 
     pub fn checked_sub(self, b: i128) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 127) || self - b >= pow(2, 127),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 127) || self - b >= pow(2, 127),
+            }),
         )
     {
         ..
@@ -189,12 +185,10 @@ impl i128 {
 
     pub fn checked_mul(self, b: i128) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 127) || self * b >= pow(2, 127),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 127) || self * b >= pow(2, 127),
+            }),
         )
     {
         ..
@@ -246,13 +240,10 @@ impl i128 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 127)
-                        || pow_int(self, exp) >= pow(2, 127),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 127) || pow_int(self, exp) >= pow(2, 127),
+            }),
         )
     {
         ..
@@ -307,12 +298,10 @@ impl i128 {
 
     pub fn checked_neg(self) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -170141183460469231731687303715884105728,
-                }
-            ),
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -170141183460469231731687303715884105728,
+            }),
         )
     {
         ..
@@ -358,12 +347,10 @@ impl i128 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<i128>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 127) || self * pow2(n) >= pow(2, 127),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 127) || self * pow2(n) >= pow(2, 127),
+            }),
         )
     {
         ..
@@ -384,14 +371,7 @@ impl i128 {
     pub fn wrapping_shr(self, n: u32) -> (r: i128) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i128>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     {
         Some(self >> n)
     }
@@ -712,18 +692,16 @@ impl PartialOrd for i128 {
 impl Ord for i128 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as TotalOrder>::le(self, other)
+                    && !<Int as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
+                    && <Int as TotalOrder>::le(other, self),
+                Ordering::Greater => <Int as TotalOrder>::le(other, self)
+                    && !<Int as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -1246,16 +1224,14 @@ impl i128 {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i128, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, 10),
-                        -170141183460469231731687303715884105728,
-                        170141183460469231731687303715884105727,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, 10),
+                    -170141183460469231731687303715884105728,
+                    170141183460469231731687303715884105727,
+                ),
+            }),
         )
     {
         i128::from_ascii_radix(&text, 10)
@@ -1266,16 +1242,14 @@ impl i128 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<i128, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, radix),
-                        -170141183460469231731687303715884105728,
-                        170141183460469231731687303715884105727,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, radix),
+                    -170141183460469231731687303715884105728,
+                    170141183460469231731687303715884105727,
+                ),
+            }),
         )
     {
         num::read_signed<i128, u128>(&text, radix)
@@ -1386,12 +1360,10 @@ impl i16 {
 
     pub fn checked_add(self, b: i16) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 15) || self + b >= pow(2, 15),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 15) || self + b >= pow(2, 15),
+            }),
         )
     {
         ..
@@ -1426,12 +1398,10 @@ impl i16 {
 
     pub fn checked_sub(self, b: i16) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 15) || self - b >= pow(2, 15),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 15) || self - b >= pow(2, 15),
+            }),
         )
     {
         ..
@@ -1466,12 +1436,10 @@ impl i16 {
 
     pub fn checked_mul(self, b: i16) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 15) || self * b >= pow(2, 15),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 15) || self * b >= pow(2, 15),
+            }),
         )
     {
         ..
@@ -1520,12 +1488,10 @@ impl i16 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 15) || pow_int(self, exp) >= pow(2, 15),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 15) || pow_int(self, exp) >= pow(2, 15),
+            }),
         )
     {
         ..
@@ -1570,14 +1536,7 @@ impl i16 {
     }
 
     pub fn checked_neg(self) -> (r: Option<i16>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -32768,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === 0 - self, None => self === -32768 }))
     {
         ..
     }
@@ -1614,12 +1573,10 @@ impl i16 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<i16>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 15) || self * pow2(n) >= pow(2, 15),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 15) || self * pow2(n) >= pow(2, 15),
+            }),
         )
     {
         ..
@@ -1640,14 +1597,7 @@ impl i16 {
     pub fn wrapping_shr(self, n: u32) -> (r: i16) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i16>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     {
         Some(self >> n)
     }
@@ -1949,18 +1899,16 @@ impl PartialOrd for i16 {
 impl Ord for i16 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as TotalOrder>::le(self, other)
+                    && !<Int as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
+                    && <Int as TotalOrder>::le(other, self),
+                Ordering::Greater => <Int as TotalOrder>::le(other, self)
+                    && !<Int as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -2478,12 +2426,10 @@ impl i16 {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i16, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(signed_value(text, 10), -32768, 32767),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(signed_value(text, 10), -32768, 32767),
+            }),
         )
     {
         i16::from_ascii_radix(&text, 10)
@@ -2494,12 +2440,10 @@ impl i16 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<i16, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(signed_value(text, radix), -32768, 32767),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(signed_value(text, radix), -32768, 32767),
+            }),
         )
     {
         num::read_signed<i16, u64>(&text, radix)
@@ -2599,12 +2543,10 @@ impl i32 {
 
     pub fn checked_add(self, b: i32) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 31) || self + b >= pow(2, 31),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 31) || self + b >= pow(2, 31),
+            }),
         )
     {
         ..
@@ -2639,12 +2581,10 @@ impl i32 {
 
     pub fn checked_sub(self, b: i32) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 31) || self - b >= pow(2, 31),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 31) || self - b >= pow(2, 31),
+            }),
         )
     {
         ..
@@ -2679,12 +2619,10 @@ impl i32 {
 
     pub fn checked_mul(self, b: i32) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 31) || self * b >= pow(2, 31),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 31) || self * b >= pow(2, 31),
+            }),
         )
     {
         ..
@@ -2733,12 +2671,10 @@ impl i32 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 31) || pow_int(self, exp) >= pow(2, 31),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 31) || pow_int(self, exp) >= pow(2, 31),
+            }),
         )
     {
         ..
@@ -2783,14 +2719,7 @@ impl i32 {
     }
 
     pub fn checked_neg(self) -> (r: Option<i32>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -2147483648,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === 0 - self, None => self === -2147483648 }))
     {
         ..
     }
@@ -2832,12 +2761,10 @@ impl i32 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<i32>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 31) || self * pow2(n) >= pow(2, 31),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 31) || self * pow2(n) >= pow(2, 31),
+            }),
         )
     {
         ..
@@ -2858,14 +2785,7 @@ impl i32 {
     pub fn wrapping_shr(self, n: u32) -> (r: i32) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i32>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     {
         Some(self >> n)
     }
@@ -3193,18 +3113,16 @@ impl PartialOrd for i32 {
 impl Ord for i32 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as TotalOrder>::le(self, other)
+                    && !<Int as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
+                    && <Int as TotalOrder>::le(other, self),
+                Ordering::Greater => <Int as TotalOrder>::le(other, self)
+                    && !<Int as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -3722,12 +3640,10 @@ impl i32 {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i32, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(signed_value(text, 10), -2147483648, 2147483647),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(signed_value(text, 10), -2147483648, 2147483647),
+            }),
         )
     {
         i32::from_ascii_radix(&text, 10)
@@ -3738,12 +3654,10 @@ impl i32 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<i32, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(signed_value(text, radix), -2147483648, 2147483647),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(signed_value(text, radix), -2147483648, 2147483647),
+            }),
         )
     {
         num::read_signed<i32, u64>(&text, radix)
@@ -3843,12 +3757,10 @@ impl i64 {
 
     pub fn checked_add(self, b: i64) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 63) || self + b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 63) || self + b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -3883,12 +3795,10 @@ impl i64 {
 
     pub fn checked_sub(self, b: i64) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 63) || self - b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 63) || self - b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -3923,12 +3833,10 @@ impl i64 {
 
     pub fn checked_mul(self, b: i64) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 63) || self * b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 63) || self * b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -3977,12 +3885,10 @@ impl i64 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 63) || pow_int(self, exp) >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 63) || pow_int(self, exp) >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -4027,14 +3933,7 @@ impl i64 {
     }
 
     pub fn checked_neg(self) -> (r: Option<i64>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -9223372036854775808,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === 0 - self, None => self === -9223372036854775808 }))
     {
         ..
     }
@@ -4076,12 +3975,10 @@ impl i64 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<i64>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 63) || self * pow2(n) >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 63) || self * pow2(n) >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -4102,14 +3999,7 @@ impl i64 {
     pub fn wrapping_shr(self, n: u32) -> (r: i64) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i64>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     {
         Some(self >> n)
     }
@@ -4455,18 +4345,16 @@ impl PartialOrd for i64 {
 impl Ord for i64 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as TotalOrder>::le(self, other)
+                    && !<Int as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
+                    && <Int as TotalOrder>::le(other, self),
+                Ordering::Greater => <Int as TotalOrder>::le(other, self)
+                    && !<Int as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -4984,16 +4872,14 @@ impl i64 {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i64, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, 10),
-                        -9223372036854775808,
-                        9223372036854775807,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, 10),
+                    -9223372036854775808,
+                    9223372036854775807,
+                ),
+            }),
         )
     {
         i64::from_ascii_radix(&text, 10)
@@ -5004,16 +4890,14 @@ impl i64 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<i64, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, radix),
-                        -9223372036854775808,
-                        9223372036854775807,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, radix),
+                    -9223372036854775808,
+                    9223372036854775807,
+                ),
+            }),
         )
     {
         num::read_signed<i64, u64>(&text, radix)
@@ -5113,12 +4997,10 @@ impl i8 {
 
     pub fn checked_add(self, b: i8) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 7) || self + b >= pow(2, 7),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 7) || self + b >= pow(2, 7),
+            }),
         )
     {
         ..
@@ -5150,12 +5032,10 @@ impl i8 {
 
     pub fn checked_sub(self, b: i8) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 7) || self - b >= pow(2, 7),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 7) || self - b >= pow(2, 7),
+            }),
         )
     {
         ..
@@ -5187,12 +5067,10 @@ impl i8 {
 
     pub fn checked_mul(self, b: i8) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 7) || self * b >= pow(2, 7),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 7) || self * b >= pow(2, 7),
+            }),
         )
     {
         ..
@@ -5240,12 +5118,10 @@ impl i8 {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 7) || pow_int(self, exp) >= pow(2, 7),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 7) || pow_int(self, exp) >= pow(2, 7),
+            }),
         )
     {
         ..
@@ -5288,14 +5164,7 @@ impl i8 {
     }
 
     pub fn checked_neg(self) -> (r: Option<i8>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -128,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === 0 - self, None => self === -128 }))
     {
         ..
     }
@@ -5328,12 +5197,10 @@ impl i8 {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<i8>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 7) || self * pow2(n) >= pow(2, 7),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 7) || self * pow2(n) >= pow(2, 7),
+            }),
         )
     {
         ..
@@ -5352,14 +5219,7 @@ impl i8 {
     pub fn wrapping_shr(self, n: u32) -> (r: i8) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i8>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     {
         Some(self >> n)
     }
@@ -5656,18 +5516,16 @@ impl PartialOrd for i8 {
 impl Ord for i8 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as TotalOrder>::le(self, other)
+                    && !<Int as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
+                    && <Int as TotalOrder>::le(other, self),
+                Ordering::Greater => <Int as TotalOrder>::le(other, self)
+                    && !<Int as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -6185,12 +6043,10 @@ impl i8 {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i8, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(signed_value(text, 10), -128, 127),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(signed_value(text, 10), -128, 127),
+            }),
         )
     {
         i8::from_ascii_radix(&text, 10)
@@ -6201,12 +6057,10 @@ impl i8 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<i8, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(signed_value(text, radix), -128, 127),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(signed_value(text, radix), -128, 127),
+            }),
         )
     {
         num::read_signed<i8, u64>(&text, radix)
@@ -6306,12 +6160,10 @@ impl isize {
 
     pub fn checked_add(self, b: isize) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b < 0 - pow(2, 63) || self + b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b < 0 - pow(2, 63) || self + b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -6346,12 +6198,10 @@ impl isize {
 
     pub fn checked_sub(self, b: isize) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self - b,
-                    None => self - b < 0 - pow(2, 63) || self - b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self - b,
+                None => self - b < 0 - pow(2, 63) || self - b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -6386,12 +6236,10 @@ impl isize {
 
     pub fn checked_mul(self, b: isize) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b < 0 - pow(2, 63) || self * b >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b < 0 - pow(2, 63) || self * b >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -6440,12 +6288,10 @@ impl isize {
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === pow_int(self, exp),
-                    None => pow_int(self, exp) < 0 - pow(2, 63) || pow_int(self, exp) >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === pow_int(self, exp),
+                None => pow_int(self, exp) < 0 - pow(2, 63) || pow_int(self, exp) >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -6490,14 +6336,7 @@ impl isize {
     }
 
     pub fn checked_neg(self) -> (r: Option<isize>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === 0 - self,
-                    None => self === -9223372036854775808,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === 0 - self, None => self === -9223372036854775808 }))
     {
         ..
     }
@@ -6539,12 +6378,10 @@ impl isize {
 
     pub fn checked_shl(self, n: u32) -> (r: Option<isize>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * pow2(n),
-                    None => self * pow2(n) < 0 - pow(2, 63) || self * pow2(n) >= pow(2, 63),
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * pow2(n),
+                None => self * pow2(n) < 0 - pow(2, 63) || self * pow2(n) >= pow(2, 63),
+            }),
         )
     {
         ..
@@ -6565,14 +6402,7 @@ impl isize {
     pub fn wrapping_shr(self, n: u32) -> (r: isize) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<isize>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self >> n,
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     {
         Some(self >> n)
     }
@@ -6918,18 +6748,16 @@ impl PartialOrd for isize {
 impl Ord for isize {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Int as TotalOrder>::le(self, other)
-                        && !<Int as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
-                        && <Int as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Int as TotalOrder>::le(other, self)
-                        && !<Int as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Int as TotalOrder>::le(self, other)
+                    && !<Int as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Int as TotalOrder>::le(self, other)
+                    && <Int as TotalOrder>::le(other, self),
+                Ordering::Greater => <Int as TotalOrder>::le(other, self)
+                    && !<Int as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Int::order_le(self, other);
@@ -7453,16 +7281,14 @@ impl isize {
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<isize, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, 10) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, 10),
-                        -9223372036854775808,
-                        9223372036854775807,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, 10) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, 10),
+                    -9223372036854775808,
+                    9223372036854775807,
+                ),
+            }),
         )
     {
         isize::from_ascii_radix(&text, 10)
@@ -7473,16 +7299,14 @@ impl isize {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<isize, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => signed_value(text, radix) === Some(v),
-                    Err(_) => outside(
-                        signed_value(text, radix),
-                        -9223372036854775808,
-                        9223372036854775807,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => signed_value(text, radix) === Some(v),
+                Err(_) => outside(
+                    signed_value(text, radix),
+                    -9223372036854775808,
+                    9223372036854775807,
+                ),
+            }),
         )
     {
         num::read_signed<isize, u64>(&text, radix)
@@ -7570,14 +7394,7 @@ impl u128 {
     pub fn wrapping_add(self, b: u128) -> (r: u128) gives(@(r === (self + b) % pow(2, 128)));
 
     pub fn checked_add(self, b: u128) -> (r: Option<u128>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 128),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 128) }))
     {
         if b > 340282366920938463463374607431768211455u128 - self {
             None
@@ -7610,14 +7427,7 @@ impl u128 {
         gives(@(r === (self + pow(2, 128) - b) % pow(2, 128)));
 
     pub fn checked_sub(self, b: u128) -> (r: Option<u128>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v + b === self, None => self < b }))
     {
         if self < b {
             None
@@ -7644,14 +7454,7 @@ impl u128 {
     pub fn wrapping_mul(self, b: u128) -> (r: u128) gives(@(r === (self * b) % pow(2, 128)));
 
     pub fn checked_mul(self, b: u128) -> (r: Option<u128>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 128),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 128) }))
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -7704,14 +7507,7 @@ impl u128 {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u128>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 128),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 128) }))
     {
         ..
     }
@@ -7741,14 +7537,7 @@ impl u128 {
     }
 
     pub fn checked_neg(self) -> (r: Option<u128>)
-        gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
     {
         if self == 0u128 {
             Some(0u128)
@@ -7791,14 +7580,7 @@ impl u128 {
     pub fn wrapping_shl(self, n: u32) -> (r: u128) gives(@(r === shl(self, n) % pow(2, 128)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u128>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 128),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 128) }))
     {
         ..
     }
@@ -7811,14 +7593,7 @@ impl u128 {
     pub fn wrapping_shr(self, n: u32) -> (r: u128) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u128>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
     {
         Some(self >> n)
     }
@@ -8122,18 +7897,16 @@ impl PartialOrd for u128 {
 impl Ord for u128 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as TotalOrder>::le(self, other)
+                    && !<Nat as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
+                    && <Nat as TotalOrder>::le(other, self),
+                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
+                    && !<Nat as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -8647,12 +8420,10 @@ impl Magnitude for u128 {
 
     fn with_digit(self, radix: Self, d: Self, most: Self) -> (r: Option<Self>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * radix + d && v <= most,
-                    None => most < self * radix + d,
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * radix + d && v <= most,
+                None => most < self * radix + d,
+            }),
         )
     {
         let (scaled, over) # times = self.overflowing_mul(radix);
@@ -8684,15 +8455,10 @@ impl u128 {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<u128, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(
-                        unsigned_value(text, 10),
-                        340282366920938463463374607431768211455,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 340282366920938463463374607431768211455),
+            }),
         )
     {
         u128::from_ascii_radix(&text, 10)
@@ -8703,15 +8469,13 @@ impl u128 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<u128, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(
-                        unsigned_value(text, radix),
-                        340282366920938463463374607431768211455,
-                    ),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(
+                    unsigned_value(text, radix),
+                    340282366920938463463374607431768211455,
+                ),
+            }),
         )
     {
         num::read_unsigned<u128, u128>(&text, radix)
@@ -8782,14 +8546,7 @@ impl u16 {
     pub fn wrapping_add(self, b: u16) -> (r: u16) gives(@(r === (self + b) % pow(2, 16)));
 
     pub fn checked_add(self, b: u16) -> (r: Option<u16>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 16),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 16) }))
     {
         if b > 65535u16 - self {
             None
@@ -8822,14 +8579,7 @@ impl u16 {
         gives(@(r === (self + pow(2, 16) - b) % pow(2, 16)));
 
     pub fn checked_sub(self, b: u16) -> (r: Option<u16>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v + b === self, None => self < b }))
     {
         if self < b {
             None
@@ -8856,14 +8606,7 @@ impl u16 {
     pub fn wrapping_mul(self, b: u16) -> (r: u16) gives(@(r === (self * b) % pow(2, 16)));
 
     pub fn checked_mul(self, b: u16) -> (r: Option<u16>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 16),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 16) }))
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -8916,14 +8659,7 @@ impl u16 {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u16>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 16),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 16) }))
     {
         ..
     }
@@ -8950,14 +8686,7 @@ impl u16 {
     }
 
     pub fn checked_neg(self) -> (r: Option<u16>)
-        gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
     {
         if self == 0u16 {
             Some(0u16)
@@ -9000,14 +8729,7 @@ impl u16 {
     pub fn wrapping_shl(self, n: u32) -> (r: u16) gives(@(r === shl(self, n) % pow(2, 16)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u16>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 16),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 16) }))
     {
         ..
     }
@@ -9020,14 +8742,7 @@ impl u16 {
     pub fn wrapping_shr(self, n: u32) -> (r: u16) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u16>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
     {
         Some(self >> n)
     }
@@ -9284,18 +8999,16 @@ impl PartialOrd for u16 {
 impl Ord for u16 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as TotalOrder>::le(self, other)
+                    && !<Nat as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
+                    && <Nat as TotalOrder>::le(other, self),
+                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
+                    && !<Nat as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -9777,12 +9490,10 @@ impl u16 {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<u16, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(unsigned_value(text, 10), 65535),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 65535),
+            }),
         )
     {
         u16::from_ascii_radix(&text, 10)
@@ -9793,12 +9504,10 @@ impl u16 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<u16, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(unsigned_value(text, radix), 65535),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(unsigned_value(text, radix), 65535),
+            }),
         )
     {
         num::read_unsigned<u16, u64>(&text, radix)
@@ -9866,14 +9575,7 @@ impl u32 {
     pub fn wrapping_add(self, b: u32) -> (r: u32) gives(@(r === (self + b) % pow(2, 32)));
 
     pub fn checked_add(self, b: u32) -> (r: Option<u32>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 32),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 32) }))
     {
         if b > 4294967295u32 - self {
             None
@@ -9906,14 +9608,7 @@ impl u32 {
         gives(@(r === (self + pow(2, 32) - b) % pow(2, 32)));
 
     pub fn checked_sub(self, b: u32) -> (r: Option<u32>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v + b === self, None => self < b }))
     {
         if self < b {
             None
@@ -9940,14 +9635,7 @@ impl u32 {
     pub fn wrapping_mul(self, b: u32) -> (r: u32) gives(@(r === (self * b) % pow(2, 32)));
 
     pub fn checked_mul(self, b: u32) -> (r: Option<u32>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 32),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 32) }))
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -10000,14 +9688,7 @@ impl u32 {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u32>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 32),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 32) }))
     {
         ..
     }
@@ -10034,14 +9715,7 @@ impl u32 {
     }
 
     pub fn checked_neg(self) -> (r: Option<u32>)
-        gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
     {
         if self == 0u32 {
             Some(0u32)
@@ -10084,14 +9758,7 @@ impl u32 {
     pub fn wrapping_shl(self, n: u32) -> (r: u32) gives(@(r === shl(self, n) % pow(2, 32)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u32>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 32),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 32) }))
     {
         ..
     }
@@ -10104,14 +9771,7 @@ impl u32 {
     pub fn wrapping_shr(self, n: u32) -> (r: u32) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u32>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
     {
         Some(self >> n)
     }
@@ -10370,18 +10030,16 @@ impl PartialOrd for u32 {
 impl Ord for u32 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as TotalOrder>::le(self, other)
+                    && !<Nat as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
+                    && <Nat as TotalOrder>::le(other, self),
+                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
+                    && !<Nat as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -10863,12 +10521,10 @@ impl u32 {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<u32, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(unsigned_value(text, 10), 4294967295),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 4294967295),
+            }),
         )
     {
         u32::from_ascii_radix(&text, 10)
@@ -10879,12 +10535,10 @@ impl u32 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<u32, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(unsigned_value(text, radix), 4294967295),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(unsigned_value(text, radix), 4294967295),
+            }),
         )
     {
         num::read_unsigned<u32, u64>(&text, radix)
@@ -10952,14 +10606,7 @@ impl u64 {
     pub fn wrapping_add(self, b: u64) -> (r: u64) gives(@(r === (self + b) % pow(2, 64)));
 
     pub fn checked_add(self, b: u64) -> (r: Option<u64>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 64),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 64) }))
     {
         if b > 18446744073709551615u64 - self {
             None
@@ -10992,14 +10639,7 @@ impl u64 {
         gives(@(r === (self + pow(2, 64) - b) % pow(2, 64)));
 
     pub fn checked_sub(self, b: u64) -> (r: Option<u64>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v + b === self, None => self < b }))
     {
         if self < b {
             None
@@ -11026,14 +10666,7 @@ impl u64 {
     pub fn wrapping_mul(self, b: u64) -> (r: u64) gives(@(r === (self * b) % pow(2, 64)));
 
     pub fn checked_mul(self, b: u64) -> (r: Option<u64>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 64),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 64) }))
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -11086,14 +10719,7 @@ impl u64 {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u64>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 64),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 64) }))
     {
         ..
     }
@@ -11120,14 +10746,7 @@ impl u64 {
     }
 
     pub fn checked_neg(self) -> (r: Option<u64>)
-        gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
     {
         if self == 0u64 {
             Some(0u64)
@@ -11170,14 +10789,7 @@ impl u64 {
     pub fn wrapping_shl(self, n: u32) -> (r: u64) gives(@(r === shl(self, n) % pow(2, 64)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u64>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 64),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 64) }))
     {
         ..
     }
@@ -11190,14 +10802,7 @@ impl u64 {
     pub fn wrapping_shr(self, n: u32) -> (r: u64) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u64>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
     {
         Some(self >> n)
     }
@@ -11465,18 +11070,16 @@ impl PartialOrd for u64 {
 impl Ord for u64 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as TotalOrder>::le(self, other)
+                    && !<Nat as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
+                    && <Nat as TotalOrder>::le(other, self),
+                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
+                    && !<Nat as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -11981,12 +11584,10 @@ impl Magnitude for u64 {
 
     fn with_digit(self, radix: Self, d: Self, most: Self) -> (r: Option<Self>)
         gives(
-            @(
-                match r {
-                    Some(v) => v === self * radix + d && v <= most,
-                    None => most < self * radix + d,
-                }
-            ),
+            @(match r {
+                Some(v) => v === self * radix + d && v <= most,
+                None => most < self * radix + d,
+            }),
         )
     {
         let (scaled, over) # times = self.overflowing_mul(radix);
@@ -12018,12 +11619,10 @@ impl u64 {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<u64, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(unsigned_value(text, 10), 18446744073709551615),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 18446744073709551615),
+            }),
         )
     {
         u64::from_ascii_radix(&text, 10)
@@ -12034,12 +11633,10 @@ impl u64 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<u64, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(unsigned_value(text, radix), 18446744073709551615),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(unsigned_value(text, radix), 18446744073709551615),
+            }),
         )
     {
         num::read_unsigned<u64, u64>(&text, radix)
@@ -12107,14 +11704,7 @@ impl u8 {
     pub fn wrapping_add(self, b: u8) -> (r: u8) gives(@(r === (self + b) % pow(2, 8)));
 
     pub fn checked_add(self, b: u8) -> (r: Option<u8>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 8),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 8) }))
     {
         if b > 255u8 - self {
             None
@@ -12141,14 +11731,7 @@ impl u8 {
     pub fn wrapping_sub(self, b: u8) -> (r: u8) gives(@(r === (self + pow(2, 8) - b) % pow(2, 8)));
 
     pub fn checked_sub(self, b: u8) -> (r: Option<u8>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v + b === self, None => self < b }))
     {
         if self < b {
             None
@@ -12175,14 +11758,7 @@ impl u8 {
     pub fn wrapping_mul(self, b: u8) -> (r: u8) gives(@(r === (self * b) % pow(2, 8)));
 
     pub fn checked_mul(self, b: u8) -> (r: Option<u8>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 8),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 8) }))
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -12230,14 +11806,7 @@ impl u8 {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u8>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 8),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 8) }))
     {
         ..
     }
@@ -12264,14 +11833,7 @@ impl u8 {
     }
 
     pub fn checked_neg(self) -> (r: Option<u8>)
-        gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
     {
         if self == 0u8 {
             Some(0u8)
@@ -12314,14 +11876,7 @@ impl u8 {
     pub fn wrapping_shl(self, n: u32) -> (r: u8) gives(@(r === shl(self, n) % pow(2, 8)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u8>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 8),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 8) }))
     {
         ..
     }
@@ -12334,14 +11889,7 @@ impl u8 {
     pub fn wrapping_shr(self, n: u32) -> (r: u8) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u8>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
     {
         Some(self >> n)
     }
@@ -12590,18 +12138,16 @@ impl PartialOrd for u8 {
 impl Ord for u8 {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as TotalOrder>::le(self, other)
+                    && !<Nat as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
+                    && <Nat as TotalOrder>::le(other, self),
+                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
+                    && !<Nat as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -13083,12 +12629,10 @@ impl u8 {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<u8, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(unsigned_value(text, 10), 255),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 255),
+            }),
         )
     {
         u8::from_ascii_radix(&text, 10)
@@ -13099,12 +12643,10 @@ impl u8 {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<u8, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(unsigned_value(text, radix), 255),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(unsigned_value(text, radix), 255),
+            }),
         )
     {
         num::read_unsigned<u8, u64>(&text, radix)
@@ -13172,14 +12714,7 @@ impl usize {
     pub fn wrapping_add(self, b: usize) -> (r: usize) gives(@(r === (self + b) % pow(2, 64)));
 
     pub fn checked_add(self, b: usize) -> (r: Option<usize>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self + b,
-                    None => self + b >= pow(2, 64),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 64) }))
     {
         if b > 18446744073709551615usize - self {
             None
@@ -13212,14 +12747,7 @@ impl usize {
         gives(@(r === (self + pow(2, 64) - b) % pow(2, 64)));
 
     pub fn checked_sub(self, b: usize) -> (r: Option<usize>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v + b === self,
-                    None => self < b,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v + b === self, None => self < b }))
     {
         if self < b {
             None
@@ -13246,14 +12774,7 @@ impl usize {
     pub fn wrapping_mul(self, b: usize) -> (r: usize) gives(@(r === (self * b) % pow(2, 64)));
 
     pub fn checked_mul(self, b: usize) -> (r: Option<usize>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === self * b,
-                    None => self * b >= pow(2, 64),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 64) }))
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -13306,14 +12827,7 @@ impl usize {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<usize>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === pow(self, exp),
-                    None => pow(self, exp) >= pow(2, 64),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 64) }))
     {
         ..
     }
@@ -13340,14 +12854,7 @@ impl usize {
     }
 
     pub fn checked_neg(self) -> (r: Option<usize>)
-        gives(
-            @(
-                match r {
-                    Some(v) => self === 0 && v === 0,
-                    None => self > 0,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
     {
         if self == 0usize {
             Some(0usize)
@@ -13390,14 +12897,7 @@ impl usize {
     pub fn wrapping_shl(self, n: u32) -> (r: usize) gives(@(r === shl(self, n) % pow(2, 64)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<usize>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shl(self, n),
-                    None => shl(self, n) >= pow(2, 64),
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 64) }))
     {
         ..
     }
@@ -13410,14 +12910,7 @@ impl usize {
     pub fn wrapping_shr(self, n: u32) -> (r: usize) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<usize>)
-        gives(
-            @(
-                match r {
-                    Some(v) => v === shr(self, n),
-                    None => false,
-                }
-            ),
-        )
+        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
     {
         Some(self >> n)
     }
@@ -13685,18 +13178,16 @@ impl PartialOrd for usize {
 impl Ord for usize {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as TotalOrder>::le(self, other)
+                    && !<Nat as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
+                    && <Nat as TotalOrder>::le(other, self),
+                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
+                    && !<Nat as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -14184,12 +13675,10 @@ impl usize {
     // digits may follow a `+`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<usize, IntErrorKind>)
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, 10) === Some(v),
-                    Err(_) => above(unsigned_value(text, 10), 18446744073709551615),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, 10) === Some(v),
+                Err(_) => above(unsigned_value(text, 10), 18446744073709551615),
+            }),
         )
     {
         usize::from_ascii_radix(&text, 10)
@@ -14200,12 +13689,10 @@ impl usize {
     pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<usize, IntErrorKind>)
         needs(@(2 <= radix && radix <= 36))
         gives(
-            @(
-                match r {
-                    Ok(v) => unsigned_value(text, radix) === Some(v),
-                    Err(_) => above(unsigned_value(text, radix), 18446744073709551615),
-                }
-            ),
+            @(match r {
+                Ok(v) => unsigned_value(text, radix) === Some(v),
+                Err(_) => above(unsigned_value(text, radix), 18446744073709551615),
+            }),
         )
     {
         num::read_unsigned<usize, u64>(&text, radix)
@@ -14334,18 +13821,16 @@ impl TotalOrder for bool {
 impl Ord for bool {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <bool as TotalOrder>::le(self, other)
-                        && !<bool as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <bool as TotalOrder>::le(self, other)
-                        && <bool as TotalOrder>::le(other, self),
-                    Ordering::Greater => <bool as TotalOrder>::le(other, self)
-                        && !<bool as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <bool as TotalOrder>::le(self, other)
+                    && !<bool as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <bool as TotalOrder>::le(self, other)
+                    && <bool as TotalOrder>::le(other, self),
+                Ordering::Greater => <bool as TotalOrder>::le(other, self)
+                    && !<bool as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Self::order_le(self, other);

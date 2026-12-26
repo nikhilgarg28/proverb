@@ -75,10 +75,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
     }
 
     fn sum<S: SumItem<A>>(self) -> S needs(&I::Needs, &Abort) {
-        match sum_items<I, S>(self.source) {
-            Some(x) => x,
-            None => abort(),
-        }
+        match sum_items<I, S>(self.source) { Some(x) => x, None => abort() }
     }
 
     fn checked_sum(self) -> Option<A> where A: SumItem needs(&I::Needs) {
@@ -123,10 +120,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
                 return self.source.next();
             }
             n = n - 1usize;
-            match self.source.next() {
-                None => return None,
-                Some(_) => {},
-            }
+            match self.source.next() { None => return None, Some(_) => {} }
         }
     }
 
@@ -145,10 +139,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     fn reduce(self, f: |A, A| -> A) -> Option<A> needs(&I::Needs) {
         let mut it = self.source;
-        let mut acc = match it.next() {
-            None => return None,
-            Some(first) => first,
-        };
+        let mut acc = match it.next() { None => return None, Some(first) => first };
         loop {
             match it.next() {
                 None => return Some(acc),
@@ -235,10 +226,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
             match self.source.next() {
                 None => return None,
                 Some(x) => {
-                    match f(x) {
-                        None => {},
-                        Some(y) => return Some(y),
-                    }
+                    match f(x) { None => {}, Some(y) => return Some(y) }
                 },
             }
         }
@@ -264,10 +252,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     fn min_by<R>(self, f: |&A, &A| -> R) -> Option<A> where R: Comparison needs(&I::Needs) {
         let mut it = self.source;
-        let mut best = match it.next() {
-            None => return None,
-            Some(x) => x,
-        };
+        let mut best = match it.next() { None => return None, Some(x) => x };
         loop {
             match it.next() {
                 None => return Some(best),
@@ -282,10 +267,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     fn max_by<R>(self, f: |&A, &A| -> R) -> Option<A> where R: Comparison needs(&I::Needs) {
         let mut it = self.source;
-        let mut best = match it.next() {
-            None => return None,
-            Some(x) => x,
-        };
+        let mut best = match it.next() { None => return None, Some(x) => x };
         loop {
             match it.next() {
                 None => return Some(best),
@@ -300,10 +282,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     fn is_sorted_by<R>(self, f: |&A, &A| -> R) -> bool where R: Comparison needs(&I::Needs) {
         let mut it = self.source;
-        let mut prev = match it.next() {
-            None => return true,
-            Some(x) => x,
-        };
+        let mut prev = match it.next() { None => return true, Some(x) => x };
         loop {
             match it.next() {
                 None => return true,
@@ -318,10 +297,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
     }
 
     fn product<S: ProductItem<A>>(self) -> S needs(&I::Needs, &Abort) {
-        match product_items<I, S>(self.source) {
-            Some(x) => x,
-            None => abort(),
-        }
+        match product_items<I, S>(self.source) { Some(x) => x, None => abort() }
     }
 
     fn checked_product(self) -> Option<A> where A: ProductItem needs(&I::Needs) {
@@ -354,10 +330,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
                 return self.source.next_back();
             }
             n = n - 1usize;
-            match self.source.next_back() {
-                None => return None,
-                Some(_) => {},
-            }
+            match self.source.next_back() { None => return None, Some(_) => {} }
         }
     }
 
@@ -417,10 +390,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     fn min(self) -> Option<A> where A: Ord needs(&I::Needs) {
         let mut it = self.source;
-        let mut best = match it.next() {
-            None => return None,
-            Some(x) => x,
-        };
+        let mut best = match it.next() { None => return None, Some(x) => x };
         loop {
             match it.next() {
                 None => return Some(best),
@@ -438,10 +408,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     fn max(self) -> Option<A> where A: Ord needs(&I::Needs) {
         let mut it = self.source;
-        let mut best = match it.next() {
-            None => return None,
-            Some(x) => x,
-        };
+        let mut best = match it.next() { None => return None, Some(x) => x };
         loop {
             match it.next() {
                 None => return Some(best),
@@ -459,10 +426,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     fn is_sorted(self) -> bool where A: PartialOrd needs(&I::Needs) {
         let mut it = self.source;
-        let mut prev = match it.next() {
-            None => return true,
-            Some(x) => x,
-        };
+        let mut prev = match it.next() { None => return true, Some(x) => x };
         loop {
             match it.next() {
                 None => return true,
@@ -492,10 +456,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         let mut b = other;
         loop {
             match a.next() {
-                None => match b.next() {
-                    None => return true,
-                    Some(_) => return false,
-                },
+                None => match b.next() { None => return true, Some(_) => return false },
                 Some(x) => match b.next() {
                     None => return false,
                     Some(y) => {
@@ -523,10 +484,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
                 Some(x) => match b.next() {
                     None => return Ordering::Greater,
                     Some(y) => {
-                        match x.cmp(&y) {
-                            Ordering::Equal => {},
-                            other => return other,
-                        }
+                        match x.cmp(&y) { Ordering::Equal => {}, other => return other }
                     },
                 },
             }
@@ -569,20 +527,14 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
     where A: PartialOrd
         needs(&I::Needs, &J::Needs)
     {
-        match self.partial_cmp(other) {
-            Some(Ordering::Less) => true,
-            _ => false,
-        }
+        match self.partial_cmp(other) { Some(Ordering::Less) => true, _ => false }
     }
 
     fn gt<J: Iterator<Item = A>>(self, other: J) -> bool
     where A: PartialOrd
         needs(&I::Needs, &J::Needs)
     {
-        match self.partial_cmp(other) {
-            Some(Ordering::Greater) => true,
-            _ => false,
-        }
+        match self.partial_cmp(other) { Some(Ordering::Greater) => true, _ => false }
     }
 
     fn le<J: Iterator<Item = A>>(self, other: J) -> bool
@@ -609,10 +561,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     fn min_by_key<R>(self, f: |&A| -> R) -> Option<A> where R: PartialOrd needs(&I::Needs) {
         let mut it = self.source;
-        let mut best = match it.next() {
-            None => return None,
-            Some(x) => x,
-        };
+        let mut best = match it.next() { None => return None, Some(x) => x };
         let mut best_key = f(&best);
         loop {
             match it.next() {
@@ -630,10 +579,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     fn max_by_key<R>(self, f: |&A| -> R) -> Option<A> where R: PartialOrd needs(&I::Needs) {
         let mut it = self.source;
-        let mut best = match it.next() {
-            None => return None,
-            Some(x) => x,
-        };
+        let mut best = match it.next() { None => return None, Some(x) => x };
         let mut best_key = f(&best);
         loop {
             match it.next() {
@@ -651,10 +597,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     fn is_sorted_by_key<R>(self, f: |&A| -> R) -> bool where R: PartialOrd needs(&I::Needs) {
         let mut it = self.source;
-        let mut prev = match it.next() {
-            None => return true,
-            Some(x) => f(&x),
-        };
+        let mut prev = match it.next() { None => return true, Some(x) => f(&x) };
         loop {
             match it.next() {
                 None => return true,
@@ -704,10 +647,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         loop {
             match self.source.next() {
                 None => return <R as Fallible<()>>::finish(()),
-                Some(x) => match f(x).branch() {
-                    Err(stop) => return stop,
-                    Ok(_) => {},
-                },
+                Some(x) => match f(x).branch() { Err(stop) => return stop, Ok(_) => {} },
             }
         }
     }
@@ -768,10 +708,7 @@ impl<A, B, I: Iterator<Item = A>, F: Mapper<A, Output = B>> Iterator for Map<I, 
         needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
-        match self.source.next() {
-            None => None,
-            Some(x) => Some(self.mapper.apply(x)),
-        }
+        match self.source.next() { None => None, Some(x) => Some(self.mapper.apply(x)) }
     }
 }
 
@@ -814,10 +751,7 @@ impl<A, I: Iterator<Item = A>> Iterator for Take<I, A> {
 impl<A, I: Iterator<Item = A>> Iterator for Skip<I, A> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         let (low, high) = self.source.size_hint();
-        let upper = match high {
-            None => None,
-            Some(n) => Some(less_skip(n, self.remaining)),
-        };
+        let upper = match high { None => None, Some(n) => Some(less_skip(n, self.remaining)) };
         (less_skip(low, self.remaining), upper)
     }
 
@@ -904,10 +838,7 @@ impl<A, B, I: Iterator<Item = A>, F: Choose<A, Output = B>> Iterator for FilterM
             match self.source.next() {
                 None => return None,
                 Some(x) => {
-                    match self.mapper.select(x) {
-                        Some(y) => return Some(y),
-                        None => {},
-                    }
+                    match self.mapper.select(x) { Some(y) => return Some(y), None => {} }
                 },
             }
         }
@@ -924,10 +855,7 @@ impl<A, B, I: Iterator<Item = A>, F: Choose<A, Output = B>> Iterator for MapWhil
         needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
-        match self.source.next() {
-            None => None,
-            Some(x) => self.mapper.select(x),
-        }
+        match self.source.next() { None => None, Some(x) => self.mapper.select(x) }
     }
 }
 
@@ -1031,10 +959,7 @@ impl<A, I: Iterator<Item = A>> Iterator for StepBy<I, A> {
                 return self.source.next();
             }
             n = n - 1usize;
-            match self.source.next() {
-                None => return None,
-                Some(_) => {},
-            }
+            match self.source.next() { None => return None, Some(_) => {} }
         }
     }
 }
@@ -1154,10 +1079,7 @@ impl<A, I: Iterator<Item = A>> Iterator for Peekable<I, A> {
 impl<A, I: Iterator<Item = A>> Iter<Peekable<I, A>, A> {
     fn next_if(&mut self, f: |&A| -> bool) -> Option<A> needs(&I::Needs) {
         self.fill_cache();
-        let accept = match &self.source.value {
-            Some(x) => f(&x),
-            None => true,
-        };
+        let accept = match &self.source.value { Some(x) => f(&x), None => true };
         if accept {
             self.source.cached = false;
             replace(&mut self.source.value, None)
@@ -1168,10 +1090,7 @@ impl<A, I: Iterator<Item = A>> Iter<Peekable<I, A>, A> {
 
     fn next_if_eq(&mut self, expected: &A) -> Option<A> where A: PartialEq needs(&I::Needs) {
         self.fill_cache();
-        let accept = match &self.source.value {
-            Some(x) => x.eq(&expected),
-            None => true,
-        };
+        let accept = match &self.source.value { Some(x) => x.eq(&expected), None => true };
         if accept {
             self.source.cached = false;
             replace(&mut self.source.value, None)
@@ -1199,10 +1118,7 @@ impl<A, I: Iterator<Item = A>> Iter<Peekable<I, A>, A> {
 }
 
 fn copy_cached<A: Copy>(slot: &Option<A>) -> Option<A> {
-    match &slot {
-        Some(x) => Some(x),
-        None => None,
-    }
+    match &slot { Some(x) => Some(x), None => None }
 }
 
 impl<A, B, I: Iterator<Item = (A, B)>> Iter<I, (A, B)> {
@@ -1238,10 +1154,7 @@ impl<A, S, B, I: Iterator<Item = A>, F: Scanner<A, S, Output = B>> Iterator for 
         needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
-        match self.source.next() {
-            None => None,
-            Some(x) => self.f.scan(&mut self.state, x),
-        }
+        match self.source.next() { None => None, Some(x) => self.f.scan(&mut self.state, x) }
     }
 }
 
@@ -1331,10 +1244,7 @@ impl<k: Lifetime, T: Copy, I: Iterator<Item = Ref<k, T>>> Iterator for Copied<k,
         needs(group: &(I::Needs, Alive<k>))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
-        match self.source.next() {
-            None => None,
-            Some(x) => Some(x.get()),
-        }
+        match self.source.next() { None => None, Some(x) => Some(x.get()) }
     }
 }
 
@@ -1506,10 +1416,7 @@ fn min_hints(a: (usize, Option<usize>), b: (usize, Option<usize>)) -> (usize, Op
     let lower = shorter(a.0, b.0);
     let upper = match a.1 {
         None => b.1,
-        Some(x) => match b.1 {
-            None => Some(x),
-            Some(y) => Some(shorter(x, y)),
-        },
+        Some(x) => match b.1 { None => Some(x), Some(y) => Some(shorter(x, y)) },
     };
     (lower, upper)
 }
@@ -1657,10 +1564,7 @@ impl<A: Copy> Restart for Repeat<A> {
 
 impl<k: Lifetime, T: Copy, I: Iterator<Item = Ref<k, T>> + Back> Back for Copied<k, I, T> {
     fn next_back(&mut self) -> Option<T> needs(group: &(I::Needs, Alive<k>)) {
-        match self.source.next_back() {
-            None => None,
-            Some(x) => Some(x.get()),
-        }
+        match self.source.next_back() { None => None, Some(x) => Some(x.get()) }
     }
 }
 
@@ -1772,10 +1676,7 @@ impl<A, I: Iterator<Item = A> + Back + ExactSize, C, F: Pairing<usize, A, C>> Ba
 
 impl<A, B, I: Iterator<Item = A> + Back, F: Mapper<A, Output = B>> Back for Map<I, F, A, B> {
     fn next_back(&mut self) -> Option<B> needs(group: &(I::Needs, F::Needs)) {
-        match self.source.next_back() {
-            None => None,
-            Some(x) => Some(self.mapper.apply(x)),
-        }
+        match self.source.next_back() { None => None, Some(x) => Some(self.mapper.apply(x)) }
     }
 }
 
@@ -1800,10 +1701,7 @@ impl<A, B, I: Iterator<Item = A> + Back, F: Choose<A, Output = B>> Back for Filt
             match self.source.next_back() {
                 None => return None,
                 Some(x) => {
-                    match self.mapper.select(x) {
-                        Some(y) => return Some(y),
-                        None => {},
-                    }
+                    match self.mapper.select(x) { Some(y) => return Some(y), None => {} }
                 },
             }
         }
@@ -1857,10 +1755,7 @@ impl<B> Fallible<B> for Option<B> {
     }
 
     fn branch(self) -> Result<B, Self> {
-        match self {
-            Some(x) => Ok(x),
-            None => Err(None),
-        }
+        match self { Some(x) => Ok(x), None => Err(None) }
     }
 }
 
@@ -1870,10 +1765,7 @@ impl<B, E> Fallible<B> for Result<B, E> {
     }
 
     fn branch(self) -> Result<B, Self> {
-        match self {
-            Ok(x) => Ok(x),
-            Err(e) => Err(Err(e)),
-        }
+        match self { Ok(x) => Ok(x), Err(e) => Err(Err(e)) }
     }
 }
 
@@ -1889,17 +1781,11 @@ impl Comparison for bool {
 
 impl Comparison for Ordering {
     fn less(self) -> bool {
-        match self {
-            Ordering::Less => true,
-            _ => false,
-        }
+        match self { Ordering::Less => true, _ => false }
     }
 
     fn in_order(self) -> bool {
-        match self {
-            Ordering::Greater => false,
-            _ => true,
-        }
+        match self { Ordering::Greater => false, _ => true }
     }
 }
 

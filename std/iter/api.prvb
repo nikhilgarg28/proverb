@@ -45,10 +45,7 @@ pub trait Iterator {
     }
 
     fn count(self) -> usize where Self: Discard needs(&Self::Needs, &Abort) {
-        match count_items(self) {
-            Some(n) => n,
-            None => abort(),
-        }
+        match count_items(self) { Some(n) => n, None => abort() }
     }
 
     fn map<F: Mapper<Self::Item>>(self, mapper: F) -> Iter<
@@ -234,10 +231,7 @@ pub trait Iterator {
                 return self.next();
             }
             n = n - 1usize;
-            match self.next() {
-                None => return None,
-                Some(_) => {},
-            }
+            match self.next() { None => return None, Some(_) => {} }
         }
     }
 
@@ -305,10 +299,7 @@ pub trait Iterator {
             match self.next() {
                 None => return None,
                 Some(x) => {
-                    match f(x) {
-                        None => {},
-                        Some(y) => return Some(y),
-                    }
+                    match f(x) { None => {}, Some(y) => return Some(y) }
                 },
             }
         }
@@ -339,19 +330,13 @@ pub trait Iterator {
         loop {
             match self.next() {
                 None => return <R as Fallible<()>>::finish(()),
-                Some(x) => match f(x).branch() {
-                    Err(stop) => return stop,
-                    Ok(_) => {},
-                },
+                Some(x) => match f(x).branch() { Err(stop) => return stop, Ok(_) => {} },
             }
         }
     }
 
     fn sum<S: SumItem<Self::Item>>(self) -> S where Self: Discard needs(&Self::Needs, &Abort) {
-        match self.checked_sum<S>() {
-            Some(x) => x,
-            None => abort(),
-        }
+        match self.checked_sum<S>() { Some(x) => x, None => abort() }
     }
 
     fn checked_sum<S: SumItem<Self::Item>>(self) -> Option<S>
@@ -365,10 +350,7 @@ pub trait Iterator {
     where Self: Discard
         needs(&Self::Needs, &Abort)
     {
-        match self.checked_product<S>() {
-            Some(x) => x,
-            None => abort(),
-        }
+        match self.checked_product<S>() { Some(x) => x, None => abort() }
     }
 
     fn checked_product<S: ProductItem<Self::Item>>(self) -> Option<S>
@@ -1365,10 +1347,7 @@ pub trait Back: Iterator {
                 return self.next_back();
             }
             n = n - 1usize;
-            match self.next_back() {
-                None => return None,
-                Some(_) => {},
-            }
+            match self.next_back() { None => return None, Some(_) => {} }
         }
     }
 

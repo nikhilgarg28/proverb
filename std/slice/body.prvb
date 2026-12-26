@@ -3313,10 +3313,7 @@ logic fn overwrite_under_head<X: Logical + Copy>(xs: List<X>, x: X, s: List<X>, 
 }
 
 logic fn zero_take<X: Logical + Copy>(s: List<X>) -> @(take_list(0, s) === List::Nil) {
-    match s {
-        List::Nil => _,
-        List::Cons(_x, _l) => _,
-    }
+    match s { List::Nil => _, List::Cons(_x, _l) => _ }
 }
 
 logic fn take_written_head<X: Logical + Copy>(
@@ -4996,11 +4993,7 @@ logic fn no_earlier_pair(p: Prop, j: Nat, k: Nat, h: @(j < 1), l: @(k < j)) -> @
 fn ordered<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
     gives(@(r <==> <ModelOf<T> as TotalOrder>::le(x, y)))
 {
-    match x.cmp(&y) {
-        Ordering::Less => true,
-        Ordering::Equal => true,
-        Ordering::Greater => false,
-    }
+    match x.cmp(&y) { Ordering::Less => true, Ordering::Equal => true, Ordering::Greater => false }
 }
 
 // Extend the proof for the prefix using one adjacent comparison.
@@ -5269,36 +5262,30 @@ impl<T: ?Discard + Model + Ord> [T] {
             ),
         )
         gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
-                        && (
-                            forall |k: Nat|
-                                k < i
-                                    ==> k < self.len()
-                                        ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
-                        )
-                        && (
-                            forall |k: Nat|
-                                i < k
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
-                        ),
-                    Err(i) => i <= self.len()
-                        && (
-                            forall |k: Nat|
-                                k < i
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
-                        )
-                        && (
-                            forall |k: Nat|
-                                i <= k
-                                    ==> k < self.len()
-                                        ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
-                        ),
-                }
-            ),
+            @(match r {
+                Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len() ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
+                    )
+                    && (
+                        forall |k: Nat|
+                            i < k
+                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                    ),
+                Err(i) => i <= self.len()
+                    && (
+                        forall |k: Nat|
+                            k < i
+                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
+                    )
+                    && (
+                        forall |k: Nat|
+                            i <= k
+                                ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                    ),
+            }),
         )
     {
         let cut = upper(&self, &key);
@@ -5382,14 +5369,7 @@ impl<T: Copy> [T] {
     fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = ()>>(&self, mut compare: F) -> (
         r: Result<usize, usize>,
     )
-        gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len(),
-                    Err(i) => i <= self.len(),
-                }
-            ),
-        )
+        gives(@(match r { Ok(i) => i < self.len(), Err(i) => i <= self.len() }))
     {
         let mut lo = 0usize;
         let mut hi = self.len();
@@ -5397,10 +5377,7 @@ impl<T: Copy> [T] {
         let mut right: @(hi <= self.len()) = _;
         while lo < hi {
             let m = middle(lo, hi);
-            let greater = match compare.apply(self[m]) {
-                Ordering::Greater => true,
-                _ => false,
-            };
+            let greater = match compare.apply(self[m]) { Ordering::Greater => true, _ => false };
             if greater {
                 hi = m;
                 right = _;
@@ -5411,10 +5388,7 @@ impl<T: Copy> [T] {
         }
         if 0 < lo {
             let i = lo - 1;
-            let same = match compare.apply(self[i]) {
-                Ordering::Equal => true,
-                _ => false,
-            };
+            let same = match compare.apply(self[i]) { Ordering::Equal => true, _ => false };
             if same {
                 return Ok(i);
             }
@@ -5427,14 +5401,7 @@ impl<T: Copy> [T] {
         key: &K,
         mut extract: F,
     ) -> (r: Result<usize, usize>)
-        gives(
-            @(
-                match r {
-                    Ok(i) => i < self.len(),
-                    Err(i) => i <= self.len(),
-                }
-            ),
-        )
+        gives(@(match r { Ok(i) => i < self.len(), Err(i) => i <= self.len() }))
     {
         let mut lo = 0usize;
         let mut hi = self.len();
@@ -5443,10 +5410,7 @@ impl<T: Copy> [T] {
         while lo < hi {
             let m = middle(lo, hi);
             let value = extract.apply(self[m]);
-            let greater = match key.cmp(&value) {
-                Ordering::Less => true,
-                _ => false,
-            };
+            let greater = match key.cmp(&value) { Ordering::Less => true, _ => false };
             if greater {
                 hi = m;
                 right = _;
@@ -6026,11 +5990,7 @@ fn inverted<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
         @(!r ==> <ModelOf<T> as TotalOrder>::le(x, y)),
     )
 {
-    match x.cmp(&y) {
-        Ordering::Greater => true,
-        Ordering::Less => false,
-        Ordering::Equal => false,
-    }
+    match x.cmp(&y) { Ordering::Greater => true, Ordering::Less => false, Ordering::Equal => false }
 }
 
 // Only the moving position may lack its comparisons with earlier cells.

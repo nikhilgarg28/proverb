@@ -849,10 +849,7 @@ fn recarve<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(g: Grant<T, a, FULL>, rest:
 
 // The value a full cell holds.
 logic fn contents<T: ?Discard>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_)))) -> Snap<T> {
-    match s {
-        Slot::Init(v) => v,
-        Slot::Uninit => unreachable(_),
-    }
+    match s { Slot::Init(v) => v, Slot::Uninit => unreachable(_) }
 }
 
 // A full cell holds its contents.
@@ -5177,10 +5174,7 @@ fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
 
 // A total slot observation. A missing suffix can never be ready.
 logic fn slot_at<T: ?Discard>(xs: List<Snap<Slot<T>>>, i: Nat) -> Snap<Slot<T>> {
-    match skip(xs, i) {
-        List::Nil => emptied<T>(),
-        List::Cons(x, _) => x,
-    }
+    match skip(xs, i) { List::Nil => emptied<T>(), List::Cons(x, _) => x }
 }
 
 logic fn slot_get<T: ?Discard>(xs: List<Snap<Slot<T>>>, i: Nat, bound: @(i < len(xs))) -> @(
@@ -5208,10 +5202,7 @@ logic fn transfer_index(i: Nat, x: Nat, y: Nat, bound: @(i < x), same: @(x === y
 }
 
 logic fn slot_or<T: ?Discard>(s: Snap<Slot<T>>, fallback: Snap<T>) -> Snap<T> {
-    match s {
-        Slot::Uninit => fallback,
-        Slot::Init(x) => x,
-    }
+    match s { Slot::Uninit => fallback, Slot::Init(x) => x }
 }
 
 logic fn slot_or_of<T: ?Discard>(
@@ -5548,12 +5539,10 @@ impl<T: ?Discard, a: Loc, n: Nat> Grants<T, a, n, FULL> {
 // A block that has room at `off` contains what is there.
 logic fn contained(ob: Option<Block>, off: Nat, sz: Nat) -> @(
     there(ob) === true && off + sz <= room(ob)
-        ==> (
-            match ob {
-                Option::Some(b) => b.live === true && off + sz <= b.size,
-                Option::None => true === false,
-            }
-        )
+        ==> (match ob {
+            Option::Some(b) => b.live === true && off + sz <= b.size,
+            Option::None => true === false,
+        })
 ) {
     match ob {
         Option::Some(_b) => |h| h,
@@ -5689,10 +5678,7 @@ impl Charter for BlkPart {
         match a {
             BlkPart::Nothing => b,
             BlkPart::Bad => BlkPart::Bad,
-            BlkPart::Tok(_n, _al) => match b {
-                BlkPart::Nothing => a,
-                _ => BlkPart::Bad,
-            },
+            BlkPart::Tok(_n, _al) => match b { BlkPart::Nothing => a, _ => BlkPart::Bad },
         }
     }
 
@@ -5739,11 +5725,7 @@ impl Charter for BlkPart {
     }
 
     logic fn unit(a: BlkPart) -> @(Self::join(a, Self::empty()) === a) {
-        match a {
-            BlkPart::Nothing => _,
-            BlkPart::Tok(_n, _al) => _,
-            BlkPart::Bad => _,
-        }
+        match a { BlkPart::Nothing => _, BlkPart::Tok(_n, _al) => _, BlkPart::Bad => _ }
     }
 
     logic fn valid_part(a: BlkPart, b: BlkPart, v: @(Self::valid(Self::join(a, b)))) -> @(
@@ -5766,10 +5748,7 @@ impl Charter for BytePart {
         match a {
             BytePart::Nothing => b,
             BytePart::Bad => BytePart::Bad,
-            BytePart::Held(_n, _r, _c) => match b {
-                BytePart::Nothing => a,
-                _ => BytePart::Bad,
-            },
+            BytePart::Held(_n, _r, _c) => match b { BytePart::Nothing => a, _ => BytePart::Bad },
         }
     }
 
@@ -5816,11 +5795,7 @@ impl Charter for BytePart {
     }
 
     logic fn unit(a: BytePart) -> @(Self::join(a, Self::empty()) === a) {
-        match a {
-            BytePart::Nothing => _,
-            BytePart::Held(_n, _r, _c) => _,
-            BytePart::Bad => _,
-        }
+        match a { BytePart::Nothing => _, BytePart::Held(_n, _r, _c) => _, BytePart::Bad => _ }
     }
 
     logic fn valid_part(a: BytePart, b: BytePart, v: @(Self::valid(Self::join(a, b)))) -> @(
@@ -5843,10 +5818,7 @@ impl Charter for CellPart {
         match a {
             CellPart::Nothing => b,
             CellPart::Bad => CellPart::Bad,
-            CellPart::Whole(_n, _al, _r) => match b {
-                CellPart::Nothing => a,
-                _ => CellPart::Bad,
-            },
+            CellPart::Whole(_n, _al, _r) => match b { CellPart::Nothing => a, _ => CellPart::Bad },
         }
     }
 
@@ -5933,11 +5905,7 @@ impl Charter for CellPart {
     }
 
     logic fn unit(a: CellPart) -> @(Self::join(a, Self::empty()) === a) {
-        match a {
-            CellPart::Nothing => _,
-            CellPart::Whole(_n1, _al1, _r1) => _,
-            CellPart::Bad => _,
-        }
+        match a { CellPart::Nothing => _, CellPart::Whole(_n1, _al1, _r1) => _, CellPart::Bad => _ }
     }
 
     logic fn valid_part(a: CellPart, b: CellPart, v: @(Self::valid(Self::join(a, b)))) -> @(
@@ -5972,9 +5940,7 @@ impl CellSides {
         x === y
     ) {
         match x {
-            CellSides { left: _a, right: _b } => match y {
-                CellSides { left: _c, right: _d } => _,
-            },
+            CellSides { left: _a, right: _b } => match y { CellSides { left: _c, right: _d } => _ },
         }
     }
 }
@@ -6108,9 +6074,7 @@ logic fn mk_eq(
 }
 
 logic fn eta(s: HeapStake) -> @(HeapStake { blk: s.blk, byte: s.byte, cell: s.cell } === s) {
-    match s {
-        HeapStake { blk: _blk, byte: _byte, cell: _cell } => _,
-    }
+    match s { HeapStake { blk: _blk, byte: _byte, cell: _cell } => _ }
 }
 
 logic fn hext(
@@ -6323,24 +6287,15 @@ impl Charter for HeapStake {
 
 // Is a block there, how many bytes has it, and what is its alignment?
 logic fn there(b: Option<Block>) -> bool {
-    match b {
-        Option::Some(k) => k.live,
-        Option::None => false,
-    }
+    match b { Option::Some(k) => k.live, Option::None => false }
 }
 
 logic fn room(b: Option<Block>) -> Nat {
-    match b {
-        Option::Some(k) => k.size,
-        Option::None => 0,
-    }
+    match b { Option::Some(k) => k.size, Option::None => 0 }
 }
 
 logic fn grain(b: Option<Block>) -> Nat {
-    match b {
-        Option::Some(k) => k.align,
-        Option::None => 0,
-    }
+    match b { Option::Some(k) => k.align, Option::None => 0 }
 }
 
 // The live block `b` has the byte at `off`, or `off` stands for a claim to
@@ -6496,10 +6451,7 @@ logic fn either(a: bool, b: bool) -> bool {
 // Is there a record of `w` bytes, or a claim to a cell of `w` bytes? A clash
 // of claims counts as every width.
 logic fn rec_has(r: Option<Rec>, w: Nat) -> bool {
-    match r {
-        Option::Some(x) => decide!(x.width === w),
-        Option::None => false,
-    }
+    match r { Option::Some(x) => decide!(x.width === w), Option::None => false }
 }
 
 logic fn part_has(p: CellPart, w: Nat) -> bool {
@@ -6609,10 +6561,7 @@ logic fn agrees(v: View, x: HeapStake) -> Prop {
 }
 
 logic fn present(r: Option<Rec>) -> bool {
-    match r {
-        Option::None => false,
-        Option::Some(_) => true,
-    }
+    match r { Option::None => false, Option::Some(_) => true }
 }
 
 logic fn rec_clash(
@@ -6629,10 +6578,7 @@ logic fn no_width(r: Rec, e: @(Option::None === Option::Some(r))) -> @(true === 
 }
 
 logic fn maybe_width(v: Option<Rec>) -> Nat {
-    match v {
-        Option::None => 0,
-        Option::Some(r) => r.width,
-    }
+    match v { Option::None => 0, Option::Some(r) => r.width }
 }
 
 logic fn some_width(x: Rec, y: Rec, e: @(Option::Some(x) === Option::Some(y))) -> @(
@@ -6965,10 +6911,7 @@ impl CellPart {
 
     // The width of the cell a part speaks of.
     logic fn width(p: CellPart) -> Nat {
-        match p {
-            CellPart::Whole(n, _, _) => n,
-            _ => 0,
-        }
+        match p { CellPart::Whole(n, _, _) => n, _ => 0 }
     }
 
     logic fn unused(p: CellPart) -> @(
@@ -8542,10 +8485,7 @@ logic fn real_span(n: Nat) -> @(typed::span(n) + real(n) === n + 1) {
 }
 
 logic fn width_of(r: Option<Rec>) -> Nat {
-    match r {
-        Option::Some(x) => x.width,
-        Option::None => 0,
-    }
+    match r { Option::Some(x) => x.width, Option::None => 0 }
 }
 
 logic fn no_record(r: Option<Rec>, p: CellSides) -> @(
@@ -9944,27 +9884,15 @@ logic fn agrees_restore(
 
 // Is it a claim to a block, to a byte, to a whole cell?
 logic fn blk_held(p: BlkPart) -> bool {
-    match p {
-        BlkPart::Nothing => false,
-        BlkPart::Tok(_, _) => true,
-        BlkPart::Bad => false,
-    }
+    match p { BlkPart::Nothing => false, BlkPart::Tok(_, _) => true, BlkPart::Bad => false }
 }
 
 logic fn byte_held(p: BytePart) -> bool {
-    match p {
-        BytePart::Nothing => false,
-        BytePart::Held(_, _, _) => true,
-        BytePart::Bad => false,
-    }
+    match p { BytePart::Nothing => false, BytePart::Held(_, _, _) => true, BytePart::Bad => false }
 }
 
 logic fn part_held(p: CellPart) -> bool {
-    match p {
-        CellPart::Nothing => false,
-        CellPart::Whole(_, _, _) => true,
-        CellPart::Bad => false,
-    }
+    match p { CellPart::Nothing => false, CellPart::Whole(_, _, _) => true, CellPart::Bad => false }
 }
 
 logic fn cell_held(p: CellSides) -> bool {
@@ -9979,10 +9907,7 @@ logic fn cell_held(p: CellSides) -> bool {
 logic fn cut(p: BytePart) -> bool {
     match p {
         BytePart::Nothing => false,
-        BytePart::Held(_, _, c) => match c {
-            Carve::Raw => false,
-            Carve::Cells(_, _, _) => true,
-        },
+        BytePart::Held(_, _, c) => match c { Carve::Raw => false, Carve::Cells(_, _, _) => true },
         BytePart::Bad => false,
     }
 }
@@ -11163,10 +11088,7 @@ logic fn full_missed(
 
 // Is it a claim to a side of a cell, or to both?
 logic fn part_some(p: CellPart) -> bool {
-    match p {
-        CellPart::Nothing => false,
-        _ => true,
-    }
+    match p { CellPart::Nothing => false, _ => true }
 }
 
 logic fn cell_some(p: CellSides) -> bool {
@@ -12136,13 +12058,11 @@ logic fn fits_none(
     none: @(b === Option::None),
     h: @(fits_in(b, off, sz, al)),
 ) -> @(true === false) {
-    let says: @(
-        match b {
-            Option::Some(k) => k.live === true && off + sz <= k.size && typed::multiple(off, al)
-                && typed::block_aligned(k.align, al),
-            Option::None => true === false,
-        }
-    ) =
+    let says: @(match b {
+        Option::Some(k) => k.live === true && off + sz <= k.size && typed::multiple(off, al)
+            && typed::block_aligned(k.align, al),
+        Option::None => true === false,
+    }) =
         fits_says(b, off, sz, al)(h);
     _
 }
@@ -12182,19 +12102,15 @@ logic fn typed_fit<T: ?Discard>(
 }
 
 logic fn extent_of_fit(ob: Option<Block>, off: Nat, sz: Nat, al: Nat) -> @(
-    (
-        match ob {
-            Option::Some(b) => b.live === true && off + sz <= b.size && typed::multiple(off, al)
-                && typed::block_aligned(b.align, al),
+    (match ob {
+        Option::Some(b) => b.live === true && off + sz <= b.size && typed::multiple(off, al)
+            && typed::block_aligned(b.align, al),
+        Option::None => true === false,
+    })
+        ==> (match ob {
+            Option::Some(b) => b.live === true && off + sz <= b.size,
             Option::None => true === false,
-        }
-    )
-        ==> (
-            match ob {
-                Option::Some(b) => b.live === true && off + sz <= b.size,
-                Option::None => true === false,
-            }
-        )
+        })
 ) {
     match ob {
         Option::Some(b) => |

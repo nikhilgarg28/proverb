@@ -246,10 +246,7 @@ pub logic fn same(a: Term, b: Term) -> bool;
 
 // `p` where it is a proof, and otherwise `q`.
 pub logic fn or_else(p: Option<Proof>, q: Option<Proof>) -> Option<Proof> {
-    match p {
-        Option::Some(p) => Option::Some(p),
-        Option::None => q,
-    }
+    match p { Option::Some(p) => Option::Some(p), Option::None => q }
 }
 
 // The first equation that `f` gives for a part of `t`.
@@ -267,10 +264,7 @@ pub logic fn find(t: Term, f: Term -> Option<Equation>) -> Option<Equation> {
 // ---- helpers ----
 
 logic fn first<T: Logical>(a: Option<T>, b: Option<T>) -> Option<T> {
-    match a {
-        Option::Some(a) => Option::Some(a),
-        Option::None => b,
-    }
+    match a { Option::Some(a) => Option::Some(a), Option::None => b }
 }
 
 // The condition of the first `if` of `t`: one in the condition of another
@@ -288,10 +282,7 @@ logic fn condition(t: Term) -> Option<Term> {
 
 // What `s` finds for a part of a goal.
 logic fn on(part: Option<Goal>, s: Goal -> Option<Proof>) -> Option<Proof> {
-    match part {
-        Option::Some(g) => s(g),
-        Option::None => Option::None,
-    }
+    match part { Option::Some(g) => s(g), Option::None => Option::None }
 }
 
 // Two proofs, or none: the second is not looked for without the first.
