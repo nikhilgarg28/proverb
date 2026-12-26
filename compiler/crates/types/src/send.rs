@@ -5,7 +5,7 @@
 //! itself, and with other arguments each time.
 
 use crate::codes;
-use crate::items::{Generic, GenericKind, Reader, Sigs, TraitApplication, last_segment};
+use crate::items::{FnSig, Generic, GenericKind, Reader, Sigs, TraitApplication, last_segment};
 use crate::ty::{HIDDEN_LOCAL, Interner, Kind, List, Std, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K};
@@ -351,6 +351,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             .help(format!(
                 "declare the trait as `trait {name}: ?Send` to allow such types"
             ));
+            let d = d.noted(why_declared(reader, sigs, &imp.generics, imp.self_ty));
             out.push((imp.file, pointed(reader, imp.file, d, interface, tr.file)));
         }
     }
@@ -417,4 +418,168 @@ fn beside_mark(
         "remove `?Send`, or declare the trait as `trait {bound}: ?Send`"
     ));
     out.push((file, pointed(reader, file, d, b.interface, tr.file)));
+}
+
+/// [`why`] for a type in a declaration.
+pub(crate) fn why_declared(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    generics: &[Generic],
+    t: Ty,
+) -> Option<String> {
+    let mut store = crate::ty::Types::new(&sigs.interner);
+    let show = |s: &_, t| crate::show_in(reader, s, generics, t);
+    why(reader, sigs, &mut store, None, generics, t, show)
+}
+
+/// How many types [`why`] goes through before it gives up.
+const SEARCHED: usize = 256;
+
+/// Why `t` lacks `Send`, for a note: the shortest way from it to a
+/// `OneThread` or to something marked `?Send`. Associated types are looked up
+/// in `scope`, and left as they are without one. `None` where `t` itself says
+/// it all or the way is not found.
+pub(crate) fn why<S: Store>(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut S,
+    scope: Option<&FnSig>,
+    generics: &[Generic],
+    t: Ty,
+    show: impl Fn(&S, Ty) -> String,
+) -> Option<String> {
+    let mut found: Vec<Part> = vec![Part {
+        ty: t,
+        from: 0,
+        link: Link::Whole,
+    }];
+    let mut at = 0;
+    let end = loop {
+        let here = found.get(at)?.ty;
+        if at > SEARCHED {
+            return None;
+        }
+        let mut next = Vec::new();
+        match store.kind(here) {
+            Kind::Param(i) => {
+                if generics.get(i as usize).is_some_and(|g| g.maybe_local) {
+                    break "is marked `?Send`";
+                }
+            }
+            Kind::Tuple(l) => {
+                let parts = (0..store.len(l)).map(|i| (Link::Field(i.to_string()), store.at(l, i)));
+                next.extend(parts);
+            }
+            Kind::Array(e, _) | Kind::Slice(e) => next.push((Link::Element, e)),
+            Kind::Std(Std::Ptr, l) => {
+                next.extend((0..store.len(l)).map(|i| (Link::Target, store.at(l, i))));
+            }
+            Kind::Any(binders, _) => {
+                let local =
+                    |b| matches!(store.kind(b), Kind::Hidden(_, f) if f & HIDDEN_LOCAL != 0);
+                if (0..store.len(binders)).any(|i| local(store.at(binders, i))) {
+                    break "hides a type that is marked `?Send`";
+                }
+            }
+            Kind::Associated(id, ..) if Some(id) == sigs.model_trait => {}
+            Kind::Associated(id, member, ..) => {
+                let value = scope
+                    .and_then(|f| crate::queries::normalize(reader, sigs, store, f, here).ok())
+                    .filter(|&t| t != here);
+                crate::record::record(crate::record::Dep::Item(id));
+                let marked = |t: &crate::items::TraitSig| {
+                    t.associated.iter().any(|a| a.token == member && !a.send)
+                };
+                match value {
+                    Some(value) => next.push((Link::Same, value)),
+                    None if sigs.traits.get(&id).is_some_and(marked) => {
+                        break "is declared `?Send`";
+                    }
+                    None => {}
+                }
+            }
+            Kind::Adt(id, l) => {
+                if sigs.one_thread == Some(id) {
+                    break "";
+                }
+                crate::record::record(crate::record::Dep::Item(id));
+                let args: Vec<Ty> = (0..store.len(l)).map(|i| store.at(l, i)).collect();
+                // a logical value is about others, and holds none
+                if let Some(a) = sigs.adts.get(&id).filter(|a| !a.logical || a.phantom) {
+                    for f in &a.fields {
+                        let t = store.subst(f.ty, &args);
+                        next.push((Link::Field(f.name.clone()), t));
+                    }
+                    for v in &a.variants {
+                        for &t in &v.payload {
+                            let t = store.subst(t, &args);
+                            next.push((Link::Field(v.name.clone()), t));
+                        }
+                    }
+                    // a permission is over its type arguments (`types.owner`)
+                    for (g, &t) in a.generics.iter().zip(&args) {
+                        if a.phantom && g.kind == GenericKind::Type {
+                            next.push((Link::Over, t));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        for (link, ty) in next {
+            if !found.iter().any(|p| p.ty == ty) {
+                found.push(Part { ty, from: at, link });
+            }
+        }
+        at += 1;
+    };
+    let mut way = vec![];
+    let mut i = at;
+    while i != 0 {
+        way.push(i);
+        i = found[i].from;
+    }
+    let mut text = String::new();
+    for (n, &i) in way.iter().rev().enumerate() {
+        let ty = show(store, found[i].ty);
+        let subject = if n == 0 {
+            format!("`{}`", show(store, t))
+        } else {
+            ", which".to_string()
+        };
+        text += &match &found[i].link {
+            Link::Field(name) => format!("{subject} has a `{ty}` in `{name}`"),
+            Link::Element => format!("{subject} has elements of type `{ty}`"),
+            Link::Target => format!("{subject} points to a `{ty}`"),
+            Link::Over => format!("{subject} is a right to a `{ty}`"),
+            Link::Same => format!("{subject} is `{ty}`"),
+            Link::Whole => continue,
+        };
+    }
+    match (text.is_empty(), end) {
+        (true, "") => None,
+        (true, end) => Some(format!("`{}` {end}", show(store, t))),
+        (false, "") => Some(text),
+        (false, end) => Some(format!("{text}, which {end}")),
+    }
+}
+
+/// A type that [`why`] found, and how it got there.
+struct Part {
+    ty: Ty,
+    /// the one it is a part of
+    from: usize,
+    link: Link,
+}
+
+enum Link {
+    /// the type that is asked about
+    Whole,
+    /// a field, a component, or the payload of the variant named
+    Field(String),
+    Element,
+    Target,
+    Over,
+    /// what an associated type is
+    Same,
 }

@@ -268,7 +268,10 @@ fn instantiate_comparison(template: &str, n: usize) -> String {
             "{eq_bounds}",
             &fields(n, |i| format!("A{i}: ?Discard + ?Send + PartialEq")),
         )
-        .replace("{bounds}", &fields(n, |i| format!("A{i}: ?Discard + ?Send + Ord")))
+        .replace(
+            "{bounds}",
+            &fields(n, |i| format!("A{i}: ?Discard + ?Send + Ord")),
+        )
         .replace(
             "{params}",
             &fields(n, |i| format!("a{i}: &A{i}, b{i}: &A{i}")),

@@ -46,6 +46,8 @@ error[P0225]: `Stay` does not satisfy `Send` required by `away`
 ...
 37 | fn left(s: Stay) -> Stay { s.away() }
    |                            ^^^^^^^^ `Stay` is not known to satisfy `Send`
+   |
+   = `Stay` has a `OneThread` in `_one`
 help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 
 error[P0225]: `T` does not satisfy `Discard` required by `end`
@@ -73,6 +75,8 @@ error[P0225]: `Stay` does not satisfy `Send` required by `Pair`
    |
 52 | fn unmade(s: Stay) -> Pair<Stay> { Pair { v: s } }
    |                       ^^^^^^^^^^ `Pair<Stay>` requires `Stay: Send`
+   |
+   = `Stay` has a `OneThread` in `_one`
 
 error[P0215]: `T` is bounded both `Copy` and `?Discard`
   --> app/main.prvb:54:9

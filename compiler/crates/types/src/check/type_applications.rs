@@ -155,9 +155,13 @@ impl Fcx<'_, '_> {
                 return;
             }
         };
+        let lacks = match failure {
+            Failure::Send(_) => self.why_local(argument),
+            _ => None,
+        };
         let shown = self.show(argument);
         let applied = self.show(ty);
-        self.report(Diagnostic::new(
+        let d = Diagnostic::new(
             codes::GENERIC_REQUIREMENT,
             format!(
                 "`{shown}` does not satisfy `{requirement}` required by `{}`",
@@ -165,7 +169,8 @@ impl Fcx<'_, '_> {
             ),
             span,
             format!("`{applied}` requires `{shown}: {requirement}`"),
-        ));
+        );
+        self.report(d.noted(lacks));
     }
 
     /// Each logical argument of a struct or enum type has the type its

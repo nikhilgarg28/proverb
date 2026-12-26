@@ -9,7 +9,9 @@ use foundation::proof::Goal;
 
 #[attr(Lang { item: "model" })]
 pub trait Model: ?Send {
-    type M: ?Send;
+    /// Not marked `?Send`: a model holds no value, so it has `Send`
+    /// whatever `Self` is (`types.class.send`).
+    type M;
 
     logic fn model(s: Snap<Self>) -> M;
 }

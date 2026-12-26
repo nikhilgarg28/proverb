@@ -3237,6 +3237,10 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 span,
                 format!("`{shown}` {what}"),
             );
+            let lacks = matches!(missing, Ok(Some(queries::Class::Send)))
+                .then(|| send::why_declared(reader, sigs, &imp.generics, value))
+                .flatten();
+            let d = d.noted(lacks);
             let at = reader.node(tr.file, declared.node).span();
             let d = if tr.file == imp.file {
                 d.also(at, "declared here")
