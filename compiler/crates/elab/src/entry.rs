@@ -273,7 +273,7 @@ pub fn host_entry(
 impl Thread<'_> {
     /// The type of this thread's `Current`, and the types of its fields,
     /// which hold nothing and are Copy.
-    fn current(&self, program: &c::Program) -> Option<(c::Ty, Vec<(String, c::Ty)>)> {
+    fn current(&self, program: &c::Program) -> Option<Fields> {
         let declared = |name: &str| program.structs.iter().find(|s| s.name == name);
         let fields = &declared(self.current)?.fields;
         let empty = |ty: &c::Ty| match ty {
@@ -320,6 +320,9 @@ fn bind(x: &str, ty: c::Ty, r: c::RVal, rest: c::Stmt) -> c::Stmt {
     }
 }
 
+/// A struct type, and the name and type of each of its fields.
+type Fields = (c::Ty, Vec<(String, c::Ty)>);
+
 /// The host entry that gives `main` these arguments: the `roots` that this
 /// function grants, and the `current` of the thread that it runs on.
 fn granting(
@@ -328,7 +331,7 @@ fn granting(
     args: Vec<c::Arg>,
     indices: Vec<c::Tm>,
     roots: Option<(&str, &[c::Ty])>,
-    current: Option<(&Thread<'_>, (c::Ty, Vec<(String, c::Ty)>))>,
+    current: Option<(&Thread<'_>, Fields)>,
     any_result: bool,
 ) -> Option<(c::FnSig, c::Stmt)> {
     // an executable's `main` returns the unit or a `u32`, both Copy;
