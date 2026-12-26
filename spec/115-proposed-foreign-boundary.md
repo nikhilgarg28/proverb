@@ -269,6 +269,10 @@ or as the argument of `Box`, in the function's parameters and in those of its
 object. It crosses as an address also when the type is `Phantom`; that address is
 not null, and nothing may be read or written through it.
 
+C sees nothing of a permission or a logical type. A type parameter that only such
+types name, as in `fn pool_put<S: Charter, l: Asset<S>, x: S>(s: Share<S, l, x>)`,
+may stand anywhere in them and have any bound.
+
 ```proverb
 import c "sort.h" {
     trusted "calls less with ctx and two items of the array, and only during the call"
