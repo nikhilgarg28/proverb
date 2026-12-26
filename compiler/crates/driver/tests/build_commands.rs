@@ -11600,11 +11600,13 @@ fn accessor_fact_timing_is_a_caller_dependency() {
     assert!(child.wait().unwrap().success());
 }
 
-/// Checks each example of `litmus-packages/<topic>` as a package, but those
+/// Checks each example of `litmus-packages/<topic>` as a package, or those
+/// of a folder whose names begin as `<folder>/<name>` says, but not those
 /// the parser does not read and those `pending`: an accepted one checks,
 /// and a rejected one stops with its expected text in the first error.
 /// Returns how many were checked.
 fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
+    let (topic, start) = topic.split_once('/').unwrap_or((topic, ""));
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../litmus-packages")
         .join(topic);
@@ -11612,6 +11614,10 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(start))
+        })
         .collect();
     paths.sort();
     let check = |path: &std::path::Path| -> Option<Result<(), String>> {
@@ -14705,4 +14711,54 @@ fn main() -> u32 needs(Heap, Abort) {
         assert!(!bad.status.success());
         assert!(text(&bad).contains(message), "{}", text(&bad));
     }
+}
+
+/// `if cfg!(..)` leaves out the branch that is not selected, and `cfg!` is
+/// refused in a signature (RFC 0121 `cfg.helpers`, `cfg.placement`).
+#[test]
+fn cfg_packages_reach_their_decided_verdicts() {
+    // RFC 0138 allows the `if` that this example has refused
+    let reversed = ["cfg-if-in-a-constant.reject.json"];
+    let checked = packages_reach_their_verdicts("asm-code/cfg-", &reversed);
+    assert_eq!(checked, 14);
+    let helpers = packages_reach_their_verdicts("code-organization/cfg-helpers", &[]);
+    assert_eq!(helpers, 1);
+}
+
+/// A name that stands only in a branch that configuration leaves out may be
+/// used in another build, so there is no warning that it is unused.
+#[test]
+fn a_name_in_a_branch_that_is_left_out_is_not_unused() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"use std::option::Option;
+use std::result::Result;
+
+fn early(on: bool, other: u32, never: u32) -> u32 {
+    let size: u32 = 4;
+    let spare: u32 = 5;
+    if cfg!(false) && on { missing(size, other) } else { 0 }
+}
+
+fn in_a_block(x: u32) -> u32 {
+    use std::cmp::Ordering;
+    use std::mem::size_of;
+    if cfg!(true) { x } else { Ordering::missing(x) }
+}
+
+fn imported(x: u32) -> u32 {
+    if cfg!(true) { x } else { let y: Option<u32> = 4; x }
+}
+
+fn main() {}
+"#,
+    );
+    let out = w.run(&["check", "--json", "main.prvb"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let shown = String::from_utf8_lossy(&out.stdout);
+    for unused in ["`Result`", "`never`", "`spare`", "`size_of`"] {
+        assert!(shown.contains(unused), "{unused}: {shown}");
+    }
+    assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
 }

@@ -1,0 +1,19 @@
+//~ question: Do a type and its snapshot answer alike whether a value may be copied where it is stored?
+//~ spec: mach.type
+//~ rfc: 0166
+
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::typed::copyable;
+
+// A right to the number `n`. It may not be copied or lost, but a snapshot of it may.
+#[derive(Phantom, !Discard)]
+struct Token<n: Nat> { .. }
+
+logic fn same() -> @(copyable<Token<5>>() === copyable<Snap<Token<5>>>()) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the two answers differ, `false` and `true`
