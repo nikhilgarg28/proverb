@@ -120,7 +120,7 @@ only the current rules; the history lives here.
   proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
 - A label that nothing names is reported with a warning. Before, it was an error.
 
-### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+### A Corp says who owns each stored value (RFC 0118)
 
 - `trait Corp` gets `owns` and three laws, and a store of a value that may not be
   lost asks that no other claim owns a part of the place (`corp.owns`). A program
