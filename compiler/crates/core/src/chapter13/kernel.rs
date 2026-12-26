@@ -8639,7 +8639,7 @@ impl<'p> Kernel<'p> {
                     .static_position(x)
                     .map(|i| &self.program.statics[i])
                     .filter(|d| !d.mutable)
-                    .ok_or("the initializer names no static")?;
+                    .ok_or("the initializer is not the address of an immutable static")?;
                 let of = self.norm_ty(st, &d.ty);
                 let mut value = |st: &mut Store| match held.get(&**x) {
                     Some(v) => Ok(*v),

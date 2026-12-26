@@ -8803,38 +8803,44 @@ fn results_ok(k: &Kernel<'_>, st: &mut Store, (name, sig, defined): Declared<'_>
     Ok(())
 }
 
-/// `core.check.static`: each address in the data of these statics, and of
-/// those it leads to, is of a static, and none leads back to itself.
+/// `core.check.static`: the addresses that these statics hold lead to
+/// statics, and none leads back to one on the way. The error names the first
+/// static of `from` that this does not hold for.
 fn addresses_end(p: &Program, from: impl IntoIterator<Item = usize>) -> Chk<()> {
     enum Visit {
         Enter(usize),
         Leave(usize),
     }
-    let mut todo: Vec<_> = from.into_iter().map(Visit::Enter).collect();
     // whether all that a static leads to has been followed
     let mut followed = std::collections::HashMap::new();
-    while let Some(visit) = todo.pop() {
-        let i = match visit {
-            Visit::Enter(i) => i,
-            Visit::Leave(i) => {
-                followed.insert(i, true);
-                continue;
-            }
+    for first in from {
+        let Some(d) = p.statics.get(first) else {
+            continue;
         };
-        let Some(d) = p.statics.get(i) else { continue };
-        let refuse = |why| Err(CoreError::new(Rule::CheckStatic, why).in_decl(&d.name));
-        match followed.insert(i, false) {
-            None => todo.push(Visit::Leave(i)),
-            Some(true) => {
-                followed.insert(i, true);
-                continue;
-            }
-            Some(false) => return refuse("its address leads back to it".to_string()),
-        }
-        for x in d.init.addresses() {
-            match p.static_position(x) {
-                Some(j) => todo.push(Visit::Enter(j)),
-                None => return refuse(format!("no static {x}")),
+        let refuse = || {
+            let why = "an address in it leads to no static, or back to one on the way";
+            Err(CoreError::new(Rule::CheckStatic, why).in_decl(&d.name))
+        };
+        let mut todo = vec![Visit::Enter(first)];
+        while let Some(visit) = todo.pop() {
+            let i = match visit {
+                Visit::Enter(i) => i,
+                Visit::Leave(i) => {
+                    followed.insert(i, true);
+                    continue;
+                }
+            };
+            match followed.get(&i) {
+                Some(true) => continue,
+                Some(false) => return refuse(),
+                None => followed.insert(i, false),
+            };
+            todo.push(Visit::Leave(i));
+            for x in p.statics[i].init.addresses() {
+                match p.static_position(x) {
+                    Some(j) => todo.push(Visit::Enter(j)),
+                    None => return refuse(),
+                }
             }
         }
     }
