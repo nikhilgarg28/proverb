@@ -63,7 +63,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 
 #[c_abi]
 fn external(a: Kind) -> (result: val Kind) {
-    return (move a)
+    return (copy a)
 }
 
 fn main() -> (result: val bool) {

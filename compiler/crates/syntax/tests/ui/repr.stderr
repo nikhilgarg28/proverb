@@ -52,10 +52,30 @@ error[P0296]: `repr(align(n))` is for a struct
 23 | #[repr(align(8))]
    |   ^^^^ not on a struct
 
-error[P0018]: unsupported conditional attribute `repr`
-  --> repr.prvb:26:1
+error[P0296]: a `repr` with the type of a tag is for an enum
+  --> repr.prvb:29:3
    |
-26 | #[cfg_attr(test, repr(align(8)))]
+29 | #[repr(u8)]
+   |   ^^^^ not on an enum
+
+error[P0296]: a declaration has one `repr`
+  --> repr.prvb:33:1
+   |
+33 | #[repr(u16)]
+   | ^^^^^^^^^^^^ the second one
+help: remove one of the two
+
+error[P0296]: `repr` takes `align(n)` on a struct, or the type of an enum's tag
+  --> repr.prvb:36:3
+   |
+36 | #[repr(C, f32)]
+   |   ^^^^ no other layout can be asked for
+help: write `#[repr(align(n))]` before a struct, with a power of two for `n`, or `#[repr(u8)]` before an enum
+
+error[P0018]: unsupported conditional attribute `repr`
+  --> repr.prvb:39:1
+   |
+39 | #[cfg_attr(test, repr(align(8)))]
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ invalid configuration
 help: Use declared flags and values and check the predicate's spelling and arguments.
 

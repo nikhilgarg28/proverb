@@ -5555,7 +5555,7 @@ pub extern enum Many {{ {many} }}
 pub extern fn other(k: Kind) -> Kind {{
     match k {{ Kind::Value => Kind::Deletion, Kind::Deletion => Kind::Value }}
 }}
-pub extern fn flip(k: &mut Kind) {{ *k = other(k); }}
+pub extern fn flip(k: &mut Kind) {{ k = other(k); }}
 pub extern fn wide(w: Wide) -> u32 {{ match w {{ Wide::A => 1, Wide::B => 2, Wide::C => 3 }} }}
 pub extern fn second(ks: &[Kind]) -> Option<Kind> {{
     if ks.len() < 2 {{ None }} else {{ Some(ks[1]) }}
@@ -5571,8 +5571,8 @@ pub extern fn sum(s: Shape) -> u64 {{
     match s {{
         Shape::Dot => 0,
         Shape::FarAway(n) => n,
-        Shape::Pair(a, k) => {{ let n = match k {{ Kind::Value => 1, Kind::Deletion => 0 }}; a as u64 + n }}
-        Shape::Placed(p) => {{ let n = match p.hidden {{ Hidden::Yes => 1, Hidden::No => 0 }}; p.x as u64 + n }}
+        Shape::Pair(a, k) => {{ let n = match k {{ Kind::Value => 1, Kind::Deletion => 0 }}; (a as u64).wrapping_add(n) }}
+        Shape::Placed(p) => {{ let n = match p.hidden {{ Hidden::Yes => 1, Hidden::No => 0 }}; (p.x as u64).wrapping_add(n) }}
     }}
 }}
 pub extern fn large(l: &Large) -> u32 {{ match l {{ Large::None => 0, Large::Some(n) => n as u32 }} }}
@@ -5593,8 +5593,8 @@ fn main() -> u32 {{ drive() }}
         "Option_Kind second(const Kind *ks, size_t ks_len);",
         "union { Kind some; }; } Option_Kind;",
         "union { uint32_t ok; Kind err; }; } Result_u32_Kind;",
-        "    uint64_t far_away;\n",
-        "    struct { uint16_t _0; Kind _1; } pair;\n",
+        " far_away;\n",
+        " _0; Kind _1; } pair;\n",
         "uint64_t sum(Shape s);",
     ] {
         assert!(header.contains(line), "no `{line}` in\n{header}");

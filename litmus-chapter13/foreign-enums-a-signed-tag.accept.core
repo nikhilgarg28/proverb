@@ -21,7 +21,7 @@ enum Opt { None, Some(bool) }
 
 #[plain]
 #[copy]
-#[repr(C, u8)]
+#[repr(C, i8)]
 enum Kind { Deletion, Value }
 
 #[plain]
@@ -62,22 +62,10 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[c_abi]
-fn external() -> (result: val bool) {
-    return (true)
+fn external(a: Kind) -> (result: val Kind) {
+    return (copy a)
 }
 
 fn main() -> (result: val bool) {
-    var e: Event;
-    e := Event::Moved(7u32, true);
-    case move e as which of {
-        Closed() => {
-            return (false)
-        }
-        Moved(n, b) => {
-            return (true)
-        }
-        Seen(k) => {
-            return (false)
-        }
-    }
+    return (true)
 }

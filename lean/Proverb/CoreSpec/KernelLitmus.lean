@@ -3927,7 +3927,7 @@ def foreignEnumCases : List TraitCase :=
       bodies := [("pair_get", pairGetBody), ("external", ends)], expect }
   let same (name : String) (t : String) (kind := kind) (event := event) (expect := "core.check.foreign") : TraitCase :=
     case_ name { object with params := [("a", .val, named t)], ret := .owned (named t) } kind event expect
-      (.ret (.move (loc "a")) [])
+      (.ret (.copy (loc "a")) [])
   let arms := [("Closed", []), ("Moved", ["n", "b"]), ("Seen", ["k"])].map fun (x, vars) =>
     (x, some vars, retBool (x == "Moved"))
   [ same "an enum that is its tag" "Kind" (expect := "ok"),
@@ -3955,7 +3955,7 @@ def foreignEnumCases : List TraitCase :=
     { case_ "a value with a tag of its own, built and matched" object (expect := "ok") with
       body := .var "e" (named "Event")
         (.assign (loc "e") (.variant (named "Event") "Moved" [.const (.int 7 32 false false), .const (.bool true)] [])
-          (.case (.move (loc "e")) "which" arms)) } ]
+          (.case (.copy (loc "e")) "which" arms)) } ]
   where named (name : String) : Ty := .named name [] [] []
 
 /-- `foreign.object.foreign`, `foreign.object.fields`: an object that foreign
