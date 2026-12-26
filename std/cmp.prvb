@@ -15,6 +15,190 @@ pub enum Ordering {
     Greater,
 }
 
+impl Ordering {
+    pub fn is_lt(self) -> (r: bool)
+        gives(
+            @(r === match self {
+                Ordering::Less => true,
+                Ordering::Equal => false,
+                Ordering::Greater => false,
+            }),
+        )
+    {
+        match self {
+            Ordering::Less => true,
+            Ordering::Equal => false,
+            Ordering::Greater => false,
+        }
+    }
+
+    pub fn is_le(self) -> (r: bool)
+        gives(
+            @(r === match self {
+                Ordering::Less => true,
+                Ordering::Equal => true,
+                Ordering::Greater => false,
+            }),
+        )
+    {
+        match self {
+            Ordering::Less => true,
+            Ordering::Equal => true,
+            Ordering::Greater => false,
+        }
+    }
+
+    pub fn is_eq(self) -> (r: bool)
+        gives(
+            @(r === match self {
+                Ordering::Less => false,
+                Ordering::Equal => true,
+                Ordering::Greater => false,
+            }),
+        )
+    {
+        match self {
+            Ordering::Less => false,
+            Ordering::Equal => true,
+            Ordering::Greater => false,
+        }
+    }
+
+    pub fn is_ne(self) -> (r: bool)
+        gives(
+            @(r === match self {
+                Ordering::Less => true,
+                Ordering::Equal => false,
+                Ordering::Greater => true,
+            }),
+        )
+    {
+        match self {
+            Ordering::Less => true,
+            Ordering::Equal => false,
+            Ordering::Greater => true,
+        }
+    }
+
+    pub fn is_ge(self) -> (r: bool)
+        gives(
+            @(r === match self {
+                Ordering::Less => false,
+                Ordering::Equal => true,
+                Ordering::Greater => true,
+            }),
+        )
+    {
+        match self {
+            Ordering::Less => false,
+            Ordering::Equal => true,
+            Ordering::Greater => true,
+        }
+    }
+
+    pub fn is_gt(self) -> (r: bool)
+        gives(
+            @(r === match self {
+                Ordering::Less => false,
+                Ordering::Equal => false,
+                Ordering::Greater => true,
+            }),
+        )
+    {
+        match self {
+            Ordering::Less => false,
+            Ordering::Equal => false,
+            Ordering::Greater => true,
+        }
+    }
+
+    pub fn reverse(self) -> (r: Self)
+        gives(
+            @(r === match self {
+                Ordering::Less => Ordering::Greater,
+                Ordering::Equal => Ordering::Equal,
+                Ordering::Greater => Ordering::Less,
+            }),
+        )
+    {
+        match self {
+            Ordering::Less => Ordering::Greater,
+            Ordering::Equal => Ordering::Equal,
+            Ordering::Greater => Ordering::Less,
+        }
+    }
+
+    pub fn then(self, other: Self) -> (r: Self)
+        gives(
+            @(r === match self {
+                Ordering::Less => Ordering::Less,
+                Ordering::Equal => other,
+                Ordering::Greater => Ordering::Greater,
+            }),
+        )
+    {
+        match self {
+            Ordering::Less => Ordering::Less,
+            Ordering::Equal => other,
+            Ordering::Greater => Ordering::Greater,
+        }
+    }
+
+    pub fn then_with(self, f: || -> Self) -> Self {
+        match self {
+            Ordering::Equal => f(),
+            _ => self,
+        }
+    }
+}
+
+// Ties keep the first minimum and the last maximum.
+pub fn min<T: Ord>(a: T, b: T) -> T {
+    match a.cmp(&b) {
+        Ordering::Greater => b,
+        _ => a,
+    }
+}
+
+pub fn max<T: Ord>(a: T, b: T) -> T {
+    match a.cmp(&b) {
+        Ordering::Greater => a,
+        _ => b,
+    }
+}
+
+pub fn min_by<T>(a: T, b: T, compare: |&T, &T| -> Ordering) -> T {
+    match compare(&a, &b) {
+        Ordering::Greater => b,
+        _ => a,
+    }
+}
+
+pub fn max_by<T>(a: T, b: T, compare: |&T, &T| -> Ordering) -> T {
+    match compare(&a, &b) {
+        Ordering::Greater => a,
+        _ => b,
+    }
+}
+
+pub fn min_by_key<T, K: Ord>(a: T, b: T, key: |&T| -> K) -> T {
+    let left = key(&a);
+    let right = key(&b);
+    match left.cmp(&right) {
+        Ordering::Greater => b,
+        _ => a,
+    }
+}
+
+pub fn max_by_key<T, K: Ord>(a: T, b: T, key: |&T| -> K) -> T {
+    let left = key(&a);
+    let right = key(&b);
+    match left.cmp(&right) {
+        Ordering::Greater => a,
+        _ => b,
+    }
+}
+
 // `a < b` calls `lt`, and `<=`, `>`, `>=` call `le`, `gt`, `ge`
 // (`ops.trait.compare`). They are provided from `partial_cmp` and are not
 // overridden; `PartialOrd` names no order on the model yet, so they state
@@ -58,19 +242,16 @@ pub trait PartialOrd: PartialEq {
 pub trait Ord: Eq where ModelOf<Self>: TotalOrder {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
-                        && !<ModelOf<Self> as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <ModelOf<Self> as TotalOrder>::le(self, other)
-                        && <ModelOf<Self> as TotalOrder>::le(other, self),
-                    Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
-                        && !<ModelOf<Self> as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
+                    && !<ModelOf<Self> as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <ModelOf<Self> as TotalOrder>::le(self, other)
+                    && <ModelOf<Self> as TotalOrder>::le(other, self),
+                Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
+                    && !<ModelOf<Self> as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         );
 }
 
@@ -106,18 +287,16 @@ impl PartialOrd for char {
 impl Ord for char {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
-                        && !<Nat as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
-                        && <Nat as TotalOrder>::le(other, self),
-                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
-                        && !<Nat as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <Nat as TotalOrder>::le(self, other)
+                    && !<Nat as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
+                    && <Nat as TotalOrder>::le(other, self),
+                Ordering::Greater => <Nat as TotalOrder>::le(other, self)
+                    && !<Nat as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let _dir = Nat::order_le(self, other);
@@ -152,19 +331,16 @@ impl<T: ?Discard + PartialOrd> PartialOrd for Option<T> {
 impl<T: ?Discard + Ord> Ord for Option<T> {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
-                        && !<ModelOf<Self> as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <ModelOf<Self> as TotalOrder>::le(self, other)
-                        && <ModelOf<Self> as TotalOrder>::le(other, self),
-                    Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
-                        && !<ModelOf<Self> as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
+                    && !<ModelOf<Self> as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <ModelOf<Self> as TotalOrder>::le(self, other)
+                    && <ModelOf<Self> as TotalOrder>::le(other, self),
+                Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
+                    && !<ModelOf<Self> as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         match &self {
@@ -306,3 +482,6 @@ impl<T: ?Discard + Ord> TotalOrder for ModelOf<Option<T>> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

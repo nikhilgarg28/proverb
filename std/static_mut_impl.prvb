@@ -45,12 +45,10 @@ impl<T> StaticMut<T> {
     fn acquire(&self) -> (r: Option<StaticCell<T>>)
         needs(&Globals)
         gives(
-            @(
-                match snap!(r) {
-                    Option::Some(cell) => StaticCell::loc(cell) === Self::loc(snap!(self)),
-                    Option::None => true,
-                }
-            ),
+            @(match snap!(r) {
+                Option::Some(cell) => StaticCell::loc(cell) === Self::loc(snap!(self)),
+                Option::None => true,
+            }),
         )
     {
         let (_was, free, turn, same) = mark(&self);

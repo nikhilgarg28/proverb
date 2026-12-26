@@ -6,6 +6,38 @@ pub use foundation::option::Option;
 use std::logical::ModelOf;
 use std::ops::{Branch, Try};
 
+// Option belongs to foundation, which cannot depend on std::result.
+pub fn ok_or<T: ?Discard, E>(value: Option<T>, error: E) -> (r: Result<T, E>)
+    gives(
+        @(r === match value {
+            Some(x) => Ok(x),
+            None => Err(error),
+        }),
+    )
+{
+    match value {
+        Some(x) => Ok(x),
+        None => Err(error),
+    }
+}
+
+pub fn ok_or_else<T: ?Discard, E>(value: Option<T>, error: || -> E) -> Result<T, E> {
+    match value {
+        Some(x) => Ok(x),
+        None => Err(error()),
+    }
+}
+
+pub fn transpose<T: ?Discard, E: ?Discard>(value: Option<Result<T, E>>) -> Result<Option<T>, E> {
+    match value {
+        Some(inner) => match inner {
+            Ok(x) => Ok(Some(x)),
+            Err(e) => Err(e),
+        },
+        None => Ok(None),
+    }
+}
+
 // What `?` on a `None` passes on: nothing, under its own name, so that
 // `?` never turns an absent value into an error (`ops.try.standard`).
 pub struct NoneResidual {}
@@ -46,3 +78,6 @@ impl<T: ?Discard> Try for Option<T> {
         None
     }
 }
+
+#[cfg(test)]
+mod tests;

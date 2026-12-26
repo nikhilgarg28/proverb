@@ -3,3 +3,7 @@
 pub trait Clone: Model {
     fn clone(&self) -> (r: Self) gives(@(r === self));
 }
+
+pub fn clone_from<T: Clone>(dest: &mut T, source: &T) gives(@(final!(dest) === source)) {
+    dest = source.clone();
+}

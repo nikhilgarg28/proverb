@@ -1,0 +1,13 @@
+// Extracting an error requires evidence of the variant.
+fn unchecked_error(value: Result<u32, u32>) -> u32 {
+    value.unwrap_err() //~ error[P0312]
+}
+
+// A projection cannot silently consume a linear payload.
+fn discard_error<E: ?Discard>(value: Result<u32, E>) -> Option<u32> {
+    value.ok() //~ error[P0225]
+}
+
+fn discard_value<T: ?Discard>(value: Result<T, u32>) -> Option<u32> {
+    value.err() //~ error[P0225]
+}

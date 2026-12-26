@@ -27,6 +27,16 @@ impl<T: Copy> Range<T> {
 }
 impl<T> FusedIterator for Range<T> {}
 
+impl<T: std::cmp::PartialOrd> Range<T> {
+    pub fn contains(&self, item: &T) -> bool {
+        self.start <= item && item < self.end
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !(self.start < self.end)
+    }
+}
+
 impl<T: Copy> Restart for Range<T> {
     fn restart(&self) -> Self { Range { start: self.start, end: self.end } }
 }

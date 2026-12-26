@@ -19,6 +19,15 @@ pub use std::static_mut::{StaticCell, StaticMut};
 // the compiler finds these names here with no declaration
 // (`issues/compiler-reads-std.md`).
 
+// Infer the layout from a borrowed value without moving it.
+pub fn size_of_val<T: ?Discard>(_value: &T) -> (s: usize) gives(@(s === layout_size<T>())) {
+    size_of<T>()
+}
+
+pub fn align_of_val<T: ?Discard>(_value: &T) -> (s: usize) gives(@(s === layout_align<T>())) {
+    align_of<T>()
+}
+
 // Exchanging values through `&mut` (`values.element.move`). Ordinary
 // functions, not trusted: a `&mut` place may be moved out of if it is given
 // a value again before the function returns (`values.open`).
