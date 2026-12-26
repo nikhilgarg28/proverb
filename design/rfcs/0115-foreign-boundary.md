@@ -652,7 +652,10 @@ RFC adds. An imported function:
   or another object, tied by a permission as above. What a borrowed result covers
   stays live and unchanged while it is in use;
 - may run on any thread unless it borrows a `Current`, and at the same time as other calls,
-  unless one of them has something with `&mut` that the other has too;
+  unless one of them has something with `&mut` that the other has too. A function borrows
+  the `Current` if it depends on which thread calls it, such as one that reads what an
+  earlier call left in `errno`. RFC 0134 counts on this: a call that waits is made on a
+  helper thread when a fiber makes it, unless it borrows a `Current`;
 - lends Proverb code on another thread no `Current` but that of the thread;
 - waits for nothing, such as a lock, a time or input, unless it borrows `&mut Suspend`,
   and holds a lock while it waits only if it borrows `&Deadlock` too. RFC 0134 defines
