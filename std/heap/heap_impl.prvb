@@ -1163,7 +1163,8 @@ fn end_empty<a: Loc, n: Nat, al: Nat, from: AllocId>(
     none: @(n === 0),
 ) {
     let made = born_clean(a.addr().blk, n, al);
-    let f = release(born, whole) # (logical::sym<HeapStake>(Heap::born_at(a.addr().blk, n, al)), made);
+    let f = release(born, whole)
+        # (logical::sym<HeapStake>(Heap::born_at(a.addr().blk, n, al)), made);
     corp::forget_empty(f)
 }
 
@@ -2143,7 +2144,10 @@ logic fn fill_cut(
         )
 ) {
     let count: @(n === k + m) = _;
-    let found = logical::sym<HeapStake>(fill_split(a.addr(), b.addr(), k, m, al, Carve::Raw, at, left, right));
+    let found =
+        logical::sym<HeapStake>(
+            fill_split(a.addr(), b.addr(), k, m, al, Carve::Raw, at, left, right),
+        );
     prove!(_) by |g: Goal| g.search(names!(HeapStake::join_is, fill))
 }
 
@@ -2690,7 +2694,11 @@ logic fn run_inside<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, k: Nat, y: 
                         sym(Loc::elem_zero<T>(a)),
                     );
                 let at_a: @((run_of<T>(a, List::Cons(x, xs)).cell)(a) === p) =
-                    logical::subst(logical::sym<HeapStake>(opened), |q: HeapStake| (q.cell)(a) === p, found);
+                    logical::subst(
+                        logical::sym<HeapStake>(opened),
+                        |q: HeapStake| (q.cell)(a) === p,
+                        found,
+                    );
                 logical::subst(here, |q: Loc| (run_of<T>(a, List::Cons(x, xs)).cell)(q) === p, at_a)
             } else {
                 let pos: @(1 <= k) = _;
@@ -3267,7 +3275,8 @@ fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1,
     let count: @(len(List::Cons(slot, List::Nil)) === 1) = len_one(slot);
     let side_count = len_one(side);
     let z = run_part<T>(a, List::Cons(slot, List::Nil), List::Cons(side, List::Nil), f);
-    let whole: @(portion<T>(a, slot, f, side) === z) = logical::sym<HeapStake>(marked_one<T>(a, slot, side, f));
+    let whole: @(portion<T>(a, slot, f, side) === z) =
+        logical::sym<HeapStake>(marked_one<T>(a, slot, side, f));
     let run =
         Holding::exchange(claim, z, exchanges_equal<Heap>(portion<T>(a, slot, f, side), z, whole));
     let g: Grants<T, a, 1, f> = Grants::of_run(
@@ -3534,7 +3543,8 @@ fn give_back<a: Loc, n: Nat, by: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>)
         );
     let (j, jt, whole) = Holding::join(mine, bytes);
     let begins: @(a.addr().off === 0) = begins_as(w.root, a, root_is, start);
-    let is: @(j === hborn(a.addr().blk, n, al)) = logical::trans<HeapStake>(jt, born_is(a, n, al, begins));
+    let is: @(j === hborn(a.addr().blk, n, al)) =
+        logical::trans<HeapStake>(jt, born_is(a, n, al, begins));
     let born_as: @(j === <Heap as Corp>::born(Addr { blk: a.addr().blk, off: 0 }, n, al)) =
         logical::trans<HeapStake>(is, logical::sym<HeapStake>(Heap::born_at(a.addr().blk, n, al)));
     let made = born_clean(a.addr().blk, n, al);
@@ -12878,7 +12888,9 @@ logic fn restore_exchange<T: ?Discard>(
                 ) =
                     logical::trans<HeapStake>(
                         hassoc(r, under, rest),
-                        logical::sym<HeapStake>(carved_is(a, n, al, layout_size<T>(), len(slots), r, rest)),
+                        logical::sym<HeapStake>(
+                            carved_is(a, n, al, layout_size<T>(), len(slots), r, rest),
+                        ),
                     );
                 let cut = logical::subst(same, |q: HeapStake| hbooks(v, q), h);
                 hrestore(
@@ -13405,7 +13417,11 @@ logic fn joining_halves<T: ?Discard>(
     ),
 ) -> @(exchanges<Heap>(j, cell_of<T>(a, l))) {
     let found = reassemble<T>(a, l, r, x, y, same);
-    prove!(_) by search
+    logical::subst<HeapStake>(
+        logical::sym<HeapStake>(joined),
+        |q: HeapStake| exchanges<Heap>(q, cell_of<T>(a, l)),
+        found,
+    )
 }
 
 fn whole<T: ?Discard, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) -> (g: Grant<T, a, FULL>)

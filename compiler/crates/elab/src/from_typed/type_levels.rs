@@ -734,13 +734,12 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
         let path = d.path_of(d.path);
         if d.lang.is_some()
             || env.members.contains_key(path)
-            || env.runtime_params.contains_key(path)
             || f.type_params.iter().all(|p| p.bounds.is_empty())
             || !f.generic.is_empty()
             || !f.wheres.is_empty()
             || !f.needs.is_empty()
             || !f.gives.is_empty()
-            || !matches!(d.ty(f.ret), Ty::Proof(_))
+            || !matches!(d.ty(f.ret), Ty::Proof(_) | Ty::Prop)
             || f.params
                 .iter()
                 .any(|p| !matches!(d.ty(p.ty), Ty::Param(_) | Ty::Assoc { .. } | Ty::Proof(_)))
@@ -766,11 +765,19 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
                 if let Some(t) = env.type_levels.get(tr) {
                     for n in &t.assocs {
                         if !b.bindings.iter().any(|(a, _)| a == n) {
-                            marked.insert(c::kernel::assoc_name(
+                            let name = c::kernel::assoc_name(
                                 &q.name,
                                 &c::kernel::slot_trait(tr, index),
                                 n,
-                            ));
+                            );
+                            if env
+                                .runtime_params
+                                .get(path)
+                                .is_some_and(|ns| ns.contains(&q.name))
+                            {
+                                marked.insert(c::kernel::model_name(&name));
+                            }
+                            marked.insert(name);
                         }
                     }
                 }

@@ -11670,6 +11670,17 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
     results.len()
 }
 
+/// RFC 0159 permits the two cases with a member's own logical
+/// parameter to remain pending while they stop at P0300.
+#[test]
+fn type_level_packages_reach_their_verdicts() {
+    let pending = [
+        "member-parameter.accept.json",
+        "member-parameter-at-record.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("type-levels", &pending), 18);
+}
+
 /// Owner decision 10: the source prelude stays fixed, so the proof-slot
 /// examples import `pow2`, and each names its library root. Every
 /// example the parser reads is checked as a package: an accepted one
