@@ -7,7 +7,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/src/lib.prvb": "fn f() { codec::value(); json::value(); }\n",
+    "app/src/lib.prvb": "fn f() { codec::value(); let _ = json::value(); }\n",
     "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
     "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
     "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[dependencies]\njson={path=\"../json\",optional=true,features=[\"base\"],default-features=false}\n[features]\nsupport=[\"dep:json\"]\nfast=[\"support\",\"json/simd\"]\ndiag=[\"json?/diagnostics\"]\n",

@@ -12,7 +12,7 @@
             let read = ();
             let mut left = ();
             let mut right = ();
-            pass();
+            let _ = pass();
             pass() # ((), &read, &mut left, &mut left) //~ error[P0307]: overlapping mutable contract arguments
         }
     

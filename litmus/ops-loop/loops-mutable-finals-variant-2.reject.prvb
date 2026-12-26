@@ -15,8 +15,8 @@ fn set(n: &mut u32, mut repeat: bool) -> (r: u32)
     gives(@(key(final!(n)) === key(42)), @(key(r) === key(n))) {
     let old = n;
     loop {
-        prove(key(n) === key(7)); if repeat { write(&mut n); repeat = false; continue; } //~ error[P0312]: cannot prove `(key(n) === key(7))`
-        write(&mut n);
+        prove(key(n) === key(7)); if repeat { let _ = write(&mut n); repeat = false; continue; } //~ error[P0312]: cannot prove `(key(n) === key(7))`
+        let _ = write(&mut n);
         return old;
     }
 }
