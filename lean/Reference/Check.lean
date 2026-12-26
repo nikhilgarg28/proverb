@@ -6098,7 +6098,12 @@ partial def namesAssociated : Ty → Bool
 of a struct or enum is a type of its own there (RFC 0072), and what is inside
 it is held to the same rule. -/
 partial def headNamesAssociated (w : World) : Ty → Bool
-  | t@(.assoc ..) => (structuralSource w t).all (headNamesAssociated w)
+  | t@(.assoc ..) => (structuralSource w t).all fun s =>
+    -- a union's model is its snapshot, not a type of its own
+    -- (`types.logical.model.structural`)
+    (match s with
+      | .adt k _ => (w.adts[k]?).any (·.kind == "UnionItem")
+      | _ => false) || headNamesAssociated w s
   | .tuple ts | .adt _ ts => ts.any (headNamesAssociated w)
   | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => headNamesAssociated w e
   | .arrow a b => headNamesAssociated w a || headNamesAssociated w b

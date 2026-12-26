@@ -122,6 +122,11 @@ pub(crate) fn names_associated(store: &impl Store, t: Ty) -> bool {
     }
 }
 
+fn is_union(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+    matches!(store.kind(t), Kind::Adt(id, _)
+        if sigs.adts.get(&id).is_some_and(|a| a.kind == crate::items::AdtKind::Union))
+}
+
 /// Whether a type of a head names an associated type. The structural model
 /// of a struct or enum is a type of its own there, not a projection to work
 /// out (RFC 0072), and what is inside it is held to the same rule.
@@ -130,7 +135,10 @@ fn head_names_associated(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
     let list = |l| (0..store.len(l)).any(|i| inside(store.at(l, i)));
     match store.kind(t) {
         Kind::Associated(..) => {
-            crate::projection::structural_source(sigs, store, t).is_none_or(inside)
+            // a union's model is its snapshot, not a type of its own
+            // (`types.logical.model.structural`)
+            crate::projection::structural_source(sigs, store, t)
+                .is_none_or(|s| is_union(sigs, store, s) || inside(s))
         }
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
         Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => inside(e),

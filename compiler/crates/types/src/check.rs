@@ -4823,24 +4823,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let imp = &sigs.impls[id.0 as usize];
             let fresh = self.fresh_args(imp.generics.len());
             let head = imp.application()?;
+            let receiver = self.tys.subst(head.receiver, &fresh);
+            // a bound written with logical arguments (`T: Tagged<a>`) holds
+            // them in place; an implementation's head keeps them apart,
+            // outside selection, and they fix its index parameters
+            let (types, indices) = split_logical(sigs, goal);
             // A projection says nothing of its arguments in general, but
-            // the structural model `ModelOf<S<P..>>` that an implementation
-            // is written for does: match it as selection did.
-            if matches!(self.tys.kind(head.receiver), Kind::Associated(..)) {
-                let at = self.final_type(goal.receiver);
+            // the structural model `ModelOf<S<P..>>` that a head may name
+            // does (RFC 0072): match it as selection did.
+            for (&part, &at) in std::iter::once((&head.receiver, &goal.receiver))
+                .chain(head.arguments.iter().zip(&types))
+            {
+                if !crate::founded::names_associated(&self.tys, part) {
+                    continue;
+                }
+                let at = self.final_type(at);
                 let mut found = vec![None; fresh.len()];
-                crate::founded::matches(&self.tys, head.receiver, at, &mut found);
+                crate::founded::matches(&self.tys, part, at, &mut found);
                 for (&arg, found) in fresh.iter().zip(found) {
                     if let Some(found) = found {
                         self.unify(arg, found);
                     }
                 }
             }
-            let receiver = self.tys.subst(head.receiver, &fresh);
-            // a bound written with logical arguments (`T: Tagged<a>`) holds
-            // them in place; an implementation's head keeps them apart,
-            // outside selection, and they fix its index parameters
-            let (types, indices) = split_logical(sigs, goal);
             if !self.unify_head(receiver, goal.receiver) || head.arguments.len() != types.len() {
                 return None;
             }

@@ -7639,6 +7639,15 @@ impl Types<'_> {
         id: t::TyId,
         interface: t::PathId,
     ) -> R<c::Ty> {
+        // an implementation for the structural model of `S<..>` is chosen by
+        // `S<..>`, whatever its trait (RFC 0072)
+        if let t::Ty::Assoc { r#trait, args, .. } = self.d.ty(id)
+            && self.path(*r#trait) == MODEL
+            && args.len() == 1
+            && matches!(self.d.ty(args[0]), t::Ty::Adt { .. })
+        {
+            return self.ty(st, node, args[0]);
+        }
         if self.d.langs.iter().any(|(id, name)| {
             *id == interface
                 && matches!(
@@ -7649,32 +7658,23 @@ impl Types<'_> {
                         | "logic.total_order"
                 )
         }) {
-            match self.d.ty(id) {
-                t::Ty::Assoc { r#trait, args, .. }
-                    if self.path(*r#trait) == MODEL
-                        && args.len() == 1
-                        && matches!(self.d.ty(args[0]), t::Ty::Adt { .. }) =>
-                {
-                    return self.ty(st, node, args[0]);
-                }
-                // The model of [T] is List<ModelOf<T>> (RFC 0031).
-                t::Ty::Adt {
-                    path,
-                    args,
-                    indices,
-                } if self
+            // The model of [T] is List<ModelOf<T>> (RFC 0031).
+            if let t::Ty::Adt {
+                path,
+                args,
+                indices,
+            } = self.d.ty(id)
+                && self
                     .env
                     .bound
                     .get(self.d.path_of(*path))
                     .is_some_and(|n| n == "List")
-                    && indices.is_empty()
-                    && args.len() == 1 =>
-                {
-                    return Ok(c::Ty::Slice {
-                        elem: Box::new(self.ty(st, node, args[0])?),
-                    });
-                }
-                _ => {}
+                && indices.is_empty()
+                && args.len() == 1
+            {
+                return Ok(c::Ty::Slice {
+                    elem: Box::new(self.ty(st, node, args[0])?),
+                });
             }
         }
         self.ty(st, node, id)
