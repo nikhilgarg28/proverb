@@ -54,9 +54,10 @@ and falls short of a rule or an example.
    - A closure whose block has instructions that write the flags is refused with P0225.
 8. **Memory behind a borrow** (`asm.mem.address`, `asm.mem.right`, the build of RFC 0149). A block takes
    `p.ptr()` as an input, and an instruction takes `rdi.index(rcx, 8).at(16).mem(&xs[i])`.
-   - `p.ptr()` stands only in a block's inputs. `.ptr()` and `.addr()` in contracts and other logical
-     code, a pointer value as an input (`[rdi = p]`), a parameter `ptr x.w` and a grant's memory are not
-     built. The first two wait for the heap's pair to be renamed to `block_addr()`.
+   - `x.ptr()` stands only in a block's inputs. `x.ptr()` in contracts and other logical code, a pointer
+     value as an input (`[rdi = p]`), a parameter `ptr x.w` and a grant's memory are not built. For a
+     `Ptr` `p`, `p.addr()` is its virtual address in proofs. That it is above 0 is not stated yet, and
+     neither is how it follows from `p.block_addr()`.
    - An operand holds an unsigned integer of the instruction's width, so a `usize` is a `u64` there. A
      `bool`, a `char`, a pointer or eight bytes of a slice is refused with P0200. All but the pointer
      wait for `transmute` (RFC 0111), whose conversions they would repeat. RFC 0111 never turns a
@@ -111,3 +112,6 @@ missing is in 9.
 ### 2026-12-26, a `usize` in memory
 It is read and written as a `u64`. The owner decided that a `bool` and a `char` in memory wait for
 `transmute`, and that a pointer in memory gets one rule, built with `.addr()` in logical code.
+
+### 2026-12-26, the address of a pointer
+The heap's pair is `block_addr()`, and `p.addr()` is the number in proofs.

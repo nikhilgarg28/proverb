@@ -1545,8 +1545,10 @@ impl Env {
                     let path = path.to_string();
                     if f.body.is_none()
                         && let Some(name) = f.attrs.lang.as_deref().and_then(logic::logic_lang_item)
-                        // a layout's takes the target's largest size first
+                        // a layout's takes the target's largest size first,
+                        // and an address is read as its number
                         && !name.starts_with("Layout.")
+                        && name != "Ptr.virtual"
                     {
                         env.prelude_fns.insert(path.clone(), name.to_string());
                     }

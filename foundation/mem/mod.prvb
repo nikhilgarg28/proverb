@@ -116,6 +116,13 @@ impl<T: ?Discard> Ptr<T> {
     pub logic fn block_addr(self) -> BlockAddr {
         self.loc().block_addr()
     }
+
+    // The virtual address. Equal pointers have equal ones, and the converse
+    // has no proof: an address may be used again (RFC 0149 `mem.addr`).
+    #[attr(Lang { item: "ptr.addr" })]
+    pub logic fn addr(self) -> u64 {
+        ..
+    }
 }
 
 // The whole of a cell. The design writes it as the literal `1`; until

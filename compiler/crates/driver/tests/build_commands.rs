@@ -11911,6 +11911,52 @@ fn main() -> u32 {
     }
 }
 
+/// `p.addr()` is the virtual address (`mem.addr`): a number of 64 bits, the
+/// same for equal pointers. Equal addresses say nothing of the pointers.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn a_pointer_has_a_virtual_address_in_proofs() {
+    let w = Workspace::new();
+    w.write(
+        "address.prvb",
+        "use foundation::arch::x86_64::mov;
+
+fn same(p: Ptr<u8>, q: Ptr<u8>)
+    needs(@(p === q))
+    gives(@(p.addr() === q.addr()), @(p.addr() < 18446744073709551616))
+{}
+
+fn through(p: Ptr<u8>, n: u64) -> (r: u64)
+    needs(@(n === p.addr()))
+    gives(@(r === p.addr()))
+{
+    asm x86_64 [rcx = n] {
+        mov(&mut rax, rcx);
+        prove!(rax === Set(p.addr()));
+        rax.get()
+    }
+}
+
+fn main() {}
+",
+    );
+    let out = w.run(&["check", "address.prvb"]);
+    assert!(out.status.success(), "{}", text(&out));
+    w.write(
+        "converse.prvb",
+        "fn same(p: Ptr<u8>, q: Ptr<u8>)
+    needs(@(p.addr() === q.addr()))
+    gives(@(p === q))
+{}
+
+fn main() {}
+",
+    );
+    let out = w.run(&["check", "converse.prvb"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("P0312"), "{}", text(&out));
+}
+
 /// `zero` needs no value in its register and proves the 0. A jump may go back
 /// from a label in the middle of a round.
 #[test]
