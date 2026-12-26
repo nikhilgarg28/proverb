@@ -8,6 +8,6 @@ fn smaller_mut<k: Lifetime>(a: RefMut<k, u32>, b: RefMut<k, u32>) -> (r: RefMut<
     needs(&Alive(k))
     gives(@(if decide!(a <= b) { r === a && final!(a) === final!(r) && final!(b) === b }
             else               { r === b && final!(b) === final!(r) && final!(a) === a }))
-{ if *a <= *b { a } else { b } }
+{ if a.* <= b.* { a } else { b } }
 
 fn main() {}

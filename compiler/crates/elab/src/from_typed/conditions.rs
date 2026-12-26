@@ -468,9 +468,7 @@ fn place(e: &t::Expr) -> bool {
     use t::ExprKind as K;
     match &e.kind {
         K::Local(_) => true,
-        K::Use { place: p, .. } | K::Field { base: p, .. } | K::Deref { base: p, via: None } => {
-            place(p)
-        }
+        K::Use { place: p, .. } | K::Field { base: p, .. } => place(p),
         K::Index {
             base, proof: None, ..
         } => place(base),

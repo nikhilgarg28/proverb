@@ -477,7 +477,8 @@ fn project(
     } else {
         anchor
     };
-    semantic.update(&[0, node.kind() as u8]);
+    semantic.update(&[0]);
+    semantic.update(&node.kind().tag());
     if node.is_token() {
         bytes(semantic, node.text(text).as_bytes());
         let uses = uses.take(node.index(), node.end_index());
@@ -924,14 +925,14 @@ impl Revisions {
         let root = decl.span().start;
         // The tree may contain synthesized/selected cfg forms. Hash relative
         // shape and spans as used by cached node references.
-        hash.update(&(u64::from(decl.end_index() - decl.index()) * 13).to_le_bytes());
+        hash.update(&(u64::from(decl.end_index() - decl.index()) * 14).to_le_bytes());
         for index in decl.index()..decl.end_index() {
             let node = file.parsed.tree.node(index);
-            let mut entry = [0u8; 13];
-            entry[0] = node.kind() as u8;
-            entry[1..5].copy_from_slice(&(node.end_index() - index).to_le_bytes());
-            entry[5..9].copy_from_slice(&node.span().start.wrapping_sub(root).to_le_bytes());
-            entry[9..].copy_from_slice(&node.span().end.wrapping_sub(root).to_le_bytes());
+            let mut entry = [0u8; 14];
+            entry[..2].copy_from_slice(&node.kind().tag());
+            entry[2..6].copy_from_slice(&(node.end_index() - index).to_le_bytes());
+            entry[6..10].copy_from_slice(&node.span().start.wrapping_sub(root).to_le_bytes());
+            entry[10..].copy_from_slice(&node.span().end.wrapping_sub(root).to_le_bytes());
             hash.update(&entry);
         }
         let used = &resolved.files[file_id.0 as usize].uses;
