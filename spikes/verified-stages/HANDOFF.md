@@ -5,7 +5,7 @@ what the goal is, what exists, what was learned, what the owner has decided and
 what is still only a recommendation. [README.md](README.md) has the experiments
 in detail, with every number.
 
-Checked on main at `03ba24e69e` (2026-12-26) unless a line says otherwise.
+Checked on main at `82fba460a0` (2026-12-26) unless a line says otherwise.
 
 ## The goal
 
@@ -23,7 +23,7 @@ real compiler, and the real compiler uses nothing from this folder.
 | [stage/short.prvb](stage/short.prvb) | The best version. Fills a table with the declaration of every use, for nested blocks and shadowing over two `u32` slices. Proven, 514 lines, one pass over the program. **Start here.** |
 | [stage/byname.prvb](stage/byname.prvb) | The same algorithm with longer proofs (829 lines). This is the one whose speed was compared with Rust: equal |
 | [stage/onepass.prvb](stage/onepass.prvb) | One pass without the table by name. Proven, after one small repair in this change |
-| [stage/scopes.prvb](stage/scopes.prvb), [scopes_short.prvb](stage/scopes_short.prvb), [table.prvb](stage/table.prvb) | Older versions. **Refused on today's main** because of a compiler bug (below). They pass with the compiler of 2026-12-25 11:30Z |
+| [stage/scopes.prvb](stage/scopes.prvb), [scopes_short.prvb](stage/scopes_short.prvb), [table.prvb](stage/table.prvb) | Older, simpler versions, also proven. `scopes` and `scopes_short` answer one question at a time, and the Lean, Rust and C experiments use them |
 | [names/](names) | The visibility rules for local names of the **real** language: [rules.prvb](names/rules.prvb) as one proposition with 23 arms, [src/scopes.rs](names/src/scopes.rs) as Rust that can run. Compared with the compiler, not proven |
 | [lean/](lean) | Exports Core to Lean, where Lean checks code and theorem |
 | [rust/](rust), [c/](c) | Two ways for the Rust compiler to call a stage written in Proverb |
@@ -37,25 +37,26 @@ resolver (`compiler/crates/resolve`) is about 11,000 lines of Rust. The proof of
 
 ### What was run for this handoff
 
-- `short`, `byname`, `onepass`, `small` and `names/rules` are accepted. All
-  deliberately broken versions of the first three are rejected
-  (`stage/broken.py`).
-- `names/` was repaired for today's resolver API and run on 2,815 programs of
+- Every file in `stage/` and `names/rules.prvb` are accepted, and every
+  deliberately broken version of the six resolvers is rejected
+  (`stage/broken.py`, 78 versions).
+- `names/` was repaired for today's resolver API and run on 2,833 programs of
   this repository. It agrees with the compiler on every local name except one, in
   `std/mem_block.prvb`: `#[repr(align(ALIGN))]` now reads a const parameter of the
   struct it stands on, and the rules let a parameter start at the item. The
   language grew and the rules did not follow. Adding this to `rules.prvb` and
   `scopes.rs` is a good first task.
 - The Lean export was repaired for `Option`'s new home in `foundation` and for the
-  kernel's new certificates of linear arithmetic (`Lin.holds`, RFC 0147). Lean
-  accepts the export of `small.prvb` from today's compiler, without axioms, and
-  that of `scopes` and `scopes_short` made with the older compiler and its prelude.
+  kernel's new certificates of linear arithmetic (`Lin.holds`, RFC 0147).
+  `lean/check.sh` passes and `lean/broken.py` sees all nine broken exports
+  rejected. The theorems now rest on Lean's three usual axioms (`propext`,
+  `Classical.choice`, `Quot.sound`), because the proof of `Lin.holds` does. The
+  README's "no axioms" was true before RFC 0147.
 - The Rust generator was repaired for today's typed tree (`?` is lowered before it,
-  function pointers list `needs`, `foundation` exists). Of 1,111 accepted examples
-  in `litmus/`, the compiler as this tool calls it takes 924, and 721 of those come
-  out as Rust that `rustc` accepts with `unsafe` forbidden. 216 of them state a
-  result, and all 216 return it. `small.prvb` still gives the committed file.
-  `rust/check.sh` stops at `scopes.prvb`, which today's compiler refuses.
+  function pointers list `needs`, `foundation` exists), and `rust/check.sh` passes.
+  Of 1,115 accepted examples in `litmus/`, the compiler as this tool calls it takes
+  928, and 725 of those come out as Rust that `rustc` accepts with `unsafe`
+  forbidden. 218 of them state a result, and all 218 return it.
 - `c/check.sh` no longer builds: `c/shim.c` names generated functions by number,
   and the numbers moved. An export of `extern fn` with slices would replace it.
 - Not run again: the speed comparison (`speed/`) and the brute-force comparisons
@@ -194,16 +195,13 @@ parentheses.
 
 ## Compiler bugs and gaps found on the way
 
-Still open, with a program for each in [gaps/](gaps):
+Still open: in `|j, h| all(j + 1, h)` the type of `j` is not found (P0300,
+[gaps/closure_parameter_type.prvb](gaps/closure_parameter_type.prvb)). Write
+`|j: Nat, h|`.
 
-- [option_of_usize.prvb](gaps/option_of_usize.prvb): a function that returns
-  `Option<usize>` cannot prove a guarantee about `Option<Nat>` (P0312). It worked
-  on 2026-12-25 at 11:30Z. This refuses the three older resolvers. It is being
-  fixed elsewhere; check before starting on it.
-- [option_of_usize_match.prvb](gaps/option_of_usize_match.prvb): the same types in a
-  `match`; possibly the same cause.
-- [closure_parameter_type.prvb](gaps/closure_parameter_type.prvb): in
-  `|j, h| all(j + 1, h)` the type of `j` is not found (P0300). Write `|j: Nat, h|`.
+A function that returns `Option<usize>` can prove guarantees about `Option<Nat>`
+again since PR 865. A type of your own with a `Snap<T>` field still differs between
+`usize` and `Nat`, says the author of that fix.
 
 Seen on 2026-12-25 and not tried again: `snap!(0usize)`; a function that returns a
 proof by a `match` on a proof (P0300); `Some((n - 1, n))` where

@@ -1,5 +1,0 @@
-logic fn v(r: Option<Nat>) -> Prop { match r { None => 1 === 1, Some(j) => j === 0 } }
-fn f(r: Option<usize>, h: @(v(r))) {
-    match r { None => {} Some(j) => { let k: @(v(Some(j))) = _; } }
-}
-fn main() -> i32 { 0i32 }
