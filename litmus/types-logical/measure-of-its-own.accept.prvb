@@ -1,0 +1,16 @@
+//~ question: May a type have a `measure` of its own, which is then the one the name means?
+//~ spec: types.logical.size
+//~ rfc: 0154
+
+#[derive(Logical)]
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
+
+impl<A: Logical> List<A> {
+    logic fn measure_by(_l: List<A>, _s: A -> Nat) -> Nat { 7 }
+
+    logic fn its_own(l: List<A>, s: A -> Nat) -> @(List::measure_by(l, s) === 7) {
+        prove!(List::measure_by(l, s) === unfold!(List::measure_by(l, s)))
+    }
+}
+
+fn main() {}
