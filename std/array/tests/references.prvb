@@ -76,13 +76,11 @@ fn checked_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: usize
 )
     needs(&Alive<k>)
     gives(
-        @(
-            match out {
-                Some(value) => i < length(parent)
-                    && (forall |h: @(i < length(parent))| value === read_at(parent, i, h)),
-                None => length(parent) <= i,
-            }
-        ),
+        @(match out {
+            Some(value) => i < length(parent)
+                && (forall |h: @(i < length(parent))| value === read_at(parent, i, h)),
+            None => length(parent) <= i,
+        }),
     )
 {
     project_index(parent, i)
@@ -149,13 +147,11 @@ fn checked_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize, en
 )
     needs(&Alive<k>, @(start <= end))
     gives(
-        @(
-            match out {
-                None => length(parent) < end,
-                Some(value) => end <= length(parent)
-                    && drop_list<ModelOf<T>>(start, take_list<ModelOf<T>>(end, parent)) === value,
-            }
-        ),
+        @(match out {
+            None => length(parent) < end,
+            Some(value) => end <= length(parent)
+                && drop_list<ModelOf<T>>(start, take_list<ModelOf<T>>(end, parent)) === value,
+        }),
     )
 {
     project_range(parent, start, end)

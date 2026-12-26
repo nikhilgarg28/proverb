@@ -1091,8 +1091,8 @@ mod tests {
                 .enumerate()
                 .find(|(_, f)| f.text.contains("$Closure"))
                 .expect("the standard library has a closure parameter");
-            let (_, path) = file_key(&r.world, FileId(index as u32));
-            let shared = input["std"]["files"]
+            let (package, path) = file_key(&r.world, FileId(index as u32));
+            let shared = input[package.as_str()]["files"]
                 .as_array()
                 .unwrap()
                 .iter()

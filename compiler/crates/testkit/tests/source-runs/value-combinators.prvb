@@ -1,0 +1,137 @@
+//~ exit 42
+// Exercise closure arguments from a client of the embedded library.
+use std::cmp::{Ordering, min_by, max_by, min_by_key, max_by_key};
+use std::option::ok_or_else;
+
+fn success(n: u32) -> Result<u32, u32> {
+    Ok(n)
+}
+
+fn failure(n: u32) -> Result<u32, u32> {
+    Err(n)
+}
+
+fn option_callbacks() -> bool {
+    let empty: Option<u32> = None;
+    let value: Option<u32> = Some(3u32).filter(|n| n > 1).map(|n| n.wrapping_add(1u32));
+    let next: Option<u32> = value.and_then(|n| Some(n)).inspect(|_n| {});
+    let other = empty.or_else(|| Some(5u32));
+    next.is_some_and(|n| n == 4) && other.is_none_or(|n| n == 5)
+        && Some(7u32).map_or(1u32, |n| n) == 7
+        && Some(8u32).map_or_else(|| 0u32, |n| n) == 8
+        && Some(9u32).unwrap_or_else(|| 0u32) == 9
+}
+
+fn insert_and_take_if() -> bool {
+    let mut slot: Option<u32> = None;
+    slot.insert(2u32) = 3u32;
+    let kept = slot.get_or_insert(4u32);
+    let absent = slot.take_if(|n| n == 4);
+    let taken = slot.take_if(|n| n == 3);
+    let fresh = slot.get_or_insert_with(|| 5u32);
+    kept == 3 && absent.is_none() && taken.unwrap_or(0) == 3 && fresh == 5
+}
+
+fn result_callbacks() -> bool {
+    let a: Result<u32, u32> = success(1).map(|x| x.wrapping_add(1u32)).inspect(|_x| {});
+    let b: Result<u32, u32> = failure(3).map_err(|x| x.wrapping_add(1u32)).inspect_err(|_e| {});
+    let c: Result<u32, u32> = success(5).and_then(|x| failure(x));
+    let d: Result<u32, u32> = failure(6).or_else(|e| success(e));
+    a.is_ok_and(|x| x == 2) && b.is_err_and(|e| e == 4) && c.unwrap_or_else(|e| e) == 5
+        && failure(7).map_or_else(|e| e, |_x| 0u32) == 7
+        && d.map_or(0u32, |x| x) == 6
+}
+
+fn choices() -> bool {
+    let x: Option<u32> = true.then(|| 4u32);
+    let y: Result<(), u32> = false.ok_or_else(|| 7u32);
+    let z: Result<u32, u32> = ok_or_else(Some(5u32), || 0u32);
+    x.unwrap_or(0) == 4 && y.err().unwrap_or(0) == 7 && z.unwrap_or(0) == 5
+}
+
+fn comparisons() -> bool {
+    Ordering::Less.then_with(|| Ordering::Equal).is_lt()
+        && Ordering::Equal.then_with(|| Ordering::Equal).is_eq()
+        && min_by(8u32, 3u32, |_a, _b| Ordering::Equal) == 8
+        && max_by(8u32, 3u32, |_a, _b| Ordering::Equal) == 3
+        && min_by_key<u32, u32>(8u32, 3u32, |x| x) == 3
+        && max_by_key<u32, u32>(8u32, 3u32, |x| x) == 8
+}
+
+fn skipped_callbacks() -> bool {
+    let mut calls = 0u32;
+    let empty: Option<u32> = None;
+    let a: Option<u32> =
+        empty.map(|x| x).and_then(|x| Some(x))
+            .inspect(
+                [& mut calls] |_x| {
+                    calls = 1;
+                },
+            );
+    let b: Result<u32, u32> =
+        failure(7).and_then(|x| success(x))
+            .inspect(
+                [& mut calls] |_x| {
+                    calls = 2;
+                },
+            );
+    let c: Result<u32, u32> =
+        success(8).or_else(|x| failure(x))
+            .inspect_err(
+                [& mut calls] |_x| {
+                    calls = 3;
+                },
+            );
+    let d =
+        Some(9u32)
+            .unwrap_or_else(
+                [& mut calls] || {
+                    calls = 4;
+                    0u32
+                },
+            );
+    let e =
+        success(10)
+            .inspect(
+                [& mut calls] |_x| {
+                    calls = calls.wrapping_add(1u32);
+                },
+            );
+    calls == 1 && a.is_none() && b.err().unwrap_or(0) == 7 && c.unwrap_or(0) == 8 && d == 9
+        && e.unwrap_or(0) == 10
+}
+
+fn missing_values() -> bool {
+    let empty: Option<u32> = None;
+    let fallback: Option<u32> = None;
+    let absent: Option<u32> = None;
+    let missing: Option<u32> = None;
+    let converted: Result<u32, u32> = ok_or_else(empty, || 11u32);
+    let mut slot = Some(3u32);
+    let kept =
+        slot
+            .take_if(
+                |n| {
+                    n = 4;
+                    false
+                },
+            );
+    kept.is_none() && slot.unwrap_or(0) == 4 && Some(1u32).filter(|n| n > 1).is_none()
+        && converted.err().unwrap_or(0) == 11
+        && fallback.map_or_else(|| 12u32, |x| x) == 12
+        && absent.is_none_or(|_x| false)
+        && !missing.is_some_and(|_x| true)
+        && !success(1).is_err_and(|_x| true)
+        && !failure(2).is_ok_and(|_x| true)
+        && failure(1).map_or(3u32, |x| x) == 3
+}
+
+fn main() -> u32 {
+    if skipped_callbacks() && missing_values() && choices() && comparisons() && option_callbacks()
+        && result_callbacks()
+        && insert_and_take_if() {
+        42
+    } else {
+        1
+    }
+}

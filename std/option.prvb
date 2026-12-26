@@ -2,9 +2,47 @@
 // `mod.foundation.basics`). The orders are implemented for it in `std::cmp`,
 // which declares them.
 
-pub use foundation::option::Option;
 use std::logical::ModelOf;
 use std::ops::{Branch, Try};
+use std::lifetime::{Alive, Ref, RefMut, Part, PartMut, project_mut, find_ref};
+use std::logical::{subst, sym};
+use std::iter::{Iter, Once, once, empty};
+use std::ops::Deref;
+use std::ops::DerefMut;
+use std::lifetime::{deref_ref, try_deref_mut};
+pub use foundation::option::Option;
+
+// Option belongs to foundation, which cannot depend on std::result.
+pub fn ok_or<T: ?Discard, E>(value: Option<T>, error: E) -> (r: Result<T, E>)
+    gives(
+        @(r === match value {
+            Some(x) => Ok(x),
+            None => Err(error),
+        }),
+    )
+{
+    match value {
+        Some(x) => Ok(x),
+        None => Err(error),
+    }
+}
+
+pub fn ok_or_else<T: ?Discard, E>(value: Option<T>, error: || -> E) -> Result<T, E> {
+    match value {
+        Some(x) => Ok(x),
+        None => Err(error()),
+    }
+}
+
+pub fn transpose<T: ?Discard, E: ?Discard>(value: Option<Result<T, E>>) -> Result<Option<T>, E> {
+    match value {
+        Some(inner) => match inner {
+            Ok(x) => Ok(Some(x)),
+            Err(e) => Err(e),
+        },
+        None => Ok(None),
+    }
+}
 
 // What `?` on a `None` passes on: nothing, under its own name, so that
 // `?` never turns an absent value into an error (`ops.try.standard`).
@@ -44,5 +82,182 @@ impl<T: ?Discard> Try for Option<T> {
         gives(@(unfold!(Self::made(Branch::Break(x), r))))
     {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+// Project through a live loan. An exclusive projection consumes its parent.
+
+#[derive(Copy)]
+struct Present {}
+
+impl<T: ?Discard> Part<Option<T>> for Present {
+    type Out = T;
+
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Option<T>>) -> Prop {
+        matches!(w, Some(_))
+    }
+
+    logic fn shows(s: ModelOf<Self>, w: ModelOf<Option<T>>, v: ModelOf<T>) -> Prop {
+        w === Some(v)
+    }
+
+    fn check(self, whole: &Option<T>) -> (b: bool)
+        gives(
+            @(b === true ==> <Self as Part<Option<T>>>::ok(self, whole)),
+            @(b === false ==> !<Self as Part<Option<T>>>::ok(self, whole)),
+        )
+    {
+        let e = prove!(
+            <Self as Part<Option<T>>>::ok(self, whole)
+                === unfold!(<Self as Part<Option<T>>>::ok(self, whole))
+        );
+        match &whole {
+            Some(_) => {
+                let h: @(matches!(whole, Some(_))) = _;
+                let ok: @(<Self as Part<Option<T>>>::ok(self, whole)) =
+                    subst(sym(e), |p: Prop| p, h);
+                true
+            },
+            None => {
+                let h: @(!matches!(whole, Some(_))) = _;
+                let ok: @(!<Self as Part<Option<T>>>::ok(self, whole)) =
+                    subst(sym(e), |p: Prop| !p, h);
+                false
+            },
+        }
+    }
+
+    fn get(self, whole: &Option<T>) -> (r: &T)
+        needs(h: @(<Self as Part<Option<T>>>::ok(self, whole)))
+        gives(@(<Self as Part<Option<T>>>::shows(self, whole, r)))
+    {
+        let visible = prove!(
+            <Self as Part<Option<T>>>::ok(self, whole)
+                === unfold!(<Self as Part<Option<T>>>::ok(self, whole))
+        );
+        let some: @(matches!(whole, Some(_))) = subst(visible, |p: Prop| p, h);
+        match &whole {
+            Some(x) => {
+                let holds: @(whole === Some(x)) = _;
+                let e = prove!(
+                    <Self as Part<Option<T>>>::shows(self, whole, x)
+                        === unfold!(<Self as Part<Option<T>>>::shows(self, whole, x))
+                );
+                let shows: @(<Self as Part<Option<T>>>::shows(self, whole, x)) =
+                    subst(sym(e), |p: Prop| p, holds);
+                x # (shows)
+            },
+            None => unreachable(_),
+        }
+    }
+}
+
+impl<T: ?Discard> PartMut<Option<T>> for Present {
+    fn get_mut(self, whole: &mut Option<T>) -> &mut T
+        needs(h: @(<Self as Part<Option<T>>>::ok(self, whole)))
+    {
+        let e = prove!(
+            <Self as Part<Option<T>>>::ok(self, whole)
+                === unfold!(<Self as Part<Option<T>>>::ok(self, whole))
+        );
+        let some: @(matches!(whole, Some(_))) = subst(e, |p: Prop| p, h);
+        match &mut whole {
+            Some(x) => x,
+            None => unreachable(_),
+        }
+    }
+}
+
+pub fn as_ref<k: Lifetime, T: ?Discard>(parent: Ref<k, Option<T>>) -> Option<Ref<k, T>>
+    needs(&Alive<k>)
+{
+    find_ref(parent, Present {})
+}
+
+pub fn as_mut<k: Lifetime, T: ?Discard>(parent: RefMut<k, Option<T>>) -> Option<RefMut<k, T>>
+    needs(&Alive<k>)
+{
+    project_mut(parent, Present {}).ok()
+}
+
+pub fn iter<k: Lifetime, T: ?Discard>(parent: Ref<k, Option<T>>) -> Iter<Once<Ref<k, T>>, Ref<k, T>>
+    needs(&Alive<k>)
+{
+    match find_ref(parent, Present {}) {
+        Some(x) => once(x),
+        None => empty(),
+    }
+}
+
+pub fn copied<k: Lifetime, T: Copy>(value: Option<Ref<k, T>>) -> Option<T> needs(&Alive<k>) {
+    match value {
+        Some(x) => Some(x.get()),
+        None => None,
+    }
+}
+
+pub fn cloned<k: Lifetime, T: Clone>(value: Option<Ref<k, T>>) -> Option<T> needs(&Alive<k>) {
+    match value {
+        Some(x) => {
+            let v = &x.deref();
+            Some(v.clone())
+        },
+        None => None,
+    }
+}
+
+pub fn iter_mut<k: Lifetime, T: ?Discard>(parent: RefMut<k, Option<T>>) -> Iter<
+    Once<RefMut<k, T>>,
+    RefMut<k, T>,
+>
+    needs(&Alive<k>)
+{
+    match project_mut(parent, Present {}) {
+        Ok(x) => once(x),
+        Err(_) => empty(),
+    }
+}
+
+pub fn copied_mut<k: Lifetime, T: Copy>(value: Option<RefMut<k, T>>) -> Option<T> needs(&Alive<k>) {
+    match value {
+        Some(x) => Some(x.freeze().get()),
+        None => None,
+    }
+}
+
+pub fn cloned_mut<k: Lifetime, T: Clone>(value: Option<RefMut<k, T>>) -> Option<T>
+    needs(&Alive<k>)
+{
+    match value {
+        Some(x) => {
+            let v = &x.deref();
+            Some(v.clone())
+        },
+        None => None,
+    }
+}
+
+pub fn as_deref<k: Lifetime, T: ?Discard + Deref<Needs = ()>>(parent: Ref<k, Option<T>>) -> Option<
+    Ref<k, T::Target>,
+>
+    needs(&Alive<k>)
+{
+    match as_ref(parent) {
+        Some(x) => Some(deref_ref(x)),
+        None => None,
+    }
+}
+
+pub fn as_deref_mut<k: Lifetime, T: ?Discard + Deref<Needs = ()> + DerefMut>(
+    parent: RefMut<k, Option<T>>,
+) -> Option<RefMut<k, T::Target>>
+    needs(&Alive<k>)
+{
+    match as_mut(parent) {
+        Some(x) => try_deref_mut(x).ok(),
+        None => None,
     }
 }

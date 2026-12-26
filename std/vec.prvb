@@ -30,6 +30,8 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     // The number of elements.
     pub fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self)))));
 
+    pub fn is_empty(&self) -> (r: bool) gives(@(r <==> (len(Self::elems(snap!(self))) === 0)));
+
     // How many elements fit without allocating.
     pub fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n));
 
@@ -37,31 +39,25 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     pub fn push(&mut self, x: T) -> (r: Result<(), T>)
         needs(&Heap, alloc: &mut A)
         gives(
-            @(
-                match snap!(r) {
-                    Ok(_) => Self::elems(snap!(final!(self)))
-                        === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
-                        && len(Self::elems(snap!(final!(self))))
-                            === len(Self::elems(snap!(self))) + 1,
-                    Err(y) => y === snap!(x)
-                        && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
-                }
-            ),
+            @(match snap!(r) {
+                Ok(_) => Self::elems(snap!(final!(self)))
+                    === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
+                    && len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1,
+                Err(y) => y === snap!(x)
+                    && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
+            }),
         );
 
     // Removes the last element.
     pub fn pop(&mut self) -> (r: Option<T>)
         gives(
-            @(
-                match snap!(r) {
-                    Some(x) => Self::elems(snap!(self))
-                        === append(Self::elems(snap!(final!(self))), List::Cons(x, List::Nil))
-                        && len(Self::elems(snap!(self)))
-                            === len(Self::elems(snap!(final!(self)))) + 1,
-                    None => Self::elems(snap!(self)) === List::Nil
-                        && Self::elems(snap!(final!(self))) === List::Nil,
-                }
-            ),
+            @(match snap!(r) {
+                Some(x) => Self::elems(snap!(self))
+                    === append(Self::elems(snap!(final!(self))), List::Cons(x, List::Nil))
+                    && len(Self::elems(snap!(self))) === len(Self::elems(snap!(final!(self)))) + 1,
+                None => Self::elems(snap!(self)) === List::Nil
+                    && Self::elems(snap!(final!(self))) === List::Nil,
+            }),
         );
 
     // Element `i`, read in place.
@@ -131,18 +127,19 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
     pub fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
         needs(&Heap, alloc: &mut A)
         gives(
-            @(
-                match snap!(r) {
-                    Ok(_) => Self::elems(snap!(final!(self)))
-                        === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs))),
-                    Err(_) => Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
-                }
-            ),
+            @(match snap!(r) {
+                Ok(_) => Self::elems(snap!(final!(self)))
+                    === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs))),
+                Err(_) => Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
+            }),
         );
 }
 
 // Elements that may be let go.
 impl<T, A: ?Discard + Allocator> Vec<T, A> {
+    pub fn truncate(&mut self, limit: usize)
+        gives(@(len(Self::elems(snap!(final!(self)))) <= limit));
+
     // Drops every element; the block stays.
     pub fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil));
 }

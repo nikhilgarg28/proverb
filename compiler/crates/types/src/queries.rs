@@ -444,6 +444,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
     fn check_where_bounds(&self, file: FileId, node: Node<'_>) -> Result<()> {
+        self.where_requirements(file, node, &[], &mut [])
+    }
+
+    fn where_requirements(
+        &self,
+        file: FileId,
+        node: Node<'_>,
+        generics: &[Generic],
+        parameters: &mut [model::TypeParameter],
+    ) -> Result<()> {
         // Signature collection puts ordinary trait predicates from
         // both spellings in the declaration's bounds. A class in a where
         // clause has no corresponding TraitApplication, so it must not be
@@ -459,6 +469,25 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         .child(K::PathType)
                         .and_then(last_segment)
                         .and_then(|n| self.reader.def(file, n.index()));
+                    // Encode a direct impl parameter constraint just as for
+                    // impl<T: Copy>. Losing it would admit linear arguments.
+                    // A compound receiver has no parameter flag to set.
+                    if matches!(std_name(def), Some(("Copy" | "Discard", _, true)))
+                        && bound.child(K::Question).is_none()
+                        && bound.child(K::Bang).is_none()
+                        && let Some(receiver) = pred.child(K::PathType)
+                        && let Some(decl) = crate::items::index_binding(self.reader, file, receiver)
+                        && let Some(i) = generics
+                            .iter()
+                            .position(|g| g.kind == GenericKind::Type && g.decl == decl)
+                        && let Some(p) = parameters
+                            .iter_mut()
+                            .find(|p| p.name == parameter(false, i as u32))
+                    {
+                        p.copy |= matches!(std_name(def), Some(("Copy", _, _)));
+                        p.discard = true;
+                        continue;
+                    }
                     if !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
                     {
                         return Err("unrepresented class requirement in a where clause".into());
@@ -599,7 +628,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
             let node = self.reader.node(imp.file, imp.node);
-            self.check_where_bounds(imp.file, node)?;
+            let mut ps = parameters(&imp.generics, false)?;
+            self.where_requirements(imp.file, node, &imp.generics, &mut ps)?;
             if node
                 .children()
                 .any(|n| n.kind() == K::PathType && n.child(K::ValueArgs).is_some())
@@ -607,7 +637,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 return Err("unrepresented implementation requirements".into());
             }
             self.generic_bounds(imp.file, &imp.generics)?;
-            let ps = parameters(&imp.generics, false)?;
             let indices = imp
                 .generics
                 .iter()
@@ -2001,6 +2030,21 @@ mod tests {
         let unmet =
             "impl Family for bool { type Out=Tagged<char>; } fn query() -> <bool as Family>::Out;";
         assert!(query(&format!("{family} {bounded} {unmet}")).is_err());
+    }
+    #[test]
+    fn direct_where_classes_constrain_the_selected_implementation() {
+        let source = "trait Family { type Out; } struct Wrapper<T: ?Discard> { x: T }
+            struct MoveOnly {} #[derive(!Discard)] struct Linear {}";
+        for (class, refused) in [("Copy", "MoveOnly"), ("Discard", "Linear")] {
+            let query_for = |ty: &str| {
+                query(&format!(
+                    "{source} impl<T: ?Discard> Family for Wrapper<T> where T: {class} {{ type Out=u32; }}
+                     fn query() -> <Wrapper<{ty}> as Family>::Out;"
+                ))
+            };
+            assert_eq!(query_for("u32"), Ok(Kind::Int(IntTy::U32)));
+            assert!(query_for(refused).is_err(), "{class} must be enforced");
+        }
     }
     #[test]
     fn associated_class_obligations_are_checked_before_normalizing() {

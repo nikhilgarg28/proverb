@@ -65,8 +65,32 @@ use std::ops::{
 use std::cmp::{PartialOrd, Ord, Ordering};
 
 impl {T} {
+    pub const BITS: u32 = {W}u32;
     pub const MIN: {T} = {MIN}{T};
     pub const MAX: {T} = {MAX}{T};
+
+#unsigned
+    pub fn abs_diff(self, other: {T}) -> (r: {T})
+        gives(@((self >= other ==> r + other === self) && (self < other ==> r + self === other)))
+    {
+        if self < other { other - self } else { self - other }
+    }
+#end
+#signed
+    pub fn is_positive(self) -> (r: bool) gives(@(r <==> (self > 0))) {
+        self > 0{T}
+    }
+
+    pub fn is_negative(self) -> (r: bool) gives(@(r <==> (self < 0))) {
+        self < 0{T}
+    }
+
+    pub fn signum(self) -> (r: {T})
+        gives(@((self > 0 ==> r === 1) && (self < 0 ==> r === -1) && (self === 0 ==> r === 0)))
+    {
+        if self == 0{T} { 0{T} } else if self > 0{T} { 1{T} } else { -1{T} }
+    }
+#end
 
     // Arithmetic that does not abort (`ops.int.variants`).
 #unsigned
@@ -75,26 +99,26 @@ impl {T} {
         gives(@(r === (self + b) % pow(2, {W})));
     pub fn checked_add(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, {W}) }))
-    { .. }
+    { if b > {MAX}{T} - self { None } else { Some(self + b) } }
     #[attr(Lang { item: "intrinsic.add.overflowing.{T}" })]
     pub fn overflowing_add(self, b: {T}) -> (r: {T}, o: bool)
         gives(@(r === (self + b) % pow(2, {W}) && (o <==> self + b >= pow(2, {W}))));
     pub fn saturating_add(self, b: {T}) -> (r: {T})
         gives(@((self + b < pow(2, {W}) ==> r === self + b) && (self + b >= pow(2, {W}) ==> r === {MAX})))
-    { .. }
+    { if b > {MAX}{T} - self { {MAX}{T} } else { self + b } }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.{T}" })]
     pub fn wrapping_sub(self, b: {T}) -> (r: {T})
         gives(@(r === (self + pow(2, {W}) - b) % pow(2, {W})));
     pub fn checked_sub(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => v + b === self, None => self < b }))
-    { .. }
+    { if self < b { None } else { Some(self - b) } }
     #[attr(Lang { item: "intrinsic.sub.overflowing.{T}" })]
     pub fn overflowing_sub(self, b: {T}) -> (r: {T}, o: bool)
         gives(@(r === (self + pow(2, {W}) - b) % pow(2, {W}) && (o <==> self < b)));
     pub fn saturating_sub(self, b: {T}) -> (r: {T})
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
-    { .. }
+    { if self < b { 0{T} } else { self - b } }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.{T}" })]
     pub fn wrapping_mul(self, b: {T}) -> (r: {T})
