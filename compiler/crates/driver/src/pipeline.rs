@@ -209,7 +209,7 @@ fn referenced_import(resolved: &proverb_resolve::Resolved) -> Option<(usize, Spa
         })
 }
 
-/// What C calls a plain value (`foreign.value`), or the pointer that an `Own`
+/// What C calls a plain value (`foreign.value`), or the pointer that a `Foreign`
 /// or a `Box` holds (`foreign.own.cross`). An `option` crosses as the pointer in
 /// it, and any other as a struct (`foreign.result`).
 fn c_value(
@@ -243,7 +243,7 @@ fn c_value(
         Kind::Adt(id, held) if Some(id) == option => {
             c_value(sigs, names, option, sigs.interner.global_list(held)[0])
         }
-        Kind::Adt(id, object) if Some(id) == sigs.own_adt || Some(id) == sigs.box_adt => match sigs
+        Kind::Adt(id, object) if Some(id) == sigs.foreign_adt || Some(id) == sigs.box_adt => match sigs
             .interner
             .global_kind(sigs.interner.global_list(object)[0])
         {

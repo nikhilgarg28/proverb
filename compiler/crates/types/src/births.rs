@@ -5,7 +5,7 @@
 //! Private fields keep a permission's meaning with the module that declares
 //! it, so only that module may state that one appears or changes. Three types
 //! are exempt. A `Fresh` says that a block of memory is new, which a C
-//! allocator knows. An `Own` says that foreign code made an object, which
+//! allocator knows. A `Foreign` says that foreign code made an object, which
 //! that code knows. A `Share` is a claim at an asset, and the trusted reason
 //! answers for it. An imported function may also return a `Box`: it gives back
 //! one that it was given (`foreign.frame`).
@@ -20,7 +20,7 @@ use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 /// The language items of the types the rules name (`mod.std.lang`).
 const FRESH: &str = "mem.fresh";
 const SHARE: &str = "share";
-const OWN: &str = "own";
+const FOREIGN: &str = "foreign";
 /// The origin of a `MemBlock`'s bytes, which no allocator takes back.
 const INLINE: &str = "mem.inline_origin";
 /// The function that names an allocator.
@@ -44,7 +44,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             .collect(),
         found: FastMap::default(),
     };
-    let mut given = sealed(&[FRESH, SHARE, OWN]);
+    let mut given = sealed(&[FRESH, SHARE, FOREIGN]);
     let mut changed = sealed(&[SHARE]);
     let fresh = world.lang_item(FRESH).and_then(|id| {
         let inline = world.lang_item(INLINE);
