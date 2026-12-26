@@ -10,7 +10,7 @@ use super::{Fcx, first_expr, is_expr, segments};
 use crate::codes;
 use crate::defaults::mentions;
 use crate::items::{FnId, Generic, GenericKind, ImplId, Mode, TraitApplication};
-use crate::ty::{FastMap, Kind, Store, Ty};
+use crate::ty::{FastMap, Kind, Std, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
@@ -45,9 +45,19 @@ pub(super) enum Dot {
     Of(Ty),
     /// a method of what the receiver leads to, whose receiver is written
     /// with the type of this one (`fn.method.receiver`)
-    Written(FnId, Option<ImplId>, Vec<Ty>, Ty),
+    Written(Written),
     /// an error is reported
     Error,
+}
+
+pub(super) struct Written {
+    pub(super) method: FnId,
+    /// the trait's implementation that has it
+    pub(super) owner: Option<ImplId>,
+    /// the trait at these types, where a bound gives the method
+    pub(super) application: Option<Vec<Ty>>,
+    /// the type whose method it is
+    pub(super) of: Ty,
 }
 
 /// Where the call that the step of `n` makes is recorded: at `x.*` itself,
@@ -236,9 +246,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             n.span(),
             "this step runs `Deref::deref`",
         );
-        if let Some(name) = self.logic_value(from) {
-            let base = self.source(base);
-            d = d.help(format!("write `{name}(snap!({base}))`"));
+        let from = self.zonk(from);
+        let (of, snapshot) = match self.kind(from) {
+            Kind::Std(Std::Snap, l) => (self.tys.at(l, 0), true),
+            _ => (from, false),
+        };
+        if let Some(name) = self.logic_value(of) {
+            let mut value = self.source(base).to_string();
+            if !snapshot {
+                value = format!("snap!({value})");
+            }
+            d = d.help(format!("write `{name}({value})`"));
         }
         self.report(d);
     }
@@ -363,8 +381,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Dot::Error;
         };
         let target = self.target(member, &application);
-        if let Some((fid, owner, at)) = self.written_method(ty, target, name) {
-            return Dot::Written(fid, owner, at, target);
+        if let Some(written) = self.written_method(ty, target, name) {
+            return Dot::Written(written);
         }
         let to = self.step(n, recv, ty, member, &application);
         if matches!(self.kind(to), Kind::Adt(..))
@@ -512,37 +530,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// The method of `target` that a receiver written `self: Ref<k, Self>`
-    /// makes a method of `Ref`, for a receiver of the type `ty`; with its
-    /// trait's arguments where a bound gives it.
-    #[allow(clippy::type_complexity)]
-    fn written_method(
-        &mut self,
-        ty: Ty,
-        target: Ty,
-        name: &str,
-    ) -> Option<(FnId, Option<ImplId>, Vec<Ty>)> {
+    /// makes a method of `Ref`, for a receiver of the type `ty`.
+    fn written_method(&mut self, ty: Ty, target: Ty, name: &str) -> Option<Written> {
         let sigs = self.cx.sigs;
         let (ty, target) = (self.zonk(ty), self.zonk(target));
-        let candidates: Vec<(FnId, Option<ImplId>, Vec<Ty>)> = match self.kind(target) {
+        let of_target = |(method, owner)| Written {
+            method,
+            owner,
+            application: None,
+            of: target,
+        };
+        let candidates: Vec<Written> = match self.kind(target) {
             Kind::Adt(adt, _) => (sigs.adt_methods.get(&adt))
                 .and_then(|m| m.get(name))
                 .into_iter()
                 .flatten()
-                .map(|&(_, (fid, owner))| (fid, owner, vec![]))
+                .map(|&(_, method)| of_target(method))
                 .collect(),
             Kind::Param(_) | Kind::Associated(..) => (self.bound_methods(target, name))
                 .into_iter()
-                .map(|(fid, b)| (fid, None, [vec![b.receiver], b.arguments].concat()))
+                .map(|(method, b)| Written {
+                    application: Some([vec![b.receiver], b.arguments].concat()),
+                    ..of_target((method, None))
+                })
                 .collect(),
             kind => (sigs.primitive_methods.get(&kind.method_key()))
                 .and_then(|m| m.get(name))
                 .into_iter()
                 .flatten()
-                .map(|&(fid, owner)| (fid, owner, vec![]))
+                .map(|&method| of_target(method))
                 .collect(),
         };
-        candidates.into_iter().find(|(fid, ..)| {
-            let f = &sigs.fns[fid.0 as usize];
+        candidates.into_iter().find(|candidate| {
+            let f = &sigs.fns[candidate.method.0 as usize];
             f.receiver.is_some()
                 && !f.logic
                 && self.visible(f.vis, f.visibility_file)

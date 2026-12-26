@@ -11586,20 +11586,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let name = name_tok.text(self.text).to_string();
         let rty = match self.method_of_step(n, recv, rty, &name) {
             deref::Dot::Of(ty) => ty,
-            deref::Dot::Written(fid, _, at, _) if !at.is_empty() => {
-                return self.call_signature(n, fid, name_tok, &args, Some((rty, recv)), Some(&at));
-            }
-            deref::Dot::Written(fid, owner, _, target) => {
+            deref::Dot::Written(written) => {
+                let (fid, owner, recv) = (written.method, written.owner, Some((rty, recv)));
+                if let Some(at) = &written.application {
+                    return self.call_signature(n, fid, name_tok, &args, recv, Some(at));
+                }
                 self.spec_closed_member(name_tok, fid, owner);
-                return self.call_selected_on(
-                    n,
-                    fid,
-                    owner,
-                    name_tok,
-                    &args,
-                    Some((rty, recv)),
-                    Some(target),
-                );
+                let of = Some(written.of);
+                return self.call_selected_on(n, fid, owner, name_tok, &args, recv, of);
             }
             deref::Dot::Error => {
                 self.unchecked_args(&args);
