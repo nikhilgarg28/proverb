@@ -32,7 +32,7 @@ def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
   [("Ptr", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
-   ("Phantom", "marker"), ("Ambient", "marker"),
+   ("Literal", "marker"), ("Phantom", "marker"), ("Ambient", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("snap", "logical"), ("final", "logical"),
@@ -45,7 +45,7 @@ def prelude : List (String × String) :=
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
    ("Malloc", "alloc"), ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Drop", "marker"), ("Logical", "marker"),
-   ("Phantom", "marker"), ("Closed", "marker"),
+   ("Literal", "marker"), ("Phantom", "marker"), ("Closed", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
    ("Clone", "clone"), ("Hash", "hash"), ("Debug", "fmt"),
    ("Iterator", "iter"), ("Iterate", "iter"), ("IterateMut", "iter"), ("Consume", "iter"),
@@ -1726,6 +1726,8 @@ partial def closure (n : Nat) : M Unit := do
   push
   for c in f.nodes n do
     if f.kind c == "Params" then params c "param"
+    -- what each call supplies (`fn.closure.needs`)
+    else if f.kind c == "Needs" then contract c "held"
     else visit c
   pop
 

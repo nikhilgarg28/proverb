@@ -646,13 +646,29 @@ fn only_production_modules_are_embedded() {
     };
     let production = loaded(false);
     let tests = loaded(true);
+    // every `tests.prvb` in std, and the files of its child modules
+    let mut written = BTreeSet::new();
+    let mut directories = vec![root.clone()];
+    while let Some(directory) = directories.pop() {
+        for path in sorted(&directory) {
+            let name = path.strip_prefix(&root).unwrap().to_str().unwrap();
+            let name = name.replace('\\', "/");
+            if path.is_dir() {
+                directories.push(path);
+            } else if name.ends_with("/tests.prvb") || name.contains("/tests/") {
+                written.insert(name);
+            }
+        }
+    }
     for path in [
-        "array/tests.prvb",
-        "integers/tests.prvb",
+        "array/tests/views.prvb",
         "slice/tests.prvb",
         "test/tests.prvb",
     ] {
-        assert!(tests.contains(path), "missing test module {path}");
+        assert!(written.contains(path), "missing test file {path}");
+    }
+    for path in &written {
+        assert!(tests.contains(path), "no module declares {path}");
         assert!(!production.contains(path), "embedded test module {path}");
     }
     assert_eq!(
