@@ -1471,10 +1471,15 @@ partial def item (n : Nat) (origin : DeclarationOrigin := .source) : M Unit := d
 partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M Unit := do
   let c ← read
   let f := c.f
-  let skip := ["Generics", "Vis", "Attr"]
+  let skip := ["Generics", "Vis", "Attr", "TrustedNote"]
   match f.kind n with
   | "FnItem" => function n origin
   | "StructItem" =>
+    -- `trusted ".." struct x` is a claim about foreign code
+    -- (`foreign.thread.object`)
+    if let some t := f.child n "TrustedNote" then
+      let reason := (f.child t "Str").any fun tok => validTrustReason (f.text tok)
+      if origin matches .source || !reason then trustError t
     push
     generics n
     -- `#[repr(align(e))]` is over the const parameters (`layout.repr.align`)

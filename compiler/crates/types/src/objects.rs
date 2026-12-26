@@ -21,6 +21,50 @@ pub(crate) fn describes(types: &impl Store, f: &FieldSig) -> bool {
     f.logical || matches!(types.kind(f.ty), Kind::Arrow(..))
 }
 
+/// Whether an imported struct is declared with the fields it has in C. It is
+/// read from the declaration, since a signature may name the struct before its
+/// own is collected.
+fn has_c_fields<'a>(reader: &Reader<'a>, file: FileId, decl: Node<'a>) -> bool {
+    let written: Vec<_> = decl
+        .children()
+        .filter(|c| matches!(c.kind(), K::FieldList | K::TupleFieldList))
+        .flat_map(|list| list.children())
+        .filter(|f| matches!(f.kind(), K::Field | K::TupleField))
+        .filter_map(|f| f.children().find(|c| crate::items::is_type_node(c.kind())))
+        .collect();
+    !written.is_empty()
+        && !written.iter().any(|t| {
+            let t = t.unparenthesized_type();
+            crate::items::logical_type_node(reader, file, t) || arrow(reader, file, t)
+        })
+}
+
+/// Whether a type is written `A -> B`, or named by an alias of one.
+fn arrow<'a>(reader: &Reader<'a>, mut file: FileId, mut t: Node<'a>) -> bool {
+    let mut seen = Vec::new();
+    loop {
+        t = t.unparenthesized_type();
+        let named = crate::items::last_segment(t).and_then(|n| reader.def(file, n.index()));
+        let Some(proverb_resolve::Def::Item(id)) = named else {
+            return t.kind() == K::ArrowType;
+        };
+        let item = reader.item(id);
+        // an alias of itself is an error of its own
+        if item.kind != proverb_resolve::ItemKind::Type || seen.contains(&id) {
+            return false;
+        }
+        seen.push(id);
+        let decl = reader.node(item.file, item.node);
+        let Some(target) = decl
+            .children()
+            .find(|c| crate::items::is_type_node(c.kind()))
+        else {
+            return false;
+        };
+        (file, t) = (item.file, target);
+    }
+}
+
 /// The foreign object that `t` holds where a value stands: `t` itself or a
 /// part of it. A place of a type may be borrowed, so `borrowed` asks for a
 /// part alone.
@@ -61,8 +105,9 @@ pub(crate) fn may_stand_for(sigs: &Sigs, self_ty: Ty, param: u32) -> bool {
 }
 
 /// P0335 for a `Foreign`, written in `file` with the type arguments `args`, of
-/// a type that no import declares (`foreign.own`). std has its members, over
-/// any type.
+/// a type that no import declares (`foreign.own`), or of plain data that no
+/// claim lets every thread end (`foreign.thread.object`). std has its members,
+/// over any type.
 pub(crate) fn foreign_argument(
     reader: &Reader<'_>,
     file: FileId,
@@ -88,10 +133,27 @@ pub(crate) fn foreign_argument(
         Kind::Unknown => None,
         Kind::Adt(id, _) => {
             let item = reader.item(id);
-            if imported(reader.node(item.file, item.node)) {
-                return None;
-            }
+            let decl = reader.node(item.file, item.node);
             let name = &item.name;
+            if imported(decl) {
+                if decl.child(K::TrustedNote).is_some() || !has_c_fields(reader, item.file, decl) {
+                    return None;
+                }
+                return Some(
+                    Diagnostic::new(
+                        codes::FOREIGN_ARGUMENT,
+                        format!("`Foreign<{name}>` needs `trusted` before `struct {name}`, to say why any thread can end one"),
+                        at,
+                        "nothing says which threads may end it",
+                    )
+                    .note(format!(
+                        "a `{name}` is plain data, so it is tied to no thread, and its `Foreign` can go to any"
+                    ))
+                    .help(format!(
+                        "write the reason in the `import`: `pub trusted \"..\" struct {name} {{ .. }}`"
+                    )),
+                );
+            }
             fail(format!(
                 "`Foreign` holds what foreign code made, and `{name}` is a Proverb type"
             ))

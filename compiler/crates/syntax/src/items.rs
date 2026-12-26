@@ -290,6 +290,10 @@ impl P<'_> {
                 self.old_spelling("a trait is declared with `trait`", "trait");
                 self.interface()
             }
+            Trusted if self.nth(1) == Struct || self.nth(2) == Struct => {
+                self.trusted_note();
+                self.structure()
+            }
             Trusted | Logic | Extern | Fn => self.function(),
             Struct => self.structure(),
             Enum | Union => self.enumeration(),
@@ -675,12 +679,17 @@ impl P<'_> {
         ItemList
     }
 
+    /// `trusted "reason"`, before a function or a struct of an `import`.
+    fn trusted_note(&mut self) {
+        let m = self.open();
+        self.bump();
+        self.expect(Str, "a string saying what is being trusted");
+        self.close(m, TrustedNote);
+    }
+
     fn function(&mut self) -> Kind {
         if self.at(Trusted) {
-            let m = self.open();
-            self.bump();
-            self.expect(Str, "a string saying what is being trusted");
-            self.close(m, TrustedNote);
+            self.trusted_note();
         }
         let trouble = self.trouble;
         if !self.eat(Logic) {

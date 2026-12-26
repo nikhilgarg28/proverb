@@ -13,8 +13,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "a `&mut` result needs something that `node_child` borrows with `&mut`"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "an evidence claim on an imported struct awaits the parser"
   }
 }

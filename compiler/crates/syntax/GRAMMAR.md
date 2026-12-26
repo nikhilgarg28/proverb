@@ -91,9 +91,9 @@ bounds      = bound (`+` bound)*
 bound       = `?`? type1    -- trait arguments may end with associated bindings Name = type
 where       = `where` type1 `:` bounds (`,` type1 `:` bounds)* `,`?
 
-struct      = `struct` name generics? where?
+struct      = (`trusted` string)? `struct` name generics? where?
               ( `{` list(field) `}` | `;` )
-            | `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
+            | (`trusted` string)? `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
             -- `struct Name(index: T)`, an old permission record, is one error: indices are generic parameters
 enum        = (`enum` | `union`) name generics? where?
               `{` list( attr* name (`(` list(type) `)`)? ) `}`
@@ -365,6 +365,11 @@ import c "math.h" {
     extern fn abs(x: i32) -> i32;
 
     extern fn strlen(s: const Ptr<u8>) -> usize;
+}
+
+import c "list.h" {
+    pub trusted "a list keeps nothing outside itself"
+    struct list;
 }
 ```
 
