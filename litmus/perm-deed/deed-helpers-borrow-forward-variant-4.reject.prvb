@@ -19,7 +19,7 @@
             asset: Asset<R>, other: Asset<R>, value: R, share: Permission<R, asset, value>
         ) -> Permission<R, asset, value> {
             observe<R>(asset, value) # (&share);
-            echo<R>(asset, value, share); share
+            let _ = echo<R>(asset, value, share); share
         }
 
         fn main() -> u32 { 42 }
