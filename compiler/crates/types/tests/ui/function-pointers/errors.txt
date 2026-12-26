@@ -1,4 +1,4 @@
-error[P0226]: `checked` has a needs block, so it has no function pointer
+error[P0226]: `checked` needs an entry that mentions the parameter `x`, so it has no function pointer
   --> app/main.prvb:27:30
    |
  7 | fn checked(x: u32) -> u32 needs(@(x % 2 == 0)) { x / 2 }
@@ -7,10 +7,10 @@ error[P0226]: `checked` has a needs block, so it has no function pointer
 27 | fn contract() -> u32 { apply(checked, 2) }
    |                              ^^^^^^^ its address is taken here
    |
-   = a function pointer has no contract, so a call through it could not meet one
-help: pass a function with no contract, or call this one directly
+   = a function pointer type has the modes and types of the parameters, the result and the entries, and nothing else
+help: call this function directly, or pass one that calls it
 
-error[P0226]: `named` has a gives block, so it has no function pointer
+error[P0226]: `named` gives an entry that mentions the parameter `x`, so it has no function pointer
   --> app/main.prvb:28:27
    |
  8 | fn named(x: u32) -> (r: u32) gives(@(r === x)) { x }
@@ -19,8 +19,8 @@ error[P0226]: `named` has a gives block, so it has no function pointer
 28 | fn gives() -> u32 { apply(named, 2) }
    |                           ^^^^^ its address is taken here
    |
-   = a function pointer has no contract, so a call through it could not meet one
-help: pass a function with no contract, or call this one directly
+   = a function pointer type has the modes and types of the parameters, the result and the entries, and nothing else
+help: call this function directly, or pass one that calls it
 
 error[P0226]: `twice` is a logic function, so it has no function pointer
   --> app/main.prvb:29:29
@@ -31,8 +31,8 @@ error[P0226]: `twice` is a logic function, so it has no function pointer
 29 | fn logical() -> u32 { apply(twice, 2) }
    |                             ^^^^^ its address is taken here
    |
-   = a function pointer has no contract, so a call through it could not meet one
-help: pass a function with no contract, or call this one directly
+   = a function pointer type has the modes and types of the parameters, the result and the entries, and nothing else
+help: call this function directly, or pass one that calls it
 
 error[P0200]: expected `fn(u32) -> u32`, found `fn(&mut u32)`
   --> app/main.prvb:30:31
