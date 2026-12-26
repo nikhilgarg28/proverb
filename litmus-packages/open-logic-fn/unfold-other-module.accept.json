@@ -1,0 +1,15 @@
+{
+  "question": "May unfold! open an open logic fn from another module?",
+  "spec": [
+    "logic.fn.open",
+    "logic.unfold.helpers",
+    "logic.unfold.lookup"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod m;\nuse self::m::{Cell, Store};\nuse std::logical::ModelOf;\nlogic fn free(n: Nat) -> @(m::shown(n) === n + 1) { prove!(m::shown(n) === unfold!(m::shown(n))) }\nlogic fn member(c: ModelOf<Cell>) -> @(Cell::spec(c) === c.v) { prove!(Cell::spec(c) === unfold!(Cell::spec(c))) }\n",
+    "app/src/m.prvb": "use std::logical::ModelOf;\npub open logic fn shown(n: Nat) -> Nat { n + 1 }\npub trait Store { open logic fn spec(s: ModelOf<Self>) -> Nat; }\npub struct Cell { pub v: u32 }\nimpl Store for Cell { open logic fn spec(s: ModelOf<Self>) -> Nat { s.v } }\n"
+  }
+}

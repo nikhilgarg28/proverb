@@ -1,0 +1,9 @@
+//~ question: Is an open trait member seen where the implementation is known?
+//~ spec: logic.fn.open, logic.search.bodies
+//~ rfc: 0063
+
+use std::logical::ModelOf;
+trait Store { open logic fn spec(s: ModelOf<Self>) -> Nat; }
+struct Cell { v: u32 }
+impl Store for Cell { open logic fn spec(s: ModelOf<Self>) -> Nat { s.v } }
+logic fn cell(c: ModelOf<Cell>) -> @(Cell::spec(c) === c.v) { _ }

@@ -1,0 +1,6 @@
+//~ question: Is a proof of an open call accepted where its body is expected?
+//~ spec: logic.search.bodies
+//~ rfc: 0063
+
+open logic fn small(n: Nat) -> Prop { n < 100 }
+logic fn read(n: Nat, h: @(small(n))) -> @(n < 100) { h }
