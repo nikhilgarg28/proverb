@@ -1,5 +1,5 @@
 exit: 1
-error[P0200]: the branches do not give the same proofs, so a `let` cannot name them
+error[P0201]: the branches do not give the same proofs, so a `let` cannot name them
  --> app/main.prvb:7:25
   |
 7 |     let r # _h = if c { m = 3; same(m) } else { m = 4; same(m) };

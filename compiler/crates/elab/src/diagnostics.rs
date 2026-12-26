@@ -429,7 +429,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "Check the index arguments on the record, the binding and the function signature.",
         ),
         Some(Cause::BranchProofs) => Failure::new(
-            200,
+            201,
             "the branches do not give the same proofs, so a `let` cannot name them",
             "Name what a branch proves in a `let` inside the branch.",
         ),
