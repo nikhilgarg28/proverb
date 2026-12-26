@@ -1,0 +1,12 @@
+{
+  "question": "Is a proof that both branches give about the value named as a proof about the value of the `if`?",
+  "spec": [
+    "fn.contract.tail.branches"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn same(n: u32) -> (r: u32) gives(@(r === n)) { n }\nfn f(c: bool, n: u32) -> (s: u32) gives(@(s === n)) {\n    let r # h = if c { same(n) } else { same(n) };\n    r # (h)\n}\n"
+  }
+}
