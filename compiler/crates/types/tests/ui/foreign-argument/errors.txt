@@ -1,0 +1,48 @@
+error[P0335]: `Foreign` holds what foreign code made, and `Session` is a Proverb type
+  --> app/main.prvb:32:11
+   |
+32 |     s: Foreign<Session>,
+   |           ^^^^^^^^^ not from an `import`
+   |
+   = a `Foreign` is the duty to have foreign code end an object that it made
+
+error[P0335]: `Foreign` takes a type that an `import` declares
+  --> app/main.prvb:45:19
+   |
+45 | fn number(_a: &Foreign<u32>) {}
+   |                   ^^^^^ not from an `import`
+   |
+   = a `Foreign` is the duty to have foreign code end an object that it made
+
+error[P0335]: `Foreign` holds what foreign code made, and `Session` is a Proverb type
+  --> app/main.prvb:47:20
+   |
+47 | fn session(_a: &Foreign<Session>) {}
+   |                    ^^^^^^^^^ not from an `import`
+   |
+   = a `Foreign` is the duty to have foreign code end an object that it made
+
+error[P0335]: `Foreign` holds what foreign code made, and `Foreign` is a Proverb type
+  --> app/main.prvb:49:18
+   |
+49 | fn twice(_a: &Foreign<Foreign<list>>) {}
+   |                  ^^^^^^^^^^^ not from an `import`
+   |
+   = a `Foreign` is the duty to have foreign code end an object that it made
+
+error[P0335]: `Foreign` takes a type that an `import` declares
+  --> app/main.prvb:51:19
+   |
+51 | fn behind(_a: &Foreign<Ptr<list>>) {}
+   |                   ^^^^^^^^^^^ not from an `import`
+   |
+   = a `Foreign` is the duty to have foreign code end an object that it made
+
+error[P0335]: `Foreign` takes a type that an `import` declares
+  --> app/main.prvb:53:19
+   |
+53 | fn any<T>(_a: &Foreign<T>) {}
+   |                   ^^^ not from an `import`
+   |
+   = a `Foreign` is the duty to have foreign code end an object that it made
+

@@ -33,7 +33,7 @@ pub(crate) fn held(sigs: &Sigs, store: &impl Store, t: Ty, borrowed: bool) -> Op
             // logical values hold snapshots
             Some(d) if d.logical => None,
             // it holds where the object is
-            Some(_) if sigs.own_adt == Some(id) => {
+            Some(_) if sigs.foreign_adt == Some(id) => {
                 list(args).find_map(|t| held(sigs, store, t, true))
             }
             _ => any(args),
@@ -49,21 +49,21 @@ pub(crate) fn held(sigs: &Sigs, store: &impl Store, t: Ty, borrowed: bool) -> Op
 }
 
 /// Whether the type parameter `param` of a declaration may stand for a
-/// foreign object: that of std's `Own`, in an implementation for `self_ty`.
+/// foreign object: that of std's `Foreign`, in an implementation for `self_ty`.
 pub(crate) fn may_stand_for(sigs: &Sigs, self_ty: Ty, param: u32) -> bool {
     let types = &sigs.interner;
     match types.global_kind(self_ty) {
-        Kind::Adt(id, args) if sigs.own_adt == Some(id) => {
+        Kind::Adt(id, args) if sigs.foreign_adt == Some(id) => {
             (0..types.len(args)).any(|i| types.global_kind(types.at(args, i)) == Kind::Param(param))
         }
         _ => false,
     }
 }
 
-/// P0335 for an `Own`, written in `file` with the type arguments `args`, of
+/// P0335 for a `Foreign`, written in `file` with the type arguments `args`, of
 /// a type that no import declares (`foreign.own`). std has its members, over
 /// any type.
-pub(crate) fn own_argument(
+pub(crate) fn foreign_argument(
     reader: &Reader<'_>,
     file: FileId,
     own: ItemId,
@@ -72,7 +72,7 @@ pub(crate) fn own_argument(
     at: Span,
 ) -> Option<Diagnostic> {
     let world = reader.std();
-    if !reader.is_lang(own, "own") || world.in_std(world.file(file).module) {
+    if !reader.is_lang(own, "foreign") || world.in_std(world.file(file).module) {
         return None;
     }
     let [t] = *args else {
@@ -80,8 +80,8 @@ pub(crate) fn own_argument(
     };
     let fail = |message: String| {
         Some(
-            Diagnostic::new(codes::OWN_ARGUMENT, message, at, "not from an `import`")
-                .note("an `Own` is the duty to have foreign code end an object that it made"),
+            Diagnostic::new(codes::FOREIGN_ARGUMENT, message, at, "not from an `import`")
+                .note("a `Foreign` is the duty to have foreign code end an object that it made"),
         )
     };
     match store.kind(t) {
@@ -93,10 +93,10 @@ pub(crate) fn own_argument(
             }
             let name = &item.name;
             fail(format!(
-                "`Own` holds what foreign code made, and `{name}` is a Proverb type"
+                "`Foreign` holds what foreign code made, and `{name}` is a Proverb type"
             ))
         }
-        _ => fail("`Own` takes a type that an `import` declares".into()),
+        _ => fail("`Foreign` takes a type that an `import` declares".into()),
     }
 }
 

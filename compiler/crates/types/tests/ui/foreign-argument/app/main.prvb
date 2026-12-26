@@ -1,0 +1,53 @@
+use std::ffi::Foreign;
+
+import c "list.h" {
+    pub struct list;
+
+    #[derive(Copy)]
+    pub struct key {
+        pub bits: i32,
+    }
+
+    trusted "a new list"
+    fn list_new() -> Foreign<list>;
+
+    trusted "ends the list"
+    fn list_free(v: Foreign<list>);
+
+    trusted "ends the key"
+    fn key_free(k: Foreign<key>);
+}
+
+struct Session {
+    id: u32,
+}
+
+#[derive(!Discard)]
+struct Holder {
+    l: Foreign<list>,
+}
+
+#[derive(!Discard)]
+struct Wrong {
+    s: Foreign<Session>,
+}
+
+type Again = Foreign<list>;
+
+fn lent(a: &Foreign<list>, _b: &mut Foreign<key>) -> &list {
+    a.get()
+}
+
+fn made() -> Again {
+    list_new()
+}
+
+fn number(_a: &Foreign<u32>) {}
+
+fn session(_a: &Foreign<Session>) {}
+
+fn twice(_a: &Foreign<Foreign<list>>) {}
+
+fn behind(_a: &Foreign<Ptr<list>>) {}
+
+fn any<T>(_a: &Foreign<T>) {}
