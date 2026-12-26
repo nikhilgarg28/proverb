@@ -28,7 +28,7 @@ use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::lower::TypeDecls;
 use proverb_core::chapter13::tree as t_;
-use proverb_core::proof_kernel::{Ctor, Definition, Inductive};
+use proverb_core::proof_kernel::{Ctor, Definition, Inductive, Level};
 use proverb_store::terms::Store;
 use proverb_typed as t;
 use std::sync::Arc;
@@ -44,6 +44,8 @@ pub struct PropInfo {
     pub name: String,
     /// Its type parameters' variables.
     pub generics: Vec<String>,
+    /// Generic positions with a level binder in the emitted family.
+    level_slots: Vec<usize>,
     /// Its parameters' types, each over the type parameters' variables and
     /// the parameters before it.
     pub params: Vec<c::TmTree>,
@@ -79,6 +81,7 @@ impl PropInfo {
 /// A declared proposition whose conditions may leave proofs to the search.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingProp {
+    level_params: u32,
     pub name: String,
     pub file: u32,
     pub node: t::NodeId,
@@ -143,7 +146,7 @@ impl PendingProp {
             })
         };
         Ok(Inductive {
-            level_params: 0,
+            level_params: self.level_params,
             name: self.name.clone(),
             params: self.params,
             r#type: lower(&self.ty)?,
@@ -355,7 +358,22 @@ impl Types<'_> {
             };
             params.push(ty);
         }
+        // Until the prelude's containers have level arguments of
+        // their own, a variable passed to one must stay at Type 0.
+        let sig = self.env.type_levels.get(path);
+        let level_slots = binders
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (x, _))| {
+                let marked = sig.is_some_and(|s| s.params.iter().any(|(n, m)| n == x && *m));
+                let ordinary = params
+                    .iter()
+                    .any(|p| matches!(p, c::TmTree::App { .. }) && p.any_var(&|v| v == x));
+                (marked && !ordinary).then_some(i)
+            })
+            .collect();
         Ok(PropInfo {
+            level_slots,
             name: self.env.bound.get(path).map_or(path, |b| b).to_string(),
             generics: binders.into_iter().map(|(x, _)| x).collect(),
             fixed: params.len(),
@@ -441,12 +459,19 @@ impl Types<'_> {
         holes: Vec<super::holes::Hole>,
     ) -> R<PendingProp> {
         let node = self.d.node;
+        let levels: Vec<_> = (0..info.level_slots.len() as u32)
+            .map(Level::param)
+            .collect();
+        let mut sorts = vec![1.into(); info.generics.len()];
+        for (&i, u) in info.level_slots.iter().zip(&levels) {
+            sorts[i] = u.clone();
+        }
         let over_generics = |mut t: c::TmTree| {
-            for x in info.generics.iter().rev() {
+            for (x, u) in info.generics.iter().zip(&sorts).rev() {
                 let Some(body) = abstract_var(&t, x, 0) else {
                     return unsupported(node, "a generic proposition with this condition");
                 };
-                t = t_::pi(c::TmTree::Sort { u: 1.into() }, body);
+                t = t_::pi(c::TmTree::Sort { u: u.clone() }, body);
             }
             Ok(t)
         };
@@ -459,7 +484,7 @@ impl Types<'_> {
                 // the proposition itself, under the witnesses and parts
                 let inner = (a.witnesses + a.parts.len()) as u32;
                 let whole = t_::apps(
-                    t_::c(&info.name, &[]),
+                    t_::at_levels(&info.name, levels.clone()),
                     info.generics
                         .iter()
                         .map(|x| c::TmTree::Var { x: x.clone() })
@@ -478,6 +503,7 @@ impl Types<'_> {
             })
             .collect::<R<Vec<_>>>()?;
         Ok(PendingProp {
+            level_params: levels.len() as u32,
             name: info.name.clone(),
             file: self.d.file,
             node,
@@ -524,6 +550,7 @@ fn fixed(info: &PropInfo, arms: &[ArmInfo]) -> usize {
 /// A proposition applied: its information, and its type and value
 /// arguments.
 struct Applied<'e> {
+    levels: Vec<Level>,
     info: &'e PropInfo,
     generics: Vec<c::TmTree>,
     args: Vec<c::TmTree>,
@@ -545,6 +572,7 @@ impl Applied<'_> {
 
     fn shifted(&self, by: u32) -> Self {
         Applied {
+            levels: self.levels.clone(),
             info: self.info,
             generics: self.generics.clone(),
             args: self.args.iter().map(|a| shift(a, by)).collect(),
@@ -606,7 +634,7 @@ impl<'a> Types<'a> {
     /// its arms known.
     fn applied(&self, prop: &c::TmTree) -> Option<Applied<'a>> {
         let (head, args) = spine(prop);
-        let c::TmTree::Const { name, .. } = head else {
+        let c::TmTree::Const { name, levels } = head else {
             return None;
         };
         let info = self.env.prop_named(name)?;
@@ -616,6 +644,7 @@ impl<'a> Types<'a> {
             return None;
         }
         Some(Applied {
+            levels: levels.clone(),
             info,
             generics: args[..n].iter().map(|a| (*a).clone()).collect(),
             args: args[n..].iter().map(|a| (*a).clone()).collect(),
@@ -634,22 +663,30 @@ impl<'a> Types<'a> {
     ) -> R<c::TmTree> {
         let path = self.d.path_of(prop);
         let name = self.env.bound.get(path).map_or(path, |b| b);
-        let mut f = t_::c(name, &[]);
-        for ty in types {
-            f = t_::app(f, self.image(node, *ty)?);
-        }
+        let images = types
+            .iter()
+            .map(|ty| self.image(node, *ty))
+            .collect::<R<Vec<_>>>()?;
         // its own declaration reads its parameters where it stands
         let own;
-        let params = match (self.env.prop_named(name), &self.d.kind) {
-            (Some(info), _) => &info.params,
+        let info = match (self.env.prop_named(name), &self.d.kind) {
+            (Some(info), _) => info,
             (None, t::DeclKind::Prop(p)) if path == self.d.path_of(self.d.path) => {
                 own = self.prop_head(p)?;
-                &own.params
+                &own
             }
             (None, _) => {
                 return unsupported(node, "a proposition whose parameters do not lower");
             }
         };
+        let levels = info
+            .level_slots
+            .iter()
+            .filter_map(|&i| images.get(i))
+            .map(|ty| self.env.level_of(ty))
+            .collect::<Vec<_>>();
+        let mut f = t_::apps(t_::at_levels(name, levels), images);
+        let params = &info.params;
         for (a, domain) in args.iter().zip(params) {
             let mut v = self.term(a, s)?;
             if *domain == t_::c("Int", &[]) && self.is_nat(a)? {
@@ -721,7 +758,7 @@ impl<'a> Types<'a> {
         let domain = self.logical_type(l.node, l.ty)?;
         let body = s.under(Some(*x), |s| self.exists(node, rest, body, s))?;
         Ok(t_::apps(
-            t_::c(path, &[]),
+            t_::at_levels(path, [self.env.level_of(&domain)]),
             [domain.clone(), t_::lam(domain, body)],
         ))
     }
@@ -782,7 +819,7 @@ impl<'a> Types<'a> {
         let parts = parts_of(&tele, a.parts.len());
         let ctor = |parts: Vec<c::TmTree>, by: u32| {
             t_::apps(
-                t_::c(&of.info.ctor(k), &[]),
+                t_::at_levels(&of.info.ctor(k), of.levels.clone()),
                 of.shifted(by)
                     .all()
                     .chain(args.iter().map(|w| shift(w, by)))
@@ -930,7 +967,7 @@ impl<'a> Types<'a> {
                 let rest = args.split_off(of.generics.len() + fixed);
                 let [cases, ..] = derived_names(&derived_names(&of.info.name)[1]);
                 t_::apps(
-                    t_::c(&cases, &[]),
+                    t_::at_levels(&cases, of.levels.clone()),
                     args.into_iter()
                         .chain([motive])
                         .chain(rest)
@@ -942,7 +979,7 @@ impl<'a> Types<'a> {
             _ => {
                 let [cases, ..] = derived_names(&of.info.name);
                 t_::apps(
-                    t_::c(&cases, &[]),
+                    t_::at_levels(&cases, of.levels.clone()),
                     of.all().chain([goal.clone()]).chain(minors).chain([proof]),
                 )
             }
@@ -1096,7 +1133,7 @@ impl<'a> Types<'a> {
             let [_, with_name, forget, _] = derived_names(&of.info.name);
             let applied = |f: &str| {
                 t_::apps(
-                    t_::c(f, &[]),
+                    t_::at_levels(f, of.levels.clone()),
                     first
                         .iter()
                         .cloned()
@@ -1257,6 +1294,7 @@ impl<'a> Types<'a> {
                 let mut vals = args_out.clone();
                 vals.extend(std::iter::repeat_n(c::TmTree::Sort { u: 0.into() }, q));
                 let of = Applied {
+                    levels: of.levels.clone(),
                     info: of.info,
                     generics: of.generics.clone(),
                     args: vals,
@@ -1312,7 +1350,7 @@ impl<'a> Types<'a> {
         let with_at = |indices: Vec<c::TmTree>, depth: usize| {
             let by = (depth - n) as u32;
             t_::apps(
-                t_::c(&with_name, &[]),
+                t_::at_levels(&with_name, of.levels.clone()),
                 of.generics
                     .iter()
                     .cloned()
@@ -1410,7 +1448,7 @@ impl<'a> Types<'a> {
             .map(|(a, ty)| t_::apps(t_::c("Eq.refl", &[1]), [ty.clone(), a.clone()]))
             .collect();
         Ok(t_::apps(
-            t_::c(&induct, &[]),
+            t_::at_levels(&induct, of.levels.clone()),
             of.generics
                 .iter()
                 .cloned()
@@ -1577,6 +1615,7 @@ fn fun(t: &Tele, body: c::TmTree) -> Option<c::TmTree> {
 
 /// The pieces of a declared proposition's declaration, its binders named.
 struct Family {
+    levels: Vec<Level>,
     name: String,
     params: Tele,
     indices: Tele,
@@ -1597,6 +1636,7 @@ impl Family {
         let (params, rest) = open(&ty, i.params as usize, "p");
         let (indices, _) = open(&rest, usize::MAX, "i");
         Family {
+            levels: (0..i.level_params).map(Level::param).collect(),
             name: i.name.clone(),
             params,
             indices,
@@ -1609,7 +1649,10 @@ impl Family {
     }
 
     fn at(&self, indices: impl IntoIterator<Item = c::TmTree>) -> c::TmTree {
-        t_::apps(t_::c(&self.name, &[]), vars(&self.params).chain(indices))
+        t_::apps(
+            t_::at_levels(&self.name, self.levels.clone()),
+            vars(&self.params).chain(indices),
+        )
     }
 
     /// `Π`-types of a constructor over the parameters' and indices' names.
@@ -1636,9 +1679,9 @@ impl Family {
     }
 }
 
-fn definition(name: String, ty: &c::TmTree, value: &c::TmTree) -> Option<Definition> {
+fn definition(r: &Family, name: String, ty: &c::TmTree, value: &c::TmTree) -> Option<Definition> {
     Some(Definition {
-        level_params: 0,
+        level_params: r.levels.len() as u32,
         name,
         r#type: t_::lower_closed(ty).ok()?,
         value: t_::lower_closed(value).ok()?,
@@ -1684,7 +1727,7 @@ fn cases(r: &Family) -> Option<Definition> {
         })
         .collect::<Option<Vec<_>>>()?;
     let value = t_::apps(
-        t_::c(&format!("{}.rec", r.name), &[]),
+        t_::at_levels(&format!("{}.rec", r.name), r.levels.clone()),
         vars(&r.params)
             .chain([motive])
             .chain(minors)
@@ -1702,7 +1745,7 @@ fn cases(r: &Family) -> Option<Definition> {
         .chain(h)
         .collect();
     let [name, ..] = derived_names(&r.name);
-    definition(name, &all(&binders, var("$G"))?, &fun(&binders, value)?)
+    definition(r, name, &all(&binders, var("$G"))?, &fun(&binders, value)?)
 }
 
 /// The indices' names, each at a value.
@@ -1752,7 +1795,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
     let m: Tele = vec![("$M".into(), all(&r.indices, prop.clone())?)];
     let with_at = |at: Vec<c::TmTree>| {
         t_::apps(
-            t_::c(&with_name, &[]),
+            t_::at_levels(&with_name, r.levels.clone()),
             vars(&r.params).chain([var("$M")]).chain(at),
         )
     };
@@ -1781,7 +1824,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
         .collect::<Option<_>>()?;
     let closed = |t: c::TmTree| t_::lower_closed(&all(&r.params, all(&m, t)?)?).ok();
     let declared = Inductive {
-        level_params: 0,
+        level_params: r.levels.len() as u32,
         name: with_name.clone(),
         params: r.params.len() as u32 + 1,
         r#type: closed(all(&r.indices, prop)?)?,
@@ -1813,7 +1856,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
                 })
                 .collect::<Option<_>>()?;
             let made = t_::apps(
-                t_::c(&r.ctors[k].0, &[]),
+                t_::at_levels(&r.ctors[k].0, r.levels.clone()),
                 vars(&r.params)
                     .chain(vars(&r.indices))
                     .chain(f.fields.iter().enumerate().map(|(j, (x, _))| {
@@ -1828,7 +1871,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
         .collect::<Option<Vec<_>>>()?;
     let motive = fun(&r.indices, fun(&hw, r.at(vars(&r.indices)))?)?;
     let value = t_::apps(
-        t_::c(&format!("{with_name}.rec"), &[]),
+        t_::at_levels(&format!("{with_name}.rec"), r.levels.clone()),
         vars(&r.params)
             .chain([var("$M"), motive])
             .chain(minors)
@@ -1841,6 +1884,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
         .cloned()
         .collect();
     let forget = definition(
+        r,
         forget_name,
         &all(&binders, r.at(vars(&r.indices)))?,
         &fun(&binders, value)?,
@@ -1876,7 +1920,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
                 }
             }
             let made = t_::apps(
-                t_::c(&ctor_name(k)?, &[]),
+                t_::at_levels(&ctor_name(k)?, r.levels.clone()),
                 vars(&r.params)
                     .chain([var("$M")])
                     .chain(vars(&r.indices))
@@ -1887,7 +1931,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
         .collect::<Option<Vec<_>>>()?;
     let motive = fun(&r.indices, fun(&h, with_at(own_indices()))?)?;
     let there = t_::apps(
-        t_::c(&format!("{}.rec", r.name), &[]),
+        t_::at_levels(&format!("{}.rec", r.name), r.levels.clone()),
         vars(&r.params)
             .chain([motive])
             .chain(minors)
@@ -1901,6 +1945,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
         .cloned()
         .collect();
     let induct = definition(
+        r,
         induct_name,
         &all(&binders, said_at(own_indices()))?,
         &fun(&binders, value)?,

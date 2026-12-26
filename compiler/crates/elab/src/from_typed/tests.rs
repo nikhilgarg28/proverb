@@ -4453,3 +4453,35 @@ fn a_generic_type_uses_only_its_stored_arguments_to_compute_its_level() {
     let y = st.level_param(1).unwrap();
     assert_eq!(actual, st.level_max(x, y).unwrap());
 }
+
+#[test]
+fn recursive_proposition_helpers_preserve_level_parameters() {
+    use proverb_core::chapter13::tree::{app, at_levels, bound, lower_closed, pi};
+    use proverb_core::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, Level};
+    let sort = c::TmTree::Sort { u: Level::param(0) };
+    let holds = |i| app(at_levels("Holds", [Level::param(0)]), bound(i));
+    let family = Inductive {
+        name: "Holds".into(),
+        level_params: 1,
+        params: 1,
+        r#type: lower_closed(&pi(sort.clone(), c::TmTree::Sort { u: 0.into() })).unwrap(),
+        ctors: vec![
+            Ctor {
+                name: "Holds.witness".into(),
+                r#type: lower_closed(&pi(sort.clone(), pi(bound(0), holds(1)))).unwrap(),
+            },
+            Ctor {
+                name: "Holds.step".into(),
+                r#type: lower_closed(&pi(sort, pi(holds(0), holds(1)))).unwrap(),
+            },
+        ],
+        after: None,
+    };
+    let (cases, recursive) = props::derived(&family).unwrap();
+    let (with, defs) = recursive.unwrap();
+    let mut env = CheckedLogicEnv::with_inductives(&[family], vec![cases]).unwrap();
+    env.admit_inductive(with).unwrap();
+    for def in defs {
+        env.admit(def).unwrap();
+    }
+}
