@@ -2070,7 +2070,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let e = k.enum_at(self.st, &w);
                     // `MemBefore`
                     let before = match c {
-                        Content::Whole(value) => k.variant(self.st, e.clone(), v, vec![value]),
+                        Content::Whole(value) => k.variant(self.st, e, v, vec![value]),
                         Content::Moved => {
                             let u = self.fresh(&s)?;
                             s = s.add_logic([(u.clone(), k.snap(self.st, &w))]);
