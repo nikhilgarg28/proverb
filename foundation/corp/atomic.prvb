@@ -19,6 +19,9 @@ use foundation::typed::{
     keep_record, rec_of, same, same_other, with_rec,
 };
 
+#[path = "seen.prvb"]
+pub mod seen;
+
 // ---------------------------------------------------------------------
 // Orders
 // ---------------------------------------------------------------------
@@ -614,6 +617,34 @@ pub logic fn ends<K: ?Send + Corp, T: Typed + Atom>(
                                     <<K as Corp>::Stake as Charter>::join(y(T::word(v))(d), rest),
                                 )
                         )
+}
+
+pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    h: @(
+    forall |v: Snap<T>|
+        forall |d: <K as Corp>::Stake|
+            forall |m: Mem|
+                forall |rest: <K as Corp>::Stake|
+                    K::brings(a, T::word(v), d)
+                        ==> K::books(
+                            view(m, typeid<K>()),
+                            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, d), rest),
+                        )
+                        ==> (
+                            (m.tags)(a.addr().blk) === typeid<K>()
+                                && fits<T>(m, a)
+                                && (m.recs)(a) === Option::Some(atomic_rec<T>())
+                                && K::books(
+                                    view(with_rec(m, a, Option::None), typeid<K>()),
+                                    <<K as Corp>::Stake as Charter>::join(y(T::word(v))(d), rest),
+                                )
+                        )
+    ),
+) -> @(ends<K, T>(x, a, y)) {
+    h
 }
 
 pub trusted "The plain write of a place that no other thread can use yet"
