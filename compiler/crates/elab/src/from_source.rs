@@ -421,7 +421,10 @@ pub fn chapter13_override(
         own,
         Some(&checked.sigs.identities),
         &env,
-        &exported,
+        c::kernel::Base {
+            program: &exported,
+            kernel: Some(&prefix),
+        },
         1.into(),
         None,
     )?;
@@ -492,19 +495,19 @@ pub fn chapter13_program_after(
         own_trees(resolved, checked)?,
         Some(&checked.sigs.identities),
         std_env,
-        library,
+        library.into(),
         1.into(),
         None,
     )
 }
 
 /// Elaborate independent declarations against the same immutable environment.
-pub fn chapter13_program_parallel(
+pub fn chapter13_program_parallel<'b>(
     st: &mut Store,
     resolved: &Resolved,
     checked: impl Into<crate::from_typed::Exported>,
     std_env: &Env,
-    library: &c::Program,
+    library: impl Into<c::kernel::Base<'b>>,
     schedule: proverb_work::Schedule<'_>,
     cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
@@ -526,23 +529,25 @@ pub fn chapter13_program_parallel(
 /// and the session keeps none of it. The client pages are shared with the
 /// next live revision.
 #[allow(clippy::too_many_arguments)]
-pub fn chapter13_revision(
+pub fn chapter13_revision<'b>(
     st: &mut Store,
     resolved: &Resolved,
     checked: impl Into<crate::from_typed::Exported>,
     std_env: &Env,
-    library: &c::Program,
+    library: impl Into<c::kernel::Base<'b>>,
     schedule: proverb_work::Schedule<'_>,
     mut cache: Option<&mut crate::from_typed::ElaborationCache>,
     host: &mut crate::entry::Host<'_>,
 ) -> Result<(c::Program, proverb_core::layered::LayeredVec<FnOrigins>), Stop> {
     let checked = checked.into();
+    let library = library.into();
+    let base = library.program;
     if let Some(live) = cache.as_deref_mut()
-        && let Some(output) = live.replace(st, std_env, library, &checked, schedule.threads, host)
+        && let Some(output) = live.replace(st, std_env, base, &checked, schedule.threads, host)
     {
         if cfg!(debug_assertions) {
             assert_replaced(
-                st, resolved, checked, std_env, library, schedule, live, host, &output,
+                st, resolved, checked, std_env, base, schedule, live, host, &output,
             );
         }
         return output.map_err(elaboration_stop);
@@ -560,13 +565,13 @@ pub fn chapter13_revision(
         schedule,
         replay,
     )?;
-    let entries = crate::entry::add(&mut program, library.fns.len(), host).ok();
+    let entries = crate::entry::add(&mut program, base.fns.len(), host).ok();
     if let Some(live) = cache.as_deref_mut() {
-        live.place(library, &mut program, &mut origins);
+        live.place(base, &mut program, &mut origins);
     }
     let mut origins = origins.into();
     if let Some((live, entries)) = cache.zip(entries) {
-        live.retain_assembly(version, library, &mut program, &mut origins, entries);
+        live.retain_assembly(version, base, &mut program, &mut origins, entries);
     }
     Ok((program, origins))
 }
@@ -615,7 +620,7 @@ fn elaborate_client(
     own: Vec<impl crate::from_typed::Tree>,
     identities: Option<&proverb_types::identity::Identities>,
     std_env: &Env,
-    library: &c::Program,
+    library: c::kernel::Base<'_>,
     schedule: proverb_work::Schedule<'_>,
     cache: Option<crate::from_typed::Replay<'_>>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
