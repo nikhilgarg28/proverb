@@ -1003,7 +1003,7 @@ pub fn load_in(
             &resolved,
             checked,
             &library.env,
-            &library.program,
+            library.base(),
             proverb_work::Schedule {
                 threads: options.threads,
                 requests: requests.as_ref(),

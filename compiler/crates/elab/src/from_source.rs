@@ -417,7 +417,10 @@ pub fn chapter13_override(
         own,
         Some(&checked.sigs.identities),
         &env,
-        &exported,
+        c::kernel::Base {
+            program: &exported,
+            kernel: Some(&prefix),
+        },
         1.into(),
         None,
     )?;
@@ -486,19 +489,19 @@ pub fn chapter13_program_after(
         own_trees(resolved, checked)?,
         Some(&checked.sigs.identities),
         std_env,
-        library,
+        library.into(),
         1.into(),
         None,
     )
 }
 
 /// Elaborate independent declarations against the same immutable environment.
-pub fn chapter13_program_parallel(
+pub fn chapter13_program_parallel<'b>(
     st: &mut Store,
     resolved: &Resolved,
     checked: impl Into<crate::from_typed::Exported>,
     std_env: &Env,
-    library: &c::Program,
+    library: impl Into<c::kernel::Base<'b>>,
     schedule: proverb_work::Schedule<'_>,
     cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
@@ -510,7 +513,7 @@ pub fn chapter13_program_parallel(
         own,
         Some(&identities),
         std_env,
-        library,
+        library.into(),
         schedule,
         cache,
     )
@@ -521,7 +524,7 @@ fn elaborate_client(
     own: Vec<impl crate::from_typed::Tree>,
     identities: Option<&proverb_types::identity::Identities>,
     std_env: &Env,
-    library: &c::Program,
+    library: c::kernel::Base<'_>,
     schedule: proverb_work::Schedule<'_>,
     cache: Option<crate::from_typed::Replay<'_>>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
