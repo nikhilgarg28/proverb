@@ -1,0 +1,61 @@
+//~ exit 42
+// The snapshot type of `Bag<T, W>` names `W`'s implementation of `Weigh`, in
+// the fact that a field states. Where `Bag<u32, Stone>` is used as a `Lead`,
+// that is the implementation for `Stone` (`core.check.evidence`).
+trait Weigh {
+    logic fn weight() -> Nat;
+}
+
+struct Stone {}
+
+impl Weigh for Stone {
+    logic fn weight() -> Nat {
+        3
+    }
+}
+
+struct Bag<T, W: Weigh> {
+    held: T,
+    by: W,
+    known: @(<W as Weigh>::weight() === <W as Weigh>::weight()),
+}
+
+trait Lead {
+    type Target;
+
+    logic fn shows(p: Snap<Self>, v: Snap<Self::Target>) -> Prop;
+
+    fn lead(&self) -> (r: &Self::Target) gives(@(Self::shows(snap!(self), snap!(r))));
+}
+
+impl<T, W: Weigh> Lead for Bag<T, W> {
+    type Target = T;
+
+    logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop {
+        v === p.held
+    }
+
+    fn lead(&self) -> (r: &T) gives(@(unfold!(Self::shows(snap!(self), snap!(r))))) {
+        self.held
+    }
+}
+
+fn first<D: Lead<Target = u32>>(d: &D) -> u32 {
+    d.lead()
+}
+
+/// The bound on `W` stands for the implementation's own.
+fn held<W: Weigh>(b: &Bag<u32, W>) -> u32 {
+    first(&b)
+}
+
+fn main() -> u32 {
+    let b = Bag { held: 21u32, by: Stone {}, known: _ };
+    let direct = first(&b);
+    let generic = held(&b);
+    if direct == 21 && generic == 21 {
+        42
+    } else {
+        0
+    }
+}
