@@ -1,0 +1,9 @@
+//~ question: Is an `Option` of an associated type `Copy` where a bound says that the type is `u32`?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+trait Source { type Item; }
+
+fn twice<S: Source<Item = u32>>(m: Option<S::Item>) -> (Option<S::Item>, Option<S::Item>) { (m, m) }
+
+fn main() {}

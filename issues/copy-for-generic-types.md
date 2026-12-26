@@ -20,3 +20,7 @@ Should a generic type be `Copy` for the arguments at which its fields are?
 RFC 0158 has an accepted example that loads an `Option<Ptr<T>>`, from a place whose type must be `Copy`. Asked about
 an exception for it, the owner wrote: "Shouldn't Option<T> itself be copy if T is copy?" The rule was found to be
 missing, not decided against. RFC 0162 drafted.
+
+### 2026-12-26, review of the draft
+A fresh adversarial review found no program that is unsound, and three conflicts: with the derived `Drop` of RFC
+0049, with associated types that a bound fixes, and with logical fields such as the one of `Ref`. They are repaired.
