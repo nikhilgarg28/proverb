@@ -5,10 +5,10 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
-### `x & y` is at most each operand (RFC 0156, accepted, not on main yet)
+### Pointers in memory in asm code (RFC 0158, accepted, not built)
 
-- An unsigned `r = x & y` gives the one fact `r <= x && r <= y` (`ops.result-facts`), so `xs[h & 15]` is
-  proved for an array of 16.
+- The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for
+  `rax.ptr(p)`, which takes a pointer out of a register ([chapter 158](spec/158-proposed-asm-pointers.md)).
 
 ### Threads and shared memory (RFC 0134, accepted, not built)
 
@@ -40,6 +40,11 @@ only the current rules; the history lives here.
 - After any construct, a fact is known if every path that arrives there has it (`logic.facts.exits`).
 - So `!(a || b)` is known after `while a || b`, and in its `else` block, unless a `break` or the `else`
   loses it (`logic.facts.loop-exit`). Chapters 5 and 40 no longer disagree.
+
+### `x & y` is at most each operand (RFC 0156, accepted, not on main yet)
+
+- An unsigned `r = x & y` gives the one fact `r <= x && r <= y` (`ops.result-facts`), so `xs[h & 15]` is
+  proved for an array of 16.
 
 ### Parts of registers and addresses as arguments (RFC 0153, accepted, not built)
 
