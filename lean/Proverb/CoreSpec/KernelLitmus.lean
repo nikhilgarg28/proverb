@@ -3260,6 +3260,7 @@ struct Handle { id: u8 }                         // its drop borrows a `&mut u8`
 struct Quiet { id: u8 }                          // its drop asks for nothing and gives nothing
 enum Slot { Empty, Full(Handle) }                // its drop ends the payload
 struct Hold<T: ?Discard> { v: T }                // its drop lets `v` go, `T: Drop`
+struct Tagged<k: Nat> { id: u8 }                 // its drop is for every `k` (where a case has it)
 ```
 A drop is a call of that `drop` with the value moved in. -/
 def dropContractCases : List TraitCase :=
@@ -3301,7 +3302,7 @@ def dropContractCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (handleSig := dropSig [] handle unitT u8 u8)
       (holdDrop := dropSig [{ dropBound with bounds := [{ trait := "Drop", bindings := [("Gives", unitT)] }] }]
         (holdOf T) inner innerMut unitT)
-      (holdBody := holdBody) (derived := false) (slotFull := slotFull) : TraitCase :=
+      (holdBody := holdBody) (derived := false) (slotFull := slotFull) (tagDrop : Option Sig := none) : TraitCase :=
     { name, sig, body, expect, traits := [dropTrait]
       enums := [{ name := "Slot", variants := [("Empty", []), ("Full", [handle])], drop := some "slot_drop" }]
       structs := [{ name := "Handle", fields := [("id", u8)], drop := some "handle_drop"
@@ -3309,15 +3310,19 @@ def dropContractCases : List TraitCase :=
         { name := "Key", fields := [("id", u8)] },
         { name := "Quiet", fields := [("id", u8)], drop := some "quiet_drop" },
         { name := "Hold", typeParams := [{ name := "T", maybeLinear := true }], fields := [("v", T)]
-          drop := some "hold_drop" }]
+          drop := some "hold_drop" }] ++ (tagDrop.toList.map fun _ =>
+        { name := "Tagged", indices := [("k", .ty (c "Nat"))], fields := [("id", u8)], drop := some "tag_drop" })
       impls := [flagImpl, impl "drop_handle" [] handle unitT u8 u8 "handle_drop",
         impl "drop_quiet" [] quiet unitT unitT unitT "quiet_drop"]
       fns := [("pair_get", pairGetSig), ("drop", dropPrimSig), ("handle_drop", handleSig),
         ("quiet_drop", dropSig [] quiet unitT unitT unitT), ("hold_drop", holdDrop),
-        ("slot_drop", dropSig [] (named "Slot") unitT u8 unitT)]
+        ("slot_drop", dropSig [] (named "Slot") unitT u8 unitT)] ++ tagDrop.toList.map (("tag_drop", ·))
       bodies := [("pair_get", pairGetBody), ("handle_drop", handleBody), ("quiet_drop", retUnit []),
         ("hold_drop", holdBody),
-        ("slot_drop", .case (.move (loc "self")) "h" [("Empty", some [], retUnit []), ("Full", some ["x"], slotFull)])] }
+        ("slot_drop", .case (.move (loc "self")) "h" [("Empty", some [], retUnit []), ("Full", some ["x"], slotFull)])] ++
+        tagDrop.toList.map fun _ => ("tag_drop", retUnit []) }
+  let tagged (at_ : KTm) : Ty := .named "Tagged" [] [at_] []
+  let tagSig (at_ : KTm) : Sig := { dropSig [] (tagged at_) unitT unitT unitT with generic := [("k", .ty (c "Nat"))] }
   let main (ps : List TyParam) (U w R : Ty) : Sig :=
     { typeParams := ps, params := [("x", .val, U), ("n", .shr, unitT), ("m", .mut, w)], ret := .owned R }
   let give : S := .ret (.move (loc "g")) []
@@ -3371,6 +3376,17 @@ def dropContractCases : List TraitCase :=
       (derived := true),
     case_ "a type whose drop is written taken apart" (main [] handle u8 unitT) (.unpack (loc "x") (retUnit []))
       "core.check.return",
+    case_ "a type whose drop does not hold for its argument taken apart"
+      { main [{ name := "T", maybeLinear := true }] (holdOf T) u8 unitT with ret := .owned T }
+      (.unpack (loc "x") (.ret (.move (.field (loc "x") "v")) [])) "ok",
+    case_ "a type whose drop holds for its argument taken apart"
+      { main [{ dropBound with bounds := [{ trait := "Drop", bindings := [("Gives", unitT)] }] }] (holdOf T) u8 unitT
+        with ret := .owned T }
+      (.unpack (loc "x") (.ret (.move (.field (loc "x") "v")) [])) "core.check.return",
+    case_ "a drop of a type with a logical parameter" (main [] .bool unitT .bool) (.ret (.copy (loc "x")) []) "ok"
+      (tagDrop := some (tagSig (v "k"))),
+    case_ "a drop of a type at one logical argument" (main [] .bool unitT .bool) (.ret (.copy (loc "x")) [])
+      "core.check.drop-def" (tagDrop := some (tagSig (.nat 0))),
     case_ "an enum whose drop is written taken apart" (main [] (.named "Slot" [] [] []) u8 unitT)
       (.case (.move (loc "x")) "h" [("Empty", some [], retUnit []), ("Full", some ["y"], retUnit [])]) "core.check.case",
     case_ "an enum's drop that leaves a payload" (main [] .bool unitT .bool) (.ret (.copy (loc "x")) [])
