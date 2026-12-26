@@ -2171,6 +2171,13 @@ inductive Lead where
   /-- the type is not known here, or an error is reported -/
   | unknown
 
+/-- A method that a call selects: a function, and the implementation or the
+bound that it is reached by where that is not its own `impl` block. -/
+structure MethodChoice where
+  member : Nat
+  instance_ : Option Nat := none
+  bound : Option TraitApplication := none
+
 /-- The parameters of the implementation head `head` at which it is
 `actual`, and whether it is whatever the open types of `actual` are. -/
 partial def headAt (head actual : Ty) (at_ : Std.HashMap Nat Ty := {}) : Option (Std.HashMap Nat Ty × Bool) :=
@@ -4195,20 +4202,30 @@ partial def hasMethod (t : Ty) (name : String) : B Bool := do
     (← concreteMembers t name ((c.w.methods[key]?).getD #[]) ((c.w.ifaceMethods[key]?).getD #[])).anyM usable
   | _ => return true
 
-/-- The method `name` that a receiver written `self: Ref<k, Self>` makes a
-method of `Ref` (`ops.deref.dot`), for a receiver of the type `t`. -/
-partial def writtenMethod (t : Ty) (name : String) : B (Option Nat) := do
+/-- The type that `t` leads to, without the step (`ops.deref`). -/
+partial def leadsTo (t : Ty) : B (Option Ty) := do
+  let .to member application ← leadOf t | return none
+  let sig := (← read).w.fns[member]!
+  return some (← zonk (← resolvedType (sig.ret.subst application)))
+
+/-- The method `name` of `target` that a receiver written
+`self: Ref<k, Self>` makes a method of `Ref` (`ops.deref.dot`), for a
+receiver of the type `t` that leads to `target`. -/
+partial def writtenMethod (t target : Ty) (name : String) : B (Option MethodChoice) := do
   let c ← read
+  let w := c.w
   let .adt key _ := t | return none
-  for i in [:c.w.fns.size] do
-    let sig := c.w.fns[i]!
-    if sig.name != name || sig.receiver.isNone || sig.logic then continue
-    let some written := sig.writtenReceiver | continue
-    let .adt head _ := written | continue
-    if head != key || !visibleFrom c.w sig.vis sig.visFile c.fi then continue
-    -- `Self` stands for the type of the implementation in it
-    if (headAt written t).isSome then return some i
-  return none
+  let choices : Array MethodChoice ← match target with
+    | .param _ | .assoc .. =>
+      pure ((← boundMembers target name).map fun (i, b) => {member := i, bound := some b})
+    | _ =>
+      pure ((← concreteMembers target name (ownMethods w target name).1 #[]).map fun (i, j) => {member := i, instance_ := j})
+  return choices.find? fun choice =>
+    let sig := w.fns[choice.member]!
+    let sameHead := match sig.writtenReceiver with
+      | some (.adt head args) => head == key && receiverMayMatch w (.adt head args) t
+      | _ => false
+    sig.receiver.isSome && !sig.logic && visibleFrom w sig.vis sig.visFile c.fi && sameHead
 
 /-- `v[i]` on a type that is neither an array nor a slice: a call of its
 `Index` or, where the place is changed, `IndexMut` accessor, by a `usize`
@@ -5056,12 +5073,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               report "P0201" segment
               unknownArgs n
               return .error
-          let (own,legacy) := match receiver with
-            | .adt key _ => (((w.methods[key]?).getD #[]), ((w.ifaceMethods[key]?).getD #[]))
-            | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
-            | .array .. => (w.sequenceMethods.getD (true, f.text last) #[], #[])
-            | .slice _ => (w.sequenceMethods.getD (false, f.text last) #[], #[])
-            | _ => (w.scalarMethods.getD receiver.text #[], #[])
+          let (own,legacy) := ownMethods w receiver (f.text last)
           let candidates ← concreteMembers receiver (f.text last) own legacy true
           if let some i := oneTraitMember w candidates then
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
@@ -5270,6 +5282,18 @@ partial def traitNameable (w : World) (fi : Nat) (key : String) : Bool :=
     visibleFrom w (visibility w.files[declFile]!.src n) declFile fi
   | none => true
 
+/-- The functions `name` of the `impl` blocks of a type, and those of its
+implementations of traits that the program does not have. A list by the type
+alone also holds other names. -/
+partial def ownMethods (w : World) (t : Ty) (name : String) : Array Nat × Array Nat :=
+  match t with
+  | .adt key _ => ((w.methods[key]?).getD #[], (w.ifaceMethods[key]?).getD #[])
+  | .int integer => ((w.intMethods[integer]?).getD #[], (w.intIfaceMethods[integer]?).getD #[])
+  | .ptr _ => (w.ptrMethods, w.ptrIfaceMethods)
+  | .array .. => (w.sequenceMethods.getD (true, name) #[], #[])
+  | .slice _ => (w.sequenceMethods.getD (false, name) #[], #[])
+  | _ => (w.scalarMethods.getD t.text #[], #[])
+
 /-- A concrete call exposes the trait declaration, including default members.
 Ordinary methods and trait applications share one ambiguity check, where an
 accessible ordinary method takes precedence over trait methods
@@ -5336,10 +5360,16 @@ partial def associatedConcreteCall (n tok : Nat) (rt : Ty) (choice : Nat × Opti
   return ← callSig n sig true exp vs
 
 partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
+    (exp : Option Ty) : B Ty :=
+  selectedCall n recv rt rt {member := choice.1, instance_ := choice.2} exp
+
+/-- The call `n` of the method `choice` of the type `of`, on a receiver of
+the type `rt`: `of` itself, or a type that leads to it. -/
+partial def selectedCall (n recv : Nat) (rt of : Ty) (choice : MethodChoice)
     (exp : Option Ty) : B Ty := do
   let f ← file
   let w := (← read).w
-  let sig := w.fns[choice.1]!
+  let sig := w.fns[choice.member]!
   rememberCallMode n sig.retMode
   modify fun st => { st with lastCall := some (n, sig) }
   let tok := (f.child n "Ident").getD n
@@ -5350,17 +5380,20 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
     return .error
   if ← illegalRuntimeCall n sig then return .unknown
   let vs ← callTypes n sig
-  if let some j := choice.2 then
+  if let some bound := choice.bound then
+    for (v,t) in vs.toList.zip (bound.receiver :: bound.arguments.toList) do
+      let _ ← unify v t
+  else if let some j := choice.instance_ then
     let inst := w.instances[j]!
     let is ← instantiate inst.generics
     let app := inst.application
-    let _ ← unify (app.receiver.subst is) rt
+    let _ ← unify (app.receiver.subst is) of
     for (v,t) in vs.toList.zip (app.receiver :: app.arguments.toList) do
       let _ ← unify v (t.subst is)
   else if let some selfTy := sig.owner then
-    let owner := match rt, sig.writtenReceiver with
+    let owner := match of, sig.writtenReceiver with
       | .snap t, some (.snap _) => t
-      | _, _ => rt
+      | _, _ => of
     match selfTy with
     | .array .. | .slice _ => expect recv owner (some (selfTy.subst vs))
     | _ => let _ ← unify (selfTy.subst vs) owner
@@ -5395,9 +5428,11 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let rt ← zonk (← resolvedType rt)
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
   if (← get).logic || (← hasMethod rt name) then return ← methodOn n recv rt name exp
-  if let some i := ← writtenMethod rt name then return ← concreteCall n recv rt (i, none) exp
   match ← leadOf rt with
   | .to member application =>
+    if let some target := ← leadsTo rt then
+      if let some choice := ← writtenMethod rt target name then
+        return ← selectedCall n recv rt target choice exp
     let t ← stepTo n rt member application
     methodOn n recv t name exp
   | .undetermined =>
@@ -5484,26 +5519,7 @@ partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) 
       report (if candidates.isEmpty then "P0203" else "P0219") tok
       return .error
     let (i,bound) := candidates[0]!
-    let sig := w.fns[i]!
-    rememberCallMode n sig.retMode
-    modify fun st => { st with lastCall := some (n, sig) }
-    checkVisibility sig.vis sig.visFile tok
-    if sig.receiver.isNone then
-      unknownArgs n
-      report "P0203" tok
-      return .error
-    if ← illegalRuntimeCall n sig then return .unknown
-    let vs ← callTypes n sig
-    for (v,t) in vs.toList.zip (bound.receiver :: bound.arguments.toList) do
-      let _ ← unify v t
-    if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
-    if let some (.mut, _) := sig.receiver then changedReceiver n recv
-    args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
-    if !sig.generics.isEmpty then
-      modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}
-    let result := sig.ret.subst vs
-    expect n result exp
-    return result
+    return ← selectedCall n recv rt rt {member := i, bound := some bound} exp
   let sequence := match ← shallow rt with
     | .array .. => some true
     | .slice _ => some false
@@ -5718,6 +5734,8 @@ in that mode (`ops.pat.modes`, `ops.pat.linear`). -/
 partial def heldMode (scrut : Option Nat) (mode : Mode) : B Mode := do
   let some s := scrut | return mode
   if mode != .val || !(← isPlaceExpr s) then return mode
+  -- the place that a step yields is no part of the local's
+  if !(← stepsTo s).isEmpty then return .val
   match ← placeRoot s with
   | some (some d) => return (((← get).locals[d]?).map (·.mode)).getD .val
   | _ => return .val
@@ -6931,6 +6949,13 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let some name := f.child item "Ident" | continue
         modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
     if let some (m, tok) := s.receiver then
+      -- the written type of `self` leads to that of the methods
+      -- (`fn.method.receiver`)
+      if let (some written, some of, false) := (s.writtenReceiver, s.owner, s.logic) then
+        let of ← zonk (← resolvedType of)
+        if (← zonk (← resolvedType written)) != of then
+          unless (← leadOf written) matches .unknown do
+            if (← leadsTo written) != some of then report "P0200" tok
       let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut, origin := .exempt }
       modify fun st => { st with locals := st.locals.insert tok l }
     -- the signature's propositions, with the named results in scope
