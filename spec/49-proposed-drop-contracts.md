@@ -145,7 +145,15 @@ A tuple is enough for `Needs`, because one permission borrowed with `&` may
 serve several of its positions ([perm.tuple](08-permissions.md)). If one part
 borrows a permission with `&` and the other borrows the same one with `&mut`,
 no caller can lend both. Such a type puts that permission in its `NeedsMut`
-only, and so has to know its parts.
+only, and so has to know its parts. A closure that only reads a permission may
+have a `&mut` entry for it, and then goes with a part that changes it.
+
+A closure passed for a closure type such as `|A| -> R` has its permissions
+borrowed by the call that passes it, until that call returns
+([fn.closure.needs.lent](133-proposed-closure-needs.md)), since the function
+may call it at any time. So that call lends none of them to a `NeedsMut` as
+well. It is rejected as one that needs two permissions, and the error names the
+closure and its entry.
 
 ## `drop` with a contract
 
@@ -214,8 +222,8 @@ that exists at run time, as a vector's need for its arena is, is met only while
 that value is there: an allocator declared after the vector is dropped before
 it.
 
-At the end of a `using` block the drops of its locals come before anything that
-ends the block, its `exit` and the `end` of a period
+At the end of a `using` block, on every way out, the drops of its locals come
+before anything that ends the block, its `exit` and the `end` of a period
 ([ops.using.period.one](145-proposed-block-lifetimes.md)), and find the
 permission that the block holds. What ends the block takes that permission from
 the block's place ([ops.using.deed](06-operations.md)) after them. Only if the

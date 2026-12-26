@@ -205,3 +205,11 @@ A second agent read the text with the answers above and reported ten findings an
 | 10 | `Held` and `Remains` still asked whether a type is linear | Revision row added |
 
 One more point is settled without having asked the owner: `Needs` and `NeedsMut` may be unsized (3).
+
+### 2026-12-26, review of the pull request by a second reader
+
+| # | Finding | Answer |
+|---|---|---|
+| 1 | A `drop` in the block of a group of fibers may wait for a fiber that ends only when the group cancels it, and the group cancels only after the drops | The order stays. Such a value is declared before the block, and is then dropped after the group has ended, on an error too. RFC 0150 says so and has an example |
+| 2 | In a cancelled fiber the wait in a file's `drop` could end before the file is closed, with no handle left to try again | Closing doesn't report a request to stop (`std.io.close` in RFC 0151) |
+| 3 | `for_each` can't be used if the iterator and the closure need the same permission, and a closure that reads it doesn't fit with a part that changes it | Both stay, now with the way to write it: a loop, and a closure that lists the permission with `&mut`. Four examples |
