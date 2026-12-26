@@ -3266,7 +3266,7 @@ def clearCases : List TraitCase :=
 
 /-- `struct Tag<; a: Nat> { b: bool }`. -/
 def tagStruct : StructDecl :=
-  { name := "Tag", indices := ["a"], fields := [("b", .bool)], plain := true }
+  { name := "Tag", indices := [("a", .ty (c "Nat"))], fields := [("b", .bool)], plain := true }
 
 /-- `fn open(p: &mut Pair, n: bool) -> (&mut bool, bool; pf: @(<value> = n))
 { return places (p.a; copy n; refl) }`, and callers that read the value after
