@@ -666,12 +666,17 @@ impl Env {
                 || !d.signature.is_empty()
         };
         if self.logic_fns.values().any(kept) {
-            for def in self.logic_fns.values_mut() {
-                def.proof_sites = None;
-                def.adapter = None;
-                def.derived = None;
-                def.signature = vec![];
-            }
+            let left: Vec<_> = (self.logic_fns.values_mut())
+                .map(|def| {
+                    (
+                        def.proof_sites.take(),
+                        def.adapter.take(),
+                        def.derived.take(),
+                        std::mem::take(&mut def.signature),
+                    )
+                })
+                .collect();
+            proverb_work::free_aside(left);
         }
         self.share();
     }

@@ -20,6 +20,15 @@ pub fn workers(threads: usize) -> usize {
     }
 }
 
+/// Frees `value` on a thread of its own: a large tree has many parts to
+/// free, and nothing waits for them. The thread gets the stack that deeply
+/// nested parts need. If no thread can be started, the caller frees it.
+pub fn free_aside<T: Send + 'static>(value: T) {
+    let _ = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || drop(value));
+}
+
 /// How many outstanding items (queued, running or completed) a pass keeps
 /// per worker. Results are published in order, so a slow item holds back
 /// all those after it, and once the window is full the other workers have

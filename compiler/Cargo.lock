@@ -1180,6 +1180,7 @@ dependencies = [
  "proverb-store",
  "proverb-target",
  "proverb-types",
+ "proverb-work",
  "serde",
  "serde_json",
  "tempfile",
