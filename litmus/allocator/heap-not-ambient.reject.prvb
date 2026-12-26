@@ -7,7 +7,7 @@ use std::perm::Abort;
 
 fn boxed(x: u32) -> u32 needs(&Abort) {
     let b = Box::new(x); //~ error[P0224]: `Heap`
-    *b
+    b.*
 }
 
 fn main() -> u32 { 0 }

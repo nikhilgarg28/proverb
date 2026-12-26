@@ -178,7 +178,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let shown = self.show(from);
                 let mark = n.child(K::DotStar).unwrap_or(n);
                 let mut d = Diagnostic::new(
-                    codes::NO_OPERATOR,
+                    codes::GENERIC_REQUIREMENT,
                     format!("`{shown}` does not implement `Deref`"),
                     mark.span(),
                     format!("`.*` on `{shown}`"),
@@ -694,7 +694,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let at = n.child(K::DotStar).unwrap_or(site);
                     self.report(
                         Diagnostic::new(
-                            codes::NO_OPERATOR,
+                            codes::GENERIC_REQUIREMENT,
                             format!("`{shown}` does not implement `DerefMut`"),
                             at.span(),
                             format!("the value it leads to is {doing}"),

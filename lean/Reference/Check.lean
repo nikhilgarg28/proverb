@@ -2479,7 +2479,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       expect n t exp
       return t
     | .none =>
-      report "P0206" mark
+      report "P0225" mark
       return .error
     | .undetermined =>
       report "P0334" parts[0]!
@@ -4114,7 +4114,7 @@ partial def stepChanges (n : Nat) : B Bool := do
     return true
   | .none =>
     let f ← file
-    report "P0206" (((f.child n "DotStar").orElse fun _ => f.child n "Dot").getD n)
+    report "P0225" (((f.child n "DotStar").orElse fun _ => f.child n "Dot").getD n)
     return false
   | _ => return true
 
