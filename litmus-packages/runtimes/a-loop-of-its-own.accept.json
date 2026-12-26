@@ -1,0 +1,13 @@
+{
+  "question": "Can a game run fibers for two milliseconds in each frame?",
+  "spec": [
+    "rt.own.loop"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber::{Fifo, Runtime, System};\nuse std::time::Duration;\n\nfn frames(n: u32) needs(&mut Suspend, &Spawn, &Clock, &Abort) {\n    let mut rt = Runtime::new(Fifo::new(), System::new());\n    rt.start(|| ()).or_abort();\n    for _ in 0u32..n { rt.run_for(Duration::millis(2)); }\n    rt.finish();\n}\n"
+  }
+}

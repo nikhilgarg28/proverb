@@ -1,0 +1,13 @@
+{
+  "question": "Can a global be made on first use, and another one be set once?",
+  "spec": [
+    "static.lazy"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Lazy, Once, Unset};\n\nfn table() -> [u32; 4] { [1, 2, 4, 8] }\n\nstatic TABLE: Lazy<[u32; 4]> = table;\nstatic LIMIT: Once<u32> = Unset;\n\nfn look(i: usize) -> Option<u32> needs(&Globals, &mut Suspend, &Abort) { TABLE.get().get(i).copied() }\nfn limit(n: u32) -> Result<(), u32> needs(&Globals) { LIMIT.set(n) }\n"
+  }
+}

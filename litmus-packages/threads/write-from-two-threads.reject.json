@@ -1,0 +1,22 @@
+{
+  "question": "Can two threads write to one number without a lock or an atomic?",
+  "spec": [
+    "corp.apart",
+    "mach.race",
+    "mach.thread"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::spawn_scoped;\n\nfn both(n: &mut u32) needs(&Spawn, &mut Suspend, &Abort) {\n    using<k> n.lend_mut() as mut r {\n        let other = spawn_scoped([mut r] || needs(&Alive<k>) { r.deref_mut() = 1; }).or_abort();\n        r.deref_mut() = 2;\n        other.join();\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0134: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "r"
+  }
+}

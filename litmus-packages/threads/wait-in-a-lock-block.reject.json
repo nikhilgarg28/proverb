@@ -1,0 +1,17 @@
+{
+  "question": "Can code wait for a message while it holds a lock?",
+  "spec": [
+    "std.lock.block"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Mutex, Receiver, Stop};\n\nfn add(total: &Mutex<u32>, inbox: &mut Receiver<u32>) -> Result<(), Stop> needs(&mut Suspend) {\n    using total.lock() as mut n { n = inbox.recv()?; }\n    Ok(())\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

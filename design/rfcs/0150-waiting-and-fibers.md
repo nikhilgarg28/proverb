@@ -1,0 +1,262 @@
+# RFC 0150: Waiting, fibers and cancelling
+
+- **Status:** draft
+- **Issue:** issues/waiting-and-fibers.md
+- **Supersedes:** none
+
+## Summary
+
+A function that may wait says so with a permission, `&mut Suspend`. That one mark works for threads and
+for fibers, which are light threads that share an OS thread. There is no `async` and no `await`, and no function exists twice.
+
+```proverb-loose
+fn handle(mut conn: TcpStream) -> Result<(), IoError> needs(&mut Suspend) {
+    let request = conn.read_request()?;     // may wait
+    let reply = answer(&request);           // can't: `answer` doesn't list `Suspend`
+    conn.write_all(&reply)
+}
+```
+
+Fibers, groups, pools, cancelling and `select` are std functions and types. The language gains `Suspend`
+at the entries of a program, a rule about C functions that wait, and one addition to `Scope`: what its exit needs. The compiler learns to keep a
+waiting fiber in little memory.
+
+It builds on [0134](0134-threads-and-shared-memory.md). [0151](0151-runtimes-io-and-simulation.md) says how a runtime is made. Nothing here is built. Accepting
+it authorizes the build and the trust listed at the end.
+
+## Motivation
+
+A server with 100,000 connections can't have 100,000 threads. A waiting thread takes about 10 KB before the kernel's part, and
+a waiting task in Tokio 1.5 KB. But Rust's way to get there split its libraries in two. A blocking function called in async code stops every other task on the
+thread, and nothing warns of it. A future that is dropped halfway loses what it held. Cleanup can't wait.
+
+## Design
+
+### `Suspend`
+
+It means *this function may stop here, and other code runs until it is woken*. In a plain thread the operating
+system runs the other code, and in a fiber our scheduler does. `recv` finds out at run time which it is in.
+
+It is lent with `&mut`, and each thread and fiber has one. So code that holds it keeps everything it calls from waiting. That is all that a lock block
+is made of (0134), and a block over data that the fibers of a thread share:
+
+```proverb-loose
+fn count(hits: &LocalMutex<u32>, inbox: &mut Receiver<u32>) -> Result<(), Stop> needs(&mut Suspend) {
+    let n = inbox.recv()?;
+    using hits.lock() as mut h { h += n; }       // no other fiber can run in here, so no lock is needed
+    Ok(())
+}
+```
+
+A program without fibers gets something from it too: a function that must not block, in an audio callback say, can't call one that does,
+however deep.
+
+The price is the entry in every signature from there up.
+
+### Starting fibers
+
+```proverb-loose
+fn main() needs(&mut Suspend, &Spawn, &Abort) {
+    fiber::run(|| needs(&mut Suspend, &Schedule, &Abort) {
+        let left = fiber::spawn([a] || needs(&mut Suspend) { fetch(a) }).or_abort();
+        let right = fetch(b);
+        (left.join(), right)
+    });
+}
+```
+
+`fiber::run` starts a scheduler and returns when all its fibers have ended. They stay on its thread, so they may use what is tied to it.
+`fiber::pool(8)` is for fibers that may continue on another thread. Those take only what has `Send`, and can't get hold of
+anything tied to a thread, since that asks for a `Current`, which they don't have.
+
+A handle must be joined. Mostly one uses a group, which looks after its fibers:
+
+```proverb-loose
+using fiber::group() as mut g {
+    let left = g.spawn([a] || needs(&mut Suspend) { fetch(a) }).or_abort();
+    let right = fetch(b)?;            // on an error `left` is cancelled, then we leave
+    Ok((left.join()?, right))
+}
+```
+
+Leaving a group cancels what still runs and waits for it. `g.wait()` lets the fibers finish. If one forgets it, the work is
+cancelled each time, which shows in the first run. If groups waited instead, a forgotten cancel would hang the program, and only
+when the error happens.
+
+A `Scope` has to say what its exit needs for this, since a group's exit waits. Today an exit can need nothing but what the scope itself gave.
+
+### Memory
+
+A fiber keeps only what has to outlive a wait. Everything else is on the thread's stack, which all its fibers share. It starts with a small
+block, 2 KB say, and gets another when calls that wait go deeper, and gives it back when they return. The compiler leaves the check out where the first block is sure to be enough.
+
+If there is no memory at the start, `spawn` hands the job back. If there is none later, the process ends, as with a full
+stack. Signatures don't show that, as they don't show the stack.
+
+### C functions that wait
+
+```proverb-loose
+import c "db.h" {
+    trusted "waits for the server's answer"
+    fn db_query(c: &mut db, n: u32) -> i32 needs(&mut Suspend);
+}
+```
+
+The declaration has to say it, as it has to say `&Abort`. In return the call does the right thing in a fiber: it runs on a helper
+thread, which takes about 20 µs there and back, while other fibers go on. A function that depends on its thread lists that thread's `Current` and
+isn't moved. C that lies about this blocks the thread. That is as with every claim about C, and the build lists them all.
+
+### Cancelling
+
+The fiber is told, and stops by itself:
+
+```proverb-loose
+let job = inbox.recv()?;                  // Err(Stop::Cancelled)
+if let Err(back) = out.send(job) {        // cancelled while sending: here is the job again
+    return save(back);
+}
+```
+
+- Every wait that may take forever reports it, and so does every later one. So ignoring one error doesn't keep a fiber alive.
+- Values stay with the fiber. One that must be used up can't be lost.
+- `using timeout(d)` gives a block a limit. `using shield(d)` gives cleanup some time in which waits work again.
+- A loop that never waits has to ask `cancelled()`.
+- One can't kill a single fiber or thread, since it may hold a lock or lent memory. `using abort_after(d)` ends the process if something is stuck.
+
+`?` doesn't convert errors (RFC 0002), so in a function with another error type one writes `inbox.recv().map_err(..)?`. `Result` gets that function.
+
+### Waiting for the first of several things
+
+```proverb-loose
+match select(&mut inbox, &mut tick)? {
+    First::A(msg) => deliver(msg)?,
+    First::B(_) => ping()?,
+}
+```
+
+`select` takes from exactly one and leaves the others alone. If several are ready, the first listed wins, so runs can be
+repeated, and the rare one should be listed first. Any type can take part through the trait `Source`.
+
+### Cleanup that waits
+
+With RFC 0049 a `drop` lists what it borrows. That may be `&mut Suspend`, so a connection can say goodbye when it goes out of scope. Its owner then can't drop it
+in a lock block, and the signature of every function that drops one says that it may wait.
+
+std doesn't use this where cleanup can fail and that matters. A buffered writer has to be ended by `w.finish()?`.
+
+## Rules
+
+| Rule | Examples |
+|---|---|
+| `perm.suspend` | `litmus-packages/fibers/second-suspend.reject.json`, `litmus-packages/fibers/wait-that-does-not.reject.json`, `litmus-packages/fibers/wait-that-says-so.accept.json` |
+| `suspend.primitive` | `litmus-packages/fibers/own-lock-that-says-so.accept.json`, `litmus-packages/fibers/own-lock.reject.json` |
+| `suspend.where` | `litmus-packages/fibers/one-function-for-both.accept.json` |
+| `suspend.foreign` | `litmus-packages/fibers/import-calls-back-into-a-wait.reject.json`, `litmus-packages/fibers/import-that-waits.accept.json` |
+| `fiber.run` | `litmus-packages/fibers/fiber-on-its-starters-thread.accept.json`, `litmus-packages/fibers/one-function-for-both.accept.json`, `litmus-packages/fibers/run-without-suspend.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
+| `fiber.schedule` | `litmus-packages/fibers/spawn-without-a-scheduler.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
+| `fiber.spawn` | `litmus-packages/fibers/fiber-asks-for-a-root.reject.json`, `litmus-packages/fibers/fiber-forgotten.reject.json`, `litmus-packages/fibers/fiber-handle-to-a-thread.reject.json`, `litmus-packages/fibers/fiber-on-its-starters-thread.accept.json`, `litmus-packages/fibers/spawn-without-a-scheduler.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
+| `fiber.group` | `litmus-packages/fibers/group-handle-leaves.reject.json`, `litmus-packages/fibers/group-over-lent-data.accept.json`, `litmus-packages/fibers/group-result-that-must-be-used.reject.json`, `litmus-packages/fibers/group.accept.json` |
+| `fiber.pool` | `litmus-packages/fibers/pool-fiber-asks-for-its-thread.reject.json`, `litmus-packages/fibers/pool-job-shares-without-a-lock.reject.json`, `litmus-packages/fibers/pool.accept.json` |
+| `fiber.memory` | `litmus-packages/fibers/deep-calls-that-wait.accept.json` |
+| `fiber.local` | `litmus-packages/fibers/pool-job-shares-without-a-lock.reject.json`, `litmus-packages/fibers/set-while-open.reject.json`, `litmus-packages/fibers/shared-by-the-fibers-of-a-thread.accept.json`, `litmus-packages/fibers/wait-with-shared-data-open.reject.json` |
+| `cancel.request` | `litmus-packages/fibers/cancel-a-thread.accept.json`, `litmus-packages/fibers/cancelled-while-sending.accept.json`, `litmus-packages/fibers/job-lost-when-cancelled.reject.json` |
+| `cancel.report` | `litmus-packages/fibers/cancelled-while-sending.accept.json`, `litmus-packages/fibers/job-lost-when-cancelled.reject.json` |
+| `cancel.thread` | `litmus-packages/fibers/cancel-a-thread.accept.json` |
+| `cancel.scopes` | `litmus-packages/fibers/time-limit-and-cleanup.accept.json`, `litmus-packages/fibers/time-limit-without-a-clock.reject.json` |
+| `cancel.abort` | `litmus-packages/fibers/end-the-process-if-stuck.accept.json`, `litmus-packages/fibers/end-the-process-unmarked.reject.json` |
+| `select.source` | `litmus-packages/fibers/own-source.accept.json`, `litmus-packages/fibers/select-on-a-number.reject.json`, `litmus-packages/fibers/select.accept.json` |
+| `select.first` | `litmus-packages/fibers/own-source.accept.json`, `litmus-packages/fibers/select-without-suspend.reject.json`, `litmus-packages/fibers/select.accept.json` |
+| `drop.waits` | `litmus-packages/fibers/drop-that-waits-in-a-lock-block.reject.json`, `litmus-packages/fibers/drop-that-waits.accept.json`, `litmus-packages/fibers/writer-not-finished.reject.json` |
+| `ops.using.needs` | `litmus-packages/fibers/scope-exit-without-what-it-needs.reject.json`, `litmus-packages/fibers/scope-whose-exit-waits.accept.json` |
+
+Three rules have no refused example. `suspend.where` says what a wait does, `fiber.memory` is about memory that a program can't
+see, and `cancel.thread` is about when a call returns. Tests of what runs come with the build.
+
+## Evidence
+
+Nothing here is built. On 2026-12-25 and 26 I ran programs on today's compiler with stand-ins for std's types, trusted and without real fibers:
+
+| What | Result |
+|---|---|
+| a wait in a function that doesn't list `Suspend`, or while something holds it | refused, P0224 |
+| `?` on a cancelled wait, in a closure and in a function | leaves with the error |
+| a `send` that is cancelled | gives back a value that must be used up; losing it is P0311 |
+| `?` while a `Fiber` handle is held | refused, P0311, which is why groups exist |
+| `select`, and a timer of the user's own as a `Source` | run |
+| a writer that must be finished | forgetting it on one way out is P0311 |
+| a `spawn` that fails | the job is handed back and runs |
+
+And these in other languages, on a virtual machine with 4 cores:
+
+| Measured | Result |
+|---|---|
+| waiting fiber in a prototype of split stacks | 1.8 KB, 1.5 ns for the check at a call, 21 ns for one more block |
+| nested schedulers, in Rust | 85 ns to switch within one, 210 ns between two |
+| fibers that move against ones that stay, 8 simulated threads, half busy | the slowest 1% of 20 µs jobs take 26 µs against 87 µs, and 26 µs against 836 µs if one in 1,000 jobs takes 1 ms |
+| adding to a number without and with an uncontended mutex, in Rust | 2.3 ns and 15.5 ns |
+| handing a call to a helper thread and back | about 20 µs |
+
+Not tried: groups whose exit needs a permission, which today's `Scope` can't say, and everything about real switching.
+
+## Interactions
+
+| Area | Effect |
+|---|---|
+| Types and interfaces | None in the type system. A function that starts to wait changes its signature, and so do its callers. |
+| Contracts, logic and proofs | What a lent place holds is unchanged by a wait, as by any call. What a handle leads to may have changed. |
+| Ownership and permissions | `Suspend` and `Schedule` are permissions that are only ever lent. `Scope` and `ScopeMut` get `ExitNeeds` and `ExitNeedsMut`, `()` by default, so that today's scopes stay as they are. |
+| Erasure and runtime behavior | A program that starts no fiber pays one check of a thread's own pointer at each wait. In one that does, functions that may wait keep their long-lived data in the fiber's block. |
+| Modules, compilation and caching | Whether a function may wait is in its signature. So how its data is laid out is decided without looking at other bodies. |
+| C interoperability | An import that may wait says so. A Proverb function that C calls and that waits blocks its thread. |
+| Diagnostics | An error for a wait where `Suspend` is held names the block that holds it, and what in the block waits. |
+| Trust model and Lean model | See below. |
+
+New trust:
+
+- `std::task::wait_until_woken` and the switch between fibers: that a fiber goes on where it stopped, once for each time it is chosen, and with its data as it was.
+- std's locks, channels and `join` call that wait without `&Deadlock` in their signature. For `Mutex` the reason is `std.lock.order`.
+- The compiler's layout of a fiber's memory. A model of the check is in PR 111, and becomes part of the backend's differential tests.
+
+In Lean a fiber is a thread that takes steps only when it is chosen, so the theorem of 0134 covers it. `Suspend` needs no rule in
+Core. It is a permission like any other.
+
+## Alternatives
+
+- **`async` and `await`.** Each function then exists in two kinds, closures and traits need to know which, and libraries choose a side.
+- **Two sets of functions, without a mark on threads.** Shorter signatures for programs with threads only. Calling the wrong set in a fiber stops all the others, and nothing says so.
+- **No mark, as in Go and Java.** Then a lock block can't refuse a wait. Java had to live with that: until JDK 24 a wait in a `synchronized` block kept the OS
+  thread, and [services hung](https://infoq.com/articles/virtual-threads-after-jdk24) because of it.
+- **Fibers only, no threads, as in Go.** Kernels, drivers and libraries for C would each need a scheduler. A C function that blocks holds a
+  thread anyway: 1,000 goroutines that sleep in C used 1,005 threads.
+- **A value `io` that is passed along, as in Zig.** It picks between threads and fibers explicitly. But every function that reads takes it, and code without it can still block.
+- **Pool fibers that stay where they started.** See the numbers above. One can still have it: `thread::group()` with a `fiber::run` in each thread.
+- **Dropping a cancelled fiber, as Rust does with futures.** Nothing to write, but what it held is gone.
+- **Reserving the most that a fiber can ever need.** It could then never run out. 100,000 connections that each sometimes use a 64 KB buffer would take 6.4 GB in place of about 0.2 GB.
+- **A run-time check for shared data, as `RefCell` has.** It has no rule against waiting. If a fiber waits while it has the value, the program aborts as soon as another one asks for it.
+
+## Prior art
+
+- **Zig 0.16's [`std.Io`](https://ziglang.org/download/0.16.0/release-notes.html):** one set of functions for threads and fibers, picked by a value. Cancelling is an error that the wait returns, once.
+- **Java's virtual threads:** the same code for both, at scale, with no mark in signatures.
+- **Rust before 1.0** had both behind one library, and [removed it](https://rust-lang.github.io/rfcs/0230-remove-runtime.html), since every program paid for the choice at each call of I/O and the two didn't fit together.
+- **Trio, Swift and Kotlin:** groups that own their tasks. They can tell an error from a normal return, and cancel only on an error.
+- **Go's `select`** picks at random among those that are ready.
+
+I found no language that shares the code and shows reliably in the signature what may wait.
+
+## Unresolved questions
+
+The owner has answered every choice in this text, one at a time, on 2026-12-25 and 26. The
+[issue](../../issues/waiting-and-fibers.md) lists them, with two points that came up only while the rules were written.
+
+The build settles the size of the first block, how blocks grow, and how a trait value's function that waits is called. It would come back
+to the owner if one of these changed what a program has to write.
+
+The build, after steps 1 to 5 of RFC 0134:
+
+1. `Suspend`, waits on plain threads, and the entry on imports.
+2. `ExitNeeds` on `Scope`, in Core and Lean first.
+3. The switch and the memory of fibers, on x86-64 and aarch64, checked against the model of PR 111. Other targets run each fiber on a thread of its own at first.
+4. `fiber::run`, `spawn`, groups and `LocalMutex`.
+5. Cancelling, `select` and pools.
+6. `drop` that waits, after RFC 0049.

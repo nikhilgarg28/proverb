@@ -1,0 +1,17 @@
+{
+  "question": "May a fiber do what has to be done on the thread of its starter?",
+  "spec": [
+    "fiber.run",
+    "fiber.spawn"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\nuse std::thread::{Current, ThreadId};\n\nfn draw<t: ThreadId>() -> u32 needs(&Current<t>) { 1 }\n\nfn both<t: ThreadId>() -> u32 needs(&mut Suspend, &Spawn, &Abort, &Current<t>) {\n    fiber::run(|| needs(&mut Suspend, &Schedule, &Abort, &Current<t>) {\n        let other = fiber::spawn(|| needs(&Current<t>) { draw<t>() }).or_abort();\n        draw<t>().wrapping_add(other.join())\n    })\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

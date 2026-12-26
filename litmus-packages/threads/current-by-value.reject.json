@@ -1,0 +1,17 @@
+{
+  "question": "Can a function own the right to run on a thread?",
+  "spec": [
+    "thread.current"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::{Current, ThreadId};\n\nfn keep<t: ThreadId>() needs(c: Current<t>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Current"
+  }
+}

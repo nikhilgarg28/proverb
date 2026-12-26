@@ -1,0 +1,17 @@
+{
+  "question": "Can a policy forget a fiber that is ready to run?",
+  "spec": [
+    "rt.policy"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::collections::Deque;\nuse std::fiber::{Policy, Runnable};\n\n#[derive(!Discard)]\npub struct UrgentFirst<F: ?Discard> { urgent: Deque<F, Malloc>, rest: Deque<F, Malloc> }\n\nimpl<F: ?Discard + Runnable> Policy<F> for UrgentFirst<F> {\n    fn ready(&mut self, f: F) {\n        if f.priority() > 0 { self.urgent.link_back(f) }\n    }\n    fn next(&mut self) -> Option<F> { self.urgent.unlink_front() }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "f"
+  }
+}

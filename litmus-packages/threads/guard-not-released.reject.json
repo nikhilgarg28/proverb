@@ -1,0 +1,17 @@
+{
+  "question": "Can a lock stay taken because its holder forgot it?",
+  "spec": [
+    "std.lock.guard"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\n\nfn set(total: &Mutex<u32>, n: u32) needs(&mut Suspend, &Deadlock) {\n    using<k> total.lend() as total {\n        let mut guard = total.acquire();\n        guard.get_mut() = n;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "guard"
+  }
+}

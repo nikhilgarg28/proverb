@@ -1,0 +1,18 @@
+{
+  "question": "Can a new thread use the right to run on the thread that started it?",
+  "spec": [
+    "thread.current",
+    "thread.start"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::{spawn, Current, Thread, ThreadId};\n\nfn draw<t: ThreadId>() needs(&Current<t>) {}\n\nfn start<t: ThreadId>() -> Thread<()> needs(&Spawn, &Abort, &Current<t>) {\n    spawn(|| draw<t>()).or_abort()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Current"
+  }
+}

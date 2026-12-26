@@ -1,0 +1,17 @@
+{
+  "question": "Can a function that is lent `&Heap` make a `Heap` that outlives the loan?",
+  "spec": [
+    "perm.root.duplicate"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn keep() -> Heap needs(heap: &Heap) { heap.duplicate() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "heap"
+  }
+}

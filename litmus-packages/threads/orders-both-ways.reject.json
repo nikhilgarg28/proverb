@@ -1,0 +1,18 @@
+{
+  "question": "Can two types each say that the other's lock comes second?",
+  "spec": [
+    "std.lock.order",
+    "types.owner.circle"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::MayLock;\n\nstruct A { n: u32, order: MayLock<B> }\nstruct B { n: u32, order: MayLock<A> }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "MayLock"
+  }
+}

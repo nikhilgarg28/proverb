@@ -1,0 +1,14 @@
+{
+  "question": "May a job do what has to be done on its own thread?",
+  "spec": [
+    "thread.current",
+    "thread.start"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::{spawn, Current, Thread, ThreadId};\n\nfn on<t: ThreadId>(n: u32) -> u32 needs(&Current<t>) { n }\n\nfn start(n: u32) -> Thread<u32> needs(&Spawn, &Abort) {\n    spawn([n] || on(n)).or_abort()          // the new thread's `t`, not the starter's\n}\n"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Can a lock hold callbacks that say what they may own?",
+  "spec": [
+    "types.owner.hidden"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Keeps, Mutex};\n\nstruct Log { lines: u32 }\n\nstruct Button {\n    plain: Mutex<Vec<Any<|F: FnMut + Keeps<()>| -> Box<F, Malloc>>, Malloc>>,\n    logging: Mutex<Vec<Any<|F: FnMut + Keeps<Log>| -> Box<F, Malloc>>, Malloc>>,\n}\n"
+  }
+}

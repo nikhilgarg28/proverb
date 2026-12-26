@@ -1,0 +1,17 @@
+{
+  "question": "Can a function use a `static mut` without asking whether another thread has it?",
+  "spec": [
+    "static.mut.shared"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "static mut POOL: u32 = 0;\n\nfn once() needs(&Globals) {\n    let Some(mut cell) = POOL.acquire();\n    cell.get_mut() += 1;\n    POOL.release(cell);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "None"
+  }
+}

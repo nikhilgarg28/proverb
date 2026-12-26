@@ -1,0 +1,17 @@
+{
+  "question": "Can a fiber that may move ask for the thread that it runs on?",
+  "spec": [
+    "fiber.pool"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\nuse std::thread::{Current, ThreadId};\n\nfn draw<t: ThreadId>() needs(&Current<t>) {}\n\nfn wrong() needs(&mut Suspend, &Spawn, &Abort) {\n    using fiber::pool(8) as mut p {\n        p.spawn(|| draw()).or_abort();\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Current"
+  }
+}

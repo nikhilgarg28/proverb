@@ -1,0 +1,14 @@
+{
+  "question": "Can every thread count in one global?",
+  "spec": [
+    "static.shared",
+    "static.shared.globals"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\n\nstruct Stats { hits: Atomic<u64>, misses: Atomic<u64> }\n\nstatic NEXT: Atomic<u64> = 0;\nstatic STATS: Stats = Stats { hits: 0, misses: 0 };\n\nfn next_id() -> u64 needs(&Globals) {\n    STATS.hits.fetch_add(1, Relaxed);\n    NEXT.fetch_add(1, Relaxed)\n}\n\nfn add_one(n: &Atomic<u64>) { n.fetch_add(1, Relaxed); }     // no `&Globals`\nfn miss() needs(&Globals) { add_one(&STATS.misses); }\n"
+  }
+}

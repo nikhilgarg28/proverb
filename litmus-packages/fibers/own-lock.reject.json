@@ -1,0 +1,17 @@
+{
+  "question": "Does a lock that is written outside std show that it may deadlock?",
+  "spec": [
+    "suspend.primitive"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Acquire, Atomic, Relaxed};\nuse std::task::wait_until_woken;\n\npub struct Flag { taken: Atomic<bool> }\nimpl Flag {\n    pub fn take(&self) needs(&mut Suspend) {\n        while self.taken.swap(true, Acquire) { wait_until_woken(&self.taken, true); }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Deadlock"
+  }
+}

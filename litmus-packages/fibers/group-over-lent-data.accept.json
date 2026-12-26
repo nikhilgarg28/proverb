@@ -1,0 +1,16 @@
+{
+  "question": "Can the fibers of a group read what is lent to all of them?",
+  "spec": [
+    "fiber.group"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\n\nfn sum(xs: &[u32]) -> u32 { xs.iter().copied().fold(0, |a, b| a.wrapping_add(b)) }\n\nfn twice(xs: &[u32]) -> u32 needs(&mut Suspend, &Schedule, &Abort) {\n    using<k> xs.lend() as r {\n        using fiber::scoped_group() as mut g {\n            let a = g.spawn([r] || needs(&Alive<k>) { sum(&r.deref()) }).or_abort();\n            let b = g.spawn([r] || needs(&Alive<k>) { sum(&r.deref()) }).or_abort();\n            a.join().wrapping_add(b.join())\n        }\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

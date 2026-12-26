@@ -1,10 +1,11 @@
 # 134. Threads and shared memory
 
 [RFC 0134](../design/rfcs/0134-threads-and-shared-memory.md) proposes these rules, and
-none is implemented. They use `Current<t>`, `ThreadId` and the class `Send` of
-[RFC 0115](115-proposed-foreign-boundary.md), closures that list their permissions
-(chapter 133), lifetimes made by `using` (chapter 145) and the permission `Suspend` of
-chapter 150. The table at the end names the rules that change.
+none is implemented. They use closures that list their permissions
+([chapter 133](133-proposed-closure-needs.md)), lifetimes made by `using`
+([chapter 145](145-proposed-block-lifetimes.md)) and the permission `Suspend` of
+[chapter 150](150-proposed-waiting-and-fibers.md). The table at the end names the rules that
+change.
 
 ## What a borrow promises
 
@@ -76,33 +77,68 @@ Two atomic accesses that overlap and are not of the same bytes conflict. A locat
 used with plain accesses at one time and atomic ones at another: `corp.apart` asks only that
 no two claims allow both at once.
 
+## What may go to another thread
+
+r[types.class.send]
+`Send` is the class of types whose values and loans may be used on every thread. Every type has it but
+`std::marker::OneThread`, which has no bytes, a type with a part that lacks it, which is a field, a payload, a component
+or an element, and the type of a closure that captures a value without it, also by borrow. The compiler
+works this out for each instantiation, and no declaration states it. `Snap<T>` and `ModelOf<T>` have it for
+every `T`.
+
+A type parameter, an associated type and the `Self` of a trait have `Send` unless they are marked `?Send`, as in
+`T: ?Send`. Only a marked one can stand for a type without `Send`, and a marked one counts as such a type. Beside the mark, a
+bound or a supertrait whose own `Self` is not marked is an error. A hidden type of a trait value has no mark and always has
+`Send`. A parameter of a closure type takes any closure and counts as lacking `Send`. What a closure is lent when it is
+called (`fn.closure.needs`) is not a part of it.
+
+std marks the parameters of `Snap` and `ModelOf`, the associated types that say which permissions a closure, an iterator, an
+index, an allocator or a `drop` needs, and `Self` in `Fungible`, in `Model` and in the traits through which closures are called.
+
+In std these have a `OneThread`: `Current<t>`, the permissions of one fiber or thread (`perm.suspend`, `fiber.schedule`,
+`std.lock.order`), `Fiber<R>`, `LocalMutex<T>` and `Rc<T>`. There is no second class for what may be shared. What may be
+sent may be shared, since nothing changes behind `&` (`types.borrow.still`) and what does change behind a handle has a Corp
+that says who may do what (`corp.apart`).
+
 ## Starting and joining
 
 r[thread.start]
-`std::thread::spawn(job)` starts a thread that runs `job` and gives a `Thread<R>`, where `R`
-is the job's result. It needs `&Spawn`. If the system cannot start one, it gives `Err(job)`,
+`std::thread::spawn(job)` starts a thread that runs `job` and gives `Ok` of a `Thread<R>`, where
+`R` is the job's result. It needs `&Spawn`. If the system cannot start one, it gives `Err(job)`,
 and nothing the job holds is lost.
 
 ```proverb
-fn count(doc: Doc) -> Result<Thread<usize>, Doc> needs(&Spawn, heap: &mut Heap) {
+fn count(doc: Doc) -> Thread<usize> needs(&Spawn, heap: &mut Heap, &Abort) {
     let own = heap.duplicate();
-    spawn([doc, own] || index(&doc) # (&own))
+    spawn([doc, own] || index(&doc) # (&own)).or_abort()
 }
 ```
 
-The type of the job
+A job is a value whose type has `Send`, names no lifetime (it is `Closed`, and so is `R`), and implements
 
-- has `Send`;
-- names no lifetime: it is `Closed`, and so is `R`. Without this a handle of a lent thread
-  could leave its block inside a job;
-- lists in its `needs` nothing but `&Current<t>` for a `t` that it does not choose, and
-  `&mut Suspend`. Every other permission that it uses it owns, as it owns its other captures.
+```proverb
+trait Job {
+    type Output;
+    fn run<t: ThreadId>(self) -> Output needs(&Current<t>, &mut Suspend);
+}
+```
 
-So a thread can do no more than the function that started it could.
+which a closure without parameters does. By the rules for closures, its body has the two permissions of `run`,
+with or without an entry for them (`fn.closure.needs.method`), and an entry for another one is an error, since `run`
+takes none (`fn.closure.needs.type`). So a job owns every other permission that it uses, as it owns its other captures, and a
+thread can do no more than the function that started it could. If a job could name a lifetime, a handle of a lent
+thread could leave its block inside one.
 
 r[thread.current]
-Each thread has a `Current<t>` for a `t` of its own (`foreign.thread.current`), which is lent
-to its job. `R` does not mention `t`. The entry of `Suspend` is `perm.suspend`'s.
+`std::thread::Current<t>` is the right to do what has to be done on thread `t`, a logical value of the type
+`std::thread::ThreadId`. Of two values of that type nothing is known, not even whether they are equal. `Current<t>` is a
+sealed `Phantom` permission, `Fungible`, and not `Copy`, `Discard` or `Send`.
+
+Each thread has one, for a `t` that no other thread has while the program runs. It comes to exist in no other way than
+these, and is only ever lent, with `&`: a thread lends its own to its job (`thread.start`), and `main`, a test entry and a
+defined `extern fn` may have a logical parameter `t: ThreadId` and the entry `&Current<t>`. `t` is then the thread that runs
+the call. A parameter, a result or an entry that has a `Current` by value or with `&mut` is an error, in a trusted
+declaration too.
 
 r[thread.join]
 A `Thread<R>` is linear. `join(self) -> R needs(&mut Suspend)` waits until the thread has
@@ -111,19 +147,19 @@ thread ends the process (`ops.abort`), with no destructor run on any thread, so 
 error to report, and a lock is never found held by a thread that is gone.
 
 r[thread.scoped]
-`spawn_scoped(job)` starts a thread whose job may use what is lent for a lifetime `k`: its
-`needs` may also list `&Alive<k>`. It needs `&Alive<k>` itself and gives a
+`spawn_scoped(job)` starts a thread whose job may use what is lent for a lifetime `k`: the `run` of a `ScopedJob<k>` also has
+`&Alive<k>`, and the job and its result may name `k`, but no other lifetime. It needs `&Alive<k>` itself and gives a
 `ScopedThread<k, R>`, which is linear and names `k`. The block that made `k` cannot end while
 such a value exists, since every use of it, `join` included, needs `&Alive<k>`, and a value
 whose type names `k` cannot leave the block.
 
 ```proverb
-fn index_both(a: &Doc, b: &Doc) -> (usize, usize) needs(&Spawn, &mut Suspend, &Heap, &Abort) {
-    using<k> (&a, &heap).lend() as (d, h) {
+fn index_both(a: &Doc, b: &Doc) -> (usize, usize) needs(&Spawn, &mut Suspend, heap: &Heap, &Abort) {
+    using<k> (a.lend(), heap.lend()) as (d, h) {
         let t = spawn_scoped([d, h] || needs(&Alive<k>) { index(&d.deref()) # (&h.deref()) })
             .or_abort();
-        let n = index(&b);
-        (n, t.join())
+        let n = index(b);
+        (t.join(), n)
     }
 }
 ```
@@ -140,21 +176,21 @@ wait for the holder: taking a lock while another is held in an order that is not
 (`std.lock.order`), and the wait below all others (`suspend.primitive`, chapter 150).
 
 r[perm.root.duplicate]
-Every root permission but those that name one thread or one task has the method
-`duplicate(&mut self) -> Self`, which gives a second one. No root is `Copy`. A contract cannot
+Every root permission has the method `duplicate(&mut self) -> Self`, which gives a second one. No root is `Copy`.
+`Current<t>`, `Suspend` and `Schedule` belong to one thread or fiber. They are no roots, and have no `duplicate`. A contract cannot
 rely on there being only one: the memory rights that a root helps to obtain are separate
 values, and none of them can be duplicated.
 
 ## Values that several threads reach
 
 r[static.shared]
-A static may have a type that implements `std::thread::Shared`, and its initial value is then
-that of `Shared::Start`, a type with a constant for each value that the static may start with:
+A static may have a type that implements `std::marker::Global`. What is written after `=` is then a
+constant of the type `Global::Start`:
 
 ```proverb
-trait Shared {
-    type Start;                    // what is written after `=`
-    // the static is a handle to storage that starts as `Start` says
+trait Global {
+    type Start;                                                    // what is written after `=`
+    fn at(start: Ptr<Self::Start>) -> Self;                        // the handle to its storage
 }
 
 static NEXT: Atomic<u64> = 0;
@@ -165,8 +201,9 @@ static STATS: Stats = Stats { hits: 0, misses: 0 };     // each field is an `Ato
 
 The storage exists for the whole run, at one address, and nothing is allocated. `NAME` is the
 handle. It never changes, so `types.borrow.still` holds of it. A struct, a tuple or an array
-whose parts are `Shared` is, and its `Start` has the parts' `Start`s. No code runs before
-`main` or at exit.
+whose parts implement `Global` does so too, and its `Start` has the parts' `Start`s. No code runs before
+`main` or at exit. An implementation outside std is `trusted` for the claim that its handle is all that reaches the
+storage.
 
 r[static.shared.globals]
 Code that names a static of such a type needs `&Globals`, as `acquire` of a `static mut` does.
@@ -174,8 +211,9 @@ A function that is given the handle, as with `add_line(&LOG)`, needs no root for
 
 r[static.shared.class]
 What a shared static, a `static mut` or a `ThreadLocal` holds has a type that may be dropped
-with no permission but those that `Shared` names. It is never dropped at exit. A linear type is
-refused.
+with no permission or with those of an allocator, as a `Vec` may once a `drop` can need one (RFC 0049). It is
+never dropped at exit. Any other type that is not `Discard`, such as a `Thread<R>` or a guard, is refused: nobody would be
+there to end it.
 
 r[static.mut.shared]
 `static mut NAME: T = e;` is a static of the type `StaticMut<T>`. `acquire` is an atomic step
@@ -206,8 +244,8 @@ left out: `Weak<T>` and `Sender<T>` lead to nothing. A permission over a stored 
 - *shared* unless its declaration proves that no other one owns that value at the same time;
 - *open* unless its declaration proves that nobody changes the value while it is lent with `&`.
 
-`Box<T>` and `Vec<T>` are neither, `Arc<T>` is shared, `Mutex<T>` is open, and `Receiver<T>` is
-both.
+`Box<T>` and `Vec<T>` are neither. `Arc<T>` and `Rc<T>` are shared. `Mutex<T>`, `LocalMutex<T>`, `Once<T>` and an arena
+that is filled through `&` are open. `Receiver<T>` is both.
 
 r[types.owner.circle]
 A struct or an enum may not lead back to itself by a way on which a permission is shared and a
@@ -228,7 +266,7 @@ proof of it (`corp.owns`).
 
 r[types.owner.hidden]
 A hidden type of a trait value, and a closure in one, leads to every type, unless its bounds include
-`Owns<S>`. With `Owns<S>` it leads to no shared or open permission over a type other than those that
+`Keeps<S>`. With `Keeps<S>` it leads to no shared or open permission over a type other than those that
 `S` lists, `()` for none, and to what those lead to. A type that is made into such a trait value is
 checked against it. A permission that is open may not be over a type that leads to every type.
 
@@ -250,23 +288,37 @@ fn push(queue: &Mutex<Vec<Job>>, job: Job, limit: usize) -> bool needs(&mut Susp
 }
 ```
 
+`m.lock_when(c)` is the same scope, entered when the lock is free and the closure `c` gives `true` for the
+value. `c` runs with the lock held and has no `Suspend`. `m.try_lock()` is one that does not wait and gives an
+`Option` of the place. It holds `&mut Suspend` too: a holder that could wait may be waited for.
+
 r[std.lock.guard]
 `m.acquire()` gives a `Guard<k, T>` for a lock that is lent for `k`. It is linear, gives the value with
 `get` and `get_mut`, and is ended by `release(self)`. `try_acquire` gives an `Option` and does not wait.
-A guard may be kept while its holder waits, so `acquire` needs `&Deadlock` with `&mut Suspend`.
+A guard may be kept while its holder waits, so both need `&Deadlock`, and `acquire` needs `&mut Suspend`.
 
 r[std.lock.order]
-Inside a lock block on a `Mutex<A>` the permission `Holding<A>` stands in for the `Suspend` that the block
-holds. `n.lock_in<A>()`, for a `Mutex<B>`, takes the second lock with it if `A` *comes before* `B`: `A` leads
-to `B` through an open permission, or a field of `A` or of a type that it leads to is a `MayLock<B>`, or there is
-a type `C` between them. `MayLock<B>` has no bytes. It counts in `types.owner.circle` as an owner of `B`
-that is shared and open, so no type comes before itself. The inner block gives `Holding<B>`.
+Inside a lock block on a `Mutex<A>` the permission `Locked<A>` stands in for the `Suspend` that the block
+holds. It is a sealed `Phantom` permission, `Fungible`, without `Send`, and is lent to the block with
+`&mut`. With it `n.lock_in<A>()` takes the lock of a `Mutex<B>`, if `A` *comes before* `B`:
 
-`(&a, &b).lock()` takes two locks as one step, in an order that all programs share, given a proof that they
-are different, which `a.same(&b)` can give. A function that takes a lock inside the block of another
-function's lock says so with `needs(&mut Holding<A>)`, or with a type parameter `A: Above<B>`.
+- `A` leads to `B` by a way with an open permission on it, or a type `C` stands between, so that `A` comes
+  before `C` and `C` before `B`; and
+- `B` does not lead back to `A`.
 
-A program in which no thread has `Deadlock` has no circle of threads that wait for each other's locks.
+The inner block holds `Locked<A>` and has a `Locked<B>`. A field `MayLock<B>` has no bytes. In `types.owner` and
+`types.owner.circle` it counts as a permission over `B` that is shared and open. It states an order where neither
+type owns the other, and two types that state opposite orders are an error where the second is declared.
+
+A function that takes a lock inside the block of another function's lock lists `&mut Locked<A>`. With a type
+parameter it is `&mut Locked<O>` and `O: Above<B>`, a class that holds where `O` comes before `B`.
+
+`using (&a, &b).lock() as (mut x, mut y)` takes two to eight locks in one step, given a proof that no two of them are
+the same, as `a.same(&b)` gives when it is false. It takes them in the order of their addresses.
+
+So of two threads that hold locks of a program, one waits for the other only if its lock comes before the other's in
+the order of types, or in the order of addresses within one step. A program in which no `Deadlock` exists therefore
+has no circle of threads that wait for each other's locks. Nothing is said of threads that wait for messages.
 
 ## Atomic instructions in asm
 
@@ -275,7 +327,7 @@ An instruction that reads or writes memory atomically has the contract of one fu
 `foundation::atomic`, its order included, and takes the same claim. Where an instruction set makes
 one ordering stronger than its name says, the contract does not. `pause`-like hints have no contract.
 Pairs such as `ldxr` and `stxr`, stores that bypass the cache, and atomic accesses to parts of a location
-have no declaration.
+have no declaration, so asm code cannot use them.
 
 ## Existing rules this chapter would revise
 
@@ -287,5 +339,4 @@ have no declaration.
 | `perm.root` | the table gains `Spawn` and `Deadlock`; a root has `duplicate` |
 | `static.class`, `static.mut`, `static.mut.acquire` | as `static.shared.class` and `static.mut.shared` say |
 | `fn.entry.roots` | `main` may list `&mut Suspend`; a defined `extern fn` may take a root by value, a new one at each call |
-| `foreign.thread`, `foreign.thread.current` | Proverb code starts threads, and `thread.current` is one more way for a `Current` to exist |
 | chapter 12 | threads, `Mutex`, atomics and reference counting leave the list of what is deferred |

@@ -1,0 +1,21 @@
+{
+  "question": "Can a job of a simulation ask for a process of its own?",
+  "spec": [
+    "sim.check",
+    "sim.world"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sim;\nuse std::test::TestResult;\n\nfn restart_everything() needs(&Process) {}\n\n#[test]\nfn starts() -> TestResult {\n    sim::check(1000, |world| {\n        world.machine(\"shop\", || needs(&Process) { restart_everything() });\n        sim::expect(true)\n    })\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0151: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Process"
+  }
+}

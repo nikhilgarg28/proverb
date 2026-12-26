@@ -1,0 +1,13 @@
+{
+  "question": "Can the end of a user's block send a message?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::Scope;\nuse std::sync::Sender;\n\n#[derive(Logical)]\npub struct Entry {}\n\npub struct Announced { out: Sender<u32> }\nimpl Scope for Announced {\n    type Key = Entry;\n    type Inside<k: Entry> = ();\n    type Held<k: Entry> = ();\n    type ExitNeeds = ();\n    type ExitNeedsMut = Suspend;\n    logic fn entered<k: Entry>(s: ModelOf<Announced>, x: ()) -> Prop { true }\n    fn enter(&self) -> (k: Entry, x: ()) gives((), @(Self::entered<k>(self, x))) { (Entry {}, ()) }\n    fn exit<k: Entry>(&self) needs((), &mut Suspend) { self.out.send(0).ok(); }\n}\n\nfn work(a: &Announced) -> u32 needs(&mut Suspend) { using a { 7 } }\n"
+  }
+}

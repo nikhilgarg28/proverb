@@ -1,0 +1,13 @@
+{
+  "question": "Does the second thread get `None` while the first has a `static mut`?",
+  "spec": [
+    "static.mut.shared"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::spawn;\n\nstatic mut POOL: u32 = 0;\n\nfn once() -> bool needs(&Globals) {\n    let Some(mut cell) = POOL.acquire() else { return false; };\n    cell.get_mut() += 1;\n    POOL.release(cell);\n    true\n}\n\nfn twice() -> (bool, bool) needs(&Spawn, &mut Suspend, &Abort, globals: &mut Globals) {\n    let own = globals.duplicate();\n    let other = spawn([own] || once() # (&own)).or_abort();\n    let here = once();\n    (other.join(), here)\n}\n"
+  }
+}

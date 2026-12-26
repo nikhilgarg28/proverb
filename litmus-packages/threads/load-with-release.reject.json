@@ -1,0 +1,17 @@
+{
+  "question": "Can a load be a release?",
+  "spec": [
+    "mach.atomic"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Atomic, Release};\n\nfn read(hits: &Atomic<u64>) -> u64 { hits.load(Release) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "LoadOrder"
+  }
+}

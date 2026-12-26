@@ -1,0 +1,17 @@
+{
+  "question": "Can a function change a number that it is lent with `&`?",
+  "spec": [
+    "types.borrow.still"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn count(hits: &u64) { hits = hits.wrapping_add(1); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "hits"
+  }
+}

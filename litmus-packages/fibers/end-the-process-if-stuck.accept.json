@@ -1,0 +1,13 @@
+{
+  "question": "Can a program give its fibers ten seconds to stop, and then end itself?",
+  "spec": [
+    "cancel.abort"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\nuse std::task::abort_after;\nuse std::time::Duration;\n\nfn serve() needs(&mut Suspend, &Schedule, &Clock, &Abort, &Spawn) {\n    using fiber::group() as mut g {\n        g.spawn(|| ()).or_abort();\n        using abort_after(Duration::secs(10)) as w {\n            g.cancel();\n            g.wait();\n        }\n    }\n}\n"
+  }
+}

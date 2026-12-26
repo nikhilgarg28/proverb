@@ -1,0 +1,44 @@
+# How do threads share memory?
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** threads, atomics, locks, shared globals, and atomic instructions in asm code
+- **Rules:** `types.borrow.still`, `types.class.send`, `thread.start`, `thread.current`, `thread.join`, `perm.root.duplicate`, `static.shared`, `types.owner.circle`, `std.lock.block`, `std.lock.order`, `asm.instr.atomic`
+
+## Question
+
+Is [RFC 0134](../design/rfcs/0134-threads-and-shared-memory.md) accepted, with chapter 134 and the
+examples in `litmus-packages/threads/`? It settles the native threads of [threads.md](threads.md).
+
+## Log
+
+### 2026-12-25 and 26, answered by the owner one at a time
+
+1. `&x` always means that `x` doesn't change. A lock or an atomic in a struct is a handle to a block of its own.
+2. All orders from the start. One that is too weak is a compile error where the structure is written.
+3. `Send` is on by default, and there is no `Sync`.
+4. `Current<t>` is the right to do what has to happen on thread `t`.
+5. A thread must be joined. There is no `detach`.
+6. An abort on any thread ends the process.
+7. A thread has the permissions that its job owns, each made by `duplicate`, or lent until the join. `Abort`, `Heap` and the others
+   aren't `Copy`; RFC 0137, which made them so, was withdrawn.
+8. The right to start a thread is `Spawn`.
+9. `Thread<R>` and `ScopedThread<k, R>` are two types with two functions, and `spawn` is no special function.
+10. A lock is taken by a `using` block, or by `acquire` and `release`.
+11. Nothing in the block can wait. What may wait with a lock held needs `&Deadlock`.
+12. Lock order: both at once, an inner lock of the outer type, or a field `MayLock<B>`. Ranks may be added later.
+13. No type owns itself through a shared handle to something that changes. Hidden types say what they keep, with `Keeps<..>`.
+14. Globals may be atomics, locks, `Once`, `Lazy`, structs of these, and `ThreadLocal<T>`.
+15. An atomic instruction in asm promises what one call of std does.
+
+### 2026-12-26, found while the rules were written
+
+The owner hasn't seen these four before the pull request:
+
+1. `try_lock` keeps its caller from waiting too, and `try_acquire` needs `&Deadlock`. Otherwise two threads that each
+   got one lock without waiting could wait for the other's.
+2. `lock_in` is refused where the inner type leads back to the outer one, as in a list whose links each hold a lock.
+   Two threads could otherwise take two such locks in opposite order.
+3. The check for circles is narrower than first shown. It needs a handle that is shared and one that is open to change, so a chain of locks with one
+   owner each is accepted.
+4. `Send` and `Current<t>` are defined in this RFC. RFC 0115 has them too and will refer to these.
