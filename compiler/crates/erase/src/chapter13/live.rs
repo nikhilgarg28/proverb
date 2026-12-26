@@ -966,6 +966,12 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
     pub fn start_from(&mut self, logic: Option<CheckedLogicEnv>) {
         self.checker.start_from(logic);
     }
+
+    /// Get ready for the next edit
+    /// ([`c::check::FillingSession::prepare`]).
+    pub fn prepare(&mut self, st: &mut Store) {
+        self.checker.prepare(st);
+    }
 }
 
 impl<C> LiveSession<C> {

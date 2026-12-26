@@ -8212,6 +8212,14 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         }
     }
 
+    /// Find now which rows of the last program name which. The first edit
+    /// that needs it would do it otherwise.
+    pub fn prepare(&mut self, st: &mut Store) {
+        if let Some(library) = self.library {
+            self.session.prepare(st, library);
+        }
+    }
+
     /// The logic that elaborating the next revision left
     /// ([`super::kernel::Admission::logic`]). What it has checked is not
     /// checked again, if the program declares the same.
@@ -8935,6 +8943,22 @@ impl Placement {
 }
 
 impl Session {
+    /// See [`FillingSession::prepare`].
+    fn prepare(&mut self, st: &mut Store, library: &super::kernel::LibraryKernel) {
+        let (Some(base), Some(old)) = (&mut self.runtime, &self.previous) else {
+            return;
+        };
+        base.named.get_or_init(|| NamedFunctions::of(&base.program));
+        if base.naming.is_none()
+            && old.same_store(st)
+            && let Some(pinned) = library.prefix(st, &base.program)
+        {
+            let known = library.places();
+            let naming = Naming::of(st, known, pinned, base.revision(), &old.solutions);
+            base.naming = Some(naming);
+        }
+    }
+
     /// Check the declarations alone that an edit touches, and those that lead
     /// to one that says something else. None leaves the revision to the
     /// ordinary check, also to report what is wrong with a declaration. The
