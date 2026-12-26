@@ -5255,25 +5255,24 @@ pub(crate) fn elaborate_program_over<'b>(
     // what each definition uses, for the search for cycles and for the order
     let ready: Vec<Definition> = p.definitions.iter().cloned().collect();
     let uses = definition_uses(&ready, &pending, schedule.threads);
-    logical_cycles(
-        st,
-        env,
-        &p,
-        &pending,
-        &uses,
-        &deciders,
-        &propositions,
-        &sites,
-    )?;
+    let open = Open {
+        ready: &ready,
+        pending: &pending,
+        uses,
+        deciders,
+        propositions,
+        sigs,
+    };
+    logical_cycles(st, env, &p, &open, &sites)?;
     // A cycle is told through the definitions that the program writes.
     sites.extend(restated_sites);
-    let late = late_inductives(&p, &pending, &deciders, &propositions, base);
+    let late = late_inductives(&p, &open, base);
     let mut logic = None;
     if !p.snaps.is_empty()
-        || !pending.is_empty()
-        || !deciders.is_empty()
-        || !sigs.is_empty()
-        || !propositions.is_empty()
+        || !open.pending.is_empty()
+        || !open.deciders.is_empty()
+        || !open.sigs.is_empty()
+        || !open.propositions.is_empty()
     {
         let sources = Sources {
             sites: &sites,
@@ -5282,14 +5281,7 @@ pub(crate) fn elaborate_program_over<'b>(
         logic = Some(fill_definitions(
             st,
             &mut p,
-            Open {
-                ready: &ready,
-                pending: &pending,
-                uses,
-                deciders,
-                propositions,
-                sigs,
-            },
+            open,
             library,
             env,
             &sources,
@@ -5542,13 +5534,13 @@ fn owned<'a, S: std::borrow::Borrow<str> + Ord>(
 /// The batch's inductive types that name a definition, its own or the
 /// library's, or such a type: each is admitted after the definitions
 /// before it (`core.syntax.decls`). The others come first, as before.
-fn late_inductives(
-    p: &c::Program,
-    pending: &[Pending],
-    deciders: &[PendingDecider],
-    propositions: &[props::PendingProp],
-    library: &c::Program,
-) -> BTreeSet<String> {
+fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTreeSet<String> {
+    let Open {
+        pending,
+        deciders,
+        propositions,
+        ..
+    } = open;
     let mut defined: BTreeSet<&str> = p.definitions.iter().map(|d| d.name.as_str()).collect();
     let declared: Vec<String> = propositions.iter().flat_map(|d| d.names()).collect();
     defined.extend(declared.iter().map(String::as_str));
@@ -6611,18 +6603,22 @@ fn logical_cycles(
     st: &Store,
     env: &Env,
     p: &c::Program,
-    pending: &[Pending],
-    uses: &[BTreeSet<&str>],
-    deciders: &[PendingDecider],
-    propositions: &[props::PendingProp],
+    open: &Open<'_>,
     sites: &BTreeMap<String, (u32, t::NodeId)>,
 ) -> R<()> {
+    let Open {
+        pending,
+        uses,
+        deciders,
+        propositions,
+        ..
+    } = open;
     // each definition of this batch and where it is written
     let mut defs: Vec<Dependent<'_>> = vec![];
     for d in p.definitions.iter() {
         defs.push((d.name.as_str(), sites.get(&d.name).copied()));
     }
-    for d in pending {
+    for d in pending.iter() {
         defs.push((d.name.as_str(), Some((d.file, d.node))));
     }
     // what those that `uses` does not cover use
