@@ -4493,7 +4493,10 @@ def logicFormCases (P : Program) : List TraitCase :=
     match lower snaps L names [] (.lam shape (.app (c "List.Nil") M)), lower snaps L names [] (.pi shape (listTy M)) with
     | .ok v, .ok t => { name := "shown_model", type := closePi types t, value := closeLam types v }
     | _, _ => { name := "shown_model", type := .sort 0, value := .sort 0 }
-  let structs := [wrapDecl, shown]
+  -- `struct Marked<T> { b: bool }`
+  let marked : StructDecl := { name := "Marked", typeParams := [{ name := "T" }], fields := [("b", .bool)], plain := true }
+  let markedOf (T : Ty) : Ty := .named "Marked" [T] [] []
+  let structs := [wrapDecl, shown, marked]
   let shownOf (T : Ty) : Ty := .named "Shown" [T] [] []
   let P := { P with structs, definitions := P.definitions ++ [shownDef] }.withSnapshots
   let as (A : KTm) (form : Form KTm KTy) : Ty := .logical (.ty A) form
@@ -4526,7 +4529,24 @@ def logicFormCases (P : Program) : List TraitCase :=
   let snapT := as (.var "T") (.snap T)
   let moves (name : String) (from_ to : Ty) (expect : String) : TraitCase :=
     { base with name, sig := { params := [("x", .val, from_)], ret := .owned to }, body := .ret (.copy (loc "x")) [], expect }
-  [ same "one model twice" (as nat (.model (wrapOf usize))) (as nat (.model (wrapOf usize))),
+  -- `impl<T> Flag for X`, for each of `heads`, by the function `model_get<T>(x: &X) -> bool`
+  let heads (name : String) (heads : List Ty) (expect : String := "ok") : TraitCase :=
+    let get (i : Nat) := s!"model_get{i}"
+    let numbered := heads.zipIdx
+    { base with
+      name, expect
+      impls := numbered.map fun (ty, i) =>
+        { name := s!"flag_model{i}", typeParams := [{ name := "T" }], ty, trait := "Flag", witness := star
+          assocTys := [("Out", .bool)], members := [("get", get i)] }
+      fns := ("pair_get", pairGetSig) ::
+        numbered.map fun (ty, i) => (get i, { typeParams := [{ name := "T" }], params := [("x", .shr, ty)], ret := .owned .bool })
+      bodies := ("pair_get", pairGetBody) :: numbered.map fun (_, i) => (get i, retBool true) }
+  let modelOf (X : Ty) : Ty := as (modelImage P X) (.model X)
+  [ heads "an implementation for the model of a generic struct" [modelOf (wrapOf T)],
+    heads "two implementations for the model of a generic struct" [modelOf (wrapOf T), modelOf (wrapOf T)] "core.check.trait",
+    heads "implementations for the model and the snapshot type of a parameter in lists"
+      [list (.var (modelName "T")) (.model T), list (.var "T") (.snap T)],
+    same "one model twice" (as nat (.model (wrapOf usize))) (as nat (.model (wrapOf usize))),
     same "models of two types" (as nat (.model (wrapOf usize))) (as nat (.model (wrapOf u64))) other,
     same "a type's model and its snapshot type" (as nat (.model (wrapOf u8))) (as nat (.snap (wrapOf u8))) other,
     same "a model and the type that it is to proofs" (as nat (.model (wrapOf u8))) logicalNat other,
@@ -4555,10 +4575,10 @@ def logicFormCases (P : Program) : List TraitCase :=
       (.ptr (list (image P (.tuple [logicalNat, logicalNat])) (.parts [.plain, .plain]))),
     at_ "a list of a parameter's models at a type that declares its own" (.ptr (list (.var (modelName "T")) (.model T))) (shownOf u8)
       (.ptr (list (listTy nat) (.parts [.plain]))),
-    -- a value is of the type that it is to proofs, a pointer's target is not
+    -- a value is of the type that it is to proofs, a type's argument is not
     moves "a value of a type of the logic at another form" (as nat (.model (wrapOf u8))) logicalNat "ok",
-    moves "a pointer to a type of the logic at another form" (.ptr (as nat (.model (wrapOf u8)))) (.ptr logicalNat) "core.check.return",
-    moves "a pointer to a type of the logic at a form written in another way" (.ptr (as nat (.model u8))) (.ptr logicalNat) "ok" ]
+    moves "a struct of a type of the logic at another form" (markedOf (as nat (.model (wrapOf u8)))) (markedOf logicalNat) "core.check.return",
+    moves "a struct of a type of the logic at a form written in another way" (markedOf (as nat (.model u8))) (markedOf logicalNat) "ok" ]
 
 /-- What no term is known for differs from type to type (`unknownOf`). A
 function gives a value of a type about its type argument, and another takes

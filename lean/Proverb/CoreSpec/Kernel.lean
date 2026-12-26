@@ -5295,7 +5295,20 @@ partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
   | .named n ps _ _, .named m Ts _ _ => if n == m then unifyTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
   | .externFn ps r, .externFn Ts R => unifyTys vars σ (r :: ps) (R :: Ts)
+  | .logical A f, .logical B g => if A == B then unifyForms vars σ [f] [g] else none
   | p, T => if p == T then some σ else none
+
+/-- `unifyTy` on the forms of types of the logic, pairwise. -/
+partial def unifyForms (vars : List String) (σ : List (String × Ty)) :
+    List (Form KTm KTy) → List (Form KTm KTy) → Option (List (String × Ty))
+  | [], [] => some σ
+  | f :: fs, g :: gs => do
+    let σ ← match f, g with
+      | .snap p, .snap T | .model p, .model T | .self p, .self T => unifyTy vars σ p T
+      | .parts fs, .parts gs => unifyForms vars σ fs gs
+      | f, g => if f == g then some σ else none
+    unifyForms vars σ fs gs
+  | _, _ => none
 
 partial def unifyTys (vars : List String) (σ : List (String × Ty)) :
     List Ty → List Ty → Option (List (String × Ty))

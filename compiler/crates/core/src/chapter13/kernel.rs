@@ -3096,7 +3096,23 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
             unify_ty(vars, s, r, q)?;
             unify_tys(vars, s, ps, ts)
         }
+        (Ty::Logical { ty: p, form: f }, Ty::Logical { ty: t, form: g }) if p == t => {
+            unify_form(vars, s, f, g)
+        }
         _ => (a == b).then_some(()),
+    }
+}
+
+/// [`unify_ty`] on the forms of two types of the logic (`Kernel.unifyForms`).
+fn unify_form(vars: &[String], s: &mut Vec<(String, Ty)>, f: &Form, g: &Form) -> Option<()> {
+    match (f, g) {
+        (Form::Snap { ty: p }, Form::Snap { ty: t })
+        | (Form::Model { ty: p }, Form::Model { ty: t })
+        | (Form::Itself { ty: p }, Form::Itself { ty: t }) => unify_ty(vars, s, p, t),
+        (Form::Parts { forms: fs }, Form::Parts { forms: gs }) if fs.len() == gs.len() => {
+            (fs.iter().zip(gs)).try_for_each(|(f, g)| unify_form(vars, s, f, g))
+        }
+        _ => (f == g).then_some(()),
     }
 }
 

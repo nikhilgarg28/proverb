@@ -278,6 +278,10 @@ impl c::exact::Declarations for Declared<'_, '_> {
                 let r#type = c::terms::mk::var(st, name);
                 c::Ty::logical(c::LogicalTy::Ty { r#type })
             }
+            (c::Ty::Logical { ty, form }, _) => c::Ty::Logical {
+                ty: ty.clone(),
+                form: self.normal_form(st, form),
+            },
             _ => t.clone(),
         }
     }
