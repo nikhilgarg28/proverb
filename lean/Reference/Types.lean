@@ -1723,9 +1723,8 @@ def modeTy (w : World) (sc : TyScope) (n : Nat) : Mode × Ty :=
   else (.val, readTy w sc n)
 
 /-- A contract entry of type `()`, by value or borrowed (`fn.contract.unit`):
-its mode, or none for any other entry. A conditional entry is not one. -/
+its mode, or none for any other entry. -/
 def unitNeed (f : SFile) (entry : Nat) : Option Mode := do
-  if f.has entry "If" then none
   let reference := f.child entry "RefType"
   let tuple ← f.child (reference.getD entry) "TupleType"
   let tuple := f.unparenthesized tuple

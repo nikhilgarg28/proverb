@@ -291,7 +291,6 @@ pub struct NeedSlot {
     pub label: Option<String>,
     pub span: Span,
     pub proof: bool,
-    pub conditional: bool,
     /// Index in FnSig::contract_tys. Absent for proof entries and for
     /// entries whose type could not be lowered by this stage.
     pub permission: Option<usize>,
@@ -5849,7 +5848,7 @@ fn function(
                 .map(move |(position, entry)| (clause, position, entry))
         })
         .filter_map(|(clause, position, entry)| {
-            if entry.proof_annotation().is_some() || entry.child(K::If).is_some() {
+            if entry.proof_annotation().is_some() {
                 return None;
             }
             let annotation = entry.children().find(|n| is_type_node(n.kind()))?;
@@ -5876,7 +5875,6 @@ fn function(
             label: entry.child(K::Ident).map(|l| l.text(text).to_owned()),
             span: entry.span(),
             proof: entry.proof_annotation().is_some(),
-            conditional: entry.child(K::If).is_some(),
             permission: contract_tys.iter().position(|e| e.node == entry.index()),
         })
         .collect();

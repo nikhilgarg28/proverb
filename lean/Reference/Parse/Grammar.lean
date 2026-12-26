@@ -786,7 +786,7 @@ partial def contract : P Unit := do
     if (← at_ "Mut") && (← nth 1) == "Ident" && (← nth 2) == "Colon" then bump
     if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
     ty
-    if ← eat "If" then expr
+    if ← at_ "If" then fail OLD_SPELLING (← tok 0).start
     discard <| close m "ContractItem"
   discard <| close m kind
 
