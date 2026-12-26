@@ -221,3 +221,115 @@ fn a_block_goes_back_to_no_allocator() {
         refused(&format!("{WORD}{free}"), "P0290", text);
     }
 }
+
+const STATIC: &str = r#"
+use foundation::corp::Fresh;
+use foundation::mem::{aligned, Loc};
+use std::mem::{MemBlock, StaticCell, INLINE};
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+"#;
+
+/// A block in a `static mut` lends its bytes in a `using` block or gives them
+/// out raw, and has them back before the static takes the next caller
+/// (`mem.block.raw`).
+#[test]
+fn a_static_block_gives_its_bytes_out_and_takes_them_back() {
+    let main = r#"
+use std::perm::Globals;
+
+static mut PAGE: MemBlock<4, 4> = MemBlock::UNINIT;
+
+fn lent(x: u32) -> u32 needs(&Heap, &Globals, &Abort) {
+    let Some(mut cell) = PAGE.acquire() else { std::ops::abort() };
+    let r = using<a> &mut cell.get_mut() as p { through<a, 4, INLINE>(p, x) };
+    PAGE.release(cell);
+    r
+}
+
+fn raw(x: u32) -> u32 needs(&Heap, &Globals, &Abort) {
+    let Some(cell) = PAGE.acquire() else { std::ops::abort() };
+    let (a, q) = MemBlock::into_raw(cell);
+    let _here: @(a === PAGE.loc()) = _;
+    let r = through<a, 4, INLINE>(q, x);
+    PAGE.release(MemBlock<4, 4>::from_raw<a>(q));
+    r
+}
+
+fn main() -> u32 needs(Heap, Globals, Abort) {
+    lent(10).wrapping_add(raw(20)).wrapping_add(lent(12))
+}
+"#;
+    runs(&format!("{WORD}{main}"));
+}
+
+/// The bytes of a block with none have no address of their own, and an
+/// alignment that is no power of two is none: no program that lends either is
+/// built, also where only the caller of generic code chose the block
+/// (`mem.block.uninit`).
+#[test]
+fn a_block_without_bytes_is_not_lent() {
+    let lend = "fn lend<const N: usize>(page: &mut MemBlock<N, 16>) {\n    \
+                using<_a> &mut page as _p { let _some: @(N > 0) = _; }\n}\n";
+    let programs = [
+        // chosen by the caller of code for every size
+        format!(
+            "static mut NONE: MemBlock<0, 16> = MemBlock::UNINIT;\n{lend}\
+             fn main() needs(Globals, Abort) {{\n    \
+             let Some(mut cell) = NONE.acquire() else {{ abort() }};\n    \
+             lend(&mut cell.get_mut());\n    NONE.release(cell);\n}}"
+        ),
+        // called by nothing
+        "fn odd(page: &mut MemBlock<0, 16>) { using<_a> &mut page as _p { } }\nfn main() {}"
+            .to_string(),
+        // given out raw
+        "static mut NONE: MemBlock<0, 16> = MemBlock::UNINIT;\n\
+         fn main() needs(Globals, Abort) {\n    \
+         let Some(cell) = NONE.acquire() else { abort() };\n    \
+         let (a, q) = MemBlock::into_raw(cell);\n    \
+         let _here: @(a === NONE.loc()) = _;\n    \
+         NONE.release(MemBlock<0, 16>::from_raw<a>(q));\n}"
+            .to_string(),
+    ];
+    for program in programs {
+        refused(&format!("{STATIC}{program}"), "P0901", "has no bytes");
+    }
+}
+
+/// A block becomes a stored one only if it is all of the storage and aligned
+/// as that is.
+#[test]
+fn only_a_whole_aligned_block_becomes_a_stored_one() {
+    refused(
+        &format!(
+            "{STATIC}fn bytes(cell: StaticCell<MemBlock<10, 16>>) -> (a: Loc, q: Ptr<u8>)\n    \
+             gives(Fresh<a, 10, 16, INLINE>)\n{{ MemBlock::into_raw(cell) }}\nfn main() {{}}"
+        ),
+        "P0312",
+        "",
+    );
+    let back = |n: u32, aligned: &str| {
+        format!(
+            "{STATIC}fn back<a: Loc>(q: Ptr<u8>, block: Fresh<a, {n}, 16, INLINE>, \
+             at: @(q.loc() === a){aligned}) -> StaticCell<MemBlock<{n}, 16>> {{\n    \
+             MemBlock<{n}, 16>::from_raw<a>(q)\n}}\nfn main() {{}}"
+        )
+    };
+    refused(&back(10, ", on: @(aligned(a, 16))"), "P0312", "");
+    refused(&back(64, ""), "P0312", "");
+}
+
+/// The loader places a static at a multiple of a page at most
+/// (`static.align`).
+#[test]
+fn a_static_is_aligned_to_at_most_a_page() {
+    let text = "a static is aligned to at most 4096";
+    let page = "static mut PAGE: MemBlock<8192, 8192> = MemBlock::UNINIT;\nfn main() {}";
+    refused(&format!("{STATIC}{page}"), "P0901", text);
+    refused(
+        "#[repr(align(8192))]\n#[derive(Literal)]\nstruct Page { first: u8 }\n\
+         static PAGE: Page = Page { first: 0 };\nfn main() {}",
+        "P0901",
+        text,
+    );
+}

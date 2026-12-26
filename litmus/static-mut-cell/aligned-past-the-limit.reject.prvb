@@ -1,0 +1,8 @@
+//~ question: May a static mut be aligned to more than the target guarantees for a static?
+//~ spec: static.align
+//~ rfc: 0128
+
+use std::mem::MemBlock;
+
+static mut PAGE: MemBlock<8192, 8192> = MemBlock::UNINIT; //~ error[P0901]: a static is aligned to at most 4096
+//~ if-run: `into_raw` proves that the page is aligned to 8192, which is false where the loader placed it
