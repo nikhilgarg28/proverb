@@ -1,7 +1,8 @@
 /-
-The sequential machine model of RFC 0082: memory blocks with ghost
+The machine model of RFC 0082: memory blocks with ghost
 records, Corps and their books, the step and adequacy theorems, `Place`
-and `via`, and the Heap with its worked example.
+and `via`, and the Heap with its worked example. Then several threads (RFC
+0134): the race theorem, what a Corp shows for it, and their joint memory.
 -/
 import Proverb.Machine.Charter
 import Proverb.Machine.Doubled
@@ -26,3 +27,7 @@ import Proverb.Machine.ByteHeap
 import Proverb.Machine.Owns
 import Proverb.Machine.GhostCast
 import Proverb.Machine.Example
+import Proverb.Machine.Race
+import Proverb.Machine.RaceExamples
+import Proverb.Machine.Apart
+import Proverb.Machine.Threads
