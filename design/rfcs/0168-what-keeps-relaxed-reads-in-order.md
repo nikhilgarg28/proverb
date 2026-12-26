@@ -76,7 +76,7 @@ They say nothing about RISC-V, POWER or the newer `ldadd` instructions.
 | Rule | Examples |
 |---|---|
 | `mach.thread` | `litmus-packages/threads/shared-counter.accept.json`, `litmus-packages/threads/spawn-and-join.accept.json` |
-| `mod.prelude` | `litmus-packages/threads/generic-code-takes-a-local-handle.accept.json`, `litmus-packages/threads/generic-code-without-the-mark.reject.json` |
+| `mod.prelude` | `litmus-packages/threads/send-needs-no-import.accept.json`, `litmus-packages/threads/send-is-hidden-by-a-declaration.reject.json` |
 | `asm.instr.atomic` | `litmus-packages/threads/asm-exchange.accept.json`, `litmus-packages/threads/asm-half-of-an-atomic.reject.json` |
 
 As with RFC 0163, no example can show the new sentences on order: they say which results a run may have, not which programs
