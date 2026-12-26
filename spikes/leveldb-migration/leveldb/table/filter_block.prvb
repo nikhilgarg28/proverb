@@ -37,21 +37,21 @@ import c "filter_policy_c.h" {
 #[derive(!Discard)]
 pub struct FilterBlockBuilder {
     /// The keys for the next filter, one after the other, and where each starts.
-    keys: Vec<u8>,
-    starts: Vec<usize>,
+    keys: Vec<u8, Malloc>,
+    starts: Vec<usize, Malloc>,
     /// The filters so far, and where each starts.
     filters: Own<cxx_string>,
-    offsets: Vec<u32>,
+    offsets: Vec<u32, Malloc>,
 }
 
 /// Gives the memory of a vector back.
-fn end<T>(v: Vec<T>) {
+fn end<T>(v: Vec<T, Malloc>) {
     let mut v = v;
     v.clear();
     v.deinit();
 }
 
-pub extern fn filter_builder_new() -> Box<FilterBlockBuilder> needs(&Heap, &Abort) {
+pub extern fn filter_builder_new() -> Box<FilterBlockBuilder, Malloc> needs(&Heap, &Abort) {
     Box::new(
         FilterBlockBuilder {
             keys: Vec::new(),
@@ -62,7 +62,7 @@ pub extern fn filter_builder_new() -> Box<FilterBlockBuilder> needs(&Heap, &Abor
     )
 }
 
-pub extern fn filter_builder_free(b: Box<FilterBlockBuilder>) {
+pub extern fn filter_builder_free(b: Box<FilterBlockBuilder, Malloc>) {
     let FilterBlockBuilder { keys, starts, filters, offsets } = b.into_inner();
     end(keys);
     end(starts);

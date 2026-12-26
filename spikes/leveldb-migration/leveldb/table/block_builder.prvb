@@ -12,25 +12,25 @@ pub struct BlockBuilder {
     interval: usize,
     /// Entries since the last restart point.
     counter: usize,
-    buffer: Vec<u8>,
-    restarts: Vec<u32>,
-    last_key: Vec<u8>,
+    buffer: Vec<u8, Malloc>,
+    restarts: Vec<u32, Malloc>,
+    last_key: Vec<u8, Malloc>,
 }
 
 /// Gives the memory of a vector back.
-fn end<T>(v: Vec<T>) {
+fn end<T>(v: Vec<T, Malloc>) {
     let mut v = v;
     v.clear();
     v.deinit();
 }
 
-fn append(to: &mut Vec<u8>, from: &[u8]) needs(&Heap, &Abort) {
+fn append(to: &mut Vec<u8, Malloc>, from: &[u8]) needs(&Heap, &Abort) {
     if to.extend_from_slice(&from).is_err() {
         abort();
     }
 }
 
-fn put_varint32(to: &mut Vec<u8>, v: u32) needs(&Heap, &Abort) {
+fn put_varint32(to: &mut Vec<u8, Malloc>, v: u32) needs(&Heap, &Abort) {
     let mut rest = v;
     while rest >= 128 {
         to.push(u8::truncate(rest) | 128);
@@ -39,8 +39,8 @@ fn put_varint32(to: &mut Vec<u8>, v: u32) needs(&Heap, &Abort) {
     to.push(u8::truncate(rest));
 }
 
-pub extern fn block_builder_new(interval: usize) -> Box<BlockBuilder> needs(&Heap, &Abort) {
-    let mut restarts: Vec<u32> = Vec::new();
+pub extern fn block_builder_new(interval: usize) -> Box<BlockBuilder, Malloc> needs(&Heap, &Abort) {
+    let mut restarts: Vec<u32, Malloc> = Vec::new();
     // the first entry starts at 0 and is written in full
     restarts.push(0);
     Box::new(
@@ -54,7 +54,7 @@ pub extern fn block_builder_new(interval: usize) -> Box<BlockBuilder> needs(&Hea
     )
 }
 
-pub extern fn block_builder_free(b: Box<BlockBuilder>) {
+pub extern fn block_builder_free(b: Box<BlockBuilder, Malloc>) {
     let BlockBuilder { interval: _, counter: _, buffer, restarts, last_key } = b.into_inner();
     end(buffer);
     end(restarts);
@@ -109,7 +109,7 @@ pub extern fn block_builder_is_empty(b: &BlockBuilder) -> bool {
     b.buffer.len() == 0
 }
 
-fn put_fixed32(to: &mut Vec<u8>, v: u32) needs(&Heap, &Abort) {
+fn put_fixed32(to: &mut Vec<u8, Malloc>, v: u32) needs(&Heap, &Abort) {
     to.push(u8::truncate(v));
     to.push(u8::truncate(v >> 8));
     to.push(u8::truncate(v >> 16));
