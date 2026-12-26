@@ -1,0 +1,13 @@
+//~ question: May a crate implement a foreign trait for the model of its own type?
+//~ spec: mod.coherence.orphan
+//~ rfc: 0072
+
+use std::logical::{ModelOf, Sum};
+
+struct Mine<T> { v: T }
+
+// `ModelOf<Mine<T>>` is local because `Mine` is
+impl<T> Sum for ModelOf<Mine<T>> {
+    type Output = Nat;
+    logic fn sum(a: Self, b: Self) -> Nat { 0 }
+}
