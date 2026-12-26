@@ -1,7 +1,8 @@
 # Prove `s[n..]` in bounds when the length is stated as `s.len() === N`
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #790
 - **Rules:** `logic.hole.linear.facts`
 
 ## Goal
@@ -36,3 +37,10 @@ and the like as `[n..]`.
 Found when a caller of std's array views stopped at `&empty[0..]`. Compilers
 of 2026-12-24 refuse it too. The work on index bounds takes it up after
 PR 665.
+
+### 2026-12-26, after PR 790
+
+Every refused form above is accepted on main, shared and exclusive, and
+`s[4..]` with `s.len() === 3` is still refused. `array-contracts.prvb` returns
+42 with `[0..]`, `[1..]` and `[3..]` in it too. It keeps its ranges, because
+`slice-of-known-length.prvb` in the same directory now covers the open ones.

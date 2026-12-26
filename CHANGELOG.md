@@ -108,7 +108,7 @@ only the current rules; the history lives here.
   proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
 - A label that nothing names is reported with a warning. Before, it was an error.
 
-### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+### A Corp says who owns each stored value (RFC 0118)
 
 - `trait Corp` gets `owns` and three laws, and a store of a value that may not be
   lost asks that no other claim owns a part of the place (`corp.owns`). A program
@@ -143,6 +143,14 @@ only the current rules; the history lives here.
   implementation, and `extern fn` keeps the C convention.
 
 ## 2026-12-24
+
+### A loop keeps what is known of the fields it does not write (RFC 0125, accepted, being built)
+
+- A join point and a loop list the fields written, such as `p.x`, instead of
+  the whole struct (`core.check.join`, `core.check.loop`, `elab.join`). What is
+  known of `p.y` stays known after a loop that writes only `p.x`
+  (`logic.version`). Before, the loop forgot it, and an `if` carried one fact
+  for each field it had not written.
 
 ### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)
 
