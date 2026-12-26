@@ -705,6 +705,13 @@ mod tests {
         program.ids(&mut Other(u));
         assert_eq!(*program.read(0), body(u, 3));
         assert_eq!(*last.read(0), body(t, 3));
+        // An id has no bit to spare: this one has its highest set.
+        let high = mk::hole(&mut st, 1 << 27);
+        assert!(high.0.0 >> 31 == 1);
+        let mut far = SharedBody::new("h".into(), &body(high, 2));
+        assert_eq!(*far.read(), body(high, 2));
+        far.ids(&mut Other(u));
+        assert_eq!(*far.read(), body(u, 2));
     }
 
     #[test]
