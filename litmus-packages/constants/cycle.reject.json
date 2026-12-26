@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant that needs its own value an error?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const A: usize = B + 1;\nconst B: usize = A;\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`A` needs its own value"
+  }
+}

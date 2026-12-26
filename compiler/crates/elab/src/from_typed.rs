@@ -11437,10 +11437,6 @@ impl<'a> Body<'a> {
         Some(before)
     }
 
-    /// The value of the place `place`, reached through accessor calls,
-    /// copied into a temporary while they are held, then each released,
-    /// innermost first (`elab.accessor-extent`): the read is the smallest
-    /// statement that uses the place.
     /// `p = v` where `p` is reached through an accessor call
     /// (`fn.accessor`): the value is written to the place the accessor
     /// yields, which is released after. Only a type with nothing to drop
@@ -11465,12 +11461,13 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        if matches!(p, c::Place::Field { .. }) {
-            // Clearing a field would leave the accessor's aggregate partial.
-            self.replace_operand(e, place, p, o, Dest::Discard)?;
-        } else {
+        if matches!(p, c::Place::Loc { .. }) {
             self.push(Frame::Clear { p: p.clone() });
             self.write_at(e.node, p, c::RVal::Use { o });
+        } else {
+            // A part, such as a field or an element: clearing it would
+            // leave the place the accessor yields partial.
+            self.replace_operand(e, place, p, o, Dest::Discard)?;
         }
         while self.holds.len() > depth {
             let h = self.holds.pop().expect("a hold above the depth");
@@ -11480,6 +11477,10 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// The value of the place `place`, reached through accessor calls,
+    /// copied into a temporary while they are held, then each released,
+    /// innermost first (`elab.accessor-extent`): the read is the smallest
+    /// statement that uses the place.
     fn read_held(&mut self, e: &t::Expr, mode: t::UseMode, place: &t::Expr) -> R<c::Operand> {
         if mode == t::UseMode::Move {
             return unsupported(e.node, "a move out of the place an accessor yields");

@@ -1,0 +1,12 @@
+{
+  "question": "May a function declare a constant for itself, below its first use?",
+  "spec": [
+    "const.local"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn mix(x: u32) -> u32 {\n    let y = x ^ POLY;\n    const POLY: u32 = 0xEDB8_8320;\n    y ^ POLY\n}\nfn main() -> u32 { mix(7) }\n"
+  }
+}
