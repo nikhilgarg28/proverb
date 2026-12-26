@@ -27,6 +27,14 @@ pub enum Rule {
     AsmReg,
     #[serde(rename = "core.asm.mem")]
     AsmMem,
+    #[serde(rename = "core.asm.mem.at")]
+    AsmMemAt,
+    #[serde(rename = "core.place.ptr")]
+    PlacePtr,
+    #[serde(rename = "core.place.offset")]
+    PlaceOffset,
+    #[serde(rename = "core.rval.addr")]
+    RvalAddr,
     #[serde(rename = "core.any.close")]
     AnyClose,
     #[serde(rename = "core.any.construct")]
@@ -243,6 +251,10 @@ impl Rule {
             Rule::AsmOperand => "asm.operand",
             Rule::AsmReg => "asm.reg",
             Rule::AsmMem => "core.asm.mem",
+            Rule::AsmMemAt => "core.asm.mem.at",
+            Rule::PlacePtr => "core.place.ptr",
+            Rule::PlaceOffset => "core.place.offset",
+            Rule::RvalAddr => "core.rval.addr",
             Rule::AnyClose => "core.any.close",
             Rule::AnyConstruct => "core.any.construct",
             Rule::AnyExit => "core.any.exit",

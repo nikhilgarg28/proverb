@@ -1,0 +1,160 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+#[copy]
+struct Rax {  }
+
+#[plain]
+#[copy]
+struct Rcx {  }
+
+#[plain]
+#[copy]
+struct Carry {  }
+
+#[plain]
+#[copy]
+struct X0 {  }
+
+enum Opt { None, Some(bool) }
+
+#[plain]
+#[copy]
+enum Reg<R, T> { Empty, Full(T) }
+
+#[plain]
+#[copy]
+enum Mem<T: Copy> { Empty, Full(T) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+#[instruction(x86_64, "set {d}, {s}")]
+fn set<R>(d: &mut Reg<R, u64>, s: u64) -> (result: val (); h: Eq.{1} Bool cases final d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
+
+#[instruction(x86_64, "flip {d}")]
+fn flip<R>(d: &mut Reg<R, u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val (); g: Eq.{1} Bool cases final d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
+
+#[instruction(x86_64, "set2 {d}, {e}")]
+fn set2<R, Q>(d: &mut Reg<R, u64>, e: &mut Reg<Q, u64>) -> (result: val ());
+
+#[instruction(x86_64, "store {d}, {s}")]
+fn store(d: &mut Mem<u64>, s: u64) -> (result: val (); h: Eq.{1} Snap(Mem<PSigma.{1, 0} Nat u64.fits>) final d Mem<PSigma.{1, 0} Nat u64.fits>::Full(s));
+
+#[instruction(x86_64, "storew {d}")]
+fn storew(d: &mut Mem<u32>) -> (result: val ());
+
+#[instruction(x86_64, "read {s}")]
+fn read(s: &Mem<u64>) -> (result: val ());
+
+#[instruction(x86_64, "bump {d}")]
+fn bump(d: &mut Mem<u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Mem<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val ());
+
+#[instruction(x86_64, "store2 {d}, {e}")]
+fn store2(d: &mut Mem<u64>, e: &mut Mem<u64>) -> (result: val ());
+
+#[instruction(x86_64, "storex {d}")]
+fn storex(d: &mut Mem<Reg<X0, u64>>) -> (result: val ());
+
+#[instruction(x86_64, "jmp {s}", jump to)]
+fn jmpmem(s: &Mem<u64>) -> (result: val !);
+
+fn plainread(s: u64) -> (result: val ());
+
+fn lend(s: &mut u64) -> (result: &mut u64);
+
+#[instruction(x86_64, "nop")]
+fn nop() -> (result: val ());
+
+#[instruction(x86_64, "jfull {d}, {to}", jump to)]
+fn jfull<R>(d: &Reg<R, u64>) -> (result: val bool; p: (_: @(result === true)) -> Eq.{1} Bool cases d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
+
+#[instruction(x86_64, "jmp {to}", jump to)]
+fn jmp() -> (result: val !);
+
+#[instruction(aarch64, "nop")]
+fn nopa() -> (result: val ());
+
+fn plainfn() -> (result: val ());
+
+fn main(p: &mut u64, s: &mut u64, xs: &[u64; 4]; small: @260446c5, sum: @b1e8ca2f) -> (result: val u64) {
+    var unit: ();
+    var rax: Reg<Rax, u64>;
+    var rcx: Reg<Rcx, u64>;
+    var cf: Reg<Carry, u64>;
+    var x0: Reg<X0, u64>;
+    let q, a = address xs;
+    let r, b = address xs[1; @d09cd077];
+    var at: u64;
+    at := addr q;
+    rax := Reg<Rax, u64>::Full(copy at);
+    asm x86_64 [rax] new [rcx, cf];
+    select rax as Full using Eq.refl.{1} Bool Bool.true as is;
+    unit := read(mem &xs[1; @d09cd077] at copy rax@Full.0 + 8 # sum q r is.0 is (And.left (Eq.{1} Nat (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual r)) (Nat.add (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual q)) (Nat.mul 1 8))) (And (Nat.le (Nat.succ 0) (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual r))) (And (Nat.le (Nat.add (Nat.add (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual r)) 8) 4096) 18446744073709551616) ((_: Nat.le (Nat.succ 0) 8) -> And (Nat.le 4096 (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual r))) (Eq.{1} Nat (Nat.mod (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual r)) 8) 0)))) b));
+    clear unit;
+    end asm [rax, rcx, cf];
+    return (1u64)
+}
+
+@1412448b := Eq.{1} Snap(Reg<PSigma.{1, 0} Nat u64.fits>) Reg<PSigma.{1, 0} Nat u64.fits>::Full(Ptr.virtual #1) Reg<PSigma.{1, 0} Nat u64.fits>::Full(#0)
+@6d33726a := Nat.mod (PSigma.fst.{1, 0} Nat u64.fits #1) 18446744073709551616
+@730684f0 := Eq.{1} Nat @6d33726a (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual #2))
+@6cdccb1e := (_: @1412448b) -> @730684f0
+@690eaa05 := (_: PSigma.{1, 0} Nat u64.fits) -> @6cdccb1e
+@260446c5 := (_: Ptr) -> @690eaa05
+@05e604b8 := Eq.{1} Snap(Reg<PSigma.{1, 0} Nat u64.fits>) Reg<PSigma.{1, 0} Nat u64.fits>::Full(Ptr.virtual #2) Reg<PSigma.{1, 0} Nat u64.fits>::Full(#0)
+@d2a400f7 := Eq.{1} Nat (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual #2)) (Nat.add (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual #3)) 8)
+@240fe32e := Nat.mod (Nat.add (PSigma.fst.{1, 0} Nat u64.fits #2) 8) 18446744073709551616
+@5fc76556 := Eq.{1} Nat @240fe32e (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual #3))
+@0cbc9227 := (_: @d2a400f7) -> @5fc76556
+@592a6f80 := (_: @05e604b8) -> @0cbc9227
+@2d0d8a17 := (_: PSigma.{1, 0} Nat u64.fits) -> @592a6f80
+@567d91b3 := (_: Ptr) -> @2d0d8a17
+@b1e8ca2f := (_: Ptr) -> @567d91b3
+@60cf0b7e := fun _: Nat.le 2 (Nat.add 2 #0) => Nat.le.step 2 (Nat.add 2 #1) #0
+@4f22a492 := fun _: Nat => @60cf0b7e
+@d09cd077 := Nat.rec.{0} (fun _: Nat => Nat.le 2 (Nat.add 2 #0)) (Nat.le.refl 2) @4f22a492 2

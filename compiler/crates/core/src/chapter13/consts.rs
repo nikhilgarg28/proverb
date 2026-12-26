@@ -84,7 +84,7 @@ fn right_side<'t>(r: &'t RVal, f: Visit<'_, 't>) {
             f(Written::Ty(ty));
             operand(o, f);
         }
-        RVal::Term { .. } | RVal::Len { .. } => {}
+        RVal::Term { .. } | RVal::Len { .. } | RVal::Addr { .. } => {}
     }
 }
 
@@ -105,6 +105,7 @@ pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
+            | Stmt::Address { rest, .. }
             | Stmt::SelectVal { rest, .. }
             | Stmt::Asm { rest, .. }
             | Stmt::EndAsm { rest, .. }

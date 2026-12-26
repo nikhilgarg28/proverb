@@ -4081,6 +4081,15 @@ def stepWay (P : Program) (T : Ty) : RProj KTm → Option (KTm × List KTy)
        .ty (eq (c "Nat") (apps (c "Nat.mod") [way, alignOf P U]) (.nat 0))])
   | _ => none
 
+/-- A type that is known to have no bytes (`core.place.ptr`): a logical one, a
+tuple or a struct of only such. A block of memory that is counted in bytes
+has none of its own fields. -/
+partial def knownEmpty (P : Program) (T : Ty) : Bool :=
+  let T := normTy P T
+  T.isLogical || ((memoryOf P T).isNone && match fieldsOf P T with
+    | some fs => fs.all (knownEmpty P ·.2)
+    | none => false)
+
 /-- `Logic.addressFacts` for a place of `n` bytes that is aligned to `a`. -/
 def addressFactsAt (n a q : KTm) (named : List (KTm × Option (List KTm))) (ways : List KTm) : Option KTy :=
   let add (a b : KTm) := apps (c "Nat.add") [a, b]
@@ -4107,7 +4116,9 @@ def addressFacts (P : Program) (T : Ty) (content : Option KTm) (q : KTm)
           let (E, R, _, _) ← seqParts P T
           pure (listLen E (seqList E R (← content)))
       pure (apps (c "Nat.mul") [len, sizeOf P U], alignOf P U)
-    | none => pure (sizeOf P T, if (memoryOf P T).isSome then .nat 1 else alignOf P T)
+    | none => do
+      guard !(knownEmpty P T)
+      pure (sizeOf P T, if (memoryOf P T).isSome then .nat 1 else alignOf P T)
   addressFactsAt n a q named (← ways.mapM fun
     | .ty A => some A
     | _ => none)

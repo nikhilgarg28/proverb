@@ -416,6 +416,9 @@ pub fn place(st: &Store, p: &Place) -> String {
         Place::Loc { x } => x.clone(),
         Place::Stat { x } => format!("static {x}"),
         Place::Field { p, f } => format!("{}.{f}", place(st, p)),
+        Place::ElemAt { p, index, proof } => {
+            format!("{}[{}; {}]", place(st, p), term(st, index), term(st, proof))
+        }
         Place::Elem { p, index, proof } => {
             format!(
                 "{}[{}; {}]",
@@ -485,13 +488,24 @@ fn arg(st: &Store, a: &Arg) -> String {
         ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
         Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
-        Arg::Mem { m, p } => {
-            let mode = match m {
-                Mode::Val => "",
-                Mode::Shr => "&",
-                Mode::Mut => "&mut ",
+        Arg::Mem { m, p } => format!("mem {}{}", mode(*m), place(st, p)),
+        Arg::MemAt { m, p, at } => {
+            let index = at
+                .index
+                .as_ref()
+                .map_or_else(String::new, |(i, k)| format!(" + {} * {k}", operand(st, i)));
+            let disp = match at.disp {
+                0 => String::new(),
+                n if n < 0 => format!(" - {}", n.unsigned_abs()),
+                n => format!(" + {n}"),
             };
-            format!("mem {mode}{}", place(st, p))
+            format!(
+                "mem {}{} at {}{index}{disp} # {}",
+                mode(*m),
+                place(st, p),
+                operand(st, &at.base),
+                term(st, &at.proof)
+            )
         }
     }
 }
@@ -626,6 +640,7 @@ pub fn rval(st: &Store, r: &RVal) -> String {
             commas(proofs.iter().map(|x| term(st, x))),
             ty(st, t)
         ),
+        RVal::Addr { q } => format!("addr {q}"),
         RVal::Len { p } => format!("len(&{})", place(st, p)),
         RVal::Replace { p, o } => format!("replace(&mut {}, {})", place(st, p), operand(st, o)),
         RVal::AnyMk {
@@ -760,6 +775,9 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 rest,
             ),
             Stmt::EndAsm { gone, rest } => (format!("end asm [{}];", gone.join(", ")), rest),
+            Stmt::Address { q, h, p, rest } => {
+                (format!("let {q}, {h} = address {};", place(st, p)), rest)
+            }
             Stmt::Select {
                 p,
                 v,

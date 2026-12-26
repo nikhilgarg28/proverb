@@ -105,6 +105,8 @@ fn jmpmem(s: &Mem<u64>) -> (result: val !);
 
 fn plainread(s: u64) -> (result: val ());
 
+fn lend(s: &mut u64) -> (result: &mut u64);
+
 #[instruction(x86_64, "nop")]
 fn nop() -> (result: val ()) {
     return (())

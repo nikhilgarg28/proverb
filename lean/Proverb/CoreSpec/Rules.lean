@@ -167,7 +167,7 @@ def NamedAround (S : State Tm LT) (e : RPlace Tm × String) (rp : RPlace Tm) (re
   e ∈ S.ptrs ∧ e.1.root = rp.root ∧ ∃ front, rp.path = front ++ rest ∧ Forall₂ (SameStep K S) e.1.path front
 
 /-- A place that has an address (`core.place.ptr`): no register, no payload,
-no type without bytes, and no tuple that may be a tuple of places. `lent`
+and no tuple that may be a tuple of places. `lent`
 says that the root is a parameter or a name that an accessor gave. -/
 def hasAddress (root : CTy Tm LT) (rp : RPlace Tm) (T : CTy Tm LT) (lent : Bool) : Bool :=
   (D.register root).isNone && (D.register T).isNone && !T.isLogical &&
@@ -734,7 +734,7 @@ def Free (S : State Tm LT) (x : String) (h : Hold Tm LT) : Prop :=
   (∀ e ∈ S.held, e.1.root ≠ .loc x) ∧ (h.entered = true → h.exited = true)
 
 def State.dropHold (S : State Tm LT) (x : String) : State Tm LT :=
-  { S with locals := S.locals.filter (·.1 ≠ x), holds := S.holds.filter (·.name ≠ x) }
+  { S.removeLocal x with holds := S.holds.filter (·.name ≠ x) }
 
 /-- `core.check.release`: `release x -> (zs)` ends the hold `x` and leaves
 the state given. A hold of a path by `&mut` gives the held content back to

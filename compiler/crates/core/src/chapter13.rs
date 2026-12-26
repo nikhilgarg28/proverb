@@ -477,6 +477,13 @@ pub enum Place {
         index: Box<Operand>,
         proof: Tm,
     },
+    /// `p[t; h]`: an index that is a term, so the place exists in proofs and
+    /// as an operand in memory only (`core.place.ptr`).
+    ElemAt {
+        p: Box<Place>,
+        index: Tm,
+        proof: Tm,
+    },
     Range {
         p: Box<Place>,
         lo: Box<Operand>,
@@ -558,6 +565,28 @@ pub enum Arg {
         m: Mode,
         p: Place,
     },
+    /// `mem p at t # h` and with `&` and `&mut`: the place `p` at an address
+    /// that registers hold (`core.asm.mem.at`).
+    MemAt {
+        m: Mode,
+        p: Place,
+        #[serde(rename = "at_")]
+        at: MemAddr,
+    },
+}
+
+/// `b + i * c + n # h` (`core.asm.mem.at`): `base` and the index are what
+/// registers hold, `u64`s; `proof` shows that the sum modulo `2^64` is the
+/// address of the place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemAddr {
+    pub base: Operand,
+    #[serde(default)]
+    pub index: Option<(Operand, u64)>,
+    #[serde(default)]
+    pub disp: i64,
+    pub proof: Tm,
 }
 
 /// The parts of a shared tuple of places: a place, or a tuple of parts with
@@ -733,6 +762,11 @@ pub enum RVal {
     Len {
         p: Place,
     },
+    /// `addr q`, the virtual address of the place that `q` is named for
+    /// (`core.rval.addr`).
+    Addr {
+        q: String,
+    },
     /// `replace(&mut p, o)`: the value at `p`, which `o` then replaces
     /// (`core.check.replace`).
     Replace {
@@ -896,6 +930,14 @@ pub enum Stmt {
         v: String,
         proof: Tm,
         h: String,
+        rest: Box<Stmt>,
+    },
+    /// `let q, h = address p; s`: `q` is the pointer of the place `p`, and
+    /// `h` what is known of its address (`core.place.ptr`).
+    Address {
+        q: String,
+        h: String,
+        p: Place,
         rest: Box<Stmt>,
     },
     /// `select o as V(x..) using t as h; s`, by value: `t` fixes that the

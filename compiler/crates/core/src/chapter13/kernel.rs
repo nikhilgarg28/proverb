@@ -787,6 +787,27 @@ pub fn nat_op(st: &mut Store, op: &str, a: Tm, b: Tm) -> Tm {
     apps(st, f, [a, b])
 }
 
+/// `a % b = 0` on `Nat`.
+fn multiple(st: &mut Store, a: Tm, b: Tm) -> Tm {
+    let (rest, zero, number) = (nat_op(st, "Nat.mod", a, b), nat(st, 0), c(st, "Nat", &[]));
+    eq(st, number, rest, zero)
+}
+
+const U8: Ty = Ty::Int {
+    width: 8,
+    signed: false,
+    size: false,
+};
+
+/// The type of the elements of an array or a slice (`Kernel.elementOf`).
+fn element_of(t: &Ty) -> Option<Ty> {
+    match t {
+        Ty::Array { elem, .. } | Ty::Slice { elem } => Some((**elem).clone()),
+        Ty::Str => Some(U8),
+        _ => None,
+    }
+}
+
 /// `!p`, which is `p -> False`.
 pub fn not_prop(st: &mut Store, p: Tm) -> Tm {
     let f = c(st, "False", &[]);
@@ -7647,6 +7668,190 @@ impl<'p> Kernel<'p> {
             return None;
         };
         (d.in_memory && d.union && nothing.is_empty() && *x == q.name).then(|| (held.clone(), &**v))
+    }
+
+    // -- Addresses (`core.place.ptr`) ---------------------------------------
+
+    /// `q.addr()`, the virtual address of the pointer `q`, a `u64`
+    /// (`Logic.virtual`).
+    pub fn virtual_address(&self, st: &mut Store, q: Tm) -> Tm {
+        let f = c(st, "Ptr.virtual", &[]);
+        app(st, f, q)
+    }
+
+    /// That address as a number (`Kernel.virtualOf`).
+    fn address_number(&self, st: &mut Store, q: Tm) -> Tm {
+        let v = self.virtual_address(st, q);
+        int_model_of(st, 64, false, v)
+    }
+
+    /// `Ptr`, the type of a pointer in logic.
+    pub fn ptr_ty(&self, st: &mut Store) -> LogicalTy {
+        LogicalTy::Ty {
+            r#type: c(st, "Ptr", &[]),
+        }
+    }
+
+    /// `size_of<T>()` or `align_of<T>()`.
+    fn layout_part(&self, st: &mut Store, part: &str, t: &Ty) -> Tm {
+        let max = mk::nat(st, super::layout::max_size(self.usize()));
+        let l = self.layout(st, t);
+        let f = c(st, part, &[]);
+        apps(st, f, [max, l])
+    }
+
+    fn size_of(&self, st: &mut Store, t: &Ty) -> Tm {
+        self.layout_part(st, "Layout.size", t)
+    }
+
+    fn align_of(&self, st: &mut Store, t: &Ty) -> Tm {
+        self.layout_part(st, "Layout.align", t)
+    }
+
+    /// The way of one step out of a value of type `t`, in bytes, with what
+    /// is known of it (`core.place.offset`, `Kernel.stepWay`). A field's
+    /// offset is an opaque function of the layouts of the fields that take
+    /// bytes, in order, and of the field's number among them: nothing
+    /// evaluates it.
+    pub fn step_way(&self, st: &mut Store, t: &Ty, j: &RProj) -> Option<(Tm, Vec<Tm>)> {
+        let t = self.norm_ty(st, t);
+        match j {
+            RProj::Elem(i) | RProj::Range(i, _) => {
+                let size = self.size_of(st, &element_of(&t)?);
+                Some((nat_op(st, "Nat.mul", *i, size), vec![]))
+            }
+            RProj::Field(f) => {
+                let fields = self.fields_of(st, &t)?;
+                let fields: Vec<_> = fields.iter().filter(|e| !e.1.is_logical()).collect();
+                let k = fields.iter().position(|e| e.0 == *f)?;
+                let max = mk::nat(st, super::layout::max_size(self.usize()));
+                let mut shape = nat(st, 0);
+                for (_, u) in &fields {
+                    let l = self.layout(st, u);
+                    let add = c(st, "Offset.field", &[]);
+                    shape = apps(st, add, [max, shape, l]);
+                }
+                let k_ = nat(st, k as u128);
+                let of = c(st, "Offset.of", &[]);
+                let way = apps(st, of, [shape, k_]);
+                let (inner, outer) = (self.size_of(st, &fields[k].1), self.size_of(st, &t));
+                let end = nat_op(st, "Nat.add", way, inner);
+                let inside = nat_le(st, end, outer);
+                let align = self.align_of(st, &fields[k].1);
+                let aligned = multiple(st, way, align);
+                Some((way, vec![inside, aligned]))
+            }
+            RProj::Payload(_) | RProj::Any => None,
+        }
+    }
+
+    /// A type that is known to have no bytes (`core.place.ptr`,
+    /// `Kernel.knownEmpty`): a logical one, a tuple or a struct of only such.
+    /// A block of memory that is counted in bytes has none of its own fields.
+    fn known_empty(&self, st: &mut Store, t: &Ty) -> bool {
+        let t = self.norm_ty(st, t);
+        if t.is_logical() {
+            return true;
+        }
+        self.memory(st, &t).is_none()
+            && self
+                .fields_of(st, &t)
+                .is_some_and(|fields| fields.iter().all(|(_, u)| self.known_empty(st, u)))
+    }
+
+    /// What is known of the address of the pointer `q` of a place of type
+    /// `t` and, for a slice, the content `content` (`core.place.ptr`,
+    /// `Kernel.addressFacts`), as one conjunction to the right: for each of
+    /// the pointers `named` for the same place that they are equal, for one
+    /// around it the way from there; then the bounds and the alignment; then
+    /// the facts `ways` of the ways.
+    pub fn address_facts(
+        &self,
+        st: &mut Store,
+        t: &Ty,
+        content: Option<Tm>,
+        q: Tm,
+        named: &[(Tm, Option<Vec<Tm>>)],
+        ways: Vec<Tm>,
+    ) -> Option<LogicalTy> {
+        let t = self.norm_ty(st, t);
+        let (n, a) = match element_of(&t) {
+            Some(u) => {
+                let len = match &t {
+                    Ty::Array { len, .. } => len_term(st, len),
+                    _ => {
+                        let (e, r, _, _) = self.seq_parts(st, &t)?;
+                        let xs = seq_list(st, e, r, content?);
+                        list_len(st, e, xs)
+                    }
+                };
+                let size = self.size_of(st, &u);
+                (nat_op(st, "Nat.mul", len, size), self.align_of(st, &u))
+            }
+            None if self.known_empty(st, &t) => return None,
+            None => {
+                let align = match self.memory(st, &t) {
+                    Some(_) => nat(st, 1),
+                    None => self.align_of(st, &t),
+                };
+                (self.size_of(st, &t), align)
+            }
+        };
+        let at = self.address_number(st, q);
+        let (ptr, number) = (c(st, "Ptr", &[]), c(st, "Nat", &[]));
+        let mut facts = vec![];
+        for (r, way) in named {
+            facts.push(match way {
+                None => eq(st, ptr, q, *r),
+                Some(ks) => {
+                    let mut sum = self.address_number(st, *r);
+                    for k in ks {
+                        sum = nat_op(st, "Nat.add", sum, *k);
+                    }
+                    eq(st, number, at, sum)
+                }
+            });
+        }
+        let (zero, page) = (nat(st, 0), nat(st, 4096));
+        facts.push(nat_lt(st, zero, at));
+        let end = nat_op(st, "Nat.add", at, n);
+        let end = nat_op(st, "Nat.add", end, page);
+        let top = nat(st, 1 << 64);
+        facts.push(nat_le(st, end, top));
+        let some = nat_lt(st, zero, n);
+        let (past, aligned) = (nat_le(st, page, at), multiple(st, at, a));
+        let mapped = and_prop(st, past, aligned);
+        facts.push(mk::pi(st, some, mapped));
+        facts.extend(ways);
+        let mut facts = facts.into_iter().rev();
+        let last = facts.next()?;
+        Some(prop(facts.fold(last, |rest, a| and_prop(st, a, rest))))
+    }
+
+    /// `@((b + i * c + n) mod 2^64 === q.addr())`, with a negative `n`
+    /// counted as `2^64 + n` (`core.asm.mem.at`, `Logic.addressIs`).
+    pub fn address_is(
+        &self,
+        st: &mut Store,
+        base: Tm,
+        index: Option<(Tm, u64)>,
+        disp: i64,
+        q: Tm,
+    ) -> LogicalTy {
+        let mut sum = base;
+        if let Some((i, k)) = index {
+            let k = nat(st, k.into());
+            let i = nat_op(st, "Nat.mul", i, k);
+            sum = nat_op(st, "Nat.add", sum, i);
+        }
+        if disp != 0 {
+            let n = nat(st, (disp as u64).into());
+            sum = nat_op(st, "Nat.add", sum, n);
+        }
+        let (top, number) = (nat(st, 1 << 64), c(st, "Nat", &[]));
+        let sum = nat_op(st, "Nat.mod", sum, top);
+        let at = self.address_number(st, q);
+        prop(eq(st, number, sum, at))
     }
 
     pub(super) fn functions(&self) -> &Functions<'p> {

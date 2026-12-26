@@ -167,7 +167,7 @@ partial def needs : Stmt KTm KTy → List Need
   | .join _ _ _ body s | .loop _ _ _ _ _ _ body s => needs body ++ needs s
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .openAny _ _ _ _ s | .select _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
-  | .release _ _ s | .asm _ _ _ s | .endAsm _ s => needs s
+  | .release _ _ s | .address _ _ _ s | .asm _ _ _ s | .endAsm _ s => needs s
   | .labels ls s => (ls.flatMap fun l => needs l.2) ++ needs s
   | .branch r _ a s => rvalNeeds r ++ needs a ++ needs s
   | .goto r a => rvalNeeds r ++ needs a

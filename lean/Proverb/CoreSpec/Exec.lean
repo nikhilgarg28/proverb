@@ -1933,7 +1933,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some A := K.addressFacts T c.asWhole (K.var q)
         (named.map fun e => (e.1, e.2.map (·.map Prod.fst)))
         (named.flatMap fun e => (e.2.getD []).flatMap Prod.snd)
-      | throw (err "core.place.ptr" "the size of the place is not known")
+      | throw (err "core.place.ptr" "the place has no bytes, or its size is not known")
     inRest <| checkStmt sig J { S.addLogic [(q, Q), (h, A)] with
       ptrs := S.ptrs ++ [(rp, q)]
       located := if p.located then q :: S.located else S.located } s

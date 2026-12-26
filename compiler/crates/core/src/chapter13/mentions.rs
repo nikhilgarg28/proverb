@@ -37,6 +37,7 @@ impl Place {
             Place::Field { p: q, .. }
             | Place::Payload { p: q, .. }
             | Place::AnyPayload { p: q } => q.mentions(p),
+            Place::ElemAt { p: q, index, proof } => q.mentions(p) || p.tm(index) || p.tm(proof),
             Place::Elem { p: q, index, proof } => q.mentions(p) || index.mentions(p) || p.tm(proof),
             Place::Range {
                 p: q,
@@ -62,6 +63,12 @@ fn args(args: &[Arg], p: Is<'_>) -> bool {
     args.iter().any(|a| match a {
         Arg::Val { o } => o.mentions(p),
         Arg::Shr { p: q } | Arg::Mut { p: q } | Arg::Mem { p: q, .. } => q.mentions(p),
+        Arg::MemAt { p: q, at, .. } => {
+            q.mentions(p)
+                || at.base.mentions(p)
+                || at.index.iter().any(|(o, _)| o.mentions(p))
+                || p.tm(&at.proof)
+        }
         Arg::Group { ps, proofs, .. } => {
             ps.iter().any(|q| q.mentions(p)) || proofs.iter().any(|ts| terms(ts, p))
         }
@@ -108,6 +115,7 @@ impl RVal {
             }
             RVal::Array { elems, .. } => elems.iter().any(|o| o.mentions(p)),
             RVal::Len { p: q } => q.mentions(p),
+            RVal::Addr { q } => p.var(q),
             RVal::Replace { p: q, o } => q.mentions(p) || o.mentions(p),
             RVal::AnyMk { logical, o, .. } => terms(logical, p) || o.mentions(p),
         }
@@ -161,6 +169,12 @@ impl Stmt {
                 }
                 Stmt::Pack { p: q, proofs, rest } => {
                     if q.mentions(p) || terms(proofs, p) {
+                        return true;
+                    }
+                    rest
+                }
+                Stmt::Address { p: q, rest, .. } => {
+                    if q.mentions(p) {
                         return true;
                     }
                     rest

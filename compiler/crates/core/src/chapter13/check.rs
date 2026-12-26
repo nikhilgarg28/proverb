@@ -27,8 +27,8 @@ use std::borrow::Cow;
 type TT = super::TmTree;
 use super::kernel::{EnumAt, Inst, Kernel, covers, field_name, final_name, lookup};
 use super::{
-    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
-    Stmt, Target, Tm, Ty, TyParam,
+    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, MemAddr, Mode, Operand, Place, Program,
+    RVal, Stmt, Target, Tm, Ty, TyParam,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv};
 
@@ -110,6 +110,12 @@ fn elem_ty(t: &Ty) -> Option<&Ty> {
         _ => None,
     }
 }
+
+const U64: Ty = Ty::Int {
+    width: 64,
+    signed: false,
+    size: false,
+};
 
 /// The width of an unsigned integer type, which an index has
 /// (`core.check.element`).
@@ -1550,6 +1556,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     ),
                 }
             }
+            Place::ElemAt { .. } => fail!(
+                Rule::PlacePtr,
+                "an index that is a term, in a place that is used"
+            ),
             Place::Elem { p, index, proof } => {
                 let (rp, t, c) = self.place_in(s, p)?;
                 let Content::Whole(w) = *c else {
@@ -2031,8 +2041,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         held.push((rp, Mode::Mut));
                     }
                 }
-                (Some(Arg::Mem { m, p: place }), Some((x, (mode, p)))) if m == mode => {
-                    let (rp, t, c) = self.mem_place(&s, place)?;
+                (
+                    Some(operand @ (Arg::Mem { m, p: place } | Arg::MemAt { m, p: place, .. })),
+                    Some((x, (mode, p))),
+                ) if m == mode => {
+                    let (rp, t, c) = match operand {
+                        Arg::MemAt { at, .. } => self.place_at_address(&s, *m, place, at)?,
+                        _ => self.mem_place(&s, place)?,
+                    };
                     if *m == Mode::Mut {
                         need!(
                             self.can_write(&s, &rp),
@@ -2070,7 +2086,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let e = k.enum_at(self.st, &w);
                     // `MemBefore`
                     let before = match c {
-                        Content::Whole(value) => k.variant(self.st, e.clone(), v, vec![value]),
+                        Content::Whole(value) => k.variant(self.st, e, v, vec![value]),
                         Content::Moved => {
                             let u = self.fresh(&s)?;
                             s = s.add_logic([(u.clone(), k.snap(self.st, &w))]);
@@ -2095,6 +2111,250 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// A place in memory at an address that registers hold
+    /// (`core.asm.mem.at`).
+    fn place_at_address(
+        &mut self,
+        s: &State,
+        m: Mode,
+        p: &Place,
+        at: &MemAddr,
+    ) -> Chk<(RPlace, Ty, Content)> {
+        let (rp, t, c) = self.place_at(s, p)?;
+        self.in_memory(&t)?;
+        self.address_ok(s, &rp, at)?;
+        need!(
+            m == Mode::Mut || self.can_read(s, &rp),
+            Rule::CheckHold,
+            "the place is held by &mut"
+        );
+        Ok((rp, t, c))
+    }
+
+    /// `PlaceAt`: a place whose indices may be terms.
+    fn place_at(&mut self, s: &State, p: &Place) -> Chk<(RPlace, Ty, Content)> {
+        let k = self.k;
+        match p {
+            Place::ElemAt { p, index, proof } => {
+                let (rp, t, c) = self.place_at(s, p)?;
+                let Content::Whole(w) = c else {
+                    return Err(self.no_value(
+                        Rule::CheckElement,
+                        "an element of a place that is not whole",
+                        &t,
+                        &c,
+                    ));
+                };
+                let Some((u, n)) = self.elems(&t, &w) else {
+                    fail!(Rule::CheckElement, "not an array or a slice")
+                };
+                let now = self.nows_here(s, index.holes(self.st))?;
+                let i = index.fill_values(self.st, k.snaps(), &now);
+                let want = k.in_bounds(self.st, &i, &n);
+                let proof = self.bounds_proof(s, proof, &want)?;
+                need!(
+                    k.has_type(self.st, &s.logic, &proof, &want),
+                    Rule::CheckElement,
+                    Cause::IndexProof,
+                    "the index is not shown in bounds"
+                );
+                let part = k.elem(self.st, &t, &w, &i, proof);
+                Ok((rp.push(RProj::Elem(i)), u, Content::Whole(part)))
+            }
+            Place::Field { p, f } if !p.located() => {
+                let (rp, t, c) = self.place_at(s, p)?;
+                let Content::Whole(w) = c else {
+                    fail!(
+                        Rule::SyntaxPlaces,
+                        "the field {f} of a place that is not whole"
+                    )
+                };
+                let Some(fs) = k.fields_of(self.st, &t) else {
+                    fail!(
+                        Rule::SyntaxPlaces,
+                        "a field {f} of a type that has no fields"
+                    )
+                };
+                let Some(u) = lookup(&fs, f.as_str()) else {
+                    fail!(Rule::SyntaxPlaces, "no field {f}")
+                };
+                let j = RProj::Field(f.clone());
+                let named: Vec<&String> = fs
+                    .iter()
+                    .map(|e| &e.0)
+                    .filter(|g| u.mentions(self.st, &field_name(g)))
+                    .collect();
+                let siblings = self.siblings(&w, named);
+                let u = k.subst_ty(self.st, &siblings, u);
+                let part = k.part(self.st, &w, &j);
+                Ok((rp.push(j), u, Content::Whole(part)))
+            }
+            p => self.place(s, p),
+        }
+    }
+
+    /// `NamedAround`: the steps from the place `a` to `b`, if `b` is `a` or
+    /// in it.
+    fn around<'r>(&mut self, s: &State, a: &RPlace, b: &'r RPlace) -> Option<&'r [RProj]> {
+        if a.root != b.root || a.path.len() > b.path.len() {
+            return None;
+        }
+        let (common, rest) = b.path.split_at(a.path.len());
+        let mut same = |a: &Tm, b: &Tm| self.k.same(self.st, &s.logic, a, b);
+        a.path
+            .iter()
+            .zip(common)
+            .all(|e| match e {
+                (RProj::Elem(i), RProj::Elem(j)) => same(i, j),
+                (RProj::Range(a, b), RProj::Range(c, d)) => same(a, c) && same(b, d),
+                (i, j) => i == j,
+            })
+            .then_some(rest)
+    }
+
+    /// `AddressOk`: the address is that of the place `rp`.
+    fn address_ok(&mut self, s: &State, rp: &RPlace, at: &MemAddr) -> Chk<()> {
+        let home = s.home(rp);
+        let mut named = vec![];
+        for e in s.ptrs.iter() {
+            if self.around(s, &e.0, &home).is_some_and(<[_]>::is_empty) {
+                named.push(&e.1);
+            }
+        }
+        need!(
+            !named.is_empty(),
+            Rule::AsmMemAt,
+            "no pointer is named for the place"
+        );
+        let base = self.address_part(s, &at.base)?;
+        let index = match &at.index {
+            None => None,
+            Some((o, k)) => {
+                need!([1, 2, 4, 8, 16].contains(k), Rule::AsmMemAt, "no scale {k}");
+                Some((self.address_part(s, o)?, *k))
+            }
+        };
+        need!(
+            i32::try_from(at.disp).is_ok(),
+            Rule::AsmMemAt,
+            "the constant does not fit in 32 bits"
+        );
+        for q in named {
+            let q = var(self.st, q);
+            let want = self.k.address_is(self.st, base, index, at.disp, q);
+            // a proof that is searched for is one for the first pointer
+            let proof = self.term_here(s, &at.proof, &want)?;
+            if self.k.has_type(self.st, &s.logic, &proof, &want) {
+                return Ok(());
+            }
+        }
+        fail!(
+            Rule::AsmMemAt,
+            "the address is not shown to be that of the place"
+        )
+    }
+
+    /// `NumberOk`: the number of an operand, a `u64` that a register holds.
+    fn address_part(&mut self, s: &State, o: &Operand) -> Chk<Tm> {
+        need!(
+            matches!(o, Operand::Copy { .. }),
+            Rule::AsmMemAt,
+            "a part of an address that is no register"
+        );
+        let (t, v, _) = self.operand(s.clone(), o)?;
+        need!(
+            t == U64,
+            Rule::AsmMemAt,
+            "a part of an address that is no u64"
+        );
+        Ok(self.k.index_model(self.st, 64, &v))
+    }
+
+    /// `let q, h = address p` (`core.place.ptr`): the state after it.
+    fn address(&mut self, mut s: State, q: &str, h: &str, p: &Place) -> Chk<State> {
+        let k = self.k;
+        let (rp, t, c) = self.place_at(&s, p)?;
+        let rp = s.home(&rp);
+        let (root, lent) = match &rp.root {
+            Root::Loc(x) => match s.lookup(x) {
+                Some(l) => (l.ty.clone(), l.access != Access::Owned),
+                None => fail!(Rule::Ctx, "no root of the place"),
+            },
+            Root::Stat(x) => match self.reads.lookup(k, x) {
+                Some(d) => (d.ty.clone(), false),
+                None => fail!(Rule::Ctx, "no root of the place"),
+            },
+        };
+        // the types of the places on the path, each before its step
+        let mut along = Vec::with_capacity(rp.path.len());
+        let mut at = root.clone();
+        for j in &rp.path {
+            let next = self.step_ty(&at, j);
+            along.push(std::mem::replace(&mut at, next));
+        }
+        // a lent tuple is passed as its parts, so it has no place of its own
+        let parts = along
+            .iter()
+            .chain([&at])
+            .all(|t| matches!(t, Ty::Tuple { .. }));
+        need!(
+            k.register(self.st, &root).is_none()
+                && k.register(self.st, &t).is_none()
+                && !t.is_logical()
+                && !rp
+                    .path
+                    .iter()
+                    .any(|j| matches!(j, RProj::Payload(_) | RProj::Any))
+                && !(lent && parts),
+            Rule::PlacePtr,
+            "the place has no address"
+        );
+        need!(
+            !s.has_name(q) && !s.has_name(h) && q != h,
+            Rule::PlacePtr,
+            "the names {q} and {h} are not fresh"
+        );
+        let mut named = vec![];
+        let mut known = vec![];
+        for (at, r) in s.ptrs.iter() {
+            let Some(rest) = self.around(&s, at, &rp) else {
+                continue;
+            };
+            let r = var(self.st, r);
+            if rest.is_empty() {
+                named.push((r, None));
+                continue;
+            }
+            let mut ways = vec![];
+            for (t, j) in along[at.path.len()..].iter().zip(rest) {
+                let Some((way, facts)) = k.step_way(self.st, t, j) else {
+                    fail!(Rule::PlaceOffset, "a step of the place has no way in bytes")
+                };
+                ways.push(way);
+                known.extend(facts);
+            }
+            named.push((r, Some(ways)));
+        }
+        let content = match c {
+            Content::Whole(v) => Some(v),
+            _ => None,
+        };
+        let v = var(self.st, q);
+        let Some(facts) = k.address_facts(self.st, &t, content, v, &named, known) else {
+            fail!(
+                Rule::PlacePtr,
+                "the place has no bytes, or its size is not known"
+            )
+        };
+        let pointer = (q.to_string(), k.ptr_ty(self.st));
+        s = s.add_logic([pointer, (h.to_string(), facts)]);
+        s.ptrs.push((rp, q.to_string()));
+        if p.located() {
+            s.located.push(q.to_string());
+        }
+        Ok(s)
+    }
+
     /// A place of the function's own that an instruction may name in memory
     /// (`core.asm.mem`).
     fn mem_place(&mut self, s: &State, p: &Place) -> Chk<(RPlace, Ty, Content)> {
@@ -2108,22 +2368,28 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::AsmMem,
             "a place in memory that is not one of the function's own"
         );
-        need!(
-            self.k.copy(self.st, &t) && !t.unsized_(),
-            Rule::AsmMem,
-            "a place in memory whose type is not Copy"
-        );
-        need!(
-            self.k.register(self.st, &t).is_none(),
-            Rule::AsmMem,
-            "a register as a place in memory"
-        );
+        self.in_memory(&t)?;
         need!(
             self.can_read(s, &rp),
             Rule::CheckHold,
             "the place is held by &mut"
         );
         Ok((rp, t, c))
+    }
+
+    /// The type of a place that an instruction names in memory.
+    fn in_memory(&mut self, t: &Ty) -> Chk<()> {
+        need!(
+            self.k.copy(self.st, t) && !t.unsized_(),
+            Rule::AsmMem,
+            "a place in memory whose type is not Copy"
+        );
+        need!(
+            self.k.register(self.st, t).is_none(),
+            Rule::AsmMem,
+            "a register as a place in memory"
+        );
+        Ok(())
     }
 
     /// How the place `p`, resolved to `rp` of type `ty`, is written after a
@@ -2625,6 +2891,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::CheckHoldExit,
             "the holds in force differ from those at the join point"
         );
+        need!(
+            sig.base.ptrs.iter().all(|e| s.ptrs.contains(e)),
+            Rule::PlacePtr,
+            "a variable whose pointer is named at the join point has ended"
+        );
         self.record_diffs(
             j,
             Jump {
@@ -2977,6 +3248,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             opened: base.opened.clone(),
             open_params: base.open_params.clone(),
             closed_vars: base.closed_vars.clone(),
+            ptrs: base.ptrs.clone(),
+            located: base.located.clone(),
         })
     }
 
@@ -3469,6 +3742,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     s1,
                 ))
             }
+            RVal::Addr { q } => {
+                need!(
+                    s.ptrs.iter().any(|e| e.1 == *q),
+                    Rule::RvalAddr,
+                    "{q} is named for no place"
+                );
+                need!(
+                    s.located.contains(q),
+                    Rule::RvalAddr,
+                    "{q} is named for a place with an index that is no value"
+                );
+                let q = var(self.st, q);
+                let at = k.virtual_address(self.st, q);
+                Ok((U64, at, s))
+            }
             RVal::Len { p } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
@@ -3809,6 +4097,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
             }
             Place::Elem { p: q, .. }
+            | Place::ElemAt { p: q, .. }
             | Place::Range { p: q, .. }
             | Place::Payload { p: q, .. }
             | Place::AnyPayload { p: q } => self.depended(s, q),
@@ -4608,6 +4897,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
                 Ok(None)
             }
+            Stmt::Address { q, h, p, rest } => Ok(Some((self.address(s, q, h, p)?, rest))),
             Stmt::Select {
                 p,
                 v,
@@ -5532,6 +5822,8 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
             .cloned()
             .collect(),
         closed_vars: sig.closed.clone().into(),
+        ptrs: Shared::default(),
+        located: Shared::default(),
     }
 }
 
@@ -7868,7 +8160,7 @@ fn phantom_decls_ok(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
 /// Only an instruction takes a place in memory (`core.asm.mem`).
 fn no_memory(args: &[Arg]) -> Chk<()> {
     need!(
-        !args.iter().any(|a| matches!(a, Arg::Mem { .. })),
+        !args.iter().any(Arg::in_memory),
         Rule::AsmMem,
         "a place in memory for a function that is no instruction"
     );

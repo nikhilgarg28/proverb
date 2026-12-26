@@ -83,6 +83,11 @@ impl Place {
         match self {
             Place::Loc { .. } | Place::Stat { .. } => {}
             Place::Field { p, .. } | Place::Payload { p, .. } | Place::AnyPayload { p } => p.map(m),
+            Place::ElemAt { p, index, proof } => {
+                p.map(m);
+                *index = m.tm(*index);
+                *proof = m.tm(*proof);
+            }
             Place::Elem { p, index, proof } => {
                 p.map(m);
                 index.map(m);
@@ -122,6 +127,12 @@ fn args(args: &mut [Arg], m: &mut dyn Map) {
         match a {
             Arg::Val { o } => o.map(m),
             Arg::Shr { p } | Arg::Mut { p } | Arg::Mem { p, .. } => p.map(m),
+            Arg::MemAt { p, at, .. } => {
+                p.map(m);
+                at.base.map(m);
+                at.index.iter_mut().for_each(|(o, _)| o.map(m));
+                at.proof = m.tm(at.proof);
+            }
             Arg::Group { ps, proofs, .. } => {
                 ps.iter_mut().for_each(|p| p.map(m));
                 proofs.iter_mut().for_each(|ts| terms(ts, m));
@@ -188,6 +199,7 @@ impl RVal {
                 elems.iter_mut().for_each(|o| o.map(m))
             }
             RVal::Len { p } => p.map(m),
+            RVal::Addr { .. } => {}
             RVal::Replace { p, o } => {
                 p.map(m);
                 o.map(m)
@@ -275,7 +287,8 @@ impl Stmt {
                     rest
                 }
                 Stmt::Asm { rest, .. } | Stmt::EndAsm { rest, .. } => rest,
-                Stmt::Unpack { p, rest }
+                Stmt::Address { p, rest, .. }
+                | Stmt::Unpack { p, rest }
                 | Stmt::Destruct { p, rest }
                 | Stmt::Clear { p, rest }
                 | Stmt::Bind { p, rest, .. } => {
@@ -427,6 +440,7 @@ impl Stmt {
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
+            | Stmt::Address { rest, .. }
             | Stmt::SelectVal { rest, .. }
             | Stmt::Asm { rest, .. }
             | Stmt::EndAsm { rest, .. }

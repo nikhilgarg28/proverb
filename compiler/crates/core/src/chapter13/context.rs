@@ -343,6 +343,13 @@ pub struct State {
     /// the logical variables declared `Closed` (`core.any.witness`).
     pub open_params: Shared<String>,
     pub closed_vars: Shared<String>,
+    /// The pointers named for places, in the order in which they were named
+    /// (`core.place.ptr`), each place through no hold of a path
+    /// ([`State::home`]).
+    pub ptrs: Shared<(RPlace, String)>,
+    /// The pointers among them whose place is found at run time: no index in
+    /// it is a term (`core.rval.addr`).
+    pub located: Shared<String>,
 }
 
 impl State {
@@ -407,13 +414,32 @@ impl State {
 
     pub fn remove_local(mut self, x: &str) -> State {
         self.locals.retain(|e| e.0 != x);
+        let of_x = |p: &RPlace| matches!(&p.root, Root::Loc(y) if y == x);
+        if self.ptrs.iter().any(|e| of_x(&e.0)) {
+            self.ptrs.retain(|e| !of_x(&e.0));
+        }
         self
     }
 
-    pub fn drop_hold(mut self, x: &str) -> State {
-        self.locals.retain(|e| e.0 != x);
-        self.holds.retain(|h| h.name != x);
-        self
+    /// The place that `p` is, past the names that holds of a path gave
+    /// (`core.place.ptr`): a hold's name stands for the place it holds. Holds
+    /// are newest last, and each holds a place of what was there before it.
+    pub fn home(&self, p: &RPlace) -> RPlace {
+        self.holds
+            .iter()
+            .rev()
+            .fold(p.clone(), |p, h| match (&h.kind, &h.held[..], &p.root) {
+                (HoldKind::Path, [(held, _)], Root::Loc(x)) if *x == h.name => {
+                    p.path.iter().fold(held.clone(), |q, j| q.push(j.clone()))
+                }
+                _ => p,
+            })
+    }
+
+    pub fn drop_hold(self, x: &str) -> State {
+        let mut s = self.remove_local(x);
+        s.holds.retain(|h| h.name != x);
+        s
     }
 
     /// Some hold in force keeps the local `x` or a part of it held.

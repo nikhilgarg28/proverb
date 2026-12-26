@@ -98,6 +98,11 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
             | Stmt::Clear { rest, .. }
             | Stmt::Asm { rest, .. }
             | Stmt::EndAsm { rest, .. } => rest,
+            Stmt::Address { q, h, rest, .. } => {
+                f(q);
+                f(h);
+                rest
+            }
             Stmt::Select { h, rest, .. } => {
                 f(h);
                 rest

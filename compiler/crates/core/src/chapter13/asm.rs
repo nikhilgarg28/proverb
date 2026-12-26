@@ -86,12 +86,37 @@ impl<'s> Block<'s> {
                 o: Operand::Const { .. },
             } => true,
             Arg::Mem { p, .. } => p.frame_root().is_some_and(|x| !register(x)),
+            Arg::MemAt { at, .. } => std::iter::once(&at.base)
+                .chain(at.index.iter().map(|(o, _)| o))
+                .all(
+                    |o| matches!(o, Operand::Copy { p } if p.register_root().is_some_and(register)),
+                ),
             _ => false,
         }
     }
 }
 
+impl Arg {
+    /// An operand in memory (`core.asm.mem`), at an address or not.
+    pub fn in_memory(&self) -> bool {
+        matches!(self, Arg::Mem { .. } | Arg::MemAt { .. })
+    }
+}
+
 impl Place {
+    /// The place is found at run time: no index in it is a term.
+    pub fn located(&self) -> bool {
+        match self {
+            Place::Loc { .. } | Place::Stat { .. } => true,
+            Place::ElemAt { .. } => false,
+            Place::Field { p, .. }
+            | Place::Payload { p, .. }
+            | Place::AnyPayload { p }
+            | Place::Elem { p, .. }
+            | Place::Range { p, .. } => p.located(),
+        }
+    }
+
     /// The local whose memory a place is in, or is a part of, at an offset
     /// that is known when the program is compiled (`core.asm.mem`).
     pub fn frame_root(&self) -> Option<&String> {
@@ -267,12 +292,10 @@ impl<'s> Walk<'_, '_, 's> {
                 Rule::AsmInstr,
                 format!("an instruction of {} in asm code for {}", i.arch, b.arch),
             ),
-            (Some(_), Some(_)) if jumps && args.iter().any(|a| matches!(a, Arg::Mem { .. })) => {
-                fault(
-                    Rule::AsmOperand,
-                    "a jump with a place in memory as an operand",
-                )
-            }
+            (Some(_), Some(_)) if jumps && args.iter().any(Arg::in_memory) => fault(
+                Rule::AsmOperand,
+                "a jump with a place in memory as an operand",
+            ),
             (Some(_), Some(b)) if !args.iter().all(|a| b.operand(a)) => fault(
                 Rule::AsmOperand,
                 "an operand is neither a register of the block, what one holds, nor a constant",
@@ -330,6 +353,7 @@ impl<'s> Walk<'_, '_, 's> {
                 | Stmt::Destruct { .. }
                 | Stmt::Pack { .. }
                 | Stmt::Select { .. }
+                | Stmt::Address { .. }
                 | Stmt::Clear { .. }
                 | Stmt::Hold { .. }
                 | Stmt::Labels { .. }
@@ -429,6 +453,7 @@ impl<'s> Walk<'_, '_, 's> {
                 | Stmt::Destruct { rest, .. }
                 | Stmt::Pack { rest, .. }
                 | Stmt::Select { rest, .. }
+                | Stmt::Address { rest, .. }
                 | Stmt::SelectVal { rest, .. }
                 | Stmt::Clear { rest, .. }
                 | Stmt::Enter { rest, .. }

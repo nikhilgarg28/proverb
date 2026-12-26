@@ -21,6 +21,7 @@ fn place_ok(p: &Place) -> bool {
         Place::Loc { .. } => true,
         Place::Stat { .. } => false,
         Place::Field { p, .. } | Place::Payload { p, .. } | Place::AnyPayload { p } => place_ok(p),
+        Place::ElemAt { p, .. } => place_ok(p),
         Place::Elem { p, index, .. } => place_ok(p) && operand_ok(index),
         Place::Range { p, lo, hi, .. } => place_ok(p) && operand_ok(lo) && operand_ok(hi),
     }
@@ -37,7 +38,7 @@ fn operand_ok(o: &Operand) -> bool {
 fn arg_ok(a: &Arg) -> bool {
     match a {
         Arg::Val { o } => operand_ok(o),
-        Arg::Shr { p } | Arg::Mut { p } | Arg::Mem { p, .. } => place_ok(p),
+        Arg::Shr { p } | Arg::Mut { p } | Arg::Mem { p, .. } | Arg::MemAt { p, .. } => place_ok(p),
         Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter().all(place_ok),
     }
 }
@@ -106,6 +107,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
         | RVal::Array { elems: os, .. } => no_static(os.iter().all(operand_ok)),
         RVal::Repeated { o, .. } => no_static(operand_ok(o)),
         RVal::Len { p } => no_static(place_ok(p)),
+        RVal::Addr { .. } => Ok(()),
         RVal::Replace { p, o } => no_static(place_ok(p) && operand_ok(o)),
         RVal::AnyMk { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
@@ -141,6 +143,7 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
         | Stmt::Destruct { p, rest }
         | Stmt::Pack { p, rest, .. }
         | Stmt::Select { p, rest, .. }
+        | Stmt::Address { p, rest, .. }
         | Stmt::Hold { p, rest, .. } => {
             no_static(place_ok(p))?;
             erased_body(k, st, rest)
@@ -212,6 +215,7 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
                 | Stmt::Destruct { rest, .. }
                 | Stmt::Pack { rest, .. }
                 | Stmt::Select { rest, .. }
+                | Stmt::Address { rest, .. }
                 | Stmt::SelectVal { rest, .. }
                 | Stmt::Asm { rest, .. }
                 | Stmt::EndAsm { rest, .. }

@@ -5014,6 +5014,7 @@ def asmFns : List (String × Sig) :=
    ("jmpmem", { params := [("s", .shr, memTy word)], ret := .owned .never
                 instruction := some { arch := "x86_64", text := "jmp {s}", jump := some "to" } }),
    ("plainread", { params := [("s", .val, word)] }),
+   ("lend", { params := [("s", .mut, word)], ret := .places [(true, word)] }),
    ("nop", on "x86_64" "nop" {}),
    ("jfull", { params := [("d", .shr, anyReg)], typeParams := [{ name := "R" }], ret := .owned .bool
                gives := [("p", .ty (.pi (.isBool (v "result") true) (match full "d" with | .ty A => A | _ => c "False")))]
@@ -5173,7 +5174,8 @@ def asmCases : List TraitCase :=
       "the address of one place for another" "core.asm.mem.at",
     behind (setAddr "p" (read "p" "q" "a")) "an address of a place with no pointer" "core.rval.addr",
     behind (.address "q" "a" (.loc "rax") done) "the address of a register" "core.place.ptr",
-    behind (.address "q" "a" (.loc "unit") done) "the address of a place" "ok",
+    behind (.address "q" "a" (.loc "p") done) "the address of a place" "ok",
+    behind (.address "q" "a" (.loc "unit") done) "the address of a place with no bytes" "core.place.ptr",
     behind (.address "q" "q" (.loc "p") done) "one name for a pointer and its facts" "core.place.ptr",
     behind (.address "q" "a" (.loc "p") (.address "r" "b" (.loc "p") (same2 done)))
       "two pointers of one place" "ok",
@@ -5191,6 +5193,13 @@ def asmCases : List TraitCase :=
       "an index that is a term in a place that is read" "core.place.ptr",
     behind (.var "m" word (.address "q" "a" (.loc "m") (.endE "m" (.var "m" word (setAddr "m" done)))))
       "the pointer of a variable that ended" "core.rval.addr",
+    behind (.holdCall "y" { callee := .fn "lend" } [.mut (loc "p")] [] [] []
+        (.address "q" "a" (.loc "y") (setAddr "q" (.release "y" [] done))))
+      "the pointer of a place that an accessor lent" "ok",
+    behind (.holdCall "y" { callee := .fn "lend" } [.mut (loc "p")] [] [] [] (.address "q" "a" (.loc "y")
+        (.release "y" [] (.holdCall "y" { callee := .fn "lend" } [.mut (loc "s")] [] [] []
+          (setAddr "q" (.release "y" [] done))))))
+      "the pointer of a place that an accessor had lent" "core.rval.addr",
     case_ "a register set, changed in a block and read after it"
       (start (open_ (set "rax" "Rax" "h" (flip "rax" "Rax" "h" "g" (.endAsm ["rcx", "cf"] (readRax "g")))))) "ok",
     case_ "a register that goes in with a value"
