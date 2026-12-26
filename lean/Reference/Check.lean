@@ -1737,13 +1737,36 @@ partial def positionalDropped (subs : Array Nat) (parts : List Ty) : B (Option N
   return none
 end
 
+/-- Whether a trait declares its associated type `name` as `Copy`. -/
+def declaresCopyPart (w : World) (owner name : String) : Bool := (w.locate owner).any fun (fi, n) =>
+  let f := w.files[fi]!.src
+  (((f.child n "ItemList").map f.nodes).getD #[]).any fun a =>
+    f.kind a == "TypeItem" && ((f.child a "Ident").map f.text) == some name && (Queries.associatedClass w fi a).1
+
 /-- Whether values of a type are copied rather than moved. -/
 partial def copyTy (t : Ty) : B Bool := do
   match ← shallow t with
   | .int _ | .float _ | .bool | .char | .never | .ptr _ | .fnPtr .. => return true
   | .tuple ts => ts.allM copyTy
   | .array e _ => copyTy e
-  | .adt key _ => return ((← read).w.adts[key]?).any (·.copy)
+  | .adt key args =>
+    let w := (← read).w
+    let some a := w.adts[key]? | return false
+    if !a.copy then return false
+    -- a logical type holds nothing, and may contain itself directly
+    if hasClass w a.file a.node "Logical" then return true
+    -- where each of its parts is, at its arguments (`types.class.copy.param`)
+    let parts := (a.fields.toList.filter (!·.logical)).map (·.ty) ++ a.variants.toList.flatMap (·.2)
+    parts.allM fun part => do
+      let part := part.subst args.toArray
+      match part with
+      | .assoc owner name (receiver :: _) =>
+        if w.lang.get? "model" == some owner || declaresCopyPart w owner name then return true
+        -- what an implementation gives is not looked up here
+        return !(receiver matches .param _ | .assoc ..)
+      | .nat | .logicInt | .prop | .arrow .. | .snap _ | .proof | .any .. => return true
+      | _ => copyTy part
+  | .assoc owner name _ => return declaresCopyPart (← read).w owner name
   | .param i =>
     let cx ← read
     let some g := (← scope).generics[i]? | return false

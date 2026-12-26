@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### `Copy` for generic types (RFC 0162, accepted)
+
+- A generic type that derives `Copy` is `Copy` where its fields are (`types.class.copy.param`), so an `Option<u32>`
+  can be used twice ([chapter 162](spec/162-proposed-copy-for-generic-types.md)).
+
 ### Pointers in memory in asm code (RFC 0158, accepted, not built)
 
 - The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for

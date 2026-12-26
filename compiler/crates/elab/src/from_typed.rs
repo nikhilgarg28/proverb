@@ -1071,6 +1071,38 @@ pub struct IndexPlace {
     pub at: usize,
 }
 
+/// The type a bound of `scope` fixes `t` to, where `t` is an associated type
+/// of one of its parameters (`T: Tr<N = U>`).
+fn at_binding<'a>(scope: &'a [c::TyParam], t: &'a c::Ty) -> &'a c::Ty {
+    let mut t = t;
+    // a binding may lead back to itself
+    for _ in 0..64 {
+        let c::Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            ..
+        } = t
+        else {
+            break;
+        };
+        let Some((c::Ty::Param { name: of }, rest)) = args.split_first() else {
+            break;
+        };
+        let bounds = scope.iter().filter(|q| q.name == *of);
+        let mut fixed = bounds
+            .flat_map(|q| &q.bounds)
+            .filter(|b| b.r#trait == *r#trait && b.args == rest)
+            .flat_map(|b| &b.bindings)
+            .filter(|(n, _)| n == name);
+        match fixed.next() {
+            Some((_, u)) => t = u,
+            None => break,
+        }
+    }
+    t
+}
+
 /// The index parameters of the implementation `i` of a trait.
 fn impl_indices(d: &t::TypedDecl, i: &t::ImplDecl) -> Vec<ImplIndex> {
     let Some(tr) = &i.r#trait else {
@@ -2347,17 +2379,23 @@ impl Env {
     }
 
     /// Core's classes over the declarations as Core has them, under the
-    /// type parameters `scope`; an associated type is not looked through,
-    /// but is `Copy` where its trait declares it so.
-    fn classes<'a>(&'a self, scope: &'a [c::TyParam]) -> c::kernel::Classes<'a> {
-        c::kernel::Classes {
+    /// type parameters `scope`. An associated type is the type a bound
+    /// there fixes it to, and else is `Copy` where its trait declares it so.
+    /// What an implementation gives is not looked up
+    /// (`issues/classes-of-projected-types.md`).
+    fn classes<R>(&self, scope: &[c::TyParam], ask: impl FnOnce(&c::kernel::Classes) -> R) -> R {
+        ask(&c::kernel::Classes {
             structs: &self.adts.0,
             enums: &self.adts.1,
             traits: &self.copy_assocs,
             scope,
-            norm: &|t: &c::Ty| t.clone(),
+            norm: &|t: &c::Ty| at_binding(scope, t).clone(),
             part: &|_, types, _, t| t.subst_types(types),
-        }
+        })
+    }
+
+    fn copy(&self, scope: &[c::TyParam], t: &c::Ty) -> bool {
+        self.classes(scope, |c| c.copy(t))
     }
 
     /// The layout of the run-time type `t` (`mach.value`), that of each type
@@ -2384,7 +2422,7 @@ impl Env {
                 t
             }
             fn phantom(&mut self, t: &c::Ty) -> bool {
-                self.env.classes(&[]).phantom(t)
+                self.env.classes(&[], |c| c.phantom(t))
             }
             // no associated type is read here, so no evidence is either
             fn part(
@@ -3257,8 +3295,7 @@ fn elaborate_with_reads(
                     } =>
                 {
                     let scope = sig.type_params.clone();
-                    let classes = tys.env.classes(&scope);
-                    let copy = |t: &c::Ty| classes.copy(t);
+                    let copy = |t: &c::Ty| tys.env.copy(&scope, t);
                     let (body, prims) = intrinsic_body(st, d.node, f, &mut sig, &copy)?;
                     (Some(body), Origins::default(), prims)
                 }
@@ -11078,7 +11115,7 @@ impl<'a> Body<'a> {
 
     /// Core's plain (`core.ctx`) in this function.
     fn plain(&self, t: &c::Ty) -> bool {
-        self.tys.env.classes(&self.scope).plain(t)
+        self.tys.env.classes(&self.scope, |c| c.plain(t))
     }
 
     /// A struct declared `!Discard`, which only `destruct` takes apart.
@@ -11106,7 +11143,7 @@ impl<'a> Body<'a> {
 
     /// Core's Copy (`core.check.copy`) in this function.
     fn copy(&self, t: &c::Ty) -> bool {
-        self.tys.env.classes(&self.scope).copy(t)
+        self.tys.env.copy(&self.scope, t)
     }
 
     /// Lower a block up to its tail. A borrowed refutable pattern needs
@@ -21647,7 +21684,7 @@ impl<'a> Body<'a> {
                     return unsupported(col.pat.node, "a slice pattern on a slice");
                 };
                 let elem = self.body_ty(col.pat.node, *elem)?;
-                if !self.tys.env.classes(&self.scope).copy(&elem) {
+                if !self.copy(&elem) {
                     return unsupported(
                         col.pat.node,
                         "a slice pattern on an array whose elements are not `Copy`",

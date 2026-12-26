@@ -1,0 +1,9 @@
+//~ question: Is an `Option` of an associated type declared `Copy` itself `Copy`?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+trait Source { type Item: Copy; }
+
+fn twice<S: Source>(m: Option<S::Item>) -> (Option<S::Item>, Option<S::Item>) { (m, m) }
+
+fn main() {}

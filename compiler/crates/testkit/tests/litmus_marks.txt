@@ -1151,6 +1151,15 @@ type-numeric/tuple-arity.reject.prvb:6 P0206: reported
 type-numeric/unsigned-negation.reject.prvb:5 P0206: reported
 type-numeric/zero-counts.reject.prvb:5 P0312: reported
 types-class/class-after-colon.reject.prvb:4 P0017: reported
+types-class/copy-generic-argument.reject.prvb:8 P0310: reported
+types-class/copy-generic-associated.reject.prvb:8 P0310: reported
+types-class/copy-generic-bound.reject.prvb:10 P0225: reported
+types-class/copy-generic-field.reject.prvb:10 P0215: reported
+types-class/copy-generic-linear.reject.prvb:11 P0311: reported
+types-class/copy-generic-own-drop.reject.prvb:5 P0215: reported
+types-class/copy-generic-parameter.reject.prvb:6 P0310: reported
+types-class/copy-generic-permission.reject.prvb:6 P0310: reported
+types-class/copy-generic-union.reject.prvb:11 P0310: reported
 types-class/copy-not-discard.reject.prvb:5 P0215: reported
 types-class/copy-with-drop.reject.prvb:5 P0215: reported
 types-class/evidence-type-args-discard.reject.prvb:8 P0225: reported

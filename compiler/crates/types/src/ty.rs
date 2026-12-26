@@ -599,6 +599,14 @@ pub struct Types<'g> {
 }
 
 impl<'g> Types<'g> {
+    /// These types as they are now, to read.
+    pub(crate) fn view(&self) -> View<'_> {
+        View {
+            global: self.global,
+            local: &self.local,
+        }
+    }
+
     /// The trait value types this body wrote that the declarations do not
     /// hold, with where each is first written.
     pub(crate) fn written_here(&self) -> &[(Ty, FileId, u32)] {
