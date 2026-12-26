@@ -1,0 +1,20 @@
+{
+  "question": "Is `.*` rejected on a place that a `&` parameter names?",
+  "spec": [
+    "ops.deref.std"
+  ],
+  "rfc": "0148",
+  "issue": "issues/deref.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn read(n: &u32) -> u32 { n.* }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a postfix `.*` awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`u32` does not implement `Deref`"
+  }
+}

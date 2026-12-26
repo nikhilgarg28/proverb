@@ -1,0 +1,12 @@
+{
+  "question": "Is the branch of an `if` that is not taken left uncomputed?",
+  "spec": [
+    "const.eval"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const PARTS: u32 = 0;\nconst EACH: u32 = if PARTS > 0 { 100 / PARTS } else { 0 };\nfn each() -> (r: u32) gives(@(r === 0)) { EACH }\nfn main() {}\n"
+  }
+}
