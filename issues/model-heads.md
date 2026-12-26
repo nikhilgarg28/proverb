@@ -31,3 +31,5 @@ alone, which it knows by name.
 - 2026-12-17: ce17d490b built it for the equivalence traits, matched by name in the compiler, with any type arguments (M3 b).
 - 2026-12-24: RFC brought up to date with that. M3 is asked again, and M5 is new: a trial of the general rule showed that `Sum` could not be implemented for a model without it.
 - 2026-12-25 22:57Z: owner accepted RFC 0072, with every choice as recommended: any type arguments (M3 b), and trait arguments too (M5 a).
+- 2026-12-26: a fresh review of the text found no false proof. It asked M6, and the RFC now states what happens with unions, logical structs and generic models.
+- 2026-12-26 02:49Z: owner chose M6 (a): the implementation goes by the type as written.
