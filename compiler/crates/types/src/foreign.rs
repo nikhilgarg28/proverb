@@ -88,12 +88,25 @@ impl<'a> Values<'a> {
             _ => self.scalar(t),
         }
     }
+    fn phantom(&self, t: Ty) -> bool {
+        let Kind::Adt(id, _) = self.sigs.interner.global_kind(t) else {
+            return false;
+        };
+        self.sigs.adts.get(&id).is_some_and(|d| d.phantom)
+    }
     /// Standard C has no 128-bit integer. A pointer is an address and no
     /// right, whatever it points to.
     fn scalar(&self, t: Ty) -> Result<(), String> {
         match self.sigs.interner.global_kind(t) {
             Kind::Int(i) if i.bits(self.sigs.target) <= 64 => Ok(()),
             Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Std(Std::Ptr, _) => Ok(()),
+            // a right beside a value (`foreign.result.right`)
+            Kind::Tuple(parts)
+                if let Some(right) = (self.sigs.interner.global_list(parts).iter())
+                    .find(|part| self.phantom(**part)) =>
+            {
+                Err(format!("foreign code cannot hold `{}`", self.show(*right)))
+            }
             _ => Err(format!("`{}` cannot cross to foreign code", self.show(t))),
         }
     }

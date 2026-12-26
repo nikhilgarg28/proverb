@@ -5305,8 +5305,8 @@ fn main() -> u32 {
     runs_with_c(&w);
 }
 
-/// C keeps a context in a box and lends it to a callback later, and calls functions whose types its header writes out
-/// (`foreign.callback.type`).
+/// C keeps a context in a box and lends it to a callback later, and calls
+/// functions whose types its header writes out (`foreign.callback.type`).
 #[test]
 fn c_keeps_a_context_and_types_its_callbacks() {
     let w = Workspace::new();
@@ -5369,6 +5369,107 @@ fn main() -> u32 needs(Heap, Abort) {
 "#,
     );
     runs_with_c(&w);
+}
+
+/// The structs that a header declares may hold arrays (`foreign.value.struct`).
+/// They cross as C passes them, in registers or in memory, both ways.
+#[test]
+fn structs_of_c_with_arrays_cross_by_value() {
+    let w = Workspace::new();
+    let header = r#"
+#include <stdint.h>
+struct tiny { uint8_t b[3]; };
+struct key { uint8_t bytes[4]; uint32_t n; };
+struct pair { uint64_t w[2]; };
+struct odd { uint16_t a[3]; uint8_t c; uint32_t d[2]; };
+struct grid { uint16_t cell[2][3]; int64_t at; uint8_t *text[2]; };
+struct large { uint8_t b[17]; struct key keys[2]; };
+struct tiny tiny_next(struct tiny t);
+struct key key_next(struct key k, uint32_t by);
+struct pair pair_swap(uint32_t a, struct pair p);
+struct odd odd_next(struct odd o);
+struct grid grid_next(struct grid g);
+uint8_t *grid_text(void);
+uint8_t grid_read(struct grid g);
+struct large large_next(struct large l, struct key k);
+"#;
+    w.write("arrays.h", header);
+    w.write(
+        "c.c",
+        r#"
+#include "arrays.h"
+struct tiny tiny_next(struct tiny t) { t.b[2] += t.b[0]; return t; }
+struct key key_next(struct key k, uint32_t by) { k.bytes[3] += k.bytes[1]; k.n += by; return k; }
+struct pair pair_swap(uint32_t a, struct pair p) {
+    uint64_t t = p.w[0];
+    p.w[0] = p.w[1] + a;
+    p.w[1] = t;
+    return p;
+}
+struct odd odd_next(struct odd o) { o.a[2] += o.c; o.d[1] += o.a[0]; return o; }
+struct grid grid_next(struct grid g) { g.cell[1][2] += g.cell[0][1]; g.at = -g.at; return g; }
+uint8_t *grid_text(void) { static uint8_t text = 7; return &text; }
+uint8_t grid_read(struct grid g) { return *g.text[0] + *g.text[1]; }
+struct large large_next(struct large l, struct key k) {
+    l.b[16] += 1;
+    l.keys[1] = k;
+    return l;
+}
+"#,
+    );
+    let source = r#"import c "arrays.h" {
+    #[derive(Copy)] pub struct tiny { b: [u8; 3] }
+    #[derive(Copy)] pub struct key { bytes: [u8; 4], n: u32 }
+    #[derive(Copy)] pub struct pair { w: [u64; 2] }
+    #[derive(Copy)] pub struct odd { a: [u16; 3], c: u8, d: [u32; 2] }
+    #[derive(Copy)] pub struct grid { cell: [[u16; 3]; 2], at: i64, text: [Ptr<u8>; 2] }
+    #[derive(Copy)] pub struct large { b: [u8; 17], keys: [key; 2] }
+    trusted "adds b[0] to b[2]" fn tiny_next(t: tiny) -> tiny;
+    trusted "adds bytes[1] to bytes[3], and by to n" fn key_next(k: key, by: u32) -> key;
+    trusted "swaps, and adds a to the first" fn pair_swap(a: u32, p: pair) -> pair;
+    trusted "adds c to a[2], and a[0] to d[1]" fn odd_next(o: odd) -> odd;
+    trusted "adds cell[0][1] to cell[1][2], and negates at" fn grid_next(g: grid) -> grid;
+    trusted "the address of a 7" fn grid_text() -> Ptr<u8>;
+    trusted "adds what text points to" fn grid_read(g: grid) -> u8;
+    trusted "adds 1 to b[16], and puts k in keys[1]" fn large_next(l: large, k: key) -> large;
+}
+
+fn main() -> u32 {
+    let t = tiny_next(tiny { b: [1, 2, 3] });
+    let k = key_next(key { bytes: [1, 2, 3, 4], n: 5 }, 6);
+    let p = pair_swap(1, pair { w: [10, 20] });
+    let o = odd_next(odd { a: [1, 2, 3], c: 4, d: [5, 6] });
+    let at = grid_text();
+    let g = grid_next(grid { cell: [[1, 2, 3], [4, 5, 6]], at: 9, text: [at, at] });
+    let l = large_next(large { b: [3; 17], keys: [k, k] }, key { bytes: [9, 8, 7, 6], n: 5 });
+    let first = t.b[0] == 1 && t.b[1] == 2 && t.b[2] == 4;
+    let second = k.bytes[0] == 1 && k.bytes[3] == 6 && k.n == 11;
+    let third = p.w[0] == 21 && p.w[1] == 10;
+    let fourth = o.a[2] == 7 && o.c == 4 && o.d[0] == 5 && o.d[1] == 7;
+    let fifth = g.cell[0][0] == 1 && g.cell[1][2] == 8 && g.at == -9
+        && grid_read(g) == 14;
+    let sixth = l.b[0] == 3 && l.b[16] == 4 && l.keys[0].n == 11 && l.keys[1].bytes[0] == 9
+        && l.keys[1].n == 5;
+    if first && second && third && fourth && fifth && sixth { 42 } else { 1 }
+}
+"#;
+    w.write("main.prvb", source);
+    runs_with_c(&w);
+    // the header has the last word on the length and the element
+    for (c, field) in [
+        ("uint8_t bytes[5]; uint32_t n;", "bytes"),
+        ("int8_t bytes[4]; uint32_t n;", "bytes"),
+        ("uint32_t bytes; uint32_t n;", "bytes"),
+    ] {
+        w.write(
+            "arrays.h",
+            header.replace("uint8_t bytes[4]; uint32_t n;", c),
+        );
+        let bad = w.run(&["check", "main.prvb"]);
+        let shown = text(&bad);
+        assert!(!bad.status.success(), "{c}: {shown}");
+        assert!(shown.contains("P0909") && shown.contains(field), "{shown}");
+    }
 }
 
 /// An object that C makes for Proverb to end (`foreign.own`,
@@ -13096,11 +13197,6 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
 /// listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
-    // arrays in imported structs, and the message for a right
-    let objects = [
-        "imported-struct-with-an-array.accept.json",
-        "right-from-an-export.reject.json",
-    ];
     // floats across the boundary, and literals of bytes
     let results = [
         "c-string-with-a-zero-inside.reject.json",
@@ -13145,10 +13241,10 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "native-two-providers.reject.json",
         "native-without-link.reject.json",
     ];
-    let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
+    let pending = [&results[..], &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        94
+        96
     );
 }
 
