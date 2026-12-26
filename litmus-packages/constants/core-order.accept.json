@@ -1,0 +1,13 @@
+{
+  "question": "Does the core see the value of a constant that is declared later in the source?",
+  "spec": [
+    "core.syntax.const.item",
+    "core.check.const.item"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn f() -> (r: u32) gives(@(r === 6)) { A }\nconst A: u32 = B * 2;\nconst B: u32 = 3;\nfn main() {}\n"
+  }
+}
