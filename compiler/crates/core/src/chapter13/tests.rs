@@ -1432,7 +1432,7 @@ fn scope_program(
     let body = serde_json::json!({"hold": {"x": "held", "exclusive": exclusive, "p": {"loc": {"x": "x"}},
         "apart": [], "rest": {"enter": {
             "v": "v", "f": {"callee": {"fn": {"g": "begin"}}, "indices": [], "types": []},
-            "x": "held", "key": "key", "facts": [],
+            "x": "held", "args": [], "binds": ["key"],
             "rest": {"unpack": {"p": {"loc": {"x": "v"}}, "rest": between(after)}}}}}});
     let sig = |params: serde_json::Value, ret: serde_json::Value| {
         serde_json::json!({
