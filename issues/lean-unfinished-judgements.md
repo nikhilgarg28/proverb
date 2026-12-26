@@ -2,7 +2,7 @@
 
 - **Kind:** task
 - **Status:** closed
-- **Closed by:** the shorter range proofs of PR PRNUM
+- **Closed by:** the shorter range proofs of PR #879
 
 `cargo xtask diff-library` gives Lean's kernel every judgement that checking
 std's bodies rests on. It refuses none. For 13 functions it doesn't finish
