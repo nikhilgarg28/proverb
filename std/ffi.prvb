@@ -87,7 +87,7 @@ impl<T: ?Discard> Foreign<T> {
 pub logic fn ends_at_first_zero(bytes: List<Snap<u8>>) -> bool {
     match bytes {
         List::Nil => false,
-        List::Cons(first, rest) => if decide!(first === snap!(0u8)) {
+        List::Cons(first, rest) => if decide!(first === 0) {
             match rest {
                 List::Nil => true,
                 List::Cons(_, _) => false,

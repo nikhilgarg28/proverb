@@ -396,7 +396,7 @@ def foreignPermissions (w : World) (sc : TyScope) (s : FnSig) : Array Nat := Id.
     (w.lang.get? "start").any (w.fnOf[·]?.any fun i => w.fns[i]!.node == s.node && w.fns[i]!.file == s.file)
   then return #[]
   let roots := ["root.abort", "root.heap", "root.globals"]
-  let given := holdsSealed w s.file ("mem.fresh" :: "share" :: "foreign" :: roots) []
+  let given := holdsSealed w s.file ("mem.fresh" :: "share" :: "foreign" :: "c.str" :: roots) []
   let changed := holdsSealed w s.file ("share" :: roots) []
   let name := (f.child s.node "Ident").getD s.node
   let written := (f.child s.node "Ret").bind fun n =>
