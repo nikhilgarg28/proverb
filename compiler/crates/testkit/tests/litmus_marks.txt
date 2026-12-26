@@ -134,8 +134,7 @@ fn-contract/let-names-no-operation.reject.prvb:11 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:12 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:13 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:14 P0201: reported
-fn-contract/let-names-no-operation.reject.prvb:15 P0201: reported
-fn-contract/let-names-no-operation.reject.prvb:16 P0201: reported
+fn-contract/let-names-no-operation.reject.prvb:15 P0201: wrong: reported on line 11
 fn-contract/let-names-too-many.reject.prvb:13 P0201: reported
 fn-contract/let-names-too-many.reject.prvb:14 P0201: reported
 fn-contract/logical-context-own-candidates.reject.prvb:4 P0230: reported
@@ -555,6 +554,7 @@ logic-hole/known-constructor.reject.prvb:5 P0312: reported
 logic-hole/late-unused-proof-checked.reject.prvb:6 P0312: reported
 logic-hole/linear-65-atoms.reject.prvb:36 P0312: reported
 logic-hole/linear-implies-fact.reject.prvb:5 P0312: reported
+logic-hole/linear-long-sum.reject.prvb:11 P0312: reported
 logic-hole/linear-no-unfold.reject.prvb:7 P0312: reported
 logic-hole/linear-nonlinear.reject.prvb:5 P0312: reported
 logic-hole/linear-omega-shadow.reject.prvb:8 P0312: reported
@@ -1272,10 +1272,10 @@ types-param/param-used-twice.reject.prvb:6 P0310: reported
 types-param/proof-type-arguments.reject.prvb:5 P0300: reported
 types-param/runtime-type-not-logical-param.reject.prvb:5 P0225: reported
 types-primitive/unfixed-number-out-of-i32.reject.prvb:5 P0207: reported
-types-recursive/array-of-itself.reject.prvb:10 P0291: core rejects
+types-recursive/array-of-itself.reject.prvb:10 P0291: reported
 types-recursive/list-wrong-value.reject.prvb:11 P0312: reported
-types-recursive/proof-about-children.reject.prvb:12 P0291: not yet: the snapshot type of this type
-types-recursive/proof-about-length.reject.prvb:14 P0291: core rejects
+types-recursive/proof-about-children.reject.prvb:12 P0291: reported
+types-recursive/proof-about-length.reject.prvb:14 P0291: reported
 types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: a recursive call that is not structural
 types-slice/array-loan-width.reject.prvb:8 P0312: stopped: P0100 on line 5
 types-slice/range-length.reject.prvb:8 P0312: reported
@@ -1382,9 +1382,9 @@ values-match/guard-changes-scrutinee-variant-3.reject.prvb:6 P0243: reported
 values-match/guard-changes-scrutinee-variant-4.reject.prvb:6 P0243: reported
 values-match/guard-changes-scrutinee-variant-5.reject.prvb:7 P0243: reported
 values-match/guard-changes-scrutinee.reject.prvb:9 P0243: reported
-values-match/guard-on-typed-contract-variant-2.reject.prvb:7 P0300: reported
-values-match/guard-on-typed-contract-variant-3.reject.prvb:7 P0300: reported
-values-match/guard-on-typed-contract.reject.prvb:7 P0300: reported
+values-match/guard-on-typed-contract-variant-2.reject.prvb:7 P0017: reported
+values-match/guard-on-typed-contract-variant-3.reject.prvb:7 P0017: reported
+values-match/guard-on-typed-contract.reject.prvb:7 P0017: reported
 values-match/guarded-bool-name-pattern-only.reject.prvb:6 P0200: reported
 values-match/guarded-name-pattern-only.reject.prvb:7 P0200: reported
 values-match/guarded-payload-identity-variant-2.reject.prvb:33 P0300: reported
