@@ -1,0 +1,13 @@
+//~ question: Is `Option<T>` `Copy` in a body that does not know `T: Copy`?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+fn twice<T>(m: Option<T>) -> (Option<T>, Option<T>) {
+    (m, m) //~ error[P0310]: `T` is not known to be `Copy`
+}
+
+fn main() -> u32 {
+    // no matter that `u32` is
+    let (a, _) = twice<u32>(Some(1));
+    match a { Some(n) => n, None => 0 }
+}

@@ -1,0 +1,28 @@
+//~ question: Is an `Option`, a `Result` or a type of the program `Copy` where its arguments are?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+struct Name { id: u32 }
+
+#[derive(Copy)]
+enum Either<A, B> { Left(A), Right(B) }
+
+fn numbers(m: Option<u32>) -> (Option<u32>, Option<u32>) { (m, m) }
+
+fn pointers(m: Option<Ptr<Name>>) -> (Option<Ptr<Name>>, Option<Ptr<Name>>) { (m, m) }
+
+fn nested(m: Result<u32, Option<bool>>) -> (Result<u32, Option<bool>>, Result<u32, Option<bool>>) { (m, m) }
+
+fn own(m: Either<u8, char>) -> (Either<u8, char>, Either<u8, char>) { (m, m) }
+
+// `T: Copy` says it for a parameter.
+fn generic<T: Copy>(m: Option<T>) -> (Option<T>, Option<T>) { (m, m) }
+
+fn main() -> u32 {
+    let (a, b) = numbers(Some(20));
+    let x = match a { Some(n) => n, None => 0 };
+    let y = match b { Some(n) => n, None => 0 };
+    x.wrapping_add(y)
+}
+
+//~ run: main() => 40

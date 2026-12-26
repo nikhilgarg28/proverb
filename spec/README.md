@@ -85,6 +85,7 @@ predate numbered RFCs without changing their status.
 | [149-proposed-asm-borrowed-memory](149-proposed-asm-borrowed-memory.md) | Addresses, and memory behind a borrow as an operand of an instruction (RFC 0149, accepted, not built) |
 | [153-proposed-asm-parts](153-proposed-asm-parts.md) | Parts of registers, and addresses as numbers, as arguments of instructions (RFC 0153, accepted, not built) |
 | [158-proposed-asm-pointers](158-proposed-asm-pointers.md) | Loading a pointer from memory, and taking one out of a register, in asm code (RFC 0158, accepted, not built) |
+| [162-proposed-copy-for-generic-types](162-proposed-copy-for-generic-types.md) | A generic type is `Copy` where its fields are, `Option` and `Result` included (RFC 0162, proposed) |
 | [134-proposed-threads](134-proposed-threads.md) | Threads, atomics, locks, shared statics, `Send`, and types that can't own themselves (RFC 0134, accepted, not built) |
 | [150-proposed-waiting-and-fibers](150-proposed-waiting-and-fibers.md) | Waiting, fibers, groups, cancelling and `select` (RFC 0150, accepted, not built) |
 | [151-proposed-runtimes-and-io](151-proposed-runtimes-and-io.md) | Runtimes of one's own, std's I/O, and simulation (RFC 0151, accepted, not built) |
