@@ -4762,17 +4762,18 @@ pub fn elaborate_program_after(
     after_with_workers(st, env, decls, library, 1.into(), None, None)
 }
 
-pub(crate) fn after_with_workers(
+pub(crate) fn after_with_workers<'b>(
     st: &mut Store,
     env: &Env,
     decls: &[impl Tree],
-    library: &c::Program,
+    library: impl Into<c::kernel::Base<'b>>,
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
+    let library = library.into();
     let (p, origins, _) = elaborate_program_over(st, env, decls, library, schedule, ids, cache)?;
-    Ok((p.linked_after(library), origins))
+    Ok((p.linked_after(library.program), origins))
 }
 
 // Corp and Charter have proof-only members. When the stake itself
@@ -4869,15 +4870,17 @@ fn semantic_interface(
     Ok(Some((out, ind)))
 }
 
-pub(crate) fn elaborate_program_over(
+pub(crate) fn elaborate_program_over<'b>(
     st: &mut Store,
     env: &Env,
     decls: &[impl Tree],
-    base: &c::Program,
+    base: impl Into<c::kernel::Base<'b>>,
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
+    let library = base.into();
+    let base = library.program;
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
         scalar_align: env.scalar_align,
@@ -5153,7 +5156,7 @@ pub(crate) fn elaborate_program_over(
                 propositions,
                 sigs,
             },
-            base,
+            library,
             env,
             &sources,
             &late,
@@ -5500,7 +5503,7 @@ fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
     open: Open,
-    base: &c::Program,
+    base: c::kernel::Base<'_>,
     env: &Env,
     sources: &Sources,
     late: &BTreeSet<String>,
@@ -5521,7 +5524,7 @@ fn fill_definitions(
         .filter(|i| late.contains(&i.name))
         .cloned()
         .collect();
-    let mut search = declarations_of(p).linked_after(base);
+    let mut search = declarations_of(p).linked_after(base.program);
     search.fns.clear();
     search.bodies.clear();
     // the base's definitions are checked (the prelude, or a library
@@ -5600,7 +5603,7 @@ fn fill_definitions(
     // Each declaration says which definition it is admitted after, so that
     // the checker can start from the logic admitted here.
     let mut places = Places::after(
-        base,
+        base.program,
         propositions
             .iter()
             .flat_map(|d| d.uses())

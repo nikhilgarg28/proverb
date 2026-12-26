@@ -7740,7 +7740,7 @@ pub fn judgements_over(
     p: &Program,
     library: &super::kernel::LibraryKernel,
 ) -> Chk<(CheckedLogicEnv, crate::proof_kernel::Judgements)> {
-    let logic = library.extended(st, p).map_err(unadmitted)?;
+    let logic = (library.extended(st, p, &Default::default())).map_err(unadmitted)?;
     recorded(st, p, Some(library), logic)
 }
 

@@ -2783,26 +2783,29 @@ impl CheckedLogicEnv {
     }
     /// Declare `more` inductive types after those declared, as if all had
     /// been declared together before the definitions admitted so far: those
-    /// that follow no definition are admitted now, the others after theirs
-    /// ([`Self::admit_following`]). One that rests on a definition admitted
-    /// so far comes where it is declared only after the last of them; before
-    /// it is refused. An error leaves the environment not to be used again.
+    /// that follow one of these, or none, are admitted now, the others after
+    /// theirs ([`Self::admit_following`]). One that names a declaration that
+    /// comes after its own place in that order is refused. An error leaves
+    /// the environment not to be used again.
     pub(crate) fn declare(&mut self, more: impl IntoIterator<Item = Inductive>) -> Result<()> {
         self.own();
         let declared = self.inductives.len();
         let inductives = Arc::make_mut(&mut self.inductives);
         inductives.extend(more);
-        let more = &inductives[declared..];
-        let last = self.definitions.last().map(|d| d.name.as_str());
-        let here = |i: &Inductive| last.is_some() && i.after.as_deref() == last;
-        if let Some(i) = (more.iter()).find(|i| !here(i) && self.kernel.rests_on_definition(i)) {
-            return Err(format!("{} rests on a definition before it", i.name));
+        let (before, more) = inductives.split_at(declared);
+        let places = inductive::Places::new(&self.definitions, before);
+        let mut now: Vec<_> = more
+            .iter()
+            .filter_map(|i| Some((places.after(i)?, i)))
+            .collect();
+        now.sort_by_key(|(place, _)| *place);
+        for (place, i) in now {
+            if let Some(n) = self.kernel.named_past(&places, place, i) {
+                return Err(format!("{} names {n}, which comes after it", i.name));
+            }
+            self.kernel.admit_inductive(i)?;
         }
-        self.kernel.admit_inductives_after(more, None)?;
-        match last {
-            Some(_) => self.kernel.admit_inductives_after(more, last),
-            None => Ok(()),
-        }
+        Ok(())
     }
     /// Admit the inductive declarations that follow the definition admitted
     /// last. [`Self::admit`] does both; a caller that says which of them
