@@ -1,0 +1,12 @@
+{
+  "question": "Do seventy sums of one variable leave room for a later proof about it, since what a sum is takes no place among the facts?",
+  "spec": [
+    "ops.declared.value"
+  ],
+  "rfc": "0164",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn sums(xs: &[u32; 1000], a: u32, h: @(a < 1000)) -> u32 {\n    let _x1 = a + 1;\n    let _x2 = a + 2;\n    let _x3 = a + 3;\n    let _x4 = a + 4;\n    let _x5 = a + 5;\n    let _x6 = a + 6;\n    let _x7 = a + 7;\n    let _x8 = a + 8;\n    let _x9 = a + 9;\n    let _x10 = a + 10;\n    let _x11 = a + 11;\n    let _x12 = a + 12;\n    let _x13 = a + 13;\n    let _x14 = a + 14;\n    let _x15 = a + 15;\n    let _x16 = a + 16;\n    let _x17 = a + 17;\n    let _x18 = a + 18;\n    let _x19 = a + 19;\n    let _x20 = a + 20;\n    let _x21 = a + 21;\n    let _x22 = a + 22;\n    let _x23 = a + 23;\n    let _x24 = a + 24;\n    let _x25 = a + 25;\n    let _x26 = a + 26;\n    let _x27 = a + 27;\n    let _x28 = a + 28;\n    let _x29 = a + 29;\n    let _x30 = a + 30;\n    let _x31 = a + 31;\n    let _x32 = a + 32;\n    let _x33 = a + 33;\n    let _x34 = a + 34;\n    let _x35 = a + 35;\n    let _x36 = a + 36;\n    let _x37 = a + 37;\n    let _x38 = a + 38;\n    let _x39 = a + 39;\n    let _x40 = a + 40;\n    let _x41 = a + 41;\n    let _x42 = a + 42;\n    let _x43 = a + 43;\n    let _x44 = a + 44;\n    let _x45 = a + 45;\n    let _x46 = a + 46;\n    let _x47 = a + 47;\n    let _x48 = a + 48;\n    let _x49 = a + 49;\n    let _x50 = a + 50;\n    let _x51 = a + 51;\n    let _x52 = a + 52;\n    let _x53 = a + 53;\n    let _x54 = a + 54;\n    let _x55 = a + 55;\n    let _x56 = a + 56;\n    let _x57 = a + 57;\n    let _x58 = a + 58;\n    let _x59 = a + 59;\n    let _x60 = a + 60;\n    let _x61 = a + 61;\n    let _x62 = a + 62;\n    let _x63 = a + 63;\n    let _x64 = a + 64;\n    let _x65 = a + 65;\n    let _x66 = a + 66;\n    let _x67 = a + 67;\n    let _x68 = a + 68;\n    let _x69 = a + 69;\n    let _x70 = a + 70;\n    xs[a as usize]\n}\n"
+  }
+}

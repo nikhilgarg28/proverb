@@ -1,0 +1,206 @@
+//! `table/block.cc`: walking the entries of a table block. The bytes come from
+//! a file, so every offset and length in them may be wrong.
+use crate::c0_coding::{coding_get_varint32, fixed32};
+
+/// A block is its entries, then `count` restart points of four bytes each
+/// starting at `restarts`, then `count` itself. `ok` is false if the restart
+/// points do not fit.
+#[derive(Copy, Discard)]
+pub struct BlockShape {
+    pub ok: bool,
+    pub restarts: u32,
+    pub count: u32,
+}
+
+pub fn block_shape(s: &[u8]) -> BlockShape {
+    let bad = BlockShape { ok: false, restarts: 0, count: 0 };
+    let n = s.len();
+    if n < 4 {
+        return bad;
+    }
+    if n > 0xffffffff {
+        return bad;
+    }
+    let tail = n - 4;
+    prove(tail + 4 === n);
+    let count = fixed32(&s, tail);
+    let most = tail / 4;
+    if count as usize > most {
+        return bad;
+    }
+    let points = count as usize * 4;
+    if points > tail {
+        return bad;
+    }
+    BlockShape { ok: true, restarts: u32::truncate(tail - points), count: count }
+}
+
+/// Restart point `i`: where in the block an entry with a whole key starts.
+/// A point that is missing or past the entries comes back as `restarts`, their end.
+pub fn block_restart(s: &[u8], restarts: u32, i: u32) -> (at: u32) gives(@(at <= restarts)) {
+    let n = s.len();
+    if n < 4 {
+        return restarts;
+    }
+    let last = n - 4;
+    let base = restarts as usize;
+    if base > last {
+        return restarts;
+    }
+    let room = last - base;
+    let most = room / 4;
+    let index = i as usize;
+    if index > most {
+        return restarts;
+    }
+    let at = point(base, index, room, last);
+    let found = fixed32(&s, at);
+    if found > restarts {
+        return restarts;
+    }
+    found
+}
+
+fn point(base: usize, index: usize, room: usize, last: usize) -> (at: usize)
+    needs(@(base + room === last), @(index <= room / 4))
+    gives(@(at <= last))
+{
+    base + index * 4
+}
+
+/// One entry. Its key shares `shared` bytes with the key before it; the rest
+/// of the key is at `key`, and the value follows it.
+#[derive(Copy, Discard)]
+pub struct BlockEntry {
+    pub ok: bool,
+    pub shared: u32,
+    pub key: usize,
+    pub key_len: u32,
+    pub value_len: u32,
+}
+
+/// The three lengths in front of an entry take `len` bytes.
+struct Lengths {
+    ok: bool,
+    len: usize,
+    shared: u32,
+    key: u32,
+    value: u32,
+}
+
+fn lengths(e: &[u8]) -> (r: Lengths) gives(@(r.len <= e.len())) {
+    if e.len() < 3 {
+        return Lengths { ok: false, len: 0, shared: 0, key: 0, value: 0 };
+    }
+    if (e[0] | e[1] | e[2]) < 128 {
+        return Lengths {
+            ok: true,
+            len: 3,
+            shared: e[0] as u32,
+            key: e[1] as u32,
+            value: e[2] as u32,
+        };
+    }
+    let a = coding_get_varint32(&e);
+    let rest = &e[a.len..];
+    let b = coding_get_varint32(&rest);
+    let after = &rest[b.len..];
+    let c = coding_get_varint32(&after);
+    let ok = a.len != 0 && b.len != 0 && c.len != 0;
+    Lengths { ok: ok, len: a.len + b.len + c.len, shared: a.value, key: b.value, value: c.value }
+}
+
+fn entry(s: &[u8], at: usize, end: usize) -> (r: BlockEntry)
+    needs(@(at <= end), @(end <= s.len()))
+    gives(@(r.key + r.key_len + r.value_len <= end))
+{
+    let bad = BlockEntry { ok: false, shared: 0, key: 0, key_len: 0, value_len: 0 };
+    let e = &s[at..end];
+    let n = lengths(&e);
+    if !n.ok {
+        return bad;
+    }
+    let left = e.len() - n.len;
+    let key_len = n.key as usize;
+    if left < key_len {
+        return bad;
+    }
+    let after = left - key_len;
+    let value_len = n.value as usize;
+    if after < value_len {
+        return bad;
+    }
+    let key = at + n.len;
+    prove(at + e.len() === end);
+    prove(key + left === end);
+    prove(key + key_len + after === end);
+    prove(key + key_len + value_len <= end);
+    BlockEntry { ok: true, shared: n.shared, key: key, key_len: n.key, value_len: n.value }
+}
+
+/// The entry at restart point `i`, for the binary search in `Seek`.
+pub fn block_restart_entry(s: &[u8], restarts: u32, i: u32) -> (r: BlockEntry)
+    gives(@(r.key + r.key_len + r.value_len <= s.len()))
+{
+    let bad = BlockEntry { ok: false, shared: 0, key: 0, key_len: 0, value_len: 0 };
+    let end = restarts as usize;
+    if end > s.len() {
+        return bad;
+    }
+    let at = block_restart(&s, restarts, i) as usize;
+    entry(&s, at, end)
+}
+
+/// A step from one entry to the next. `more` is false at the end of the
+/// entries. `restart` is the last restart point that is not past the entry.
+#[derive(Copy, Discard)]
+pub struct BlockStep {
+    pub more: bool,
+    pub entry: BlockEntry,
+    pub restart: u32,
+}
+
+/// Reads the entry at `at`, given the length of the key before it.
+pub fn block_next(
+    s: &[u8],
+    restarts: u32,
+    count: u32,
+    restart: u32,
+    at: u32,
+    key_len: usize,
+) -> (r: BlockStep)
+    gives(@(r.entry.key + r.entry.key_len + r.entry.value_len <= s.len()))
+{
+    let bad = BlockEntry { ok: false, shared: 0, key: 0, key_len: 0, value_len: 0 };
+    let end = restarts as usize;
+    if end > s.len() {
+        return BlockStep { more: false, entry: bad, restart: count };
+    }
+    if at >= restarts {
+        return BlockStep { more: false, entry: bad, restart: count };
+    }
+    let next = entry(&s, at as usize, end);
+    if !next.ok {
+        return BlockStep { more: true, entry: bad, restart: count };
+    }
+    // The key claims to share more bytes than the key before it has.
+    if key_len < next.shared as usize {
+        return BlockStep { more: true, entry: bad, restart: count };
+    }
+    BlockStep { more: true, entry: next, restart: restart_before(&s, restarts, count, restart, at) }
+}
+
+fn restart_before(s: &[u8], restarts: u32, count: u32, restart: u32, at: u32) -> u32 {
+    let mut i = restart;
+    while i < count {
+        let next = i + 1;
+        if next >= count {
+            return i;
+        }
+        if block_restart(&s, restarts, next) >= at {
+            return i;
+        }
+        i = next;
+    }
+    i
+}

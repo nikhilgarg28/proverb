@@ -1,0 +1,126 @@
+//! `util/coding.cc`: little-endian numbers and varints.
+
+/// The 32-bit number stored at `at`.
+pub fn fixed32(s: &[u8], at: usize) -> u32 needs(@(at + 4 <= s.len())) {
+    // Indexing a slice of four bytes, not `s[at + 1]`, lets GCC load them at once.
+    let w = &s[at..at + 4];
+    (w[0] as u32) | ((w[1] as u32) << 8) | ((w[2] as u32) << 16) | ((w[3] as u32) << 24)
+}
+
+/// The 64-bit number stored at `at`.
+pub fn fixed64(s: &[u8], at: usize) -> u64 needs(@(at + 8 <= s.len())) {
+    let w = &s[at..at + 8];
+    (w[0] as u64) | ((w[1] as u64) << 8) | ((w[2] as u64) << 16) | ((w[3] as u64) << 24)
+        | ((w[4] as u64) << 32)
+        | ((w[5] as u64) << 40)
+        | ((w[6] as u64) << 48)
+        | ((w[7] as u64) << 56)
+}
+
+/// A number read from the front of a buffer. `len` is how many bytes it took,
+/// and 0 means that there was no number.
+#[derive(Copy, Discard)]
+pub struct Varint32 {
+    pub len: usize,
+    pub value: u32,
+}
+
+#[derive(Copy, Discard)]
+pub struct Varint64 {
+    pub len: usize,
+    pub value: u64,
+}
+
+pub fn coding_get_varint32(s: &[u8]) -> (r: Varint32) gives(@(r.len <= s.len())) {
+    let mut value = 0u32;
+    let mut shift = 0u32;
+    let mut at = 0usize;
+    while at < s.len() {
+        if shift > 28 {
+            break;
+        }
+        let byte = s[at];
+        at = at + 1;
+        value = value | ((byte & 127) as u32).wrapping_shl(shift);
+        if byte < 128 {
+            return Varint32 { len: at, value: value };
+        }
+        shift = shift + 7;
+    }
+    Varint32 { len: 0, value: 0 }
+}
+
+pub fn coding_get_varint64(s: &[u8]) -> (r: Varint64) gives(@(r.len <= s.len())) {
+    let mut value = 0u64;
+    let mut shift = 0u32;
+    let mut at = 0usize;
+    while at < s.len() {
+        if shift > 63 {
+            break;
+        }
+        let byte = s[at];
+        at = at + 1;
+        value = value | ((byte & 127) as u64).wrapping_shl(shift);
+        if byte < 128 {
+            return Varint64 { len: at, value: value };
+        }
+        shift = shift + 7;
+    }
+    Varint64 { len: 0, value: 0 }
+}
+
+/// Writes `v` to the front of `dst` and returns how many bytes it took, or 0
+/// if `dst` is too short.
+pub fn coding_put_varint(dst: &mut [u8], v: u64) -> usize {
+    let mut rest = v;
+    let mut at = 0usize;
+    while at < dst.len() {
+        if rest < 128 {
+            dst[at] = u8::truncate(rest);
+            return at + 1;
+        }
+        dst[at] = u8::truncate(rest) | 128;
+        rest = rest >> 7;
+        at = at + 1;
+    }
+    0
+}
+
+/// How many bytes `v` takes. Ten bytes hold 70 bits, which is always enough.
+pub fn coding_varint_length(v: u64) -> usize {
+    let mut rest = v;
+    let mut len = 1usize;
+    while len < 10 {
+        if rest < 128 {
+            break;
+        }
+        rest = rest >> 7;
+        len = len + 1;
+    }
+    len
+}
+
+/// A string stored behind its length, which starts at `start`. When `ok` is
+/// false the bytes after the length are missing, or the length itself is.
+#[derive(Copy, Discard)]
+pub struct Prefixed {
+    pub ok: bool,
+    pub start: usize,
+    pub len: u32,
+}
+
+pub fn coding_get_prefixed(s: &[u8]) -> (r: Prefixed)
+    gives(@(r.start <= s.len()), @(r.ok ==> r.start + r.len <= s.len()))
+{
+    let n = coding_get_varint32(&s);
+    let left = s.len() - n.len;
+    let total = prove!(n.len + left === s.len());
+    let len = n.value as usize;
+    if n.len == 0 {
+        return Prefixed { ok: false, start: 0, len: 0 };
+    }
+    if left < len {
+        return Prefixed { ok: false, start: n.len, len: 0 };
+    }
+    Prefixed { ok: true, start: n.len, len: n.value }
+}

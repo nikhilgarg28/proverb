@@ -1,0 +1,42 @@
+//! `table/format.cc`: block handles, the footer and the length of a block.
+use crate::c0_coding::{coding_get_varint64, fixed32};
+
+/// Where a block is in the file. `len` is how many bytes were read, also when
+/// `ok` is false because the second number is missing.
+#[derive(Copy, Discard)]
+pub struct Handle {
+    pub ok: bool,
+    pub len: usize,
+    pub offset: u64,
+    pub size: u64,
+}
+
+pub fn format_get_handle(s: &[u8]) -> (r: Handle) gives(@(r.len <= s.len())) {
+    let a = coding_get_varint64(&s);
+    let b = coding_get_varint64(&s[a.len..]);
+    let ok = a.len != 0 && b.len != 0;
+    Handle { ok: ok, len: a.len + b.len, offset: a.value, size: b.value }
+}
+
+/// Whether the 48 bytes of a footer end with the magic number of a table.
+pub fn format_is_footer(s: &[u8]) -> bool {
+    if s.len() < 48 {
+        return false;
+    }
+    fixed32(&s, 40) == 0x8b80fb57 && fixed32(&s, 44) == 0xdb477524
+}
+
+/// How many bytes to read for a block of `size` bytes and the five that follow
+/// it. `ok` is false for a size that no file can hold.
+#[derive(Copy, Discard)]
+pub struct ReadLength {
+    pub ok: bool,
+    pub len: usize,
+}
+
+pub fn format_read_length(size: u64) -> ReadLength {
+    if size > 0xfffffffffffffffa {
+        return ReadLength { ok: false, len: 0 };
+    }
+    ReadLength { ok: true, len: usize::truncate(size + 5) }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Does a call of an operator's declaration by name owe the proof that the operator owes?",
+  "spec": [
+    "ops.declared"
+  ],
+  "rfc": "0164",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::prim::add_u32;\n\nfn sum(x: u32, y: u32) -> u32 { add_u32(x, y) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

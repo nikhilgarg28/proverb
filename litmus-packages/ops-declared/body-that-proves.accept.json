@@ -1,0 +1,14 @@
+{
+  "question": "May a declaration have a body that runs the operator and proves what the search cannot?",
+  "spec": [
+    "ops.declared.proof",
+    "core.check.prim.gives"
+  ],
+  "rfc": "0164",
+  "entry": "foundation",
+  "files": {
+    "foundation/Proverb.toml": "manifest-version = 1\n[package]\nname = \"foundation\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.prvb\"\n",
+    "foundation/lib.prvb": "pub mod prim;\n",
+    "foundation/prim.prvb": "#[attr(Lang { item: \"nat.div_le\" })]\nlogic fn div_le(a: Nat, b: Nat) -> @(a / b <= a) { .. }\n\n#[attr(Lang { item: \"intrinsic.div.proved.u32\" })]\npub fn div_u32(a: u32, b: u32) -> (r: u32)\n    needs(@(b != 0))\n    gives(@(r === a / b), @(r <= a))\n{\n    let r = a / b;\n    r # (_, div_le(a, b))\n}\n"
+  }
+}

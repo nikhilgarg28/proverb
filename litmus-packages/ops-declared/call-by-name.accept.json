@@ -1,0 +1,13 @@
+{
+  "question": "May a program call an operator's declaration by name, and name what it gives?",
+  "spec": [
+    "ops.declared",
+    "ops.declared.value"
+  ],
+  "rfc": "0164",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::prim::and_u32;\n\nfn masked(x: u32, y: u32) -> (r: u32) gives(@(r === x & y), @(r <= x && r <= y)) {\n    let r # (value, bounds) = and_u32(x, y);\n    r # (value, bounds)\n}\n"
+  }
+}

@@ -1,0 +1,34 @@
+//! `db/dbformat.cc`: internal keys. A key is the user's bytes followed by
+//! eight bytes that hold a sequence number and the kind of the entry.
+use crate::c0_coding::fixed64;
+
+/// The two halves of an internal key: the user's part is `user` bytes long.
+/// `ok` is false for a key with no room for the second half.
+#[derive(Copy, Discard)]
+pub struct InternalParts {
+    pub ok: bool,
+    pub user: usize,
+    pub tag: u64,
+}
+
+pub fn dbformat_split(key: &[u8]) -> (r: InternalParts) gives(@(r.user <= key.len())) {
+    let n = key.len();
+    if n < 8 {
+        return InternalParts { ok: false, user: 0, tag: 0 };
+    }
+    let user = n - 8;
+    let total = prove!(user + 8 === n);
+    InternalParts { ok: true, user: user, tag: fixed64(&key, user) }
+}
+
+/// Which of two entries for one user key comes first: the newer one, which
+/// has the larger tag. The result is less than, equal to or greater than 0.
+pub fn dbformat_newer_first(a: u64, b: u64) -> i32 {
+    if a > b {
+        return -1;
+    }
+    if a < b {
+        return 1;
+    }
+    0
+}

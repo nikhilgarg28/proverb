@@ -1,0 +1,13 @@
+{
+  "question": "Are the bounds that `/`, `%` and `&` declare known after each use, in a compound assignment too?",
+  "spec": [
+    "ops.declared.scope",
+    "ops.result-facts"
+  ],
+  "rfc": "0164",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn both(x: u32, d: u32) needs(@(d != 0)) {\n    let q = x / d;\n    let r = x % d;\n    prove!(q <= x);\n    prove!(r < d);\n}\nfn assigned(x: u32, d: u32) needs(@(d != 0)) {\n    let mut y = x;\n    y %= d;\n    prove!(y < d);\n    y &= x;\n    prove!(y <= x);\n}\n"
+  }
+}

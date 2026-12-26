@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### Operators are declared functions (RFC 0164, proposed)
+
+- Every operator on integers, `bool` and `char` is a function that foundation declares, with what it owes in `needs` and
+  what it tells in `gives` ([chapter 164](spec/164-proposed-declared-operators.md)). The compiler proves each fact once.
+- An unsigned `x >> n` by a variable is known to be at most `x` (`ops.result-facts`). The rule no longer promises bounds of
+  a signed `/`, which were false, or the two-sided bound of `>>` by a variable, which nothing gave.
+
 ### Pointers in memory in asm code (RFC 0158, accepted, not built)
 
 - The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for

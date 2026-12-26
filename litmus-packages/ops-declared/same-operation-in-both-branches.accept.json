@@ -1,0 +1,12 @@
+{
+  "question": "Is the value of an operator's result still known after two branches that both run it?",
+  "spec": [
+    "ops.declared.value"
+  ],
+  "rfc": "0164",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn either(t: bool, a: u32, b: u32) -> (r: u32) gives(@(r === a ^ b)) {\n    let mut x = 0;\n    if t { x = a ^ b; } else { x = a ^ b; }\n    x\n}\n"
+  }
+}
