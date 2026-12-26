@@ -5416,8 +5416,13 @@ fn semantic_memory(
             for (_, (_, t)) in &mut closed.params {
                 lift(env, t);
             }
-            if let c::FnResult::Owned { ty } = &mut closed.ret {
-                lift(env, ty);
+            match &mut closed.ret {
+                c::FnResult::Owned { ty } => lift(env, ty),
+                c::FnResult::Places { components } => {
+                    for (_, ty) in components {
+                        lift(env, ty)
+                    }
+                }
             }
             // Split's premise and join's logical result compare stakes,
             // so their equality lives at the carrier's own universe.
