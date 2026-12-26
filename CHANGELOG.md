@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### Pointers in memory in asm code (RFC 0158, proposed, not accepted)
+
+- The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for
+  `rax.ptr(p)`, which takes a pointer out of a register ([chapter 158](spec/158-proposed-asm-pointers.md)).
+
 ### What is known after a loop (RFC 0155, accepted, not on main yet)
 
 - After any construct, a fact is known if every path that arrives there has it (`logic.facts.exits`).
