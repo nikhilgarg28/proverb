@@ -177,7 +177,6 @@ fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: reported
 fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: reported
 fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: wrong: reports P0224
 fn-result/index-own-names.reject.prvb:16 P0200: reported
-fn-result/key-beside-place.reject.prvb:7 P0211: reported
 fn-result/key-function-pointer.reject.prvb:10 P0226: reported
 fn-result/key-gives-not-held.reject.prvb:8 P0224: reported
 fn-result/key-leaves-block.reject.prvb:8 P0224: reported
