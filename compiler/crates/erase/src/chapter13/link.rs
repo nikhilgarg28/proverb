@@ -587,6 +587,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     discard: false,
                     has_erased_fields: false,
                     foreign: false,
+                    shared_writes: false,
                     fields: vec![],
                     align: None,
                 });
