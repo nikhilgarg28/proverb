@@ -435,6 +435,15 @@ impl<T: ?Discard, A: ?Discard + Allocator> VacantBox<T, A> {
     }
 }
 
+impl<T, A: ?Discard + Allocator> Box<T, A> {
+    fn map<U = T>(self, f: |T| -> U) -> Box<U, A>
+        needs(@(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()))
+    {
+        let (input, storage) = self.into_parts();
+        storage.fill<U>(f(input))
+    }
+}
+
 fn convert_box<
     R: ?Discard,
     T: ?Discard + Encode<R>,

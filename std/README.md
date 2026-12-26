@@ -4,6 +4,9 @@ The crate `std` (`mod.std`), in Proverb. Its design is
 [design/standard-library.md](../design/standard-library.md); which of its
 names need no import is the table of `mod.prelude`.
 
+See the [Rust API comparison and module priorities](rust-api.md) for coverage,
+blocked APIs and the recommended next modules.
+
 ## Source layout
 
 Declare a single-file module in [lib.prvb](lib.prvb) and put its contents

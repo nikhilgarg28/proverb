@@ -95,6 +95,12 @@ impl<T: ?Discard, A: ?Discard + Allocator> VacantBox<T, A> {
     pub fn release(self) needs(alloc: &mut A);
 }
 
+// Transform the payload in place when the two layouts agree.
+impl<T, A: ?Discard + Allocator> Box<T, A> {
+    pub fn map<U = T>(self, f: |T| -> U) -> Box<U, A>
+        needs(@(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()));
+}
+
 // Convert the payload through R while keeping the same allocation.
 // Layout equality allows reuse. The destination's predicate separately
 // authorizes reconstruction of the value and its logical fields.

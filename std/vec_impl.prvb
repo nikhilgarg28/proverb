@@ -826,6 +826,10 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         self.len
     }
 
+    fn is_empty(&self) -> (r: bool) gives(@(r <==> (len(Self::elems(snap!(self))) === 0))) {
+        self.len() == 0usize
+    }
+
     fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n)) {
         let me = snap!(self);
         let measured = self.elems_len();
@@ -1633,6 +1637,12 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 }
 
 impl<T, A: ?Discard + Allocator> Vec<T, A> {
+    fn truncate(&mut self, limit: usize) gives(@(len(Self::elems(snap!(final!(self)))) <= limit)) {
+        while self.len() > limit {
+            let _ = self.pop();
+        }
+    }
+
     fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil)) {
         while self.len > 0 {
             let _ = self.pop();

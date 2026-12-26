@@ -30,6 +30,8 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     // The number of elements.
     pub fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self)))));
 
+    pub fn is_empty(&self) -> (r: bool) gives(@(r <==> (len(Self::elems(snap!(self))) === 0)));
+
     // How many elements fit without allocating.
     pub fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n));
 
@@ -143,6 +145,9 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
 
 // Elements that may be let go.
 impl<T, A: ?Discard + Allocator> Vec<T, A> {
+    pub fn truncate(&mut self, limit: usize)
+        gives(@(len(Self::elems(snap!(final!(self)))) <= limit));
+
     // Drops every element; the block stays.
     pub fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil));
 }
