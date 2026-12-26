@@ -455,6 +455,37 @@ fn main() {}
     assert_eq!(errors[0].line, Some(7));
 }
 
+/// Neither a predicate nor an equation selects a variant it does not fix,
+/// or one of another value.
+#[test]
+fn union_selection_requires_a_fact_that_fixes_the_variant() {
+    for needs in [
+        "matches!(s, S::C)",
+        "matches!(s, S::A(_) | S::B(_))",
+        "matches!(r, S::A(_))",
+        "s === S::B(3)",
+        "r === S::A(3)",
+        "matches!(s, S::A(_)) || 1 < 2",
+        "!matches!(s, S::A(_))",
+    ] {
+        let report = litmus::report(&format!(
+            r#"union S {{ A(u32), B(u32), C }}
+fn payload(s: S, r: S) -> u32 needs(@({needs})) {{
+    match s {{
+        S::A(x) => x,
+        S::B(_) => unreachable(_),
+        S::C => unreachable(_),
+    }}
+}}
+fn main() {{}}
+"#
+        ));
+        let errors = report.all().collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1, "{needs}");
+        assert_eq!(errors[0].code, "P0312", "{needs}");
+    }
+}
+
 #[test]
 fn a_repeated_trait_cannot_borrow_another_applications_proof() {
     let valid = include_str!("../../testkit/tests/source-runs/repeated-trait-proof.prvb");

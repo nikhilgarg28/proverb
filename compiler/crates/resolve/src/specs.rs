@@ -634,50 +634,59 @@ fn head_types(n: Node<'_>) -> Vec<Node<'_>> {
 }
 
 /// The `impl` declared in the module's spec that a block written directly
-/// in its implementation restates: the same trait, or none, and the same
-/// implementing type, as written.
+/// in its implementation restates: the same trait, or none, the same
+/// implementing type, and the same bounds, as written. A spec may declare
+/// several `impl`s for one type that differ in their bounds alone. When none
+/// has the block's bounds, the first for the type is the one compared with,
+/// so the difference is reported there.
 pub(crate) fn declared_impl(world: &World, file: FileId, n: Node<'_>) -> Option<(FileId, u32)> {
     let f = world.file(file);
-    let heads = head_types(n);
     let trait_impl = n.child(Kind::For).is_some();
-    let written = |x: Node<'_>, text: &str| -> String {
+    let heads = written(head_types(n), &f.text);
+    let bounds = written(head_bounds(n), &f.text);
+    let candidates = || {
+        let module = world.module(f.module);
+        let specs = module.files.iter().copied().filter(|spec| {
+            world
+                .spec_blocks
+                .get(spec)
+                .is_some_and(|b| b.kind == BlockKind::Spec)
+        });
+        specs.flat_map(|spec| {
+            let root = world.file(spec).parsed.tree.root();
+            root.children().map(move |d| (spec, d))
+        })
+    };
+    let same_head = |&(spec, d): &(FileId, Node<'_>)| {
+        d.kind() == Kind::ImplItem
+            && d.child(Kind::For).is_some() == trait_impl
+            && written(head_types(d), &world.file(spec).text) == heads
+    };
+    let same_bounds =
+        |&(spec, d): &(FileId, Node<'_>)| written(head_bounds(d), &world.file(spec).text) == bounds;
+    let mut same = candidates().filter(same_head);
+    let first = same.next()?;
+    let exact = std::iter::once(first).chain(same).find(same_bounds);
+    let (spec, d) = exact.unwrap_or(first);
+    Some((spec, d.index()))
+}
+
+/// The generic parameters and the where-clause of an `impl` block.
+fn head_bounds(n: Node<'_>) -> Vec<Node<'_>> {
+    n.children()
+        .filter(|c| matches!(c.kind(), Kind::Generics | Kind::WhereClause))
+        .collect()
+}
+
+/// The text of each node, with every run of white space as one space.
+fn written(nodes: Vec<Node<'_>>, text: &str) -> Vec<String> {
+    let one = |x: Node<'_>| {
         x.text(text)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let module = f.module;
-    world.module(module).files.iter().copied().find_map(|spec| {
-        if !world
-            .spec_blocks
-            .get(&spec)
-            .is_some_and(|b| b.kind == BlockKind::Spec)
-        {
-            return None;
-        }
-        let sf = world.file(spec);
-        sf.parsed.tree.root().children().find_map(|d| {
-            if d.kind() != Kind::ImplItem || (d.child(Kind::For).is_some()) != trait_impl {
-                return None;
-            }
-            // two blocks for one type with different parameters or bounds
-            // are different implementations
-            let bounds = |x: Node<'_>, text: &str| -> Vec<String> {
-                x.children()
-                    .filter(|c| matches!(c.kind(), Kind::Generics | Kind::WhereClause))
-                    .map(|c| written(c, text))
-                    .collect()
-            };
-            let dh = head_types(d);
-            let same = dh.len() == heads.len()
-                && dh
-                    .iter()
-                    .zip(&heads)
-                    .all(|(a, b)| written(*a, &sf.text) == written(*b, &f.text))
-                && bounds(d, &sf.text) == bounds(n, &f.text);
-            same.then_some((spec, d.index()))
-        })
-    })
+    nodes.into_iter().map(one).collect()
 }
 
 /// The member of the `impl` a spec declares that a member of a block
@@ -975,7 +984,7 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
                 .flatten()
                 .filter(|(_, w, _, _)| w == text)
                 .collect();
-            if m.child(Kind::Block).is_some() {
+            if !crate::package::open_declaration(m, world.in_std(f.module)) {
                 for &&(file, _, at, _) in &again {
                     out.push(
                         file,
@@ -985,7 +994,7 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
                             at,
                             "written again here",
                         )
-                        .note("a member the declared `impl` writes with its body is written once, in the spec"),
+                        .note("a member that is complete in the declared `impl` is written once, in the spec"),
                     );
                 }
             } else if again.is_empty() {
@@ -1023,7 +1032,10 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
             .tree
             .root()
             .children()
-            .filter(|n| crate::package::open_declaration(*n) && !completed.contains(&n.index()))
+            .filter(|n| {
+                crate::package::open_declaration(*n, world.in_std(module))
+                    && !completed.contains(&n.index())
+            })
             .filter_map(|n| {
                 n.child(Kind::Ident)
                     .map(|i| (i.span(), i.text(&f.text).to_string()))
@@ -1120,7 +1132,8 @@ pub(crate) fn incomplete_modules(world: &World) -> Vec<(FileId, Span, String)> {
             continue;
         }
         let root = world.file(spec).parsed.tree.root();
-        if root.children().any(has_open) || nested_open(world, module) {
+        if root.children().any(|n| has_open(n, world.in_std(module))) || nested_open(world, module)
+        {
             let (name, at) = declared_name(world, declared);
             out.push((declared.0, at, name.to_string()));
         }
@@ -1131,12 +1144,13 @@ pub(crate) fn incomplete_modules(world: &World) -> Vec<(FileId, Span, String)> {
 
 /// Whether a declaration of a spec is open, or is an `impl` with an open
 /// member.
-fn has_open(n: Node<'_>) -> bool {
-    crate::package::open_declaration(n)
+fn has_open(n: Node<'_>, in_std: bool) -> bool {
+    crate::package::open_declaration(n, in_std)
         || n.kind() == Kind::ImplItem
             && n.child(Kind::ItemList).is_some_and(|l| {
-                l.children()
-                    .any(|m| m.kind() == Kind::FnItem && crate::package::open_declaration(m))
+                l.children().any(|m| {
+                    m.kind() == Kind::FnItem && crate::package::open_declaration(m, in_std)
+                })
             })
 }
 
@@ -1148,7 +1162,13 @@ fn nested_open(world: &World, module: ModuleId) -> bool {
                 .spec_blocks
                 .get(f)
                 .is_some_and(|b| b.kind == BlockKind::Spec)
-                && world.file(*f).parsed.tree.root().children().any(has_open)
+                && world
+                    .file(*f)
+                    .parsed
+                    .tree
+                    .root()
+                    .children()
+                    .any(|n| has_open(n, world.in_std(child)))
         }) || nested_open(world, child)
     })
 }

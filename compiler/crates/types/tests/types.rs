@@ -2575,6 +2575,36 @@ logic fn observe<T: ?Discard>(v: INPUT) -> Prop {
     }
 }
 
+/// `mod.spec.items`: a trusted declaration in a spec of `std` is complete
+/// without a body, so the implementation does not write it.
+#[test]
+fn a_trusted_declaration_in_a_spec_of_std_is_written_once() {
+    let mut packages = with_std(PackageSource::from_example("fn main() {}"));
+    let files = packages
+        .iter_mut()
+        .filter(|p| p.standard && p.name == "std")
+        .flat_map(|p| &mut p.files);
+    let mut declaration = String::new();
+    for (path, text) in files {
+        if path.ends_with("lifetime/api.prvb") {
+            let text: &str = text;
+            let start = text
+                .find("trusted \"End consumes the capability before the place")
+                .unwrap();
+            let end = start + text[start..].find(';').unwrap();
+            declaration = text[start..=end].to_string();
+        } else if path.ends_with("lifetime/body.prvb") {
+            assert!(!declaration.is_empty() && !text.contains("trusted "));
+            *text = format!("{}{declaration}", **text).into();
+        }
+    }
+    let rendered = resolve(packages).render();
+    assert!(
+        rendered.contains("`end_shared` is complete in the spec"),
+        "{rendered}"
+    );
+}
+
 /// `mod.std.trusted.checked`: privacy keeps other modules from building a
 /// reference, and this keeps the rest of `std::lifetime` from it.
 #[test]
@@ -2644,7 +2674,7 @@ fn only_the_three_projections_build_or_change_a_reference() {
         let (_, text) = std
             .files
             .iter_mut()
-            .find(|(path, _)| path.ends_with("lifetime.prvb"))
+            .find(|(path, _)| path.ends_with("lifetime/api.prvb"))
             .unwrap();
         assert_eq!(text.matches(marked).count(), 1);
         *text = (text.replace(marked, mark) + &added).into();

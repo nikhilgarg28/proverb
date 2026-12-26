@@ -47,7 +47,7 @@ impl<'a> Retyped<'a> {
             ($($field:ident),+ $(,)?) => {{
                 let Program {
                     bodies: _, statics: _, fns: _, definitions: _, inductives: _,
-                    structs: _, enums: _, traits: _, impls: _, $($field),+
+                    structs: _, enums: _, snaps: _, traits: _, impls: _, $($field),+
                 } = now;
                 true $(&& $field == &before.$field)+
             }};
@@ -69,6 +69,7 @@ impl<'a> Retyped<'a> {
         edits.table(Table::Definition, terms, &new.definitions.0, |d| &d.name)?;
         edits.declarations(Table::Struct, &before.structs, &now.structs)?;
         edits.declarations(Table::Enum, &before.enums, &now.enums)?;
+        edits.declarations(Table::Snap, &before.snaps, &now.snaps)?;
         edits.declarations(Table::Trait, &before.traits, &now.traits)?;
         edits.implementations(&before.impls, &now.impls)?;
         Some(edits)
@@ -86,6 +87,7 @@ impl<'a> Retyped<'a> {
                 Table::Definition => library.definitions.len(),
                 Table::Struct => library.structs.len(),
                 Table::Enum => library.enums.len(),
+                Table::Snap => library.snaps.len(),
                 Table::Trait => library.traits.len(),
                 Table::Impl => library.impls.len(),
                 _ => return false,
@@ -190,6 +192,7 @@ impl<'a> Retyped<'a> {
                 Table::Definition => &old.definitions.0[i].name,
                 Table::Struct => &p.structs[i].name,
                 Table::Enum => &p.enums[i].name,
+                Table::Snap => &p.snaps[i].name,
                 Table::Trait => &p.traits[i].name,
                 Table::Static => &p.statics[i].name,
                 Table::Impl => {
@@ -234,6 +237,7 @@ impl Naming {
             ),
             (Table::Struct, p.structs.len(), pinned.structs.len()),
             (Table::Enum, p.enums.len(), pinned.enums.len()),
+            (Table::Snap, p.snaps.len(), pinned.snaps.len()),
             (Table::Trait, p.traits.len(), pinned.traits.len()),
             (Table::Impl, p.impls.len(), pinned.impls.len()),
             (Table::Fn, p.fns.len(), pinned.fns.len()),
@@ -272,6 +276,7 @@ impl Naming {
             Table::Definition => set!(now.definitions.0),
             Table::Struct => set!(p.structs),
             Table::Enum => set!(p.enums),
+            Table::Snap => set!(p.snaps),
             Table::Trait => set!(p.traits),
             Table::Impl => set!(p.impls),
             Table::Fn => set!(p.fns),

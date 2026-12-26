@@ -78,3 +78,13 @@ error[P0211]: a borrow is not a value
    = `&x` and `&mut x` are written as arguments, as the scrutinee of a `match`, and in `let y = &x;`, which names the place; no expression has a borrow as its value
 help: pass the value itself, or name the place with `let`
 
+error[P0210]: `a` is not declared `mut`, so `a` cannot be assigned
+  --> app/main.prvb:28:44
+   |
+28 | fn fixed_entry(b: Abort) needs(a: Abort) { a = b; }
+   |                                - declared here
+   |                                            ^ assigned here
+help: declare `a` with `mut`
+   |
+28 | fn fixed_entry(b: Abort) needs(mut a: Abort) { a = b; }
+

@@ -20,6 +20,7 @@ pub(super) struct Rows {
     /// under the path of the implementation, which has no other name
     pub r#impl: Option<(String, c::Impl)>,
     pub definitions: Vec<Definition>,
+    pub restated: Option<Restated>,
     pub inductives: Vec<Inductive>,
     pub bound: Vec<(String, c::BoundDecl)>,
     /// the traits that can have an instance at a large carrier beside them
@@ -51,6 +52,29 @@ impl Unfilled {
             && self.decider.is_none()
             && self.proposition.is_none()
             && self.signature.is_empty()
+    }
+}
+
+/// The adapter that proves a trait's own contract from the one a logical
+/// member restates.
+pub(super) struct Restated {
+    pub name: String,
+    adapter: Box<(c::TmTree, c::TmTree)>,
+}
+
+impl Restated {
+    /// It as a definition, which `env` has the types for.
+    pub fn lowered(&self, st: &mut Store, env: &Env, node: t::NodeId) -> R<Definition> {
+        let mut lower = |term| {
+            c::tree::lower_closed_at(st, env.type_decls(), term)
+                .or_else(|_| unsupported(node, "a restated logical member"))
+        };
+        Ok(Definition {
+            name: self.name.clone(),
+            r#type: lower(&self.adapter.0)?,
+            value: lower(&self.adapter.1)?,
+            opaque_body: true,
+        })
     }
 }
 
@@ -87,15 +111,9 @@ impl Rows {
         {
             rows.unfilled.decider = PendingDecider::of(d, f);
             if let Some(adapter) = &def.adapter {
-                let lower = |term| {
-                    c::tree::lower_closed(term)
-                        .or_else(|_| unsupported(d.node, "a restated logical member"))
-                };
-                rows.definitions.push(Definition {
+                rows.restated = Some(Restated {
                     name: restate::name(path),
-                    r#type: lower(&adapter.0)?,
-                    value: lower(&adapter.1)?,
-                    opaque_body: true,
+                    adapter: adapter.clone(),
                 });
             }
             rows.origins

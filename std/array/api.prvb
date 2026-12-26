@@ -1,0 +1,472 @@
+use std::option::Option;
+use std::logical::{length, ModelOf, Model, read_at, drop_list};
+use std::lifetime::{Ref, RefMut, Lifetime, Alive};
+use std::iter::{Generate, Iter, Iterator, FusedIterator, Predicate};
+
+impl<T: ?Discard, const N: usize> [T; N] {
+    pub fn as_slice(&self) -> (s: &[T]) gives(@(s === self[..]), @(s.len() === self.len()));
+
+    pub fn as_mut_slice(&mut self) -> (s: &mut [T])
+        gives(
+            @(s === self[..]),
+            @(final!(self) === self.splice(0, self.len(), final!(s))),
+            @(s.len() === self.len()),
+        );
+}
+
+// A shared handle can be copied. The cursor owns only its position.
+pub struct Refs<k: Lifetime, R> {
+    pub source: R,
+    pub pos: usize,
+}
+
+impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
+    pub fn iter(self) -> (it: Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>>)
+        gives(@(it.source.source === self), @(it.source.pos === 0));
+
+    pub fn windows(self, width: usize) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>,
+    )
+        needs(@(0 < width))
+        gives(@(model!(it).source.done === false));
+
+    pub fn chunks(self, width: usize) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>,
+    )
+        needs(@(0 < width))
+        gives(@(model!(it).source.done === false));
+
+    pub fn rchunks(self, width: usize) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>,
+    )
+        needs(@(0 < width))
+        gives(@(model!(it).source.done === false));
+
+    pub fn chunks_exact(self, width: usize) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>,
+    )
+        needs(@(0 < width))
+        gives(@(model!(it).source.done === false));
+
+    pub fn rchunks_exact(self, width: usize) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>,
+    )
+        needs(@(0 < width))
+        gives(@(model!(it).source.done === false));
+
+    pub fn chunk_by<F: Adjacent<T>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Runs<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+}
+
+impl<k: Lifetime, T: ?Discard> Iterator for Refs<k, Ref<k, [T]>> {
+    type Item = Ref<k, T>;
+
+    type Needs = Alive<k>;
+
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<Ref<k, T>>>, a: ModelOf<Self>) -> Prop {
+        b.source === a.source && b.pos <= a.pos
+            && match item {
+                None => length(b.source) <= b.pos && a.pos === b.pos,
+                Some(x) => b.pos < length(b.source) && a.pos === b.pos + 1
+                    && (forall |h: @(b.pos < length(b.source))| x === read_at(b.source, b.pos, h)),
+            }
+    }
+
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        o.source === n.source && o.pos <= n.pos
+    }
+
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o)));
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<Ref<k, T>>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a)));
+
+    fn next(&mut self) -> (item: Option<Ref<k, T>>)
+        needs(&Alive<k>)
+        gives(@(unfold!(Self::step(self, item, final!(self)))));
+}
+
+impl<k: Lifetime, T: ?Discard> Refs<k, Ref<k, [T]>> {
+    pub logic fn explain_step(
+        b: ModelOf<Self>,
+        item: ModelOf<Option<Ref<k, T>>>,
+        a: ModelOf<Self>,
+        step: @(<Self as Iterator>::step(b, item, a)),
+    ) -> @(
+        b.source === a.source && b.pos <= a.pos
+            && match item {
+                None => length(b.source) <= b.pos && a.pos === b.pos,
+                Some(x) => b.pos < length(b.source) && a.pos === b.pos + 1
+                    && (forall |h: @(b.pos < length(b.source))| x === read_at(b.source, b.pos, h)),
+            }
+    );
+}
+
+impl<k: Lifetime, T: ?Discard> FusedIterator for Refs<k, Ref<k, [T]>> {}
+
+impl<k: Lifetime, T: ?Discard> Generate for Refs<k, Ref<k, [T]>> {
+    type Output = Ref<k, T>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<Ref<k, T>> needs(&Alive<k>);
+}
+
+// Splitting consumes the handle. Put only the suffix back, retaining the
+// empty handle on exhaustion so into_slice is total.
+pub struct RefsMut<k: Lifetime, R> {
+    source: R,
+}
+
+impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
+    pub fn iter_mut(self) -> (
+        it: Iter<Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>, RefMut<k, T>>,
+    )
+        gives(
+            @(model!(it).source.done === false),
+            @(
+                Iter<
+                    Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>,
+                    RefMut<k, T>,
+                >::remaining_handle(snap!(it))
+                    === snap!(self)
+            ),
+        );
+
+    pub fn chunks_mut(self, width: usize) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>,
+    )
+        needs(@(0 < width))
+        gives(@(model!(it).source.done === false));
+
+    pub fn rchunks_mut(self, width: usize) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>,
+    )
+        needs(@(0 < width))
+        gives(@(model!(it).source.done === false));
+
+    pub fn chunks_exact_mut(self, width: usize) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>,
+    )
+        needs(@(0 < width))
+        gives(@(model!(it).source.done === false));
+
+    pub fn rchunks_exact_mut(self, width: usize) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>,
+    )
+        needs(@(0 < width))
+        gives(@(model!(it).source.done === false));
+
+    pub fn chunk_by_mut<F: Adjacent<T>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Runs<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+}
+
+impl<k: Lifetime, T: ?Discard> Generate for RefsMut<k, RefMut<k, [T]>> {
+    type Output = RefMut<k, T>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<RefMut<k, T>> needs(&Alive<k>);
+}
+
+impl<k: Lifetime, T: ?Discard> Iter<
+    Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>,
+    RefMut<k, T>,
+> {
+    pub logic fn remaining_handle(s: Snap<Self>) -> Snap<RefMut<k, [T]>>;
+
+    pub fn into_slice(self) -> (out: RefMut<k, [T]>)
+        needs(&Alive<k>)
+        gives(@(snap!(out) === Self::remaining_handle(snap!(self))));
+}
+
+// A scoped iterator never calls its generator again after the first None.
+// The proof retains the complete generator snapshot behind the private field.
+#[derive(Logical)]
+pub struct ScopedState<A> {
+    pub done: ModelOf<bool>,
+    generator: A,
+}
+
+pub struct Scoped<k: Lifetime, A, F> {
+    generator: F,
+    done: bool,
+}
+
+impl<k: Lifetime, A, F> Model for Scoped<k, A, F> {
+    type M = ScopedState<Snap<F>>;
+
+    logic fn model(s: Snap<Self>) -> ScopedState<Snap<F>> {
+        ScopedState { done: s.done, generator: s.generator }
+    }
+}
+
+impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>> Iterator for Scoped<k, A, F> {
+    type Item = A;
+
+    type Needs = Alive<k>;
+
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
+        ((b.done === true) ==> (a.done === true)) && ((b.done === true) ==> (a === b))
+            && match item {
+                None => (a.done === true),
+                Some(_) => (b.done === false) && (a.done === false),
+            }
+    }
+
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        ((o.done === true) ==> (n.done === true)) && ((o.done === true) ==> (n === o))
+    }
+
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o)));
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<A>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a)));
+
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&Alive<k>)
+        gives(@(unfold!(Self::step(self, item, final!(self)))));
+}
+
+impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>> Scoped<k, A, F> {
+    pub logic fn explain_step(
+        b: ModelOf<Self>,
+        item: ModelOf<Option<A>>,
+        a: ModelOf<Self>,
+        step: @(<Self as Iterator>::step(b, item, a)),
+    ) -> @(
+        ((b.done === true) ==> (a.done === true)) && ((b.done === true) ==> (a === b))
+            && match item {
+                None => (a.done === true),
+                Some(_) => (b.done === false) && (a.done === false),
+            }
+    );
+
+    pub logic fn explain_within(
+        o: ModelOf<Self>,
+        n: ModelOf<Self>,
+        w: @(<Self as Iterator>::within(o, n)),
+    ) -> @(((o.done === true) ==> (n.done === true)) && ((o.done === true) ==> (n === o)));
+}
+
+impl<k: Lifetime, A, F> FusedIterator for Scoped<k, A, F> {}
+
+impl<k: Lifetime, T: ?Discard> Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>> {
+    pub fn as_slice(&self) -> (out: Ref<k, [T]>)
+        needs(&Alive<k>)
+        gives(
+            @(
+                self.source.pos <= length(self.source.source)
+                    ==> drop_list<ModelOf<T>>(self.source.pos, self.source.source) === out
+            ),
+            @(
+                length(self.source.source) < self.source.pos
+                    ==> drop_list<ModelOf<T>>(length(self.source.source), self.source.source)
+                        === out
+            ),
+        );
+}
+
+// Count consumed elements from the selected end. Windows advance by one.
+pub struct Views<k: Lifetime, R> {
+    source: R,
+    consumed: usize,
+    width: usize,
+    reverse: bool,
+    overlap: bool,
+    exact: bool,
+}
+
+impl<k: Lifetime, T: ?Discard> Generate for Views<k, Ref<k, [T]>> {
+    type Output = Ref<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>);
+}
+
+// Only the unyielded part is held by the exclusive cursor.
+pub struct ViewsMut<k: Lifetime, R> {
+    source: Option<R>,
+    width: usize,
+    reverse: bool,
+    exact: bool,
+
+}
+
+impl<k: Lifetime, T: ?Discard> Generate for ViewsMut<k, RefMut<k, [T]>> {
+    type Output = RefMut<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>);
+}
+
+pub struct Groups<k: Lifetime, R, F> {
+    source: Option<R>,
+    predicate: F,
+    reverse: bool,
+    inclusive: bool,
+    limited: bool,
+    limit: usize,
+}
+
+impl<k: Lifetime, T> Ref<k, [T]> {
+    pub fn split<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+
+    pub fn rsplit<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+
+    pub fn split_inclusive<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+
+    pub fn splitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+
+    pub fn rsplitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+}
+
+impl<k: Lifetime, T, F: Predicate<T, Needs = ()>> Generate for Groups<k, Ref<k, [T]>, F> {
+    type Output = Ref<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>);
+}
+
+impl<k: Lifetime, T> RefMut<k, [T]> {
+    pub fn split_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+
+    pub fn rsplit_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+
+    pub fn split_inclusive_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+
+    pub fn splitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+
+    pub fn rsplitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false));
+}
+
+impl<k: Lifetime, T, F: Predicate<T, Needs = ()>> Generate for Groups<k, RefMut<k, [T]>, F> {
+    type Output = RefMut<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>);
+}
+
+// A slot permits moving the remaining handle out before partitioning it.
+// Failed cuts restore the original handle. A successful cut keeps Some
+// even when the remaining slice is empty.
+pub fn split_off<k: Lifetime, T: ?Discard>(
+    slot: &mut Option<Ref<k, [T]>>,
+    mid: usize,
+    prefix: bool,
+) -> Option<Ref<k, [T]>>
+    needs(&Alive<k>);
+
+pub fn split_off_mut<k: Lifetime, T: ?Discard>(
+    slot: &mut Option<RefMut<k, [T]>>,
+    mid: usize,
+    prefix: bool,
+) -> Option<RefMut<k, [T]>>
+    needs(&Alive<k>);
+
+pub fn split_off_first<k: Lifetime, T: ?Discard>(slot: &mut Option<Ref<k, [T]>>) -> Option<
+    Ref<k, T>,
+>
+    needs(&Alive<k>);
+
+pub fn split_off_first_mut<k: Lifetime, T: ?Discard>(slot: &mut Option<RefMut<k, [T]>>) -> Option<
+    RefMut<k, T>,
+>
+    needs(&Alive<k>);
+
+pub fn split_off_last<k: Lifetime, T: ?Discard>(slot: &mut Option<Ref<k, [T]>>) -> Option<Ref<k, T>>
+    needs(&Alive<k>);
+
+pub fn split_off_last_mut<k: Lifetime, T: ?Discard>(slot: &mut Option<RefMut<k, [T]>>) -> Option<
+    RefMut<k, T>,
+>
+    needs(&Alive<k>);
+
+// Adjacent comparisons borrow both operands without copying either.
+pub trait Adjacent<T: ?Discard> {
+    fn test_pair(&mut self, left: &T, right: &T) -> bool;
+}
+
+pub struct Runs<k: Lifetime, R, F> {
+    source: Option<R>,
+    predicate: F,
+}
+
+impl<k: Lifetime, T: ?Discard, F: Adjacent<T>> Generate for Runs<k, Ref<k, [T]>, F> {
+    type Output = Ref<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>);
+}
+
+impl<k: Lifetime, T: ?Discard, F: Adjacent<T>> Generate for Runs<k, RefMut<k, [T]>, F> {
+    type Output = RefMut<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>);
+}
+
+// The shared cursor can read the original short end at any position.
+impl<k: Lifetime, T: ?Discard> Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>> {
+    pub fn remainder(&self) -> Option<Ref<k, [T]>> needs(&Alive<k>);
+}
+
+// The unyielded suffix or prefix has the same remainder as the original.
+impl<k: Lifetime, T: ?Discard> Iter<
+    Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
+    RefMut<k, [T]>,
+> {
+    pub fn into_remainder(self) -> Option<RefMut<k, [T]>> needs(&Alive<k>);
+}

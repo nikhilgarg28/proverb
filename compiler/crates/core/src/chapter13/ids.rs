@@ -222,9 +222,19 @@ impl Stmt {
 impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         ty_params(&mut self.type_params, m);
+        logical(&mut self.indices, m);
         named(&mut self.fields, m, Ty::ids);
         if let Some(o) = &mut self.own {
             o.ty = m.tm(o.ty);
+        }
+    }
+}
+
+impl super::snaps::SnapDecl {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        logical(&mut self.params, m);
+        for (_, s) in &mut self.variants {
+            *s = m.shape(*s);
         }
     }
 }
@@ -305,6 +315,7 @@ impl Program {
     /// Every term and shape id of the program. Its kernel definitions and
     /// inductives have stores of their own, and hold none ([`Program::shared`]).
     pub fn ids(&mut self, m: &mut dyn Ids) {
+        self.snaps.iter_mut().for_each(|d| d.ids(m));
         self.structs.iter_mut().for_each(|d| d.ids(m));
         self.enums.iter_mut().for_each(|d| d.ids(m));
         self.traits.iter_mut().for_each(|d| d.ids(m));

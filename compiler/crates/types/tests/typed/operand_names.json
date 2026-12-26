@@ -3,7 +3,7 @@
   "paths": [
     "operand_names::inverse"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 1,
   "tys": [
@@ -162,7 +162,7 @@
   "paths": [
     "operand_names::and"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 51,
   "tys": [
@@ -425,7 +425,7 @@
     "operand_names::or",
     "operand_names::inverse"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 107,
   "tys": [
@@ -743,7 +743,7 @@
   "paths": [
     "operand_names::ratio"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 183,
   "tys": [
@@ -880,7 +880,7 @@
     "operand_names::bounded",
     "operand_names::ratio"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 237,
   "tys": [
@@ -1107,7 +1107,7 @@
     "operand_names::both",
     "operand_names::ratio"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 313,
   "tys": [
@@ -1328,7 +1328,7 @@
     "operand_names::either",
     "operand_names::ratio"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 383,
   "tys": [
@@ -1560,7 +1560,7 @@
   "paths": [
     "operand_names::get"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 453,
   "tys": [
@@ -1696,7 +1696,7 @@
   "paths": [
     "operand_names::pair"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 501,
   "tys": [
@@ -1883,7 +1883,7 @@
     "foundation::option::Option",
     "operand_names::get"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 559,
   "tys": [
@@ -2244,7 +2244,7 @@
     "foundation::option::Option",
     "operand_names::get"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 665,
   "tys": [
@@ -2612,10 +2612,10 @@ no tree: node 815: a named branch whose condition reads a value that is not a pl
     "operand_names::slot",
     "std::ops::Index::index",
     "std::ops::Proved",
-    "std::slice::impl#540189ca52f4455fe27db86bafdc0528fb8507bc489f79b6bb853a046fc0acd5",
-    "std::ops::impl#d862a723e940ff2abccc33503afe299e67c1bdb14e500e53ff0e0c64b9560105"
+    "std::slice::impl#4b35fd4fa8c70c6d5cf125753da9c81559501de3f57652e5c7b7048388d3937f",
+    "std::ops::impl#bede77d231ef076b3eb69010a220ea51e77b3301bc3140a1ff1875ca128b31c3"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 873,
   "tys": [
@@ -2920,7 +2920,7 @@ no tree: node 815: a named branch whose condition reads a value that is not a pl
   "paths": [
     "operand_names::mid"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 943,
   "tys": [
@@ -3106,7 +3106,7 @@ no tree: node 815: a named branch whose condition reads a value that is not a pl
     "operand_names::compare",
     "operand_names::mid"
   ],
-  "file": 59,
+  "file": 62,
   "module": "operand_names",
   "node": 1001,
   "tys": [

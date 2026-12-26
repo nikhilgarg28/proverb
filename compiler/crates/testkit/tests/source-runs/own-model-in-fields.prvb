@@ -51,7 +51,7 @@ struct D {
 }
 
 fn main() -> u32 needs(Heap, Abort) {
-    let mut list: Vec<D> = Vec::new();
+    let mut list: Vec<D, Malloc> = Vec::new();
     let s = S {
         z: 40,
         same: _,

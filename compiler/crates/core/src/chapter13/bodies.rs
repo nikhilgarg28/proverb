@@ -9,6 +9,7 @@
 //! session keeps them all, while an edit reads only those it reaches.
 use super::check::BodyFills;
 use super::ids::Ids;
+use super::snaps::SnapDecl;
 use super::terms::{self, Packed};
 use super::{Shape, Stmt, Target, Tm, Ty, exact, exactly};
 use crate::generics::instances::{Ask, InstanceUse, asks};
@@ -384,17 +385,23 @@ impl Bodies {
         self.set(i, SharedBody::new(name, body));
     }
     /// Write what was found for its holes into each of these bodies.
-    pub(super) fn fill(&mut self, st: &mut Store, found: &[(usize, BodyFills)], threads: usize) {
+    pub(super) fn fill(
+        &mut self,
+        st: &mut Store,
+        snaps: &LayeredVec<SnapDecl>,
+        found: &[(usize, BodyFills)],
+        threads: usize,
+    ) {
         #[cfg(debug_assertions)]
         let reference: Vec<_> = (found.iter())
             .map(|(i, found)| {
                 let mut body = self.shared(*i);
-                body.edit(|body| found.apply(st, body));
+                body.edit(|body| found.apply(st, snaps, body));
                 body
             })
             .collect();
         for (i, found) in found {
-            self.0[*i].own().ids(&mut found.writer(st));
+            self.0[*i].own().ids(&mut found.writer(st, snaps));
         }
         // Few bodies have a place where parameters or arguments are added.
         let added: Vec<_> = found.iter().filter(|(_, found)| found.adds()).collect();

@@ -44,8 +44,10 @@
 //! unfold to.
 
 use crate::bytes::{Bytes, pad16, u32_at};
-use crate::fx::FxMap as HashMap;
-use std::collections::hash_map::Entry;
+use crate::fx::{FxHasher, FxMap as HashMap};
+use hashbrown::HashTable;
+use hashbrown::hash_table::Entry;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// A term: the number of its node.
@@ -92,7 +94,7 @@ pub mod tag {
     // shapes, and a shape's named part
     pub const SHAPE_SCALAR: u32 = 48;
     pub const SHAPE_RECORD: u32 = 49;
-    pub const SHAPE_ENUM: u32 = 50;
+    pub const SHAPE_NAMED: u32 = 50;
     pub const SHAPE_PART: u32 = 51;
     pub const SHAPE_PROOF: u32 = 52;
 }
@@ -172,7 +174,8 @@ fn ops(t: u32) -> Option<[Op; 3]> {
         tag::MODEL => [T, T, Unused],
         tag::HOLE => [Num, Unused, Unused],
         tag::NOW => [Num, Sym, Unused],
-        tag::SHAPE_RECORD | tag::SHAPE_ENUM => [Sym, Ids(Sort::Part), Unused],
+        tag::SHAPE_RECORD => [Sym, Ids(Sort::Part), Unused],
+        tag::SHAPE_NAMED => [Sym, Ids(Sort::Term), Unused],
         tag::SHAPE_PART => [Sym, S, Unused],
         _ => return None,
     })
@@ -194,6 +197,50 @@ impl std::hash::Hash for Node {
         let product = u128::from(pair(self.tag, a) ^ 0x9e37_79b9_7f4a_7c15)
             * u128::from(pair(b, c) ^ 0xd1b5_4a32_d192_ed03);
         state.write_u64(product as u64 ^ (product >> 64) as u64);
+    }
+}
+
+/// The in-memory index of the nodes a store adds, by their ids alone: a
+/// node is hashed and compared where it stands, in the store's own array.
+/// Four bytes for each slot instead of a node's sixteen and its id keep four
+/// times as many slots in the processor's cache.
+#[derive(Clone, Default)]
+struct NodeIndex(HashTable<u32>);
+
+impl NodeIndex {
+    fn hash(n: &Node) -> u64 {
+        let mut h = FxHasher::default();
+        n.hash(&mut h);
+        h.finish()
+    }
+
+    /// The id of `n` among `nodes`, of which the first has the id `base`.
+    fn get(&self, nodes: &[Node], base: u32, n: &Node) -> Option<u32> {
+        let same = |&i: &u32| nodes[(i - base) as usize] == *n;
+        self.0.find(Self::hash(n), same).copied()
+    }
+
+    /// [`Self::get`], or `None` once `n` is indexed as the next of `nodes`,
+    /// where the caller puts it.
+    fn get_or_add(&mut self, nodes: &[Node], base: u32, n: &Node) -> Option<u32> {
+        let at = |i: u32| &nodes[(i - base) as usize];
+        let entry = (self.0).entry(Self::hash(n), |&i| at(i) == n, |&i| Self::hash(at(i)));
+        match entry {
+            Entry::Occupied(at) => Some(*at.get()),
+            Entry::Vacant(slot) => {
+                slot.insert(base + nodes.len() as u32);
+                None
+            }
+        }
+    }
+
+    /// Indexes the `nodes` from the `from`th on, none of which is in it.
+    fn extend(&mut self, nodes: &[Node], base: u32, from: usize) {
+        let hash = |&i: &u32| Self::hash(&nodes[(i - base) as usize]);
+        self.0.reserve(nodes.len() - from, hash);
+        for i in (base + from as u32)..(base + nodes.len() as u32) {
+            self.0.insert_unique(hash(&i), i, hash);
+        }
     }
 }
 
@@ -309,6 +356,7 @@ impl Info {
             tag::HOLE => Info(Info::HOLE),
             tag::NOW => Info(Info::NOW),
             tag::LOCAL | tag::LOCAL_LET => Info(Info::LOCAL),
+            tag::APP => child(a).join(child(b)),
             tag::LAM | tag::PI => child(a).join(child(b).under()),
             tag::LET_E => child(a).join(child(b)).join(child(c).under()),
             // a record's field is under a binder for each field before it
@@ -983,7 +1031,7 @@ pub struct Store {
     nodes: Vec<Node>,
     /// Each added node's [`Info`].
     infos: Vec<Info>,
-    index: HashMap<Node, u32>,
+    index: NodeIndex,
     names: Vec<Box<str>>,
     name_index: HashMap<Box<str>, u32>,
     lists: Vec<Box<[u32]>>,
@@ -1001,7 +1049,7 @@ impl Default for Store {
             merged: Vec::new(),
             nodes: Vec::new(),
             infos: Vec::new(),
-            index: HashMap::default(),
+            index: NodeIndex::default(),
             names: Vec::new(),
             name_index: HashMap::default(),
             lists: Vec::new(),
@@ -1114,11 +1162,12 @@ impl Store {
 
     /// Add what the store over this one holds.
     fn append(&mut self, mut above: Store) {
+        let from = self.nodes.len();
         self.nodes.append(&mut above.nodes);
         self.infos.append(&mut above.infos);
         self.names.append(&mut above.names);
         self.lists.append(&mut above.lists);
-        self.index.extend(above.index);
+        self.index.extend(&self.nodes, self.base_counts.0, from);
         self.name_index.extend(above.name_index);
         self.list_index.extend(above.list_index);
     }
@@ -1159,7 +1208,7 @@ impl Store {
     // So the search begins with this layer.
 
     fn find_node(&self, n: &Node) -> Option<u32> {
-        if let Some(&own) = self.index.get(n) {
+        if let Some(own) = self.index.get(&self.nodes, self.base_counts.0, n) {
             return Some(own);
         }
         // What stands on something of this layer is not below it.
@@ -1233,16 +1282,28 @@ impl Store {
         self.mk_node(v.node())
     }
 
-    /// Whether `n`'s operands are of their kinds and in this store; for a
-    /// list of ids, whether its items are, when `items` is set.
-    fn fits(&self, n: &Node, items: bool) -> bool {
-        let (_, names, lists) = self.base_counts;
-        let len = self.len();
+    /// Whether `n`'s operands are of their kinds and in this store: what
+    /// [`Self::fits_table`] says without `items`. Nearly every node made is
+    /// one of the kernel's, and those are not worth a walk over the table.
+    fn fits(&self, n: &Node) -> bool {
+        let (len, names, lists) = self.counts();
+        let [a, b, c] = n.ops;
+        match n.tag {
+            tag::APP | tag::LAM | tag::PI => a < len && b < len && c == 0,
+            tag::LET_E => a < len && b < len && c < len,
+            tag::CONSTANT => a < names && b < lists && c == 0,
+            tag::VAR | tag::NAT => a < names && b == 0 && c == 0,
+            _ => self.fits_table(n, false),
+        }
+    }
+
+    /// Whether `n`'s operands are of the kinds that [`ops`] gives and in this
+    /// store; for a list of ids, whether its items are, when `items` is set.
+    fn fits_table(&self, n: &Node, items: bool) -> bool {
+        let (len, names, lists) = self.counts();
         let Some(kinds) = ops(n.tag) else {
             return false;
         };
-        let names = names + self.names.len() as u32;
-        let lists = lists + self.lists.len() as u32;
         if n.tag == tag::CASES && n.ops[2] < lists && self.items(List(n.ops[2])).is_empty() {
             return false;
         }
@@ -1271,17 +1332,19 @@ impl Store {
     /// # Panics
     /// When an operand is not of its kind or not in the store.
     pub fn mk_node(&mut self, n: Node) -> Id {
-        assert!(self.fits(&n, false), "a part of a term from another store");
-        debug_assert!(self.fits(&n, true), "a part of a term of the wrong sort");
+        assert!(self.fits(&n), "a part of a term from another store");
+        debug_assert!(
+            self.fits_table(&n, true),
+            "a part of a term of the wrong sort"
+        );
         let (base, _, _) = self.base_counts;
         if let Some(i) = self.find_node(&n) {
             return Id(i);
         }
+        if let Some(own) = self.index.get_or_add(&self.nodes, base, &n) {
+            return Id(own);
+        }
         let i = base + self.nodes.len() as u32;
-        match self.index.entry(n) {
-            Entry::Occupied(at) => return Id(*at.get()),
-            Entry::Vacant(at) => at.insert(i),
-        };
         let info = Info::of(&n, |c| self.info(Id(c)), |o| self.items(List(o)));
         self.nodes.push(n);
         self.infos.push(info);
@@ -1671,6 +1734,33 @@ mod tests {
         let n = s.len();
         assert_eq!(sample(&mut s), a);
         assert_eq!(s.len(), n);
+    }
+
+    /// The short check of a node's operands says what the table says, on
+    /// both sides of each count.
+    #[test]
+    fn operands_are_checked_as_the_table_says() {
+        let mut below = Store::new();
+        let nat = below.constant("Nat", &[1]);
+        below.app(nat, nat);
+        let mut st = Store::over_sealed(Arc::new(below));
+        let x = st.constant("x", &[1, 2]);
+        st.lam(x, x);
+        let (nodes, names, lists) = st.counts();
+        let counts = [nodes, names, lists];
+        let mut tried: Vec<u32> = counts.iter().flat_map(|&n| [n - 1, n]).collect();
+        tried.extend([0, 1, u32::MAX]);
+        for tag in 0..=u32::from(u8::MAX) {
+            for &a in &tried {
+                for &b in &tried {
+                    for &c in &tried {
+                        let ops = [a, b, c];
+                        let n = Node { tag, ops };
+                        assert_eq!(st.fits(&n), st.fits_table(&n, false), "{n:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

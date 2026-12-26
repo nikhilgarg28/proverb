@@ -12,7 +12,7 @@ pub(super) fn corpus_program(st: &mut proverb_store::terms::Store, name: &str) -
         c::terms::with_store(st, || serde_json::from_str(&read(dir.join("prelude.json")))).unwrap();
     let f: c::Fixture =
         c::terms::with_store(st, || serde_json::from_str(&read(dir.join(name)))).unwrap();
-    f.program.after(&prelude)
+    f.program.complete_after(st, &prelude)
 }
 
 /// `main`'s body with the statement at `path` replaced by one erasure does
@@ -474,7 +474,7 @@ fn a_shared_function_drops_its_call_of_an_erased_function() {
         "p": {"loc": {"x": "r"}}, "r": call("keep", &unit, serde_json::json!({"const": {"c": "unit"}})),
         "rest": {"ret": {"gives": [], "o": {"const": {"c": "unit"}}}}}}}}]));
     let f: c::Fixture = c::terms::with_store(st, || serde_json::from_value(f)).unwrap();
-    let program = f.program.after(&prelude);
+    let program = f.program.complete_after(st, &prelude);
     let checked = Checked13::new(st, &program).unwrap();
     for spec in [
         Specialization::AlwaysShare,

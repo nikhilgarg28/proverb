@@ -103,7 +103,11 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                     literals.push((n, None));
                 }
             }
+            // A closure bound at a written type that is not a closure type
+            // is a proof or a function pointer, which has no capture list.
+            let other_type = n.child(K::Colon).is_some() && n.child(K::ClosureType).is_none();
             if n.kind() == K::LetStmt
+                && !other_type
                 && let Some(c) = n.child(K::ClosureExpr)
                 && n.child(K::IdentPat)
                     .and_then(|p| p.child(K::Ident))

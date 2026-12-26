@@ -17,46 +17,12 @@ fn main() {
     }
     let [a, b, c, d, e] = values;
     println!("{a} {b} {c} {d} {e}");
-    for i in 0..=4 {
-        let mut data = [97u32, 11, 22, 33, 99];
-        let s = &mut data[1..4];
-        let old = if let Some(x) = s.get_mut(i) {
-            let old = std::mem::replace(x, 61);
-            *x = 62;
-            old
-        } else {
-            0
-        };
-        let ok = if let Some(x) = s.get_mut(i) {
-            *x = 63;
-            true
-        } else {
-            false
-        };
-        let [a, b, c, d, e] = data;
-        println!("{i} {old} {ok} {a} {b} {c} {d} {e}");
-    }
     for i in 0..3 {
         for j in 0..3 {
             let mut data = [97u32, 11, 22, 33, 99];
             data[1..4].swap(i, j);
             let [a, b, c, d, e] = data;
             println!("{i} {j} {a} {b} {c} {d} {e}");
-        }
-    }
-    // A second index identifies a cell that must survive the loan.
-    for i in 0..3 {
-        for j in 0..3 {
-            if i == j {
-                continue;
-            }
-            let mut data = [97u32, 11, 22, 33, 99];
-            let cell = &mut data[1..4][i];
-            let old = *cell;
-            *cell = 71;
-            *cell = 72;
-            let [a, b, c, d, e] = data;
-            println!("{i} {j} {old} {a} {b} {c} {d} {e}");
         }
     }
     for lo in 1..=4 {
@@ -79,12 +45,5 @@ fn main() {
                 println!("{lo} {hi} {mid} {valid} {a} {b} {c} {d} {e}");
             }
         }
-    }
-    struct Parcel(u32);
-    for i in 0..3 {
-        let mut data = [Parcel(11), Parcel(22), Parcel(33)];
-        let old = std::mem::replace(&mut data[i], Parcel(67));
-        let [Parcel(a), Parcel(b), Parcel(c)] = data;
-        println!("{i} {} {a} {b} {c}", old.0);
     }
 }

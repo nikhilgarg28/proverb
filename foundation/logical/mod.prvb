@@ -1689,8 +1689,7 @@ logic fn successor_eq(a: Nat, b: Nat, h: @(a === b)) -> @(a + 1 === b + 1) {
 }
 
 logic fn transfer_index(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(p(i))) -> @(p(j)) {
-    rewrite j => i by eq;
-    next
+    subst(sym(eq), p, next)
 }
 
 // A property of zero and of every successor holds of every number.
@@ -1859,6 +1858,29 @@ pub logic fn kept<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> 
     }
 }
 
+// What a list has at `j` after a write of `x` at `i`: `x` when `j` is `i`, and
+// what it had there before when it is not.
+pub logic fn modified_at<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    x: T,
+    j: Nat,
+    a: @(j < length(modify(xs, i, |_old: T| x))),
+    b: @(j < length(xs)),
+) -> @(
+    read_at(modify(xs, i, |_old: T| x), j, a)
+        === if decide!(j === i) {
+            x
+        } else {
+            read_at(xs, j, b)
+        }
+) {
+    let _apart = kept(xs, i, |_old: T| x, j);
+    let _here = written(xs, i, |_old: T| x);
+    let _same = modified_length(xs, i, |_old: T| x);
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
 // The structural map used by the models of arrays and slices.
 #[attr(Lang { item: "list.map" })]
 pub logic fn project<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> List<M> {
@@ -1925,6 +1947,13 @@ pub logic fn take_list<T: Logical + Copy>(n: Nat, xs: List<T>) -> List<T> {
 
 #[attr(Lang { item: "list.drop" })]
 pub logic fn drop_list<T: Logical + Copy>(n: Nat, xs: List<T>) -> List<T> {
+    ..
+}
+
+// Overwrite the positions from `lo` up to `hi` with the elements of `ys`,
+// as releasing an exclusive loan of that range does. The length stays.
+#[attr(Lang { item: "list.splice" })]
+pub logic fn splice_list<T: Logical + Copy>(xs: List<T>, lo: Nat, hi: Nat, ys: List<T>) -> List<T> {
     ..
 }
 
@@ -2156,8 +2185,7 @@ pub logic fn drop_next<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
 logic fn cons_same<X: Logical + Copy>(x: X, rest: List<X>) -> @(
     List::Cons(x, rest) === List::Cons(x, drop_list(0, rest))
 ) {
-    rewrite drop_list(0, rest) => rest by drop_zero(rest);
-    _
+    congr(sym(drop_zero(rest)), |tail: List<X>| List::Cons(x, tail))
 }
 
 pub logic fn drop_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
@@ -2199,9 +2227,8 @@ pub logic fn join_at<X: Logical + Copy>(a: List<X>, x: X, b: List<X>) -> List<X>
 logic fn join_zero<X: Logical + Copy>(x: X, rest: List<X>) -> @(
     join_at(List::Nil, x, drop_list(0, rest)) === List::Cons(x, rest)
 ) {
-    rewrite drop_list(0, rest) => rest by drop_zero(rest);
-    rewrite join_at(List::Nil, x, rest) => unfold!(join_at(List::Nil, x, rest));
-    _
+    prove!(unfold!(join_at(List::Nil, x, drop_list(0, rest))) === List::Cons(x, rest))
+        by congr(drop_zero(rest), |tail: List<X>| List::Cons(x, tail))
 }
 
 logic fn join_next<X: Logical + Copy>(
@@ -2212,9 +2239,8 @@ logic fn join_next<X: Logical + Copy>(
     rest: List<X>,
     eq: @(join_at(front, y, back) === rest),
 ) -> @(join_at(List::Cons(x, front), y, back) === List::Cons(x, rest)) {
-    rewrite join_at(List::Cons(x, front), y, back)
-        => unfold!(join_at(List::Cons(x, front), y, back));
-    congr(eq, |tail: List<X>| List::Cons(x, tail))
+    prove!(unfold!(join_at(List::Cons(x, front), y, back)) === List::Cons(x, rest))
+        by congr(eq, |tail: List<X>| List::Cons(x, tail))
 }
 
 // Split at zero or reduce the cut by one and keep the leading element.
@@ -2272,8 +2298,11 @@ pub logic fn take_whole<X: Logical + Copy>(xs: List<X>) -> @(take_list(length(xs
 logic fn roundtrip<X: Logical + Copy>(xs: List<X>, i: Nat, h: @(i < length(xs))) -> @(
     join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, take_list(length(xs), xs))) === xs
 ) {
-    rewrite take_list(length(xs), xs) => xs by take_whole(xs);
-    reconstruct(xs, i)(h)
+    subst(
+        sym(take_whole(xs)),
+        |all: List<X>| join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, all)) === xs,
+        reconstruct(xs, i)(h),
+    )
 }
 
 pub logic fn join_at_split<X: Logical + Copy>(
@@ -2283,6 +2312,10 @@ pub logic fn join_at_split<X: Logical + Copy>(
     h: @(i < length(xs)),
     size: @(length(xs) === n),
 ) -> @(join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, take_list(n, xs))) === xs) {
-    rewrite n => length(xs) by sym(size);
-    roundtrip(xs, i, h)
+    subst(
+        size,
+        |k: Nat| join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, take_list(k, xs)))
+            === xs,
+        roundtrip(xs, i, h),
+    )
 }

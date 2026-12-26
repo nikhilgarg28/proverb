@@ -331,7 +331,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         }))
         .unwrap(),
     );
-    let mut p = fixture.program.after(c::prelude());
+    let mut p = fixture.program.complete_after(&mut st, c::prelude());
     let leaf = p.bodies.names().position(|name| name == "leaf").unwrap();
     let mut session = LiveSession::default();
     let target = Target::LITTLE_64;
@@ -684,7 +684,7 @@ fn live_function_lists_match_clean_erasure() {
     let body = p.bodies.find("main").unwrap().read().clone();
     p.fns.retain(|(n, _)| n != "main");
     p.bodies.retain(|row| row.name() != "main");
-    let base = fixture.program.after(c::prelude());
+    let base = fixture.program.complete_after(&mut st, c::prelude());
     let call = |callee: &str| -> c::Stmt {
         serde_json::from_value(serde_json::json!({
             "var": {"x":"r","ty":{"int":{"width":64,"signed":true,"size":false}},"rest":{

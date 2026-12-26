@@ -1619,6 +1619,9 @@ impl Kernel {
         if let Some(reduced) = self.reduce_recursor(head, &name, args)? {
             return Ok(Some(reduced));
         }
+        if let Some(reduced) = self.reduce_projection(&name, args)? {
+            return Ok(Some(reduced));
+        }
         // Constructor numerals share one canonical representation.
         // Whether a sum or a product is one is read off its operands. It is
         // not reduced to find out: that would take a frame per unit of `n`
@@ -2297,6 +2300,16 @@ impl Kernel {
             let bt = self.known_type(b)?;
             return self.equal(at, bt);
         }
+        for (x, y) in [(a, b), (b, a)] {
+            if let Some(same) = self.structure_eta(x, y)? {
+                return Ok(same);
+            }
+        }
+        let head = self.head(at_reduced);
+        if matches!(self.node(head), Node::Constant(n, _) if self.is_unit(&n)) {
+            let bt = self.known_type(b)?;
+            return self.equal(at, bt);
+        }
         // The eta rule for the fixed dependent-pair record. Check the
         // complete record type before comparing its dependent projections.
         let (a_head, a_fields) = self.spine(a);
@@ -2922,7 +2935,8 @@ impl CheckedLogicEnv {
     /// are declared, and take the place of those at `last` in this one. The
     /// others stand: the caller has found that they name none of the former,
     /// directly or through others, and that every row that differs is among
-    /// them. Nothing that was worked out before is kept, for it can be about
+    /// them. That each row stands after those that it uses is the caller's too:
+    /// one that only moved was admitted before, and its place is not looked at. Nothing that was worked out before is kept, for it can be about
     /// them. None when one is not admitted: only a check in full order can
     /// say why.
     pub(crate) fn exchange(
@@ -3074,23 +3088,25 @@ impl CheckedLogicEnv {
     /// been declared together before the definitions admitted so far: those
     /// that follow no definition are admitted now, the others after theirs
     /// ([`Self::admit_following`]). One that rests on a definition admitted
-    /// so far is refused, since it would not come where it is declared. An
-    /// error leaves the environment not to be used again.
+    /// so far comes where it is declared only after the last of them; before
+    /// it is refused. An error leaves the environment not to be used again.
     pub(crate) fn declare(&mut self, more: impl IntoIterator<Item = Inductive>) -> Result<()> {
         self.own();
         let declared = self.inductives.len();
         let inductives = Arc::make_mut(&mut self.inductives);
         inductives.extend(more);
+        let last = self.definitions.last().map(|d| d.name.as_str());
+        let here = |i: &Inductive| last.is_some() && i.after.as_deref() == last;
         for i in inductives.iter().skip(declared) {
-            if self.kernel.rests_on_definition(i) {
+            if !here(i) && self.kernel.rests_on_definition(i) {
                 return Err(format!("{} rests on a definition before it", i.name));
             }
         }
-        for i in inductives
-            .iter()
-            .skip(declared)
-            .filter(|i| i.after.is_none())
-        {
+        let first = |i: &&Inductive| i.after.is_none();
+        for i in inductives.iter().skip(declared).filter(first) {
+            self.kernel.admit_inductive(i)?;
+        }
+        for i in inductives.iter().skip(declared).filter(|i| here(i)) {
             self.kernel.admit_inductive(i)?;
         }
         self.following = following(inductives);

@@ -485,7 +485,7 @@ mod tests {
         let key = |parent: Identity, name: &str, ordinal: u32| {
             let mut hash = Hasher::new();
             hash.update(&parent);
-            hash.update(&[Kind::FnItem as u8]);
+            hash.update(&(Kind::FnItem as u16).to_le_bytes());
             hash.update(&(name.len() as u64).to_le_bytes());
             hash.update(name.as_bytes());
             hash.update(&ordinal.to_le_bytes());

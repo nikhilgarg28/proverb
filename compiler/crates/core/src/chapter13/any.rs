@@ -102,10 +102,10 @@ fn shape_key(st: &Store, s: Shape) -> String {
             key_name(st.name(name)),
             field_keys(st, &mk::parts_named(st, fields))
         ),
-        ShapeView::Enum { name, variants } => format!(
-            "(enum {}{})",
+        ShapeView::Named { name, args } => format!(
+            "(named {}{})",
             key_name(st.name(name)),
-            field_keys(st, &mk::parts_named(st, variants))
+            keys(st, &st.tms_items(args))
         ),
     }
 }
@@ -838,10 +838,20 @@ pub(super) fn prepare_types<'p>(
         let t = k.norm_ty(st, &t);
         if let Some((skeleton, holes)) = any_skeleton(&t) {
             let name = any_const(&skeleton);
-            if !defs.iter().any(|d| d.name == name)
-                && !p.definitions.0.iter().any(|d| d.name == name)
-            {
-                defs.push(any_definition(&skeleton, holes.len()));
+            if defs.iter().any(|d| d.name == name) {
+                continue;
+            }
+            let d = any_definition(&skeleton, holes.len());
+            // a snapshot type may name it, so the program may have it
+            match p.definitions.0.iter().find(|e| e.name == name) {
+                Some(e) if **e != d => {
+                    return Err(super::error::CoreError::new(
+                        super::error::Rule::SyntaxDecls,
+                        format!("`{name}` is not the kernel's"),
+                    ));
+                }
+                Some(_) => {}
+                None => defs.push(d),
             }
         }
     }

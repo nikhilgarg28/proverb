@@ -1247,13 +1247,10 @@ impl Fx<'_, '_> {
                 let parts = self.lent(ps)?;
                 self.gather(mode, &parts, t, out)?
             }
-            CArg::Group { ps, shape } => {
+            CArg::Group { ps, shape, proofs } => {
                 let leaves = self.lent(ps)?;
-                let whole = c::group_places(shape, leaves.into_iter(), |parts| {
-                    let elems = parts.iter().map(|b| b.ty().clone()).collect();
-                    Bind::Group(parts, Ty::tuple(elems))
-                });
-                let Some(Bind::Group(parts, _)) = whole else {
+                let whole = c::group_places(shape, proofs, leaves.into_iter());
+                let Some(Bind::Group(parts, _)) = whole.map(grouped) else {
                     return Err(unsupported("a tuple of places of another shape"));
                 };
                 self.gather(mode, &parts, t, out)?
@@ -3614,4 +3611,16 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         }
     }
     (needs.concrete || !needs.callees.is_empty()).then_some(needs)
+}
+
+/// Nested tuples of places, without the proofs that their types take.
+fn grouped(places: c::Grouped<'_, Bind>) -> Bind {
+    match places {
+        c::Grouped::Leaf(place) => place,
+        c::Grouped::Node { parts, .. } => {
+            let parts: Vec<_> = parts.into_iter().map(grouped).collect();
+            let elems = parts.iter().map(|b| b.ty().clone()).collect();
+            Bind::Group(parts, Ty::tuple(elems))
+        }
+    }
 }
