@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 mod complete;
-pub use complete::{complete, derive, with_snapshots};
+pub use complete::{complete, derive, groups, with_snapshots};
 
 /// The snapshot type of a struct, enum or union: an inductive type with one
 /// constructor per variant, and one for a struct, which takes the snapshot of

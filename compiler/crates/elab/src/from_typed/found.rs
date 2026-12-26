@@ -179,6 +179,13 @@ impl<'b> Body<'b> {
         rest: &mut Rest<'b, '_>,
     ) -> R<Verdict> {
         match &pat.kind {
+            // such a value's pattern is a case on its snapshot, which the
+            // search opens
+            t::PatKind::Struct { .. } | t::PatKind::Variant { .. }
+                if self.tys.holds_snapshots(pat.ty) =>
+            {
+                Ok(None)
+            }
             t::PatKind::Wild => rest(self, w, prop, sure),
             t::PatKind::Deref(inner) => self.matches(w, prop, inner, at, sure, rest),
             t::PatKind::Bind { local, sub, .. } => {

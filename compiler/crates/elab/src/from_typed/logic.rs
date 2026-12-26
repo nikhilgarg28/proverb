@@ -1222,6 +1222,37 @@ impl Types<'_> {
         }
     }
 
+    /// Whether proofs see a value of the run-time struct or enum `path` by
+    /// its snapshot: it has no model, as one that contains itself has none
+    /// (`types.logical.model.structural`, `Kernel::model_of_ty`).
+    fn seen_by_snapshot(&self, path: &str) -> bool {
+        let env = self.env;
+        !env.models.contains_key(path)
+            && !env.own_models.contains_key(path)
+            && !env.awaited.contains(path)
+            && !env.logical_adts.contains_key(path)
+            && !env.bound.contains_key(path)
+            && (env.adts.0.iter().any(|d| d.name == path)
+                || env.adts.1.iter().any(|d| d.name == path))
+    }
+
+    /// The run-time type whose snapshot a value of `ty` is in logic: `T` for
+    /// `Snap<T>`, and the type itself for one seen by its snapshot.
+    fn snapshot_of(&self, ty: t::TyId) -> Option<t::TyId> {
+        let ty = self.concrete_model(ty).unwrap_or(ty);
+        match self.d.ty(ty) {
+            t::Ty::Snap(of) => Some(*of),
+            t::Ty::Adt { path, .. } => self.seen_by_snapshot(self.d.path_of(*path)).then_some(ty),
+            _ => None,
+        }
+    }
+
+    /// Whether the fields of a value of `ty`, whose names logic reads at
+    /// the types their declaration gives them, are snapshots.
+    pub(super) fn holds_snapshots(&self, ty: t::TyId) -> bool {
+        !matches!(self.d.ty(ty), t::Ty::Snap(_)) && self.snapshot_of(ty).is_some()
+    }
+
     /// The Core type of a logical struct or enum at its arguments, or of a
     /// type parameter, named by its name.
     fn type_term(&self, node: t::NodeId, ty: t::TyId) -> R<c::TmTree> {
@@ -1310,16 +1341,7 @@ impl Types<'_> {
             // (`types.logical.opaque`)
             // a run-time struct or enum without a model is seen by its
             // snapshot (`types.logical.snapshot`)
-            t::Ty::Adt { path, .. }
-                if !self.env.models.contains_key(self.d.path_of(*path))
-                    && !self.env.logical_adts.contains_key(self.d.path_of(*path))
-                    && !self.env.bound.contains_key(self.d.path_of(*path))
-                    && {
-                        let p = self.d.path_of(*path);
-                        self.env.adts.0.iter().any(|d| d.name == p)
-                            || self.env.adts.1.iter().any(|d| d.name == p)
-                    } =>
-            {
+            t::Ty::Adt { path, .. } if self.seen_by_snapshot(self.d.path_of(*path)) => {
                 self.snapshot_type(node, ty)
             }
             t::Ty::Adt { path, indices, .. }
@@ -1618,11 +1640,11 @@ impl Types<'_> {
             };
             return Ok(t_::apps(t_::c("False.elim", &[level]), [ty, proof]));
         }
-        if let t::Ty::Snap(of) = self.d.ty(scrutinee.ty) {
+        if let Some(of) = self.snapshot_of(scrutinee.ty) {
             return self.snapshot_match(
                 e,
                 scrutinee,
-                *of,
+                of,
                 arms,
                 proves.then_some(goal).flatten(),
                 proves,
@@ -2200,8 +2222,8 @@ impl Types<'_> {
         s: &mut Scope,
     ) -> R<c::TmTree> {
         let deciding = std::mem::take(&mut s.deciding);
-        if let t::Ty::Snap(of) = self.d.ty(scrutinee.ty) {
-            return self.snapshot_matches(e, scrutinee, *of, pat, guard, deciding, s);
+        if let Some(of) = self.snapshot_of(scrutinee.ty) {
+            return self.snapshot_matches(e, scrutinee, of, pat, guard, deciding, s);
         }
         let ty = self.model_type(scrutinee.node, scrutinee.ty)?;
         let value = self.term(scrutinee, s)?;
@@ -2428,6 +2450,31 @@ impl Types<'_> {
                 }
                 Ok(whole)
             }
+            t::PatKind::Variant { .. } | t::PatKind::Struct { .. }
+                if self.holds_snapshots(p.ty) =>
+            {
+                let of = SnapshotCases {
+                    node: p.node,
+                    ty: p.ty,
+                    column: level,
+                    result: &|_| prop.clone(),
+                    u: 1,
+                };
+                self.snapshot_cases(
+                    of,
+                    &|ctor, names| ctor_parts(p, ctor, names),
+                    s,
+                    &mut |arm, s| match ctor_parts(p, arm.ctor, arm.names) {
+                        None => Ok(t_::c("False", &[])),
+                        Some(parts) => {
+                            let parts: Vec<_> = (arm.columns.iter().zip(parts))
+                                .filter_map(|(at, q)| Some(((*at)?, q?)))
+                                .collect();
+                            self.fields_prop(&parts, prop, s, rest)
+                        }
+                    },
+                )
+            }
             t::PatKind::Variant { .. } | t::PatKind::Struct { .. } => {
                 let (path, adt, args) = self.adt_at(p.node, p.ty)?;
                 let inst: Vec<(String, c::TmTree)> =
@@ -2465,7 +2512,12 @@ impl Types<'_> {
                         .extend(std::iter::repeat_n(None, fields.len() + recursive));
                     let body = match &parts {
                         None => Ok(t_::c("False", &[])),
-                        Some(parts) => self.fields_prop(base, parts, prop, s, rest),
+                        Some(parts) => {
+                            let parts: Vec<_> = (parts.iter().enumerate())
+                                .filter_map(|(j, q)| Some((base + j, (*q)?)))
+                                .collect();
+                            self.fields_prop(&parts, prop, s, rest)
+                        }
                     };
                     s.binders.truncate(base);
                     let mut minor = body?;
@@ -2499,23 +2551,101 @@ impl Types<'_> {
         }
     }
 
-    /// The fields from `base` on have the shapes `parts` (`None` is `_`),
-    /// then `rest`.
+    /// The binders at the levels in `parts` have the shapes there, then
+    /// `rest`.
     fn fields_prop(
         &self,
-        base: usize,
-        parts: &[Option<&t::Pat>],
+        parts: &[(usize, &t::Pat)],
         prop: &c::TmTree,
         s: &mut Scope,
         rest: &mut dyn FnMut(&mut Scope) -> R<c::TmTree>,
     ) -> R<c::TmTree> {
         match parts.split_first() {
             None => rest(s),
-            Some((None, more)) => self.fields_prop(base + 1, more, prop, s, rest),
-            Some((Some(q), more)) => self.shape_prop(base, q, prop, s, &mut |s: &mut Scope<'_>| {
-                self.fields_prop(base + 1, more, prop, s, rest)
+            Some(((at, q), more)) => self.shape_prop(*at, q, prop, s, &mut |s: &mut Scope<'_>| {
+                self.fields_prop(more, prop, s, rest)
             }),
         }
+    }
+
+    /// The case analysis `of` of a binder that holds the snapshot of a value
+    /// seen by it. The fields of a snapshot are snapshots and a pattern
+    /// takes models, so each field that `parts` has a pattern for in some
+    /// row is bound to its model around the arm. A field without one has
+    /// no column.
+    fn snapshot_cases<'p>(
+        &self,
+        of: SnapshotCases<'_>,
+        parts: &dyn Fn(&str, &[String]) -> Option<Vec<Option<&'p t::Pat>>>,
+        s: &mut Scope,
+        body: &mut dyn FnMut(SnapshotArm<'_>, &mut Scope) -> R<c::TmTree>,
+    ) -> R<c::TmTree> {
+        let shape = self.snapshot_shape(of.node, of.ty)?;
+        let base = s.binders.len();
+        let bound = |s: &Scope, level: usize| c::TmTree::Bound {
+            i: (s.binders.len() - 1 - level) as u32,
+        };
+        // one arm: `value` gives a field's snapshot
+        let mut arm = |ctor: &str,
+                       names: &[String],
+                       value: &dyn Fn(&Scope, usize) -> c::TmTree,
+                       s: &mut Scope|
+         -> R<c::TmTree> {
+            let tested = parts(ctor, names).unwrap_or_default();
+            let mut lets = vec![];
+            let mut columns = vec![None; names.len()];
+            for (j, q) in tested.iter().enumerate() {
+                let Some(q) = q else { continue };
+                let at = self.model_of(q.node, q.ty, value(s, j))?;
+                lets.push((self.model_type(q.node, q.ty)?, at));
+                columns[j] = Some(s.binders.len());
+                s.binders.push(None);
+            }
+            let arm = SnapshotArm {
+                ctor,
+                names,
+                columns: &columns,
+            };
+            let body = body(arm, s)?;
+            Ok(
+                (lets.into_iter().rev()).fold(body, |body, (ty, value)| c::TmTree::LetE {
+                    ty: Box::new(ty),
+                    value: Box::new(value),
+                    body: Box::new(body),
+                }),
+            )
+        };
+        if let Some(fields) = self.env.fields_of(&shape) {
+            let names: Vec<String> = fields.into_iter().map(|(f, _)| f).collect();
+            let value = |s: &Scope, j: usize| c::TmTree::Field {
+                t: Box::new(bound(s, of.column)),
+                f: names[j].clone(),
+            };
+            let whole = arm("mk", &names, &value, s);
+            s.binders.truncate(base);
+            return whole;
+        }
+        let Some(variants) = self.env.variants_of(&shape) else {
+            return unsupported(of.node, "a pattern of this type in logic");
+        };
+        let mut arms = Vec::with_capacity(variants.len());
+        for (variant, fields) in &variants {
+            s.binders.extend(std::iter::repeat_n(None, fields.len()));
+            let names: Vec<String> = fields.iter().map(|(f, _)| f.clone()).collect();
+            let value = |s: &Scope, j: usize| bound(s, base + j);
+            let minor = arm(variant, &names, &value, s);
+            s.binders.truncate(base);
+            arms.push((fields.iter().rev()).fold(minor?, |body, (_, field)| {
+                t_::lam(shape_type(field.clone()), body)
+            }));
+        }
+        Ok(c::TmTree::Cases {
+            t: Box::new(bound(s, of.column)),
+            r: Box::new(t_::lam(shape_type(shape.clone()), (of.result)(base + 1))),
+            u: of.u,
+            s: shape,
+            arms,
+        })
     }
 
     /// The arms `rows` that remain, each with a pattern per column (a
@@ -2566,6 +2696,54 @@ impl Types<'_> {
         // it (`types.tuple.dependent`, `logic.match`).
         if let t::PatKind::Tuple(_) = &p.kind {
             return self.match_tuple_column(node, rows, pos, p, result, base, deciding, s);
+        }
+        if self.holds_snapshots(p.ty) {
+            let mut patterns = vec![];
+            for row in &rows {
+                let Some((_, q)) = row.cols.iter().find(|(q, _)| *q == pos) else {
+                    return unsupported(node, "this pattern in logic");
+                };
+                patterns.push(q.filter(|q| tests_a_shape(q)));
+            }
+            // a pattern some row has for each field, whose type it tells
+            let tested = |ctor: &str, names: &[String]| {
+                let mut all = (patterns.iter().flatten())
+                    .filter_map(|q| ctor_parts(q, ctor, names))
+                    .collect::<Vec<_>>()
+                    .into_iter();
+                let first = all.next()?;
+                Some(all.fold(first, |known, row| {
+                    known.into_iter().zip(row).map(|(p, q)| p.or(q)).collect()
+                }))
+            };
+            let of = SnapshotCases {
+                node,
+                ty: p.ty,
+                column: pos,
+                result: &shifted,
+                u: 1 + u32::from(self.env.large(result)),
+            };
+            return self.snapshot_cases(of, &tested, s, &mut |arm, s| {
+                let mut cases = vec![];
+                for (row, q) in rows.iter().zip(&patterns) {
+                    let parts = match q {
+                        None => vec![None; arm.names.len()],
+                        Some(q) => match ctor_parts(q, arm.ctor, arm.names) {
+                            Some(parts) => parts,
+                            None => continue,
+                        },
+                    };
+                    // a binding of the column keeps naming it
+                    let mut cols = row.cols.clone();
+                    if q.is_some() {
+                        cols.retain(|(at, _)| *at != pos);
+                    }
+                    let fields = arm.columns.iter().zip(parts);
+                    cols.extend(fields.filter_map(|(at, q)| Some(((*at)?, q))));
+                    cases.push(Row { cols, arm: row.arm });
+                }
+                self.match_rows(node, cases, result, base, deciding, s)
+            });
         }
         let (path, adt, args) = self.adt_at(p.node, p.ty)?;
         let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args.clone()).collect();
@@ -2805,7 +2983,7 @@ impl Types<'_> {
                 return unsupported(arm.pat.node, "this pattern of a snapshot in logic");
             }
             let base = s.binders.len();
-            s.binders.extend(binders.iter().copied());
+            self.bind_fields(scrutinee.ty, &binders, s);
             // the arm's equation, `scrutinee === variant(payload)`, a fact
             // its proofs may use (`logic.hole.fact`: the current arm of an
             // explicit match)
@@ -2923,7 +3101,7 @@ impl Types<'_> {
                 .rev()
                 .fold(ty, |ty, i| instantiate(&ty, &shift(&values[i], i as u32)));
             lets.push((ty, value));
-            s.binders.push(Some(x));
+            self.bind_fields(scrutinee.ty, &[Some(x)], s);
             scrut = shift(&scrut, 1);
             for v in &mut values {
                 *v = shift(v, 1);
@@ -3022,7 +3200,7 @@ impl Types<'_> {
                         None => t_::c("True", &[]),
                         Some(g) => {
                             let base = s.binders.len();
-                            s.binders.extend(binders.iter().copied());
+                            self.bind_fields(scrutinee.ty, &binders, s);
                             s.deciding = deciding;
                             let body = self.term(g, s);
                             s.binders.truncate(base);
@@ -3047,6 +3225,16 @@ impl Types<'_> {
             s: shape,
             arms: minors,
         })
+    }
+
+    /// Binds the names a pattern gives to fields of a value of `ty`, whose
+    /// snapshots they are. Those of a type seen by its snapshot have the
+    /// fields' own types, so logic reads each name as its value's model.
+    fn bind_fields(&self, ty: t::TyId, names: &[Option<t::LocalId>], s: &mut Scope) {
+        s.binders.extend(names);
+        if self.holds_snapshots(ty) {
+            s.components.extend(names.iter().flatten());
+        }
     }
 
     fn field_binder(&self, p: &t::Pat) -> R<Option<t::LocalId>> {
@@ -5433,6 +5621,10 @@ impl Types<'_> {
                 }
                 Ok(c::TmTree::Record { s: shape, values })
             }
+            // a value of a type seen by its snapshot is that snapshot
+            K::Struct { base: None, .. } | K::Variant { .. } if self.holds_snapshots(e.ty) => {
+                self.snapshot(e, s)
+            }
             K::Struct { fields, base: None } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;
                 let [(ctor, decl)] = &adt.ctors[..] else {
@@ -5535,6 +5727,17 @@ impl Types<'_> {
             // (`Kernel::model_of_ty`)
             K::Field { base, field } if matches!(self.d.ty(base.ty), t::Ty::Tuple(ts) if !ts.is_empty()) => {
                 self.shape_field(base, field, s)
+            }
+            // a field of a value seen by its snapshot: that field's snapshot,
+            // read as its model
+            K::Field { base, field }
+                if self.holds_snapshots(base.ty) && self.rooted_in_binder(base, s) =>
+            {
+                let at = self.shape_field(base, field, s)?;
+                match self.logical_value(e.ty) || t::is_evidence(&self.d.tys, e.ty) {
+                    true => Ok(at),
+                    false => self.model_of(e.node, e.ty, at),
+                }
             }
             // A logical field of a run-time place is read from the place's
             // snapshot, which holds it as it is. The model of the whole
@@ -6436,6 +6639,9 @@ impl Types<'_> {
             && !matches!(self.d.ty(base.ty), t::Ty::Snap(_))
             && self.rooted_in_binder(base, s)
         {
+            if self.holds_snapshots(base.ty) {
+                return self.term(place, s);
+            }
             // a tuple's model is the positional record of its components'
             // models (`Kernel::model_of_ty`)
             if matches!(self.d.ty(base.ty), t::Ty::Tuple(ts) if !ts.is_empty()) {
@@ -7626,6 +7832,7 @@ impl Types<'_> {
             {
                 self.structural_model(node, ty, args, at)?
             }
+            t::Ty::Adt { path, .. } if self.seen_by_snapshot(self.d.path_of(*path)) => at,
             t::Ty::Assoc { .. } if self.logical_value(ty) => at,
             // `<a as I>::N`: like a type parameter, the model function Core
             // gives the bound `a: I` for it (`Kernel.modelFn`)
@@ -8185,6 +8392,13 @@ impl Types<'_> {
             {
                 Ok(v)
             }
+            // so is a binder of a type seen by its snapshot
+            K::Local(x)
+                if self.holds_snapshots(e.ty)
+                    && let Some(v) = s.local_at(*x) =>
+            {
+                Ok(v)
+            }
             // a logical local, as a permission step's logical generic of a
             // type parameter (`old: C`), is its own snapshot
             K::Local(x) if s.modeled.contains(x) || s.logical.contains(x) => Ok(c::TmTree::Var {
@@ -8211,9 +8425,13 @@ impl Types<'_> {
             // (`types.logical.snapshot`)
             K::Variant { variant, fields } => {
                 let shape = self.snapshot_shape(e.node, e.ty)?;
-                let values = fields
-                    .iter()
-                    .map(|f| self.snapshot(f, s))
+                let decl = (self.env.variants_of(&shape).into_iter().flatten())
+                    .find_map(|(v, fields)| (v == *variant).then_some(fields));
+                let Some(decl) = decl.filter(|d| d.len() == fields.len()) else {
+                    return unsupported(e.node, "this constructor in logic");
+                };
+                let values = (fields.iter().zip(&decl))
+                    .map(|(v, (_, at))| self.part_snapshot(v, at, s))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TmTree::Variant {
                     s: shape,
@@ -8221,14 +8439,65 @@ impl Types<'_> {
                     values,
                 })
             }
+            // and so a struct
+            K::Struct { fields, base: None } => {
+                let shape = self.snapshot_shape(e.node, e.ty)?;
+                let Some(decl) = self.env.fields_of(&shape) else {
+                    return unsupported(e.node, "this logical form");
+                };
+                let values = decl
+                    .iter()
+                    .map(|(f, at)| match fields.iter().find(|(g, _)| g == f) {
+                        Some((_, v)) => self.part_snapshot(v, at, s),
+                        None => unsupported(e.node, "a logical struct missing a field"),
+                    })
+                    .collect::<R<_>>()?;
+                Ok(c::TmTree::Record { s: shape, values })
+            }
             K::Static(x) => match self.static_at(*x).and_then(|s| s.value.clone()) {
                 Some(value) => Ok(value),
                 None => unsupported(e.node, "a static of this type in logic"),
             },
             // a constant is the literal it stands for (`const.use`)
             K::Lit(l) => self.lit_snapshot(e, l),
+            // any other value of a type that logic sees by its snapshot
+            _ if self.holds_snapshots(e.ty) || self.logical_value(e.ty) => self.term(e, s),
             _ => unsupported(e.node, "the model of this expression"),
         }
+    }
+
+    /// The snapshot of a value `e` written as a field of a run-time type's
+    /// snapshot, whose shape is `at`. A name bound in logic is a model, so
+    /// only one that is its own snapshot can stand there. A numeral that
+    /// logic reads as a `Nat` or an `Int` is the field's integer.
+    fn part_snapshot(&self, e: &t::Expr, at: &c::ShapeTree, s: &mut Scope) -> R<c::TmTree> {
+        // the place itself, not its model
+        if let t::ExprKind::Model(place) = &e.kind {
+            return self.part_snapshot(place, at, s);
+        }
+        if let Some((width, signed)) = int_of_shape(at)
+            && matches!(self.d.ty(e.ty), t::Ty::Nat | t::Ty::IntLogic)
+        {
+            return match &e.kind {
+                t::ExprKind::Lit(t::Lit::Int(digits)) => match digits.parse::<c::Integer>() {
+                    Ok(n) if int_holds(&n, width, signed) => Ok(t_::int_const(n, width, signed)),
+                    _ => unsupported(e.node, "a number that its field cannot hold"),
+                },
+                _ => unsupported(e.node, "a number that nothing shows to fit its field"),
+            };
+        }
+        if self.rooted_in_binder(e, s) {
+            if !matches!(self.d.ty(e.ty), t::Ty::Snap(_))
+                && self.snapshot_type(e.node, e.ty)? != self.model_type(e.node, e.ty)?
+            {
+                return unsupported(e.node, "the snapshot of a logic fn's parameter");
+            }
+            return self.model(e, s);
+        }
+        if t::is_evidence(&self.d.tys, e.ty) {
+            return self.term(e, s);
+        }
+        self.snapshot(e, s)
     }
 
     /// `|x: A, ..| e` in logic: one abstraction per parameter.
@@ -13000,5 +13269,58 @@ impl ArgTerms {
 fn number_shape(n: c::TmTree) -> c::ShapeTree {
     c::ShapeTree::Scalar {
         r#type: Box::new(n),
+    }
+}
+
+/// The width and the sign of the machine integer that `s` is the shape of.
+fn int_of_shape(s: &c::ShapeTree) -> Option<(u32, bool)> {
+    let c::ShapeTree::Scalar { r#type } = s else {
+        return None;
+    };
+    let widths = [8, 16, 32, 64, 128].into_iter();
+    let mut all = widths.flat_map(|w| [(w, false), (w, true)]);
+    all.find(|&(w, signed)| **r#type == t_::int_ty(w, signed))
+}
+
+/// Whether the machine integer of that width and sign holds `n`.
+fn int_holds(n: &c::Integer, width: u32, signed: bool) -> bool {
+    let bits = width - u32::from(signed);
+    let max = u128::MAX >> (128 - bits);
+    match n.is_negative() {
+        true => signed && n.magnitude() - 1 <= max,
+        false => n.magnitude() <= max,
+    }
+}
+
+/// The case analysis of the binder at level `column`, the snapshot of a
+/// value of `ty`, into `result`, at a number of binders, a type in `Sort u`.
+struct SnapshotCases<'a> {
+    node: t::NodeId,
+    ty: t::TyId,
+    column: usize,
+    result: &'a dyn Fn(usize) -> c::TmTree,
+    u: u32,
+}
+
+/// An arm of [`SnapshotCases`]: its constructor, whose fields are `names`,
+/// and the level of the binder that holds the model of each, if one does.
+struct SnapshotArm<'a> {
+    ctor: &'a str,
+    names: &'a [String],
+    columns: &'a [Option<usize>],
+}
+
+/// The pattern that `p`, of a struct or a variant, has for each of the fields
+/// `names` of the constructor `ctor`; `None` where it is another one's.
+fn ctor_parts<'p>(p: &'p t::Pat, ctor: &str, names: &[String]) -> Option<Vec<Option<&'p t::Pat>>> {
+    match &p.kind {
+        t::PatKind::Variant { variant, fields } => {
+            (variant == ctor).then(|| fields.iter().map(Some).collect())
+        }
+        t::PatKind::Struct { fields, .. } => {
+            let written = |f: &String| fields.iter().find(|(g, _)| g == f).map(|(_, p)| p);
+            Some(names.iter().map(written).collect())
+        }
+        _ => None,
     }
 }

@@ -7,7 +7,7 @@ use super::logic::fields_under;
 use super::{Env, Interface, Types};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
-use proverb_core::chapter13::snaps::{self, SnapDecl};
+use proverb_core::chapter13::snaps::{self, SnapDecl, groups};
 use proverb_core::chapter13::terms::{self, ShapeView, Terms, View};
 use proverb_core::proof_kernel::{Definition, Inductive};
 use proverb_store::terms::Store;
@@ -26,11 +26,11 @@ pub struct SnapShape {
 }
 
 /// What a type is asked to hold: a type parameter, by its variable, or the
-/// type itself, by its name and its parameters.
+/// type itself with those of its group, by their names and its parameters.
 #[derive(Clone, Copy)]
 enum Held<'a> {
     Param(&'a str),
-    Itself(&'a str, &'a [String]),
+    Itself(&'a [String], &'a [String]),
 }
 
 impl Held<'_> {
@@ -41,10 +41,50 @@ impl Held<'_> {
                 terms::variables(st, t, &mut found);
                 found.contains(x)
             }
-            Held::Itself(name, _) => {
-                (terms::named_shapes(st, t).into_iter()).any(|n| st.name(n) == name)
-            }
+            Held::Itself(names, _) => (terms::named_shapes(st, t).into_iter())
+                .any(|n| names.iter().any(|name| st.name(n) == name)),
         }
+    }
+}
+
+/// The declaration of the snapshot type `found` of `name`. Its parameters are
+/// read by name until the program is whole, which has their types
+/// ([`declarations`]).
+fn snap_decl(
+    name: &str,
+    found: &SnapShape,
+    variants: Vec<(String, c::Shape)>,
+    recursive: bool,
+) -> SnapDecl {
+    SnapDecl {
+        name: name.to_string(),
+        params: (found.params.iter())
+            .map(|x| (x.clone(), c::LogicalTy::None))
+            .collect(),
+        is_struct: found.is_struct,
+        variants,
+        group: vec![],
+        recursive,
+    }
+}
+
+/// Whether each of `group` that stands in the type `t`, other than behind a
+/// pointer, is at the type parameters `params`, in order.
+fn applied_to(t: &c::Ty, group: &[String], params: &[&str]) -> bool {
+    let all = |ts: &[c::Ty]| ts.iter().all(|t| applied_to(t, group, params));
+    match t {
+        c::Ty::Named { name, args, .. } if group.contains(name) => {
+            let types = args.iter().filter(|t| !matches!(t, c::Ty::Const { .. }));
+            types
+                .map(|t| match t {
+                    c::Ty::Param { name } => Some(name.as_str()),
+                    _ => None,
+                })
+                .eq(params.iter().map(|x| Some(*x)))
+        }
+        c::Ty::Named { args, .. } | c::Ty::Tuple { elems: args, .. } => all(args),
+        c::Ty::Slice { elem } | c::Ty::Array { elem, .. } => applied_to(elem, group, params),
+        _ => true,
     }
 }
 
@@ -213,7 +253,8 @@ impl Env {
             let variants: Vec<(String, c::Shape)> = (found.variants.iter())
                 .map(|(v, s)| (v.clone(), c::tree::shape_id(st, s)))
                 .collect();
-            let me = Held::Itself(name, &found.params);
+            let itself = [name.to_string()];
+            let me = Held::Itself(&itself, &found.params);
             let recursive = variants.iter().any(|(_, s)| me.is_in(st, s.0));
             if recursive && found.params != params {
                 shape = found;
@@ -227,22 +268,130 @@ impl Env {
                 self.snap_shapes.remove(name);
                 return false;
             }
-            let decl = SnapDecl {
-                name: name.to_string(),
-                // read by name until the program is whole, which has their
-                // types ([`declarations`])
-                params: (found.params.iter())
-                    .map(|x| (x.clone(), c::LogicalTy::None))
-                    .collect(),
-                is_struct: found.is_struct,
-                variants,
-                recursive,
-            };
+            let decl = snap_decl(name, &found, variants, recursive);
             self.snap_shapes.insert(name.to_string(), found);
             break decl;
         };
         self.snaps.push(decl);
         true
+    }
+
+    /// Declares the snapshot types of those of `left` that contain each other
+    /// (`types.group.snapshot`), and takes them out of it. A type that only
+    /// holds one of them stays, and so does a group with a type that may not
+    /// have a snapshot type.
+    pub(super) fn declare_groups(
+        &mut self,
+        st: &mut Store,
+        left: &mut Vec<(String, &t::TypedDecl)>,
+    ) {
+        let mut refused: BTreeSet<String> = BTreeSet::new();
+        loop {
+            let open = self.read_together(st, left, &refused);
+            let mut done: BTreeSet<String> = BTreeSet::new();
+            let mut again = false;
+            for group in groups(st, &open).into_iter().filter(|g| g.len() > 1) {
+                let names: Vec<String> = group.iter().map(|&i| open[i].name.clone()).collect();
+                if !self.group_holds(st, &names, &open) {
+                    // those after it may hold one of these
+                    refused.extend(names);
+                    again = true;
+                    break;
+                }
+                self.snaps.extend(group.iter().map(|&i| SnapDecl {
+                    group: names.clone(),
+                    ..open[i].clone()
+                }));
+                done.extend(names);
+            }
+            for d in open.iter().filter(|d| !done.contains(&d.name)) {
+                self.snap_shapes.remove(&d.name);
+            }
+            left.retain(|(name, _)| !done.contains(name));
+            if !again {
+                return;
+            }
+        }
+    }
+
+    /// The declarations of `left`, but those `refused`, that have a snapshot
+    /// type if the others do. Their types are read with the parameters found
+    /// so far, none at first, until there are no more.
+    fn read_together(
+        &mut self,
+        st: &mut Store,
+        left: &[(String, &t::TypedDecl)],
+        refused: &BTreeSet<String>,
+    ) -> Vec<SnapDecl> {
+        let mut open: Vec<_> = (left.iter())
+            .filter(|(name, _)| !refused.contains(name))
+            .collect();
+        for (name, _) in &open {
+            let shape = SnapShape {
+                params: vec![],
+                is_struct: self.adts.0.iter().any(|d| d.name == *name),
+                variants: vec![],
+            };
+            self.snap_shapes.insert(name.clone(), shape);
+        }
+        loop {
+            let mut same = true;
+            open.retain(|(name, d)| {
+                let found = Types::new(self, d).snapshot_template(st, name);
+                let before = self.snap_shapes.remove(name);
+                let Ok(found) = found else {
+                    same = false;
+                    return false;
+                };
+                same &= before.is_some_and(|s| s.params == found.params);
+                self.snap_shapes.insert(name.clone(), found);
+                true
+            });
+            if same {
+                break;
+            }
+        }
+        (open.into_iter())
+            .map(|(name, _)| {
+                let found = &self.snap_shapes[name];
+                let variants = (found.variants.iter())
+                    .map(|(v, s)| (v.clone(), c::tree::shape_id(st, s)))
+                    .collect();
+                snap_decl(name, found, variants, true)
+            })
+            .collect()
+    }
+
+    /// Whether the members `names` of a group hold each other only in ways
+    /// the proof kernel takes. `open` has their declarations.
+    fn group_holds(&self, st: &mut Store, names: &[String], open: &[SnapDecl]) -> bool {
+        self.applied_alike(names)
+            && (open.iter().filter(|d| names.contains(&d.name))).all(|d| {
+                let params: Vec<String> = d.params.iter().map(|(x, _)| x.clone()).collect();
+                let what = Held::Itself(names, &params);
+                (d.variants.iter()).all(|(_, s)| self.holds(st, *s, what, &mut vec![]))
+            })
+    }
+
+    /// Whether the members of a group have as many type parameters as each
+    /// other, and each stands in another's field at those of the declaration
+    /// that it stands in, in order (`types.group.params`).
+    fn applied_alike(&self, group: &[String]) -> bool {
+        let own = |name: &String| -> Vec<&str> {
+            let (types, _) = self.core_params(name).unwrap_or_default();
+            let types = types.iter().filter(|q| !q.r#const);
+            types.map(|q| q.name.as_str()).collect()
+        };
+        let count = own(&group[0]).len();
+        group.iter().all(|name| {
+            let params = own(name);
+            let (structs, enums) = &self.adts;
+            let fields = structs.iter().filter(|d| d.name == *name);
+            let fields = fields.flat_map(|d| d.fields.iter().map(|(_, u)| u));
+            let payloads = enums.iter().filter(|d| d.name == *name);
+            let payloads = payloads.flat_map(|d| d.variants.iter().flat_map(|(_, us)| us));
+            params.len() == count && (fields.chain(payloads)).all(|u| applied_to(u, group, &params))
+        })
     }
 
     /// Whether a value of the shape `s` holds `what` only in ways the proof
@@ -266,8 +415,8 @@ impl Env {
             }
             ShapeView::Named { name, args } => {
                 let (name, args) = (st.name(name).to_string(), st.tms_items(args));
-                if let Held::Itself(me, params) = what
-                    && me == name
+                if let Held::Itself(names, params) = what
+                    && names.contains(&name)
                 {
                     return args.len() == params.len()
                         && (args.iter().zip(params)).all(|(a, x)| {

@@ -87,9 +87,20 @@ pub fn derive(
     decls
 }
 
-/// Gives each declaration its group (`types.group`): those that it reaches
-/// through the fields' types and that reach it.
+/// Gives each declaration its group (`types.group`).
 fn group(st: &Store, decls: &mut [SnapDecl]) {
+    for members in groups(st, decls).into_iter().filter(|g| g.len() > 1) {
+        let names: Vec<String> = members.iter().map(|&i| decls[i].name.clone()).collect();
+        for i in members {
+            decls[i].group.clone_from(&names);
+        }
+    }
+}
+
+/// The groups of the declarations `decls` (`types.group`): those that reach
+/// each other through the fields' types, in the order of their names. A group
+/// comes after those that it reaches.
+pub fn groups(st: &Store, decls: &[SnapDecl]) -> Vec<Vec<usize>> {
     let index: FxMap<&str, usize> = (decls.iter().enumerate())
         .map(|(i, d)| (d.name.as_str(), i))
         .collect();
@@ -102,19 +113,13 @@ fn group(st: &Store, decls: &mut [SnapDecl]) {
             found.into_iter().collect()
         })
         .collect();
-    let mut groups = vec![];
+    let mut out = vec![];
     components(&contained, |members| {
-        if members.len() > 1 {
-            groups.push(members.to_vec());
-        }
+        let mut members = members.to_vec();
+        members.sort_by_key(|&i| &decls[i].name);
+        out.push(members);
     });
-    for mut members in groups {
-        members.sort_by(|&a, &b| decls[a].name.cmp(&decls[b].name));
-        let names: Vec<String> = members.iter().map(|&i| decls[i].name.clone()).collect();
-        for i in members {
-            decls[i].group.clone_from(&names);
-        }
-    }
+    out
 }
 
 /// What is placed so far.

@@ -3675,6 +3675,15 @@ impl CheckedLogicEnv {
         self.kernel.whnf(term)
     }
 
+    /// The constant at the head of a term.
+    pub(crate) fn head_constant(&self, term: Id) -> Option<String> {
+        let (head, _) = self.kernel.spine(term);
+        match self.kernel.node(head) {
+            Node::Constant(name, _) => Some(name.to_string()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn whnf_opaque_id_here(&mut self, term: Id) -> Result<Id> {
         self.here([term])?;
         whnf_opaque_id(&mut self.kernel, term)

@@ -129,6 +129,14 @@ fn without(t: &TmTree, drop: &dyn Fn(&str) -> bool) -> TmTree {
             value: go(value),
             body: go(body),
         },
+        // the arms of a `matches!` on a snapshot
+        TmTree::Cases { s, t, r, u, arms } => TmTree::Cases {
+            s: s.clone(),
+            t: t.clone(),
+            r: r.clone(),
+            u: *u,
+            arms: arms.iter().map(|arm| without(arm, drop)).collect(),
+        },
         // a mark stands under no other form
         _ => t.clone(),
     }

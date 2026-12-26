@@ -4037,6 +4037,9 @@ impl Layouts<'_, '_> {
                 let before = self.unnamed.len();
                 (self.unnamed).retain(|(name, d)| !env.declare_snapshot(st, d, name));
                 if self.unnamed.len() == before {
+                    env.declare_groups(st, &mut self.unnamed);
+                }
+                if self.unnamed.len() == before {
                     break;
                 }
                 added = true;
@@ -4195,7 +4198,7 @@ fn build_interface(
         // to a default still cannot contain its own witness.
         for (m, md, f) in order::ordered(
             fields,
-            |(_, md, _)| md.path_of(md.path),
+            |(_, md, _)| vec![md.path_of(md.path)],
             |(_, md, _)| {
                 let mut uses: BTreeSet<_> = md.paths.iter().map(String::as_str).collect();
                 uses.remove(md.path_of(md.path));
@@ -5430,22 +5433,48 @@ fn semantic_memory(
     out
 }
 
-/// An inductive may name itself in its constructors.
+/// `items`, each after those that its constructors name, with those that are
+/// declared together side by side.
 fn inductives_in_order(
     items: Vec<proverb_core::proof_kernel::Inductive>,
 ) -> Vec<proverb_core::proof_kernel::Inductive> {
-    order::ordered(
-        items,
-        |i| &i.name,
-        |i| {
-            let mut used = BTreeSet::new();
-            for ctor in &i.ctors {
-                used.extend(ctor.r#type.constants());
+    let ordered = order::ordered(
+        declared_together(items),
+        |group| group.iter().map(|i| i.name.as_str()).collect(),
+        |group| {
+            let ctors = group.iter().flat_map(|i| &i.ctors);
+            let mut used: BTreeSet<&str> = ctors.flat_map(|ctor| ctor.r#type.constants()).collect();
+            for i in group {
+                used.remove(i.name.as_str());
             }
-            used.remove(i.name.as_str());
             used
         },
-    )
+    );
+    ordered.into_iter().flatten().collect()
+}
+
+/// `items` by group: each with the types that it is declared with, in the
+/// group's order.
+fn declared_together(
+    items: Vec<proverb_core::proof_kernel::Inductive>,
+) -> Vec<Vec<proverb_core::proof_kernel::Inductive>> {
+    let mut out: Vec<Vec<proverb_core::proof_kernel::Inductive>> = vec![];
+    let mut place: BTreeMap<String, usize> = BTreeMap::new();
+    for i in items {
+        let next = out.len();
+        let at = match i.group.first() {
+            Some(first) => *place.entry(first.clone()).or_insert(next),
+            None => next,
+        };
+        match out.get_mut(at) {
+            Some(group) => group.push(i),
+            None => out.push(vec![i]),
+        }
+    }
+    for group in &mut out {
+        group.sort_by_key(|i| i.group.iter().position(|n| *n == i.name));
+    }
+    out
 }
 
 /// The names an inductive type's declaration uses.
@@ -5590,12 +5619,8 @@ fn fill_definitions(
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
     // An inductive that names a definition waits until it is admitted.
-    let waiting: Vec<proverb_core::proof_kernel::Inductive> = p
-        .inductives
-        .iter()
-        .filter(|i| late.contains(&i.name))
-        .cloned()
-        .collect();
+    let waiting = (p.inductives.iter()).filter(|i| late.contains(&i.name));
+    let waiting = declared_together(waiting.cloned().collect());
     let mut search = declarations_of(p).linked_after(base);
     search.fns.clear();
     search.bodies.clear();
@@ -5637,12 +5662,15 @@ fn fill_definitions(
     for (d, names) in propositions.iter().zip(&names_of) {
         items.push(order::Item::new(names.iter().map(String::as_str), d.uses()));
     }
-    for i in &waiting {
+    for group in &waiting {
         // a term names a snapshot type by its struct, enum or union
-        let of = p.snaps.iter().find(|d| d.type_name() == i.name);
-        let names = [i.name.as_str()].into_iter();
-        let names = names.chain(of.map(|d| d.name.as_str()));
-        items.push(order::Item::new(names, inductive_uses(i)));
+        let of = |i: &proverb_core::proof_kernel::Inductive| {
+            p.snaps.iter().find(|d| d.type_name() == i.name)
+        };
+        let names = group.iter().map(|i| i.name.as_str());
+        let names = names.chain(group.iter().filter_map(of).map(|d| d.name.as_str()));
+        let uses = group.iter().flat_map(inductive_uses).collect();
+        items.push(order::Item::new(names, uses));
     }
     for d in &sizes {
         let uses = d.uses.iter().map(String::as_str).collect();
@@ -5687,7 +5715,7 @@ fn fill_definitions(
         propositions
             .iter()
             .flat_map(|d| d.uses())
-            .chain(waiting.iter().flat_map(inductive_uses))
+            .chain(waiting.iter().flatten().flat_map(inductive_uses))
             .collect(),
     );
     let mut placed = 0;
@@ -5727,11 +5755,14 @@ fn fill_definitions(
             }
             placed = p.definitions.len();
             let Some(d) = propositions.get(i) else {
-                let mut ind = waiting[i - propositions.len()].take().unwrap();
-                places.declare(&mut ind);
-                k.admit_inductive(st, ind.clone())
-                    .map_err(|error| sources.not_admitted(&ind.name, error, None))?;
-                if let Some(d) = p.snaps.iter().find(|d| d.type_name() == ind.name) {
+                let mut group = waiting[i - propositions.len()].take().unwrap();
+                places.declare(&mut group);
+                k.admit_group(st, group.clone())
+                    .map_err(|error| sources.not_admitted(&group[0].name, error, None))?;
+                for ind in &group {
+                    let Some(d) = p.snaps.iter().find(|d| d.type_name() == ind.name) else {
+                        continue;
+                    };
                     let made = snaps::definitions(st, k.view(), d, search.types());
                     let made = made.map_err(|why| {
                         sources.not_admitted(
@@ -5746,7 +5777,7 @@ fn fill_definitions(
                         p.definitions.push(d);
                     }
                 }
-                p.inductives.push(ind);
+                p.inductives.extend(group);
                 continue;
             };
             let at = Some((d.file, d.node));
@@ -5755,7 +5786,7 @@ fn fill_definitions(
                 return unsupported(d.node, "a proposition of this form");
             };
             let mut admit = |st: &mut Store, mut i: proverb_core::proof_kernel::Inductive| {
-                places.declare(&mut i);
+                places.declare(std::slice::from_mut(&mut i));
                 k.admit_inductive(st, i.clone())
                     .map_err(|error| sources.not_admitted(&i.name, error, at))?;
                 p.inductives.push(i);
@@ -6837,7 +6868,7 @@ fn in_admission_order(p: &mut c::Program, base: &c::Program) {
         .collect();
     let sorted = order::ordered(
         items,
-        |(name, ..)| name,
+        |(name, ..)| vec![name],
         |(name, used, _)| {
             used.iter()
                 .map(String::as_str)
@@ -6861,7 +6892,7 @@ fn in_admission_order(p: &mut c::Program, base: &c::Program) {
                 p.definitions.push(d);
             }
             Item::Inductive(mut i) => {
-                places.declare(&mut i);
+                places.declare(std::slice::from_mut(&mut i));
                 p.inductives.push(i);
             }
         }
@@ -6916,17 +6947,16 @@ impl Places {
         self.names.push(name.to_string());
     }
 
-    /// Place `i` after the last definition it uses, directly or through
-    /// another declaration.
-    fn declare(&mut self, i: &mut proverb_core::proof_kernel::Inductive) {
-        let last = inductive_uses(i)
-            .into_iter()
-            .filter_map(|u| self.at.get(u))
-            .max()
-            .copied();
-        i.after = last.map(|at| self.names[at].clone());
-        if let Some(at) = last {
-            self.put(i, at);
+    /// Place `group`, types that are declared together, after the last
+    /// definition that one uses, directly or through another declaration.
+    fn declare(&mut self, group: &mut [proverb_core::proof_kernel::Inductive]) {
+        let uses = group.iter().flat_map(inductive_uses);
+        let last = uses.filter_map(|u| self.at.get(u)).max().copied();
+        for i in group {
+            i.after = last.map(|at| self.names[at].clone());
+            if let Some(at) = last {
+                self.put(i, at);
+            }
         }
     }
 

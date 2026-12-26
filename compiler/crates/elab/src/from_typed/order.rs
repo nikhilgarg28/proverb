@@ -207,14 +207,15 @@ pub(super) fn rounds<T: Copy>(
     sorted
 }
 
-/// Take the first unblocked item in source order. Duplicate producers
-/// block a name until the last one is submitted.
+/// Take the first unblocked item in source order. An item brings all its
+/// names at once. Duplicate producers block a name until the last one is
+/// submitted.
 pub(super) fn ordered<T>(
     items: Vec<T>,
-    name: impl Fn(&T) -> &str,
+    names: impl Fn(&T) -> Vec<&str>,
     uses: impl Fn(&T) -> BTreeSet<&str>,
 ) -> Vec<T> {
-    let mut order = AdmissionOrder::new(items.iter().map(&name), 0);
+    let mut order = AdmissionOrder::new(items.iter().flat_map(&names), 0);
     for item in &items {
         order.push(uses(item));
     }
@@ -222,10 +223,12 @@ pub(super) fn ordered<T>(
     let mut items: Vec<_> = items.into_iter().map(Some).collect();
     while let Some(index) = order.next() {
         let item = items[index].take().unwrap();
-        let entry = order.names.get_mut(name(&item)).unwrap();
-        entry.remaining -= 1;
-        if entry.remaining == 0 {
-            order.resolve(name(&item));
+        for name in names(&item) {
+            let entry = order.names.get_mut(name).unwrap();
+            entry.remaining -= 1;
+            if entry.remaining == 0 {
+                order.resolve(name);
+            }
         }
         sorted.push(item);
     }
@@ -279,7 +282,7 @@ mod tests {
             let mut pending = vec![0usize, 1, 2, 3];
             let actual = ordered(
                 pending.clone(),
-                |&i| names[i],
+                |&i| vec![names[i]],
                 |&i| {
                     (0..4)
                         .filter(|j| edges & (1 << (4 * i + j)) != 0)
@@ -397,7 +400,11 @@ mod tests {
         let d = ("b", "e");
         let e = ("e", "external");
         assert_eq!(
-            ordered(vec![a, b, c, d, e], |i| i.0, |i| BTreeSet::from([i.1])),
+            ordered(
+                vec![a, b, c, d, e],
+                |i| vec![i.0],
+                |i| BTreeSet::from([i.1])
+            ),
             [b, e, d, a, c]
         );
     }
@@ -410,7 +417,7 @@ mod tests {
         let visited = Cell::new(0);
         let result = ordered(
             nodes,
-            |i| &i.0,
+            |i| vec![&i.0],
             |i| {
                 visited.set(visited.get() + 1);
                 BTreeSet::from([i.1.as_str()])
