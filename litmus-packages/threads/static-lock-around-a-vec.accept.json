@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::Mutex;\n\nstatic JOBS: Mutex<Vec<u32, Malloc>> = Vec::EMPTY;\n\nfn add(n: u32) needs(&Globals, &mut Suspend, &mut Malloc, &Abort) {\n    using JOBS.lock() as mut jobs { jobs.push(n).or_abort(); }\n}\n"
+    "app/main.prvb": "use std::sync::Mutex;\n\nstatic JOBS: Mutex<Vec<u32, Malloc>> = Vec::EMPTY;\n\nfn add(n: u32) needs(&Globals, &mut Suspend, &Heap, &Abort) {\n    using JOBS.lock() as mut jobs { jobs.push(n).or_abort(); }\n}\n"
   }
 }

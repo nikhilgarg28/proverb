@@ -21,8 +21,7 @@ Fibers, groups, pools, cancelling and `select` are std functions and types. The 
 at the entries of a program, a rule about C functions that wait, and one addition to `using`: a scope says what its block needs and what it holds. The
 compiler learns to keep a waiting fiber in little memory.
 
-It builds on [0134](0134-threads-and-shared-memory.md). [0151](0151-runtimes-io-and-simulation.md) says how a runtime is made. It uses the lifetimes of
-[0145](0145-one-lifetime-per-block.md), `x.*` of [0148](0148-deref.md) and, for cleanup that waits, RFC 0049, which is still a proposal (PR 162). Nothing here is
+It builds on [0134](0134-threads-and-shared-memory.md). [0151](0151-runtimes-io-and-simulation.md) says how a runtime is made. It uses the lifetimes of [0145](0145-one-lifetime-per-block.md), `x.*` of [0148](0148-deref.md) and, for cleanup that waits and for `Merged`, RFC 0049, which is still a proposal (PR 162). Nothing here is
 built. Accepting it authorizes the build and the trust listed at the end.
 
 ## Motivation
@@ -57,12 +56,12 @@ The price is the entry in every signature from there up.
 ### Starting fibers
 
 ```proverb-loose
-fn main() needs(&mut Suspend, &Spawn, &Abort) {
-    fiber::run(|| needs(&mut Suspend, &Schedule, &Abort) {
+fn both(a: Addr, b: Addr) -> (Page, Page) needs(&mut Suspend, &Spawn, &Abort) {
+    fiber::run([a, b] || needs(&mut Suspend, &Schedule, &Abort) {
         let left = fiber::spawn([a] || needs(&mut Suspend) { fetch(a) }).or_abort();
         let right = fetch(b);
         (left.join(), right)
-    });
+    })
 }
 ```
 
@@ -80,6 +79,8 @@ using fiber::group() as mut g {
     Ok((left.join()?, right))
 }
 ```
+
+Fibers that use lent data are started in `fiber::scoped_group<k>()`, and only there. A fiber can get hold of its own handle by way of another fiber, so a handle alone doesn't keep the loan alive. The block does.
 
 Leaving a group cancels what still runs and waits for it. `g.wait()` lets the fibers finish. If one forgets it, the work is
 cancelled each time, which shows in the first run. If groups waited instead, a forgotten cancel would hang the program, and only
@@ -146,12 +147,13 @@ if let Err(back) = out.send(job) {        // cancelled while sending: here is th
 
 ```proverb-loose
 match select(&mut inbox, &mut tick)? {
-    First::A(msg) => deliver(msg)?,
+    First::A(Some(msg)) => deliver(msg)?,
+    First::A(None) => return Ok(()),
     First::B(_) => ping()?,
 }
 ```
 
-`select` takes from exactly one and leaves the others alone. If several are ready, the first listed wins, so runs can be
+A receiver gives an `Option`, which is `None` once nobody can send any more. `select` takes from exactly one and leaves the others alone. If several are ready, the first listed wins, so runs can be
 repeated, and the rare one should be listed first. Any type can take part through the trait `Source`. If a wake reaches a fiber that has meanwhile taken from another
 source, the next one that waits there is woken in its place.
 
@@ -175,7 +177,7 @@ std doesn't use this where cleanup can fail and that matters. A buffered writer 
 | `perm.suspend` | `litmus-packages/fibers/second-suspend.reject.json`, `litmus-packages/fibers/wait-that-does-not.reject.json`, `litmus-packages/fibers/wait-that-says-so.accept.json` |
 | `suspend.primitive` | `litmus-packages/fibers/own-lock-that-says-so.accept.json`, `litmus-packages/fibers/own-lock.reject.json`, `litmus-packages/fibers/semaphore-unmarked.reject.json`, `litmus-packages/fibers/semaphore.accept.json` |
 | `suspend.where` | `litmus-packages/fibers/one-function-for-both.accept.json` |
-| `suspend.foreign` | `litmus-packages/fibers/import-calls-back-into-a-wait.reject.json`, `litmus-packages/fibers/import-that-waits-on-its-thread.accept.json`, `litmus-packages/fibers/import-that-waits-with-local-data.reject.json`, `litmus-packages/fibers/import-that-waits.accept.json` |
+| `suspend.foreign` | `litmus-packages/fibers/import-calls-back-into-a-wait.reject.json`, `litmus-packages/fibers/import-that-waits-on-its-thread.accept.json`, `litmus-packages/fibers/import-that-waits-with-a-right-of-its-thread.reject.json`, `litmus-packages/fibers/import-that-waits-with-local-data.reject.json`, `litmus-packages/fibers/import-that-waits.accept.json` |
 | `fiber.run` | `litmus-packages/fibers/fiber-on-its-starters-thread.accept.json`, `litmus-packages/fibers/one-function-for-both.accept.json`, `litmus-packages/fibers/run-without-suspend.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
 | `fiber.schedule` | `litmus-packages/fibers/spawn-without-a-scheduler.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
 | `fiber.spawn` | `litmus-packages/fibers/fiber-asks-for-a-root.reject.json`, `litmus-packages/fibers/fiber-asks-for-its-starters-thread.reject.json`, `litmus-packages/fibers/fiber-forgotten.reject.json`, `litmus-packages/fibers/fiber-handle-to-a-thread.reject.json`, `litmus-packages/fibers/fiber-on-its-starters-thread.accept.json`, `litmus-packages/fibers/spawn-without-a-scheduler.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |

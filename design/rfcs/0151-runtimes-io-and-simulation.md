@@ -45,14 +45,14 @@ trait Driver {                                 // everything outside the program
     fn cancel(&mut self, id: OpId);
     fn wait(&mut self, until: Option<Instant>) needs(&mut Suspend);
     fn waker(&self) -> Waker;
-}
+}                                              // and `Needs`, `NeedsMut`: what the driver itself has to be lent
 ```
 
 std keeps the rest: memory, switching, handles, groups, cancelling, timers. So those behave the same everywhere.
 
 - One can replace just one part. A game brings a `Policy` and keeps std's `Driver`.
 - An `F` is a fiber that can run and an `Op` an operation that a fiber waits for. Both must be used up. So a policy that drops a fiber or queues it twice doesn't compile, and neither
-  does a driver that drops an operation. One can still keep them in a queue forever.
+  does a driver that drops an operation. One can still keep them in a queue forever. `std::fiber::Queue` is such a queue, which needs no memory of its own.
 - A driver may hand an `Op` back, and std does it on a helper thread. So a driver can be tiny, and std can add operations later.
 - A program with its own loop calls `rt.run_for(Duration::millis(2))` in each turn. That needs `&mut Suspend`, so it can't happen inside a lock block.
 - A driver for the real system is made with `&Host`. Otherwise `System::new().now()` would read the clock without `&Clock`.
@@ -70,10 +70,10 @@ io_uring have to own the buffer. A driver must show that the number of bytes tha
 There is one trait `Read` and one `Write`. What differs is what reading needs:
 
 ```proverb-loose
-fn parse<R: Read>(r: &mut R) -> Result<Msg, ParseError> needs(&mut R::NeedsMut)
+fn parse<R: Read>(r: &mut R) -> Result<Msg, ParseError> needs(&R::Needs, &mut R::NeedsMut)
 
 parse(&mut conn)            // needs(&mut Suspend)
-parse(&mut bytes)           // needs nothing
+parse(&mut bytes)           // needs only what the bytes are lent for, `&Alive<k>`
 ```
 
 ### io_uring
@@ -116,8 +116,7 @@ test has to have and lend.
 This is honest only if the program can't reach the real world behind the simulator's back. A C function that reads the clock could. So one that goes to the operating system by itself lists
 `&Host`, and the simulator never lends that. Then the error is at compile time, not in a run that can't be repeated.
 
-It finds no error between two threads that both run at the same moment, such as a wrong order on an atomic. The proofs of 0134 are for those. A thread that spins until another one changes
-an atomic never gets on there. And the machines share the program's statics, which real ones wouldn't.
+It finds no error between two threads that both run at the same moment, such as a wrong order on an atomic. The proofs of 0134 are for those. Threads of a simulated program are real ones that take turns, one at a time, and change only where one of them waits. So a thread that spins until another one changes an atomic never gets on there. And the machines share the program's statics, which real ones wouldn't.
 
 ## Rules
 
@@ -127,7 +126,7 @@ an atomic never gets on there. And the machines share the program's statics, whi
 | `rt.policy` | `litmus-packages/runtimes/policy-loses-a-fiber.reject.json`, `litmus-packages/runtimes/policy-runs-one-twice.reject.json`, `litmus-packages/runtimes/urgent-first.accept.json` |
 | `rt.driver` | `litmus-packages/runtimes/driver-forgets-an-operation.reject.json`, `litmus-packages/runtimes/driver-of-the-system-without-host.reject.json`, `litmus-packages/runtimes/driver-that-only-has-a-clock.accept.json` |
 | `rt.nested` | `litmus-packages/runtimes/run-in-a-fiber.accept.json` |
-| `rt.own.loop` | `litmus-packages/runtimes/a-loop-in-a-lock-block.reject.json`, `litmus-packages/runtimes/a-loop-of-its-own.accept.json`, `litmus-packages/runtimes/runtime-not-finished.reject.json` |
+| `rt.own.loop` | `litmus-packages/runtimes/a-loop-in-a-lock-block.reject.json`, `litmus-packages/runtimes/a-loop-of-its-own.accept.json`, `litmus-packages/runtimes/runtime-in-its-own-fiber.reject.json`, `litmus-packages/runtimes/runtime-not-finished.reject.json` |
 | `rt.io` | `litmus-packages/runtimes/one-read-for-both.accept.json`, `litmus-packages/runtimes/read-that-does-not-say-it-waits.reject.json` |
 | `std.io.read` | `litmus-packages/runtimes/one-parser-on-a-connection-unmarked.reject.json`, `litmus-packages/runtimes/one-parser.accept.json` |
 | `std.io.modules` | `litmus-packages/runtimes/server.accept.json`, `litmus-packages/runtimes/sleep-without-a-clock.reject.json` |
@@ -165,7 +164,7 @@ What crates take from Tokio was counted by names in their source.
 |---|---|
 | Types and interfaces | std gets the modules in `std.io.modules`. Its API is hard to change later, and there will be mistakes in it. |
 | Contracts, logic and proofs | None new. |
-| Ownership and permissions | `NeedsMut` on `Read` and `Write`. The simulator hands out `Net`, `Fs` and `Clock`, which are the same types as the real ones. |
+| Ownership and permissions | `Needs` and `NeedsMut` on `Read`, `Write` and `Driver`. The simulator hands out `Net`, `Fs` and `Clock`, which are the same types as the real ones. |
 | Erasure and runtime behavior | One check at each call of I/O. The driver is reached through a trait value, once for each operation. |
 | Modules, compilation and caching | std is checked once, when the compiler is built. A program compiles what it uses. |
 | C interoperability | An import that goes to the operating system by itself lists `&Host`. C libraries with their own event loop fit in through `readable()`, or as a `Driver`. |
@@ -194,6 +193,8 @@ asserts, as all of its effects are. One that lists `&Net` or the like without `&
 
 The owner has answered the design choices in this text, one at a time, on 2026-12-26. The
 [issue](../../issues/runtimes-io-and-simulation.md) lists them, and also what came up only while the rules were written and reviewed.
+
+One question is open: whether printing lists `&mut Suspend`. Writing to a terminal or a pipe may stop the thread for a moment, and then `println` couldn't be used in a lock block, or in any function that doesn't list it. I propose that it doesn't: std's output is a call that isn't handed to the driver, and only reading standard input waits. The text says nothing of it yet.
 
 Left for later: a `Policy` for pools, `sendfile` and other operations without a buffer, and one driver for a program and a C library with its own loop. The exact functions of
 each std module are reviewed with their build PRs.

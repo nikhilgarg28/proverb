@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "back"
+    "contains": "`back`"
   }
 }

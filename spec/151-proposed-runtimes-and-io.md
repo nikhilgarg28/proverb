@@ -12,7 +12,7 @@ What runs fibers is made of three parts. std has the *scheduler*: the memory of 
 between them, handles, groups, pools, cancelling, timers, `select` and helper threads. A `Policy`
 says which fiber runs next. A `Driver` is all that reaches outside the program. `fiber::run` uses
 std's own two. `fiber::run_with(policy, driver, job)` is `fiber::run` with the two that it is
-given.
+given, and with the permissions that the driver needs.
 
 No function of std tells which policy or driver is in use, or takes one but those of this section.
 So a library that uses fibers works under each.
@@ -35,10 +35,14 @@ trait Runnable: ?Send {
 }
 ```
 
-An `F` stands for one fiber that can run. It is linear, and a policy is generic in `F` and cannot
-make one. So a policy that drops an `F` or puts it in two queues is an error. One that never gives
-an `F` out leaves that fiber waiting: if `next` gives `None`, the scheduler waits for the next
-event. An `F` that belongs to another scheduler goes to that one.
+An `F` stands for one fiber that can run. It is linear, and only std can make one. The type that
+std's scheduler uses is `fiber::ReadyFiber`, so a program that keeps a runtime can write its type,
+as in `Runtime<UrgentFirst<ReadyFiber>, System>`. So a policy that drops an `F` or puts it in two
+queues is an error. One that never gives an `F` out leaves that fiber waiting: if `next` gives
+`None`, the scheduler waits for the next event. An `F` that belongs to another scheduler goes to
+that one. `std::fiber::Queue<F>` is a queue for policies, with `push_back`, `push_front` and
+`pop_front`. It links the fibers through their own memory, so none of these allocates or fails.
+`end(self, back)` ends a queue and gives `back` what is left in it.
 
 `end` takes the policy apart when no fiber is left. An `F` that it finds in a queue even so goes
 to `back.take(f)`, which ends the process, since no policy that got its fibers from `ready` can
@@ -48,10 +52,12 @@ r[rt.driver]
 ```proverb
 trait Driver: ?Send {
     type Waker: Wake;
+    type Needs: ?Send + ?Discard + Fungible;
+    type NeedsMut: ?Send + ?Discard + Fungible;
     fn now(&self) -> Instant;
-    fn start(&mut self, op: Op) -> Result<(), Op>;
-    fn cancel(&mut self, id: OpId);
-    fn wait(&mut self, until: Option<Instant>) needs(&mut Suspend);
+    fn start(&mut self, op: Op) -> Result<(), Op> needs(&Needs, &mut NeedsMut);
+    fn cancel(&mut self, id: OpId) needs(&Needs, &mut NeedsMut);
+    fn wait(&mut self, until: Option<Instant>) needs(&Needs, &mut NeedsMut, &mut Suspend);
     fn waker(&self) -> Waker;
 }
 
@@ -60,18 +66,23 @@ trait Wake { fn wake(&self); }                 // from any thread
 
 An `Op` is one operation that a fiber waits for, such as a read or an accept, with the right to
 the memory that it uses. It is linear, and `op.finish(result)` ends it and makes the fiber
-runnable. `start` takes one that the driver will finish, or hands it back. What is handed back
-runs on a helper thread as an ordinary call. So a driver may know only some of the kinds of `Op`,
-and std may add a kind without a change to any driver.
+runnable. `start` takes one that the driver will finish, or hands it back. What is handed back is
+done as at the place where the scheduler itself runs: by the outer scheduler if that is a fiber,
+by the simulation if that is a thread of one, and otherwise as an ordinary call on a helper
+thread. So a driver may know only some of the kinds of `Op`, and std may add a kind without a
+change to any driver.
 
 What `finish` takes depends on the kind. For a number of bytes it needs a proof that the number is
-at most the length of the buffer. For something that was opened it takes the value that owns it.
+at most the length of the buffer. For something that was opened it takes a raw descriptor, which
+needs `&Host`, or a number of the driver's own, and std makes the `File` or the `TcpStream` of it.
 
 `cancel(id)` asks the driver to finish that operation early, which it may do with the result of
 the operation if that has come. Until `finish`, the memory of an operation is the driver's, and
-the fiber does not run. `wait` returns when at least one operation was finished, when `until` has
-come or when a `Waker` was used since `wait` last returned, whichever is first, or at any time
-before. The clock of the scheduler is `now`, which never goes back.
+the fiber does not run. `Needs` and `NeedsMut` are what the driver has to be lent for its work,
+such as the `Current` of the thread whose event loop it uses, or `()`. `wait` returns when at
+least one operation was finished, when `until` has come or when a `Waker` was used since `wait`
+last returned, whichever is first, or at any time before. The clock of the scheduler is `now`,
+which never goes back.
 
 A driver is an open thing, like a file: who has one can use it with no root. So making one that
 reaches the operating system needs `&Host`, as `System::new()` and `Uring::new()` do. `fiber::run`
@@ -86,13 +97,19 @@ waits as any fiber does. So the inner fibers share the thread and the I/O of the
 
 r[rt.own.loop]
 `fiber::Runtime::new(policy, driver)` gives a runtime to a program that has a loop of its own. It
-is linear and needs `&Spawn`. `rt.start(job)` starts a fiber, as `fiber::spawn` does.
-`rt.run_for(d)` runs what can run until `d` has passed or nothing can, and does not wait for more.
-`rt.finish()` runs the rest to its end, ends the policy, and gives back the driver.
+is linear, lacks `Send` and needs `&Spawn`. `rt.start(job)` starts a fiber, as `fiber::spawn`
+does, and `rt.start_on<t>(job)` one as `fiber::spawn_on<t>` does. `rt.run_for(d)` runs what can
+run until `d` has passed or nothing can, and does not wait for more. `rt.finish()` runs the rest
+to its end, ends the policy, and gives back the driver.
 
-`run_for` and `finish` need `&mut Suspend`, although `run_for` does not wait. Other fibers run
-meanwhile, and a block that holds `Suspend` relies on it that none does. Outside of these two
-nothing runs the fibers, so a `join` there of one that has not ended never returns.
+`start`, `run_for` and `finish` borrow what the driver needs. `run_for` and `finish` need `&mut
+Suspend`, although `run_for` does not wait. Other fibers run meanwhile, and a block that holds
+`Suspend` relies on it that none does. Outside of these two nothing runs the fibers, so a `join`
+there of one that has not ended never returns.
+
+The types of a job of `rt.start` and of its result lead to no `Runtime` (`types.owner`), where a
+type parameter or a hidden type without `Send` counts as one that does. Otherwise a runtime could
+be owned by its own fiber, and be lost with all that its fibers hold.
 
 r[rt.io]
 A function of std that reads, writes, accepts or connects is one function for threads and fibers
@@ -107,28 +124,35 @@ A program in which no fiber is started contains no scheduler and no driver.
 
 r[std.io.read]
 ```proverb
-trait Read {
+trait Read: ?Send {
+    type Needs: ?Send + ?Discard + Fungible;
     type NeedsMut: ?Send + ?Discard + Fungible;
     fn read(&mut self, buf: &mut [u8]) -> (r: Result<usize, IoError>)
-        needs(&mut NeedsMut) gives(@(forall |n: usize| r === Ok(n) ==> n <= buf.len()));
+        needs(&Needs, &mut NeedsMut) gives(@(forall |n: usize| r === Ok(n) ==> n <= buf.len()));
 }
-trait Write {
+trait Write: ?Send {
+    type Needs: ?Send + ?Discard + Fungible;
     type NeedsMut: ?Send + ?Discard + Fungible;
     fn write(&mut self, buf: &[u8]) -> (r: Result<usize, IoError>)
-        needs(&mut NeedsMut) gives(@(forall |n: usize| r === Ok(n) ==> n <= buf.len()));
+        needs(&Needs, &mut NeedsMut) gives(@(forall |n: usize| r === Ok(n) ==> n <= buf.len()));
 }
 ```
 
 These are the only traits of std for reading and writing bytes. `NeedsMut` is `Suspend` for what
 may wait, such as a file or a connection, `()` for bytes in memory, and that of the inner one for
-a wrapper. A function that is generic in an `R: Read` lists `&mut R::NeedsMut`, and so may wait
-only if `R` may.
+a wrapper. `Needs` is `Alive<k>` for something that is lent for `k`, and mostly `()`. A function
+that is generic in an `R: Read` lists `&R::Needs` and `&mut R::NeedsMut`, and so may wait only if
+`R` may.
+
+For every type with these traits std has `read_exact(&mut buf)`, which fills the buffer or gives
+an error, and `write_all(&buf)`.
 
 r[std.io.modules]
 std has one type for each thing that two libraries have to agree on:
 
 | Module | What it has | Root to make one |
 |---|---|---|
+| `std::io` | standard input, output and error; `Read` and `Write` | `&Stdio` |
 | `std::time` | `Instant`, `Duration`, `sleep`, `Interval` | `&Clock` |
 | `std::net` | TCP, UDP and Unix sockets, name lookup | `&Net` |
 | `std::fs` | files, directories, metadata | `&Fs` |
@@ -170,10 +194,10 @@ tell only by its speed. Settings of the ring are methods of the driver, for `fib
 r[sim.check]
 `std::sim::check(runs, |world| ..)` runs its closure `runs` times, as the first fiber of a
 scheduler whose policy and driver take every choice from a number, the *seed*, that differs from
-run to run. If a run fails, or ends the process, the seed is reported first. `sim::replay(seed,
-..)` does that run again. The program under test is not changed for it. A run is over when the
-closure has returned. What still runs on a machine then stops as by a `restart` that starts
-nothing.
+run to run. A run fails if it aborts, as by an `assert!`, or if it can never go on (`sim.world`).
+The seed is then reported, and `check` ends the process. `sim::replay(seed, ..)` does that run
+again. The program under test is not changed for it. A run is over when the closure has returned.
+What still runs on a machine then stops as by a `restart` that starts nothing.
 
 The closure is `Closed` and `Copy`, as is the job of each machine, since both run more than once.
 `check` needs `&mut Suspend`, as everything does that runs fibers. What it lends to the closure
@@ -191,38 +215,46 @@ clock moves to the next time that something waits for. If there is no such time,
 `world` has
 
 - `machine(name, job)`, which starts `job` as a machine: a scheduler of its own, with a name on
-  the network and a disk. A thread that the job starts is a fiber there, with a `Current` and
-  `ThreadLocal`s of its own;
+  the network and a disk;
 - `lose_messages(percent)`, `delay(from, to)`, `cut(a, b)` and `heal(a, b)`, for the network;
 - `after(d, f)`, which calls `f` when `d` has passed;
 - for a machine, `env(name, value)`, which sets what it sees through `Env`, and `restart()`. After
   that its fibers never run again, nothing of theirs is dropped, and its job starts anew. Its disk
   keeps what was synced, and of what was only written an arbitrary part.
 
+Each thread that a job starts, and each helper thread, is a thread of the process with a `Current`
+and `ThreadLocal`s of its own. But only one thread of a simulation runs at a time. Each wait of
+one, outside a fiber too, is a wait for something in the simulated world, and the policy says
+which runs next.
+
 Machines share no value, since their jobs are `Closed` and hold no handle that is `Copy` to shared
 data. But they are in one process and see the same statics.
 
 r[sim.repeat]
-Two runs with one seed do the same, if the program was built from the same source with the same
-compiler and its trusted declarations are true. `Random` and what seeds a hash table come from the
-seed. If the closure or a job lists `Globals`, each run is in a new process, so that statics start
-with their first values. Standard output is the real one, and standard input is empty. What a
-program computes from the address of an object may differ from run to run, and is not covered.
+Two runs with one seed do the same, if the closure captured the same, the program was built from
+the same source with the same compiler, and its trusted declarations are true. `Random` and what
+seeds a hash table come from the seed. If the closure or a job lists `Globals`, each run is in a
+new process, so that statics start with their first values. Standard output is the real one, and
+standard input is empty. What a program computes from the address of an object may differ from run
+to run, and is not covered.
 
 Threads of a simulation take turns only where one of them waits, so it finds no error that needs
 two threads to act at once between two waits. Code that runs until another thread changes an
 atomic never ends there.
 
 r[trust.import.roots.direct]
-An import that by itself has the operating system do anything that `perm.root.host` names lists
-`&Host`, beside the root that it asks for there. That includes using what is open, starting a
-thread, and waiting for what another process or a device does. Not included are the functions of
-std, which reach these through the driver, memory from `Heap`, and ending the process. A
-declaration that lists a root of that table other than `Heap`, or `&Spawn`, and not `&Host`, is an
-error. So code that lists no `&Host` has no effect on the world that a driver does not see.
+An import, or another trusted declaration outside std, that by itself has the operating system do
+anything that `perm.root.host` names lists `&Host`, beside the root that it asks for there. That
+includes using what is open, starting a thread, and waiting for what another process or a device
+does. Not included are the functions of std, which reach these through the driver, memory from
+`Heap`, and ending the process. Such a declaration that lists a root of that table other than
+`Heap`, or `&Spawn`, and not `&Host`, is an error, unless a Proverb function that is passed to it
+lists that root. So code that lists no `&Host` has no effect on the world that a driver does not
+see.
 
 An import that lists `&mut Suspend` and no `&Host` waits only for something in its own process. In
-a simulation it runs on the simulation's thread, and time stands still until it returns.
+a simulation it runs on the simulation's thread, and time stands still until it returns. If it
+waits for another thread of the program, it never does, since that one has no turn.
 
 ## Existing rules this chapter would revise
 

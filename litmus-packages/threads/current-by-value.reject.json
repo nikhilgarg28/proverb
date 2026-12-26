@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::thread::{Current, ThreadId};\n\nfn keep<t: ThreadId>() needs(c: Current<t>) {}\n"
+    "app/main.prvb": "use std::thread::{Current, ThreadId};\n\nfn keep<t: ThreadId>(c: Current<t>) -> Current<t> { c }\n"
   },
   "error": {
     "path": "app/main.prvb",

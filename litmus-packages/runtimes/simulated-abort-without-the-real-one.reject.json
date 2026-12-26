@@ -10,9 +10,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "use std::sim;\nuse std::test::TestResult;\n\nfn check(n: u32) needs(&Abort) { assert!(n < 9); }\n\nfn small() -> TestResult needs(&mut Suspend) {\n    sim::check(10, |world| needs(&Abort) { check(3); sim::expect(true) })\n}\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0151: the example uses syntax that is not parsed yet; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "Abort"

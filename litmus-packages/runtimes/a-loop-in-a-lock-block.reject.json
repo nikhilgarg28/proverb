@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::fiber::{Fifo, Runtime, System};\nuse std::sync::Mutex;\nuse std::time::Duration;\n\nfn frame(rt: &mut Runtime<Fifo, System>, score: &Mutex<u32>) needs(&mut Suspend) {\n    using score.lock() as mut n {\n        rt.run_for(Duration::millis(2));\n        n.* = 0;\n    }\n}\n"
+    "app/main.prvb": "use std::fiber::{Fifo, ReadyFiber, Runtime, System};\nuse std::sync::Mutex;\nuse std::time::Duration;\n\nfn frame(rt: &mut Runtime<Fifo<ReadyFiber>, System>, score: &Mutex<u32>) needs(&mut Suspend) {\n    using score.lock() as mut n {\n        rt.run_for(Duration::millis(2));\n        n.* = 0;\n    }\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0151: the example uses syntax that is not parsed yet; this is paper source."

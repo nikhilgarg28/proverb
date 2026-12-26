@@ -8,10 +8,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::collections::Deque;\nuse std::fiber::{Policy, Returned, Runnable};\n\n#[derive(!Discard)]\npub struct UrgentFirst<F: ?Send + ?Discard> { urgent: Deque<F, Malloc>, rest: Deque<F, Malloc> }\n\nimpl<F: ?Send + ?Discard + Runnable> Policy<F> for UrgentFirst<F> {\n    fn ready(&mut self, f: F) { self.urgent.link_back(f); self.rest.link_back(f); }\n    fn next(&mut self) -> Option<F> { self.urgent.unlink_front() }\n    fn end(self, back: &mut Returned<F>) {\n        let UrgentFirst { urgent, rest } = self;\n        let mut urgent = urgent;\n        let mut rest = rest;\n        while let Some(f) = urgent.unlink_front() { back.take(f); }\n        while let Some(f) = rest.unlink_front() { back.take(f); }\n        urgent.free();\n        rest.free();\n    }\n}\n"
+    "app/main.prvb": "use std::fiber::{Policy, Queue, Returned, Runnable};\n\n#[derive(!Discard)]\npub struct UrgentFirst<F: ?Send + ?Discard + Runnable> { urgent: Queue<F>, rest: Queue<F> }\n\nimpl<F: ?Send + ?Discard + Runnable> Policy<F> for UrgentFirst<F> {\n    fn ready(&mut self, f: F) { self.urgent.push_back(f); self.rest.push_back(f); }\n    fn next(&mut self) -> Option<F> { self.urgent.pop_front() }\n    fn end(self, back: &mut Returned<F>) {\n        let UrgentFirst { urgent, rest } = self;\n        urgent.end(&mut back);\n        rest.end(&mut back);\n    }\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "f"
+    "contains": "`f`"
   }
 }

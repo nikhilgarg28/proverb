@@ -32,3 +32,12 @@ The owner hasn't seen these before the pull request:
 5. `read` promises that the number it gives fits the buffer, and a driver has to prove it.
 6. An import that lists `&Net`, `&Clock` or another such root without `&Host` is an error.
 7. The machines of a simulation share the program's statics.
+8. `Driver`, `Read` and `Write` state `Needs` beside `NeedsMut`, for what is lent with `&`, such as the lifetime of bytes in memory.
+9. A policy keeps its fibers in `std::fiber::Queue`, which takes no memory of its own, so running out of it can't lose one.
+10. The job of `rt.start` and its result lead to no `Runtime`. Otherwise a runtime could be owned by its own fiber and be lost.
+11. In a simulation each thread of a program is a real one, and one runs at a time.
+
+### 2026-12-26, open
+
+Does printing list `&mut Suspend`? A terminal or a pipe may stop the thread for a moment. The proposal is no: only reading standard input does. Otherwise
+no function could print in a lock block, or without the entry in its signature.

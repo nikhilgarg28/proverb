@@ -51,6 +51,14 @@ The owner hasn't seen these before the pull request, except for 3:
 8. Inside a lock block the name is a `RefMut`. `q.push(x)` and `q.field = x` are as shown to the owner, and replacing the whole value is `q.* = x`.
 9. The function of a `Lazy` has no `needs`. With `&Globals` it could wait for itself.
 10. No static holds a root permission, or something that belongs to one thread.
+11. A `ScopedThread` lacks `Send`. Otherwise a thread could be given its own handle, and the block could end while it still uses the loan.
+12. The job of `spawn_scoped<k>` names `k` and no other key. The block of another one may end first.
+13. A wait for an inner lock, by `lock_in`, stops the whole thread, also in a fiber. Otherwise two fibers of two threads could wait for each other.
+14. A permission that a library makes counts as owning anything, and lacks `Send`, unless it says which types it is over (`Over`).
+15. `Arc`, `Mutex`, `Atomic` and channels take their memory from `Malloc`, and their types name no allocator, unlike `Vec` and `Box`.
+16. The proof of an atomic step holds for every value that the step may find. A lock that rests on the one order of all `SeqCst` steps has no proof
+    and is `trusted`.
+17. `ThreadLocal::release` takes only the cell that `acquire` of the same static gave.
 
 ### 2026-12-26, asked
 

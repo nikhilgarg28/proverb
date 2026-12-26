@@ -47,8 +47,12 @@ does `Semaphore::acquire`, whose `Permit` may be held over a wait.
 r[suspend.where]
 What a wait does depends on where it runs, which is found at run time. In a fiber it sets the
 fiber aside, and the scheduler of the fiber runs another one. On a thread outside a fiber it stops
-the thread. The same holds for I/O (`rt.io`, chapter 151). Functions and types are the same for
-both.
+the thread, or in a simulation it lets another thread have its turn (`sim.world`, chapter 151).
+The same holds for I/O (`rt.io`, chapter 151). Functions and types are the same for all of these.
+
+A wait with `&mut Locked<A>` stops the thread in a fiber too. The fiber holds a lock, so if it
+were set aside, another fiber of the thread could wait for that lock while the thread waits for
+this one.
 
 A function that C called, and what it calls, waits as outside a fiber, since a scheduler cannot
 leave C's frames on the stack of its thread. `fiber::run` works there, and waits in this way when
@@ -60,11 +64,11 @@ process lists `&Abort`. That it does not is part of what its declaration asserts
 Proverb functions which list `&mut Suspend` lists it as well.
 
 Called in a fiber, an imported function that lists `&mut Suspend` runs on a helper thread while
-the fiber waits, with the arguments it was given. So the types of its parameters and its result
-have `Send`, and otherwise the declaration is an error. One that also lists the `Current` of a
-thread runs on that thread, may have types without `Send`, and stops the other fibers there until
-it returns. Called outside a fiber, both are ordinary calls. `Suspend` itself is not handed to C,
-nor to the helper thread.
+the fiber waits, with the arguments it was given. So its parameters, its result, and each entry of
+its `needs` and `gives` except `Suspend` have types with `Send`, and otherwise the declaration is
+an error. One that also lists the `Current` of a thread runs on that thread, may have types
+without `Send`, and stops the other fibers there until it returns. Called outside a fiber, both
+are ordinary calls. `Suspend` itself is not handed to C, nor to the helper thread.
 
 ## Fibers
 
@@ -74,12 +78,14 @@ waits. `fiber::run(job)` runs `job` as the first fiber of a new scheduler on the
 and returns its result when it and every other fiber of the scheduler have ended:
 
 ```proverb
-fn run<J: ?Send + ?Discard + FirstJob>(job: J) -> J::Output needs(&mut Suspend, &Spawn, &J::Needs);
+fn run<J: ?Send + ?Discard + FirstJob>(job: J) -> J::Output
+    needs(&mut Suspend, &Spawn, &J::Needs, &mut J::NeedsMut);
 
 trait FirstJob: ?Send {
     type Needs: ?Send + ?Discard + Fungible;       // what the caller has and lends for the whole run
+    type NeedsMut: ?Send + ?Discard + Fungible;    // the same, with `&mut`
     type Output: ?Send + ?Discard;
-    fn run(self) -> Output needs(&Needs, &mut Suspend, &Schedule);
+    fn run(self) -> Output needs(&Needs, &mut NeedsMut, &mut Suspend, &Schedule);
 }
 ```
 
@@ -95,7 +101,7 @@ it, which had the root for that when it began to wait.
 r[fiber.schedule]
 `Schedule` is the right to start fibers on the innermost scheduler. It is a sealed `Phantom`
 permission, `Fungible`, and not `Copy`, `Discard` or `Send`. It is only ever lent, by `fiber::run`
-to its first job and by a scheduler to each of its fibers.
+to its first job and by a scheduler to each of its fibers, except those of a pool.
 
 r[fiber.spawn]
 `fiber::spawn(job)` starts a fiber that runs `job` and gives a `Fiber<R>`. It needs `&Schedule`.
@@ -103,12 +109,12 @@ If there is no memory for the fiber it gives `Err(job)`. The new fiber runs at t
 its starter waits. The job's method is lent `&mut Suspend` and `&Schedule`, and it owns all else
 that it uses. Neither the job nor its result needs `Send`. Both are `Closed`.
 
-Two functions differ from it in one thing each:
+`fiber::spawn_on<t>(job)` needs `&Current<t>` too and lends it to the job, which runs on the same
+thread. The types of the job and of its result may mention `t`, and no other open name.
 
-- `fiber::spawn_scoped<k>(job)` is to `fiber::spawn` what `spawn_scoped` is to `spawn`
-  (`thread.scoped`).
-- `fiber::spawn_on<t>(job)` needs `&Current<t>` too and lends it to the job, which runs on the
-  same thread. The types of the job and of its result may mention `t`, and no other open name.
+There is no such function for a job that uses what is lent. A fiber could get its own handle from
+another fiber of its thread, and then the loan could end before the fiber does.
+`fiber::scoped_group` (`fiber.group`) is for such jobs, since its block waits for them.
 
 A `Fiber<R>` is linear and not `Send`. `join(self) -> R needs(&mut Suspend)` waits for its result.
 
@@ -124,9 +130,9 @@ them. `g.wait()` waits for them without cancelling, so a block whose fibers shou
 with it. `g.cancel()` cancels them and does not wait. What is started after that is cancelled from
 the start. A group and its handles are not `Send`.
 
-`fiber::scoped_group<k>()` is a group whose jobs may use what is lent for a lifetime `k`, as those
-of `fiber::spawn_scoped` may. It holds `&Alive<k>` until its block ends, so the lifetime cannot
-end before the fibers have.
+`fiber::scoped_group<k>()` is a group whose jobs may use what is lent for a lifetime `k`, as that
+of `spawn_scoped<k>` may (`thread.scoped`). Its handles are `ScopedFiber<k, R>`. It holds
+`&Alive<k>` until its block ends, so the lifetime cannot end before the fibers have.
 
 ```proverb
 fn load(a: Addr, b: Addr) -> Result<(Page, Page), IoError> needs(&mut Suspend, &Schedule, &Abort) {
@@ -145,6 +151,8 @@ it on. So its job and its result have `Send`, and the job's method is lent `&mut
 no `Current`, and no `Schedule`, whose fibers would have to stay on one thread. It may call
 `fiber::run`. The fibers of that scheduler then move with it, all together, and have no `Current`
 either. `thread::group()` is the same block for threads, whose jobs are those of `thread.start`.
+`fiber::scoped_pool<k>(n)` and `thread::scoped_group<k>()` are to these two what
+`fiber::scoped_group<k>()` is to `fiber::group()`.
 
 A fiber of `fiber::run` stays on the thread that called it, or with the pool's fiber that did. A
 program that wants such fibers on several threads calls `fiber::run` in each of them.
@@ -171,15 +179,15 @@ A fiber or a thread may be cancelled: by its group, by `cancel()` on its handle,
 time. This is a request. From then on every wait of it that can report it (`cancel.report`) ends
 with an error, the one in progress included, and so does every later one. What it started and has
 not joined is cancelled with it: its fibers and threads, its groups, and the fibers of a
-`fiber::run` that it is in. What was started on a group that somebody else opened is that group's.
-What runs is never stopped: a value that it holds stays with it, and it leaves its functions as on
-any other error.
+`fiber::run` that it has called and that has not returned. What was started on a group that
+somebody else opened is that group's. What runs is never stopped: a value that it holds stays with
+it, and it leaves its functions as on any other error.
 
 r[cancel.report]
 A wait for something that may never come reports it: `recv`, `send`, `sleep`, `select`,
 `lock_when`, `Semaphore::acquire` and all I/O. Each says so in its own error type: `Cancelled`
-itself, `Stop::Cancelled` for channels and `select`, and `IoError::Cancelled`. A `send` that is
-cancelled gives back what was to be sent.
+itself, `Stop` for channels and `select`, which is `Closed` or `Cancelled`, and
+`IoError::Cancelled`. A `send` that is cancelled gives back what was to be sent.
 
 `lock`, `acquire` of a `Mutex`, `join`, `g.wait()` and the exit of a group do not report it, and
 wait on. A lock block is short, since nothing in it waits, and `acquire` shows `&Deadlock`. The
@@ -216,21 +224,25 @@ r[select.source]
 What can be waited for implements `std::task::Source`:
 
 ```proverb
-trait Source {
-    type Item: ?Discard;
-    fn try_take(&mut self) -> Option<Item>;        // takes it if it is there, and never waits
-    fn watch(&mut self, w: &mut Waiter);           // says what should wake the waiter
+trait Source: ?Send {
+    type Item: ?Send + ?Discard;
+    fn try_take(&mut self) -> Option<Item> needs(&mut Suspend);   // takes it if it is there
+    fn watch(&mut self, w: &mut Waiter) needs(&mut Suspend);      // says what should wake the waiter
 }
 ```
 
-Receivers, timers and connections do. The handles of fibers and threads do too, with `Item = ()`
-once it has ended, after which `join` returns at once with the result. `watch` changes nothing
-that `try_take` can see.
+Neither waits for what the source gives. They have `&mut Suspend` because a source may keep its
+state in a lock or a `LocalMutex`. `watch` changes nothing that `try_take` can see.
 
-A source enters the waiter in a `std::task::WaitList`, where those are that wait for it. When a
-wait is over, its waiter leaves every list that it is in. If a list had woken it and it took
-nothing from that source, the list wakes the next one. So nothing is left lying while somebody
-waits for it.
+The `Item` of a `Receiver<T>` is an `Option<T>`, which is `None` once there is no message and no
+sender left. That of a timer, a connection, a listener and the handle of a fiber or a thread is
+`()`: the time has come, a read or an accept would not wait, or the job has ended, after which
+`join` returns at once with the result.
+
+A source enters the waiter in a `std::task::WaitList`, which has `add(w)`, `wake_one()` and
+`wake_all()`. When a wait is over, its waiter leaves every list that it is in. If a list had woken
+it and it took nothing from that source, the list wakes the next one. So nothing is left lying
+while somebody waits for it.
 
 r[select.first]
 `select(&mut a, &mut b)`, for two to eight sources, waits until one of them has something and
@@ -257,13 +269,14 @@ permission or a tuple of them, and `()` where a scope needs nothing:
 | `Holds` | with `&mut` | the block holds it, so the body cannot use it |
 
 `During` and `DuringMut` also have a type `Body`, since their `Held` is that of the key. `enter`
-gives a `Body` and `exit` takes it back. The block keeps it in between as it keeps a `Held`
-(`ops.using.deed`).
+gives a `Body` after the `Held`, and `exit` takes it back in that place. The block keeps it in
+between as it keeps a `Held` (`ops.using.deed`), and lends it to the body with `&mut` only.
 
-`enter` and `exit` list these after what they have today, in the order given here. An
-implementation states each type and repeats it in the two signatures (`gen.trait.contract`). The
-block finds `Needs`, `NeedsMut` and `Holds` at its start, by the rules of a call. What it found
-must be there at every exit: the body may lend it on, and may not give it away.
+`enter` and `exit` list the three of the table after what they have today, in the order given
+here. An implementation states each type and repeats it in the two signatures
+(`gen.trait.contract`). The block finds `Needs`, `NeedsMut` and `Holds` at its start, by the rules
+of a call. What it found must be there at every exit: the body may lend it on, and may not give it
+away.
 
 A lock block has `Holds = Suspend` and `Body = Locked<A>`. A group of fibers has `NeedsMut =
 Suspend`, so its body may wait and its exit too.

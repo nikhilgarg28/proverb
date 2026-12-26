@@ -42,3 +42,7 @@ The owner hasn't seen these before the pull request:
 8. If C calls Proverb code that waits, its whole thread waits, fibers included.
 9. A `select` on a handle says only that the fiber has ended. The result comes from `join`.
 10. `shield` holds back only requests from outside its block, and `timeout` cancels what was started in its block too.
+11. Lent data goes to fibers only through `fiber::scoped_group<k>()`, `fiber::scoped_pool<k>(n)` or `thread::scoped_group<k>()`. There is no
+    `fiber::spawn_scoped`: a fiber can get its own handle from another one, and nothing would then keep the loan alive.
+12. What a `Receiver` gives to `select` is an `Option`, `None` once nobody can send any more.
+13. `try_take` and `watch` of a `Source` have `&mut Suspend`, since a source may keep its state in a lock. Neither waits for the event.

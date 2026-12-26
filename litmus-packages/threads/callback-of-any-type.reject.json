@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::ops::Invoke;\n\ntype Plain = Any<|F: Invoke<()>| -> Box<F, Malloc>>;\n\nfn hide<G: Invoke<()>>(g: G) -> Plain needs(&mut Malloc, &Abort) { Plain(Box::new(g).or_abort()) }\n"
+    "app/main.prvb": "use std::marker::Closed;\nuse std::ops::Invoke;\n\ntype Plain = Any<|F: Invoke<()>| -> Box<F, Malloc>>;\n\nfn hide<G: Invoke<()> + Closed>(g: G) -> Plain needs(&Heap, &Abort) { Plain(Box::new(g).or_abort()) }\n"
   },
   "error": {
     "path": "app/main.prvb",
