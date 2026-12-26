@@ -50,7 +50,7 @@ when it is out of date.
 | [A labeled block gives a value, beside the proofs of its `gives`](blocks-give-values.md) | 2026-12-25 04:24Z | `ops.block.label` (proposed) | — |
 | [`trait Corp` has no law that the books hold with a stake missing, and the Heap's books account for all of its live memory](books-account-for-every-claim.md) | 2026-12-24 00:47Z | `corp.trait`, `mach.model`, `env.birth` | — |
 | [Decision 9: borrowed bindings use place syntax; `*` only for dereference](borrowed-bindings-use-place-syntax.md) | 2026-12-15 | ch31 | D93 |
-| [A trait that leaves borrowed permissions to its implementations states them as `Needs` and `NeedsMut`, not as a list with modes, and `Drop` adds `Gives`](borrowed-permissions-are-stated-in-two-types.md) | 2026-12-10 09:10Z | `gen.trait.perm.modes`, `values.drop.contract` (proposed) | — |
+| [A trait that leaves borrowed permissions to its implementations, `Allocator` included, states them as `Needs` and `NeedsMut`, not as a list with modes, and `Drop` adds `Gives`](borrowed-permissions-are-stated-in-two-types.md) | 2026-12-10 09:10Z | `gen.trait.perm.modes`, `mem.alloc.needs`, `values.drop.contract` (proposed) | — |
 | [Require bounds for Index observations and separate independent cells from general IndexMut](bounded-index-observation.md) | 2026-12-21 | `ops.index`, std | — |
 | [Bounded omega-style `linear` procedure in search with caps; certificate checked by kernel (RFC 0047)](bounded-linear-arithmetic-in-search.md) | 2026-12-10 | search | D41 |
 | [`copy`, `move` and `write_bytes` count elements of `T`, not bytes](bulk-operations-count-elements.md) | 2026-12-18 19:16Z | `mach.model` | D161 |

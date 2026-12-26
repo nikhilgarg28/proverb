@@ -19,7 +19,7 @@ all the choices, which are made, but for N4, left for later. The entry of
 |---|---|---|---|
 | N1 | Does a container get a `Drop`? | (a) No: it is ended by a call that takes the allocator. (b) Yes: its `drop` borrows the allocator, found by its type like any entry of a `needs` block | **Decided 2026-12-26: (b)**, `mem.containers.drop`. It replaces (a), decided 2026-12-10 when an entry could not be a run-time value |
 | N2 | May an implementation of `Drop` bound by `Drop` a parameter that the type marks `?Discard`? | (a) Yes, that one addition to the bounds that the type declares, with the parameter's `Needs`, `NeedsMut` and `Gives` constrained to `()` at most. (b) No: such types are declared with `T: ?Discard + Drop`, so they cannot hold a linear value | **Decided 2026-12-10: (a)**, narrowed on 2026-12-26 to `Gives` alone (see the log) |
-| N3 | May a `&mut` tuple of fungible permissions in a `needs` block be discharged from separate permissions, relaxing `perm.tuple.mut`? | (a) Defer. (b) Relax it in this RFC | **Decided 2026-12-10: (b)**, `perm.tuple.parts`, and with it `NeedsMut` on `Iterator` and the closure traits (`gen.trait.perm.modes`) |
+| N3 | May a `&mut` tuple of fungible permissions in a `needs` block be discharged from separate permissions, relaxing `perm.tuple.mut`? | (a) Defer. (b) Relax it in this RFC | **Decided 2026-12-10: (b)**, `perm.tuple.parts`, and with it `NeedsMut` on `Iterator`, the closure traits and `Allocator` (`gen.trait.perm.modes`, `mem.alloc.needs`) |
 | N4 | Should associated types have defaults, so that an implementation writes only the types that it uses? | (a) Defer to its own proposal. (b) Add here | **Deferred 2026-12-10** |
 | N5 | When are a scope's permissions let go, against the drops of its run-time values? | (a) After them: each drop may use any permission of the scope. (b) In declaration order with everything else: `let e = entry(); let mut j = journal();` is then rejected | **Decided 2026-12-10: (a)**, `values.drop.order` |
 | N6 | Are tuples of permissions one type if their parts are the same, so that `((), ())` is `()`? | (a) Yes. (b) No: types are compared as written. An entry is still found part by part, and one without parts asks for nothing | (b) since 2026-12-26, before: (a). It is how types are compared today, and nothing here needs more, so the question is withdrawn |
@@ -214,3 +214,11 @@ One more point is settled without having asked the owner: `Needs` and `NeedsMut`
 | 2 | In a cancelled fiber the wait in a file's `drop` could end before the file is closed, with no handle left to try again | Closing doesn't report a request to stop (`std.io.close` in RFC 0151) |
 | 3 | `for_each` can't be used if the iterator and the closure need the same permission, and a closure that reads it doesn't fit with a part that changes it | Both stay, now with the way to write it: a loop, and a closure that lists the permission with `&mut`. Four examples |
 | 4 | The `drop` of a file can't report an error that the system has only at the closing | `close(self)` beside it gives that error, and closes the file too (`std.io.close` in RFC 0151) |
+
+### 2026-12-26, an allocator's own needs
+
+The text of 2026-12-26 had left `Allocator` out of the traits with the two types, against the decision of 2026-12-10, because `Malloc` and an arena need nothing beside themselves. The owner asked what becomes of an allocator that does need something. The decision of 2026-12-10 stands: `mem.alloc.needs`, with six examples. `Vec` and `Box` pass these needs on.
+
+[RFC 0152](../design/rfcs/0152-arenas-over-any-allocator.md) had argued against an inner allocator in the trait, because generic code would list one permission more for each arena inside an arena. With the two types it lists two entries at any depth. An arena still owns the allocator of its pages.
+
+Without having asked the owner, the derive now writes a side of a `Merged` as its parts, so that a struct with a vector over `Malloc` needs `Malloc` and not `(Malloc, ())`.

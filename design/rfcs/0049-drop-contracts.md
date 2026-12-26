@@ -32,7 +32,7 @@ fn count<k: ArenaKey>() -> usize needs(&Heap, &mut Arena<k, Malloc>) {
 Four changes lead there:
 
 1. A `&mut` tuple of permissions in a `needs` block may be found from separate permissions, one for each part.
-2. A trait whose method borrows permissions that the implementation chooses states them in two associated types: `Needs` for what is borrowed with `&` and `NeedsMut` for what is borrowed with `&mut`.
+2. A trait whose method borrows permissions that the implementation chooses states them in two associated types: `Needs` for what is borrowed with `&` and `NeedsMut` for what is borrowed with `&mut`. `Iterator`, `Allocator` and the traits for closures do.
 3. `Merged<A, B>` in a `needs` block asks for what `A` needs and for what `B` needs, though not both at once. So one permission is enough where both name the same.
 4. `Drop` states `Needs`, `NeedsMut` and `Gives`. A type is `Discard`, so that any code may let its values go, exactly when its `drop` needs nothing and gives nothing.
 
@@ -84,7 +84,31 @@ fn total<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &mut I::NeedsMu
 `Iterator` and the traits for closures have only `Needs` today, borrowed with `&`. So an iterator can't use a permission that it has to change, such as `Suspend`. A
 mode is not part of a type, so one associated type can't say "this one with `&`, that one with `&mut`". Two can. Every trait of this kind has the same two.
 
-`Allocator` stays as it is. An earlier version of this RFC gave it `NeedsMut` too. By now its methods take the allocator as `&mut self` and `alloc` lists `&Heap` directly, so there is nothing left for an implementation to choose.
+### What an allocator needs itself
+
+`Allocator` is such a trait too. `Malloc` needs nothing beside itself, and neither does an arena over it. But an allocator may share its source of memory with others, or wait for a lock. Today it can't say so, because `alloc` has one contract for all of them:
+
+```proverb-loose
+// Lends at most 4096 bytes at a time, from an arena that others use too.
+impl<k: ArenaKey> Allocator for Small<k> {
+    type Needs = ();
+    type NeedsMut = Arena<k, Malloc>;
+    ..
+}
+
+fn close<k: ArenaKey>(v: Vec<u8, Small<k>>) needs(&mut Small<k>, &mut Arena<k, Malloc>) {}
+```
+
+Code that is generic over allocators passes these on:
+
+```proverb-loose
+fn close_any<A: ?Discard + Allocator>(v: Vec<u8, A>) needs(&mut A, &A::Needs, &mut A::NeedsMut) {}
+```
+
+That is the price: two more entries in each such function, about 17 of them in std today. Code that names its allocator writes nothing new. A function that is meant only for allocators without needs says `A: ?Discard + Allocator<Needs = (), NeedsMut = ()>` and keeps the one entry.
+
+[RFC 0152](0152-arenas-over-any-allocator.md) let an arena own the allocator of its pages, because a trait that names an inner allocator would cost every generic function one entry more for each arena inside an arena. With these two types it is two entries at any depth, since each allocator names what the one behind it needs. An arena still owns its pages' allocator. That saves its callers an entry, and
+its pages are its own. What RFC 0152 left for later, an allocator that borrows the one behind it, can now be written.
 
 ### `Merged`: one permission for two parts
 
@@ -95,8 +119,8 @@ But a `drop` uses its parts one after the other, and so does `map`. `Merged` say
 
 ```proverb-loose
 impl<T: ?Discard + Drop<Gives = ()>, A: ?Discard + Allocator> Drop for Vec<T, A> {
-    type Needs = T::Needs;
-    type NeedsMut = Merged<A, T::NeedsMut>;
+    type Needs = (A::Needs, T::Needs);
+    type NeedsMut = Merged<(A, A::NeedsMut), T::NeedsMut>;
     ..
 }
 
@@ -248,7 +272,7 @@ The proposed text is [chapter 49](../../spec/49-proposed-drop-contracts.md).
 | Rule | Examples |
 |---|---|
 | `perm.tuple.parts` | `litmus-packages/drop-contracts/unmarked-parameter-needs-nothing.accept.json`, `litmus-packages/permission-modes/adapter-parts-collide.reject.json`, `litmus-packages/permission-modes/mut-tuple-abstract-forwarded.accept.json`, `litmus-packages/permission-modes/mut-tuple-from-parts.accept.json`, `litmus-packages/permission-modes/mut-tuple-one-for-two.reject.json`, `litmus-packages/permission-modes/nested-empty-tuple-asks-nothing.accept.json`, `litmus-packages/permission-modes/nested-empty-tuple-is-not-unit.reject.json`, `litmus-packages/permission-modes/shared-and-mut-collide.reject.json`, `litmus-packages/permission-modes/tuples-of-other-parts.reject.json` |
-| `perm.merged` | `litmus-packages/drop-contracts/arena-vectors-in-a-vector.accept.json`, `litmus-packages/drop-contracts/derive-other-type-fields.accept.json`, `litmus-packages/drop-contracts/derive-part-of-the-others-needs.accept.json`, `litmus-packages/drop-contracts/recursive-written-drop.accept.json`, `litmus-packages/permission-modes/adapter-parts-share.accept.json`, `litmus-packages/permission-modes/closure-reads-what-the-iterator-changes.accept.json`, `litmus-packages/permission-modes/closure-shares-what-the-iterator-changes.reject.json`, `litmus-packages/permission-modes/merged-as-type-argument.reject.json`, `litmus-packages/permission-modes/merged-both-needed.reject.json`, `litmus-packages/permission-modes/merged-both-sides-at-once.reject.json`, `litmus-packages/permission-modes/merged-by-value.reject.json`, `litmus-packages/permission-modes/merged-fact-kept.accept.json`, `litmus-packages/permission-modes/merged-fact-lost-at-a-join.reject.json`, `litmus-packages/permission-modes/merged-fact-lost.reject.json`, `litmus-packages/permission-modes/merged-field.reject.json`, `litmus-packages/permission-modes/merged-first-side-lacks-a-part.accept.json`, `litmus-packages/permission-modes/merged-held-outside-too.accept.json`, `litmus-packages/permission-modes/merged-lent-on.accept.json`, `litmus-packages/permission-modes/merged-one-for-two.accept.json`, `litmus-packages/permission-modes/merged-one-side-at-a-time.accept.json`, `litmus-packages/permission-modes/merged-parameter.accept.json`, `litmus-packages/permission-modes/merged-parts-of-one-side.accept.json`, `litmus-packages/permission-modes/merged-serves-one-other-entry.reject.json`, `litmus-packages/permission-modes/merged-shared-both.accept.json`, `litmus-packages/permission-modes/merged-two-of-one-side.reject.json`, `litmus-packages/permission-modes/merged-with-nothing.accept.json`, `litmus-packages/permission-modes/merged-written-out.accept.json`, `litmus-packages/permission-modes/needs-mut-as-type-argument.reject.json`, `litmus-packages/permission-modes/needs-mut-by-value.reject.json` |
+| `perm.merged` | `litmus-packages/drop-contracts/allocator-and-its-source-in-one-vector.accept.json`, `litmus-packages/drop-contracts/arena-vectors-in-a-vector.accept.json`, `litmus-packages/drop-contracts/derive-other-type-fields.accept.json`, `litmus-packages/drop-contracts/derive-part-of-the-others-needs.accept.json`, `litmus-packages/drop-contracts/recursive-written-drop.accept.json`, `litmus-packages/permission-modes/adapter-parts-share.accept.json`, `litmus-packages/permission-modes/closure-reads-what-the-iterator-changes.accept.json`, `litmus-packages/permission-modes/closure-shares-what-the-iterator-changes.reject.json`, `litmus-packages/permission-modes/merged-as-type-argument.reject.json`, `litmus-packages/permission-modes/merged-both-needed.reject.json`, `litmus-packages/permission-modes/merged-both-sides-at-once.reject.json`, `litmus-packages/permission-modes/merged-by-value.reject.json`, `litmus-packages/permission-modes/merged-fact-kept.accept.json`, `litmus-packages/permission-modes/merged-fact-lost-at-a-join.reject.json`, `litmus-packages/permission-modes/merged-fact-lost.reject.json`, `litmus-packages/permission-modes/merged-field.reject.json`, `litmus-packages/permission-modes/merged-first-side-lacks-a-part.accept.json`, `litmus-packages/permission-modes/merged-held-outside-too.accept.json`, `litmus-packages/permission-modes/merged-lent-on.accept.json`, `litmus-packages/permission-modes/merged-one-for-two.accept.json`, `litmus-packages/permission-modes/merged-one-side-at-a-time.accept.json`, `litmus-packages/permission-modes/merged-parameter.accept.json`, `litmus-packages/permission-modes/merged-parts-of-one-side.accept.json`, `litmus-packages/permission-modes/merged-serves-one-other-entry.reject.json`, `litmus-packages/permission-modes/merged-shared-both.accept.json`, `litmus-packages/permission-modes/merged-two-of-one-side.reject.json`, `litmus-packages/permission-modes/merged-with-nothing.accept.json`, `litmus-packages/permission-modes/merged-written-out.accept.json`, `litmus-packages/permission-modes/needs-mut-as-type-argument.reject.json`, `litmus-packages/permission-modes/needs-mut-by-value.reject.json` |
 | `core.check.merged` | `litmus-packages/permission-modes/merged-both-sides-at-once.reject.json`, `litmus-packages/permission-modes/merged-fact-kept.accept.json`, `litmus-packages/permission-modes/merged-fact-lost-at-a-join.reject.json`, `litmus-packages/permission-modes/merged-fact-lost.reject.json`, `litmus-packages/permission-modes/merged-lent-on.accept.json`, `litmus-packages/permission-modes/merged-one-for-two.accept.json`, `litmus-packages/permission-modes/merged-one-side-at-a-time.accept.json`, `litmus-packages/permission-modes/merged-parameter.accept.json` |
 | `gen.trait.perm.modes` | `litmus-packages/permission-modes/adapter-parts-collide.reject.json`, `litmus-packages/permission-modes/adapter-parts-share.accept.json`, `litmus-packages/permission-modes/closure-borrows-mut.accept.json`, `litmus-packages/permission-modes/closure-reads-what-the-iterator-changes.accept.json`, `litmus-packages/permission-modes/closure-shares-what-the-iterator-changes.reject.json`, `litmus-packages/permission-modes/for-each-and-iterator-one-permission.reject.json`, `litmus-packages/permission-modes/generic-omits-mut.reject.json`, `litmus-packages/permission-modes/impl-omits-entry.reject.json`, `litmus-packages/permission-modes/iterator-mutates.accept.json`, `litmus-packages/permission-modes/loop-and-iterator-one-permission.accept.json`, `litmus-packages/permission-modes/needs-mut-as-type-argument.reject.json`, `litmus-packages/permission-modes/needs-mut-by-value.reject.json` |
 | `values.drop.contract` | `litmus-packages/drop-contracts/drop-by-name.reject.json`, `litmus-packages/drop-contracts/file-dropped.accept.json`, `litmus-packages/drop-contracts/gives-not-restated.reject.json`, `litmus-packages/drop-contracts/mut-need-held.accept.json`, `litmus-packages/drop-contracts/not-taken-apart-where-the-drop-applies.reject.json`, `litmus-packages/drop-contracts/own-drop-taken-apart.reject.json`, `litmus-packages/drop-contracts/rest-of-an-open-value.reject.json`, `litmus-packages/drop-contracts/supplied-drop-taken-apart.accept.json`, `litmus-packages/drop-contracts/taken-apart-where-no-drop-applies.accept.json` |
@@ -259,7 +283,8 @@ The proposed text is [chapter 49](../../spec/49-proposed-drop-contracts.md).
 | `values.drop.fields` | `litmus-packages/drop-contracts/enum-own-drop.accept.json`, `litmus-packages/drop-contracts/field-not-declared.reject.json`, `litmus-packages/drop-contracts/recursive-written-drop.accept.json`, `litmus-packages/drop-contracts/written-drop-covers-field.accept.json`, `litmus-packages/drop-contracts/written-drop-misses-field.reject.json` |
 | `values.drop.derive` | `litmus-packages/drop-contracts/derive-forwards-mut.accept.json`, `litmus-packages/drop-contracts/derive-linear-field.reject.json`, `litmus-packages/drop-contracts/derive-linear-gives.reject.json`, `litmus-packages/drop-contracts/derive-lists-a-type-once.accept.json`, `litmus-packages/drop-contracts/derive-mutually-recursive.accept.json`, `litmus-packages/drop-contracts/derive-needs-name-a-field.reject.json`, `litmus-packages/drop-contracts/derive-other-type-fields.accept.json`, `litmus-packages/drop-contracts/derive-over-an-arena.accept.json`, `litmus-packages/drop-contracts/derive-part-of-the-others-needs.accept.json`, `litmus-packages/drop-contracts/derive-recursive.accept.json`, `litmus-packages/drop-contracts/derive-same-type-fields.accept.json`, `litmus-packages/drop-contracts/derive-shared-and-mut.accept.json`, `litmus-packages/drop-contracts/derived-option.accept.json` |
 | `values.drop.param` | `litmus-packages/drop-contracts/conditional-impl-linear.reject.json`, `litmus-packages/drop-contracts/generic-drop-bound.accept.json`, `litmus-packages/drop-contracts/generic-without-needs.reject.json`, `litmus-packages/drop-contracts/impl-adds-other-bound.reject.json`, `litmus-packages/drop-contracts/impl-bound-equality.reject.json`, `litmus-packages/drop-contracts/instance-passed-by-is-linear.reject.json`, `litmus-packages/drop-contracts/not-taken-apart-where-the-drop-applies.reject.json`, `litmus-packages/drop-contracts/taken-apart-where-no-drop-applies.accept.json`, `litmus-packages/drop-contracts/vector-over-any-allocator.accept.json` |
-| `mem.containers.drop` | `litmus-packages/drop-contracts/arena-asked-after-the-drop.accept.json`, `litmus-packages/drop-contracts/arena-gone.reject.json`, `litmus-packages/drop-contracts/arena-not-asked.reject.json`, `litmus-packages/drop-contracts/arena-vector-as-discard.reject.json`, `litmus-packages/drop-contracts/arena-vectors-in-a-vector.accept.json`, `litmus-packages/drop-contracts/box-of-file-hidden.reject.json`, `litmus-packages/drop-contracts/box-of-file.accept.json`, `litmus-packages/drop-contracts/derive-over-an-arena.accept.json`, `litmus-packages/drop-contracts/derive-recursive.accept.json`, `litmus-packages/drop-contracts/malloc-vector-as-discard.reject.json`, `litmus-packages/drop-contracts/recursive-written-drop.accept.json`, `litmus-packages/drop-contracts/unmarked-parameter-needs-nothing.accept.json`, `litmus-packages/drop-contracts/vector-of-linear.reject.json`, `litmus-packages/drop-contracts/vector-over-any-allocator.accept.json`, `litmus-packages/drop-contracts/vector-without-its-arena.reject.json` |
+| `mem.alloc.needs` | `litmus-packages/drop-contracts/allocator-and-its-source-in-one-vector.accept.json`, `litmus-packages/drop-contracts/allocator-shares-an-arena.accept.json`, `litmus-packages/drop-contracts/allocator-without-what-it-needs.reject.json`, `litmus-packages/drop-contracts/generic-allocator-needs-left-out.reject.json`, `litmus-packages/drop-contracts/generic-allocator-without-needs.accept.json`, `litmus-packages/drop-contracts/generic-allocator.accept.json` |
+| `mem.containers.drop` | `litmus-packages/drop-contracts/allocator-and-its-source-in-one-vector.accept.json`, `litmus-packages/drop-contracts/allocator-shares-an-arena.accept.json`, `litmus-packages/drop-contracts/allocator-without-what-it-needs.reject.json`, `litmus-packages/drop-contracts/arena-asked-after-the-drop.accept.json`, `litmus-packages/drop-contracts/arena-gone.reject.json`, `litmus-packages/drop-contracts/arena-not-asked.reject.json`, `litmus-packages/drop-contracts/arena-vector-as-discard.reject.json`, `litmus-packages/drop-contracts/arena-vectors-in-a-vector.accept.json`, `litmus-packages/drop-contracts/box-of-file-hidden.reject.json`, `litmus-packages/drop-contracts/box-of-file.accept.json`, `litmus-packages/drop-contracts/derive-over-an-arena.accept.json`, `litmus-packages/drop-contracts/derive-recursive.accept.json`, `litmus-packages/drop-contracts/generic-allocator-needs-left-out.reject.json`, `litmus-packages/drop-contracts/generic-allocator.accept.json`, `litmus-packages/drop-contracts/malloc-vector-as-discard.reject.json`, `litmus-packages/drop-contracts/recursive-written-drop.accept.json`, `litmus-packages/drop-contracts/unmarked-parameter-needs-nothing.accept.json`, `litmus-packages/drop-contracts/vector-of-linear.reject.json`, `litmus-packages/drop-contracts/vector-over-any-allocator.accept.json`, `litmus-packages/drop-contracts/vector-without-its-arena.reject.json` |
 
 None of the examples has been run. The parser reads all of them.
 
@@ -267,7 +292,7 @@ None of the examples has been run. The parser reads all of them.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Drop` gets three associated types. `Iterator` and the closure traits of std get `NeedsMut`, so each implementation gets a line and each generic function over them an entry. `Discard` is defined anew. `Drop` can be derived. The compiler supplies it for a `Discard` type without one, which is a second exception to `gen.impl.no-blanket`. A rule about types that implement `Drop` now speaks of a `drop` that the program writes. A trait value hides a type, which is `Discard` unless its bound says otherwise, as today |
+| Types and interfaces | `Drop` gets three associated types. `Iterator` and the closure traits of std get `NeedsMut`, so each implementation gets a line and each generic function over them an entry. `Allocator` gets both types. `Discard` is defined anew. `Drop` can be derived. The compiler supplies it for a `Discard` type without one, which is a second exception to `gen.impl.no-blanket`. A rule about types that implement `Drop` now speaks of a `drop` that the program writes. A trait value hides a type, which is `Discard` unless its bound says otherwise, as today |
 | `using` blocks | The `exit` takes its permission after the block's locals are dropped, not before (`ops.using.deed`) |
 | Contracts, logic and proofs | A drop's needs are found as those of any call. What an implicit drop gives is unnamed. `std::mem::drop(x)` names it, so every fact can still be named |
 | Ownership and permissions | `perm.tuple.parts` replaces `perm.tuple.mut`. `Merged` is only ever borrowed, and unsized ([RFC 0052](0052-static-data.md)). An enum may have a `drop` of its own once [Core refuses to take such a value apart](../../issues/core-case-on-enum-with-drop.md) |
@@ -282,7 +307,8 @@ Expectation changes that the build makes with the owner's label:
 
 - the examples that are refused because a `Vec` or a `Box` is lost, where it would now be dropped;
 - `litmus-packages/fn-contract-entries/borrow-separate-places.reject.json`, which asks for a `&mut` tuple from separate permissions;
-- the examples that spell the contract of `Drop`, `Iterator` or a closure trait.
+- the examples that spell the contract of `Drop`, `Iterator`, `Allocator` or a closure trait;
+- the examples that are generic over an allocator and use it, such as `litmus/allocator/arena-fixed-size.accept.prvb`. They list what it needs.
 
 ## Alternatives
 
@@ -291,6 +317,7 @@ Expectation changes that the build makes with the owner's label:
 - **A tuple in place of `Merged`.** Then a `Vec` of `Vec`s in one arena can't be dropped, nor a `map` be used whose two parts wait.
 - **A rule for `drop` only**, which finds needs without counting them. It is smaller, but does nothing for iterators and closures.
 - **Allocators borrowed with `&`.** One `&` can serve many parts. An arena's state changes at each request, so it would need a lock or a run-time check. And `Suspend` has to be `&mut`, or a lock block couldn't hold it.
+- **`Allocator` without needs of its own.** No entry more for generic code. Then an allocator has to own or make whatever it uses, so two of them can't share an arena, and one behind a lock can't list `&mut Suspend`.
 - **`Merged` as a shorthand for the tuple without doubles.** See above: which parts are doubles can't always be decided, and the number of pointers would depend on it.
 - **Needs lists**, a new kind of trait member that names several borrowed permissions with their modes. It was the first version of this RFC. It would also close the gap that stays with `Merged`. The owner judged it too much for the language.
 - **One `Needs`, borrowed with `&`.** A `drop` could then neither free memory nor wait.
@@ -320,6 +347,6 @@ Left for later:
 - defaults for associated types (N4);
 - a lint for a `Discard` permission that an implicit drop gives and nobody uses.
 
-Build order, each step in the Lean model first: `perm.tuple.parts`; `NeedsMut` on `Iterator` and the closure traits; `Merged`; the contract of `Drop` with the check at each drop; the new `Discard` and the derive; `Vec` and `Box`.
+Build order, each step in the Lean model first: `perm.tuple.parts`; `NeedsMut` on `Iterator` and the closure traits, and both types on `Allocator`; `Merged`; the contract of `Drop` with the check at each drop; the new `Discard` and the derive; `Vec` and `Box`.
 
 Reviews: two of the first versions, on 2026-12-10, and two of this text, on 2026-12-26. The issue lists the findings and the answers. The answers to the last review were checked by its author only for form, not by another reader.

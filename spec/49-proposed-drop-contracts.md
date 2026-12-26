@@ -4,8 +4,8 @@
 [RFC 0049](../design/rfcs/0049-drop-contracts.md). None is accepted and
 none is implemented.** If the RFC is accepted, `perm.tuple.parts` and
 `perm.merged` move to chapter 8, `gen.trait.perm.modes` to chapter 7, the
-`values.drop.` rules to chapter 3, `mem.containers.drop` to chapter 9 and
-`core.check.merged` to chapter 13. The existing rules listed at the end of
+`values.drop.` rules to chapter 3, `mem.alloc.needs` and
+`mem.containers.drop` to chapter 9 and `core.check.merged` to chapter 13. The existing rules listed at the end of
 this chapter are then revised as it says.
 
 ## Borrowed permissions in two modes
@@ -111,7 +111,8 @@ unknown, and `final` of the parameter is the pair of the contents of `a` and
 r[gen.trait.perm.modes]
 A trait whose method borrows permissions that each implementation chooses
 declares two associated types, `Needs` and `NeedsMut`, and the method has
-`needs(&Needs, &mut NeedsMut)`. An implementation defines both, writing `()`
+`needs(&Needs, &mut NeedsMut)`, beside what it asks of every implementation. So
+does each such method if there are more. An implementation defines both, writing `()`
 for one that it does not use. Its method restates the entries as
 [gen.trait.contract](07-generics.md) requires, by those names or with its own
 definitions in their place, and leaves none out. In its body the parts of each
@@ -120,9 +121,10 @@ the `Target` of `Deref` may ([ops.deref.trait](148-proposed-deref.md)). So where
 generic code does not know which type `T::NeedsMut` is, it may lend a
 permission of it, name it in an entry, a tuple or a `Merged`, and nothing else.
 It is an error to move one, to take or give one by value, or to give the type
-for a type parameter (P0263). `Iterator`, `Drop`, and the traits that the
-library declares for closures to implement
-([fn.closure.needs.type](133-proposed-closure-needs.md)) are declared so.
+for a type parameter (P0263). `Iterator`, `Drop`, `Allocator`
+(`mem.alloc.needs`), and the traits that the library declares for closures to
+implement ([fn.closure.needs.type](133-proposed-closure-needs.md)) are declared
+so.
 
 ```
 trait Iterator {
@@ -323,9 +325,10 @@ variant's after the previous variant's:
   field's `drop` finds them there. With no part it is `()`, with one it is that
   type, and with more it is their tuple.
 - `NeedsMut` is made from the sides of the fields' `NeedsMut`
-  (`perm.merged`), where a type that is no `Merged` is one side. With no side
-  it is `()`, with one it is that type, and with more it is their `Merged`,
-  nested to the right.
+  (`perm.merged`), where a type that is no `Merged` is one side. Each side is
+  written as its parts: as that type if there is one, and as their tuple if
+  there are more. With no side it is `()`, with one it is that side, and with
+  more it is their `Merged`, nested to the right.
 - In both lists a type that is there already is left out, and so is one
   without parts.
 - Where a field leads to a type that this working out has met before, as in a
@@ -361,14 +364,43 @@ is linear (`values.drop.discard`). So wherever a value is let go implicitly,
 the `drop` that its declaration writes is called. Only code that takes the
 value apart ends it without (`values.drop.contract`).
 
+r[mem.alloc.needs]
+`Allocator` has the two types of `gen.trait.perm.modes`, and both of its
+methods borrow them, `alloc` beside `&Heap`:
+
+```
+pub trait Allocator: Fungible {
+    type Needs: ?Discard + Fungible;
+    type NeedsMut: ?Discard + Fungible;
+    logic fn id() -> Issuer;
+    fn alloc(&mut self, size: usize, align: usize) -> Option<..>
+        needs(&Heap, &Needs, &mut NeedsMut, ..);
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(&Needs, &mut NeedsMut, ..);
+}
+```
+
+An allocator names in them what its methods use beside itself and `Heap`: an
+allocator that it gets memory from and does not own, or what it takes to wait
+for a lock. Both are `()` for `Malloc` and `NoPages`. `Arena<k, B>` owns `B`
+and has the two types of `B`. Its `reset`, `finish` and `finish_in`, which
+return pages to `B`, borrow them too.
+
+A function that asks an allocator `A` for memory, or gives some back, and does
+not know which type `A` is, needs `&A::Needs` and `&mut A::NeedsMut` beside
+`&mut A`. So do the functions of `Vec` and `Box` that need `&mut A`. These are
+three entries whatever stands behind `A`, because each allocator names in its
+own two types what the one behind it needs. Where `A` is known and needs
+nothing of its own, the two have no parts and ask for nothing.
+
 r[mem.containers.drop]
 `Vec<T, A>` and `Box<T, A>` implement `Drop` where their elements can be
 dropped:
 
 ```
 impl<T: ?Discard + Drop<Gives = ()>, A: ?Discard + Allocator> Drop for Vec<T, A> {
-    type Needs = T::Needs;
-    type NeedsMut = Merged<A, T::NeedsMut>;
+    type Needs = (A::Needs, T::Needs);
+    type NeedsMut = Merged<(A, A::NeedsMut), T::NeedsMut>;
     type Gives = ();
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives);
 }
@@ -379,7 +411,8 @@ first, and then gives the block back to `A`. It allocates nothing and does not
 need `Heap`.
 
 - The rule is the same for every allocator. A container is dropped where
-  `&mut A` can be lent, and nowhere else. So it is never `Discard`.
+  `&mut A` can be lent and what `A` needs itself (`mem.alloc.needs`), and
+  nowhere else. So it is never `Discard`.
 - Where `T` is linear, or its `drop` gives something, the container has no
   `Drop` and is linear. It is emptied and then ended by `deinit`, which stays.
 - A `drop` says nothing about the state in which it leaves the allocator. So
@@ -425,6 +458,8 @@ until the owner decides the RFC.
 | `std.iter.callback`, `std.iter.needs`, `std.iter.consume` | `Mapper` and `Predicate` get `NeedsMut` beside `Needs`, each adapter has the `Merged` of its parts' `NeedsMut`, and the methods that consume an iterator borrow `&mut NeedsMut` too |
 | `fn.closure.move.needs` | [RFC 0133](133-proposed-closure-needs.md) replaces it. With the two types of `gen.trait.perm.modes`, a closure's `&` entries belong to `Needs` and its `&mut` entries to `NeedsMut` (`fn.closure.needs.type`) |
 | `mem.containers`, `mem.alloc.heap` | "None implements `Drop`" is replaced by `mem.containers.drop`. A container is still ended by a call that takes the allocator where its elements cannot be dropped |
+| `mem.alloc.trait`, `mem.alloc.heap` | `Allocator` is declared as `mem.alloc.needs` says. `free` borrows the two types as `alloc` does. `Heap` is an entry of `alloc` itself and not the `Needs` of `Malloc` |
+| `mem.alloc.arena` | `Arena<k, B>` has the `Needs` and `NeedsMut` of `B`, and `reset`, `finish` and `finish_in` borrow them. It still owns `B` |
 | `types.param.discard`, `gen.assoc.discard` | An unmarked parameter or associated type cannot be instantiated with a type that is not `Discard` (`values.drop.discard`), linear or not. A marked one bounded by `Drop` may be let go where its needs are in scope (`values.drop.param`) |
 | `values.drop`, `values.open.assign`, `ops.try.linear`, `ops.pat.linear`, `ops.matches` | "Not linear" as the condition for letting a value go reads "its type implements `Drop` or is `Discard`", and the drop is checked by `values.drop.call`. Drop order is as `values.drop.order` adds |
 | `types.logical.held`, `types.remains` | `Held<T>` is linear if `T` is not `Discard`. For a type that has a `drop` of its own and is not `Discard`, `Remains<T>` is `T` itself, so that no function lets such a value go without its `drop` |
