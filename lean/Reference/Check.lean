@@ -2171,6 +2171,15 @@ inductive Lead where
   /-- the type is not known here, or an error is reported -/
   | unknown
 
+/-- Where a step is recorded: at `x.*` itself, and at the dot or the bracket
+that leaves it out. -/
+def stepSite (f : SFile) (n : Nat) : Nat :=
+  let token := match f.kind n with
+    | "FieldExpr" | "MethodCall" => f.child n "Dot"
+    | "IndexExpr" => f.child n "LBracket"
+    | _ => none
+  token.getD n
+
 /-- A method that a call selects: a function, and the implementation or the
 bound that it is reached by where that is not its own `impl` block. -/
 structure MethodChoice where
@@ -3992,28 +4001,25 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
     expect n t exp
     return t
   expect l a exp
-  if ["<<", ">>"].contains op then
-    shiftCount r
-    if !(← numeric a false false) then
-      report "P0206" n
-      return .error
-    return a
-  -- arithmetic and bits: both operands of one type
-  let _ ← expr r (some a)
-  let logical := match ← shallow a with | .nat | .logicInt => true | _ => false
-  if logical then
-    -- the logic's numbers have `+`, `-` and `*`; a difference of naturals
-    -- can be negative
-    if !["+", "-", "*"].contains op then
-      report "P0206" n
-      return .error
-    if op == "-" && (← shallow a) == .nat then return .logicInt
-    return a
-  let bits := ["&", "|", "^"].contains op
-  if !(← numeric a bits (!bits)) then
-    report "P0206" n
-    return .error
+  if !(← rightOperand n op a r) then return .error
+  -- a difference of naturals can be negative
+  if op == "-" && (← shallow a) == .nat then return .logicInt
   return a
+
+/-- The right operand `r` of the operator `op`, or of the compound assignment
+written with it, whose left operand has the type `a`; and whether the
+operator is defined on `a` (`ops.int.bits`). -/
+partial def rightOperand (n : Nat) (op : String) (a : Ty) (r : Nat) : B Bool := do
+  let shift := ["<<", ">>"].contains op
+  -- arithmetic and bits: both operands of one type
+  if shift then shiftCount r else let _ ← expr r (some a)
+  let bits := ["&", "|", "^"].contains op
+  let defined ← match ← shallow a with
+    -- the logic's numbers have `+`, `-` and `*`
+    | .nat | .logicInt => pure (["+", "-", "*"].contains op)
+    | _ => numeric a bits (!shift && !bits)
+  if !defined then report "P0206" n
+  return defined
 
 /-- An operator on a value of a type parameter or an associated type: a
 call of its operator trait's member (`ops.trait`), found through the bounds
@@ -4105,6 +4111,8 @@ partial def stepTo (n : Nat) (from_ : Ty) (member : Nat) (application : Array Ty
     requirements := st.requirements.push (n, sig, vs)
     steps := st.steps.insert n (from_, t)
     lastCall := some (n, sig) }
+  let site := stepSite (← file) n
+  if site != n then record site t
   return t
 
 /-- Whether a place is changed through the step `n`, which then takes
@@ -4609,10 +4617,10 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
     if let some _ ← boundedOperator n op false a #[parts[1]!] then
       expect n unit exp
       return unit
-  if op == "<<=" || op == ">>=" then
-    shiftCount parts[1]!
-  else
+  if op == "=" then
     let _ ← expr parts[1]! (some a)
+  else
+    let _ ← rightOperand n (op.dropEnd 1).toString a parts[1]!
   expect n unit exp
   return unit
 

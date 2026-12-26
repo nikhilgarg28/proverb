@@ -148,19 +148,22 @@ fn corpus(root: &Path) -> Vec<Case> {
             });
         }
     }
-    // the examples of bounds on associated types, each a package of one file
-    for path in repo::files(&root.join("litmus-packages/projected-bounds"), "json") {
-        let case: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
-                .unwrap_or_default();
-        let text = case["files"]["app/src/lib.prvb"]
-            .as_str()
-            .unwrap_or_default();
-        cases.push(Case {
-            pointer_bits: 64,
-            name: repo::rel(root, &path),
-            packages: PackageSource::from_example(text),
-        });
+    // the examples of these topics are packages of one file
+    for topic in ["deref", "projected-bounds"] {
+        let topic = root.join("litmus-packages").join(topic);
+        for path in repo::files(&topic, "json") {
+            let case: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
+                    .unwrap_or_default();
+            let text = ["app/src/lib.prvb", "app/src/main.prvb"]
+                .iter()
+                .find_map(|file| case["files"][file].as_str());
+            cases.push(Case {
+                pointer_bits: 64,
+                name: repo::rel(root, &path),
+                packages: PackageSource::from_example(text.unwrap_or_default()),
+            });
+        }
     }
     for path in repo::files(&root.join("diagnostics"), "md") {
         let text = fs::read_to_string(&path).unwrap_or_default();
