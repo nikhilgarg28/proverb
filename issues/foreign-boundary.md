@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** C++ interop in both directions, the revised Rust interop RFC (0048), a Lean provider, and exports that take slices
-- **Rules:** `trust.abi.definition`, `trust.abi.values`, `trust.abi.type`, `trust.abi.callback`, `trust.import.struct`, `trust.import.check`, `trust.import.all-trusted`, `trust.import.roots`, `fn.entry.roots`, `fn.pointer.extern`, `core.check.foreign`, `mod.use.c`, `mod.use.reserved`
+- **Rules:** `trust.abi.definition`, `trust.abi.values`, `trust.abi.type`, `trust.abi.callback`, `trust.abi.call`, `trust.import.struct`, `trust.import.check`, `trust.import.all-trusted`, `trust.import.roots`, `fn.entry.roots`, `fn.pointer.extern`, `core.check.foreign`, `mod.use.c`, `mod.use.reserved`
 
 ## Question
 
@@ -30,6 +30,7 @@ be added on top by an RFC of its own.
 | I12 | How does code say that something has to stay on its thread? | **Decided 2026-12-23:** with a right, `Current<t>`, that the code which runs there borrows, and with no class of types such as `Send` or `Sync`. A foreign object that is declared without `trusted` is tied to its thread ([decision](../design/decisions/thread-bound-code-borrows-current.md)) |
 | I13 | What keeps a loan of a `Current` from reaching another thread through generic code? | **Decided 2026-12-25:** a class `Send` that every type has but `Current` and what holds one, and every type parameter unless it is marked `?Send`; no `Sync` ([decision](../design/decisions/send-is-a-default-that-only-current-lacks.md)) |
 | I14 | May an exported function take a root by value? | **Decided 2026-12-25:** yes, as `main` does, and each call gets a new one. `Current<t>` is still only lent ([decision](../design/decisions/exported-functions-may-take-their-own-roots.md)) |
+| I15 | May ordinary code call a function pointer that foreign code hands over? | **Decided 2026-12-26:** yes. The foreign caller promises that the function behaves as its type says, and the trust report lists that promise ([decision](../design/decisions/foreign-function-pointers-are-called-in-ordinary-code.md)) |
 
 ## Log
 
@@ -193,3 +194,9 @@ allocator may be used, because only Proverb code frees the box.
 I3's type renamed by the owner (06:12Z and 06:25Z): `Own<T>` is too generic a name, and
 `Foreign<T>` is the new one. `Adopted<T>` was weighed as well, but `Heap::adopt` already
 takes memory over for good, and this object stays foreign.
+
+I15 asked and decided (12:22Z), over the accepted `trust.abi.call`, by which each call
+stands in a function marked `trusted`. A foreign caller already promises how the pointers
+to memory that it passes behave, and `foreign.caller` says the same of functions, so a
+reason at each call would only repeat that promise. An example is a comparator that
+LevelDB's C interface takes.

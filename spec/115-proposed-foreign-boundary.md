@@ -850,6 +850,14 @@ export" becomes "satisfies `trust.abi.definition`", and "Calling a callback requ
 no permission or proof from C" becomes "What C promises when it calls one is in
 `foreign.caller`".
 
+`trust.abi.call` becomes: "A value of an `extern fn` type is called as one of an `fn`
+type is ([fn.pointer.call](04-functions.md)), in any function. That it behaves as its
+type says is promised where Proverb code got it: by the caller of an exported function
+(`foreign.caller`), or by the trusted declaration of an import (`foreign.frame`). The
+address of a defined `extern fn` needs no promise". `core.check.call-pointer`: "There is
+no call through a value of an `extern fn` type" becomes "A value of an
+`extern fn(M1 T1, .., Mn Tn) -> R` is called in the same way".
+
 `trust.abi.foreign`: "Generic functions, traits and contracts do not cross the
 boundary" gains ", except as `foreign.callback` says for type parameters".
 

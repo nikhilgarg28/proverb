@@ -1,0 +1,12 @@
+{
+  "question": "May ordinary code call a function that a foreign caller hands over?",
+  "spec": [
+    "foreign.caller"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern fn smaller(a: u32, b: u32, less: extern fn(u32, u32) -> bool) -> u32 {\n    if less(a, b) { a } else { b }\n}\n"
+  }
+}
