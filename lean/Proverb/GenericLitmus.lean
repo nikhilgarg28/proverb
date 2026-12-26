@@ -927,7 +927,7 @@ private def instantiateOne (argument : LT) (body : LT) : LT :=
 private def charterUnit : LT := .constant "PUnit" [1]
 private def unitPiece : LT := .constant "PUnit.unit" [1]
 
-private def proofApps (name : String) (levels : List Nat) (arguments : List LT) : LT :=
+private def proofApps (name : String) (levels : List ProofKernel.Univ) (arguments : List LT) : LT :=
   arguments.foldl ProofKernel.Term.app (.constant name levels)
 
 private def charterTestWitness (model : LT) (fields : List LT) : Except String LT := do
@@ -3427,7 +3427,7 @@ private def erasedRecordSnapshot (changed : Bool) : Except String Program := do
   let base ← erasedRecordState false
   let [inspect] := base.genericFns | throw "expected the record reader"
   let some contract := inspect.definition.deedContract | throw "expected a typed signature"
-  let con (name : String) (levels : List Nat) : LT := .constant name levels
+  let con (name : String) (levels : List ProofKernel.Univ) : LT := .constant name levels
   let apps (f : LT) (args : List LT) := args.foldl ProofKernel.Term.app f
   let natType := con "Nat" []
   let unitType := con "PUnit" [1]

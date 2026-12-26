@@ -101,7 +101,7 @@ partial def expression (s : Store) (names : Names) (id : Id) : Translate Expr :=
   let constant (c : Option (String × List Nat)) : Translate Expr := do
     let some (name, levels) := c | other
     if let some e := (← get).same.find? name then return e
-    names.constant name levels
+    names.constant name (levels.map Univ.num)
   let e ←
     if kindOf id == tagSort then pure (.sort (level (payload id).toNat))
     else if kindOf id == tagBound then pure (.bvar (payload id).toNat)

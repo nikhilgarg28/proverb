@@ -225,6 +225,12 @@ def leaf (tag : UInt32) (n : Nat) : M UInt32 := do
 def constantIn (name levels : UInt32) : Bool :=
   name.toNat < nearSyms && levels.toNat < nearLists
 
+/- The current binary store predates symbolic levels. Refuse them until
+its version changes together with the Rust store. -/
+def numeric : Univ → M Nat
+  | .num n => pure n
+  | _ => throw "the term store requires numeric levels"
+
 def constant (name : String) (levels : List Nat) : M UInt32 := do
   let n ← sym name
   let l ← list (← levels.toArray.mapM word)
@@ -250,9 +256,9 @@ def spine : Term → M (UInt32 × Array UInt32)
   | .app f x => do
     let (function, args) ← spine f
     pure (function, args.push (← call (← spine x)))
-  | .sort l => do pure (← leaf tagSort l, #[])
+  | .sort l => do pure (← leaf tagSort (← numeric l), #[])
   | .bound i => do pure (← leaf tagBound i, #[])
-  | .constant name levels => do pure (← constant name levels, #[])
+  | .constant name levels => do pure (← constant name (← levels.mapM numeric), #[])
   | .lam d b => do
     let d ← call (← spine d); let b ← call (← spine b)
     pure (← mk tagLam #[d, b], #[])
@@ -287,14 +293,14 @@ def unfoldF (s : Store) : Nat → UInt32 → Option Term
       let kind := kindOf id
       if kind == tagSort then some (.sort (payload id).toNat)
       else if kind == tagBound then some (.bound (payload id).toNat)
-      else if kind == tagConstant then (nearConstant s id).map fun (n, ls) => .constant n ls
+      else if kind == tagConstant then (nearConstant s id).map fun (n, ls) => .constant n (ls.map Univ.num)
       else if kind == tagNat then (digitsOf s id).map .nat
       else none
     else do
       let n ← s.byId.get? id
       if n.tag == tagFarConstant then
         let #[name, levels] := n.operands | none
-        (constantOf s name levels).map fun (n, ls) => .constant n ls
+        (constantOf s name levels).map fun (n, ls) => .constant n (ls.map Univ.num)
       else if kindOf n.tag == tagApp then
         let parts ← n.operands.toList.mapM (unfoldF s fuel)
         let f :: args := parts | none

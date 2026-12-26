@@ -45,7 +45,7 @@ inductive N where
 
 def N.close (scope : List String) : N → KTerm
   | .v x => .bound (scope.idxOf x)
-  | .c n us => .constant n us
+  | .c n us => .constant n (us.map ProofKernel.Univ.num)
   | .app f a => .app (f.close scope) (a.close scope)
   | .lam x d b => .lam (d.close scope) (b.close (x :: scope))
   | .pi x d b => .pi (d.close scope) (b.close (x :: scope))

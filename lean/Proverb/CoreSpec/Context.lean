@@ -549,6 +549,8 @@ receiver's bound or by its one implementation (`core.check.trait`). A name
 an `open` in the body binds is answered for in the same way, by its
 binder's bounds (`core.any.open`, `Stmt.openedScope`). -/
 structure Decls (Tm LT : Type) where
+  /-- Both images of each argument fit its parameter (core.level.check). -/
+  levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Prop
   /-- A trait member call's evidence proves its receiver's trait, and what
   the member's default asks beyond it (`core.check.trait`). -/
   memberBounds : Target Tm LT → Prop
@@ -1177,6 +1179,7 @@ def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (
   f.types.length = typeParams.length ∧
   -- a const argument for a const parameter, and a type for any other
   kindsMatch typeParams f.types = true ∧
+  D.levelsOk L typeParams f.types ∧
   -- one piece of evidence for each bound, in declaration order
   (f.ownEvidence typeParams).length = (typeParams.map (·.bounds.length)).sum ∧
   IndicesOk K L

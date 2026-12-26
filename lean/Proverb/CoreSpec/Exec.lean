@@ -58,6 +58,8 @@ deriving instance BEq for Hold
 (`Logic.hasType`, `Logic.conv`, `Logic.convTy`, and the predicates of
 `Decls`). -/
 structure Oracle (Tm LT : Type) where
+  /-- Both images of each argument fit its parameter (core.level.check). -/
+  levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Bool
   memberBounds : Target Tm LT → Bool
   /-- Whether an instantiated logical component is a proof. -/
   proofType : List (String × LT) → LT → Bool
@@ -547,6 +549,7 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
   need (kindsMatch typeParams f.types)
     (err "core.check.const" "a const argument stands for a type, or a type for a const argument")
+  need (O.levelsOk L typeParams f.types) (err "core.level.check" "the type argument has the wrong level")
   need (O.memberBounds f)
     (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
   let own := f.ownEvidence typeParams
@@ -1370,6 +1373,8 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
       "a binder names a trait twice or out of declaration order, or the body holds a hidden type inline")
     need (Cs.length == binders.length && ts.length == ls.length)
       (err "core.any.construct" "the witnesses differ in number from the binders")
+    need (O.levelsOk S.logic (Cs.map fun _ => { name := "" }) Cs)
+      (err "core.level.check" "a hidden type must be ordinary")
     let (U, _, S1) ← operand K D O S o
     need (O.convTy S.logic [] U (anyAt K Cs ts body))
       (err "core.any.construct" "the value is not of the body's type at the witnesses")

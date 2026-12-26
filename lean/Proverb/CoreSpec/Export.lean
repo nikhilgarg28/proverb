@@ -162,6 +162,7 @@ their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
   toJson q := match instToJsonTyParam.toJson q with
     | .obj kvs =>
+      let kvs := if q.anyLevel then kvs else kvs.erase "anyLevel"
       let kvs := if q.phantom then kvs else kvs.erase "phantom"
       .obj (if q.const then kvs else kvs.erase "const")
     | j => j
@@ -171,7 +172,7 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let default (kvs : Std.TreeMap.Raw String Json compare) (k : String) :=
         if kvs.contains k then kvs else kvs.insert k (.bool false)
-      instFromJsonTyParam.fromJson? (.obj (default (default kvs "phantom") "const"))
+      instFromJsonTyParam.fromJson? (.obj (default (default (default kvs "anyLevel") "phantom") "const"))
     | _ => instFromJsonTyParam.fromJson? j
 
 -- derived after the type parameter instances above, so a signature's
@@ -211,7 +212,7 @@ mutual
 partial def KTm.toJson : KTm → Json
   | .var x => tagged "var" [("x", x)]
   | .bound i => tagged "bound" [("i", i)]
-  | .sort u => tagged "sort" [("u", u)]
+  | .sort u => tagged "sort" [("u", Lean.toJson u)]
   | .const name levels => tagged "const" [("name", name), ("levels", Lean.toJson levels)]
   | .app f a => tagged "app" [("f", f.toJson), ("a", a.toJson)]
   | .lam d b => tagged "lam" [("domain", d.toJson), ("body", b.toJson)]
@@ -252,8 +253,8 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
   match ctor with
   | "var" => return .var (← v.getObjValAs? String "x")
   | "bound" => return .bound (← v.getObjValAs? Nat "i")
-  | "sort" => return .sort (← v.getObjValAs? Nat "u")
-  | "const" => return .const (← v.getObjValAs? String "name") (← v.getObjValAs? (List Nat) "levels")
+  | "sort" => return .sort (← v.getObjValAs? ProofKernel.Univ "u")
+  | "const" => return .const (← v.getObjValAs? String "name") (← v.getObjValAs? (List ProofKernel.Univ) "levels")
   | "app" => return .app (← tm "f") (← tm "a")
   | "lam" => return .lam (← tm "domain") (← tm "body")
   | "pi" => return .pi (← tm "domain") (← tm "body")
@@ -309,6 +310,8 @@ instance (priority := high) : ToJson TraitDecl where
   toJson t := match instToJsonTraitDecl.toJson t with
     | .obj kvs =>
       let kvs := if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs
+      let kvs := if t.markedParams.isEmpty then kvs.erase "markedParams" else kvs
+      let kvs := if t.markedAssocs.isEmpty then kvs.erase "markedAssocs" else kvs
       let kvs := if t.copyAssocs.isEmpty then kvs.erase "copyAssocs" else kvs
       let kvs := if t.superDicts.isEmpty then kvs.erase "superDicts" else kvs
       .obj (if t.assocBounds.isEmpty then kvs.erase "assocBounds" else kvs)
@@ -318,6 +321,8 @@ instance (priority := high) : FromJson TraitDecl where
   fromJson? j := match j with
     | .obj kvs =>
       let kvs := if kvs.contains "assocBounds" then kvs else kvs.insert "assocBounds" (.arr #[])
+      let kvs := if kvs.contains "markedParams" then kvs else kvs.insert "markedParams" (.arr #[])
+      let kvs := if kvs.contains "markedAssocs" then kvs else kvs.insert "markedAssocs" (.arr #[])
       let kvs := if kvs.contains "copyAssocs" then kvs else kvs.insert "copyAssocs" (.arr #[])
       let kvs := if kvs.contains "superDicts" then kvs else kvs.insert "superDicts" (.arr #[])
       instFromJsonTraitDecl.fromJson?
@@ -378,6 +383,7 @@ deriving instance ToJson, FromJson for ScalarAlign
 
 /-- A program without the kernel's environment. -/
 structure Exported where
+  hasMarks? : Option Bool := none
   pointerWidth? : Option Nat := none
   /-- Written where some scalar is not aligned to its size. -/
   scalarAlign? : Option ScalarAlign := none
@@ -398,14 +404,14 @@ structure Exported where
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
-  { pointerWidth? := P.pointerWidth?, scalarAlign? := if P.scalarAlign == {} then none else some P.scalarAlign
+  { hasMarks? := if P.hasMarks then some true else none, pointerWidth? := P.pointerWidth?, scalarAlign? := if P.scalarAlign == {} then none else some P.scalarAlign
     inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     fns := P.fns
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
     scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
-  { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
+  { env, hasMarks := E.hasMarks?.getD false, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
     inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     fns := E.fns
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
@@ -421,7 +427,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     then pure (xs.drop ys.length)
     else throw s!"the program's {kind} do not begin with the prelude's"
   return {
-    pointerWidth? := E.pointerWidth?
+    hasMarks? := E.hasMarks?, pointerWidth? := E.pointerWidth?
     scalarAlign? := E.scalarAlign?
     inductives := ← rest "inductives" E.inductives prelude.inductives
     definitions := ← rest "definitions" E.definitions prelude.definitions
@@ -440,7 +446,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
-  { pointerWidth? := E.pointerWidth?, scalarAlign? := E.scalarAlign?
+  { hasMarks? := E.hasMarks?, pointerWidth? := E.pointerWidth?, scalarAlign? := E.scalarAlign?
     inductives := prelude.inductives ++ E.inductives
     definitions := prelude.definitions ++ E.definitions
     structs := prelude.structs ++ E.structs

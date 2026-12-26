@@ -219,3 +219,7 @@ root = "ExplicitModelTests"
 [[lean_exe]]
 name = "test-prop-cases"
 root = "PropCasesTests"
+
+[[lean_exe]]
+name = "test-type-levels"
+root = "TypeLevelTests"
