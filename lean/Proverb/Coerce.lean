@@ -34,7 +34,7 @@ def size : Part S → Nat
   | none _ => 0
 def align : Part S → Nat
   | base b => S.align b
-  | none p => p.align
+  | none _ => 1
 end Part
 
 /-- A part of a value, with its type. -/
@@ -194,9 +194,9 @@ def arr (A : Ty S) : Nat → Ty S
       inj := fun v w _ => Subtype.ext (by
         rw [List.eq_nil_of_length_eq_zero v.2, List.eq_nil_of_length_eq_zero w.2])
       count := 1, pos := Nat.one_pos, len := fun _ => rfl
-      size := 0 * A.size, align := A.align
+      size := 0 * A.size, align := 1
       size_eq := by simp [Part.size]
-      align_eq := A.align_eq }
+      align_eq := rfl }
   | n + 1 => {
       Val := { l : List A.Val // l.length = n + 1 }
       part := A.part
@@ -209,6 +209,10 @@ def arr (A : Ty S) : Nat → Ty S
       size := (n + 1) * A.size, align := A.align
       size_eq := by rw [A.size_eq, Nat.mul_assoc]
       align_eq := A.align_eq }
+
+/-- An array without elements is aligned to 1, whatever its elements are
+    (`mach.value.size`). -/
+theorem arr_zero_align (A : Ty S) : (arr A 0).align = 1 ∧ (arr A 0).size = 0 := ⟨rfl, Nat.zero_mul _⟩
 
 /-- The elements of an array, and the array of `n` elements. -/
 def elems {A : Ty S} : {n : Nat} → (arr A n).Val → List A.Val
