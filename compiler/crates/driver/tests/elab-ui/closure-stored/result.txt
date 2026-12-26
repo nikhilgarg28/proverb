@@ -1,0 +1,22 @@
+exit: 1
+error[P0211]: `map` cannot keep a closure with a borrowed capture of `n`
+  --> src/main.prvb:12:20
+   |
+12 |         .map([&mut n] |x| { n = n.wrapping_add(1u32); x })
+   |                    ^ a borrow cannot be stored
+help: lend `n` while the closure is in use, with `using n.lend_mut() as handle { .. }`. Capture `[mut handle]`, and begin the body with `let n = &mut handle.deref_mut();`.
+
+error[P0211]: `keep` cannot keep a closure with a borrowed capture of `by`
+  --> src/main.prvb:14:21
+   |
+14 |     let _k = keep([&by] |x| x.wrapping_add(by));
+   |                     ^^ a borrow cannot be stored
+help: lend `by` while the closure is in use, with `using by.lend() as handle { .. }`. Capture `[handle]`, and begin the body with `let by = &handle.deref();`.
+
+error[P0211]: a stored closure cannot have a borrowed capture of `by`
+  --> src/main.prvb:15:19
+   |
+15 |     let later = [&by] |x| x.wrapping_add(by);
+   |                   ^^ a borrow cannot be stored
+help: lend `by` while the closure is in use, with `using by.lend() as handle { .. }`. Capture `[handle]`, and begin the body with `let by = &handle.deref();`.
+

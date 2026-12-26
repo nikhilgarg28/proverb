@@ -1,0 +1,15 @@
+use std::heap::HeapStake;
+
+struct Kept<S: Logical, x: S> {
+    n: u32,
+}
+
+fn count<S: Logical, x: S>(kept: Kept<S, x>) -> u32 {
+    kept.n
+}
+
+fn given<x: HeapStake>(kept: Kept<HeapStake, x>) -> u32 {
+    count<HeapStake, x>(kept)
+}
+
+fn main() {}

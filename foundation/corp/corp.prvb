@@ -7,7 +7,7 @@
 
 use foundation::proof::Goal;
 use foundation::bytes::{Addr, Block, fresh_bytes, upd, upd_other, upd_same};
-use foundation::logical::{Nat, Snap};
+use foundation::logical::{List, Nat, Snap, get, len, snapshots};
 use foundation::mem::layout_size;
 use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, typeid, id_eq, id_eq_of};
 use foundation::option::Option;
@@ -1559,6 +1559,163 @@ pub fn borrow_mut<
         @(forall |v: Snap<T>| after(next(v), v)),
     )
     gives(@(snap!(e) === old), @(after(final!(c).state, snap!(final!(e)))));
+
+// Cells in a row, as a slice (`mem.trusted`). `borrow` and
+// `borrow_mut` give the place of one cell to a claim that covers it.
+// These two ask the same of each cell of a row, and what is trusted is only
+// that such cells together are a slice: elements of a slice lie where
+// `Loc::elem` says they do.
+//
+// Nothing more is asked, because the rest follows:
+//
+// - Cells of a type with a size do not overlap: cell `j` starts `j` times the
+//   size after the first one. Cells without bytes have nothing to share.
+// - They cover at most `isize::MAX` bytes. A claim reads a cell only inside the
+//   block of its address, so all of them lie in one block, and no block is
+//   larger than that. The last part is not proved: it is what every C allocator
+//   keeps to, and what a declaration that gives a `Fresh` block has to keep to.
+// - With `n` = 0 nothing is asked of `p`, which may point anywhere. An empty
+//   slice reads and writes nothing, and its pointer is not promised to be valid.
+
+// The `n` cells from `p` on, which hold `vs`.
+#[attr(Lang { item: "mem.range_slice" })]
+pub trusted "cells in a row that can each be read in place are a slice"
+fn range_slice<
+    T: ?Discard,
+    S: Charter,
+    K: Corp<Stake = S>,
+    I: Logical + Copy,
+    G: ?Discard + State<S, I>,
+    i: I,
+>(p: Ptr<T>, c: &Claim<K, I, G, i>, n: usize, vs: List<Snap<T>>) -> (s: &[T])
+    needs(
+        @(len(vs) === n),
+        @(
+            forall |j: Nat|
+                forall |b: @(j < len(vs))|
+                    may_read<T, S, K, I, G>(c.state, i, p.loc().elem<T>(j), get(vs, j) # (b))
+        ),
+    )
+    gives(@(snapshots<T>(snap!(s)) === vs));
+
+// The state after the values `ws` are written over the first `j` cells is
+// `next(ws, j)`. When the borrow ends the claim has the state after all of
+// them, for the values left in the slice. A value is written to one cell at a
+// time, so the claim must allow each step.
+pub logic fn may_write_row<
+    T: ?Discard,
+    S: Charter,
+    K: Corp<Stake = S>,
+    I: Logical + Copy,
+    G: ?Discard + State<S, I>,
+>(x: Snap<G>, i: I, a: Loc, old: List<Snap<T>>, next: List<Snap<T>> -> Nat -> Snap<G>) -> Prop {
+    forall |ws: List<Snap<T>>|
+        len(ws) === len(old)
+            ==> next(ws, 0) === x
+                && (
+                    forall |j: Nat|
+                        forall |b: @(j < len(old))|
+                            forall |w: @(j < len(ws))|
+                                G::holds(next(ws, j + 1), i)
+                                    && writes<K, T>(
+                                        G::stake(next(ws, j), i),
+                                        a.elem<T>(j),
+                                        get(old, j) # (b),
+                                        get(ws, j) # (w),
+                                        copyable<T>(),
+                                        G::stake(next(ws, j + 1), i),
+                                    )
+                )
+}
+
+#[attr(Lang { item: "mem.range_slice_mut" })]
+pub trusted "cells in a row that can each be written in place are an exclusive slice"
+fn range_slice_mut<
+    T: ?Discard,
+    S: Charter,
+    K: Corp<Stake = S>,
+    I: Logical + Copy,
+    G: ?Discard + State<S, I>,
+    i: I,
+>(
+    p: Ptr<T>,
+    c: &mut Claim<K, I, G, i>,
+    n: usize,
+    old: List<Snap<T>>,
+    next: (List<Snap<T>> -> Nat -> Snap<G>),
+    after: (Snap<G> -> List<Snap<T>> -> Prop),
+) -> (s: &mut [T])
+    needs(
+        @(len(old) === n),
+        @(may_write_row<T, S, K, I, G>(c.state, i, p.loc(), old, next)),
+        @(forall |ws: List<Snap<T>>| len(ws) === len(old) ==> after(next(ws, len(old)), ws)),
+    )
+    gives(
+        @(snapshots<T>(snap!(s)) === old),
+        @(len(snapshots<T>(snap!(final!(s)))) === len(old)),
+        @(after(final!(c).state, snapshots<T>(snap!(final!(s))))),
+    );
+
+// `may_write_row` from its three parts.
+pub logic fn may_write_row_of<
+    T: ?Discard,
+    S: Charter,
+    K: Corp<Stake = S>,
+    I: Logical + Copy,
+    G: ?Discard + State<S, I>,
+>(
+    x: Snap<G>,
+    i: I,
+    a: Loc,
+    old: List<Snap<T>>,
+    next: List<Snap<T>> -> Nat -> Snap<G>,
+    start: @(forall |ws: List<Snap<T>>| next(ws, 0) === x),
+    good: @(
+        forall |ws: List<Snap<T>>|
+            len(ws) === len(old) ==> forall |j: Nat| j < len(old) ==> G::holds(next(ws, j + 1), i)
+    ),
+    ok: @(
+        forall |ws: List<Snap<T>>|
+            len(ws) === len(old)
+                ==> forall |j: Nat|
+                    forall |b: @(j < len(old))|
+                        forall |w: @(j < len(ws))|
+                            writes<K, T>(
+                                G::stake(next(ws, j), i),
+                                a.elem<T>(j),
+                                get(old, j) # (b),
+                                get(ws, j) # (w),
+                                copyable<T>(),
+                                G::stake(next(ws, j + 1), i),
+                            )
+    ),
+) -> @(may_write_row<T, S, K, I, G>(x, i, a, old, next)) {
+    let opened: @(unfold!(may_write_row<T, S, K, I, G>(x, i, a, old, next))) =
+        |ws, size| {
+            let first = start(ws);
+            let steps: @(
+                forall |j: Nat|
+                    forall |b: @(j < len(old))|
+                        forall |w: @(j < len(ws))|
+                            G::holds(next(ws, j + 1), i)
+                                && writes<K, T>(
+                                    G::stake(next(ws, j), i),
+                                    a.elem<T>(j),
+                                    get(old, j) # (b),
+                                    get(ws, j) # (w),
+                                    copyable<T>(),
+                                    G::stake(next(ws, j + 1), i),
+                                )
+            ) =
+                |j, b, w| {
+                    let g = good(ws, size, j, b);
+                    let k = ok(ws, size, j, b, w);
+                    _
+                };
+            _
+        };
+    opened
+}
 
 // The pointer to element `n` of the cells after `p`, which the claim says
 // lie inside their block.

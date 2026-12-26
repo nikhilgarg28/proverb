@@ -33,6 +33,7 @@ import Proverb.CoreSpec.Examples
 import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.ExecExamples
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.Revision
 import Proverb.CoreSpec.Prim
 import Proverb.CoreSpec.Run
 import Proverb.CoreSpec.Erase
@@ -42,6 +43,7 @@ import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
+import Proverb.CoreSpec.Exact
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.Fuzz

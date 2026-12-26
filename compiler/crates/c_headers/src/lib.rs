@@ -59,24 +59,35 @@ pub struct Probe {
     claims: Vec<(u32, Span, String, Claim)>,
 }
 
+/// Whether a file has a declaration that C can see, or one of C's.
+pub fn concerns(file: &proverb_resolve::File) -> bool {
+    let mut nodes = file.parsed.tree.all();
+    nodes.any(|n| matches!(n.kind(), K::Extern | K::ForeignBlock))
+}
+
 /// The probes for every import block of the program, and the
 /// declarations no probe can state. A declaration that cannot be stated
-/// is an error, never skipped.
+/// is an error, never skipped. `concerned` are the files that [`concerns`]
+/// picks, or more.
 pub fn probes(
     resolved: &Resolved,
     sigs: &proverb_types::Sigs,
     c: proverb_target::CModel,
+    concerned: &[bool],
 ) -> (Vec<Probe>, Vec<(usize, Diagnostic)>) {
     let world = &resolved.world;
+    if !concerned.contains(&true) {
+        return Default::default();
+    }
     let mut items: HashMap<(u32, u32), ItemId> = HashMap::new();
-    for (i, item) in world.items.iter().enumerate() {
-        items.insert((item.file.0, item.node), ItemId(i as u32));
+    for (id, item) in world.items.iter() {
+        items.insert((item.file.0, item.node), id);
     }
     let mut probes = Vec::new();
     let mut errors = Vec::new();
     for (index, source) in world.files.iter().enumerate() {
         let file = FileId(index as u32);
-        if world.beside_std(file) {
+        if world.beside_std(file) || !concerned[index] {
             continue;
         }
         let tree = &source.parsed.tree;
@@ -791,11 +802,19 @@ fn diagnostics(probe: &Probe, stderr: &str) -> Vec<Diagnostic> {
 
 /// Each trusted function of an import block, by its program path, with
 /// the C function it is: a build calls that symbol, and linking finds it.
-pub fn imports(resolved: &Resolved, sigs: &proverb_types::Sigs) -> Vec<(String, String)> {
+/// `concerned` are the files that [`concerns`] picks, or more.
+pub fn imports(
+    resolved: &Resolved,
+    sigs: &proverb_types::Sigs,
+    concerned: &[bool],
+) -> Vec<(String, String)> {
     let world = &resolved.world;
+    if !concerned.contains(&true) {
+        return vec![];
+    }
     let mut out = Vec::new();
-    for (i, item) in world.items.iter().enumerate() {
-        if world.beside_std(item.file) {
+    for (id, item) in world.items.iter() {
+        if world.beside_std(item.file) || !concerned[item.file.0 as usize] {
             continue;
         }
         let tree = &world.file(item.file).parsed.tree;
@@ -811,7 +830,7 @@ pub fn imports(resolved: &Resolved, sigs: &proverb_types::Sigs) -> Vec<(String, 
         if !imported {
             continue;
         }
-        if let Some(f) = sigs.fn_of_item.get(&ItemId(i as u32))
+        if let Some(f) = sigs.fn_of_item.get(&id)
             && !sigs.fns[f.0 as usize].logic
         {
             out.push((

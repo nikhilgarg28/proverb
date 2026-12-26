@@ -1,0 +1,13 @@
+{
+  "question": "Can work have a time limit, and its cleanup some time after that?",
+  "spec": [
+    "cancel.scopes"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Sender, Stop};\nuse std::task::{cancelled, shield, timeout};\nuse std::time::Duration;\n\nfn ask(inbox: &mut Receiver<u32>, bye: &Sender<u32>) -> Option<u32> needs(&mut Suspend, &Clock) {\n    let got = using timeout(Duration::secs(5)) as t { inbox.recv() };\n    using shield(Duration::millis(200)) as s { let _ = bye.send(0); }\n    got.ok()\n}\n\nfn count(n: u64) -> u64 needs(&mut Suspend) {\n    let mut i = 0u64;\n    while i < n && !cancelled() { i = i.wrapping_add(1); }\n    i\n}\n"
+  }
+}

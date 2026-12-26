@@ -1,0 +1,17 @@
+{
+  "question": "Can a thread that the outer block ends use what the inner block lends?",
+  "spec": [
+    "thread.scoped"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::spawn_scoped;\n\nfn mix(a: &u32, b: &u32) -> u32 needs(&Spawn, &mut Suspend, &Abort) {\n    using<k> a.lend() as x {\n        let t = using<j> b.lend() as y {\n            spawn_scoped<k>([y] || 0u32).or_abort()          // `y` names `j`\n        };\n        t.join()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Closed"
+  }
+}

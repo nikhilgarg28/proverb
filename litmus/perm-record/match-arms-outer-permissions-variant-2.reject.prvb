@@ -14,7 +14,7 @@
             match choice { //~ error[P0311]: a linear value would be discarded here
                 Choice::Early => { let carried = relay(own); return 42; }
                 Choice::Continue(_) => inspect(&own),
-                Choice::Other => { consume(own); }
+                Choice::Other => { let _ = consume(own); }
             }
             7
         }

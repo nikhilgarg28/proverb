@@ -1,0 +1,17 @@
+{
+  "question": "Can a thread's handle go out of scope without a join?",
+  "spec": [
+    "thread.join"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::spawn;\n\nfn start(a: u32) needs(&Spawn, &Abort) {\n    let handle = spawn([a] || a.wrapping_mul(a)).or_abort();\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`handle`"
+  }
+}
