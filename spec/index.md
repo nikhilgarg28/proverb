@@ -52,7 +52,7 @@ pub trait Index<I> {
 
     type Needs: ?Discard + Fungible;
 
-    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<I>) -> Prop;
+    open logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<I>) -> Prop;
 
     logic fn index_value(
         v: ModelOf<Self>,

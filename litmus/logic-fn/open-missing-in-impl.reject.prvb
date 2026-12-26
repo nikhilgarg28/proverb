@@ -1,0 +1,8 @@
+//~ question: Must an implementation write open where the trait does?
+//~ spec: logic.fn.open
+//~ rfc: 0063
+
+use std::logical::ModelOf;
+trait Store { open logic fn spec(s: ModelOf<Self>) -> Nat; }
+struct Cell { v: u32 }
+impl Store for Cell { logic fn spec(s: ModelOf<Self>) -> Nat { s.v } } //~ error[P0258]: `spec` is `open` in `Store`, and not here

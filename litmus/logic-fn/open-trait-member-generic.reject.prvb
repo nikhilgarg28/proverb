@@ -1,0 +1,6 @@
+//~ question: Is an open trait member seen through a type parameter?
+//~ spec: logic.fn.open, logic.search.bodies
+//~ rfc: 0063
+
+trait Store { open logic fn more(n: Nat) -> Nat { n + 1 } }
+logic fn generic<S: Store>(n: Nat) -> @(S::more(n) === n + 1) { _ } //~ error[P0312]: no fact in scope proves what this needs

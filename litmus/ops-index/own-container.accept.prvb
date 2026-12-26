@@ -1,0 +1,54 @@
+//~ question: Is v[i] accepted for a container of the program's own, from a bound on its length?
+//~ spec: ops.index.bound
+//~ rfc: 0063
+
+use std::logical::{ModelOf, sym};
+use std::ops::{Assurance, Index};
+
+// A type of the program's own is indexed as std's are: `in_bounds` is
+// `open`, so what the program compared proves it.
+struct Repeated {
+    value: u32,
+    count: usize,
+}
+
+impl Index<usize> for Repeated {
+    type Output = u32;
+
+    type Needs = ();
+
+    open logic fn in_bounds(r: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
+        i < r.count
+    }
+
+    logic fn index_value(
+        r: ModelOf<Self>,
+        i: ModelOf<usize>,
+        valid: @(Self::in_bounds(r, i)),
+    ) -> ModelOf<Self::Output> {
+        r.value
+    }
+
+    fn index<A: Assurance>(&self, i: usize) -> (r: &Self::Output)
+        needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
+        gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)))
+    {
+        if i < self.count {
+            let ok: @(Self::in_bounds(self, i)) = _;
+            let v =
+                prove!(Self::index_value(self, i, ok) === unfold!(Self::index_value(self, i, ok)));
+            self.value # (ok, sym(v))
+        } else {
+            A::fail(bound, _)
+        }
+    }
+}
+
+fn pick(r: &Repeated, i: usize) -> u32 {
+    if i < r.count { r[i] } else { 0 }
+}
+
+fn main() -> u32 {
+    let r = Repeated { value: 21, count: 2 };
+    pick(&r, 0).wrapping_add(pick(&r, 1)).wrapping_add(pick(&r, 2))
+}

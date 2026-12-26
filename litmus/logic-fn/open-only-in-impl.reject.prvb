@@ -1,0 +1,7 @@
+//~ question: May an implementation write open where the trait does not?
+//~ spec: logic.fn.open
+//~ rfc: 0063
+
+trait Store { logic fn size() -> Nat; }
+struct Cell { v: u32 }
+impl Store for Cell { open logic fn size() -> Nat { 1 } } //~ error[P0258]: `size` is `open` here, and not in `Store`
