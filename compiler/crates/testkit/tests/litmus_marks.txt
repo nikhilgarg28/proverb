@@ -1,7 +1,11 @@
 allocator/ambient-with-private-field.reject.prvb:7 P0282: reported
 allocator/arena-finish-in-use.reject.prvb:11 P0312: reported
+allocator/arena-finish-keeps-page.reject.prvb:13 P0312: reported
+allocator/arena-reset-in-use.reject.prvb:15 P0312: reported
+allocator/arena-slice-to-malloc.reject.prvb:14 P0312: reported
 allocator/birth-claim-from-c.reject.prvb:11 P0290: reported
 allocator/birth-share-from-c.reject.prvb:10 P0290: reported
+allocator/borrowed-shares-may-be-one.reject.prvb:12 P0312: reported
 allocator/box-drop-without-arena.reject.prvb:8 P0311: reported
 allocator/box-not-allocator.reject.prvb:9 P0225: reported
 allocator/bytes-too-large.reject.prvb:12 P0312: reported
@@ -12,6 +16,7 @@ allocator/fresh-unstated.reject.prvb:10 P0290: reported
 allocator/grants-join-not-adjacent.reject.prvb:12 P0312: reported
 allocator/grants-split-past-end.reject.prvb:10 P0312: reported
 allocator/heap-not-ambient.reject.prvb:9 P0224: not yet: this type
+allocator/id-names-type-index.reject.prvb:27 P0312: reported
 allocator/mem-block-early-return.reject.prvb:25 P0316: reported
 allocator/mem-block-in-use.reject.prvb:14 P0316: reported
 allocator/move-hole.reject.prvb:21 P0312: reported
