@@ -1134,13 +1134,13 @@ pub fn load_in(
         && options.verify_incremental
         && timings.measure("verify-growth", || {
             let fresh = Instances::default().check(&program, followed);
-            fresh.too_deep.is_some()
+            fresh.rejected.is_some()
         })
     {
         return Err(Failure::mismatch("generic growth"));
     }
-    if let Some(found) = &found.too_deep {
-        let (file, d) = proverb_elab::diagnostics::too_deep(found, &origins, &resolved)?;
+    if let Some(found) = &found.rejected {
+        let (file, d) = proverb_elab::diagnostics::rejected(found, &origins, &resolved)?;
         report_source(&resolved, file as usize, &d, options.json);
         return Err(Failure::reported());
     }

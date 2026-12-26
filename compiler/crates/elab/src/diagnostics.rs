@@ -153,7 +153,7 @@ pub fn rejection<'a>(
             {
                 let give = match (&e.cause, e.path.as_slice()) {
                     (Some(Cause::TraitGuarantee(i)), _) => Some(*i),
-                    (Some(Cause::BindingType), [n]) => {
+                    (Some(Cause::BindingType | Cause::JoinProof), [n]) => {
                         contract.statements.get(*n as usize).copied().flatten()
                     }
                     _ => None,
@@ -467,6 +467,14 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
                 "no fact in scope proves what this needs",
                 "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
             ),
+            Rule::StaticAlign => Failure::new(
+                crate::codes::NOT_BUILT.0,
+                format!(
+                    "a static is aligned to at most {}",
+                    proverb_target::STATIC_ALIGN
+                ),
+                "Give its type a smaller alignment, or keep the value in a local or on the heap.",
+            ),
             Rule::CheckHold | Rule::CheckApart => Failure::new(
                 307,
                 format!("conflicting borrows: {}", e.detail),
@@ -492,11 +500,13 @@ fn compiler_bug(e: &CoreError) -> Failure {
     )
 }
 
-/// A program that needs a function at a type that nests too deep
-/// (`gen.recursion`), at the call that asks for it, or at the nearest one
-/// before it that the program wrote.
-pub fn too_deep(
-    found: &proverb_core::generics::instances::TooDeep,
+/// A program that needs an instance it may not have. One at a type that nests
+/// too deep (`gen.recursion`) is reported at the call that asks for it, or at
+/// the nearest one before it that the program wrote. One that hands out the
+/// bytes of a mem block that has none (`mem.block.uninit`) is reported where
+/// the program says which block it is.
+pub fn rejected(
+    found: &proverb_core::generics::instances::Rejected,
     origins: &[FnOrigins],
     resolved: &proverb_resolve::Resolved,
 ) -> Result<(u32, Diagnostic), Failure> {
@@ -507,6 +517,9 @@ pub fn too_deep(
         types => format!("`{}<{}>`", last(name), types.join(", ")),
     };
     let nests = format!("nests more than {NESTING} deep");
+    if let Limit::Block(bad) = found.limit {
+        return bad_block(found, bad, origins, resolved);
+    }
     let message = match (found.limit, found.steps.first().map(|s| &s.needs)) {
         (Limit::Nesting, Some(Needs::Function { name, .. })) => {
             format!("this needs `{}` at a type that {nests}", last(name))
@@ -514,7 +527,7 @@ pub fn too_deep(
         (Limit::Nesting, Some(Needs::Drop { name, .. })) => {
             format!("this ends a `{}` whose type {nests}", last(name))
         }
-        (Limit::Nesting, Some(Needs::Members)) => {
+        (Limit::Nesting, Some(Needs::Bytes { .. } | Needs::Members)) => {
             format!("this needs the members of a type that {nests}")
         }
         (Limit::Nesting, None) => {
@@ -523,7 +536,7 @@ pub fn too_deep(
                 last(&found.function)
             )
         }
-        (Limit::Instances, _) => {
+        (Limit::Instances | Limit::Block(_), _) => {
             format!("`{}` is needed at a million types", last(&found.function))
         }
     };
@@ -545,7 +558,7 @@ pub fn too_deep(
         Needs::Drop { name, types } => {
             Some(("ends", name.clone(), format!("a {}", at(name, types))))
         }
-        Needs::Members => None,
+        Needs::Bytes { .. } | Needs::Members => None,
     };
     let (does, name) = named(step).map_or(("", None), |(does, name, _)| (does, Some(name)));
     let before = found.steps[i..].iter();
@@ -560,12 +573,62 @@ pub fn too_deep(
         [.., one] => format!("this {does} {one}"),
         [] => "the type's members are passed along here".to_string(),
     };
-    let node = origin.origins.value_at(&step.path).unwrap_or(origin.decl);
-    let span = resolved.world.files[origin.file as usize]
-        .parsed
-        .tree
-        .node(node.0)
-        .span();
+    let span = step_span(step, origin, resolved);
     let d = Diagnostic::new(crate::codes::GROWING_RECURSION, message, span, label).help(help);
+    Ok((origin.file, d))
+}
+
+/// Where the program has the need of `step`, in the function `origin`.
+fn step_span(
+    step: &proverb_core::generics::instances::Step,
+    origin: &FnOrigins,
+    resolved: &proverb_resolve::Resolved,
+) -> proverb_syntax::Span {
+    let node = origin.origins.value_at(&step.path).unwrap_or(origin.decl);
+    let tree = &resolved.world.files[origin.file as usize].parsed.tree;
+    tree.node(node.0).span()
+}
+
+/// The bytes of a mem block that no program may have (`mem.block.uninit`),
+/// where the program says which block it is: the last of the steps.
+fn bad_block(
+    found: &proverb_core::generics::instances::Rejected,
+    bad: proverb_core::generics::instances::BadBlock,
+    origins: &[FnOrigins],
+    resolved: &proverb_resolve::Resolved,
+) -> Result<(u32, Diagnostic), Failure> {
+    use proverb_core::generics::instances::{BadBlock, Needs};
+    let block = match found.steps.first().map(|s| &s.needs) {
+        Some(Needs::Bytes { name, types }) => {
+            let name = name.rsplit("::").next().unwrap_or(name);
+            format!("a `{name}<{}>`", types.join(", "))
+        }
+        _ => "a mem block".to_string(),
+    };
+    let (message, help) = match bad {
+        BadBlock::NoBytes => (
+            format!("this lends the bytes of {block}, which has none"),
+            "Give the block a size of at least 1.",
+        ),
+        BadBlock::Alignment(n) => (
+            format!(
+                "this lends the bytes of {block}, whose alignment {n} is not a power of two of at most 2^28"
+            ),
+            "Give the block an alignment that is a power of two of at most 2^28.",
+        ),
+    };
+    let place = found.steps.iter().rev().find_map(|step| {
+        let origin = origins.iter().find(|o| o.name == step.function)?;
+        Some((step, origin))
+    });
+    let Some((step, origin)) = place else {
+        return Err(Failure::new(crate::codes::NOT_BUILT.0, message, help));
+    };
+    let span = step_span(step, origin, resolved);
+    let label = match bad {
+        BadBlock::NoBytes => "the block has no bytes",
+        BadBlock::Alignment(_) => "no block has this alignment",
+    };
+    let d = Diagnostic::new(crate::codes::NOT_BUILT, message, span, label).help(help);
     Ok((origin.file, d))
 }
