@@ -2,7 +2,7 @@
 
 These rules are from [RFC 0134](../design/rfcs/0134-threads-and-shared-memory.md), which the owner
 accepted on 2026-12-26. What `mach.atomic.step` says of a step that takes something without an
-acquire, and which accesses `corp.apart` compares and asks for, is from [RFC 0160](../design/rfcs/0160-relaxed-steps-that-take.md), which is proposed. None
+acquire, and which accesses `corp.apart` compares and asks for, is from [RFC 0160](../design/rfcs/0160-relaxed-steps-that-take.md). None
 is implemented yet. They use closures that list their permissions ([chapter
 133](133-proposed-closure-needs.md)), lifetimes made by `using` ([chapter
 145](145-proposed-block-lifetimes.md)) and the permission `Suspend` of [chapter

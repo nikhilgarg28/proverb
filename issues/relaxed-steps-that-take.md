@@ -1,7 +1,7 @@
 # When may a `Relaxed` step take a claim?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
 - **Blocks:** atomics whose steps are proved (step 3 of RFC 0134's build)
 - **Rules:** `mach.atomic.step`, `corp.apart`
 
@@ -20,3 +20,4 @@ Lean model says that conflicting accesses are ordered. The RFC lists what the th
   the model's pull request.
 - 2026-12-26: proving `corp.apart` for the Heap showed that the rule asked for two things the Heap can't show. RFC
   0160 repairs that as well.
+- 2026-12-26: the owner accepted RFC 0160 ([record](../design/decisions/rfc-0160-accepted.md)).
