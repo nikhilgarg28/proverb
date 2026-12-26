@@ -16,7 +16,8 @@
 //! declaration, so its bytes depend on the declaration and the signatures
 //! alone, never on the number of threads.
 
-use crate::check::{Body, CallImpl, ConstValue, exprs, is_place_tuple};
+use crate::check::{Body, CallImpl, exprs, is_place_tuple};
+use crate::constants::ConstValue;
 use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, Sigs};
 use crate::ty::{Kind, Std, Ty, View};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
@@ -2040,7 +2041,7 @@ impl<'a> Emit<'a> {
             // those of the body stand after it in the source
             strategies: self.strategies.len(),
         };
-        // a logical constant's body is its initializer (`const.logical`)
+        // a constant's body is its initializer (`const.logical`)
         let body = if decl.kind() == K::ConstItem {
             let Some(init) = decl
                 .children()
@@ -2049,7 +2050,7 @@ impl<'a> Emit<'a> {
             else {
                 return unsupported(decl, "a constant without an initializer");
             };
-            let was = std::mem::replace(&mut self.logic, true);
+            let was = std::mem::replace(&mut self.logic, f.logic);
             let value = self.value(init);
             self.logic = was;
             let value = value?;
@@ -2112,7 +2113,7 @@ impl<'a> Emit<'a> {
                 erased: false,
                 erase: f.erase,
                 c_abi: decl.child(K::Extern).is_some(),
-                constant: decl.kind() == K::ConstItem,
+                constant: f.logic && decl.kind() == K::ConstItem,
             },
             unwritten: self
                 .body
@@ -3947,10 +3948,157 @@ impl<'a> Emit<'a> {
     /// The value of a constant a pattern names (`ops.pat.const`).
     fn constant(&mut self, at: Node<'a>, id: ItemId) -> R<t::Lit> {
         let reader = crate::items::Reader::new(self.resolved);
-        match crate::check::const_value(&reader, id) {
-            Some(value) => Ok(literal(value)),
-            None => unsupported(at, "a constant whose value is not a literal"),
+        crate::constants::const_value(&reader, self.sigs, id)
+            .ok()
+            .and_then(|value| literal(&value))
+            .ok_or_else(|| Unsupported::new(at.index(), "a constant whose value is not a literal"))
+    }
+
+    /// The value of a constant used at `at`, whose type is `ty`: each part
+    /// takes the type it has there (`const.use`).
+    fn constant_expr(
+        &mut self,
+        at: Node<'_>,
+        value: &ConstValue,
+        ty: Ty,
+        scope: Option<&Application<'_>>,
+    ) -> R<t::Expr> {
+        // a type parameter of the declaration a part is written in
+        if let (Kind::Param(i), Some(applied)) = (self.view.kind(ty), scope) {
+            let i = i as usize;
+            return self.constant_expr(at, value, applied.args[i], applied.outer);
         }
+        let known = scope.map(|applied| applied.known.as_slice());
+        let id = self.ty_in(at, ty, known)?;
+        let wrong = || Unsupported::new(at.index(), "a constant of this type");
+        let each = |e: &mut Self, values: &[ConstValue], types: &[Ty], scope| {
+            if values.len() != types.len() {
+                return Err(wrong());
+            }
+            values
+                .iter()
+                .zip(types)
+                .map(|(v, t)| e.constant_expr(at, v, *t, scope))
+                .collect::<R<Vec<_>>>()
+        };
+        let kind = match (value, self.view.kind(ty)) {
+            (ConstValue::Tuple(values), Kind::Tuple(types)) => {
+                let types = self.view.list(types).to_vec();
+                t::ExprKind::Tuple(each(self, values, &types, scope)?)
+            }
+            (ConstValue::Array(values), Kind::Array(elem, _)) => {
+                t::ExprKind::Array(each(self, values, &vec![elem; values.len()], scope)?)
+            }
+            (ConstValue::Repeat(value), Kind::Array(elem, _)) => {
+                let t::Ty::Array { len, .. } = self.tys[id.0 as usize].clone() else {
+                    return Err(wrong());
+                };
+                t::ExprKind::Repeat {
+                    value: Box::new(self.constant_expr(at, value, elem, scope)?),
+                    len,
+                }
+            }
+            (ConstValue::Struct(_) | ConstValue::Variant(..), Kind::Adt(item, args)) => {
+                let args = self.view.list(args).to_vec();
+                let known = self.ty_list_in(at, &args, known)?;
+                let applied = Application {
+                    args,
+                    known,
+                    outer: scope,
+                };
+                let adt = &self.sigs.adts[&item];
+                match value {
+                    ConstValue::Variant(i, values) => {
+                        let variant = &adt.variants[*i as usize];
+                        t::ExprKind::Variant {
+                            variant: variant.name.clone(),
+                            fields: each(self, values, &variant.payload, Some(&applied))?,
+                        }
+                    }
+                    ConstValue::Struct(values) => {
+                        let mut fields = Vec::with_capacity(values.len());
+                        for (name, v) in values {
+                            let field = adt
+                                .fields
+                                .iter()
+                                .find(|f| f.name == *name && !f.logical)
+                                .ok_or_else(wrong)?;
+                            let v = self.constant_expr(at, v, field.ty, Some(&applied))?;
+                            fields.push((name.clone(), v));
+                        }
+                        t::ExprKind::Struct { fields, base: None }
+                    }
+                    _ => return Err(wrong()),
+                }
+            }
+            _ => t::ExprKind::Lit(literal(value).ok_or_else(wrong)?),
+        };
+        Ok(self.node_expr(at, id, kind))
+    }
+
+    /// The use of a constant as the expression `n` (`const.use`): its
+    /// value, or, where that has parts this module does not see, a call of
+    /// the constant's function. A logical constant is always called
+    /// (`const.logical`).
+    fn constant_use(
+        &mut self,
+        n: Node<'a>,
+        value: Result<ConstValue, crate::constants::NoValue>,
+    ) -> R<t::ExprKind> {
+        if !self.calls_logic_fn(n)
+            && let Ok(value) = &value
+        {
+            if let Some(value) = literal(value) {
+                return Ok(t::ExprKind::Lit(value));
+            }
+            if let Some(&ty) = self.body.exprs.get(&n.index())
+                && self.sees(value, ty)
+            {
+                return Ok(self.constant_expr(n, value, ty, None)?.kind);
+            }
+        }
+        if !self.body.calls.contains_key(&n.index()) {
+            return unsupported(n, "a constant whose value is not known");
+        }
+        let (_, callee) = self.any_callee(n)?;
+        Ok(t::ExprKind::Call {
+            callee,
+            args: Vec::new(),
+            needs: Vec::new(),
+        })
+    }
+
+    /// Whether this module sees every struct a constant of type `ty`
+    /// builds (`perm.struct`).
+    fn sees(&self, value: &ConstValue, ty: Ty) -> bool {
+        let (values, types): (Vec<&ConstValue>, Vec<Ty>) = match (value, self.view.kind(ty)) {
+            (ConstValue::Tuple(vs), Kind::Tuple(l)) => {
+                (vs.iter().collect(), self.view.list(l).to_vec())
+            }
+            (ConstValue::Array(vs), Kind::Array(elem, _)) => {
+                (vs.iter().collect(), vec![elem; vs.len()])
+            }
+            (ConstValue::Repeat(v), Kind::Array(elem, _)) => (vec![v], vec![elem]),
+            (ConstValue::Variant(i, vs), Kind::Adt(item, _)) => (
+                vs.iter().collect(),
+                self.sigs.adts[&item].variants[*i as usize].payload.clone(),
+            ),
+            (ConstValue::Struct(fs), Kind::Adt(item, _)) => {
+                let adt = &self.sigs.adts[&item];
+                let world = &self.resolved.world;
+                let here = &world.module(world.file(self.file).module).path;
+                if sealed_scope(self.resolved, adt).is_some_and(|scope| !here.starts_with(scope)) {
+                    return false;
+                }
+                let ty = |name: &str| adt.fields.iter().find(|f| f.name == name).map(|f| f.ty);
+                fs.iter()
+                    .filter_map(|(name, v)| Some((v, ty(name)?)))
+                    .unzip()
+            }
+            // a type parameter's value is not looked into
+            _ => return literal(value).is_some(),
+        };
+        values.iter().zip(types).all(|(v, t)| self.sees(v, t))
     }
 
     /// An end of a range pattern: a literal or a constant.
@@ -4697,35 +4845,22 @@ impl<'a> Emit<'a> {
                     {
                         t::ExprKind::Static(self.path(item_path(self.resolved, self.sigs, id)))
                     }
-                    // a logical constant: a call of it (`const.logical`)
-                    Some(Def::Item(id))
-                        if self.resolved.world.item(id).kind == ItemKind::Const
-                            && self.body.calls.contains_key(&n.index()) =>
-                    {
-                        let (_, callee) = self.any_callee(n)?;
-                        t::ExprKind::Call {
-                            callee,
-                            args: Vec::new(),
-                            needs: Vec::new(),
-                        }
-                    }
                     Some(Def::Item(id)) if self.resolved.world.item(id).kind == ItemKind::Const => {
-                        t::ExprKind::Lit(self.constant(n, id)?)
+                        let reader = crate::items::Reader::new(self.resolved);
+                        let value = crate::constants::const_value(&reader, self.sigs, id);
+                        self.constant_use(n, value)?
                     }
-                    // `Type::NAME`: an implementation's constant, its value
+                    // `Type::NAME`: an implementation's constant
                     Some(Def::Member) => {
                         let reader = crate::items::Reader::new(self.resolved);
-                        let Some((imp, k)) =
-                            crate::items::path_const(&reader, self.sigs, self.file, n)
-                        else {
+                        let sigs = self.sigs;
+                        let named =
+                            crate::items::path_const(&reader, sigs, self.file, n, self.owner);
+                        let Some((imp, k)) = named else {
                             return unsupported(n, "this name as a value");
                         };
-                        match crate::check::associated_value(&reader, self.sigs, imp, k) {
-                            Some(value) => t::ExprKind::Lit(literal(value)),
-                            None => {
-                                return unsupported(n, "a constant whose value is not a literal");
-                            }
-                        }
+                        let value = crate::constants::associated_value(&reader, sigs, imp, k);
+                        self.constant_use(n, value)?
                     }
                     Some(Def::Variant(id, v)) => {
                         let variant = self.enum_variant(n, id, v)?;
@@ -8187,11 +8322,22 @@ pub fn emit_std_named(
     emit_where(resolved, checked, |file| resolved.world.beside_std(file))
 }
 
-fn literal(value: ConstValue) -> t::Lit {
+/// The type arguments a struct or an enum is applied to, where the types
+/// of its parts name its parameters.
+struct Application<'s> {
+    args: Vec<Ty>,
+    known: Vec<t::TyId>,
+    /// what the parameters in `args` stand for
+    outer: Option<&'s Application<'s>>,
+}
+
+/// A value that one literal writes.
+fn literal(value: &ConstValue) -> Option<t::Lit> {
     match value {
-        ConstValue::Int(v) => t::Lit::Int(v.to_string()),
-        ConstValue::Char(c) => t::Lit::Char(c as u32),
-        ConstValue::Bool(b) => t::Lit::Bool(b),
+        ConstValue::Int(v) => Some(t::Lit::Int(v.to_string())),
+        ConstValue::Char(c) => Some(t::Lit::Char(*c as u32)),
+        ConstValue::Bool(b) => Some(t::Lit::Bool(*b)),
+        _ => None,
     }
 }
 
@@ -8204,25 +8350,39 @@ fn emit_static(
     let item = resolved.world.item(id);
     let reader = crate::items::Reader::new(resolved);
     let decl = reader.node(item.file, item.node);
-    let Some(value) = crate::check::literal_initializer(&reader, id) else {
+    let Ok(value) = crate::constants::item_value(&reader, sigs, id) else {
         return unsupported(decl, "this static initializer");
     };
     let empty = Body::default();
     let mut e = Emit::new(resolved, sigs, types.unwrap_or(&empty), &[], item.file);
     let path = e.path(item_path(resolved, sigs, id));
-    let ty = match decl
+    let named = sigs.values[&id];
+    let declared = sigs.declared(&reader, id).unwrap_or(named);
+    let value_ty = match decl
         .children()
         .find(|c| crate::items::is_type_node(c.kind()))
     {
-        Some(written) => e.written_ty(written, sigs.values[&id])?,
-        None => e.ty(decl, sigs.values[&id])?,
+        Some(written) => e.written_ty(written, declared)?,
+        None => e.ty(decl, declared)?,
     };
-    let at = decl
-        .children()
-        .skip_while(|n| n.kind() != K::Eq)
-        .find(|n| !n.is_token())
-        .unwrap_or(decl);
-    let init = e.node_expr(at, ty, t::ExprKind::Lit(literal(value)));
+    let ty = match e.view.kind(named) {
+        // the type of the name of a `static mut` (`static.mut.handle`)
+        Kind::Adt(handle, _) if named != declared => {
+            let path = e.path(item_path(resolved, sigs, handle));
+            let ty = e.intern(t::Ty::Adt {
+                path,
+                args: vec![value_ty],
+                indices: vec![],
+            });
+            e.note_bounds(ty, named);
+            ty
+        }
+        _ => value_ty,
+    };
+    let at = crate::constants::initializer(decl).unwrap_or(decl);
+    let mut init = e.constant_expr(at, &value, declared, None)?;
+    // the type as it is written, which may hold logical arguments
+    init.ty = value_ty;
     Ok(e.finish(
         path,
         item.file,

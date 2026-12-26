@@ -1,0 +1,142 @@
+// Overlapping views, and what the iterators over chunks leave over.
+use std::lifetime::{Alive, Lifetime, Ref, RefMut};
+use std::option::Option;
+use std::test::{TestResult, expect};
+
+fn pair_is<k: Lifetime>(view: Option<Ref<k, [u32]>>, x: u32, y: u32) -> bool needs(&Alive<k>) {
+    match view {
+        Some(v) => {
+            let s = &v.deref();
+            s.len() == 2 && s[0] == x && s[1] == y
+        },
+        None => false,
+    }
+}
+
+fn only_is<k: Lifetime>(view: Option<Ref<k, [u32]>>, x: u32) -> bool needs(&Alive<k>) {
+    match view {
+        Some(v) => {
+            let s = &v.deref();
+            s.len() == 1 && s[0] == x
+        },
+        None => false,
+    }
+}
+
+#[test]
+fn windows_start_at_every_element_that_has_enough_after_it() -> TestResult {
+    let a = [1u32, 2, 3, 4];
+    let mut ok = true;
+    for lo in 0usize..5 {
+        for hi in lo..5 {
+            for w in 1usize..6 {
+                let mut from = lo;
+                let s = &a[lo..hi];
+                using s.lend() as r {
+                    for window in r.windows(w) {
+                        let view = &window.deref();
+                        ok = ok && view.len() == w;
+                        for i in 0usize..view.len() {
+                            let at = from.wrapping_add(i);
+                            ok = ok && at < hi && at < 4 && view[i] == a[at];
+                        }
+                        from = from.wrapping_add(1);
+                    }
+                }
+                // One window for each start from `lo` to `hi - w`.
+                ok = ok
+                    && from.wrapping_add(w)
+                        == if w <= hi - lo {
+                            hi + 1
+                        } else {
+                            lo + w
+                        };
+            }
+        }
+    }
+    expect(ok)
+}
+
+// Hold the first overlapping view across another step and exhaustion.
+#[test]
+fn overlapping_windows_stay_readable() -> TestResult {
+    let a = [13u32, 29, 7];
+    let s = &a[..];
+    using s.lend() as r {
+        let mut it = r.windows(2);
+        let _fresh: @(model!(it).source.done === false) = _;
+        let first = it.next();
+        let second = it.next();
+        if it.next().is_some() || it.next().is_some() {
+            return expect(false);
+        }
+        expect(pair_is(first, 13, 29) && pair_is(second, 29, 7))
+    }
+}
+
+// Writes `x` at `i`, if the view is there and long enough.
+fn put<k: Lifetime>(view: Option<RefMut<k, [u32]>>, i: usize, x: u32) -> bool needs(&Alive<k>) {
+    match view {
+        Some(mut v) => {
+            let s = &mut v.deref_mut();
+            if i >= s.len() {
+                return false;
+            }
+            s[i] = x;
+            true
+        },
+        None => false,
+    }
+}
+
+// Two yielded chunks and the remainder stay disjoint after exhaustion.
+#[test]
+fn exclusive_chunks_and_their_remainder_are_disjoint() -> TestResult {
+    let mut a = [1u32, 2, 3, 4, 5];
+    using a[..].lend_mut() as r {
+        let mut it = r.rchunks_exact_mut(2);
+        let last = it.next();
+        let before = it.next();
+        if it.next().is_some() || it.next().is_some() {
+            return expect(false);
+        }
+        let left_over = it.into_remainder();
+        if !put(left_over, 0, 9) || !put(before, 1, 13) || !put(last, 1, 20) {
+            return expect(false);
+        }
+    }
+    expect(a[0] == 9 && a[1] == 2 && a[2] == 13 && a[3] == 4 && a[4] == 20)
+}
+
+#[test]
+fn an_exact_fit_leaves_an_empty_remainder() -> TestResult {
+    let mut a = [1u32, 2, 3, 4];
+    using a[..].lend_mut() as r {
+        let mut it = r.chunks_exact_mut(4);
+        let _whole = it.next();
+        match it.into_remainder() {
+            Some(mut v) => expect(v.deref_mut().len() == 0),
+            None => expect(false),
+        }
+    }
+}
+
+#[test]
+fn a_remainder_is_there_before_the_first_step() -> TestResult {
+    let mut a = [9u32, 2, 13, 4, 20];
+    using a[..].lend_mut() as r {
+        if !put(r.chunks_exact_mut(2).into_remainder(), 0, 21) {
+            return expect(false);
+        }
+    }
+    let s = &a[..];
+    using s.lend() as r {
+        let mut it = r.chunks_exact(2);
+        let first = it.remainder();
+        let _chunk = it.next();
+        expect(
+            only_is(first, 21) && only_is(it.remainder(), 21)
+                && only_is(r.rchunks_exact(2).remainder(), 9),
+        )
+    }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "May a tuple of two places be lent for a type parameter whose address the contract speaks of?",
+  "spec": [
+    "core.place.ptr.param",
+    "asm.mem.address"
+  ],
+  "rfc": "0149",
+  "issue": "issues/asm-memory-behind-a-borrow.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn g<T>(x: &T)\n    needs(@(0 < x.ptr().addr()))\n{}\nfn f(a: &u64, b: &u64) { g((&a, &b)); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a tuple of places has no one address"
+  }
+}
