@@ -209,6 +209,7 @@ gen-equiv-laws/symm-missing.reject.prvb:8 P0225: reported
 gen-equiv-laws/two-steps.reject.prvb:8 P0312: reported
 gen-exact-equiv/derive-inexact-field.reject.prvb:22 P0225: reported
 gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: reported
+gen-exact-equiv/generic-enum-hole-inexact.reject.prvb:9 P0312: reported
 gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: reported
 gen-exact-equiv/helper-needs-exact.reject.prvb:8 P0225: reported
 gen-exact-equiv/key-only.reject.prvb:24 P0312: reported
