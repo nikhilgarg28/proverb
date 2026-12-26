@@ -314,9 +314,10 @@ the request does so at once (`cancel.report`), and nothing shields a `drop` from
 wants to send a last message uses a `shield`, which has a limit of time, and one that only closes
 something needs none (`std.io.close`).
 
-In std a type whose cleanup
-can fail with an error that matters has no such `drop`. It is linear, and is ended by a function
-that gives the error, as a buffered writer is by `finish(self) -> Result<(), IoError>`.
+In std a type whose cleanup still has something of the program's to write has no such `drop`. It
+is linear, and is ended by a function that gives the error, as a buffered writer is by
+`finish(self) -> Result<(), IoError>`. A file or a connection has nothing left to write, so it has
+one, and `close(self)` for who wants the system's answer (`std.io.close`).
 
 r[ops.using.needs]
 `Scope`, `ScopeMut`, `During` and `DuringMut` have three more associated types. Each is a

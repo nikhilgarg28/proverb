@@ -113,7 +113,7 @@ r[rt.own.loop]
 `fiber::Runtime::new(policy, driver)` gives a runtime to a program that has a loop of its own. It
 is linear, lacks `Send` and needs `&Spawn`. `rt.start(job)` starts a fiber, as `fiber::spawn`
 does, and `rt.start_on<t>(job)` one as `fiber::spawn_on<t>` does. `rt.finish()` runs the rest to
-its end, ends the policy, and gives back the driver.
+its end, closes what was returned (`rt.io`), ends the policy, and gives back the driver.
 
 A *turn* runs one fiber until it waits or ends. `rt.run_turn() -> bool` collects the I/O that has
 come, takes one turn, and says whether a fiber could run. `rt.run_for(d)` takes turns until none
@@ -136,13 +136,24 @@ A function of std that reads, writes, accepts or connects is one function for th
 (`suspend.where`). On a thread outside a fiber it is a call to the operating system. In a fiber it
 is an `Op` for the driver. What it means, its errors included, is the same.
 
-What is open belongs to the operating system, or to the one driver that opened it with a number of
-its own (`rt.driver`). Something of the system's may be opened in a thread and used in a fiber, or
-the other way round, and under any driver. Something of a driver's is used by the fibers of the
-scheduler that has this driver, and by those of a scheduler that passes its operations on to it.
-At every other place, and after the driver has ended, using it gives `IoError::OtherDriver`, and
-closing it does nothing. std keeps which driver it is beside the number, and no two drivers of a
-program count as one.
+What is open belongs to the operating system, or to the one scheduler whose driver opened it with
+a number of its own (`rt.driver`). Something of the system's may be opened in a thread and used in
+a fiber, or the other way round, and under any driver. Something of a driver's is used by the
+fibers of its scheduler, and by those of a scheduler that passes its operations on to it. The
+threads of a simulation count as such fibers (`sim.world`). At every other place, and after its
+scheduler has ended, using it gives `IoError::OtherDriver`. std keeps beside the number which
+scheduler it is. No two of a program count as one, also if one gets the driver that another had.
+
+Where such a thing can't be used it can still be dropped. The `drop` then *returns* it to its
+scheduler and waits for nothing. So the code that has to run this scheduler may drop it between
+two turns, and so may another thread. The return wakes the driver. The scheduler closes the thing
+in its next turn, by an `Op` that no fiber waits for, and it ends only after it has done so with
+all that was returned to it. What a return needs is set aside when the thing is opened, so it
+never fails for want of memory.
+
+After its scheduler has ended, dropping such a thing does nothing. What is still open then can't
+be used by anyone, and is the driver's to clear away. So each thing is closed at most once, and by
+no other driver than the one that opened it.
 
 Numbers are used again (`std.io.close`), and a driver is told only of what its own fibers close.
 So it knows a result by its `OpId`. What it keeps under a number from one operation to the next,
@@ -217,14 +228,24 @@ interruption the number may already be that of another file.
 
 In a fiber it is an `Op`, which belongs to the driver or to a helper thread until it is finished.
 It ends the thing that it was made for, and its result is known by its `OpId`, not by the number.
-If no helper thread can be started, the scheduler's own thread closes the thing. All this holds of
-a number of a driver's own too (`rt.io`), which that driver may use again as soon as it has begun
-to close the thing. If it hands the closing back, nobody else can do it: the `drop` returns, and
-the thing is open until the driver ends.
+If no helper thread can be started, the scheduler's own thread closes the thing.
 
-An error that matters, as a file system may report one late, comes from a function that is called
-before: `file.sync()`, or the `finish` of a buffered writer (`drop.waits`). These are waits like
-others, and report a request.
+All this holds of a number of a driver's own too, which that driver may use again as soon as it
+has begun to close the thing. If it hands the closing back, nobody else can do it. Then the `drop`
+returns, the driver is not asked again, and the thing is open until its scheduler ends. Outside
+that scheduler a `drop` only returns the thing to it (`rt.io`).
+
+Each of these types has `close(self) -> Result<(), IoError>` as well. It does what the `drop`
+does, and gives what the system answered. It reports no request to stop, and whatever it gives,
+the handle is gone and nothing is tried again. For something of a driver's it gives
+`IoError::Unsupported` if the driver hands the closing back, and `IoError::OtherDriver` where it
+only returns the thing.
+
+So a `drop` says nothing of whether what was written before has arrived. `file.sync()` waits until
+it is on the disk, and the `finish` of a buffered writer gives the rest of it to the system
+(`drop.waits`). These are waits like others, and report a request. An error that a system has only
+at the closing, as Linux may for a disk quota or a file on a network, comes from `close` alone,
+also after a `sync` that gave none.
 
 r[std.io.print]
 Printing is I/O like any other. Whoever reads the output may have stopped reading, and then a print

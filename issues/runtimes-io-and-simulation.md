@@ -77,4 +77,6 @@ The owner hasn't seen these before:
 
 21. On macOS and Windows a line of `debug!` may come after one that was printed later in another way.
 22. Closing a file or a connection doesn't report a request to stop, gives no error and is never tried a second time, since its number may be in use again before it returns.
-23. If a driver doesn't close something of its own, that stays open until the driver ends.
+23. If a driver doesn't close something of its own, that stays open until its runtime ends.
+24. Something that a driver opened can be dropped outside its runtime. The `drop` doesn't wait, and the runtime closes the thing in its next turn, or before it ends.
+25. Files and connections have `close(self) -> Result<(), IoError>` beside their `drop`, for errors that a system reports only at the closing.

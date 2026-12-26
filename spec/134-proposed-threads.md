@@ -532,11 +532,13 @@ the value back in an `Err` when there is no memory.
   linear. No signature could say otherwise what a `drop` gives of which only the last one of
   several drops a value. Then each owner calls `into_inner`, and one of them gets the value. A
   `Weak<T>` and a `Sender<T>` may always be dropped.
-- Whatever makes one more of these handles tests the count that it has raised. At half of what the
-  count can hold the process ends, as when a thread has used up its stack, and no signature says
-  so. Between a step and its test each other thread can raise the count only once, and there are
-  fewer threads than the other half, since each has a stack. That is std's one trusted claim
-  here. So no count ever wraps, wherever the handles are kept and whatever a backend leaves out.
+- Whatever makes one more of these handles tests what its own atomic step left in the count, not
+  what it reads there later. If that is half of what the count can hold, or more, the process
+  ends, as when a thread has used up its stack, and no signature says so. In its thread nothing
+  comes between the step and the test, no wait, no other step up and nothing of the program's. So
+  each thread has at most one step up that is not tested yet, and there are fewer threads than the
+  other half, since each has a stack. That is std's one trusted claim here. So no count ever
+  wraps, wherever the handles are kept and whatever a backend leaves out.
 - A `Receiver<T>` drops the messages that nobody took, however many there are, so the same holds
   of it. `close(self, f)` calls `f` with each of them instead, which is the way for every other
   `T`.

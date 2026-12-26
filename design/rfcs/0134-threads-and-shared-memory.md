@@ -130,7 +130,7 @@ Whoever writes a lock-free structure proves this once. Whoever uses it sees no p
 
 An `Arc` may be dropped where its value may, unless the value's `drop` gives something back (RFC 0049). Only the last of several owners drops the value, and which one that is isn't known before. So each owner of such a value calls `into_inner`, as with a linear one, and one of them gets it.
 
-`clone` and whatever else makes one more handle test the count that they have raised, as Rust's do. At half of what it can hold the process ends, as with a full stack. A program with so many handles would need more memory than there is, mostly. But that is an argument about every place where a handle can be, and about every optimization that could leave one out. The test costs one comparison and needs neither.
+`clone` and whatever else makes one more handle test what their own step left in the count, as Rust's do. At half of what it can hold, or more, the process ends, as with a full stack. "Or more" matters: a thread may reach the half and be stopped by the system before its test, while others go on. A program with so many handles would need more memory than there is, mostly. But that is an argument about every place where a handle can be, and about every optimization that could leave one out. The test costs one comparison and needs neither.
 
 A step that only loads may see an old value, whose claim somebody has taken since. So its proof can't use that claim as a whole. What it can use is the part of the claim that may be copied. That says what stays true for good, such as that a value was written once and never changes. It stays in the books when the rest is taken, so it fits everything that anyone has later. The proof has to hold for every claim that may lie with the value, so a place that goes from A to B and back to A is covered. A `store` over a claim that owns nothing takes nothing out of the books: the claim stays there, and nobody has it.
 
@@ -296,9 +296,9 @@ take the place of std's types. They test whether the types and permissions refus
 | the same lock blocks with `q.*`, and `[n]<t> \|x\| ..` | not run: neither is built. The form for closures was added to a copy of the parser. The 6,109 programs and tests in the repository then give the same trees and messages as before |
 | a `Vec` freed by its owner's `drop` | runs with the default allocator, refused with another |
 
-The rule for loads was too generous at first: it let a proof assume that the whole claim of an old write is still there. A small proof in Lean, without axioms, now shows for any Corp and any number of steps that what may be copied stays valid beside every claim that a thread can have later, and has an example in which the rest doesn't. It treats one order of all steps. PR 260 has the same fact for the graphs of C++20, where each thread sees steps in an order of its own.
+The rule for loads was too generous at first: it let a proof assume that the whole claim of an old write is still there. [A small proof in Lean](../../spikes/atomic-loads/README.md), without axioms, now shows for any Corp and any number of steps that what may be copied stays valid beside every claim that a thread can have later, and has an example in which the rest doesn't. It treats one order of all steps. PR 260 has the same fact for the graphs of C++20, where each thread sees steps in an order of its own.
 
-For the counts of an `Arc` I ran every order of the steps of three threads that clone, downgrade, upgrade and drop, with counts that hold up to 7 and end the process at 4. No handle was wrong in 429,644 states. Without the test, a value was dropped while 8 owners were left.
+For the counts of an `Arc` I ran every order of the steps of three threads that clone, downgrade, upgrade and drop, with counts that hold up to 7 and end the process at 4. No handle was wrong in 429,644 states. Without the test, a value was dropped while 8 owners were left. The same happened with two threads and a test for exactly 4, where the thread that reaches 4 is stopped before its test.
 
 Not tried: the check for circles, `Send` and the shared statics, which need the compiler, and every proof about atomic steps.
 
@@ -391,7 +391,13 @@ The build, each step with its Lean part first:
 6. Shared statics, `Once`, `Lazy` and `ThreadLocal`.
 7. Atomic instructions in asm.
 
-Step 3 starts with the proof of `mach.atomic.step` in the model, for `Relaxed` steps that take too. Step 6 checks the offsets of an array of two locks, and of a struct whose parts have different alignments, on every backend.
+Step 3 starts with the proof of `mach.atomic.step` in the model, where each thread sees the steps in an order of its own. Core gets the rule as it is proved there, and no protocol of std is checked by it before. The proof covers:
+
+- a load, such as a failed `compare_exchange`, that sees a write whose deposit was taken since, also after the same value was written again: it gives the copyable part of that deposit, and nothing that somebody else has;
+- a `Relaxed` step that takes what says nothing new, as in `Arc::clone`;
+- a `store` that covers a deposit which stays in the books, and what then still allows the block to be freed, or to be used with plain accesses.
+
+The tests of `Arc` have a thread that is stopped between the step that reaches the half and its test, while another one raises the count further. The other one ends the process and never gets a handle. Step 6 checks the offsets of an array of two locks, and of a struct whose parts have different alignments, on every backend.
 
 Steps 2 and 3 are measured for compile time on std and the LevelDB port. Each lock and counter of std is also run
 under many random schedules on x86-64 and aarch64. Locks are measured with many threads that want them, `lock_in` inside a wanted lock and `lock_when` with many waiters included, by the slowest 1% and not only the average.
