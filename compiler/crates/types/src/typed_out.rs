@@ -7515,7 +7515,7 @@ impl<'a> Emit<'a> {
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         if let Some((register, holds)) = self.register_read(n)? {
-            return Ok(self.held(n, register, holds)?.kind);
+            return self.narrowed(n, register, holds);
         }
         if let Some(recv) = self.builtin_len(n) {
             if !self.place_expr(recv) {

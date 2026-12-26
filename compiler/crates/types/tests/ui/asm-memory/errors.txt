@@ -41,9 +41,9 @@ error[P0202]: `mov_mem` takes `d` by `&mut`, and the argument is passed by value
     |
  21 |         mov_mem(z, rax);
     |                 ^ passed by value
-   ::: foundation/arch/x86_64.prvb:183:15
+   ::: foundation/arch/x86_64.prvb:196:15
     |
-183 | fn mov_mem(d: &mut Mem<u64>, s: u64) gives(@(final!(d) === Mem::Set(s)));
+196 | fn mov_mem(d: &mut Mem<u64>, s: u64) gives(@(final!(d) === Mem::Set(s)));
     |               ------------- taken by `&mut`
     |
     = an argument is written with the mode of its parameter

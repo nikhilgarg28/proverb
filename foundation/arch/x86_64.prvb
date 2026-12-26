@@ -114,6 +114,19 @@ impl<R: General> Gpr<R> {
             Gpr::Unset => unset_number(),
         }
     }
+
+    // The lowest 4, 2 and 1 bytes.
+    pub logic fn u32(self) -> Nat {
+        self.get() % 4294967296
+    }
+
+    pub logic fn u16(self) -> Nat {
+        self.get() % 65536
+    }
+
+    pub logic fn u8(self) -> Nat {
+        self.get() % 256
+    }
 }
 
 impl<R: Status> Flag<R> {

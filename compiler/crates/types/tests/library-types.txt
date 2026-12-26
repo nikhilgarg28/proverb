@@ -3,8 +3,11 @@ foundation/arch/mod.prvb:
 foundation/arch/x86_64.prvb:
   111:22 self: Gpr<R>
   113:22 v: u64
-  120:22 self: Flag<R>
-  122:23 v: bool
+  119:22 self: Gpr<R>
+  123:22 self: Gpr<R>
+  127:21 self: Gpr<R>
+  133:22 self: Flag<R>
+  135:23 v: bool
 foundation/bytes/bytes.prvb:
   31:24 i: Nat
   31:32 j: Nat

@@ -7,7 +7,7 @@ use crate::check::asm::register_variant;
 use crate::check::asm_jump::{label_needs, label_parameter};
 use crate::check::{exprs, first_expr};
 use crate::items::{FnSig, Sigs};
-use crate::ty::{Kind, Ty};
+use crate::ty::{IntTy, Kind, Ty};
 use proverb_resolve::{Def, FileId, ItemId, LocalKind, Resolved};
 use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
@@ -128,7 +128,8 @@ impl<'a> Emit<'a> {
     }
 
     /// `r.get()` or `flags.carry.bool()` in asm code: the register that it
-    /// reads, and what the register holds.
+    /// reads, and what the register holds. A read of its lowest bytes is
+    /// `narrowed`.
     pub(super) fn register_read(&self, n: Node<'a>) -> R<Option<(Node<'a>, Ty)>> {
         // a method that some declaration defines is a call
         if self.body.calls.contains_key(&n.index()) {
@@ -140,10 +141,67 @@ impl<'a> Emit<'a> {
         let Some(holds) = self.held_ty(register) else {
             return Ok(None);
         };
-        if self.body.exprs.get(&n.index()) != Some(&holds) {
+        let read = self.body.exprs.get(&n.index()).copied();
+        if read != Some(holds) && (self.narrower(read).is_none() || self.is_operand(n)) {
             return unsupported(n, "reading a part of a register");
         }
         Ok(Some((register, holds)))
+    }
+
+    /// The unsigned type that `read` is, and how many bits it has where it
+    /// is smaller than a general register.
+    fn narrower(&self, read: Option<Ty>) -> Option<Option<u32>> {
+        match self.view.kind(read?) {
+            Kind::Int(IntTy::U8) => Some(Some(8)),
+            Kind::Int(IntTy::U16) => Some(Some(16)),
+            Kind::Int(IntTy::U32) => Some(Some(32)),
+            Kind::Int(IntTy::U64 | IntTy::Usize) => Some(None),
+            _ => None,
+        }
+    }
+
+    /// Whether `n` is an argument of an instruction.
+    fn is_operand(&self, n: Node<'a>) -> bool {
+        n.parent()
+            .filter(|args| args.kind() == K::Args)
+            .and_then(|args| args.parent())
+            .and_then(|call| self.body.calls.get(&call.index()))
+            .is_some_and(|call| {
+                self.sigs.fns[call.function.0 as usize]
+                    .instruction
+                    .is_some()
+            })
+    }
+
+    /// The read at `n` of a register that holds `holds`: all of it, or its
+    /// lowest bytes, which are the number modulo a power of 2
+    /// (`asm.reg.read`).
+    pub(super) fn narrowed(
+        &mut self,
+        n: Node<'a>,
+        register: Node<'a>,
+        holds: Ty,
+    ) -> R<t::ExprKind> {
+        let mut value = self.held(n, register, holds)?;
+        let read = self.body.exprs.get(&n.index()).copied();
+        if read == Some(holds) {
+            return Ok(value.kind);
+        }
+        if let Some(Some(bits)) = self.narrower(read) {
+            let ty = value.ty;
+            let modulus = t::ExprKind::Lit(t::Lit::Int((1u64 << bits).to_string()));
+            let modulus = self.node_expr(n, ty, modulus);
+            let low = t::ExprKind::Prim {
+                op: t::PrimOp::Rem,
+                args: vec![value, modulus],
+                proof: None,
+            };
+            value = self.node_expr(n, ty, low);
+        }
+        Ok(t::ExprKind::Cast {
+            value: Box::new(value),
+            proof: None,
+        })
     }
 
     /// `asm x86_64 [rax = e] { .. }`. The inputs come first: in them no

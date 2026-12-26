@@ -11959,6 +11959,61 @@ fn main() -> u32 {
     }
 }
 
+/// The lowest bytes of a register leave a block as a smaller number, and
+/// logical code names them the same way.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_gives_the_low_part_of_a_register() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{cmp, jne, mov};
+
+fn low(x: u64) -> (r: u32)
+    gives(@(r === x % 4294967296))
+{
+    asm x86_64 [rcx = x] {
+        mov(&mut rax, rcx);
+        rax.u32()
+    }
+}
+
+fn parts(x: u64) -> (u16, u8, usize) {
+    asm x86_64 [rcx = x] {
+        mov(&mut rax, rcx);
+        (rax.u16(), rcx.u8(), rax.usize())
+    }
+}
+
+fn told(x: u64) -> (r: u8)
+    gives(@(r === x % 256))
+{
+    asm x86_64 [rcx = x] {
+        cmp(rcx, 7);
+        jne('end);
+    'end: needs(@(rcx.u8() === x % 256))
+        rcx.u8()
+    }
+}
+
+fn main() -> u32 {
+    if low(4294967303) != 7 { return 1; }
+    if told(263) != 7 { return 2; }
+    let (a, b, c) = parts(131843);
+    if a != 771 { return 3; }
+    if b != 3 { return 4; }
+    if c != 131843 { return 5; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let backend = format!("--backend={backend}");
+        let out = w.run(&["run", "main.prvb", &backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+}
+
 /// A block may stand in a branch and in a loop, whose other path or next turn
 /// has none of its registers. A variable that only one way into a label writes
 /// has no value there. A part of a variable of a generic type is at another
