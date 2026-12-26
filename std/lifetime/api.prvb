@@ -88,13 +88,24 @@ impl<k: Lifetime, T: ?Discard> Ref<k, T> {
     fn deref(self) -> (place: &T) needs(&Alive<k>) gives(@(place === self));
 }
 
-// Compiler-selected runtime bindings for the held lending rules.
-trusted "Lend held borrows the place and supplies a fresh lifetime"
-fn begin_shared<T: ?Discard>(place: &T) -> (key: Lifetime, reference: Ref<key, T>)
-    gives(alive: Alive<key>, @(reference === place));
+// Compiler-selected runtime bindings for the lifetime rules, named only by
+// the implementations of `Period` and `During` below.
+trusted "New makes a lifetime no other value names, and its one capability"
+fn new() -> (key: Lifetime) gives(alive: Alive<key>);
 
-trusted "End consumes the capability before the place is released"
-fn end_shared<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive<k>) gives(@Dead(k));
+trusted "End consumes the capability, and nothing is lent for the lifetime any more"
+fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k));
+
+// The place is held until its scope is exited, which takes `Dead(k)`.
+trusted "Lend held borrows the place for a lifetime that ends before the hold"
+fn lend_shared<k: Lifetime, T: ?Discard>(place: &T) -> (reference: Ref<k, T>)
+    needs(&Alive<k>)
+    gives(@(reference === place));
+
+trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
+fn lend_exclusive<k: Lifetime, T: ?Discard>(place: &mut T) -> (reference: RefMut<k, T>)
+    needs(&Alive<k>)
+    gives(@(reference === place));
 
 impl<k: Lifetime, T: ?Discard> RefMut<k, T> {
     #[attr(Lang { item: "ref_mut.deref_mut" })]
@@ -105,14 +116,6 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, T> {
     pub trusted "Freeze consumes the exclusive reference and keeps its lifetime"
     fn freeze(self) -> Ref<k, T>;
 }
-
-// The exclusive entry and exit borrow the same held place.
-trusted "Lend held supplies an exclusive reference and a fresh lifetime"
-fn begin_mutable<T: ?Discard>(place: &mut T) -> (key: Lifetime, reference: RefMut<key, T>)
-    gives(alive: Alive<key>, @(reference === place));
-
-trusted "End consumes the capability before the exclusive place is restored"
-fn end_mutable<k: Lifetime, T: ?Discard>(place: &mut T) needs(alive: Alive<k>) gives(@Dead(k));
 
 // Only the permission step End introduces this proposition.
 pub prop Dead(k: Lifetime);
@@ -235,6 +238,149 @@ pub trait ScopeMut {
         );
 }
 
+// The time a `using` block takes, for the scopes entered during it
+// (`ops.using.period`). Begun and ended only by `using`.
+#[attr(Lang { item: "period" })]
+pub trait Period: Logical {
+    // The permission held until the time ends (`ops.using.deed`).
+    type Held<k: Self>: ?Discard + Fungible;
+
+    // That the time is over.
+    logic fn over(k: Self) -> Prop;
+
+    fn begin() -> (k: Self)
+        gives(
+            Self::Held<
+                {
+                    k
+                },
+            >,
+        );
+
+    fn end<k: Self>()
+        needs(
+            Self::Held<
+                {
+                    k
+                },
+            >,
+        )
+        gives(@(Self::over(k)));
+}
+
+// A scope entered for a time that has begun, and exited once it is over. The
+// scopes of one `using` head whose `Key` is the same type share that time
+// (`ops.using.period.one`).
+#[attr(Lang { item: "during" })]
+pub trait During
+where
+    // repeats the bound of `Key`: the compiler doesn't yet let a contract call
+    // a logic function through a bound written on an associated type
+    Self::Key: Period,
+{
+    // What stands for the time spent inside.
+    type Key: Period;
+
+    // What the pattern of `using` is bound to.
+    type Inside<k: Self::Key>;
+
+    // What entering the scope `s` says of what is inside, `x`.
+    logic fn entered<k: Self::Key>(
+        s: ModelOf<Self>,
+        x: ModelOf<
+            Self::Inside<
+                {
+                    k
+                },
+            >,
+        >,
+    ) -> Prop;
+
+    fn enter<k: Self::Key>(&self) -> (
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
+    )
+        needs(
+            &<
+                Self::Key as Period
+            >::Held<
+                {
+                    k
+                },
+            >,
+        )
+        gives(
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+        );
+
+    fn exit<k: Self::Key>(&self) needs(@(<Self::Key as Period>::over(k)));
+}
+
+// A scope of the same kind that needs its place exclusively, as `ScopeMut`
+// does (`ops.using.exclusive`).
+#[attr(Lang { item: "during_mut" })]
+pub trait DuringMut
+where
+    // repeats the bound of `Key`: the compiler doesn't yet let a contract call
+    // a logic function through a bound written on an associated type
+    Self::Key: Period,
+{
+    // What stands for the time spent inside.
+    type Key: Period;
+
+    // What the pattern of `using` is bound to.
+    type Inside<k: Self::Key>;
+
+    // What entering the scope `s` says of what is inside, `x`.
+    logic fn entered<k: Self::Key>(
+        s: ModelOf<Self>,
+        x: ModelOf<
+            Self::Inside<
+                {
+                    k
+                },
+            >,
+        >,
+    ) -> Prop;
+
+    fn enter<k: Self::Key>(&mut self) -> (
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
+    )
+        needs(
+            &<
+                Self::Key as Period
+            >::Held<
+                {
+                    k
+                },
+            >,
+        )
+        gives(
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+        );
+
+    fn exit<k: Self::Key>(&mut self) needs(@(<Self::Key as Period>::over(k)));
+}
+
 // A place seen as something to lend shared (`life.lend`): the same place,
 // at the same address, as the value it wraps.
 pub struct Lending<T: ?Discard> {
@@ -246,41 +392,55 @@ pub struct LendingMut<T: ?Discard> {
     value: T,
 }
 
-// Lending a held place for a fresh lifetime: the rule Lend held.
-impl<T: ?Discard> Scope for Lending<T> {
+// A lifetime is the time of one `using` block (`life.block`).
+impl Period for Lifetime {
+    type Held<k: Lifetime> = Alive<k>;
+
+    logic fn over(k: Lifetime) -> Prop {
+        Dead(k)
+    }
+
+    fn begin() -> (k: Lifetime) gives(Alive<k>);
+
+    fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k));
+}
+
+// Lending a held place for the block's lifetime: the rule Lend held.
+impl<T: ?Discard> During for Lending<T> {
     type Key = Lifetime;
 
     type Inside<k: Lifetime> = Ref<k, T>;
 
-    type Held<k: Lifetime> = Alive<k>;
-
-    // the reference reads the lent place
+    // the reference has the lent place's model
     logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<Ref<k, T>>) -> Prop {
         x === s.value
     }
 
     // the trait's contract with `entered` unfolded, which a caller at
     // this type sees
-    fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>, @(x === self.value));
+    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>) needs(&Alive<k>) gives(@(x === self.value));
 
-    fn exit<k: Lifetime>(&self) needs(alive: Alive<k>);
+    fn exit<k: Lifetime>(&self) needs(@Dead(k));
 }
 
-impl<T: ?Discard> ScopeMut for LendingMut<T> {
+// The same of a place held exclusively.
+impl<T: ?Discard> DuringMut for LendingMut<T> {
     type Key = Lifetime;
 
     type Inside<k: Lifetime> = RefMut<k, T>;
 
-    type Held<k: Lifetime> = Alive<k>;
-
-    // the reference began with the lent place's model
+    // the reference has the lent place's model
     logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<RefMut<k, T>>) -> Prop {
         x === s.value
     }
 
-    fn enter(&mut self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive<k>, @(x === self.value));
+    // the trait's contract with `entered` unfolded, which a caller at
+    // this type sees
+    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>)
+        needs(&Alive<k>)
+        gives(@(x === self.value));
 
-    fn exit<k: Lifetime>(&mut self) needs(alive: Alive<k>);
+    fn exit<k: Lifetime>(&mut self) needs(@Dead(k));
 }
 
 // Every type lends shared, one way (`gen.impl.no-blanket`: a derived trait).
