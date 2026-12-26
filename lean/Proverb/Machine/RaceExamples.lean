@@ -219,4 +219,47 @@ theorem race : F.Fits X P ∧ F.Exchanges X P ∧ TakesNothingNew ∧
   ⟨fits, exchanges, old_rule, ⟨by decide, false, true, .inl ⟨rfl, rfl⟩, .inr ⟨rfl, rfl⟩, .inr rfl⟩,
     by show ¬ (2, 9) ∈ before; decide⟩
 end Twice
+/-! ### Handing something over with too weak an order
+
+Thread 1 uses a value (node 0) and then gives it up with an atomic step (1). Thread 2 sees that step with one of its
+own (2) and uses the value (3). -/
+namespace Handover
+
+/-- C++20: node 1 happens before node 2 if 1 is a release and 2 an acquire. The rest is each thread's own order. -/
+def before (release acquire : Bool) : List (Nat × Nat) :=
+  [(0,1),(2,3)] ++ if release && acquire then [(1,2),(0,2),(0,3),(1,3)] else []
+
+def X (release acquire first last : Bool) : Exec Bool where
+  N := 4
+  thread e := e / 2
+  hb a b := (a, b) ∈ before release acquire
+  acc e w := (e = 0 ∧ w = first) ∨ (e = 3 ∧ w = last)
+  hb_lt h := by
+    have : ∀ r a, ∀ p ∈ before r a, p.1 < p.2 := by decide
+    exact this _ _ _ h
+  hb_trans h g := by
+    have : ∀ r a, ∀ p ∈ before r a, ∀ q ∈ before r a, p.2 = q.1 → (p.1, q.2) ∈ before r a := by decide
+    exact this _ _ _ h _ g rfl
+  po {a b} h l t := by
+    have : ∀ r a', ∀ b ∈ List.range 4, ∀ a ∈ List.range b, a / 2 = b / 2 → (a, b) ∈ before r a' := by decide
+    exact this _ _ b (List.mem_range.mpr l) a (List.mem_range.mpr h) t
+
+def Race (X : Exec Bool) : Prop := X.Conflict P.clash 0 3 ∧ ¬ X.hb 0 3
+
+/-- A lock: both write what it guards. With an `unlock` that is no release or a `lock` that is no acquire they race. -/
+theorem lock (release acquire : Bool) : Race (X release acquire true true) ↔ ¬ (release = true ∧ acquire = true) := by
+  have h : (X release acquire true true).Conflict P.clash 0 3 :=
+    ⟨(by decide : (0:Nat) / 2 ≠ 3 / 2), true, true, .inl ⟨rfl, rfl⟩, .inr ⟨rfl, rfl⟩, .inl rfl⟩
+  have : ∀ r a, (0, 3) ∉ before r a ↔ ¬ (r = true ∧ a = true) := by decide
+  exact ⟨fun ⟨_, n⟩ => (this _ _).mp n, fun n => ⟨h, (this _ _).mpr n⟩⟩
+
+/-- An `Arc`: thread 1 reads the value and drops its handle. Thread 2 drops the last one and frees the value. If the
+first drop is no release, or no acquire comes before the value is freed, they race. -/
+theorem arc (release acquire : Bool) : Race (X release acquire false true) ↔ ¬ (release = true ∧ acquire = true) := by
+  have h : (X release acquire false true).Conflict P.clash 0 3 :=
+    ⟨(by decide : (0:Nat) / 2 ≠ 3 / 2), false, true, .inl ⟨rfl, rfl⟩, .inr ⟨rfl, rfl⟩, .inr rfl⟩
+  have : ∀ r a, (0, 3) ∉ before r a ↔ ¬ (r = true ∧ a = true) := by decide
+  exact ⟨fun ⟨_, n⟩ => (this _ _).mp n, fun n => ⟨h, (this _ _).mpr n⟩⟩
+end Handover
+
 end Proverb.Machine.RaceExamples

@@ -48,6 +48,23 @@ def Load (brings : V → R → Prop) (stores : Prop) (o : Order) (x d c : R) : P
   join d c = d ∧ (o.acq = false → Free brings stores x empty c)
 
 theorem Exch.refl (a : R) : Exch a a := fun _ h => h
+
+/-- A load may see an old write whose deposit `d` was taken since, in the exchange of `a` and `d` for `b`. What it
+copied is still valid then, beside all there is. -/
+theorem copy_stays {a b c d f : R} (part : join d c = d) (taken : Exch (join a d) b)
+    (h : valid (join (join a d) f)) : valid (join (join b c) f) := by
+  rw [assoc]
+  refine taken _ ?_
+  rwa [← assoc, assoc a d c, part]
+
+/-- A `store` writes over a deposit `d` that nobody took. It stays in the books, beside the new one. -/
+theorem Store.over {brings : V → R → Prop} {o : Order} {x y d f : R} {w : V} (s : Store brings o x w y)
+    (h : valid (join (join x d) f)) : ∃ d2, brings w d2 ∧ valid (join (join (join y d2) d) f) := by
+  obtain ⟨sent, d2, h1, h2, h3, _⟩ := s
+  refine ⟨d2, h3, ?_⟩
+  have a := h1 (join d f) (by rwa [← assoc])
+  have b := h2 (join y (join d f)) (by rwa [← assoc, comm sent y])
+  rwa [← assoc, comm d2 y, ← assoc] at b
 end
 
 /-! ### A lock -/

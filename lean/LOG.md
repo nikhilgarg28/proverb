@@ -1765,3 +1765,34 @@ use.
   800 programs have 32,404 judgements, and Lean accepts all of them.
 - A judgement's `let`s are inlined from the outside in, and shared parts stay
   shared. Otherwise a chain of sums doubles with each one.
+
+## 2026-12-26: several threads (RFC 0134, step 1)
+
+`Machine/Race.lean` proves that threads whose stakes fit together never race
+(`no_race`): in an execution as C++20 describes it, if every step is an
+exchange that the Corps allow and has the order that chapter 134 asks for,
+accesses that conflict are ordered. `Apart.lean` says what a Corp proves for
+that (`corp.apart`) and proves it for the Heap. `Threads.lean` puts such an
+execution on the memory of chapter 82: all books hold before each step, no
+step faults (`threads_safe`), and nothing uses a block before its birth.
+
+`Protocols.lean` proves a lock, `Arc`'s counts and a queue in a ring with the
+rule, and that the rule refuses each with a weaker order. `RaceExamples.lean`
+has the race that such an order allows.
+
+What the proofs changed in chapter 134 (RFC 0160):
+
+- The clause for a `Relaxed` step that takes a claim let a thread use it
+  twice and race (`Twice.race`).
+- `corp.apart` spoke of stakes that are valid together. For the Heap that is
+  too much: two overlapping cells are valid together (`valid_overlap`), but
+  no books accept both.
+
+Assumed, not proved:
+
+- A claim to an atomic step says that the place was made and is not ended
+  (`Exchanges.base`).
+- The steps have one order that agrees with happens-before and in which no
+  step sees a later write. C++20 lets a `Relaxed` load see one.
+- The three protocols are proved step by step, not yet as Corps with blocks
+  of their own.
