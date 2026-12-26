@@ -43,11 +43,7 @@ impl super::exact::Declarations for Kernel<'_> {
     }
 
     fn values(&self, name: &str) -> Vec<usize> {
-        let Some(d) = declared(&self.program.structs, name) else {
-            return vec![];
-        };
-        let value = |i: &usize| !d.proof_indices.contains(&d.indices[*i].0);
-        (0..d.indices.len()).filter(value).collect()
+        declared(&self.program.structs, name).map_or_else(Vec::new, StructDecl::values)
     }
 
     fn value_types(&self, st: &mut Store, t: &Ty) -> Option<Vec<Tm>> {
@@ -61,7 +57,7 @@ impl super::exact::Declarations for Kernel<'_> {
             return None;
         };
         let d = declared(&self.program.structs, name)?;
-        let values = super::exact::Declarations::values(self, name);
+        let values = d.values();
         let mut wanted = BTreeSet::new();
         for i in &values {
             d.indices[*i].1.variables(st, &mut wanted);

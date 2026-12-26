@@ -4001,6 +4001,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         c_abi: false,
         type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],
         indices: vec![("x".into(), c::LogicalTy::None)],
+        proof_indices: vec![],
         fields: vec![("_seal".into(), c::Ty::unit())],
         proofs: vec![],
         plain: true,
