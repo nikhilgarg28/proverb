@@ -80,10 +80,11 @@ needs `&Host`, or a number of the driver's own, and std makes the `File` or the 
 `finish` takes the `Op` itself, so it cannot be called while the driver has lent its memory on.
 
 `cancel(id)` asks the driver to finish that operation early, which it may do with the result of
-the operation if that has come. No two operations of a program have the same `OpId`, so a `cancel`
-that comes late finds nothing and does nothing. Until `finish`, the memory of an operation is the
-driver's, and the fiber does not run. `Needs` and `NeedsMut` are what the driver has to be lent
-for its work, such as the `Current` of the thread whose event loop it uses, or `()`.
+the operation if that has come. It is never called for an operation that closes something
+(`std.io.close`). No two operations of a program have the same `OpId`, so a `cancel` that comes
+late finds nothing and does nothing. Until `finish`, the memory of an operation is the driver's,
+and the fiber does not run. `Needs` and `NeedsMut` are what the driver has to be lent for its
+work, such as the `Current` of the thread whose event loop it uses, or `()`.
 
 `wait` first finishes the operations whose results have come. Then it returns if it finished one,
 if `until` has come, or if a `Waker` was used, and otherwise when one of these happens. It may
@@ -198,6 +199,21 @@ What waits lists `&mut Suspend`, and using what is open needs no root. What `std
 `read()` and `write()`. `Semaphore::acquire` needs `&Deadlock` (`suspend.primitive`). Protocols
 above these, such as TLS and HTTP, are not in std.
 
+r[std.io.close]
+The `drop` of a file, a connection, a listener or anything else of std that is open closes it. It
+lists `&mut Suspend`. It is not a wait that a request to stop can end (`cancel.report`): it returns
+when the system has given the thing up, also in a fiber or a thread that was cancelled before, or
+is cancelled meanwhile. It closes the thing once, whatever the system answers, and gives no error.
+
+In a fiber it is an `Op`, which belongs to the driver or to a helper thread until it is finished.
+Only then can the system give the number to something new. No other operation of the program uses
+the thing by then, since a wait for I/O ends only with its operation. If no helper thread can be
+started, the scheduler's own thread closes it.
+
+An error that matters, as a file system may report one late, comes from a function that is called
+before: `file.sync()`, or the `finish` of a buffered writer (`drop.waits`). These are waits like
+others, and report a request.
+
 r[std.io.print]
 Printing is I/O like any other. Whoever reads the output may have stopped reading, and then a print
 waits. So each function of std that writes to standard output or standard error lists
@@ -206,23 +222,20 @@ waits. So each function of std that writes to standard output or standard error 
 well.
 
 r[text.debug.late]
-`debug!` is for looking at a program while it is being written. It needs no permission, so it also
-works in the block of a lock, and it never waits for long:
+`debug!` is for looking at a program while it is being written. It needs no permission and never
+waits, so it also works in the block of a lock:
 
-- A call returns when its line has been handed to the operating system, or after one second. When a
-  call has waited that long, output is *late*, and until all lines that are left have been written
-  no other call waits.
-- While output is late, lines are kept up to a fixed amount, and those beyond it are dropped. When
-  output goes on, a line says how many are missing.
-- A program that ends, also by `abort`, waits at most one second for the lines that are kept.
+- When a call returns, its line has been handed to the operating system, or is kept in a queue of
+  a fixed size, or was dropped because the queue was full. When output goes on, a line says how
+  many are missing.
+- The program waits for the lines that are kept only when it ends, and for at most one second:
+  when `main` returns, on `abort`, and in a crash that the system reports to it.
 
-So if a program crashes right after a `debug!`, its line is lost only if output was late. The lines
-of one thread stay in order, and no line is written into the middle of another. The same limits
-hold for the messages of assertions, of `abort` and of failed tests. A fiber that waits here stops
-its thread. In a simulation the lines go to the real standard error, and take no simulated time.
-
-A wait that is this short can't be part of a deadlock, so what `std.lock.order` says of a program
-without `Deadlock` holds with `debug!` in it.
+So a line is lost only if whoever reads the output is late, or if this program is ended by another
+one. The lines of one thread stay in order, and no line is written into the middle of another. What
+is written to the same output in another way, by `println` too, may come before a line that is
+still kept. The messages of assertions, of `abort` and of failed tests go the same way as those of
+`debug!`. In a simulation the lines go to the real standard error.
 
 r[std.io.ready]
 `readable()` and `writable()` on a raw descriptor wait until the system says that a read or a
@@ -345,6 +358,6 @@ never returns if it waits for another thread of the program.
 | Rule | Revision |
 |---|---|
 | `perm.root.host` (RFC 0019) | `Threads` is `Spawn` (`perm.root.spawn`); `Host` is also listed as `trust.import.roots.direct` says |
-| `text.debug` | The diagnostic sink waits and drops lines as `text.debug.late` says. The informative paragraph on ordinary printing is replaced: printing is done by functions of `std::io` (`std.io.print`), and none takes the runtime as an argument |
+| `text.debug` | The diagnostic sink never waits, and keeps or drops lines, as `text.debug.late` says. The informative paragraph on ordinary printing is replaced: printing is done by functions of `std::io` (`std.io.print`), and none takes the runtime as an argument |
 | `fn.entry.roots` | `std::sim` also makes a `Net`, `Fs`, `Clock`, `Random` and `Env`, for the jobs of a simulation |
 | `trust.import.roots.host` (RFC 0019) | "It borrows `Host` only for an operation that no other root authorizes" gains the exception of `trust.import.roots.direct` |

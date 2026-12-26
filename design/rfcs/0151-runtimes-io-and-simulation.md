@@ -68,6 +68,8 @@ pointer. A program without fibers contains no scheduler.
 The kernel may write straight into `buf`, because a fiber that waits can't be thrown away. In Rust a future can, so libraries for
 io_uring have to own the buffer. A driver must show that the number of bytes that it reports fits the buffer.
 
+Closing is the one call that a cancelled fiber still finishes. When a read gives `Err(IoError::Cancelled)` and `?` leaves the function, the `drop` of the file closes it, and returns when it is closed. A driver is never asked to cancel that. An error that a file system reports late comes from `file.sync()?` before.
+
 There is one trait `Read` and one `Write`. What differs is what reading needs:
 
 ```proverb-loose
@@ -96,16 +98,18 @@ using users.lock() as u {
 
 The functions are in `std::io` and take no `io` argument, unlike those in [the older design for printing](../printing.md). That document changes when they are built.
 
-`debug!` works everywhere and needs nothing, as today. It waits for its line to be written, but for at most a second. When a reader is that late, the lines go into a queue of a fixed size, and what doesn't fit is
-dropped and counted. No further call waits until the queue is empty again.
-
-It could also leave each line in the queue and go on at once. That is quicker for the caller, but a program that crashes takes its queue with it. In a trial, 199 of 200 runs lost the line that was printed right before the crash.
-With the wait none was lost.
+`debug!` works everywhere, needs nothing, and never waits. It gives its line to the system if that can't block. Otherwise the line goes into a queue of a fixed size, and what doesn't fit is dropped and counted. A helper thread empties the
+queue, and only it gets stuck when nobody reads.
 
 | System | How it writes |
 |---|---|
 | Linux | directly, without blocking: `RWF_NOWAIT` for pipes, `MSG_DONTWAIT` for sockets, a second opening of a terminal. The queue is used only when the reader is late |
-| macOS, Windows | always through the queue. A helper thread writes, and only it gets stuck |
+| macOS, Windows | always through the queue |
+
+A program that ends would take its queue with it, and the last line before a crash is the one that one wants most. So the end waits for the queue, for a second at most: when `main` returns, on `abort`, and in a crash. For a crash std installs a handler
+with the first line. In a program whose `main` isn't Proverb's it installs none, and a crash may lose lines.
+
+The price is order. On macOS and Windows a line of `debug!` may come after one that was printed later in another way. In exchange a fiber that writes one never keeps the others of its thread waiting.
 
 The helper thread belongs to the diagnostic path, so starting it needs no `&Spawn`.
 
@@ -169,6 +173,7 @@ A seed belongs to one build of the program, and a failure names both. It also gi
 | `rt.io` | `litmus-packages/runtimes/one-read-for-both.accept.json`, `litmus-packages/runtimes/read-that-does-not-say-it-waits.reject.json` |
 | `std.io.read` | `litmus-packages/runtimes/one-parser-on-a-connection-unmarked.reject.json`, `litmus-packages/runtimes/one-parser.accept.json`, `litmus-packages/runtimes/reader-that-stays-on-its-thread.accept.json`, `litmus-packages/runtimes/write-that-makes-no-progress.reject.json` |
 | `std.io.modules` | `litmus-packages/runtimes/server.accept.json`, `litmus-packages/runtimes/sleep-without-a-clock.reject.json` |
+| `std.io.close` | `litmus-packages/runtimes/file-closed-after-a-cancelled-read.accept.json`, `litmus-packages/runtimes/file-dropped-in-a-lock-block.reject.json` |
 | `std.io.print` | `litmus-packages/runtimes/print-after-the-lock-block.accept.json`, `litmus-packages/runtimes/print-in-a-lock-block.reject.json`, `litmus-packages/runtimes/print-without-suspend.reject.json` |
 | `text.debug.late` | `litmus-packages/runtimes/debug-in-a-lock-block.accept.json` |
 | `std.io.ready` | `litmus-packages/runtimes/wait-for-a-descriptor-without-host.reject.json`, `litmus-packages/runtimes/wait-for-a-descriptor.accept.json` |
@@ -196,9 +201,20 @@ Nothing here is built. On 2026-12-26 I ran programs on today's compiler with sta
 A model of the simulator in Rust, with a bank whose server crashes between two writes, found the planted bug in 363 of 1,000 runs. They
 covered about 15 simulated hours and took 0.11 s.
 
-For `debug!`, C programs on Linux wrote to a pipe that nobody read, a socket and a stopped terminal. The caller went on after one second each time, the next calls took no time, and the
-program could end while its helper thread was stuck. A line took 0.4 µs directly, 0.5 µs through the queue without waiting, and 22 µs through the queue with the wait. The same trial for macOS and
-Windows is written and hasn't run yet.
+For `debug!`, C programs ran on Linux, macOS 26 and Windows Server 2025. Each wrote 1 or 20 lines and then ended: by returning, by `abort`, by a crash or by a full stack. That was done 100 times each, 25 times on Windows:
+
+| | Lines lost |
+|---|---|
+| queue, and nothing at the end | up to all of them |
+| queue, and the end waits for it | none |
+
+With a pipe that nobody read, a program wrote 20,000 lines. The first call took 10 to 120 µs, to start the helper, and all of them 0.13 to 0.2 µs on average. 11,807 lines were dropped, and the program ended after one second. The queue had 8,192 places.
+
+The direct ways failed on macOS and Windows. On macOS (15 and 26), a write still blocked after the pipe was opened again with `O_NONBLOCK`, and on a socket also with `MSG_DONTWAIT`. Windows refused to open a pipe
+again, and its mode `PIPE_NOWAIT` also changed the pipe for its other users.
+
+A program has to be able to end while its helper is stuck and another process holds the reading end. It did, at once: on Linux, on macOS with both kinds of processor and on Windows, with a pipe and a terminal or console, and in
+every way of ending that was tried.
 
 The I/O numbers are from C programs on a Linux 6.18 virtual machine. A server for 64-byte messages had 16 and 1,000 connections on the same machine.
 What crates take from Tokio was counted by names in their source.
@@ -250,5 +266,7 @@ The build, after step 4 of RFC 0150 and after RFC 0019:
 3. `sim::check`, and from then on std's tests of 2 run in it.
 4. io_uring, `receive` and `read_many`.
 5. Processes, signals and the rest of the table.
+
+The tests of 2 have a driver and a helper thread that hold each closing back, and cancel the fiber before it and meanwhile. Each descriptor must be closed once, and its number not used for anything new before that.
 
 Each driver is compared with the others at the same number of operations in flight, for reads, writes and connections. The slowest 1% and the memory that is kept count as much as the average, also when readers are slow, when shared buffers run out, and when all helper threads are busy.

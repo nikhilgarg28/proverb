@@ -86,6 +86,20 @@ Leaving a group cancels what still runs and waits for it. `g.wait()` lets the fi
 cancelled each time, which shows in the first run. If groups waited instead, a forgotten cancel would hang the program, and only
 when the error happens. The other side of it: a server whose `accept` fails leaves its block, and its open connections are cancelled. If they should finish, it calls `g.wait()` on that way out too. The compiler can't warn of a missing `g.wait()`, since it doesn't know what a group is.
 
+The locals of a block go before its end, so a value that is opened in the group's block is dropped while the fibers still run. Its `drop` may use them, to say goodbye through a fiber that writes, for example. If it waits for a
+fiber that only ends when it is cancelled, it has to be opened before the group:
+
+```proverb-loose
+let s = Session::open(..);            // its `drop` waits until the fiber below is gone
+using fiber::group() as mut g {
+    g.spawn(..).or_abort();
+    let n = inbox.recv()?;            // on this way out too: first the group ends, then `s`
+    ..
+}
+```
+
+Cancelling before the locals are dropped would help the second kind of value and break the first. With this order the program can choose, by where it opens the value.
+
 ### What a block needs and holds
 
 A group's exit waits, and today an exit can need nothing but what the scope itself gave. So a scope states two more things, as types:
@@ -169,7 +183,11 @@ blocks of `Mutex` and `RwLock` come with a promise. The entry isn't a complete l
 With RFC 0049 a `drop` lists what it borrows. That may be `&mut Suspend`, so a connection can say goodbye when it goes out of scope. Its owner then can't drop it
 in a lock block, and the signature of every function that drops one says that it may wait.
 
-std doesn't use this where cleanup can fail and that matters. A buffered writer has to be ended by `w.finish()?`.
+In a fiber that was cancelled, a wait in a `drop` ends at once with an error, as everywhere else. A goodbye that should still be tried goes into a `using shield(d)`. Shielding every `drop` would keep a cancelled fiber alive for as long as anybody's cleanup likes to wait.
+
+Closing a file or a connection is different, since it can't be left undone: the caller has no handle any more. It doesn't report a request, and returns when the system has closed the thing (`std.io.close` in 0151).
+
+std doesn't use a `drop` where cleanup can fail and that matters. A buffered writer has to be ended by `w.finish()?`.
 
 ## Rules
 
@@ -182,7 +200,7 @@ std doesn't use this where cleanup can fail and that matters. A buffered writer 
 | `fiber.run` | `litmus-packages/fibers/fiber-on-its-starters-thread.accept.json`, `litmus-packages/fibers/one-function-for-both.accept.json`, `litmus-packages/fibers/run-without-suspend.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
 | `fiber.schedule` | `litmus-packages/fibers/spawn-without-a-scheduler.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
 | `fiber.spawn` | `litmus-packages/fibers/fiber-asks-for-a-root.reject.json`, `litmus-packages/fibers/fiber-asks-for-its-starters-thread.reject.json`, `litmus-packages/fibers/fiber-forgotten.reject.json`, `litmus-packages/fibers/fiber-handle-to-a-thread.reject.json`, `litmus-packages/fibers/fiber-on-its-starters-thread.accept.json`, `litmus-packages/fibers/spawn-without-a-scheduler.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
-| `fiber.group` | `litmus-packages/fibers/first-answer-wins.accept.json`, `litmus-packages/fibers/group-handle-leaves.reject.json`, `litmus-packages/fibers/group-over-lent-data.accept.json`, `litmus-packages/fibers/group-result-that-must-be-used.reject.json`, `litmus-packages/fibers/group.accept.json`, `litmus-packages/fibers/scoped-group-handle-leaves.reject.json` |
+| `fiber.group` | `litmus-packages/fibers/first-answer-wins.accept.json`, `litmus-packages/fibers/group-handle-leaves.reject.json`, `litmus-packages/fibers/group-over-lent-data.accept.json`, `litmus-packages/fibers/group-result-that-must-be-used.reject.json`, `litmus-packages/fibers/group.accept.json`, `litmus-packages/fibers/scoped-group-handle-leaves.reject.json`, `litmus-packages/fibers/value-opened-before-its-group.accept.json` |
 | `fiber.pool` | `litmus-packages/fibers/pool-fiber-asks-for-its-thread.reject.json`, `litmus-packages/fibers/pool-job-shares-without-a-lock.reject.json`, `litmus-packages/fibers/pool.accept.json` |
 | `fiber.memory` | `litmus-packages/fibers/deep-calls-that-wait.accept.json` |
 | `fiber.local` | `litmus-packages/fibers/pool-job-shares-without-a-lock.reject.json`, `litmus-packages/fibers/set-while-open.reject.json`, `litmus-packages/fibers/shared-by-the-fibers-of-a-thread.accept.json`, `litmus-packages/fibers/wait-with-shared-data-open.reject.json` |
@@ -193,7 +211,7 @@ std doesn't use this where cleanup can fail and that matters. A buffered writer 
 | `cancel.abort` | `litmus-packages/fibers/end-the-process-if-stuck.accept.json`, `litmus-packages/fibers/end-the-process-unmarked.reject.json` |
 | `select.source` | `litmus-packages/fibers/join-with-a-limit.accept.json`, `litmus-packages/fibers/own-source.accept.json`, `litmus-packages/fibers/select-after-the-senders-are-gone.accept.json`, `litmus-packages/fibers/select-on-a-number.reject.json`, `litmus-packages/fibers/select.accept.json` |
 | `select.first` | `litmus-packages/fibers/first-answer-wins.accept.json`, `litmus-packages/fibers/own-source.accept.json`, `litmus-packages/fibers/select-after-the-senders-are-gone.accept.json`, `litmus-packages/fibers/select-without-suspend.reject.json`, `litmus-packages/fibers/select.accept.json` |
-| `drop.waits` | `litmus-packages/fibers/drop-that-waits-in-a-lock-block.reject.json`, `litmus-packages/fibers/drop-that-waits.accept.json`, `litmus-packages/fibers/writer-not-finished.reject.json` |
+| `drop.waits` | `litmus-packages/fibers/drop-that-waits-in-a-lock-block.reject.json`, `litmus-packages/fibers/drop-that-waits.accept.json`, `litmus-packages/fibers/value-opened-before-its-group.accept.json`, `litmus-packages/fibers/writer-not-finished.reject.json` |
 | `ops.using.needs` | `litmus-packages/fibers/block-that-waits-holding-suspend.reject.json`, `litmus-packages/fibers/scope-exit-without-what-it-needs.reject.json`, `litmus-packages/fibers/scope-whose-exit-waits.accept.json` |
 
 `suspend.where`, `fiber.memory` and `cancel.thread` have no refused example. They say what a wait does, how much memory a fiber takes, and when a call returns.

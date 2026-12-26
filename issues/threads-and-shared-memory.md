@@ -86,3 +86,12 @@ The owner hasn't seen these before:
 28. Nobody stays asleep in a `lock_when` while the lock is free and the condition holds.
 29. Two threads may have each other's handles, and then neither is ever joined. The earlier text said that only a thread
     with its own handle could be left when `main` returns.
+
+### 2026-12-26, from the second reader's second look
+
+The owner hasn't seen these before. 32 and 33 replace a part of 25 to 27:
+
+30. A step that only loads may assume of an old write's deposit only what can be copied, and not that the whole deposit is still there.
+31. A dropped `Arc`, `Mutex` or `Receiver` drops its value only where that value's `drop` gives nothing. Otherwise the handle is linear.
+32. `Arc`, `Weak` and `Sender` test their count whenever it is raised, and the process ends at half of what it can hold.
+33. `Global` names its whole storage, `Storage`, and not only a second part of it. An array or a struct of handles has the storage of each part in its place.

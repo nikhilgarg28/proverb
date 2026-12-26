@@ -67,3 +67,13 @@ The owner answered two more questions:
 
 Settled while writing it down, and not asked: a call waits for its own line, for at most that second, and doesn't only leave it in the queue. Otherwise the last
 lines before a crash are lost (199 of 200 runs in a trial). The limit also holds for the messages of assertions and of `abort`.
+
+### 2026-12-26, from the second reader's second look
+
+A call of `debug!` doesn't wait at all any more. It leaves its line to the system or the queue, as the owner had suggested. A fiber that waits for its line would keep all fibers of its thread waiting. The lines before a
+crash aren't lost either, because the end of a program waits for the queue, for at most a second. In a trial on Linux, macOS and Windows no line was lost.
+
+The owner hasn't seen these before:
+
+21. On macOS and Windows a line of `debug!` may come after one that was printed later in another way.
+22. Closing a file or a connection doesn't report a request to stop, and gives no error.

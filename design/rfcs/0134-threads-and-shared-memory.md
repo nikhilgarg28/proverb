@@ -128,9 +128,11 @@ self.state.swap(0, Relaxed)      // error in the lock's own proof: nothing carri
 
 Whoever writes a lock-free structure proves this once. Whoever uses it sees no proofs. For an `Atomic<u64>` on its own there is nothing to move, and every order is accepted. A new owner of an `Arc` gets a claim, but one that tells its thread nothing new, since the thread was already lent an owner's. So `Arc::clone` is `Relaxed`. Whoever gives an owner's claim up needs a release, and the last one an acquire. `Weak::upgrade` needs an acquire as well, since a `Weak` has no right to the value.
 
-The two counts of an `Arc` can't overflow, so `clone` doesn't test for it. Each handle takes the bytes of an address, and no handle can be forgotten without being dropped. Rust has to test, because `mem::forget` is safe there.
+An `Arc` may be dropped where its value may, unless the value's `drop` gives something back (RFC 0049). Only the last of several owners drops the value, and which one that is isn't known before. So each owner of such a value calls `into_inner`, as with a linear one, and one of them gets it.
 
-A step that only loads may see an old value, whose claim somebody has taken since. It can still learn from it what stays true for good. That is sound because a thread can't have both: a claim that rules the old value out reached it from whoever took that value's claim away, through a release and an acquire. After that the thread can't read the old value any more. The proof has to hold for every claim that may lie with the value, so a place that goes from A to B and back to A is covered. A `store` over a claim that owns nothing takes nothing out of the books: the claim stays there, and nobody has it.
+`clone` and whatever else makes one more handle test the count that they have raised, as Rust's do. At half of what it can hold the process ends, as with a full stack. A program with so many handles would need more memory than there is, mostly. But that is an argument about every place where a handle can be, and about every optimization that could leave one out. The test costs one comparison and needs neither.
+
+A step that only loads may see an old value, whose claim somebody has taken since. So its proof can't use that claim as a whole. What it can use is the part of the claim that may be copied. That says what stays true for good, such as that a value was written once and never changes. It stays in the books when the rest is taken, so it fits everything that anyone has later. The proof has to hold for every claim that may lie with the value, so a place that goes from A to B and back to A is covered. A `store` over a claim that owns nothing takes nothing out of the books: the claim stays there, and nobody has it.
 
 A Corp also proves that whatever lies with an atomic can still be taken by somebody. Otherwise a thread could leave a value that must not be lost there, together with the last right to get at it.
 
@@ -220,7 +222,7 @@ static DEPTH: ThreadLocal<u32> = 0;                 // one for each thread
 ```
 
 What is written is the starting value. The static is a handle to storage that the program always has, so nothing is allocated and no
-code runs before `main`. Using one needs `&Globals`. Any number of threads may use it at once, and it is only ever lent with `&`. So `LOG.lock()` works, and `LOG.into_inner()`, which would end the lock, is an error. `static mut` stays as RFC 0128 has it, and its `acquire` becomes an atomic step.
+code runs before `main`. In an array or a struct of locks each lock has its own storage, with its state beside its value, and the static is an array or a struct of handles. Using one needs `&Globals`. Any number of threads may use it at once, and it is only ever lent with `&`. So `LOG.lock()` works, and `LOG.into_inner()`, which would end the lock, is an error. `static mut` stays as RFC 0128 has it, and its `acquire` becomes an atomic step.
 
 The function of a `Lazy` has no `needs`. If it could use globals, it could wait for itself, or two of them for each other. A value that
 is loaded from a file or takes a permission to make goes into a `Once`, which `main` sets.
@@ -264,8 +266,8 @@ table.
 | `perm.root.spawn` | `litmus-packages/threads/spawn-and-join.accept.json`, `litmus-packages/threads/spawn-without-the-right.reject.json` |
 | `perm.root.deadlock` | `litmus-packages/threads/guard-without-deadlock.reject.json`, `litmus-packages/threads/guard.accept.json` |
 | `perm.root.duplicate` | `litmus-packages/threads/duplicate-of-a-shared-loan.reject.json`, `litmus-packages/threads/job-owns-a-duplicate.accept.json` |
-| `static.shared` | `litmus-packages/threads/second-handle-to-a-storage.reject.json`, `litmus-packages/threads/static-atomic.accept.json`, `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-lock-moved-out.reject.json`, `litmus-packages/threads/static-of-another-handle.reject.json` |
-| `static.shared.globals` | `litmus-packages/threads/static-atomic-unmarked.reject.json`, `litmus-packages/threads/static-atomic.accept.json` |
+| `static.shared` | `litmus-packages/threads/second-handle-to-a-storage.reject.json`, `litmus-packages/threads/static-array-of-locks.accept.json`, `litmus-packages/threads/static-atomic.accept.json`, `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-lock-moved-out.reject.json`, `litmus-packages/threads/static-of-another-handle.reject.json`, `litmus-packages/threads/static-storage-of-ones-own-form.reject.json` |
+| `static.shared.globals` | `litmus-packages/threads/static-array-of-locks.accept.json`, `litmus-packages/threads/static-atomic-unmarked.reject.json`, `litmus-packages/threads/static-atomic.accept.json` |
 | `static.shared.class` | `litmus-packages/threads/static-holds-a-permission.reject.json`, `litmus-packages/threads/static-holds-a-thread.reject.json`, `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-of-a-local-handle.reject.json`, `litmus-packages/threads/static-with-a-way-to-an-abort.reject.json` |
 | `static.mut.shared` | `litmus-packages/threads/static-mut-from-two-threads.accept.json`, `litmus-packages/threads/static-mut-held-elsewhere.reject.json` |
 | `static.lazy` | `litmus-packages/threads/lazy-that-reads-a-global.reject.json`, `litmus-packages/threads/lazy-without-suspend.reject.json`, `litmus-packages/threads/lazy.accept.json` |
@@ -276,7 +278,7 @@ table.
 | `std.lock.block` | `litmus-packages/threads/lock-block.accept.json`, `litmus-packages/threads/lock-in-a-lock-block.reject.json`, `litmus-packages/threads/lock-in-a-try-lock-block.reject.json`, `litmus-packages/threads/wait-in-a-lock-block.reject.json` |
 | `std.lock.guard` | `litmus-packages/threads/guard-not-released.reject.json`, `litmus-packages/threads/guard-without-deadlock.reject.json`, `litmus-packages/threads/guard.accept.json` |
 | `std.lock.order` | `litmus-packages/threads/inner-lock-first.reject.json`, `litmus-packages/threads/inner-lock-of-the-owner.accept.json`, `litmus-packages/threads/links-of-one-type.reject.json`, `litmus-packages/threads/order-of-a-part-and-its-whole.accept.json`, `litmus-packages/threads/order-that-a-bound-does-not-state.reject.json`, `litmus-packages/threads/order-that-a-field-states.accept.json`, `litmus-packages/threads/orders-both-ways.reject.json`, `litmus-packages/threads/two-locks-in-one-step.accept.json`, `litmus-packages/threads/two-locks-that-may-be-one.reject.json` |
-| `std.sync.own` | `litmus-packages/threads/last-owner-gets-the-value.accept.json`, `litmus-packages/threads/shared-value-lost.reject.json` |
+| `std.sync.own` | `litmus-packages/threads/last-owner-ends-a-value-that-gives-something.accept.json`, `litmus-packages/threads/last-owner-gets-the-value.accept.json`, `litmus-packages/threads/receiver-of-values-that-give-something.reject.json`, `litmus-packages/threads/shared-value-lost.reject.json`, `litmus-packages/threads/shared-value-that-gives-something-dropped.reject.json` |
 | `asm.instr.atomic` | `litmus-packages/threads/asm-exchange.accept.json`, `litmus-packages/threads/asm-exclusive-pair.reject.json`, `litmus-packages/threads/asm-half-of-an-atomic.reject.json` |
 
 `mach.thread`, `mach.race`, `corp.apart`, `mach.atomic.step` and `mach.atomic.size` are about the machine model and the proofs of a Corp. The programs above reach only a part of them. `mach.thread` refuses nothing: it says what runs. What refuses a step with too weak an order, a lock of two flags, or a Corp whose stakes collide is the proof of that Corp. Those examples are programs in Core's own form, and come with the Lean model.
@@ -294,6 +296,10 @@ take the place of std's types. They test whether the types and permissions refus
 | the same lock blocks with `q.*`, and `[n]<t> \|x\| ..` | not run: neither is built. The form for closures was added to a copy of the parser. The 6,109 programs and tests in the repository then give the same trees and messages as before |
 | a `Vec` freed by its owner's `drop` | runs with the default allocator, refused with another |
 
+The rule for loads was too generous at first: it let a proof assume that the whole claim of an old write is still there. A small proof in Lean, without axioms, now shows for any Corp and any number of steps that what may be copied stays valid beside every claim that a thread can have later, and has an example in which the rest doesn't. It treats one order of all steps. PR 260 has the same fact for the graphs of C++20, where each thread sees steps in an order of its own.
+
+For the counts of an `Arc` I ran every order of the steps of three threads that clone, downgrade, upgrade and drop, with counts that hold up to 7 and end the process at 4. No handle was wrong in 429,644 states. Without the test, a value was dropped while 8 owners were left.
+
 Not tried: the check for circles, `Send` and the shared statics, which need the compiler, and every proof about atomic steps.
 
 For atomic steps there is a Lean spike (PR 260). It proves that threads whose claims fit together have no race. Of the hardware this
@@ -302,7 +308,7 @@ stack without locks, and two ways to free memory that others may still read. Tho
 that C++20 states less strictly, and the proofs have to be looked at again for `mach.thread`. Some parts of `mach.atomic.step` go beyond the spike. They are proved in the model before anything is built on them, each with its hard case:
 
 - A stake that tells its thread nothing new needs no order. The case: one thread clones an `Arc`, another drops the last-but-one handle, and a third upgrades a `Weak`.
-- A load may see an older write, whose deposit is gone, and a place may hold an earlier value again.
+- A load may see an older write, whose deposit is gone, and a place may hold an earlier value again. The case: one thread publishes a value, a second one takes its claim and publishes the value again with another claim, and a third one reads the first write only then. A `compare_exchange` that fails is such a load.
 - A `store` may cover a deposit that owns nothing, which stays in the books. The case: a sole owner then goes back to plain accesses while another thread still has a stake that lets it observe the place.
 - A sole owner may use plain accesses. The spike is a model on its own, and isn't connected to Core.
 
@@ -335,7 +341,7 @@ New trust, each with a contract in the source:
 - `std::sync`: that the operating system's wait and wake do what they say. The locks themselves are proved.
 - `static mut` (`trusted.statics`) for several threads, and `ThreadLocal`: that a thread's storage is found by no other thread, and that its value is dropped once, when the thread ends.
 - An implementation of `Global` outside std: that its handle is all that reaches the storage, that it is the same each time, and that zero bytes are a good first state.
-- `Arc`, `Weak` and channels: that their counts can't overflow.
+- `Arc`, `Weak` and channels: that a process has fewer threads than half of what a count can hold, so that a count which is tested right after each step up never wraps.
 - `trusted.lifetimes` for several threads: that a loan has ended only after every thread that used it has.
 
 The Lean model gets threads, the condition `corp.apart`, and the theorem that a checked program has no race, before the
@@ -384,6 +390,8 @@ The build, each step with its Lean part first:
 5. `Mutex`, `lock_in` and the check of `MayLock`.
 6. Shared statics, `Once`, `Lazy` and `ThreadLocal`.
 7. Atomic instructions in asm.
+
+Step 3 starts with the proof of `mach.atomic.step` in the model, for `Relaxed` steps that take too. Step 6 checks the offsets of an array of two locks, and of a struct whose parts have different alignments, on every backend.
 
 Steps 2 and 3 are measured for compile time on std and the LevelDB port. Each lock and counter of std is also run
 under many random schedules on x86-64 and aarch64. Locks are measured with many threads that want them, `lock_in` inside a wanted lock and `lock_when` with many waiters included, by the slowest 1% and not only the average.

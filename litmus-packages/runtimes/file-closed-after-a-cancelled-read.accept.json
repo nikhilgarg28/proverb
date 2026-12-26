@@ -1,0 +1,13 @@
+{
+  "question": "Is a file closed when the read of a cancelled fiber fails?",
+  "spec": [
+    "std.io.close"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fs::File;\nuse std::io::IoError;\n\nfn first(name: &str) -> Result<u8, IoError> needs(&Fs, &mut Suspend) {\n    let f = File::open(&name)?;\n    let mut buf = [0u8; 1];\n    let _ = f.read_at(&mut buf[..], 0)?;       // `Err(IoError::Cancelled)` leaves here, and closes `f` all the same\n    Ok(buf[0])\n}\n"
+  }
+}

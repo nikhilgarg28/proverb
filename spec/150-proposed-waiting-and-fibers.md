@@ -133,6 +133,11 @@ them. `g.wait()` waits for them without cancelling, so a block whose fibers shou
 with it. `g.cancel()` cancels them and does not wait. What is started after that is cancelled from
 the start. A group and its handles are not `Send`.
 
+The locals of the block are dropped before that, as those of every block are
+(`values.drop.order`), while its fibers still run. So a `drop` that waits for one of them, where
+that one ends only when it is cancelled, waits forever. A value with such a `drop` belongs before
+the block. Then it is dropped after the group has ended, on every way out.
+
 `fiber::scoped_group<k>()` is a group whose jobs may use what is lent for a lifetime `k`, as that
 of `spawn_scoped<k>` may (`thread.scoped`). `k` may occur in the types of its jobs and results.
 Its handles are `ScopedFiber<g, R>` too, with the key `g` of the group's own block and not `k`, so
@@ -217,12 +222,12 @@ gives an error for a request took nothing, sent nothing and moved no byte. A wai
 only when its operation has ended in one of the two ways. A function that waits more than once,
 such as `write_all`, may have done a part of its work before.
 
-`lock`, `acquire` of a `Mutex`, `join`, `g.wait()` and the exit of a group do not report it, and
-wait on. A lock block is short, since nothing in it waits, and `acquire` shows `&Deadlock`. The
-other three wait for something that has to be taken or ended in any case, and `join` may be for
-one that nobody cancelled. A program that does not want to wait longer than some time for a thread
-or a fiber waits with `select` for its handle or a timer first, and may cancel it then. The `join`
-after that still takes as long as the other one needs to end.
+`lock`, `acquire` of a `Mutex`, `join`, `g.wait()`, the exit of a group and what closes something
+(`std.io.close`) do not report it, and wait on. A lock block is short, since nothing in it waits,
+and `acquire` shows `&Deadlock`. The others wait for something that has to be taken or ended in
+any case, and `join` may be for one that nobody cancelled. A program that does not want to wait
+longer than some time for a thread or a fiber waits with `select` for its handle or a timer first,
+and may cancel it then. The `join` after that still takes as long as the other one needs to end.
 
 r[cancel.thread]
 A wait of a thread outside a fiber reports a request as soon as one in a fiber does, also when it
@@ -302,7 +307,14 @@ being taken.
 
 r[drop.waits]
 A `drop` may list `&mut Suspend` in its `NeedsMut` (RFC 0049). A value with such a `drop` cannot
-go out of scope where its function cannot wait, a lock block included. In std a type whose cleanup
+go out of scope where its function cannot wait, a lock block included.
+
+A wait in a `drop` is a wait like any other. In a fiber that was cancelled, one that can report
+the request does so at once (`cancel.report`), and nothing shields a `drop` from that. So one that
+wants to send a last message uses a `shield`, which has a limit of time, and one that only closes
+something needs none (`std.io.close`).
+
+In std a type whose cleanup
 can fail with an error that matters has no such `drop`. It is linear, and is ended by a function
 that gives the error, as a buffered writer is by `finish(self) -> Result<(), IoError>`.
 

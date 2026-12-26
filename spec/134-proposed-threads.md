@@ -75,11 +75,19 @@ place in the same step that leaves something of value there.
 
 An atomic step at `l` uses a claim to a stake `x` that allows it. The claim is given to the step,
 or only lent to it with `&`. The caller proves what follows for every value `v` of the location's
-type and every deposit `d` with `brings(l, v, d)` that is valid together with `x`. It may assume
-nothing else of the value there, and nothing of the value at another such location. `d` is the
-deposit of the write whose value the step sees. For a step that only loads this may be an older
-write than the last one, whose deposit has been taken since, so the proof covers that case as
-well, and the one where a value has come back to a place that held it before.
+type and every deposit `d` with `brings(l, v, d)` that *fits* `x`. It may assume nothing else of
+the value there, and nothing of the value at another such location. `d` is the deposit of the
+write whose value the step sees.
+
+- For a step that writes, `d` fits when it is valid together with `x`.
+- For a step that only loads, such as a `compare_exchange` that fails, `d` fits when its *copyable
+  part* is valid together with `x`. This is the part of `d` that is equal to itself joined with
+  itself. The step may see an older write than the last one, whose deposit has been taken since,
+  or a value that has come back to a place that held it before. What was copyable in the books
+  stays valid beside them, since every exchange keeps them for every rest. Of the other parts of
+  `d` nothing like that is known.
+
+What follows is made of these exchanges:
 
 - Before the step, an exchange that the Corp allows (`corp.trait`) makes of `x` a part that is
   *kept* and a part that is *sent*. Of a claim that is only lent, all is kept.
@@ -89,7 +97,7 @@ well, and the one where a value has come back to a place that held it before.
   any more, so the caller proves that `d` owns nothing. In the books `d` stays valid beside all
   other stakes, as something that nobody has.
 - A step that only loads sends nothing and leaves `d` as it is. What it takes is a copy of the
-  part of `d` that is equal to itself joined with itself.
+  copyable part of `d`.
 - The caller then has a claim to what is kept, joined with what is taken. If its claim was only
   lent, it gets a new one, to what is taken.
 
@@ -102,8 +110,8 @@ What the threads pass on this way needs an order:
   where what is taken can be used, in a step or in a proof, only after a `fence` with one of these
   orders by the same thread.
 - What is taken needs no order if it says nothing that `x` does not. That is so when, joined with
-  `x`, it allows only what `x` allows, and each stake that may lie at another location of the Corp
-  and is valid together with `x` is valid together with both. So `Arc::clone`, which is lent one
+  `x`, it allows only what `x` allows, and each stake that is valid together with `x` and some
+  deposit at `l` is valid together with `x` and what is taken. So `Arc::clone`, which is lent one
   owner's claim and takes another one, is `Relaxed`.
 - What goes from `d` straight to `d2` needs no order.
 
@@ -283,9 +291,9 @@ a constant of the type `Global::Start`:
 
 ```proverb
 trait Global {
-    type Start;                                                  // what is written after `=`
-    type State;                                                  // what else it needs, as a lock does
-    fn at(place: Ptr<Stored<Self::Start, Self::State>>) -> Self; // the handle to its storage
+    type Start;                                 // what is written after `=`
+    type Storage;                               // where it is kept
+    fn at(place: Ptr<Self::Storage>) -> Self;   // the handle to its storage
 }
 #[repr(C)] struct Stored<S, T> { start: S, state: T }
 
@@ -293,23 +301,30 @@ static NEXT: Atomic<u64> = 0;
 static LOG: Mutex<Log> = Log { lines: 0 };
 static CONFIG: Once<Config> = Unset;
 static STATS: Stats = Stats { hits: 0, misses: 0 };     // each field is an `Atomic<u64>`
+static SLOTS: [Mutex<Log>; 2] = [Log { lines: 0 }, Log { lines: 0 }];
 ```
 
-The storage is a `Stored`, whose `start` has the written value and whose `state` has only zero
-bytes at first. It exists for the whole run, at one address, and nothing is allocated. (Each
-machine of a simulation has its own, `sim.world`.) No code runs before `main` or at exit.
+An `impl` of `Global` has a `Stored<Start, T>` for some `T` as its `Storage`, or it is an error.
+Its `start` has the written value at first. Its `state` is for what else the type needs, as a lock
+does, and has only zero bytes at first. The storage exists for the whole run, at one address, and
+nothing is allocated. (Each machine of a simulation has its own, `sim.world`.) No code runs before
+`main` or at exit.
+
+A struct, a tuple or an array that has parts, all of which implement `Global`, does so too. Its
+`Start` and its `Storage` are a struct, a tuple or an array of those of the parts, and its handle
+has the handle of each part, made from the address of that part's storage. So the storage of
+`SLOTS` is a `[Stored<Log, T>; 2]`, where each lock lies beside its own value.
 
 `NAME` is the handle. It never changes, so `types.borrow.still` holds of it, and any number of
 threads may use it at once. As with every static that is not `static mut`, it can only be lent
 with `&`. So `LOG.lock()` works any number of times, and `LOG.into_inner()` and `LOG.get_mut()`
-are errors. A struct, a tuple or an array that has parts, all of which implement `Global`, does so
-too. Its `Start` and its `State` have those of the parts.
+are errors.
 
 Only the use of a static calls `at`, as only `using` calls `enter` (`ops.using.only`). `at` has no
 `needs` and only works out the handle from the address, so every use gives the same one. An
 implementation outside std is `trusted` for three claims: that its handle is all that reaches the
 storage, that two calls of `at` for one place give one handle, and that zero bytes are a good
-`State`.
+`state`.
 
 r[static.shared.globals]
 Code that names a static of such a type needs `&Globals`, as `acquire` of a `static mut` does. A
@@ -511,14 +526,20 @@ the value back in an `Err` when there is no memory.
   the one that is last.
 - `Mutex<T>` and `Atomic<T>` have `into_inner(self) -> T` and `get_mut(&mut self)`. Whoever has
   the handle by `&mut` is the only one who can reach the value, so neither waits.
-- Each of these handles may be dropped where a `T` may be, with the permissions that dropping a
-  `T` needs, and is linear where `T` is. The last `Arc` drops the value. A `Weak<T>` and a
-  `Sender<T>` may always be dropped.
-- The counts of these handles never overflow, and nothing tests for it. A count is as wide as an
-  address, each handle takes the bytes of one, and those are used again only when the handle was
-  dropped. So there are never as many as a count can hold. std has this as one trusted claim.
-- A `Receiver<T>` drops the messages that nobody took. `close(self, f)` calls `f` with each of
-  them instead, which is the way for a linear `T`.
+- Each of these handles implements `Drop` where `T: Drop<Gives = ()>` holds, as a container does
+  (`mem.containers.drop`), and its `drop` borrows what that of a `T` borrows. The `drop` of the
+  last `Arc` drops the value. Where `T` is linear, or its `drop` gives something, the handle is
+  linear. No signature could say otherwise what a `drop` gives of which only the last one of
+  several drops a value. Then each owner calls `into_inner`, and one of them gets the value. A
+  `Weak<T>` and a `Sender<T>` may always be dropped.
+- Whatever makes one more of these handles tests the count that it has raised. At half of what the
+  count can hold the process ends, as when a thread has used up its stack, and no signature says
+  so. Between a step and its test each other thread can raise the count only once, and there are
+  fewer threads than the other half, since each has a stack. That is std's one trusted claim
+  here. So no count ever wraps, wherever the handles are kept and whatever a backend leaves out.
+- A `Receiver<T>` drops the messages that nobody took, however many there are, so the same holds
+  of it. `close(self, f)` calls `f` with each of them instead, which is the way for every other
+  `T`.
 
 ## Atomic instructions in asm
 
