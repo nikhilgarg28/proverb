@@ -8,6 +8,6 @@
   "rfc": "0066",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::any::Some as Hidden;\n\ntrait Show {}\nstruct Num {}\nimpl Show for Num {}\n\nfn one() -> std::any::Some<|S: Show| -> S> { Num {} }\nfn two() -> Hidden<|S: Show| -> S> { one() }\nfn three() -> Option<Some<|S: Show| -> S>> { Some(two()) }\n"
+    "app/main.prvb": "use std::any;\nuse std::any::Some as Hidden;\n\ntrait Show {}\nstruct Num {}\nimpl Show for Num {}\n\nfn one() -> any::Some<|S: Show| -> S> { Num {} }\nfn two() -> Hidden<|S: Show| -> S> { one() }\nfn three() -> Option<Some<|S: Show| -> S>> { Some(two()) }\n"
   }
 }
