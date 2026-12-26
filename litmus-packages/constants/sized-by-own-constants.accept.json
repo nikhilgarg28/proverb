@@ -1,0 +1,13 @@
+{
+  "question": "May the fields of a struct have lengths that are constants of the struct?",
+  "spec": [
+    "const.eval.order",
+    "types.array"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Page { header: [u8; Page::HEADER], body: [u8; Page::BODY] }\nimpl Page {\n    const SIZE: usize = 4096;\n    const HEADER: usize = 16;\n    const BODY: usize = Page::SIZE - Page::HEADER;\n}\nfn main() -> u32 { if size_of<Page>() == Page::SIZE { 0 } else { 1 } }\n"
+  }
+}

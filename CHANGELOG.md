@@ -5,6 +5,20 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### Following a type to its value (RFC 0148, accepted, not on main yet)
+
+- `x.*` is the value that a `Box`, `Ref`, `RefMut`, `Vec` or `Static` leads to, and any type can
+  implement `Deref` to do the same (`ops.deref`, `ops.deref.trait`). The prefix `*x` goes.
+- `&x` lends `x` itself. A dot and an index follow one type by themselves, as in Zig
+  (`ops.deref.explicit`, `ops.deref.dot`, `ops.deref.index`).
+
+### Constants (RFC 0138, accepted, partly on main)
+
+- A `const` follows the same rules in a module, a function, an `impl` and a trait. A type and a contract may
+  name one, and its value may use operators, `if`, `size_of`, fields and `len()`
+  (`const.item`, `const.expr`, `const.trait`, `types.arg.const`).
+- A text constant is `const NAME: Static<str> = "north";`, passed as `&NAME.*`.
+
 ### Named allocators (RFC 0139, accepted, not built)
 
 - `Malloc`, the C library's allocator, replaces `System` and `Global`, and
@@ -28,6 +42,12 @@ only the current rules; the history lives here.
 - Chapter 4 says that they are sugar for a longer parameter and result list, and
   that `Fungible` is the only extra requirement on an entry. No rule changes. The
   rules that differ are in `issues/contracts-differ-from-parameters.md`.
+- RFC 0135 (accepted, being built) makes five of the rules that differ behave as they do
+  for parameters and results: what a call gives leaves a block, an `if` and a `match`;
+  `final!` is allowed in a result's type; a result list may hold places and values; a
+  function with entries has a function pointer, whose type has the same `needs` and
+  `gives`; and an entry has no condition. `main`
+  keeps taking the root permissions only through `needs`.
 
 ### Tuples of places that carry proofs (RFC 0136, accepted, not built)
 

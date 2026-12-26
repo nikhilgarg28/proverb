@@ -1,0 +1,13 @@
+{
+  "question": "Does a dot follow a computed value, which has no name?",
+  "spec": [
+    "ops.deref.dot"
+  ],
+  "rfc": "0148",
+  "issue": "issues/deref.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn pick<k: Lifetime>(r: Ref<k, Point>, s: Ref<k, Point>) -> Ref<k, Point> needs(&Alive<k>) { if r.y == 0 { s } else { r } }\nfn read<k: Lifetime>(r: Ref<k, Point>, s: Ref<k, Point>) -> u32 needs(&Alive<k>) { pick(r, s).x }\nfn main() {}\n"
+  }
+}
