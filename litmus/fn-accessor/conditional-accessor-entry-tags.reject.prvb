@@ -6,7 +6,7 @@ fn get_or_put<T>(p: &mut Slot<T>, next: T) -> (out: &mut T)
     gives(@(match p { Slot::Full(v) => out === next, Slot::Empty => out === next }),
           @(final!(p) === Slot<T>::Full(final!(out)))) {
     match &mut p {
-        Slot::Full(x) => { next; x }, //~ error[P0312]: no fact in scope proves what this needs
+        Slot::Full(x) => { let _ = next; x }, //~ error[P0312]: no fact in scope proves what this needs
         Slot::Empty => {
             p = Slot::Full(next);
             match &mut p { Slot::Full(v) => v, Slot::Empty => unreachable(_) }
