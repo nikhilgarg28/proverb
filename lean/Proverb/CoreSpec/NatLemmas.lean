@@ -770,6 +770,58 @@ theorem land_lt (w a b : Nat) (ha : Nat.le (Nat.succ a) (pow2' w)) (hb : Nat.le 
     Nat.le (Nat.succ (natLand a b)) (pow2' w) :=
   bitwise_lt _ land_bit _ w a b ha hb
 
+/-- `2h + s` is at most `a` when `h` is at most `a / 2` and `s` at most
+`a % 2`. -/
+theorem halves_le (h s a : Nat) (hh : Nat.le h (natDiv a 2)) (hs : Nat.le s (natMod a 2)) :
+    Nat.le (Nat.add (Nat.mul 2 h) s) a := by
+  have e := div_mod_eq a 2
+  rw [mul_two'] at e
+  rw [two_mul']
+  exact le_trans _ _ _ (add_le_add_right' _ _ s (add_le_add_right' _ _ h hh))
+    (le_trans _ _ _ (add_le_add_right' _ _ s (add_le_add_left' (natDiv a 2) _ _ hh))
+      (le_trans _ _ _ (add_le_add_left' _ _ _ hs) (ge_of_eq' _ _ e)))
+
+/-- A bitwise operation is at most what a choice of its operands is, `g`,
+when each of its bits is at most that operand's, for every fuel. -/
+theorem bitwise_le (f g : Nat → Nat → Nat)
+    (hg : ∀ a b, natDiv (g a b) 2 = g (natDiv a 2) (natDiv b 2))
+    (hf : ∀ a b, Nat.le (f (natMod a 2) (natMod b 2)) (natMod (g a b) 2))
+    (fuel : Nat) : ∀ a b, Nat.le (bitwiseGo f fuel a b) (g a b) := by
+  induction fuel with
+  | zero => intro a b; exact zero_le' _
+  | succ k ih =>
+    intro a b
+    show Nat.le (Bool.rec (motive := fun _ => Nat)
+      (Nat.add (Nat.mul 2 (bitwiseGo f k (natDiv a 2) (natDiv b 2))) (f (natMod a 2) (natMod b 2)))
+      0 (Nat.beq (Nat.add a b) 0)) (g a b)
+    cases Nat.beq (Nat.add a b) 0 with
+    | true => exact zero_le' _
+    | false =>
+      refine halves_le _ _ _ ?_ (hf a b)
+      rw [hg]
+      exact ih _ _
+
+/-- A product of two bits is at most each. -/
+theorem bit_mul_le (p q : Nat) (hp : Nat.le (Nat.succ p) 2) (hq : Nat.le (Nat.succ q) 2) :
+    Nat.le (Nat.mul p q) p ∧ Nat.le (Nat.mul p q) q :=
+  bit_cases p hp (fun p => Nat.le (Nat.mul p q) p ∧ Nat.le (Nat.mul p q) q)
+    (bit_cases q hq (fun q => Nat.le (Nat.mul 0 q) 0 ∧ Nat.le (Nat.mul 0 q) q)
+      ⟨ble_true_le _ _ rfl, ble_true_le _ _ rfl⟩ ⟨ble_true_le _ _ rfl, ble_true_le _ _ rfl⟩)
+    (bit_cases q hq (fun q => Nat.le (Nat.mul 1 q) 1 ∧ Nat.le (Nat.mul 1 q) q)
+      ⟨ble_true_le _ _ rfl, ble_true_le _ _ rfl⟩ ⟨ble_true_le _ _ rfl, ble_true_le _ _ rfl⟩)
+
+/-- `a & b <= a`. -/
+theorem land_le_left (a b : Nat) : Nat.le (natLand a b) a :=
+  have two : Nat.le 1 2 := succ_le_succ' 0 1 (zero_le' 1)
+  bitwise_le _ (fun a _ => a) (fun _ _ => rfl)
+    (fun a b => (bit_mul_le _ _ (mod_lt a 2 two) (mod_lt b 2 two)).1) _ a b
+
+/-- `a & b <= b`. -/
+theorem land_le_right (a b : Nat) : Nat.le (natLand a b) b :=
+  have two : Nat.le 1 2 := succ_le_succ' 0 1 (zero_le' 1)
+  bitwise_le _ (fun _ b => b) (fun _ _ => rfl)
+    (fun a b => (bit_mul_le _ _ (mod_lt a 2 two) (mod_lt b 2 two)).2) _ a b
+
 theorem lor_lt (w a b : Nat) (ha : Nat.le (Nat.succ a) (pow2' w)) (hb : Nat.le (Nat.succ b) (pow2' w)) :
     Nat.le (Nat.succ (natLor a b)) (pow2' w) :=
   bitwise_lt _ lor_bit _ w a b ha hb
@@ -1140,6 +1192,7 @@ theorem bitLength_upper (w : Nat) : ∀ u, Nat.le (Nat.succ u) (pow2' w) →
 
 #export_definitions exported [
   "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le; "Nat.mod_le", mod_le; "Int.fits_of_bounds", fits_of_bounds; "Int.wrap_fits", wrap_fits;
+  "Nat.land_le_left", land_le_left; "Nat.land_le_right", land_le_right;
   "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;
   "Int.land_fits", land_fits; "Int.lor_fits", lor_fits; "Int.xor_fits", xor_fits; "Int.lnot_fits", lnot_fits;
   "Int.fdivNat_fits", fdivNat_fits;

@@ -28,6 +28,7 @@ when it is out of date.
 | [An abort on any thread ends the process, and nothing unwinds](an-abort-ends-the-process.md) | 2026-12-25 08:18Z | `thread.start` (proposed) | — |
 | [An arena owns the allocator its pages come from and gives it back at the end; `finish` ends one that was given no page and `finish_in` one that was, so that page is never lost; `reset` keeps the newest page and the caller's](an-arena-owns-its-page-allocator.md) | 2026-12-26 04:15Z | `mem.alloc.arena` | — |
 | [An allocator's identity is an `Issuer`: `Direct` for a C allocator, `Ledger` for one written in Proverb, `Nobody` for one that never has memory; bytes no longer name their source, only their receipt does](an-issuer-says-who-takes-memory-back.md) | 2026-12-26 04:15Z | `mem.alloc.id`, `mem.alloc.trait`, `heap.bytes` | — |
+| [A run-time `x & y` gives the one fact `r <= x && r <= y`](and-gives-one-fact-bounding-its-result.md) | 2026-12-26 07:09Z, 07:10Z | `ops.result-facts` | — |
 | [An arena takes its pages from any allocator its caller gives it, `Arena<k, B>`; it can start in a page of the caller's, and has a fixed size when `B` never has a page](arenas-take-pages-from-any-allocator.md) | 2026-12-24 01:07Z | `mem.alloc.arena` | — |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
@@ -47,6 +48,7 @@ when it is out of date.
 | [Asm code names its architecture, and `cfg` selects it](asm-names-its-architecture.md) | 2026-12-24 19:32Z | `syntax.asm`, `asm.arch` (proposed) | — |
 | [`asm` is a keyword, and running assembly code needs no permission](asm-needs-no-permission.md) | 2026-12-23 23:05Z | `syntax.asm` (proposed) | — |
 | [Asm code says so where an instruction uses only a part of a number, unless a proof shows that nothing is lost](asm-partial-reads-are-written.md) | 2026-12-24 16:32Z | `asm.reg.read`, `asm.operand` (proposed) | — |
+| [In asm code a pointer in memory has a rule of its own, and `bool` and `char` wait for `transmute`](asm-pointers-in-memory-have-their-own-rule.md) | 2026-12-26 07:14Z | `core.asm.mem.at`, `core.asm.mem.ptr` (proposed) | — |
 | [A register is a place of an ordinary union type, `Unset` or `Set`, with methods that read it as other types](asm-registers-are-unions.md) | 2026-12-24 18:10Z | `asm.reg`, `asm.reg.read` (proposed) | — |
 | [A register that assembly code has not given a value cannot be read until it is written](asm-registers-are-written-before-read.md) | 2026-12-24 04:09Z | `asm.reg.read` (proposed) | — |
 | [In asm code a register is a place with its bare name](asm-registers-have-bare-names.md) | 2026-12-24 19:02Z | `asm.reg` (proposed) | — |
