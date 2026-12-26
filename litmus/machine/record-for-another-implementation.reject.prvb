@@ -1,5 +1,5 @@
 //~ question: Is the record one record when a type's argument picks another implementation of its bound?
-//~ spec: mach.type, core.check.evidence
+//~ spec: mach.type, core.type.written
 //~ rfc: 0166
 
 use foundation::logical::{ModelOf, Snap};

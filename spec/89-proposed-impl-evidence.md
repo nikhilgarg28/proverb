@@ -2,7 +2,8 @@
 
 **Every rule in this chapter is from
 [RFC 0089](../design/rfcs/0089-impl-evidence.md), which is accepted and
-being built.** With the build, `core.check.evidence`
+being built, but for `core.type.written`, which
+[RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md) proposes.** With the build, `core.check.evidence`
 joins chapter 13 beside `core.check.trait`, whose selection paragraph,
 and those of `core.check.call`, `core.check.instance`, `core.check.impl`,
 `core.ty.assoc` and `core.any.construct`, are revised as below;
@@ -54,11 +55,22 @@ An associated type at a receiver other than a type parameter or an
 associated type of one is written `<X as I<B..>>::N[e]`. With `e` naming
 an implementation it normalizes to that implementation's definition of
 `N` at `e`'s arguments; Core normalizes associated types this way only.
-Two types of one declaration are equal only if their evidence names the same
-implementations at equal arguments, and the same type parameter where it names a
-bound; the path of supertraits doesn't matter
-([RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md), proposed; until it
-is built, type equality ignores evidence).
+Type equality ignores evidence.
+
+r[core.type.written]
+A type of the logic that is an argument of a declaration (in `S<T..; t..>`, in a
+call or in evidence) carries, next to what it is to proofs, how it is *written*:
+the exact type ([mach.type](82-proposed-machine-model.md)) of the type as the type
+checker has it, a term of the logic. The written form of a type parameter of the
+logic is a variable that the parameter brings, and a use puts in that of its
+argument. Two such arguments are equal only if they are one type of the logic and
+their written forms are equal terms. So on a 64-bit target `ModelOf<Wrap<usize>>`
+and `ModelOf<Wrap<u64>>` are one type of the logic and two arguments, and the
+evidence for a type follows from its arguments. Elaboration gives the written
+form. The core checks that it is a term of its type and trusts it no further: a
+wrong one can at worst make the core count two types as one that the type checker
+tells apart, both with the same type of the logic there, or refuse a program. A
+type of the logic in any other position has no written form.
 
 ### Where evidence is written
 

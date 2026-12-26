@@ -1,5 +1,5 @@
-//~ question: Is a type one type when its argument gets the bound's implementation in two ways?
-//~ spec: core.check.evidence, mach.type
+//~ question: Is a type one type in functions with other bounds on its argument?
+//~ spec: core.type.written, mach.type
 //~ rfc: 0166
 
 use foundation::logical::Snap;

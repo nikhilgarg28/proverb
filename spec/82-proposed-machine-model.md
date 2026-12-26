@@ -81,9 +81,8 @@ values that run it has. A record holds it, so two records are equal only if
 the exact types are. The exact types of two types are equal when both are the
 same built-in form or the same declaration, with equal arguments: for an
 argument that is a type of values that run, its exact types are equal; for one
-that is a type of the logic, it is one type to proofs, and each bound that the
-declaration puts on that parameter is given by the same implementation at equal
-arguments; for one that is a value, a length among them, the values are equal
+that is a type of the logic, it is one type to proofs and one type to the type
+checker; for one that is a value, a length among them, the values are equal
 (`===`). Arguments that are proofs don't count. The parts of a tuple type and
 the parameters and the result of a function pointer type are such arguments; where
 a part of a tuple names an earlier part, the later ones are equal for every

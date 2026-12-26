@@ -23,7 +23,7 @@ either.
 
 This is a hole in what is on main, so the build should come before other work on
 memory. Nothing of the fix is built yet. The examples below were run on the compiler of
-2026-12-26. It accepts six of the seven programs that this RFC refuses, and refuses
+2026-12-26. It accepts seven of the eight programs that this RFC refuses, and refuses
 `stake-in-a-cell` for another reason (P0300).
 
 ## Motivation
@@ -75,7 +75,7 @@ are the same declaration, or the same built-in form, at equal arguments:
 | Argument | Equal when |
 |---|---|
 | A type of values that run | Its exact types are equal |
-| A type of the logic, such as `Nat` or a `Snap<T>` | It is one type to proofs, and gives the bounds that the declaration puts on it by the same implementations |
+| A type of the logic, such as `Nat` or `ModelOf<T>` | It is one type to the type checker |
 | A value, such as a number, a lifetime or an address | The values are equal (`===`) |
 | A proof | Always |
 
@@ -146,7 +146,7 @@ Written loosely as a Rust enum:
 enum ExactType {
     Name(Nat),                             // a declaration, a built-in form, a length
     Apply(Box<ExactType>, Box<ExactType>), // one argument more
-    Logic(Type),                           // a type of the logic, as an argument
+    Logic(Type, Box<ExactType>),           // a type of the logic, and how it was written
     Value(A),                              // a value of any ordinary type `A`, as an argument
     Under(fn(A) -> ExactType),             // a tuple part that names an earlier part, of type `A`
 }
@@ -158,26 +158,35 @@ type to this value. It has to give different values for different types, and Lea
 proves that of its version, as it did for the key behind `TypeId`.
 
 A type parameter brings one more hidden logical value, after its snapshot type, its
-model and its layout. A use puts it in only where the function mentions it. Where a
-type of the logic is an argument and the declaration has a bound on it, the
-argument also brings which implementation gives the bound.
+model and its layout. A use puts it in only where the function mentions it.
 
-That last part also closes a gap between two core rules. The core compares two types
-without looking at the implementations they use, because there was only ever one for
-a type. Since [RFC 0072](0072-model-heads.md) there can be two: `ModelOf<Wrap<usize>>`
-and `ModelOf<Wrap<u64>>` are one type to the core on a 64-bit target, and each may
-have an implementation. The type checker keeps such types apart, so no program is
-known that uses this gap. The core compares the implementations too from now on.
+### Arguments as they are written
+
+A type of the logic reaches the core only as what it is to proofs. That loses a
+difference that the type checker makes. On a 64-bit target the models of these two are
+one type, and each `Right` can still have functions, or an implementation, of its own
+([RFC 0072](0072-model-heads.md): "go by the type as written"):
+
+```proverb-loose
+impl Right<ModelOf<Wrap<usize>>> { fn redeem(self) -> u32 { .. } }
+impl Right<ModelOf<Wrap<u64>>>   { fn cancel(self) -> u32 { .. } }
+```
+
+So such an argument now carries how it was written as well (`core.type.written`), and
+the exact type uses that. The core also compares it when it compares two types. Today it
+would let a value of the one type pass for the other. The type checker never asks it
+to, so no program is known that gets this past the compiler without going through a
+memory cell.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
 | `mach.model` | `litmus/machine/record-for-equal-numbers.accept.prvb`, `litmus/machine/claim-to-another-type.reject.prvb` |
-| `mach.type` | `litmus/machine/record-for-equal-numbers.accept.prvb`, `litmus/machine/record-of-associated.accept.prvb`, `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/record-for-swapped-parts.reject.prvb`, `litmus/machine/record-for-another-number.reject.prvb`, `litmus/machine/record-for-another-implementation.reject.prvb`, `litmus/machine/copyable-of-a-snapshot.reject.prvb`, `litmus/machine/claim-to-another-type.reject.prvb`, `litmus/machine/claim-to-another-number.reject.prvb` |
+| `mach.type` | `litmus/machine/record-for-equal-numbers.accept.prvb`, `litmus/machine/record-of-associated.accept.prvb`, `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/record-for-swapped-parts.reject.prvb`, `litmus/machine/record-for-another-number.reject.prvb`, `litmus/machine/record-for-another-implementation.reject.prvb`, `litmus/machine/record-for-another-written-argument.reject.prvb`, `litmus/machine/copyable-of-a-snapshot.reject.prvb`, `litmus/machine/claim-to-another-type.reject.prvb`, `litmus/machine/claim-to-another-number.reject.prvb` |
 | `logic.level.arg` | `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb` |
 | `core.level.check` | `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb` |
-| `core.check.evidence` | `litmus/machine/right-through-two-bounds.accept.prvb`, `litmus/machine/record-for-another-implementation.reject.prvb` |
+| `core.type.written` | `litmus/machine/right-through-two-bounds.accept.prvb`, `litmus/machine/record-for-another-implementation.reject.prvb`, `litmus/machine/record-for-another-written-argument.reject.prvb` |
 
 ## Interactions
 
