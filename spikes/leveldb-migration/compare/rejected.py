@@ -2,7 +2,7 @@
 """Takes out one check at a time from the Proverb files and makes sure that the
 compiler then refuses them.
 
-    PROVERB=<compiler built with compiler.patch> compare/rejected.py
+    PROVERB=<compiler> compare/rejected.py
 """
 
 import os
@@ -46,6 +46,28 @@ CASES = [
      "if after < value_len {", "if false {"),
     ("table/format.prvb", "add five to the size of a block",
      "if size > 0xfffffffffffffffa {", "if false {"),
+    ("db/write_batch.prvb", "trust the length of a key in a batch",
+     "if !key.ok {", "if false {"),
+    ("db/write_batch.prvb", "trust the length of a value in a batch",
+     "if !value.ok {", "if false {"),
+    ("db/log_reader.prvb", "trust the length of a record in a log",
+     "if end > s.len() {", "if false {"),
+    ("db/log_writer.prvb", "start a record where its header does not fit",
+     "if left_over >= HEADER {", "if left_over > 0 {"),
+    ("db/log_writer.prvb", "write a piece that is longer than the record",
+     "let n = least(left, room);", "let n = room;"),
+    ("db/log_writer.prvb", "write a length that needs more than two bytes",
+     "const BLOCK: usize = 32768;", "const BLOCK: usize = 131072;"),
+    ("db/filename.prvb", "read a name past its end",
+     "if s.len() < with.len() {", "if false {"),
+    ("table/filter_block.prvb", "forget to delete the std::string",
+     "    cxx_string_free(filters);\n", ""),
+    ("table/filter_block.prvb", "delete the std::string twice",
+     "    cxx_string_free(filters);\n", "    cxx_string_free(filters);\n" * 2),
+    ("table/block_builder.prvb", "forget to free a vector",
+     "    end(last_key);\n", ""),
+    ("table/block_builder.prvb", "add to the block while its bytes are in use",
+     "append(&mut b.last_key, &key);", "append(&mut b.buffer, &b.buffer.as_slice());"),
 ]
 
 
@@ -64,7 +86,8 @@ def attempt(case):
         (copy / file).write_text(text.replace(old, new))
         run = check(copy)
     first = next((l for l in run.stderr.splitlines() if l.startswith("error")), "accepted")
-    ok = run.returncode != 0 and "P0312" in first
+    # Not proved, or a value that is used wrongly; anything else is a mistake here.
+    ok = run.returncode != 0 and any(c in first for c in ("P0312", "P0307", "P0310", "P0311"))
     print(f"{'rejected' if ok else 'PROBLEM ':8}  {file}: {what}\n          {first}")
     return ok
 

@@ -47,7 +47,7 @@ struct StringFile : RandomAccessFile {
 static void ShortKey() {
   Options options;
   options.block_restart_interval = 1;
-  BlockBuilder builder(&options);
+  leveldb::BlockBuilder builder(&options);
   for (const char* k : {"a", "b", "c"}) builder.Add(k, "value");
   Bytes data(builder.Finish());
   BlockContents contents = {data.slice(), false, false};
@@ -78,7 +78,7 @@ static void HugeBlock() {
 // A filter block whose last byte asks for a shift by 200 bits.
 static void HugeShift() {
   std::unique_ptr<const FilterPolicy> bloom(NewBloomFilterPolicy(10));
-  FilterBlockBuilder builder(bloom.get());
+  leveldb::FilterBlockBuilder builder(bloom.get());
   builder.StartBlock(0);
   builder.AddKey("key");
   std::string data = builder.Finish().ToString();

@@ -15,7 +15,8 @@ for tree in original src; do
     -fsanitize=address,undefined -I$work/$tree -I$work/$tree/include
     -I$work/build/include"
   for f in util/{hash,crc32c,coding,logging,comparator,bloom,filter_policy} \
-      util/{status,options,env,env_posix,cache} db/dbformat \
+      util/{status,options,env,env_posix,cache,arena} \
+      db/{dbformat,log_writer,memtable,write_batch} \
       table/{block,block_builder,filter_block,format,iterator,table} \
       table/two_level_iterator; do
     echo g++ $flags -c "$work/$tree/$f.cc" -o "$out/$tree/$(basename $f).o"
@@ -26,7 +27,8 @@ done | xargs -P "$(nproc)" -I{} sh -c '{}'
 for case in short-key huge-block huge-shift; do
   for tree in original src; do
     [ -x "$out/$tree/main" ] && [ "$out/$tree/main" -nt "$out/$tree/broken.o" ] ||
-      g++ -fsanitize=address,undefined -pthread "$out/$tree"/*.o -o "$out/$tree/main"
+      g++ -fsanitize=address,undefined -pthread "$out/$tree"/*.o \
+        $([ $tree = original ] || echo "$work/leveldb_prvb.o") -o "$out/$tree/main"
     [ $tree = original ] && name=C++ || name=Proverb
     printf '%-10s  %-7s  ' $case $name
     { "$out/$tree/main" $case 2>&1 || true; } |
