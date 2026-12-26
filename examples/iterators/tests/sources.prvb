@@ -1,3 +1,4 @@
+use std::perm::Abort;
 use std::iter::{
     Produce,
     empty,
@@ -317,10 +318,25 @@ fn lazy_offset_from_a_reference() needs(Abort) {
 #[test]
 fn nested_iterators_forward_permissions() needs(Abort) {
     let n = 19u32;
-    using n.lend() as r {
-        let inner = (1u32..3u32).map([r] |x| x.wrapping_add(r.get()));
+    using <k> n.lend() as r {
+        let inner =
+            (1u32..3u32)
+                .map(
+                    [r] |x| needs(&Alive<k>) {
+                        x.wrapping_add(r.get())
+                    },
+                );
         assert(once(inner).flatten().sum() == 41u32);
-        assert(once(1u32).flat_map([r] |x| -> Range<u32> x..r.get()).count() == 18usize);
+        assert(
+            once(1u32)
+                .flat_map(
+                    [r] |x| -> Range<u32> needs(&Alive<k>) {
+                        x..r.get()
+                    },
+                )
+                .count()
+                == 18usize,
+        );
         assert(once(r).chain(once(r)).copied().rev().sum() == 38u32);
     }
 }
@@ -328,19 +344,58 @@ fn nested_iterators_forward_permissions() needs(Abort) {
 #[test]
 fn scoped_adapters_on_both_ends() needs(Abort) {
     let limit = 4u32;
-    using limit.lend() as r {
-        let mut xs = (1u32..6u32).filter([r] |x| x < r.get());
+    using <k> limit.lend() as r {
+        let mut xs =
+            (1u32..6u32)
+                .filter(
+                    [r] |x| needs(&Alive<k>) {
+                        x < r.get()
+                    },
+                );
         assert(xs.next_back() == Some(3u32));
         assert(xs.next() == Some(1u32));
-        let selected = (1u32..4u32).filter_map([r] |x| Some(x.wrapping_add(r.get())));
+        let selected =
+            (1u32..4u32)
+                .filter_map(
+                    [r] |x| needs(&Alive<k>) {
+                        Some(x.wrapping_add(r.get()))
+                    },
+                );
         assert(selected.rev().sum() == 18u32);
-        assert((1u32..6u32).take_while([r] |x| x < r.get()).count() == 3usize);
-        assert((1u32..6u32).skip_while([r] |x| x < r.get()).count() == 2usize);
-        assert(once(1u32).map_while([r] |x| Some(x.wrapping_add(r.get()))).sum() == 5u32);
+        assert(
+            (1u32..6u32)
+                .take_while(
+                    [r] |x| needs(&Alive<k>) {
+                        x < r.get()
+                    },
+                )
+                .count()
+                == 3usize,
+        );
+        assert(
+            (1u32..6u32)
+                .skip_while(
+                    [r] |x| needs(&Alive<k>) {
+                        x < r.get()
+                    },
+                )
+                .count()
+                == 2usize,
+        );
+        assert(
+            once(1u32)
+                .map_while(
+                    [r] |x| needs(&Alive<k>) {
+                        Some(x.wrapping_add(r.get()))
+                    },
+                )
+                .sum()
+                == 5u32,
+        );
         let seen =
             (1u32..4u32)
                 .inspect(
-                    [r] |x| {
+                    [r] |x| needs(&Alive<k>, &Abort) {
                         assert(x < r.get());
                     },
                 );
@@ -349,7 +404,7 @@ fn scoped_adapters_on_both_ends() needs(Abort) {
             (1u32..3u32)
                 .scan(
                     0u32,
-                    [r] |acc, x| {
+                    [r] |acc, x| needs(&Alive<k>) {
                         acc = acc.wrapping_add(x).wrapping_add(r.get());
                         Some(acc)
                     },
@@ -363,22 +418,50 @@ fn scoped_generators() needs(Abort) {
     let mut empty_source = from_fn(|| -> Option<u32> None);
     assert(empty_source.next().is_none());
     let n = 4u32;
-    using n.lend() as r {
+    using <k> n.lend() as r {
         assert(
             successors(
                 Some(1u32),
-                [r] |x| if x < r.get() {
-                    Some(x.wrapping_add(1u32))
-                } else {
-                    None
+                [r] |x| needs(&Alive<k>) {
+                    if x < r.get() {
+                        Some(x.wrapping_add(1u32))
+                    } else {
+                        None
+                    }
                 },
             )
                 .sum()
                 == 10u32,
         );
-        assert(once_with([r] || r.get()).sum() == 4u32);
-        assert(repeat_with([r] || r.get()).take(3).sum() == 12u32);
-        assert(from_fn([r] || Some(r.get())).take(2).sum() == 8u32);
+        assert(
+            once_with(
+                [r] || needs(&Alive<k>) {
+                    r.get()
+                },
+            )
+                .sum()
+                == 4u32,
+        );
+        assert(
+            repeat_with(
+                [r] || needs(&Alive<k>) {
+                    r.get()
+                },
+            )
+                .take(3)
+                .sum()
+                == 12u32,
+        );
+        assert(
+            from_fn(
+                [r] || needs(&Alive<k>) {
+                    Some(r.get())
+                },
+            )
+                .take(2)
+                .sum()
+                == 8u32,
+        );
     }
 }
 
@@ -387,7 +470,7 @@ fn peek_and_inspect_keep_non_copy_items() needs(Abort) {
     let mut xs =
         once(Number { n: 42u32 })
             .inspect(
-                |item| {
+                |item| needs(&Abort) {
                     assert(item.n == 42u32);
                 },
             )

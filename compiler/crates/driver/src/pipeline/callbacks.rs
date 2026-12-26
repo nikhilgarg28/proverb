@@ -402,48 +402,6 @@ struct Loans {
     exclusive: Group,
 }
 
-/// The integer literal that a captured binding holds, with its type. The
-/// closure takes it from here, and so knows its value. Nothing else may
-/// use a binding that can change.
-fn literal(
-    round: Round<'_>,
-    owner: &FnSig,
-    enclosing: &Body,
-    closure: Node<'_>,
-    declaration: u32,
-) -> Option<Tokens> {
-    let file = round.resolved.world.file(owner.file);
-    let tree = &file.parsed.tree;
-    let local = enclosing.locals.get(&declaration)?;
-    let item = tree.node(owner.node);
-    let uses = &round.resolved.files[owner.file.0 as usize].uses;
-    let mut uses = uses.within(item.index()..item.end_index()).iter();
-    let inside = closure.index()..closure.end_index();
-    if local.mutable
-        && uses.any(|u| {
-            matches!(u.def, Def::Local(l) if l.decl == declaration) && !inside.contains(&u.at)
-        })
-    {
-        return None;
-    }
-    let statement = (item.index()..declaration).rev().map(|i| tree.node(i));
-    let mut statement = statement.take_while(|n| n.kind() != K::Block);
-    let statement = statement.find(|n| n.kind() == K::LetStmt && n.end_index() > declaration)?;
-    if statement.child(K::IdentPat)?.child(K::Ident)?.index() != declaration {
-        return None;
-    }
-    let value = statement.child(K::Lit)?.child(K::Int)?;
-    let view = View {
-        global: &round.checked.sigs.interner,
-        local: &enclosing.local,
-    };
-    let Kind::Int(int) = view.kind(local.ty) else {
-        return None;
-    };
-    let value = Tokens::capture(value, &file.input(owner.file));
-    Some(quote!([Tokens::ident(int.name())] "=" [value]))
-}
-
 struct Callback {
     edit: Edit,
     qualified: Tokens,
@@ -619,13 +577,7 @@ fn callback(
     let mut given = Tokens::default();
     let mut inputs_named = Vec::new();
     let mut params_by_decl = Vec::new();
-    let mut given_types = Vec::new();
     for input in taken {
-        let ty = match view.kind(input.ty) {
-            Kind::Param(i) if i > 0 => inputs.get(i as usize - 1).copied(),
-            _ => Some(input.ty),
-        };
-        given_types.extend(ty.map(|ty| (ty, input.mode != Mode::Shr)));
         let p = parameters.next()?;
         let name = p
             .child(K::IdentPat)
@@ -704,9 +656,6 @@ fn callback(
     // them, and the captures that they are about, as parameters.
     let mut kept = Vec::new();
     let mut borrowed_whole = false;
-    // What the body has from its arguments and captures, and whether it can
-    // use each other than as shared.
-    let mut provided = given_types;
     let mut needs = Vec::new();
     for need in needs::of(closure, enclosing)? {
         let at = need.written;
@@ -741,7 +690,6 @@ fn callback(
                 ty: quote!([ty]),
                 proof: false,
             });
-            provided.push((need.ty, need.mode == Mode::Mut));
         }
     }
     for entry in entries {
@@ -749,12 +697,6 @@ fn callback(
             entry.mode,
             captures::Mode::Shared | captures::Mode::Exclusive
         );
-        // the body can use it other than as shared
-        let whole = match entry.mode {
-            captures::Mode::Owned => method.receiver?.0 == Mode::Val,
-            captures::Mode::Shared => false,
-            captures::Mode::MutableOwned | captures::Mode::Exclusive => true,
-        };
         if let Some(fact) = facts.iter().find(|fact| fact.token == entry.token) {
             if borrowed {
                 return None;
@@ -784,7 +726,6 @@ fn callback(
             let at = entry.token - closure.index();
             let spelled = indices.spell(&view, ty, scope.params, site, written, Place::Field)?;
             let value = held(written, entry.mode, src);
-            provided.push((ty, whole));
             if borrowed {
                 if !borrows {
                     return None;
@@ -811,7 +752,6 @@ fn callback(
             continue;
         };
         let local = enclosing.locals.get(&declaration)?;
-        provided.push((local.ty, whole));
         // The place of a captured copy that a fact about a borrowed place
         // names stands beside that place.
         let beside = lent && !borrowed && mentioned(declaration);
@@ -823,16 +763,8 @@ fn callback(
         }
         if (borrowed && borrows) || beside {
             let token = tree.node(entry.token);
-            let mut name = capture_name(token, src, &prefix);
+            let name = capture_name(token, src, &prefix);
             let exclusive = entry.mode == captures::Mode::Exclusive;
-            if !exclusive
-                && !mentioned(declaration)
-                && let Some(value) = literal(round, owner, enclosing, closure, declaration)
-            {
-                bindings.splice(&quote!("let" [name] ":" [value] ";"));
-                let at = token.index() - closure.index();
-                name = Tokens::ident(format!("_{prefix}Literal{at}"));
-            }
             let ty = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
             let place = Tokens::capture(token, src);
             let (group, place) = if exclusive {
@@ -927,7 +859,6 @@ fn callback(
     // ordinary checking must still prove the implementation and every call
     // against the generated contract.
     let (members, taken) = needs::members(&view, bound.interface, method);
-    let listed = closure.child(K::Needs).is_some();
     let mut values = Vec::new();
     for member in &members {
         let of_mode = |mode| members.iter().filter(move |m| m.mode == mode).count();
@@ -951,72 +882,6 @@ fn callback(
                 _ => eq.value,
             };
             input_type(&view, ty, scope.params, site)?
-        } else if !listed && members.len() == 1 {
-            // Without a list, what the body asks for is inferred.
-            let mut inferred = Vec::new();
-            let mut seen = std::collections::HashSet::new();
-            let mut abort = false;
-            let aborts = provided.iter().any(|&(ty, _)| {
-                matches!(view.kind(ty), Kind::Adt(id, _) if Some(id) == world.lang_item("root.abort"))
-            });
-            // What a capture or an argument supplies is not asked of the caller.
-            let supplied = |ty, shared: bool| {
-                provided
-                    .iter()
-                    .any(|&(has, whole)| has == ty && (shared || whole))
-            };
-            let mut i = expr.index();
-            while i < expr.end_index() {
-                let node = tree.node(i);
-                if node.kind() == K::ClosureExpr {
-                    i = node.end_index();
-                    continue;
-                }
-                if matches!(node.kind(), K::AssertExpr | K::AssertEqExpr | K::AbortExpr) {
-                    abort |= !aborts;
-                }
-                if let Some(nested) = enclosing.calls.get(&i) {
-                    let target = &sigs.fns[nested.function.0 as usize];
-                    for n in &target.needs {
-                        let Some(index) = n.permission else {
-                            continue;
-                        };
-                        let ty = *nested.contract.get(index)?;
-                        if supplied(ty, target.contract_tys[index].mode == Mode::Shr) {
-                            continue;
-                        }
-                        match view.kind(ty) {
-                            Kind::Tuple(l) if view.list(l).is_empty() => continue,
-                            Kind::Adt(id, _) if Some(id) == world.lang_item("root.abort") => {
-                                abort = true;
-                                continue;
-                            }
-                            _ => {}
-                        }
-                        if seen.insert(ty) {
-                            let mut internal = false;
-                            let rendered =
-                                indexed_type(&view, ty, scope.params, site, &mut |key, id| {
-                                    // A loan opened in the body is supplied there, not by the caller.
-                                    if (expr.index()..expr.end_index()).contains(&key) {
-                                        internal = true;
-                                        return None;
-                                    }
-                                    let index = indices.named.get(&key)?;
-                                    (index.of == id).then(|| quote!([index.name]))
-                                });
-                            if !internal {
-                                inferred.push(rendered?);
-                            }
-                        }
-                    }
-                }
-                i += 1;
-            }
-            if abort {
-                inferred.push(path(world.lang_item("root.abort")?)?);
-            }
-            one_or_tuple(inferred)
         } else {
             one_or_tuple(entries)
         };

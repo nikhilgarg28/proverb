@@ -2,7 +2,8 @@
 //! The driver and corpus tools supply their own source files and rendering.
 use crate::from_typed::{FnOrigins, SourceError, SourceMessage};
 use proverb_core::chapter13::error::{Cause, CoreError, Rule, Unfound, Why};
-use proverb_syntax::{Code, Diagnostic, Kind, Node, Span, Tree};
+use proverb_syntax::{Code, Diagnostic, Kind, Node, SourceText, Span, Tree};
+use proverb_typed::Mode;
 
 /// An error that may have no source site, e.g. a missing declaration.
 pub struct Failure {
@@ -49,7 +50,7 @@ impl Failure {
     }
 }
 
-fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
+fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &SourceText) -> Diagnostic {
     if let SourceMessage::Unfound(e) = &error.message {
         return unfound(e, at);
     }
@@ -66,7 +67,39 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
     if let Some(by) = used {
         d = d.also(tree.node(by.0).span(), "this used the permission up");
     }
+    if let SourceMessage::MissingEntry { ty, mode, indexed } = &error.message
+        && in_closure(tree, text, at)
+    {
+        let mode = match mode {
+            Mode::Val => "",
+            Mode::Shr => "&",
+            Mode::Mut => "&mut ",
+        };
+        let (arguments, key) = match indexed {
+            true => ("<..>", " `using<k>` gives a block's key a name."),
+            false => ("", ""),
+        };
+        return d.help(format!(
+            "A closure uses only what it lists. Write `needs({mode}{ty}{arguments})` after its parameters, and braces around its body.{key}"
+        ));
+    }
     d.help(error.help.clone())
+}
+
+/// Whether `at` is in the body of a closure. Its function is in an
+/// implementation for a type that the compiler made up for the closure.
+fn in_closure(tree: &Tree, text: &SourceText, at: Node<'_>) -> bool {
+    let mut around = std::iter::successors(Some(at), |n| n.parent());
+    let function = around.find(|n| n.kind() == Kind::FnItem);
+    let item = around.find(|n| n.kind() == Kind::ImplItem);
+    let (Some(_), Some(item)) = (function, item) else {
+        return false;
+    };
+    let types = item.children().filter(|n| n.kind() == Kind::PathType);
+    let name = types
+        .last()
+        .and_then(|ty| ty.subtree().find(|n| n.kind() == Kind::Ident));
+    name.is_some_and(|name| text.invented(name.text(text)).is_some())
 }
 
 /// A strategy that found no proof, at the strategy.
@@ -84,7 +117,10 @@ pub fn elaboration(
         && let Some(f) = resolved.world.files.get(error.file as usize)
     {
         let tree = &f.parsed.tree;
-        return Ok((error.file, source_error(error, tree.node(node.0), tree)));
+        return Ok((
+            error.file,
+            source_error(error, tree.node(node.0), tree, &f.text),
+        ));
     }
     let failure = if stop.internal {
         Failure::new(
@@ -127,7 +163,7 @@ fn range_proof() -> Failure {
 pub fn rejection<'a>(
     e: &CoreError,
     origins: &[FnOrigins],
-    file: impl Fn(u32) -> Option<(&'a Tree, &'a str)>,
+    file: impl Fn(u32) -> Option<(&'a Tree, &'a SourceText)>,
 ) -> Result<(u32, Diagnostic), Failure> {
     let mut failure = chapter13_failure(e);
     match e.why.as_deref() {
@@ -170,9 +206,12 @@ pub fn rejection<'a>(
     };
     if let Some(Cause::NestedBinding(term)) = &e.cause
         && let Some((error, node)) = f.failed_annotation(term)
-        && let Some((tree, _)) = file(error.file)
+        && let Some((tree, text)) = file(error.file)
     {
-        return Ok((error.file, source_error(&error, tree.node(node.0), tree)));
+        return Ok((
+            error.file,
+            source_error(&error, tree.node(node.0), tree, text),
+        ));
     }
     if let Some(Cause::LogicalBinding(index)) = &e.cause
         && let Some(at) = f.logical_bindings.get(*index)
@@ -180,16 +219,19 @@ pub fn rejection<'a>(
     {
         let node = tree.node(at.0);
         let d = match f.stated_proof(*at) {
-            Some(error) => source_error(&error, node, tree),
+            Some(error) => source_error(&error, node, tree, text),
             None => failure.at(node, text),
         };
         return Ok((f.file, d));
     }
     if e.rule == Rule::SyntaxDecls
         && let Some((error, node)) = f.rejected_proof()
-        && let Some((tree, _)) = file(error.file)
+        && let Some((tree, text)) = file(error.file)
     {
-        return Ok((error.file, source_error(&error, tree.node(node.0), tree)));
+        return Ok((
+            error.file,
+            source_error(&error, tree.node(node.0), tree, text),
+        ));
     }
     let Some((tree, text)) = file(f.file) else {
         return Err(failure);
@@ -197,6 +239,12 @@ pub fn rejection<'a>(
     if let Some(Why::Strategy(e)) = e.why.as_deref() {
         let node = f.origins.strategies.get(&e.hole).unwrap_or(&f.decl);
         return Ok((f.file, unfound(e, tree.node(node.0))));
+    }
+    if failure.code == crate::codes::PROOF_NOT_FOUND.0
+        && in_closure(tree, text, tree.node(f.decl.0))
+    {
+        let note = "a closure knows only the facts that it lists, as `[@(..)] |x| ..`";
+        failure.notes.push(note.into());
     }
     // A range's bounds are a fact stated before the range itself, so its
     // proof is a hole of that fact, or is refused as that fact's.

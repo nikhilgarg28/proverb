@@ -2544,8 +2544,13 @@ pub enum SourceMessage {
     Unfound(Box<Unfound>),
     ArithmeticBound(Box<str>),
     /// No local of this type, written as the source would, is in scope
-    /// for a call's entry (`fn.contract.find`).
-    MissingEntry(Box<str>),
+    /// for a call's entry of this mode (`fn.contract.find`).
+    MissingEntry {
+        ty: Box<str>,
+        mode: t::Mode,
+        /// Whether it has logical arguments, which `ty` leaves out.
+        indexed: bool,
+    },
     /// A binding lent by `&mut` to an entry that is not declared `mut`
     /// (M1-137).
     NotMut(Box<str>),
@@ -2609,7 +2614,7 @@ impl SourceMessage {
             Self::NoHeldAtExit(_) => {
                 "the `using` block is left here without the permission its scope takes back".into()
             }
-            Self::MissingEntry(ty) => {
+            Self::MissingEntry { ty, .. } => {
                 format!("no local of type `{ty}` is in scope for this call")
             }
         }
@@ -9435,7 +9440,7 @@ impl Types<'_> {
         }
     }
 
-    fn missing_entry(&self, node: t::NodeId, ty: t::TyId) -> Unsupported {
+    fn missing_entry(&self, node: t::NodeId, ty: t::TyId, mode: t::Mode) -> Unsupported {
         Unsupported {
             node,
             construct: "a missing entry".into(),
@@ -9444,7 +9449,11 @@ impl Types<'_> {
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                message: SourceMessage::MissingEntry(self.written(ty).into()),
+                message: SourceMessage::MissingEntry {
+                    ty: self.written(ty).into(),
+                    mode,
+                    indexed: matches!(self.d.ty(ty), t::Ty::Adt { indices, .. } if !indices.is_empty()),
+                },
                 help: "Pass the value with `# (..)`, or add it to this function's `needs`.".into(),
             }),
         }
@@ -17132,7 +17141,7 @@ impl<'a> Body<'a> {
                         pending.extend(children.iter().rev().copied().map(Step::Find));
                         continue;
                     } else {
-                        return Err(self.tys.missing_entry(node, *ty));
+                        return Err(self.tys.missing_entry(node, *ty, *m));
                     }
                     shape.push(0);
                 }
@@ -17202,7 +17211,7 @@ impl<'a> Body<'a> {
                     });
                     continue;
                 }
-                return Err(self.tys.missing_entry(node, *ty));
+                return Err(self.tys.missing_entry(node, *ty, *m));
             };
             used.entries.push((local, *m));
             let p = self.entry_place(local);
@@ -17256,7 +17265,7 @@ impl<'a> Body<'a> {
         for (i, &(group, _)) in projection.iter().flat_map(|path| path.iter().enumerate()) {
             let root = match explicit {
                 Some(x) if written => *x,
-                Some(_) => return Err(self.tys.missing_entry(node, group)),
+                Some(_) => return Err(self.tys.missing_entry(node, group, t::Mode::Shr)),
                 None => match self.find_entry(node, group, t::Mode::Shr, used)? {
                     Some(x) => x,
                     None => continue,

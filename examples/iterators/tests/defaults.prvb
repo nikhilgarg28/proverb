@@ -1,3 +1,5 @@
+use std::perm::Abort;
+use std::lifetime::Alive;
 use std::cmp::{Ord, Ordering};
 use std::iter::{Flatten, Iter, once};
 
@@ -67,8 +69,14 @@ fn source_capabilities() needs(Abort) {
     assert(nested(once(2u32..5u32)).count() == 3);
     assert(nested_count(once(2u32..5u32)) == 3);
     let offset = 1u32;
-    using offset.lend() as r {
-        let inner = (2u32..5u32).map([r] |x| x.wrapping_add(r.get()));
+    using <k> offset.lend() as r {
+        let inner =
+            (2u32..5u32)
+                .map(
+                    [r] |x| needs(&Alive<k>) {
+                        x.wrapping_add(r.get())
+                    },
+                );
         assert(nested_count(once(inner)) == 3);
     }
     {

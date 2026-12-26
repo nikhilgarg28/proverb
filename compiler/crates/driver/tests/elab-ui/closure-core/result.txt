@@ -14,5 +14,6 @@ error[P0312]: no fact in scope proves what this needs
    |                            ^ here
    |
    = the facts in scope do not imply it; state the step with `by` or as a named fact
+   = a closure knows only the facts that it lists, as `[@(..)] |x| ..`
 help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
 
