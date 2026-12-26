@@ -123,6 +123,12 @@ impl<'a> Values<'a> {
             {
                 self.crosses(mode, *held)
             }
+            (Mode::Val, Kind::Adt(id, _)) if self.reader.resolved().world.is_lang(id, "option") => {
+                Err(format!(
+                    "`{}` is not one pointer in C: an `Option` crosses where it holds a `Ptr`, a `Box` or an `Own`",
+                    self.show(t)
+                ))
+            }
             // the pointer that it holds (`foreign.own.cross`)
             (Mode::Val, Kind::Adt(id, args)) if Some(id) == self.sigs.box_adt => {
                 self.boxed(interner.global_list(args)[0])

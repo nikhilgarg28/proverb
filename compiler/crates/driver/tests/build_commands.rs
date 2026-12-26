@@ -5243,6 +5243,145 @@ fn main() -> u32 {{
     }
 }
 
+/// An object of Proverb that C keeps and gives back (`foreign.own.cross`), and
+/// an owner that may be missing: each is one pointer.
+#[test]
+fn boxes_and_missing_owners_are_pointers_to_c() {
+    let w = Workspace::new();
+    w.write(
+        "keep.h",
+        r#"
+#include <stdbool.h>
+#include <stdint.h>
+struct Parser;
+struct list;
+void keep(struct Parser *p);
+struct Parser *give_back(void);
+void *any(void *p);
+struct list *list_try(bool ok);
+int32_t list_end(struct list *v);
+int32_t *address(int32_t *p);
+void list_close(struct list *v);
+int32_t drive(void);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include <stdlib.h>
+#include "keep.h"
+struct list { int32_t x; };
+static struct Parser *kept;
+void keep(struct Parser *p) { kept = p; }
+struct Parser *give_back(void) { struct Parser *p = kept; kept = NULL; return p; }
+void *any(void *p) { return p; }
+struct list *list_try(bool ok) {
+    struct list *v = ok ? malloc(sizeof *v) : NULL;
+    if (v) v->x = 3;
+    return v;
+}
+int32_t list_end(struct list *v) { int32_t x = v ? v->x : 0; free(v); return x; }
+int32_t *address(int32_t *p) { return p; }
+extern struct Parser *parser_new(int32_t depth);
+extern int32_t parser_free(struct Parser *p);
+extern struct list *passed(struct list *v);
+int32_t drive(void) {
+    if (parser_free(NULL) != 0 || parser_free(parser_new(8)) != 8 || passed(NULL)) return 1;
+    return list_end(passed(list_try(true)));
+}
+"#,
+    );
+    let declarations = r#"
+use std::boxed::Box;
+use std::ffi::Own;
+use std::perm::{Abort, Heap};
+
+pub struct Parser { depth: i32 }
+
+import c "keep.h" {
+    pub struct list;
+    trusted "keeps it until it is asked for" fn keep(p: Box<Parser>);
+    trusted "gives what it kept, once" fn give_back() -> Option<Box<Parser>>;
+    trusted "gives back what it takes" fn any(p: Option<Box<Parser>>) -> Option<Box<Parser>>;
+    trusted "a new list, or none" fn list_try(ok: bool) -> Option<Own<list>>;
+    trusted "ends the list, if there is one" fn list_end(v: Option<Own<list>>) -> i32;
+    trusted "gives back what it takes" fn address(p: Option<Ptr<i32>>) -> Option<Ptr<i32>>;
+    trusted "calls the exports" fn drive() -> i32;
+}
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}
+pub extern fn parser_new(depth: i32) -> Box<Parser> needs(&Heap, &Abort) {{
+    Box::new(Parser {{ depth }})
+}}
+pub extern fn parser_free(p: Option<Box<Parser>>) -> i32 {{ depth(p) }}
+pub extern fn passed(v: Option<Own<list>>) -> Option<Own<list>> {{ v }}
+
+fn depth(p: Option<Box<Parser>>) -> i32 {{
+    match p {{ Some(b) => {{ b.into_inner().depth }} None => {{ 0 }} }}
+}}
+fn main() -> u32 needs(Heap, Abort) {{
+    if depth(give_back()) != 0 {{ return 1; }}
+    keep(Box::new(Parser {{ depth: 5 }}));
+    if depth(any(give_back())) != 5 || depth(any(None)) != 0 {{ return 2; }}
+    if list_end(list_try(true)) != 3 || list_end(list_try(false)) != 0 {{ return 3; }}
+    match address(None) {{ Some(_) => {{ return 4; }} None => {{}} }}
+    if drive() == 3 {{ 42 }} else {{ 5 }}
+}}
+"#
+        ),
+    );
+    runs_with_c(&w);
+    for (code, expected) in [
+        (
+            "fn f(p: Box<Parser>) -> i32 { keep(p); p.get().depth }",
+            "P0310]: this value is no longer available",
+        ),
+        (
+            "fn f() { let p = give_back(); }",
+            "P0311]: a linear value would be discarded here",
+        ),
+        // a `Box` comes back alone
+        (
+            "import c \"keep.h\" { trusted \"t\" fn other() -> (p: Box<Parser>, n: Nat); }",
+            "P0290]: a trusted declaration outside `std::boxed` cannot give `Box`",
+        ),
+        (
+            "pub extern fn f(p: Option<u32>) {}",
+            "parameter `p`: `Option<u32>` is not one pointer in C",
+        ),
+        (
+            "pub extern fn f(p: Option<Option<Ptr<u32>>>) {}",
+            "parameter `p`: `Option<Option<Ptr<u32>>>` is not one pointer in C",
+        ),
+        (
+            "pub extern fn f(p: Box<(u32, u32)>) {}",
+            "parameter `p`: `(u32, u32)` cannot cross to foreign code",
+        ),
+        (
+            "pub struct Pair<T> { a: T } pub extern fn f(p: Box<Pair<u32>>) {}",
+            "parameter `p`: `Pair<u32>` has no name in C",
+        ),
+        (
+            "import c \"keep.h\" { trusted \"t\" fn list_close(v: Box<Parser>); }",
+            "`Box<Parser>` does not match `struct list *`",
+        ),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}{code}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
 /// `_` knows that equal structs have equal fields, where a goal or a fact
 /// reads a field of one of them, and follows a chain of such equations.
 #[test]
@@ -12241,13 +12380,11 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
 /// listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
-    // `Box` in a signature
+    // arrays in imported structs, the message for a right, and roots by value
     let objects = [
-        "box-after-it-was-given.reject.json",
-        "box-may-be-null.accept.json",
         "imported-struct-with-an-array.accept.json",
-        "proverb-object.accept.json",
         "right-from-an-export.reject.json",
+        "roots-taken.accept.json",
     ];
     // `Option` and `Result` as results, `extern enum`, `CStr`
     let results = [
@@ -12318,7 +12455,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        70
+        73
     );
 }
 
