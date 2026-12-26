@@ -45,14 +45,6 @@ ordinary argument types as a source before proofs, a mismatch never an
 error by itself, `logic.eq.use` listed as revised, and eight new examples.
 Q1 and Q3 stay open.
 
-### 2026-12-24
-
-[RFC 0111](../design/rfcs/0111-repr-and-transmute.md) proposes that
-`fn.contract.determined` no longer refuses an expected type, at the owner's
-direction. RFC 0088 gives that refusal as one reason not to use the expected type
-for a lemma's parameters. RFC 0111 changes no rule of this RFC; whether lemma calls
-should follow is open.
-
 ### 2026-12-24, project thread "Build proof strategies"
 
 The build matched an application of a parameter, as `p(x)` in
@@ -62,3 +54,11 @@ The build matched an application of a parameter, as `p(x)` in
 application matches only one with the same written head, after the call's
 arguments are put in. The type checker now does that, and `e` finds `x` and
 `y` there. Recorded in `types/tests/ui/proof-argument-predicates`.
+
+### 2026-12-24
+
+[RFC 0111](../design/rfcs/0111-repr-and-transmute.md) proposes that
+`fn.contract.determined` no longer refuses an expected type, at the owner's
+direction. RFC 0088 gives that refusal as one reason not to use the expected type
+for a lemma's parameters. RFC 0111 changes no rule of this RFC; whether lemma calls
+should follow is open.
