@@ -72,9 +72,9 @@ rec_of<Token<n>>(v, false)        === rec_of<Token<m>>(w, false)          // fro
 The exact type of a value is a logical value itself. Nobody writes it: `rec_of<T>` gets
 that of `T`, as it gets `T`'s size today. Two exact types are equal when they are the same
 declaration, or the same built-in form, at equal arguments. Whatever tells two types apart
-is an argument: the parts of a tuple, the length of an array, the modes of a function
-pointer. A type argument is equal if its exact type is, a value if it is `===`, and proofs
-always are.
+counts: the parts of a tuple, the length of an array, the modes of a function pointer and
+what it `needs`. A type argument is equal if its exact type is, a value if it is `===`, and
+proofs always are.
 
 A value there may be a variable, so `Ref<k, T>` for two lifetimes has two exact types,
 unless the lifetimes are equal.
@@ -121,19 +121,33 @@ id<Holding<HeapStake, Heap, x>>(claim)
 error[P0336]: `Holding<HeapStake, Heap, x>` has an argument that holds typed records, so it can't be used for `T` of `id`
 ```
 
-These work today and won't any more, all with such a claim, or with a `Holding<S, K, x>`
-in code generic over the stake type `S`:
+These work today and won't any more with such a claim:
 
 - passing it to a generic function, as above,
 - `?` on a `Result` of it, and any other method of `Option` or `Result`, which are generic
   functions,
-- a closure that captures it, given to a generic function.
+- a closure that captures it, takes it or returns it, given to a generic function,
+- implementing a trait for it that has default bodies, such as `PartialEq`.
 
 These keep working: passing the claim to a function that names its type, putting it into
 an `Option`, a `Result` or a struct and matching on that, and implementing a trait for it
 that has no default bodies, as `foundation` does with `Fungible`. A function that is meant
 for such claims takes the stake as a parameter, as `foundation::corp` does everywhere:
 `fn g<S: Charter, K: Corp<Stake = S>, x: S>(h: Holding<S, K, x>)`.
+
+The same list holds for code that is generic over the type of a value in the type, because
+RFC 0159 lets such a parameter stand for the Heap's stakes too:
+
+```proverb-loose
+fn pass<C: Charter, a: Asset<C>, s: C>(held: Share<C, a, s>) -> Share<C, a, s> {
+    id<Share<C, a, s>>(held)       // P0336: `s` may hold records
+}
+fn keep<A: Logical + Copy, v: A>(r: Right<A, v>) -> Box<Right<A, v>, Malloc> { .. }   // fine
+```
+
+`keep` says in its signature that it stores such a value, and that alone limits `A` to
+ordinary types. Where only the body does, as in `pass`, the author limits the parameter
+with a bound on any trait that isn't `Logical`. That is a rule of RFC 0159 already.
 
 No call in std or `foundation`, in proofs too, gives such a type to a type parameter. That
 was checked by listing the type arguments of every call when std is compiled.
@@ -149,7 +163,9 @@ proofs it is only a name, and it has the same mistake: it can be proved today th
 `Token<5>` and a snapshot of one answer alike, which is false. Nothing on main draws
 a fact from that. It becomes a function of the exact type, so that it can be given a
 meaning later
-([issue](../../issues/proofs-do-not-know-which-values-may-be-lost.md)).
+([issue](../../issues/proofs-do-not-know-which-values-may-be-lost.md)). That meaning will
+have to be about types that have a value. Two dependent tuple types over a type without
+one, such as `(v: Void, Token<f(v)>)`, can have equal exact types.
 
 ### In the core
 
@@ -161,14 +177,14 @@ enum ExactType {
     Name(Nat),                             // a declaration or a built-in form
     Apply(Box<ExactType>, Box<ExactType>), // one argument more
     Value(A),                              // a value of any ordinary type `A`, as an argument
-    Under(fn(A) -> ExactType),             // the rest of a tuple, for each value of an earlier part
+    Under(fn(A) -> ExactType),             // a part of a tuple that names an earlier part, for each value of it
 }
 ```
 
 It has the constructors, recursor and injectivity of any inductive type, so the trusted
 kernel learns nothing new. What is new and trusted is the function from a type to this
-value. It has to give different values for different types, and Lean proves that of its
-version, as it did for the key behind `TypeId`.
+value. It has to give different values for different types that have a value, and Lean
+proves that of its version, as it did for the key behind `TypeId`.
 
 A type parameter brings up to three more hidden logical values, next to its snapshot type,
 its model and its layout: the exact types of `T`, of `Snap<T>` and of `ModelOf<T>`. The
@@ -188,6 +204,8 @@ impl Right<ModelOf<Wrap<usize>>> { fn redeem(self) -> u32 { .. } }
 impl Right<ModelOf<Wrap<u64>>>   { fn cancel(self) -> u32 { .. } }
 ```
 
+The same goes for `ModelOf<Ptr<u32>>` and `ModelOf<Ptr<u64>>`, both an address to proofs.
+
 So the core now keeps such an argument as the type checker has it, and compares it that
 way (`core.type.logical`). It computes from it what proofs see and the exact type, so
 nothing new is taken from elaboration on trust. Without a memory cell in between, no
@@ -199,17 +217,17 @@ it first.
 | Rule | Examples |
 |---|---|
 | `mach.model` | `litmus/machine/record-for-equal-numbers.accept.prvb`, `litmus/machine/claim-to-another-type.reject.prvb` |
-| `mach.type` | `litmus/machine/record-for-equal-numbers.accept.prvb`, `litmus/machine/record-of-associated.accept.prvb`, `litmus/machine/closure-beside-a-stake.accept.prvb`, `litmus/machine/record-for-swapped-parts.reject.prvb`, `litmus/machine/record-for-another-number.reject.prvb`, `litmus/machine/copyable-of-a-snapshot.reject.prvb`, `litmus/machine/claim-to-another-type.reject.prvb`, `litmus/machine/claim-to-another-number.reject.prvb` |
-| `mach.type.records` | `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/proof-about-stakes.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb` |
-| `mach.type.arg` | `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/claim-in-an-option.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb`, `litmus/machine/claim-to-a-generic-function.reject.prvb`, `litmus/machine/claim-with-question-mark.reject.prvb`, `litmus/machine/closure-over-a-claim.reject.prvb` |
-| `core.type.logical` | `litmus/machine/right-through-two-bounds.accept.prvb`, `litmus/machine/right-to-a-snapshot.accept.prvb`, `litmus/machine/record-for-another-implementation.reject.prvb`, `litmus/machine/record-for-another-model.reject.prvb`, `litmus/machine/record-for-a-model-in-a-tuple.reject.prvb` |
+| `mach.type` | `litmus/machine/record-for-equal-numbers.accept.prvb`, `litmus/machine/record-of-associated.accept.prvb`, `litmus/machine/closure-beside-a-stake.accept.prvb`, `litmus/machine/record-for-swapped-parts.reject.prvb`, `litmus/machine/record-for-another-number.reject.prvb`, `litmus/machine/record-for-another-contract.reject.prvb`, `litmus/machine/copyable-of-a-snapshot.reject.prvb`, `litmus/machine/claim-to-another-type.reject.prvb`, `litmus/machine/claim-to-another-number.reject.prvb` |
+| `mach.type.records` | `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/pair-in-generic-code.accept.prvb`, `litmus/machine/proof-about-stakes.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb` |
+| `mach.type.arg` | `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/claim-in-an-option.accept.prvb`, `litmus/machine/right-in-a-box.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb`, `litmus/machine/claim-to-a-generic-function.reject.prvb`, `litmus/machine/claim-with-question-mark.reject.prvb`, `litmus/machine/share-to-a-generic-function.reject.prvb`, `litmus/machine/closure-taking-a-claim.reject.prvb`, `litmus/machine/closure-over-a-claim.reject.prvb` |
+| `core.type.logical` | `litmus/machine/right-through-two-bounds.accept.prvb`, `litmus/machine/right-to-a-snapshot.accept.prvb`, `litmus/machine/record-for-another-implementation.reject.prvb`, `litmus/machine/record-for-another-model.reject.prvb`, `litmus/machine/record-for-another-pointer-model.reject.prvb`, `litmus/machine/record-for-a-snapshot-of-a-tuple.reject.prvb`, `litmus/machine/record-for-a-model-in-a-tuple.reject.prvb` |
 | `core.type.exact` | `litmus/machine/right-to-a-snapshot.accept.prvb`, `litmus/machine/right-in-a-box.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb` |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | A type with a Heap stake among its arguments is refused for a type parameter of a function (P0336). This is on top of what RFC 0159 refuses, whose rules stay as they are. |
+| Types and interfaces | A type with a value among its arguments that holds, or may hold, a Heap stake is refused for a type parameter of a function (P0336). This is on top of what RFC 0159 refuses, whose rules stay as they are. |
 | Contracts, logic and proofs | Fewer records are equal. A proof that two cells have one record now needs their types' logical arguments to be equal. |
 | Ownership and permissions | A claim to a cell can't be traded for one that names another type. |
 | Erasure and runtime behavior | None. The record and the exact type are erased. |
@@ -262,9 +280,8 @@ each step tested before the next:
 2. The Rust kernel and the elaborator, then `pack_record` in `foundation/typed/typed.prvb`.
    This closes the hole for the two programs above.
 3. std's check, with its time before and after. The examples of this RFC.
-4. Models as arguments (`core.type.logical`), in Lean first. Until then
-   `record-for-another-model` and `record-for-a-model-in-a-tuple` stay accepted, recorded as
-   known gaps.
+4. Models as arguments (`core.type.logical`), in Lean first. Until then its rejected
+   examples stay accepted, recorded as known gaps.
 
 `mach.type.arg` is in the type checker, so that its error is a plain one. Until RFC 0159 is
 built, storing such a type gets P0300, as today.

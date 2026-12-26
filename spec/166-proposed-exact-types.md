@@ -21,22 +21,38 @@ declaration, with equal arguments:
 | The proposition of a proof type `@P` | The propositions are equal (`===`) |
 | A proof | Always |
 
-No two other types have exact types that are provably equal. The arguments of a built-in
-form are its parts: of a tuple type its parts, of an array type the element type and the
-length, of a function pointer type the parameters with their modes and the result, of a
-trait value type its bounds, binders and body. Each part of a tuple after an earlier one
-counts as a function of the earlier one's value, whether or not it names it. A closure's
-type has as arguments the type parameters and logical values that its body, its captures
-and its parameters mention, and no others of the function that it is in.
+What tells two built-in forms apart is part of the form or an argument:
+
+| Form | Part of the form | Arguments |
+|---|---|---|
+| A primitive type | Its kind and width, `usize` and `isize` apart from the others | None |
+| `Ptr T`, `[T]`, `str`, `!` | Which it is | `T` |
+| `[T; n]` | | `T` and `n` |
+| A tuple type | How many parts, and which earlier parts each part names | The parts |
+| `fn(..) -> R needs(..) gives(..)` | Whether it is `extern`, the mode of each parameter and entry, and which are entries | Their types |
+| `Any<\|S: I, ..\| T>` | Its shape, the constant of [core.any.kernel](25-core-trait-values.md) | What that rule abstracts |
+| A type of the logic | Its form after the steps of [core.type.logical] | Its parts |
+
+A part of a tuple type that names earlier parts, other than inside a proof, counts as a
+function of their values. Whether it names them goes by the type as it is written, before
+anything is put in for a parameter. So `(k: Key, S::Inside<{k}>)` keeps a second part that
+names the first where `S::Inside` is `u32` for every key, and is not one argument with
+`(Key, u32)`, though a value of either can be used as the other. A closure's type has as
+arguments the type parameters and logical values that its body, its captures and its
+parameters mention, and no others of the function that it is in.
+
+No two other types that have a value have exact types that are provably equal. (Where no
+value of the earlier part exists, two functions of it are always equal.)
 
 A type parameter, an associated type of one and a type that a trait value hides each have
 an exact type that is not known. An associated type that a bound fixes has the exact type
-of what it is fixed to. A type made of these has one computed from theirs.
+of what it is fixed to. A type made of these has one computed from theirs, and putting
+types in for the parameters gives the exact type of the result.
 
 r[mach.type.records]
 A type *names records* if a value among its arguments, at any depth, is of a type that is
-not ordinary ([logic.level](159-proposed-type-levels.md)), or a tuple type in it has a
-part of such a type before its last. A value whose type is not known to be ordinary counts,
+not ordinary ([logic.level](159-proposed-type-levels.md)), or if a part of a tuple type in it
+names an earlier part of such a type. A value whose type is not known to be ordinary counts,
 such as `x: S` for a parameter `S` that takes types of any level. A type that is an
 argument does not count by itself, whatever its level, and neither do the fields of a
 type:
@@ -46,6 +62,8 @@ type:
 | `Holding<HeapStake, Heap, x>` | Yes, `x` holds them |
 | `Option<Holding<HeapStake, Heap, x>>` | Yes |
 | `HeapStake`, and `Tag<HeapStake>` for `struct Tag<S: Charter> { .. }` | No |
+| `(HeapStake, u32)` | No |
+| `(s: HeapStake, @(s === x))` | Yes, the second part names `s` |
 | `Grant<T, a, f>`, whose only field is a `Holding` as above | No, `a` and `f` are ordinary |
 | `(u32, @(x === y))` for two stakes `x` and `y` | No, the argument is a proposition |
 
@@ -74,37 +92,51 @@ functions, and declarations that use each other are decided together. So `Grant<
 takes no `T` that names records, because it mentions `rec_of<T>`. Inside a declaration, a
 parameter that may name records counts as one that does.
 
+The type of a value among the arguments of a type in one of the first three places is a
+place where only an ordinary type is taken, in the sense of
+[logic.level.param](159-proposed-type-levels.md). So in
+`fn keep<A: Logical + Copy, v: A>(r: Right<A, v>) -> Box<Right<A, v>, Malloc>` the parameter
+`A` takes ordinary types. Without such a use in its signature the function takes any `A`, and
+storing `r` in its body is rejected.
+
 r[core.type.logical]
 A type of the logic that is part of a type of values that run (an argument of a
 declaration, a part of a tuple, an element of an array, a parameter or the result of a
 function pointer, a part of a trait value type) keeps the form that the type checker has:
-`Snap T`, `ModelOf T`, `N<T..>(t..)`, a function type, a tuple, `@P`, a type parameter or
-an associated type. The core computes from the form which type it is to proofs. Two of them
-are equal when their forms have equal parts after these steps, which are the type
-checker's ([types.logical](02-types.md)):
+a built-in type of the logic, `Snap T`, `ModelOf T`, `N<T..>(t..)`, a function type, a
+tuple, `@P`, a type parameter or an associated type. The core computes from the form which
+type it is to proofs. Two of them are equal when their forms have equal parts after these
+steps, which are the type checker's:
 
 | Form | Is |
 |---|---|
-| `Snap A` and `ModelOf A`, for a type `A` of the logic | `A` |
+| `Snap A` and `ModelOf A`, where `A` is a built-in type of the logic, a function type, `@P`, `bool`, `Snap T`, `ModelOf T`, a struct or enum declared `Logical`, or a type parameter or associated type whose bounds give `Logical` | `A` |
 | `Snap usize`, `Snap isize` | `Snap` of the integer type of the target's width |
-| `ModelOf T`, for a primitive type, a pointer, a tuple, an array or a slice | Its structural model type, made of the models of its parts |
+| `ModelOf T` for an integer type or `char` | `Nat` or `Int` |
+| `ModelOf (Ptr T)` | `Ptr T` |
+| `ModelOf` of a tuple type, of `[T; n]` or of `[T]` | The tuple type of the parts' models, `List<ModelOf T>` |
 | `ModelOf S<..>`, for a type that implements `Model` | The `M` of that implementation |
 
-`ModelOf S<..>` of any other struct or enum is a form of its own. So on a 64-bit target
-`ModelOf<Wrap<usize>>` and `ModelOf<Wrap<u64>>` are one type to proofs and two arguments,
-and the evidence for a bound on such an argument is checked against its form. The type of a
-logical value itself, as in `v: ModelOf<T>`, is compared as the type it is to proofs.
+Every other `Snap T` and `ModelOf T` is a form of its own: `Snap` of a tuple, of a runtime
+struct or enum or of a type parameter, `ModelOf` of a runtime struct or enum, of a float,
+of `str`, of a function pointer. So on a 64-bit target `ModelOf<Wrap<usize>>` and
+`ModelOf<Wrap<u64>>` are one type to proofs and two arguments, and so are `(Nat, Nat)` and
+`Snap<(Nat, Nat)>`. The evidence for a bound on such an argument is checked against its
+form. The type of a logical value itself, as in `v: ModelOf<T>`, is compared as the type it
+is to proofs.
 
 r[core.type.exact]
 The core defines one inductive type for exact types, of `Type 1`: a name, one exact type
 applied to another, a value of any type of `Type 0`, and a function from the values of any
 type of `Type 0` to exact types. It computes the exact type of a type from the type. The
 name of a declaration is its full path, with the crate, and no two declarations have one
-name.
+name. As parts of another type, two types are equal to the core only if their exact types
+are, where they have one, and otherwise if they agree in what [mach.type] compares.
 
 A type parameter that [mach.type.arg] keeps from naming records brings the exact types of
 `a`, of `Snap a` and of `ModelOf a` as logical variables, next to those of
-[core.check.trait](13-core.md), and so does an associated type of one. For a parameter that
+[core.check.trait](13-core.md), and so does an associated type of one. For an associated
+type with logical parameters each is a function of them. For a parameter that
 takes types of the logic the three are one. A use puts in the exact types of its argument
 `T`, of `Snap T` and of `ModelOf T`, each in the form of [core.type.logical], and is
 rejected if `T` names records. A declaration takes only those that it mentions.
@@ -116,6 +148,6 @@ PR that changes each.
 
 | Rule | Revision |
 |---|---|
-| `core.syntax.types` | `A`, the types of the logic, also has the form `ModelOf T`. |
+| `core.syntax.types` | `A`, the types of the logic, also has the form `ModelOf T`. A function pointer type says which of its last parameters and results are entries of its contract. |
 | `core.check.trait` | A type parameter also brings the variables of `core.type.exact`. |
 | `core.check.evidence` | Evidence for a bound on a type of the logic is checked against its form (`core.type.logical`). |

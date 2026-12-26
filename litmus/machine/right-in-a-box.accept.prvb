@@ -22,6 +22,18 @@ fn keep<A: Logical + Copy + Says>(right: Right<A>, _system: &mut Malloc) -> Box<
     Box::new(right).or_abort()
 }
 
+// A right to a value. The signature stores it, so `A` takes ordinary types only.
+#[derive(Phantom, !Discard)]
+struct To<A: Logical + Copy, v: A> {
+    ..,
+}
+
+fn keep_to<A: Logical + Copy, v: A>(right: To<A, v>, _system: &mut Malloc) -> Box<To<A, v>, Malloc>
+    needs(&Heap, &Abort)
+{
+    Box::new(right).or_abort()
+}
+
 fn main() -> u32 {
     0
 }

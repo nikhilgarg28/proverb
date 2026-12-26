@@ -1,0 +1,24 @@
+//~ question: Is the record one record when two types differ only in the pointer whose model an argument is?
+//~ spec: core.type.logical, mach.type
+//~ rfc: 0166
+
+use foundation::logical::{ModelOf, Snap};
+use foundation::marker::Phantom;
+use foundation::typed::rec_of;
+
+#[derive(Phantom, !Discard)]
+struct Right<A: Logical + Copy> { .. }
+
+impl Right<ModelOf<Ptr<u32>>> { logic fn redeems() -> Nat { 5 } }
+impl Right<ModelOf<Ptr<u64>>> { logic fn cancels() -> Nat { 7 } }
+
+// to proofs the model of a pointer is an address, whatever it points to
+logic fn same(v: Snap<Right<ModelOf<Ptr<u32>>>>, w: Snap<Right<ModelOf<Ptr<u64>>>>)
+-> @(rec_of<Right<ModelOf<Ptr<u32>>>>(v, false) === rec_of<Right<ModelOf<Ptr<u64>>>>(w, false))
+{
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a right that can only cancel could be stored and taken out as one that redeems
