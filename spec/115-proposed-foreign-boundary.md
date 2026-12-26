@@ -529,6 +529,7 @@ The generated C header gives a name to what has none of its own in C:
 | the result `Option<T>`, `Result<T, E>` | `Option_T`, `Result_T_E` |
 | the result `&[T]`, `&mut [T]`, `&str` | `Slice_T`, `SliceMut_T`, `Str`, with the members `ptr` and `len` |
 | the variant `V` of an `extern enum E` | the constant `E_V` |
+| the payload of the variant `FarAway` of an `extern enum` | the member `far_away`, beside the member `tag`; if there are several values, a struct with the members `_0`, `_1`, .. |
 | the length of a slice `x` | the parameter `x_len` |
 
 In such a name, a scalar, a struct and an enum stand by their own name, `()` by
