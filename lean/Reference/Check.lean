@@ -3286,7 +3286,14 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   if lastIsValue then return value
   let t := if diverges then Ty.never else unit
   -- a block that ends without a value is reported where it ends
+  let before := (← get).errors.size
   expect (f.elems[n]!.next - 1) t exp
+  -- that error says what to do about the value of a last `e;`
+  if (← get).errors.size > before then
+    if let some s := stmts.back? then
+      if f.kind s == "ExprStmt" then
+        let e := (f.nodes s)[0]?
+        modify fun st => { st with ignored := st.ignored.filter (some ·.1 != e) }
   return t
 
 /-- Whether evaluating this binding prevents the following statement from
@@ -6352,11 +6359,12 @@ partial def openParts : Ty → List Nat
 
 /-- Whether a statement may give a value of this type: `()`, `!`, a proof,
 or a tuple of proofs (`ops.statement.value`). A type not known here may be
-one. -/
-partial def mayBeIgnored (t : Ty) : B Bool := do
+one, and a type parameter that may be linear is not discarded either way. -/
+partial def mayBeIgnored (tf : TFile) (s : FnSig) (t : Ty) : B Bool := do
   match ← shallow t with
   | .never | .proof | .var _ | .unknown | .error => return true
-  | .tuple ts => ts.allM mayBeIgnored
+  | .param i => return (s.generics[i]?).any (genericMaybeLinear tf)
+  | .tuple ts => ts.allM (mayBeIgnored tf s)
   | _ => return false
 
 /-- What checking a body does once the body is walked: defaults, numbers
@@ -6460,7 +6468,7 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       openKnown := open_ ++ openKnown
   if !s.logic then
     for (n, t) in (← get).ignored do
-      if !(← mayBeIgnored t) && !(← linearTy t) then report "P0289" n
+      if !(← mayBeIgnored w.files[s.file]! s t) && !(← linearTy t) then report "P0289" n
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
     let actual ← arguments.mapM zonk

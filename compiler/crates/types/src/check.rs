@@ -5556,6 +5556,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             semi.span(),
                             "",
                         );
+                        // this error says what to do about its value
+                        let ignored = last.children().find(|c| is_expr(c.kind()));
+                        self.ignored
+                            .retain(|(span, _)| Some(*span) != ignored.map(|e| e.span()));
                     }
                     self.report(d);
                 }
@@ -10413,6 +10417,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn may_be_ignored(&mut self, ty: Ty) -> bool {
         match self.kind(ty) {
             Kind::Never | Kind::Proof | Kind::Var(_) | Kind::Unknown | Kind::Error => true,
+            // one that may be linear is not discarded either way
+            Kind::Param(i) => (self.f.generics.get(i as usize)).is_some_and(|g| g.maybe_linear),
             Kind::Tuple(parts) => {
                 let parts = self.tys.list(parts).to_vec();
                 parts.into_iter().all(|t| self.may_be_ignored(t))
