@@ -3,8 +3,7 @@
   "spec": [
     "asm.reg.read",
     "mem.no-local-ptr",
-    "mem.addr",
-    "core.asm.ptr.code"
+    "mem.addr"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

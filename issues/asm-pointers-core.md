@@ -20,3 +20,5 @@ recommendation is to accept.
 ## Log
 
 - 2026-12-26: opened, with the owner's decision. RFC 0158 drafted.
+- 2026-12-26: a first adversarial review found that a backend could lose a write through such a pointer, and
+  eight smaller gaps in the wording and the examples. They are repaired.
