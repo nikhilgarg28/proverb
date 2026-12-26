@@ -5061,30 +5061,6 @@ fn not_both(
     Some(tm!(st, [fun both [n [side p q {0}]]]))
 }
 
-/// Instantiate a constructor telescope before reading field types.
-/// A level parameter is independent of the number of term binders.
-fn instantiate_levels(
-    st: &mut Store,
-    t: Tm,
-    args: proverb_store::terms::List,
-) -> Result<Tm, String> {
-    match st.tm_view(t) {
-        View::Sort { u } => {
-            let u = st.level_at(u, args)?;
-            Ok(mk::sort(st, u))
-        }
-        View::Const { name, levels } => {
-            let mut us = st.items(levels).to_vec();
-            for u in &mut us {
-                *u = st.level_at(*u, args)?;
-            }
-            let levels = st.list(&us);
-            Ok(st.tm(View::Const { name, levels }))
-        }
-        _ => c::terms::map_children(st, t, &mut |st, x, _| instantiate_levels(st, x, args)),
-    }
-}
-
 /// A value whose head reduction (no unfolding) is a constructor of an
 /// inductive type of the program, at its parameters and fields.
 struct CtorValue<'p> {
@@ -5133,11 +5109,8 @@ impl<'p> CtorValue<'p> {
     /// recursive field under arguments.
     fn telescope(&self, st: &mut Store, j: usize) -> Option<(Vec<Tm>, usize)> {
         let declared = c::tree::embed(&self.ind.ctors[j].r#type);
-        let mut t = c::tree::id(st, &declared);
-        if !self.levels.is_empty() {
-            let levels = st.list(&self.levels);
-            t = instantiate_levels(st, t, levels).ok()?;
-        }
+        let t = c::tree::id(st, &declared);
+        let mut t = c::instantiate_levels(st, t, &self.levels)?;
         // Count recursive fields on the declaration. Substituting first
         // would make the parameter of Option<Option<T>> look recursive.
         let mut declared = t;

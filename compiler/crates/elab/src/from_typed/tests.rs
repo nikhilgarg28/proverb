@@ -3193,8 +3193,13 @@ fn logical_types_are_inductive_types() {
         body: Box::new(b),
     };
     let s1 = || Term::Sort { level: 1.into() };
+    let u = proverb_core::proof_kernel::Level::param(0);
+    let su = || Term::Sort { level: u.clone() };
     let opt_at = |i: u32| Term::App {
-        r#fn: Box::new(ty("app::Opt")),
+        r#fn: Box::new(Term::Constant {
+            name: "app::Opt".into(),
+            levels: vec![u.clone()],
+        }),
         arg: Box::new(Term::Bound { index: i }),
     };
     assert_eq!(
@@ -3213,18 +3218,24 @@ fn logical_types_are_inductive_types() {
                 after: None,
             },
             Inductive {
-                level_params: 0,
+                level_params: 1,
                 name: "app::Opt".into(),
                 params: 1,
-                r#type: pi(s1(), s1()).into(),
+                r#type: pi(
+                    su(),
+                    Term::Sort {
+                        level: proverb_core::proof_kernel::Level::Num(1).join(u.clone())
+                    }
+                )
+                .into(),
                 ctors: vec![
                     Ctor {
                         name: "app::Opt.None".into(),
-                        r#type: pi(s1(), opt_at(0)).into(),
+                        r#type: pi(su(), opt_at(0)).into(),
                     },
                     Ctor {
                         name: "app::Opt.Some".into(),
-                        r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))).into(),
+                        r#type: pi(su(), pi(Term::Bound { index: 0 }, opt_at(1))).into(),
                     },
                 ],
                 after: None,
@@ -3387,11 +3398,11 @@ fn a_logic_match_is_the_recursor() {
         .find(|d| d.name == "app::get")
         .expect("defined");
     let nat = || k::c("Nat", &[]);
-    let opt = || k::app(k::c("app::Opt", &[]), nat());
+    let opt = || k::app(k::c("app::Opt", &[1]), nat());
     // None: `other` is `Opt.None Nat`, and the body is 0.
     let none = c::TmTree::LetE {
         ty: Arc::new(opt()),
-        value: Arc::new(k::app(k::c("app::Opt.None", &[]), nat())),
+        value: Arc::new(k::app(k::c("app::Opt.None", &[1]), nat())),
         body: Arc::new(k::nat(0)),
     };
     let some = c::TmTree::Lam {
@@ -3401,7 +3412,7 @@ fn a_logic_match_is_the_recursor() {
     let value = c::TmTree::Lam {
         domain: Arc::new(opt()),
         body: Arc::new(k::apps(
-            k::c("app::Opt.rec", &[1]),
+            k::c("app::Opt.rec", &[1, 1]),
             [
                 nat(),
                 c::TmTree::Lam {
@@ -4484,4 +4495,44 @@ fn recursive_proposition_helpers_preserve_level_parameters() {
     for def in defs {
         env.admit(def).unwrap();
     }
+}
+
+#[test]
+fn a_parametric_logical_function_binds_its_level() {
+    use proverb_core::proof_kernel::{Level, Term};
+    let mut b = B::default();
+    let a = b.ty(t::Ty::Param("A".into()));
+    let x = b.local("x", a);
+    let v = b.lvar(x);
+    let body = b.block(a, vec![], Some(v));
+    let mut d = b.func("app::keep", vec![(x, t::Mode::Val)], a, body);
+    let t::DeclKind::Fn(mut f) = d.kind else {
+        unreachable!()
+    };
+    f.type_params.push(t::TyParam {
+        name: "A".into(),
+        r#const: false,
+        logical: true,
+        maybe_linear: false,
+        copy: true,
+        bounds: vec![],
+        default: None,
+    });
+    d.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[d]);
+    let def = p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::keep")
+        .unwrap();
+    assert_eq!(def.level_params, 1);
+    let Term::Pi { domain, .. } = &*def.r#type else {
+        panic!("expected a type binder")
+    };
+    assert_eq!(
+        **domain,
+        Term::Sort {
+            level: Level::param(0)
+        }
+    );
 }

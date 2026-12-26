@@ -3321,7 +3321,7 @@ fn elaborate_with_reads(
             };
             let value = lower(st, &def.value)?;
             let definition = proverb_core::proof_kernel::Definition {
-                level_params: 0,
+                level_params: env.function_slots(&name).len() as u32,
                 r#type: lower(st, &def.ty)?,
                 name,
                 value,
@@ -5955,7 +5955,7 @@ fn admit_filled(
         return Ok(made);
     }
     let d = proverb_core::proof_kernel::Definition {
-        level_params: 0,
+        level_params: env.function_slots(&name).len() as u32,
         r#type: def.ty.lowered(st, env.type_decls()).or_else(refused)?,
         value,
         name: name.clone(),

@@ -113,7 +113,7 @@ impl Kernel<'_> {
 /// Instantiate the level variables before substituting any term. The terms
 /// supplied by the caller may mention its own variables with the same indices.
 /// A missing variable must fail even if another part of the term ignores it.
-pub(super) fn instantiate(st: &mut Store, t: super::Tm, levels: &[u32]) -> Option<super::Tm> {
+pub fn instantiate(st: &mut Store, t: super::Tm, levels: &[u32]) -> Option<super::Tm> {
     use super::terms::TmId;
     use proverb_store::terms::View;
     if levels.is_empty() {

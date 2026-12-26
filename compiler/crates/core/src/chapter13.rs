@@ -2382,6 +2382,7 @@ pub mod ids;
 pub mod kernel;
 pub mod layout;
 mod levels;
+pub use levels::instantiate as instantiate_levels;
 pub mod lookup;
 pub mod lower;
 pub mod mentions;

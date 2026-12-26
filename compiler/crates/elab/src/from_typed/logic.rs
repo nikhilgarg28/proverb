@@ -1346,7 +1346,8 @@ impl Types<'_> {
                 };
                 let args = self.adt_args(node, self.d.path_of(*path), args)?;
                 Ok(t_::apps(
-                    t_::c(self.env.model_at(&adt.name, &args), &[]),
+                    self.env
+                        .adt_const(&adt.name, self.env.model_at(&adt.name, &args), &args, None),
                     args,
                 ))
             }
@@ -4749,22 +4750,21 @@ impl Types<'_> {
         use proverb_core::proof_kernel::{Ctor, Inductive, Term};
         let node = self.d.node;
         let mut typed = typed.to_vec();
-        let mut levels = Vec::new();
+        let slots = self.env.adt_slots(name);
+        let levels: Vec<_> = (0..slots.len() as u32).map(Level::param).collect();
+        let mut vars = vec![];
+        for (&i, u) in slots.iter().zip(&levels) {
+            let Some((x, c::TmTree::Sort { u: domain })) = typed.get_mut(i) else {
+                return unsupported(node, "an inductive level parameter without a type binder");
+            };
+            *domain = u.clone();
+            vars.push((x.clone(), u.clone()));
+        }
         let mut ctors = ctors;
-        if name == "List"
-            && let [(x, ty)] = typed.as_mut_slice()
-        {
-            let u = Level::param(0);
-            *ty = c::TmTree::Sort { u: u.clone() };
-            levels.push(u);
+        if !vars.is_empty() {
             for (_, fields) in &mut ctors {
-                for (_, field) in fields {
-                    if let c::TmTree::App { f, a: arg } = field
-                        && matches!(&**f, c::TmTree::Const {name:n,..} if n == name)
-                        && matches!(&**arg, c::TmTree::Var {x:v} if v == x)
-                    {
-                        *f = Arc::new(t_::at_levels(name, levels.clone()));
-                    }
+                for (_, ty) in fields {
+                    self.env.field_levels(ty, &vars);
                 }
             }
         }
@@ -4838,7 +4838,11 @@ impl Types<'_> {
             name: name.to_string(),
             params: params.len() as u32,
             r#type: over_params(Term::Sort {
-                level: levels.first().cloned().unwrap_or_else(|| level.into()),
+                level: if levels.is_empty() {
+                    level.into()
+                } else {
+                    self.env.level_of(&t_::at_levels(name, levels.clone()))
+                },
             })
             .into(),
             ctors,
@@ -5285,8 +5289,11 @@ impl Types<'_> {
             K::FnItem(callee) if matches!(self.d.ty(e.ty), t::Ty::Arrow { .. }) => {
                 let path = self.d.path_of(callee.item);
                 let args = self.generic_args(e.node, path, callee, s.interface.as_deref())?;
-                let args = args.into_iter().map(|a| self.at_binders(a, callee, s));
-                Ok(t_::apps(self.logical_constant(path), args))
+                let args: Vec<_> = args
+                    .into_iter()
+                    .map(|a| self.at_binders(a, callee, s))
+                    .collect();
+                Ok(t_::apps(self.logical_constant(path, &args), args))
             }
             K::Call {
                 callee,
@@ -8861,7 +8868,26 @@ impl Types<'_> {
         Ok(())
     }
 
-    fn logical_constant(&self, path: &str) -> c::TmTree {
+    fn logical_constant(&self, path: &str, args: &[c::TmTree]) -> c::TmTree {
+        let slots = self.env.function_slots(path);
+        if !slots.is_empty() {
+            let own = self.d.path_of(self.d.path);
+            let mut vars = vec![];
+            if let Some(sig) = self.env.type_levels.get(own) {
+                for (j, &i) in sig.function_slots.iter().enumerate() {
+                    vars.push((
+                        sig.params[i].0.clone(),
+                        proverb_core::proof_kernel::Level::param(j as u32),
+                    ));
+                }
+            }
+            let levels = slots
+                .iter()
+                .filter_map(|&i| args.get(i))
+                .map(|a| self.env.level_under(a, &vars))
+                .collect::<Vec<_>>();
+            return t_::at_levels(path, levels);
+        }
         // A language item std declares without a body is the prelude
         // definition it names (`logic_lang_item`): its calls name that
         // definition, so the search and the inference of logical arguments
@@ -9092,7 +9118,6 @@ impl Types<'_> {
             .into_iter()
             .map(|a| self.at_binders(a, callee, s))
             .collect();
-        let f = self.logical_constant(path);
         let ty = self
             .env
             .logic_types
@@ -9104,7 +9129,7 @@ impl Types<'_> {
         {
             t_::at_levels("funext", [self.env.level_of(a), self.env.level_of(b)])
         } else {
-            f
+            self.logical_constant(path, &args)
         };
         if needs.is_empty()
             && let Some(tr) = s.interface.as_deref()
@@ -9119,7 +9144,8 @@ impl Types<'_> {
         }
         if needs.is_empty() {
             // the arguments of the call may be what finds a type argument
-            let large = args[..generic.len()].iter().any(|a| self.env.large(a));
+            let large = self.env.function_slots(path).is_empty()
+                && args[..generic.len()].iter().any(|a| self.env.large(a));
             let mut call = if large {
                 let Some(def) = self.definition(path) else {
                     return unsupported(e.node, "a semantic specialization before its definition");
@@ -9564,14 +9590,18 @@ impl Types<'_> {
         let is_runtime = |q: &t::TyParam| runtime.is_some_and(|r| r.contains(&q.name));
         let var = |x: String| c::TmTree::Var { x };
         let mut out: Vec<(String, c::TmTree)> = vec![];
-        for q in params {
+        let slots = self.env.function_slots(self.d.path_of(self.d.path));
+        for (i, q) in params.iter().enumerate() {
             if q.r#const {
                 out.extend(const_var_binders(self.env.pointer_width, &q.name));
             } else if is_runtime(q) {
                 let vars = type_var_binders(self.env.pointer_width, &q.name);
                 out.extend(super::used_params::taken(used, &q.name, vars));
             } else {
-                out.push((q.name.clone(), c::TmTree::Sort { u: 1.into() }));
+                let u = slots.iter().position(|&j| j == i).map_or(1.into(), |j| {
+                    proverb_core::proof_kernel::Level::param(j as u32)
+                });
+                out.push((q.name.clone(), c::TmTree::Sort { u }));
             }
         }
         for q in params {
@@ -11962,6 +11992,68 @@ fn rename_interface(term: &mut c::TmTree, interface: &str) {
 const LARGE_OPTION: &str = "$semantic.Option";
 
 impl super::Env {
+    pub(super) fn function_slots(&self, path: &str) -> &[usize] {
+        self.type_levels
+            .get(path)
+            .map_or(&[], |sig| &sig.function_slots)
+    }
+
+    /// Positions of the arguments giving a logical inductive's
+    /// level parameters. A constant parameter has no level argument.
+    fn adt_slots(&self, path: &str) -> Vec<usize> {
+        if path == "List" {
+            return vec![0];
+        }
+        if !self.logical_adts.contains_key(path) || self.bound.contains_key(path) {
+            return vec![];
+        }
+        self.type_levels
+            .get(path)
+            .into_iter()
+            .flat_map(|s| &s.params)
+            .enumerate()
+            .filter_map(|(i, (_, m))| m.then_some(i))
+            .collect()
+    }
+
+    /// A field's type was read before the enclosing inductive's binders
+    /// were closed. At each nested application put in the levels of its
+    /// arguments in that same scope, from the inside out.
+    fn field_levels(
+        &self,
+        ty: &mut c::TmTree,
+        vars: &[(String, proverb_core::proof_kernel::Level)],
+    ) {
+        use c::TmTree as T;
+        match ty {
+            T::App { .. } => {
+                let mut args = vec![];
+                let mut head = ty;
+                while let T::App { f, a } = head {
+                    self.field_levels(Arc::make_mut(a), vars);
+                    args.push(a.clone());
+                    head = Arc::make_mut(f);
+                }
+                if let T::Const { name, levels } = head {
+                    let slots = self.adt_slots(name);
+                    if !slots.is_empty() {
+                        args.reverse();
+                        *levels = slots
+                            .into_iter()
+                            .filter_map(|i| args.get(i))
+                            .map(|a| self.level_under(a, vars))
+                            .collect();
+                    }
+                }
+            }
+            T::Pi { domain, body } | T::Lam { domain, body } => {
+                self.field_levels(Arc::make_mut(domain), vars);
+                self.field_levels(Arc::make_mut(body), vars);
+            }
+            _ => {}
+        }
+    }
+
     /// The type, its constructors and its recursor all take the
     /// declaration's levels. The motive is last on the recursor.
     pub(super) fn adt_levels(
@@ -11969,13 +12061,11 @@ impl super::Env {
         path: &str,
         args: &[c::TmTree],
     ) -> Vec<proverb_core::proof_kernel::Level> {
-        let mut levels = vec![];
-        if path == "List"
-            && let Some(elem) = args.first()
-        {
-            levels.push(self.level_of(elem));
-        }
-        levels
+        self.adt_slots(path)
+            .into_iter()
+            .filter_map(|i| args.get(i))
+            .map(|t| self.level_of(t))
+            .collect()
     }
 
     fn adt_const(
@@ -12010,8 +12100,20 @@ impl super::Env {
 
     /// The sort of a type of logical values.
     pub(super) fn level_of(&self, ty: &c::TmTree) -> proverb_core::proof_kernel::Level {
+        self.level_under(ty, &[])
+    }
+
+    fn level_under(
+        &self,
+        ty: &c::TmTree,
+        vars: &[(String, proverb_core::proof_kernel::Level)],
+    ) -> proverb_core::proof_kernel::Level {
         use proverb_core::proof_kernel::Level;
         match ty {
+            c::TmTree::Var { x } => vars
+                .iter()
+                .find(|(v, _)| v == x)
+                .map_or(Level::Num(1), |(_, u)| u.clone()),
             c::TmTree::Sort { u } => match u {
                 Level::Num(n) if *n < u32::MAX => Level::Num(n + 1),
                 _ => Level::Succ {
@@ -12019,11 +12121,11 @@ impl super::Env {
                 },
             },
             c::TmTree::Pi { domain, body } => {
-                let u = self.level_of(body);
+                let u = self.level_under(body, vars);
                 if u == Level::Num(0) {
                     u
                 } else {
-                    self.level_of(domain).join(u)
+                    self.level_under(domain, vars).join(u)
                 }
             }
             c::TmTree::Const { name, levels } => {
@@ -12053,7 +12155,7 @@ impl super::Env {
                     .filter(|((i, _), _)| sig.fields.contains(i))
                     .fold(base, |u, (_, v)| u.join(v.clone()))
             }
-            c::TmTree::App { f, .. } => self.level_of(f),
+            c::TmTree::App { f, .. } => self.level_under(f, vars),
             _ => Level::Num(1),
         }
     }

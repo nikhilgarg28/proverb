@@ -9,6 +9,10 @@ use t::{DeclKind as D, Ty};
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Signature {
     pub params: Vec<(String, bool)>,
+    /// Type arguments of a directly polymorphic logical function, in
+    /// declaration order. Separate from the source marks: functions with
+    /// dictionaries or contracts still use the older calling convention.
+    pub function_slots: Vec<usize>,
     pub assocs: BTreeSet<String>,
     pub fields: BTreeSet<usize>,
     pub record: bool,
@@ -228,6 +232,43 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
         if !changed {
             break;
         }
+    }
+    // A parametric function has one type binder for each formal and
+    // no additional snapshot, evidence, or proof binders. This depends
+    // on the signature alone, even for a mutually recursive group.
+    fn parametric(d: &t::TypedDecl, ty: t::TyId) -> bool {
+        match d.ty(ty) {
+            Ty::Param(_) => true,
+            Ty::Arrow { param, ret } => parametric(d, *param) && parametric(d, *ret),
+            _ => false,
+        }
+    }
+    for &d in &ds {
+        let D::LogicFn(f) = &d.kind else { continue };
+        let path = d.path_of(d.path);
+        if owner.contains_key(path)
+            || d.lang.is_some()
+            || f.type_params.is_empty()
+            || !f.wheres.is_empty()
+            || !f.generic.is_empty()
+            || !f.needs.is_empty()
+            || !f.gives.is_empty()
+            || !f
+                .type_params
+                .iter()
+                .all(|q| q.logical && q.bounds.is_empty() && !q.r#const)
+            || !f.params.iter().all(|p| parametric(d, p.ty))
+            || !parametric(d, f.ret)
+        {
+            continue;
+        }
+        let sig = table.get_mut(path).unwrap();
+        sig.function_slots = sig
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, m))| m.then_some(i))
+            .collect();
     }
 }
 
