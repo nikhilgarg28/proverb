@@ -6864,7 +6864,7 @@ mod comparison_tests {
             r#type: Arc::new(nat.clone()),
         };
         let pair = T::ShapeTy {
-            s: c::tree::positional("Pair", vec![scalar.clone(), scalar]),
+            s: Arc::new(c::tree::positional("Pair", vec![scalar.clone(), scalar])),
         };
         let l = vec![
             ("old".into(), prop(st, &pair)),
@@ -7449,9 +7449,9 @@ mod comparison_tests {
                     st,
                     &eq(
                         T::ShapeTy {
-                            s: c::ShapeTree::Scalar {
+                            s: Arc::new(c::ShapeTree::Scalar {
                                 r#type: Arc::new(order.clone()),
-                            },
+                            }),
                         },
                         var("x"),
                         konst(&format!("{name}.Equal")),

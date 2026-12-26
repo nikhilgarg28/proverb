@@ -7136,7 +7136,7 @@ fn prim_value_tree(
             ],
         );
         return Some(TT::Record {
-            s: shape,
+            s: Arc::new(shape),
             values: vec![value, over],
         });
     }
@@ -7298,7 +7298,7 @@ fn prim_value_tree(
             ],
         );
         return Some(TT::Record {
-            s: shape,
+            s: Arc::new(shape),
             values: vec![value, over],
         });
     }
