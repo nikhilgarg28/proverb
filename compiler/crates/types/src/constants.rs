@@ -21,8 +21,9 @@ use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 use proverb_target::Target;
 
 use crate::arithmetic::{self, Stop};
+use crate::associated::{Constant, HeadIndex, Root, implemented, qualifier};
 use crate::items::{
-    ImplId, Reader, Sigs, generic_default, last_args, last_segment, logical_type_node,
+    ImplSig, Reader, Sigs, generic_default, last_args, last_segment, logical_type_node,
 };
 use crate::ty::{IntTy, Interner, Kind, Std, Ty, View};
 pub(crate) use layout::{Query, measured, query, size_call};
@@ -86,13 +87,129 @@ pub(crate) enum NoValue {
 }
 
 /// What needs a value, by where it is declared.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Spot {
     Item(ItemId),
-    /// a constant of an implementation, by position
-    Associated(ImplId, usize),
+    /// a constant of an implementation, by the nodes of both
+    Associated {
+        file: FileId,
+        owner: u32,
+        decl: u32,
+    },
     /// the size of a declared type
     Size(ItemId),
+}
+
+impl Spot {
+    /// The constant of `imp` at the position `k`.
+    pub(crate) fn associated(imp: &ImplSig, k: usize) -> Self {
+        Self::Associated {
+            file: imp.file,
+            owner: imp.node,
+            decl: imp.consts[k].node,
+        }
+    }
+
+    /// Where it is declared.
+    fn declaration<'r>(self, reader: &Reader<'r>) -> (FileId, Node<'r>) {
+        let (file, node) = match self {
+            Self::Item(id) | Self::Size(id) => {
+                let item = reader.item(id);
+                (item.file, item.node)
+            }
+            Self::Associated { file, decl, .. } => (file, decl),
+        };
+        (file, reader.node(file, node))
+    }
+
+    /// The implementation that it is declared in.
+    fn owner(self) -> Option<Owner> {
+        match self {
+            Self::Associated { file, owner, .. } => Some((file, owner)),
+            Self::Item(_) | Self::Size(_) => None,
+        }
+    }
+}
+
+/// An implementation, by where it is declared.
+type Owner = (FileId, u32);
+
+/// The declarations that a constant expression is read among.
+#[derive(Clone, Copy)]
+pub(crate) struct ConstCx<'e, 'r> {
+    pub(crate) reader: &'e Reader<'r>,
+    pub(crate) target: Target,
+    pub(crate) heads: &'e HeadIndex,
+    /// whether a signature needs the value
+    pub(crate) signature: bool,
+}
+
+impl<'e, 'r> ConstCx<'e, 'r> {
+    /// For an expression of a body, or for one that no signature needs.
+    pub(crate) fn of_body(reader: &'e Reader<'r>, sigs: &'e Sigs) -> Self {
+        Self {
+            reader,
+            target: sigs.target,
+            heads: &sigs.short_heads,
+            signature: false,
+        }
+    }
+
+    /// The constant that the path `Type::NAME` of `file` names.
+    pub(crate) fn member(self, file: FileId, path: Node<'_>) -> Option<Constant<'r>> {
+        let of = qualifier(self.reader, file, path)?;
+        (self.heads).constant(self.reader, of, (file, path), self.signature)
+    }
+
+    /// Check the name of an implementation's constant, `Type::NAME`, in an
+    /// expression that no body checks.
+    pub(crate) fn names_member(self, file: FileId, path: Node<'_>) -> R<()> {
+        let stops = |d| Err(NoValue::Stops(file, Box::new(d)));
+        let Some(constant) = self.member(file, path) else {
+            return match qualifier(self.reader, file, path) {
+                Some(of) => stops(no_constant(self.reader, of, file, path)),
+                None => Err(NoValue::Unsupported),
+            };
+        };
+        if !constant.of_plain_type(file, path) {
+            return Err(NoValue::Unsupported);
+        }
+        let world = &self.reader.unrecorded().world;
+        let vis = world.visibility_of(constant.file, constant.decl);
+        if self.reader.visibility_permits(vis, constant.file, file) {
+            return Ok(());
+        }
+        let last = last_segment(path).unwrap_or(path);
+        let name = last.text(self.reader.text(file));
+        stops(Diagnostic::new(
+            crate::codes::MEMBER_NOT_VISIBLE,
+            format!("the constant `{name}` is not visible here"),
+            last.span(),
+            "used outside its visibility",
+        ))
+    }
+}
+
+/// The error where the path `Type::NAME` of `file` names no constant of the
+/// type `of`.
+pub(crate) fn no_constant(
+    reader: &Reader<'_>,
+    of: Root,
+    file: FileId,
+    path: Node<'_>,
+) -> Diagnostic {
+    let of = match of {
+        Root::Data(id) => reader.item(id).name.as_str(),
+        Root::Primitive(i) => BUILTIN[i as usize].0,
+    };
+    let last = last_segment(path).unwrap_or(path);
+    let name = last.text(reader.text(file));
+    Diagnostic::new(
+        crate::codes::NO_MEMBER,
+        format!("`{of}` has no constant `{name}`"),
+        last.span(),
+        "not found",
+    )
 }
 
 type R<T> = Result<T, NoValue>;
@@ -115,20 +232,16 @@ pub(crate) fn const_value(reader: &Reader<'_>, sigs: &Sigs, id: ItemId) -> R<Con
 
 /// The value the constant or static `id` is declared with.
 pub(crate) fn item_value(reader: &Reader<'_>, sigs: &Sigs, id: ItemId) -> R<ConstValue> {
-    Eval::new(reader, sigs.target, Some(sigs)).item(id)
+    Eval::new(ConstCx::of_body(reader, sigs)).item(id)
 }
 
 /// The value of the constant or static at `spot`, where it is declared: it
 /// takes no more than [`BYTES`] (`const.eval`).
 pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<ConstValue> {
-    let mut eval = Eval::new(reader, sigs.target, Some(sigs));
-    let (value, owner) = match spot {
-        Spot::Item(id) => (eval.item(id)?, None),
-        Spot::Associated(imp, k) => (eval.associated(imp, k)?, Some(imp)),
-        Spot::Size(_) => return Err(NoValue::Unsupported),
-    };
-    let (file, decl) = declaration(reader, Some(sigs), spot).ok_or(NoValue::Unsupported)?;
-    let ty = eval.declared_ty(file, decl, owner);
+    let mut eval = Eval::new(ConstCx::of_body(reader, sigs));
+    let value = eval.declared(spot)?;
+    let (file, decl) = spot.declaration(reader);
+    let ty = eval.declared_ty(file, decl, spot.owner());
     let bytes = eval.bytes(&value, &ty);
     if bytes <= BYTES {
         return Ok(value);
@@ -145,34 +258,12 @@ pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<
     Err(NoValue::Stops(file, Box::new(d)))
 }
 
-/// Where what is at `spot` is declared.
-fn declaration<'r>(
-    reader: &Reader<'r>,
-    sigs: Option<&Sigs>,
-    spot: Spot,
-) -> Option<(FileId, Node<'r>)> {
-    let (file, node) = match spot {
-        Spot::Item(id) | Spot::Size(id) => {
-            let item = reader.item(id);
-            (item.file, item.node)
-        }
-        Spot::Associated(imp, k) => {
-            let imp = &sigs?.impls[imp.0 as usize];
-            (imp.file, imp.consts[k].node)
-        }
-    };
-    Some((file, reader.node(file, node)))
-}
-
-/// The value of an implementation's associated constant, `usize::MAX`
-/// ([`crate::items::path_const`]).
+/// The value of an implementation's associated constant, `usize::MAX`.
 pub(crate) fn associated_value(
-    reader: &Reader<'_>,
-    sigs: &Sigs,
-    imp: ImplId,
-    k: usize,
+    cx: ConstCx<'_, '_>,
+    constant: &Constant<'_>,
 ) -> R<ConstValue> {
-    Eval::new(reader, sigs.target, Some(sigs)).associated(imp, k)
+    Eval::new(cx).associated(constant)
 }
 
 /// What a constant expression that stands for a count is.
@@ -182,20 +273,14 @@ pub(crate) enum Count {
     Of(String),
 }
 
-/// The count that the constant expression `e` of `file` stands for, read
-/// before the program's signatures are: none of an implementation's
-/// constants is known.
-pub(crate) fn count(
-    reader: &Reader<'_>,
-    target: Target,
-    (file, e): (FileId, Node<'_>),
-) -> R<Count> {
-    let mut eval = Eval::new(reader, target, None);
+/// The count that the constant expression `e` of `file` stands for.
+pub(crate) fn count(cx: ConstCx<'_, '_>, (file, e): (FileId, Node<'_>)) -> R<Count> {
+    let mut eval = Eval::new(cx);
     let ty = eval.ty(file, e);
     let usize = match eval.shape(&ty) {
         Shape::Int(IntTy::Usize) => Want::Int(IntTy::Usize),
         shape => {
-            let found = shape.describe(reader).ok_or(NoValue::Unsupported)?;
+            let found = shape.describe(cx.reader).ok_or(NoValue::Unsupported)?;
             return Ok(Count::Of(found));
         }
     };
@@ -212,16 +297,20 @@ pub(crate) fn count(
 /// that a value of the type has. Gives the indices, which are counts
 /// themselves.
 pub(crate) fn reads<'r>(
-    reader: &Reader<'r>,
-    target: Target,
+    cx: ConstCx<'_, 'r>,
     (file, e): (FileId, Node<'r>),
 ) -> R<Vec<Node<'r>>> {
-    let eval = Eval::new(reader, target, None);
+    let eval = Eval::new(cx);
     let mut indices = vec![];
     let mut e = unparenthesized(e);
     loop {
         if let K::PathExpr | K::Ident = e.kind() {
-            return eval.name(file, e).map(|()| indices);
+            eval.name(file, e)?;
+            let named = name_of(e).and_then(|n| cx.reader.def(file, n.index()));
+            if let Some(Def::Member) = named {
+                cx.names_member(file, e)?;
+            }
+            return Ok(indices);
         }
         let parts = eval.parts(file, e, &Want::Unknown)?;
         let base = parts.first().ok_or(NoValue::Unsupported)?.0;
@@ -267,28 +356,25 @@ fn not_constant(file: FileId, e: Node<'_>, does: &str, label: &str) -> NoValue {
 
 /// The error for constants and sizes that need each other in a circle, at
 /// the constant that is declared first, or else the type.
-pub(crate) fn circle(
-    reader: &Reader<'_>,
-    sigs: Option<&Sigs>,
-    path: &[Spot],
-) -> Option<(FileId, Diagnostic)> {
+pub(crate) fn circle(reader: &Reader<'_>, path: &[Spot]) -> Option<(FileId, Diagnostic)> {
     let named = |spot: &Spot| {
-        let (file, decl) = declaration(reader, sigs, *spot)?;
-        let name = decl.child(K::Ident)?.text(reader.text(file));
+        let (file, decl) = spot.declaration(reader);
+        let text = reader.text(file);
+        let name = decl.child(K::Ident)?.text(text);
         Some(match *spot {
             Spot::Item(_) => format!("`{name}`"),
             Spot::Size(_) => format!("the size of `{name}`"),
-            Spot::Associated(imp, _) => {
-                let (file, ty) = implemented(reader, &sigs?.impls[imp.0 as usize]);
-                format!("`{}::{name}`", ty?.text(reader.text(file)))
+            Spot::Associated { owner, .. } => {
+                let of = implemented(reader.node(file, owner))?;
+                format!("`{}::{name}`", of.text(text))
             }
         })
     };
     let start = (0..path.len()).min_by_key(|&i| {
-        let decl = declaration(reader, sigs, path[i]).map(|(file, decl)| (file, decl.index()));
-        (matches!(path[i], Spot::Size(_)), decl)
+        let (file, decl) = path[i].declaration(reader);
+        (matches!(path[i], Spot::Size(_)), file, decl.index())
     })?;
-    let (file, decl) = declaration(reader, sigs, path[start])?;
+    let (file, decl) = path[start].declaration(reader);
     let at = decl.child(K::Ident)?;
     let first = named(&path[start])?;
     let (message, whose) = match path[start] {
@@ -317,14 +403,6 @@ pub(crate) fn circle(
     Some((file, d))
 }
 
-/// The type that `imp` is an implementation for, as it is written.
-fn implemented<'r>(reader: &Reader<'r>, imp: &crate::items::ImplSig) -> (FileId, Option<Node<'r>>) {
-    // it stands last, after a trait's name
-    let decl = reader.node(imp.file, imp.node);
-    let types = decl.children().filter(|c| c.kind().is_type_node());
-    (imp.file, types.last())
-}
-
 /// The body that a handle is formed in: its own types, and the
 /// implementation it belongs to.
 #[derive(Clone, Copy)]
@@ -332,7 +410,7 @@ pub(crate) struct Within<'e, 'r> {
     pub(crate) reader: &'e Reader<'r>,
     pub(crate) sigs: &'e Sigs,
     pub(crate) local: &'e Interner,
-    pub(crate) owner: Option<ImplId>,
+    pub(crate) owner: Option<Owner>,
 }
 
 impl<'e, 'r> Within<'e, 'r> {
@@ -343,7 +421,7 @@ impl<'e, 'r> Within<'e, 'r> {
                 local: self.local,
             }),
             owner: self.owner,
-            ..Eval::new(self.reader, self.sigs.target, Some(self.sigs))
+            ..Eval::new(ConstCx::of_body(self.reader, self.sigs))
         }
     }
 
@@ -427,7 +505,7 @@ struct Scope<'r> {
     args: Rc<[Want<'r>]>,
     this: Option<Rc<Want<'r>>>,
     /// the implementation that it is, if it is one
-    owner: Option<ImplId>,
+    owner: Option<Owner>,
 }
 
 /// A type by its outermost part, as far as values are read by it.
@@ -483,20 +561,18 @@ enum Formed<'r> {
 }
 
 struct Eval<'e, 'r> {
+    cx: ConstCx<'e, 'r>,
     reader: &'e Reader<'r>,
-    target: Target,
-    /// none while the signatures are still being read
-    sigs: Option<&'e Sigs>,
     /// the types of the body that a handle is formed in
     types: Option<View<'e>>,
     /// the implementation the constant being read is declared in
-    owner: Option<ImplId>,
+    owner: Option<Owner>,
     /// the constants being worked out, each one needed by the one before
     active: Vec<Spot>,
     parts: u32,
     /// The numbers, truth values and characters of the constants read so
     /// far: one that is named twice is not worked out twice.
-    known: HashMap<ItemId, ConstValue>,
+    known: HashMap<Spot, ConstValue>,
     /// the layouts found so far of declared types without parameters
     layouts: HashMap<ItemId, Layout>,
     /// how deep the type being laid out stands in others
@@ -510,11 +586,10 @@ struct Eval<'e, 'r> {
 type Parts<'r> = Vec<(Node<'r>, Want<'r>)>;
 
 impl<'e, 'r> Eval<'e, 'r> {
-    fn new(reader: &'e Reader<'r>, target: Target, sigs: Option<&'e Sigs>) -> Self {
+    fn new(cx: ConstCx<'e, 'r>) -> Self {
         Self {
-            reader,
-            target,
-            sigs,
+            cx,
+            reader: cx.reader,
             types: None,
             owner: None,
             active: Vec::new(),
@@ -527,48 +602,46 @@ impl<'e, 'r> Eval<'e, 'r> {
     }
 
     fn item(&mut self, id: ItemId) -> R<ConstValue> {
-        if let Some(value) = self.known.get(&id) {
+        self.declared(Spot::Item(id))
+    }
+
+    fn associated(&mut self, constant: &Constant<'_>) -> R<ConstValue> {
+        self.declared(Spot::Associated {
+            file: constant.file,
+            owner: constant.owner.index(),
+            decl: constant.decl.index(),
+        })
+    }
+
+    /// The value that the constant or static at `spot` is declared with.
+    fn declared(&mut self, spot: Spot) -> R<ConstValue> {
+        if matches!(spot, Spot::Size(_)) {
+            return Err(NoValue::Unsupported);
+        }
+        if let Some(value) = self.known.get(&spot) {
             return Ok(value.clone());
         }
-        let item = self.reader.item(id);
-        let decl = self.reader.node(item.file, item.node);
-        let value = self.declared(Spot::Item(id), item.file, decl, None)?;
-        if let ConstValue::Int(_) | ConstValue::Bool(_) | ConstValue::Char(_) = value {
-            self.known.insert(id, value.clone());
-        }
-        Ok(value)
-    }
-
-    fn associated(&mut self, imp: ImplId, k: usize) -> R<ConstValue> {
-        let i = &self.sigs.ok_or(NoValue::Unsupported)?.impls[imp.0 as usize];
-        let decl = self.reader.node(i.file, i.consts[k].node);
-        self.declared(Spot::Associated(imp, k), i.file, decl, Some(imp))
-    }
-
-    /// The value that `spot` is declared with, by `decl`.
-    fn declared(
-        &mut self,
-        spot: Spot,
-        file: FileId,
-        decl: Node<'r>,
-        owner: Option<ImplId>,
-    ) -> R<ConstValue> {
         if let Some(first) = self.active.iter().position(|&s| s == spot) {
             return Err(NoValue::Circle(self.active[first..].to_vec()));
         }
+        let (file, decl) = spot.declaration(self.reader);
         let init = initializer(decl).ok_or(NoValue::Unsupported)?;
         self.active.push(spot);
-        let outer = std::mem::replace(&mut self.owner, owner);
-        let want = self.declared_ty(file, decl, owner);
+        let outer = std::mem::replace(&mut self.owner, spot.owner());
+        let want = self.declared_ty(file, decl, self.owner);
         let value = self.expr(file, init, &want);
         self.owner = outer;
         self.active.pop();
+        if let Ok(value @ (ConstValue::Int(_) | ConstValue::Bool(_) | ConstValue::Char(_))) = &value
+        {
+            self.known.insert(spot, value.clone());
+        }
         value
     }
 
     /// The type written in a declaration of the implementation `owner`, or
     /// of a module.
-    fn declared_ty(&self, file: FileId, decl: Node<'r>, owner: Option<ImplId>) -> Want<'r> {
+    fn declared_ty(&self, file: FileId, decl: Node<'r>, owner: Option<Owner>) -> Want<'r> {
         (decl.children())
             .find(|c| c.kind().is_type_node())
             .map_or(Want::Unknown, |ty| {
@@ -578,10 +651,10 @@ impl<'e, 'r> Eval<'e, 'r> {
 
     /// What `Self` stands for in the implementation `owner`. Its parameters
     /// have no value here.
-    fn scope(&self, owner: Option<ImplId>) -> Scope<'r> {
-        let this = owner.zip(self.sigs).and_then(|(owner, sigs)| {
-            let (file, ty) = implemented(self.reader, &sigs.impls[owner.0 as usize]);
-            Some(Rc::new(Want::Written(file, ty?, Scope::default())))
+    fn scope(&self, owner: Option<Owner>) -> Scope<'r> {
+        let this = owner.and_then(|(file, imp)| {
+            let ty = implemented(self.reader.node(file, imp))?;
+            Some(Rc::new(Want::Written(file, ty, Scope::default())))
         });
         Scope {
             this,
@@ -825,11 +898,9 @@ impl<'e, 'r> Eval<'e, 'r> {
     fn declaration(&self, file: FileId, e: Node<'r>) -> Option<(Want<'r>, Option<ItemId>)> {
         match self.reader.def(file, name_of(e)?.index())? {
             Def::Member => {
-                let sigs = self.sigs?;
-                let (imp, k) = crate::items::path_const(self.reader, sigs, file, e, self.owner)?;
-                let i = &sigs.impls[imp.0 as usize];
-                let decl = self.reader.node(i.file, i.consts[k].node);
-                Some((self.declared_ty(i.file, decl, Some(imp)), None))
+                let of = self.cx.member(file, e)?;
+                let owner = Some((of.file, of.owner.index()));
+                Some((self.declared_ty(of.file, of.decl, owner), None))
             }
             Def::Item(id) => {
                 let item = self.reader.item(id);
@@ -878,7 +949,7 @@ impl<'e, 'r> Eval<'e, 'r> {
                 }
             }
             K::CastExpr => self.declared_ty(file, e, self.owner),
-            K::PathExpr | K::Ident => {
+            K::PathExpr | K::PathType | K::Ident => {
                 (self.declaration(file, e)).map_or(Want::Unknown, |(ty, _)| ty)
             }
             // `len()` is the only call of a method that has a value
@@ -1332,14 +1403,14 @@ impl<'e, 'r> Eval<'e, 'r> {
     /// numbers, not what lies between them. The value that a handle leads to
     /// counts too, unless it is a static, which counts by itself.
     fn bytes(&self, value: &ConstValue, ty: &Want<'r>) -> u128 {
-        let pointer = u128::from(IntTy::Usize.bits(self.target)) / 8;
+        let pointer = u128::from(IntTy::Usize.bits(self.cx.target)) / 8;
         let elem = |want: &Want<'r>| match self.shape(want) {
             Shape::Array(elem, _) | Shape::Slice(elem) => elem,
             _ => Want::Unknown,
         };
         match value {
             ConstValue::Int(_) => match self.shape(ty) {
-                Shape::Int(int) => u128::from(int.bits(self.target)) / 8,
+                Shape::Int(int) => u128::from(int.bits(self.cx.target)) / 8,
                 _ => 0,
             },
             ConstValue::Bool(_) => 1,
@@ -1403,7 +1474,7 @@ impl<'e, 'r> Eval<'e, 'r> {
             Ok(v) => Ok(ConstValue::Int(v)),
             Err(Stop::Unheld) => Err(NoValue::Unsupported),
             Err(why) => {
-                let d = arithmetic::no_result(&operation(), e.span(), ty, self.target, why);
+                let d = arithmetic::no_result(&operation(), e.span(), ty, self.cx.target, why);
                 Err(NoValue::Stops(file, Box::new(d)))
             }
         }
@@ -1425,11 +1496,11 @@ impl<'e, 'r> Eval<'e, 'r> {
         match (value, int) {
             (ConstValue::Bool(b), _) if e.child(K::Bang).is_some() => Ok(ConstValue::Bool(!b)),
             (ConstValue::Int(v), Some(int)) if minus => {
-                let result = arithmetic::negate(int, self.target, v);
+                let result = arithmetic::negate(int, self.cx.target, v);
                 self.settled((file, e), int, || format!("-({v})"), result)
             }
             (ConstValue::Int(v), Some(int)) if e.child(K::Bang).is_some() => {
-                let result = arithmetic::complement(int, self.target, v);
+                let result = arithmetic::complement(int, self.cx.target, v);
                 self.settled((file, e), int, || format!("!{v}"), result)
             }
             (value, _) => Err(self.defined(file, e, &[&value])),
@@ -1475,7 +1546,7 @@ impl<'e, 'r> Eval<'e, 'r> {
             },
             (ConstValue::Int(a), ConstValue::Int(b), Some(int)) => {
                 let result =
-                    arithmetic::binary(&op, int, self.target, a, b).ok_or(NoValue::Unsupported)?;
+                    arithmetic::binary(&op, int, self.cx.target, a, b).ok_or(NoValue::Unsupported)?;
                 self.settled((file, e), int, || format!("{a} {op} {b}"), result)
             }
             (a, b, _) => Err(self.defined(file, e, &[&a, &b])),
@@ -1584,7 +1655,7 @@ impl<'e, 'r> Eval<'e, 'r> {
             ConstValue::Char(c) => i128::from(u32::from(c)),
             _ => return Err(NoValue::Unsupported),
         };
-        let result = arithmetic::fit(to, self.target, Some(v));
+        let result = arithmetic::fit(to, self.cx.target, Some(v));
         self.settled((file, e), to, || format!("{v} as {}", to.name()), result)
     }
 
@@ -1604,10 +1675,8 @@ impl<'e, 'r> Eval<'e, 'r> {
             Some(Def::Item(id)) => self.item(id),
             Some(Def::Variant(_, i)) => Ok(ConstValue::Variant(i, Vec::new())),
             Some(Def::Member) => {
-                let sigs = self.sigs.ok_or(NoValue::Unsupported)?;
-                let (imp, k) = crate::items::path_const(self.reader, sigs, file, e, self.owner)
-                    .ok_or(NoValue::Unsupported)?;
-                self.associated(imp, k)
+                let constant = self.cx.member(file, e).ok_or(NoValue::Unsupported)?;
+                self.associated(&constant)
             }
             _ => Err(NoValue::Unsupported),
         }

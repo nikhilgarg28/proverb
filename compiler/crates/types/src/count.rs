@@ -4,13 +4,12 @@
 
 use crate::arithmetic::{self, Stop};
 use crate::codes;
-use crate::constants::{self, NoValue, Query, Spot};
-use crate::items::{Generic, GenericKind, Reader, last_segment, std_name};
+use crate::constants::{self, ConstCx, NoValue, Query, Spot};
+use crate::items::{Generic, GenericKind, last_segment, std_name};
 use crate::ty::{IntTy, Kind};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemKind, LocalKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
-use proverb_target::Target;
 
 /// Why a written const argument stands for no number.
 pub(crate) enum NoCount {
@@ -54,8 +53,7 @@ pub(crate) fn sole(mut n: Node<'_>) -> Node<'_> {
 /// Read the const argument `n`: a const parameter of `scope` by its name,
 /// `N` or `{ N }`, or a constant expression of type `usize`.
 pub(crate) fn read(
-    reader: &Reader<'_>,
-    target: Target,
+    cx: ConstCx<'_, '_>,
     scope: &[Generic],
     file: FileId,
     n: Node<'_>,
@@ -63,7 +61,7 @@ pub(crate) fn read(
     let only = sole(n);
     if matches!(only.kind(), K::PathType | K::PathExpr)
         && let Some(Def::Local(l)) =
-            last_segment(only).and_then(|last| reader.def(file, last.index()))
+            last_segment(only).and_then(|last| cx.reader.def(file, last.index()))
         && let Some(i) = scope
             .iter()
             .position(|g| g.decl == l.decl && g.kind == GenericKind::Const)
@@ -74,18 +72,11 @@ pub(crate) fn read(
             Err(mismatch(only, "a const parameter of another type"))
         };
     }
-    Evaluator {
-        reader,
-        target,
-        file,
-    }
-    .value(only)
-    .map(Count::Number)
+    (Evaluator { cx, file }.value(only)).map(Count::Number)
 }
 
 struct Evaluator<'a, 'r> {
-    reader: &'a Reader<'r>,
-    target: Target,
+    cx: ConstCx<'a, 'r>,
     file: FileId,
 }
 
@@ -97,10 +88,10 @@ impl Evaluator<'_, '_> {
             K::PathExpr | K::PathType => self.name(n),
             K::BinExpr => self.operator(n),
             K::FieldExpr | K::IndexExpr | K::MethodCall => self.read(n),
-            K::CallExpr if constants::query(self.reader, self.file, n).is_some() => {
+            K::CallExpr if constants::query(self.cx.reader, self.file, n).is_some() => {
                 self.constant(n)
             }
-            K::CallExpr => Err(match constants::size_call(self.reader, self.file, n) {
+            K::CallExpr => Err(match constants::size_call(self.cx.reader, self.file, n) {
                 Some((query, types)) if types.len() != 1 => {
                     wrong(type_arguments(n, query, types.len()))
                 }
@@ -112,7 +103,7 @@ impl Evaluator<'_, '_> {
     }
 
     fn literal(&self, n: Node<'_>) -> Result<u64, NoCount> {
-        let text = self.reader.text(self.file);
+        let text = self.cx.reader.text(self.file);
         let Some(token) = n.child(K::Int) else {
             let found = match n
                 .children()
@@ -149,14 +140,14 @@ impl Evaluator<'_, '_> {
         let Some(last) = last_segment(n) else {
             return Err(NoCount::Open);
         };
-        let def = self.reader.def(self.file, last.index());
+        let def = self.cx.reader.def(self.file, last.index());
         let id = match def {
             Some(Def::Item(id)) => id,
             Some(Def::Local(l)) if l.kind == LocalKind::Generic => {
                 // a parameter's node comes before its name
                 let is_const = (0..l.decl)
                     .rev()
-                    .map(|i| self.reader.node(self.file, i).kind())
+                    .map(|i| self.cx.reader.node(self.file, i).kind())
                     .find(|k| matches!(k, K::ConstParam | K::GenericParam))
                     == Some(K::ConstParam);
                 return Err(if is_const {
@@ -172,9 +163,15 @@ impl Evaluator<'_, '_> {
                     _ => self.not_a_value(n, "is a type"),
                 });
             }
+            // an implementation's constant, `Page::SIZE`
+            Some(Def::Member) => {
+                let named = self.cx.names_member(self.file, n);
+                named.map_err(|e| self.why(n, e))?;
+                return self.constant(n);
+            }
             _ => return Err(NoCount::Open),
         };
-        let item = self.reader.item(id);
+        let item = self.cx.reader.item(id);
         match item.kind {
             ItemKind::Const => {}
             ItemKind::Struct
@@ -192,7 +189,7 @@ impl Evaluator<'_, '_> {
     /// A field, an element or the length of a constant.
     fn read(&self, n: Node<'_>) -> Result<u64, NoCount> {
         let at = (self.file, n);
-        for index in constants::reads(self.reader, self.target, at).map_err(|e| self.why(n, e))? {
+        for index in constants::reads(self.cx, at).map_err(|e| self.why(n, e))? {
             self.value(index)?;
         }
         self.constant(n)
@@ -200,7 +197,7 @@ impl Evaluator<'_, '_> {
 
     /// The value that `n` reads from a constant.
     fn constant(&self, n: Node<'_>) -> Result<u64, NoCount> {
-        match constants::count(self.reader, self.target, (self.file, n)) {
+        match constants::count(self.cx, (self.file, n)) {
             Ok(constants::Count::Number(n)) => Ok(n),
             Ok(constants::Count::Of(found)) => Err(mismatch(n, &found)),
             Err(why) => Err(self.why(n, why)),
@@ -221,7 +218,7 @@ impl Evaluator<'_, '_> {
             // a circle without a constant, at the type in it that is
             // declared first
             NoValue::Circle(path) if path.iter().all(|s| matches!(s, Spot::Size(_))) => {
-                match constants::circle(self.reader, None, &path) {
+                match constants::circle(self.cx.reader, &path) {
                     Some((file, d)) if self.declares(file, d.primary.span, n) => {
                         NoCount::Wrong(Box::new(d))
                     }
@@ -248,7 +245,7 @@ impl Evaluator<'_, '_> {
         let (Some(left), Some(right)) = (parts.next(), parts.next()) else {
             return Err(NoCount::Open);
         };
-        let text = self.reader.text(self.file);
+        let text = self.cx.reader.text(self.file);
         let operator: String = n
             .children()
             .filter(|c| c.is_token())
@@ -261,13 +258,13 @@ impl Evaluator<'_, '_> {
             NoCount::Wrong(d) if shift && d.code == codes::MISMATCH => NoCount::Open,
             e => e,
         })?;
-        match arithmetic::binary(&operator, IntTy::Usize, self.target, a.into(), b.into()) {
+        match arithmetic::binary(&operator, IntTy::Usize, self.cx.target, a.into(), b.into()) {
             Some(Ok(v)) => u64::try_from(v).map_err(|_| NoCount::Open),
             Some(Err(why)) => Err(wrong(arithmetic::no_result(
                 &format!("{a} {operator} {b}"),
                 n.span(),
                 IntTy::Usize,
-                self.target,
+                self.cx.target,
                 why,
             ))),
             None => Err(NoCount::Open),
@@ -277,24 +274,24 @@ impl Evaluator<'_, '_> {
     /// `value` if it is a `usize`; `None` is one that is far too large.
     fn fits(&self, n: Node<'_>, value: Option<u128>) -> Result<u64, NoCount> {
         value
-            .filter(|&v| v <= IntTy::Usize.max(self.target))
+            .filter(|&v| v <= IntTy::Usize.max(self.cx.target))
             .and_then(|v| u64::try_from(v).ok())
             .ok_or_else(|| self.none(n, Stop::OutOfRange))
     }
 
     fn none(&self, n: Node<'_>, why: Stop) -> NoCount {
-        let written = n.text(self.reader.text(self.file));
+        let written = n.text(self.cx.reader.text(self.file));
         wrong(arithmetic::no_value(
             written,
             n.span(),
             IntTy::Usize,
-            self.target,
+            self.cx.target,
             why,
         ))
     }
 
     fn not_a_value(&self, n: Node<'_>, what: &str) -> NoCount {
-        let written = n.text(self.reader.text(self.file));
+        let written = n.text(self.cx.reader.text(self.file));
         wrong(
             Diagnostic::new(
                 codes::NOT_A_VALUE,
@@ -309,7 +306,7 @@ impl Evaluator<'_, '_> {
     /// `N + 1`: no type computes with a const parameter
     /// (`types.arg.const`).
     fn computed(&self, n: Node<'_>) -> NoCount {
-        let name = n.text(self.reader.text(self.file));
+        let name = n.text(self.cx.reader.text(self.file));
         wrong(
             Diagnostic::new(
                 codes::COMPUTED_CONST_ARGUMENT,

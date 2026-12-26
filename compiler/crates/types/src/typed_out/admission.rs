@@ -255,7 +255,7 @@ impl<'a> Declarations<'a> {
                     // one that only leads to a circle has no error of its own
                     Err(NoValue::Circle(path)) => {
                         if path.contains(&spot) && !circles.iter().any(|c| c.contains(&spot)) {
-                            errors.extend(circle(&cx.reader, Some(sigs), &path));
+                            errors.extend(circle(&cx.reader, &path));
                             circles.push(path);
                         }
                     }
@@ -301,14 +301,14 @@ impl<'a> Declarations<'a> {
                 let name = decl
                     .child(proverb_syntax::Kind::Ident)
                     .map_or(decl.span(), |n| n.span());
-                let spot = Spot::Associated(id, k);
+                let spot = Spot::associated(imp, k);
                 let value = declared_value(&cx.reader, sigs, spot);
                 let found = crate::check::check_associated_constant(&cx, id, k);
                 settle(spot, imp.file, name, found, value.map(drop));
             }
             errors.extend(led.iter().filter_map(|path| {
                 let path: Vec<_> = path.iter().map(|&id| Spot::Item(id)).collect();
-                circle(&cx.reader, Some(sigs), &path)
+                circle(&cx.reader, &path)
             }));
         }
     }

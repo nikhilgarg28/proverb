@@ -467,9 +467,20 @@ structure InherentConst where
   logicFn : Option Nat := none
   deriving Inhabited
 
+/-- An implementation of a type without a trait, where it is written. -/
+structure ImplBlock where
+  /-- the type's name, resolved -/
+  base : RDef
+  file : Nat
+  node : Nat
+  /-- the type as it is written -/
+  type : Nat
+  deriving Inhabited
+
 structure World where
   files : Array TFile
   pointerBits : Nat := 64
+  implBlocks : Array ImplBlock := #[]
   byPath : Std.HashMap String Nat
   adts : Std.HashMap String Adt
   fns : Array FnSig
@@ -1036,6 +1047,17 @@ inductive NoValue
 
 abbrev Eval := Except NoValue
 
+/-- The implementation that a declaration or a body is in, by the name of the
+type it is for. -/
+inductive Owner
+  /-- with the type as it is written -/
+  | block (base : RDef) (file type : Nat)
+  | body (base : RDef) (self : Ty)
+  deriving Inhabited
+
+def Owner.base : Owner → RDef
+  | .block base .. | .body base _ => base
+
 /-- The type expected of an expression, or that one has. -/
 inductive Want
   | unknown
@@ -1043,7 +1065,7 @@ inductive Want
   /-- one written in a declaration, with what the parameters there and
   `Self` stand for, and the implementation it is, if it is one -/
   | written (file node : Nat) (params : List (Nat × Want)) (self : Option Want)
-      (owner : Option (RDef × Ty) := none)
+      (owner : Option Owner := none)
   /-- a struct, enum or union at these arguments -/
   | data (key : String) (args : List Want)
   /-- one of the body that a handle is formed in -/
@@ -1052,7 +1074,7 @@ inductive Want
 
 inductive Length
   | known (n : Nat)
-  | written (file node : Nat) (params : List (Nat × Want)) (owner : Option (RDef × Ty))
+  | written (file node : Nat) (params : List (Nat × Want)) (owner : Option Owner)
   | open
 
 /-- A type by its outermost part, as far as values are read by it. -/
@@ -1132,11 +1154,8 @@ end Layout
 structure ConstCx where
   w : World
   file : Nat
-  /-- the constants of implementations are known -/
-  members : Bool := false
-  /-- the type whose implementation the expression belongs to, by its name
-  and as `Self` -/
-  owner : Option (RDef × Ty) := none
+  /-- the implementation that the expression belongs to -/
+  owner : Option Owner := none
   /-- the constants being worked out, and the types whose sizes are, by file
   and declaration, the last first, with whether it is a type: one that needs
   itself has no value (`const.eval.order`) -/
@@ -1149,6 +1168,23 @@ structure ConstCx where
 
 /-- How many type aliases one type may stand for, one after another. -/
 def aliasLimit : Nat := 64
+
+/-- The declared or primitive type that a name is of, also by an alias without
+parameters of one that is written without arguments. -/
+partial def typeHead (w : World) (d : RDef) (fuel : Nat := aliasLimit) : Option RDef := do
+  match d with
+  | .builtin "prim" _ => return d
+  | .item key =>
+    let kind := w.kinds.getD key ""
+    if ["StructItem", "EnumItem", "UnionItem"].contains kind then return d
+    guard (kind == "TypeItem" && fuel > 0)
+    let (fi, decl) ← w.locate key
+    let f := w.files[fi]!.src
+    guard (f.child decl "Generics").isNone
+    let target ← (f.nodes decl).find? (isType <| f.kind ·)
+    guard (f.kind target == "PathType" && !f.holds target "GenericArgs")
+    typeHead w (← w.files[fi]!.names[← (segments f target).1.back?]?) (fuel - 1)
+  | _ => none
 
 /-- What the parameters of a declaration stand for at these arguments: one
 without an argument is its default. -/
@@ -1163,7 +1199,9 @@ def src (c : ConstCx) : SFile := c.w.files[c.file]!.src
 def def? (c : ConstCx) (tok : Nat) : Option RDef := c.w.files[c.file]!.names[tok]?
 
 /-- What `Self` stands for. -/
-def self (c : ConstCx) : Option Want := c.owner.map (.type ·.2)
+def self (c : ConstCx) : Option Want := c.owner.map fun
+  | .block _ file type => .written file type [] none
+  | .body _ self => .type self
 
 /-- The last name of a path, or the name itself. -/
 def nameTok (c : ConstCx) (n : Nat) : Option Nat :=
@@ -1283,22 +1321,35 @@ def declaredWant (c : ConstCx) (decl : Nat) : Want :=
   | some ty => .written c.file ty [] c.self c.owner
   | none => .unknown
 
-/-- The constant of an implementation that a path names. -/
-def member? (c : ConstCx) (n : Nat) : Option InherentConst := do
-  guard c.members
-  let toks := (segments c.src n).1
-  let base ← match ← c.def? (← toks.pop.back?) with
-    | .selfType => c.owner.map (·.1)
-    | named => some named
-  c.w.inherentConsts.find? fun i => i.base == base && i.name == c.src.text toks.back!
+/-- The type that a path names a member of. -/
+def qualifier? (c : ConstCx) (n : Nat) : Option RDef := do
+  match ← c.def? (← (segments c.src n).1.pop.back?) with
+  | .selfType => c.owner.map (·.base)
+  | named => typeHead c.w named
+
+/-- The constant of an implementation that a path names, and its
+implementation. -/
+def member? (c : ConstCx) (n : Nat) : Option (ImplBlock × Nat) := do
+  let base ← c.qualifier? n
+  let name := c.src.text (← (segments c.src n).1.back?)
+  c.w.implBlocks.findSome? fun i => do
+    guard (i.base == base)
+    let f := c.w.files[i.file]!.src
+    let consts := (f.nodes (← f.child i.node "ItemList")).filter (f.kind · == "ConstItem")
+    let decl ← consts.find? fun m => (f.child m "Ident").any (f.text · == name)
+    return (i, decl)
+
+/-- The context of the constant `decl` of an implementation. -/
+def within (c : ConstCx) (i : ImplBlock) : ConstCx :=
+  { c with file := i.file, owner := some (.block i.base i.file i.type) }
 
 /-- The type that the constant or static named at `n` is declared with, and
 the static. -/
 def declaration? (c : ConstCx) (n : Nat) : Option (Want × Option String) := do
   match ← c.def? (← c.nameTok n) with
   | .member =>
-    let i ← c.member? n
-    return (declaredWant { c with file := i.file, owner := some (i.base, i.head) } i.node, none)
+    let (i, decl) ← c.member? n
+    return (declaredWant (c.within i) decl, none)
   | .item key =>
     let kind := c.w.kinds.getD key ""
     guard (["ConstItem", "StaticItem"].contains kind)
@@ -1810,8 +1861,8 @@ partial def nameValue (c : ConstCx) (n : Nat) : Eval ConstValue := do
   | some (.item key) => c.item key
   | some (.variant _ v) => return .variant v []
   | some .member =>
-    let some i := c.member? n | throw .unsupported
-    declared { c with file := i.file, owner := some (i.base, i.head) } i.node
+    let some (i, decl) := c.member? n | throw .unsupported
+    declared (c.within i) decl
   | _ => throw .unsupported
 
 /-- The handle that an expression forms where a `Static<target>` is
@@ -1926,6 +1977,27 @@ def count (c : ConstCx) (n : Nat) : Eval Nat :=
   | .pointer | .function | .empty | .other => throw .unsupported
   | _ => throw (.stops "P0200")
 
+/-- Whether an implementation of the type has a function of this name. -/
+def hasFunction (w : World) (base : RDef) (name : String) : Bool :=
+  let all := match base with
+    | .item key => (w.methods.getD key #[]) ++ (w.ifaceMethods.getD key #[])
+    | .builtin _ prim => (w.intMethods.getD prim #[]) ++ (w.intIfaceMethods.getD prim #[]) ++
+        (w.scalarMethods.getD prim #[])
+    | _ => #[]
+  all.any fun i => w.fns[i]!.name == name
+
+/-- Check the name of an implementation's constant, `Type::NAME`, where no body
+checks it. That the type has it is clear without comparing type arguments. -/
+def namesMember (c : ConstCx) (n : Nat) : Eval Unit := do
+  let some (i, decl) := c.member? n
+    | throw (if (c.qualifier? n).isSome then .stops "P0203" else .unsupported)
+  let there := c.w.files[i.file]!.src
+  if there.has i.node "Generics" || c.src.holds n "GenericArgs" then throw .unsupported
+  let own := i.file == c.file && c.src.within n i.node
+  if c.src.holds n "SelfUpper" && !own && there.holds i.type "GenericArgs" then
+    throw .unsupported
+  if !visibleFrom c.w (visibility there decl) i.file c.file then throw (.stops "P0204")
+
 /-- The fields, the elements and the length that an expression reads from a
 constant by its name, where no body checks it: each is one that a value of
 the type has. Gives the indices, which are counts themselves. -/
@@ -1934,6 +2006,7 @@ partial def reads (c : ConstCx) (n : Nat) : Eval (List Nat) := do
   let n := unparen f n
   if ["PathExpr", "Ident"].contains (f.kind n) then
     c.named n
+    if (c.nameTok n).bind c.def? matches some .member then c.namesMember n
     return []
   let parts ← c.parts n .unknown
   let some (base, _) := parts.head? | throw .unsupported
@@ -1976,7 +2049,9 @@ partial def countValue (w : World) (fi n : Nat) : Count Nat := do
   let f := tf.src
   let n := soleExpr f n
   let fits (v : Nat) : Count Nat := if v < 2 ^ w.pointerBits then pure v else throw (some "P0207")
-  let c : ConstCx := { w, file := fi }
+  let owner := (w.implBlocks.find? fun i => i.file == fi && f.within n i.node).map fun i =>
+    Owner.block i.base fi i.type
+  let c : ConstCx := { w, file := fi, owner }
   let read {α} (e : Eval α) : Count α := e.mapError fun
     | .stops code => some code
     | .notConstant => some "P0330"
@@ -2003,6 +2078,9 @@ partial def countValue (w : World) (fi n : Nat) : Count Nat := do
       if w.kinds[key]? != some "ConstItem" then
         throw (if ["StructItem", "EnumItem", "UnionItem", "TypeItem", "TraitItem"].contains
           (w.kinds.getD key "") then some "P0209" else none)
+      read (c.count n)
+    | .member =>
+      read (c.namesMember n)
       read (c.count n)
     | _ => throw none
   | "FieldExpr" | "IndexExpr" | "MethodCall" =>
@@ -3136,6 +3214,18 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
     for n in tf.src.nodes 0 do
       if itemKinds.contains (tf.src.kind n) then
         w := { w with kinds := w.kinds.insert (keyOf tf n) (tf.src.kind n) }
+  -- the implementations without a trait, whose constants types may name
+  for fi in [0:files.size] do
+    let tf := files[fi]!
+    let f := tf.src
+    for n in f.nodes 0 do
+      if f.kind n != "ImplItem" then continue
+      let #[type] := (f.nodes n).filter (isType <| f.kind ·) | continue
+      let named := ((segments f type).1.back?).bind (tf.names[·]?)
+      let some base := named.bind (typeHead w ·) | continue
+      -- only std has one of a primitive type
+      if base matches .item _ || tf.standard then
+        w := { w with implBlocks := w.implBlocks.push { base, file := fi, node := n, type } }
   -- An open struct has its public fields and classes in the spec.
   for fi in [:files.size] do
     let tf := files[fi]!
@@ -3301,7 +3391,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           if f.kind m == "ConstItem" && !iface then
             let some head := selfNode | continue
             let some tok := (segments f head).1.back? | continue
-            let some base := tf.names[tok]? | continue
+            let some base := (tf.names[tok]?).bind (typeHead w ·) | continue
             let some name := f.child m "Ident" | continue
             let some ty := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
             constants := constants.push {

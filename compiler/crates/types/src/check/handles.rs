@@ -80,7 +80,7 @@ impl<'r> Fcx<'_, 'r> {
             reader: &self.cx.reader,
             sigs: self.cx.sigs,
             local: self.tys.local(),
-            owner: self.f.owner,
+            owner: (self.f.owner).map(|id| self.cx.sigs.impls[id.0 as usize].place()),
         }
     }
 

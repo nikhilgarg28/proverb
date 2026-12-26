@@ -9289,10 +9289,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// the type's arguments here.
     fn associated_constant(&mut self, path: Node<'r>, last: Node<'r>) -> Ty {
         let sigs = self.cx.sigs;
-        let Some((imp, k)) =
-            crate::items::path_const(&self.cx.reader, sigs, self.file, path, self.f.owner)
-        else {
-            return self.unknown();
+        let cx = crate::constants::ConstCx::of_body(&self.cx.reader, sigs);
+        let named = cx.member(self.file, path);
+        let Some((imp, k)) = named.and_then(|c| crate::items::declared_const(sigs, &c)) else {
+            let of = crate::associated::qualifier(&self.cx.reader, self.file, path);
+            let Some(of) = of.filter(|of| !sigs.has_function(*of, last.text(self.text))) else {
+                return self.unknown();
+            };
+            self.report(crate::constants::no_constant(&self.cx.reader, of, self.file, path));
+            return self.error_ty();
         };
         let owner = &sigs.impls[imp.0 as usize];
         let constant = &owner.consts[k];
@@ -9356,8 +9361,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The const argument written at `n` (`types.arg.const`).
     fn const_argument(&mut self, n: Node<'r>) -> Ty {
-        let target = self.cx.sigs.target;
-        match crate::count::read(&self.cx.reader, target, &self.f.generics, self.file, n) {
+        let cx = crate::constants::ConstCx::of_body(&self.cx.reader, self.cx.sigs);
+        match crate::count::read(cx, &self.f.generics, self.file, n) {
             Ok(count) => self.mk(count.kind()),
             Err(NoCount::Wrong(d)) => {
                 self.report(*d);

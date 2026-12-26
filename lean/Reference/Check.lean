@@ -1136,9 +1136,9 @@ def encodeInt (name : String) (v : Int) : Nat :=
 def constCx : B ConstCx := do
   let c ← read
   let owner := match (← scope).selfTy with
-    | some (.adt key args) => some (.item key, .adt key args)
+    | some (.adt key args) => some (.body (.item key) (.adt key args))
     | _ => none
-  return { w := c.w, file := c.fi, members := true, owner }
+  return { w := c.w, file := c.fi, owner }
 
 /-- The value of a constant that a pattern names. -/
 def constValue (key : String) : B (Option ConstValue) := do
@@ -2299,9 +2299,9 @@ def declaredValue (n : Nat) : B (Option (Ty × Bool × Bool)) := do
   | .member =>
     let some qualifier := toks.pop.back? | return none
     let base := match ← nameOf qualifier, (← scope).selfTy with
-      | .selfType, some (.adt key _) => .item key
-      | named, _ => named
-    return (w.inherentConsts.find? fun c => c.base == base && c.name == f.text last).map fun c => (c.ty, false, false)
+      | .selfType, some (.adt key _) => some (.item key)
+      | named, _ => typeHead w named
+    return (w.inherentConsts.find? fun c => some c.base == base && c.name == f.text last).map fun c => (c.ty, false, false)
   | _ => return none
 
 /-- What the handle that `n` forms leads to, where a `Static` is expected and
@@ -3498,11 +3498,14 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     let named ← nameOf qualifier
     let sc ← scope
     let own := if named == .selfType then sc.selfTy else none
-    let base := match own with
-      | some (.adt key _) => .item key
-      | _ => named
+    let head : Option RDef := match own with
+      | some (.adt key _) => some (RDef.item key)
+      | _ => typeHead w named
+    let some base := head | return .unknown
     let some c := w.inherentConsts.find? (fun c => c.base == base && c.name == f.text last)
-      | return .unknown
+      | if ConstCx.hasFunction w base (f.text last) then return .unknown
+        report "P0203" last
+        return .error
     checkVisibility c.vis c.file last
     let segment := ((f.nodes n).filter (f.kind · == "PathSeg")).pop.back?
     let written ← match own, segment.bind (f.child · "GenericArgs"), base with

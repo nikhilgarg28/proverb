@@ -8205,6 +8205,57 @@ fn chapter13_live_a_proof_follows_the_value_of_a_static() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
+/// An array length that names a constant of an implementation is another one
+/// after an edit of that constant, also where only its file was written.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_a_length_follows_a_constant_of_an_implementation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"lengths\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod head;
+         use head::Head;
+         struct Page { bytes: [u8; Head::SIZE] }
+         const ALL: usize = size_of<Page>();
+         fn read() -> u32 { if ALL == 4 { 4 } else if ALL == 8 { 8 } else { 1 } }
+         #[test] fn report() -> Result<(), u32> { Err(read()) }",
+    );
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let edits = [
+        ("pub const SIZE: usize = 4;", Some(4)),
+        ("pub const SIZE: usize = 8;", Some(8)),
+        ("pub const OTHER: usize = 8;", None),
+        (
+            "pub const OTHER: usize = 4; pub const SIZE: usize = 8;",
+            Some(8),
+        ),
+        (
+            "pub const OTHER: usize = 4; pub const SIZE: usize = Self::OTHER;",
+            Some(4),
+        ),
+        (
+            "pub const OTHER: usize = 8; pub const SIZE: usize = Self::OTHER;",
+            Some(8),
+        ),
+    ];
+    for (i, (constants, size)) in edits.into_iter().enumerate() {
+        w.write(
+            "src/head.prvb",
+            format!("pub struct Head {{}}\nimpl Head {{ {constants} }}"),
+        );
+        let (events, _) = request();
+        let report = events.iter().find(|e| e["event"] == "finished");
+        let code = report.map(|e| e["code"].as_u64().unwrap());
+        assert_eq!(code, size, "revision {i}: {events:?}");
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
 /// A proof is found again when an edit changes a strategy that it runs, or a
 /// definition that the strategy opens. The closures of proofs are no
 /// callbacks, so none of these edits expands anything.

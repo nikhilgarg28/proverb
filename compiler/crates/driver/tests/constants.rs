@@ -264,6 +264,23 @@ fn main() -> u32 {{
     ));
 }
 
+/// A constant may stand for a const parameter in every type, also in the
+/// type arguments of a call.
+#[test]
+fn a_constant_is_an_argument_of_a_type() {
+    runs(
+        "struct Wide<const N: usize> { lanes: [u8; N], count: u16 }
+const LANES: usize = 32;
+const SIZE: usize = size_of<Wide<LANES>>();
+fn wide(w: Wide<LANES>) -> usize { size_of<Wide<LANES>>().wrapping_sub(SIZE) }
+fn main() -> u32 {
+    let w: Wide<LANES> = Wide { lanes: [0; LANES], count: 42 };
+    let n = w.count as u32;
+    if wide(w) == 0 { n } else { 1 }
+}",
+    );
+}
+
 #[test]
 fn a_branch_that_is_not_taken_is_checked_and_not_computed() {
     runs(
@@ -394,6 +411,11 @@ const C: usize = size_of<S>();",
         ],
     );
     once(
+        "struct Page { rows: [u8; Page::ROWS] }
+impl Page { const ROWS: usize = size_of<Self>() + 1; }",
+        &["`Page::ROWS` needs the size of `Page`, which needs `Page::ROWS`"],
+    );
+    once(
         "struct S { b: [u8; size_of<S>() + 1] }",
         &["error[P0337]: `S` needs its own size"],
     );
@@ -418,6 +440,85 @@ fn a_size_in_an_array_length_names_a_type() {
     ] {
         let program = format!("struct S {{ b: [u8; {length}] }} fn main() {{}}");
         refused(&program, code, "");
+    }
+}
+
+/// `const.impl`: a type may name a constant of an implementation, also one
+/// that is declared later, and of the type itself.
+#[test]
+fn a_type_names_a_constant_of_an_implementation() {
+    runs(
+        "type Leaf = Page;
+struct Page { header: [u8; Page::HEADER], body: [u32; Page::ROWS.len() * 2] }
+impl Page {
+    pub const HEADER: usize = Self::ALL - 4092;
+    const ALL: usize = 4096;
+    const ROWS: [u8; Self::HEADER] = [1, 2, 3, 4];
+    fn first(&self) -> [u8; Self::HEADER] { self.header }
+}
+struct Ring<const N: usize> { at: [u8; N] }
+fn of_leaf(r: Ring<Leaf::HEADER>, bytes: Ring<{ u8::BITS as usize }>) -> usize {
+    r.at.len() + bytes.at.len()
+}
+const TWICE: usize = Page::HEADER * 2;
+fn main() -> u32 {
+    let page = Page { header: [7; Page::HEADER], body: [1; TWICE] };
+    let first = page.first();
+    let all = of_leaf(Ring { at: first }, Ring { at: [0; 8] }) + page.body.len();
+    if all == 20 { 42 } else { 1 }
+}",
+    );
+    let page = "mod page {
+    pub struct Page {}
+    impl Page {
+        pub const SIZE: usize = 4;
+        const HIDDEN: usize = 4;
+        pub const WIDE: u32 = 4;
+        pub const ROWS: [u8; 2] = [0; 2];
+        const OWN: usize = 1;
+        pub fn new() -> Self { Page {} }
+    }
+}
+use page::Page;
+";
+    for (rest, code, message) in [
+        (
+            "struct S { b: [u8; Page::GONE] }",
+            "P0203",
+            "`Page` has no constant `GONE`",
+        ),
+        (
+            "struct S { b: [u8; Page::new] }",
+            "P0203",
+            "`Page` has no constant `new`",
+        ),
+        (
+            "const A: usize = usize::GONE;",
+            "P0203",
+            "`usize` has no constant `GONE`",
+        ),
+        (
+            "struct S { b: [u8; Page::HIDDEN] }",
+            "P0204",
+            "the constant `HIDDEN` is not visible here",
+        ),
+        (
+            "struct S { b: [u8; Page::WIDE] }",
+            "P0200",
+            "expected `usize`, found `u32`",
+        ),
+        (
+            "struct S { b: [u8; Page::ROWS[2]] }",
+            "P0207",
+            "`Page::ROWS[2]` is out of bounds",
+        ),
+        (
+            "struct S { b: [u8; Page::SIZE - 5] }",
+            "P0207",
+            "`4 - 5` overflows `usize`",
+        ),
+    ] {
+        refused(&format!("{page}{rest}\nfn main() {{}}"), code, message);
     }
 }
 

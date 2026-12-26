@@ -573,6 +573,11 @@ impl TraitSig {
 }
 
 impl ImplSig {
+    /// Where it is declared.
+    pub(crate) fn place(&self) -> (FileId, u32) {
+        (self.file, self.node)
+    }
+
     pub(crate) fn associated_value(&self, name: &str) -> Option<Ty> {
         if let Some(own) = self.associated.iter().find(|a| a.name == name) {
             return own.value;
@@ -2264,7 +2269,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         for ty in crate::constants::measured(self.reader, self.file, arg) {
             self.ty(ty);
         }
-        match crate::count::read(self.reader, self.target, self.generics, self.file, arg) {
+        let cx = crate::constants::ConstCx {
+            reader: self.reader,
+            target: self.target,
+            heads: self.heads,
+            signature: !self.body_locals,
+        };
+        match crate::count::read(cx, self.generics, self.file, arg) {
             Ok(count) => self.mk(count.kind()),
             Err(NoCount::Wrong(d)) => self.error(*d),
             Err(NoCount::Open) => self.unknown(),
@@ -2895,15 +2906,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     self.mk(Kind::Adt(id, args))
                 }
                 crate::associated::Root::Primitive(i) => {
-                    let k = match BUILTIN[i as usize].0 {
-                        "bool" => Kind::Bool,
-                        "char" => Kind::Char,
-                        "str" => Kind::Str,
-                        "f32" => Kind::Float(32),
-                        "f64" => Kind::Float(64),
-                        name => IntTy::from_name(name).map_or(Kind::Unknown, Kind::Int),
-                    };
-                    self.mk(k)
+                    self.mk(crate::associated::primitive_kind(i))
                 }
             };
             if !self.body_locals {
@@ -5896,57 +5899,47 @@ fn constant_fn(
     }
 }
 
-/// What the type an implementation is written for is named by: the
-/// declaration, or the primitive type.
-fn impl_head(reader: &Reader<'_>, imp: &ImplSig) -> Option<Def> {
-    let head = reader
-        .node(imp.file, imp.node)
-        .children()
-        .find(|c| is_type_node(c.kind()))?;
-    let tok = head
-        .children()
-        .filter(|c| c.kind() == K::PathSeg)
-        .last()?
-        .children()
-        .find(|c| c.kind() == K::Ident)?;
-    reader.def(imp.file, tok.index())
+impl Sigs {
+    /// Whether a function of the type `of` has this name, of any
+    /// implementation.
+    pub(crate) fn has_function(&self, of: crate::associated::Root, name: &str) -> bool {
+        let own = match of {
+            crate::associated::Root::Data(id) => {
+                self.adt_methods.get(&id).is_some_and(|all| all.contains_key(name))
+            }
+            crate::associated::Root::Primitive(i) => {
+                let kind = crate::associated::primitive_kind(i).method_key();
+                self.primitive_methods.get(&kind).is_some_and(|all| all.contains_key(name))
+            }
+        };
+        own || self.derived_method(name).is_some()
+    }
 }
 
-/// The associated constant a value path `Type::NAME` in `file` names,
-/// `usize::MAX`, and the implementation with no trait that declares it. A
-/// type has one of the name, whatever its arguments (`mod.method.clash`).
-/// `Self` is the type of `owner`, the implementation the path stands in.
-pub(crate) fn path_const(
-    reader: &Reader<'_>,
+/// The implementation that declares an associated constant, and which of
+/// its constants it is.
+pub(crate) fn declared_const(
     sigs: &Sigs,
-    file: FileId,
-    path: Node<'_>,
-    owner: Option<ImplId>,
+    constant: &crate::associated::Constant<'_>,
 ) -> Option<(ImplId, usize)> {
-    let names: Vec<Node<'_>> = path
-        .children()
-        .filter(|c| c.kind() == K::PathSeg)
-        .filter_map(|seg| {
-            seg.children()
-                .find(|c| matches!(c.kind(), K::Ident | K::SelfUpper))
-        })
-        .collect();
-    let [.., qualifier, last] = names.as_slice() else {
-        return None;
+    let impls = sigs.impls.unrecorded();
+    let at = (constant.file, constant.owner.index());
+    let is = |id: &ImplId| {
+        let imp = &impls[id.0 as usize];
+        (imp.file, imp.node) == at
     };
-    let base = match reader.def(file, qualifier.index())? {
-        Def::SelfType => impl_head(reader, &sigs.impls[owner?.0 as usize])?,
-        base => base,
-    };
-    let name = last.text(reader.text(file));
-    let declared = |(i, imp): (usize, &ImplSig)| {
-        if imp.interface.is_some() {
-            return None;
+    // which one it is was read with its declaration
+    let id = match constant.of {
+        crate::associated::Root::Data(of) => {
+            *sigs.impls_of.unrecorded().get(&of)?.iter().find(|id| is(id))?
         }
-        let k = imp.consts.iter().position(|c| c.name == name)?;
-        (impl_head(reader, imp) == Some(base)).then_some((ImplId(i as u32), k))
+        crate::associated::Root::Primitive(_) => {
+            (0..impls.len() as u32).map(ImplId).find(is)?
+        }
     };
-    sigs.impls.iter().enumerate().find_map(declared)
+    let decl = constant.decl.index();
+    let k = (sigs.impls[id.0 as usize].consts.iter()).position(|c| c.node == decl)?;
+    Some((id, k))
 }
 
 /// Each generic's type where it is a logical parameter that is not an

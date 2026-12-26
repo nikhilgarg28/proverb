@@ -112,7 +112,7 @@ impl<'r> Eval<'_, 'r> {
         Ok(match shape {
             Shape::Empty => Layout::ZERO,
             Shape::Int(IntTy::Usize | IntTy::Isize) | Shape::Function => rule.word(),
-            Shape::Int(int) => rule.int(int.bits(self.target)),
+            Shape::Int(int) => rule.int(int.bits(self.cx.target)),
             Shape::Named("bool") => rule.bool(),
             Shape::Named("char") => rule.char(),
             Shape::Named("f32") => rule.float(32),
@@ -139,8 +139,8 @@ impl<'r> Eval<'_, 'r> {
 
     fn rule(&self) -> Rule {
         Rule {
-            pointer_bits: self.target.pointer_width.bits(),
-            scalars: self.target.scalar_align,
+            pointer_bits: self.cx.target.pointer_width.bits(),
+            scalars: self.cx.target.scalar_align,
         }
     }
 

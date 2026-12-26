@@ -74,6 +74,10 @@ def has (f : SFile) (i : Nat) (k : String) : Bool := (f.child i k).isSome
 /-- Whether the element `i` is `of` or inside it. -/
 def within (f : SFile) (i of : Nat) : Bool := of ≤ i && i < f.elems[of]!.next
 
+/-- Whether an element of the kind `k` is among those within `i`. -/
+def holds (f : SFile) (i : Nat) (k : String) : Bool :=
+  (List.range' i (f.elems[i]!.next - i)).any (f.kind · == k)
+
 /-- The alignment that a declaration asks for with `#[repr(align(e))]`
 (`layout.repr.align`). -/
 def declaredAlign (f : SFile) (n : Nat) : Option Nat :=

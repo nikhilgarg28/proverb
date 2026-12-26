@@ -197,7 +197,8 @@ fn default_error(
     match p.kind {
         GenericKind::Const if p.counts => {
             let earlier = &d.generics[..index];
-            match crate::count::read(reader, sigs.target, earlier, d.file, default) {
+            let cx = crate::constants::ConstCx::of_body(reader, sigs);
+            match crate::count::read(cx, earlier, d.file, default) {
                 Err(crate::count::NoCount::Wrong(d)) => Some(*d),
                 _ => None,
             }

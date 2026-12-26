@@ -3387,7 +3387,8 @@ impl<'a> Emit<'a> {
             Some(Def::Item(id)) => self.resolved.world.item(id).kind == ItemKind::Const,
             Some(Def::Member) => {
                 let reader = crate::items::Reader::new(self.resolved);
-                crate::items::path_const(&reader, self.sigs, self.file, n, self.owner).is_some()
+                let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
+                cx.member(self.file, n).is_some()
             }
             _ => false,
         }
@@ -4223,7 +4224,7 @@ impl<'a> Emit<'a> {
             reader: &reader,
             sigs: self.sigs,
             local: self.view.local,
-            owner: self.owner,
+            owner: self.owner.map(|id| self.sigs.impls[id.0 as usize].place()),
         };
         match within.handle(self.file, n, target) {
             Ok(Some(value)) => self.constant_expr(n, &value, ty, None),
@@ -5109,13 +5110,11 @@ impl<'a> Emit<'a> {
                     // `Type::NAME`: an implementation's constant
                     Some(Def::Member) => {
                         let reader = crate::items::Reader::new(self.resolved);
-                        let sigs = self.sigs;
-                        let named =
-                            crate::items::path_const(&reader, sigs, self.file, n, self.owner);
-                        let Some((imp, k)) = named else {
+                        let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
+                        let Some(constant) = cx.member(self.file, n) else {
                             return unsupported(n, "this name as a value");
                         };
-                        let value = crate::constants::associated_value(&reader, sigs, imp, k);
+                        let value = crate::constants::associated_value(cx, &constant);
                         self.constant_use(n, value)?
                     }
                     Some(Def::Variant(id, v)) => {
