@@ -449,7 +449,7 @@ pub(super) fn written(
     Ok(Some(Opening {
         call,
         body,
-        ty: Some(Term::Sort { u: 0 }),
+        ty: Some(Term::Sort { u: 0.into() }),
         level: 1,
         proof,
     }))

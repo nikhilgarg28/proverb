@@ -155,6 +155,7 @@ def Names.constant (names : Names) (n : String) (us : List Univ) : Except String
   let levels ← us.mapM (Univ.toLevel names.scope)
   if primitives.contains n then return .const (String.toName n) levels
   unless names.known.contains n do throw s!"unknown logical constant {n}"
+  if n == "funext" then return .const (declName n) levels
   let arity := (names.arities.get? n).getD 0
   let recursor := names.recursors.contains n
   unless levels.length == arity + (if recursor then 1 else 0) do
@@ -264,15 +265,23 @@ def funextType : Term := mapExtType 1
 def semanticFunextType : Term := mapExtType 2
 
 private def Admitted.addMapExt (A : Admitted) (name : String) (u : Nat) : Except String Admitted := do
-  let ty ← expression A.names (mapExtType u)
-  let body := mkAppN (.const ``funext [level 1, level u])
+  let poly := name == "funext"
+  let w := if poly then Level.param `w else level 1
+  let v := if poly then Level.param `v else level u
+  let pi := fun a b => Expr.forallE .anonymous a b .default
+  let eq := fun u a x y => mkApp3 (.const ``Eq [u]) a x y
+  let fn := fun k => pi (.bvar k) (.bvar k)
+  let point := eq v (.bvar 3) (.app (.bvar 2) (.bvar 0)) (.app (.bvar 1) (.bvar 0))
+  let whole := eq (.imax w v) (fn 4) (.bvar 2) (.bvar 1)
+  let ty := pi (.sort w) (pi (.sort v) (pi (fn 1) (pi (fn 2) (pi (pi (.bvar 3) point) whole))))
+  let body := mkAppN (.const ``funext [w, v])
     #[.bvar 4, .lam `x (.bvar 4) (.bvar 4) .default, .bvar 2, .bvar 1, .bvar 0]
   -- the binders' types, read off the admitted type
   let rec lams : Expr → Nat → Expr → Expr
     | .forallE n d b bi, k + 1, v => .lam n d (lams b k v) bi
     | _, _, v => v
   let value := lams ty 5 body
-  let decl := Declaration.thmDecl { name := declName name, levelParams := [], type := ty, value }
+  let decl := Declaration.thmDecl { name := declName name, levelParams := if poly then [`w, `v] else [], type := ty, value }
   match A.env.addDeclCore 0 0 decl none with
   | .ok env => return { env, names := { A.names with
       known := A.names.known ++ [name], taken := A.names.taken ++ [name] } }
@@ -402,7 +411,7 @@ private partial def represented (names : Names) : Expr → Except String Term
     let name ← if let some n := names.known.find? (fun n => declName n == name) then pure n
       else if let some n := primitives.find? (fun n => String.toName n == name) then pure n
       else throw "inferred type names an unrepresented declaration"
-    if primitives.contains name then return .constant name (← levels.mapM fromLevel)
+    if primitives.contains name || name == "funext" then return .constant name (← levels.mapM fromLevel)
     let k := (names.arities.get? name).getD 0
     let args ← (levels.drop (levels.length - k)).mapM fun u => fromLevel (.succ u)
     let motive := if names.recursors.contains name then levels.take 1 else []

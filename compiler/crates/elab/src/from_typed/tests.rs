@@ -3190,7 +3190,7 @@ fn logical_types_are_inductive_types() {
         domain: Box::new(d),
         body: Box::new(b),
     };
-    let s1 = || Term::Sort { level: 1 };
+    let s1 = || Term::Sort { level: 1.into() };
     let opt_at = |i: u32| Term::App {
         r#fn: Box::new(ty("app::Opt")),
         arg: Box::new(Term::Bound { index: i }),
@@ -3200,6 +3200,7 @@ fn logical_types_are_inductive_types() {
         p.inductives.to_vec()[c::prelude().inductives.len()..],
         vec![
             Inductive {
+                level_params: 0,
                 name: "app::Credits".into(),
                 params: 0,
                 r#type: s1().into(),
@@ -3210,6 +3211,7 @@ fn logical_types_are_inductive_types() {
                 after: None,
             },
             Inductive {
+                level_params: 0,
                 name: "app::Opt".into(),
                 params: 1,
                 r#type: pi(s1(), s1()).into(),

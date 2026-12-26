@@ -128,7 +128,7 @@ pub fn file(bundle_prefix: &str, fields: &[(Definition, u32)]) -> Vec<Definition
 fn constant(name: &str, levels: Vec<u32>) -> Term {
     Term::Constant {
         name: name.into(),
-        levels,
+        levels: levels.iter().copied().map(Into::into).collect(),
     }
 }
 fn apps(name: &str, levels: Vec<u32>, args: impl IntoIterator<Item = Term>) -> Term {
@@ -261,6 +261,7 @@ pub fn definitions(bundle_name: String, fields: &[(Definition, u32)]) -> Vec<Def
         return vec![];
     }
     let mut output = vec![Definition {
+        level_params: 0,
         name: bundle_name.clone(),
         r#type: bundle_type(fields, &mut vec![]).into(),
         value: bundle_value(fields, &mut vec![]).into(),
@@ -272,6 +273,7 @@ pub fn definitions(bundle_name: String, fields: &[(Definition, u32)]) -> Vec<Def
         let levels = vec![*u, level(&fields[i + 1..])];
         let args = [domain, family, current.clone()];
         output.push(Definition {
+            level_params: 0,
             name: field.name.clone(),
             r#type: field.r#type.clone(),
             value: apps("PSigma.fst", levels.clone(), args.clone()).into(),
@@ -283,6 +285,7 @@ pub fn definitions(bundle_name: String, fields: &[(Definition, u32)]) -> Vec<Def
             // This is a transparent abbreviation, not an assumed field.
             let tail_name = format!("{bundle_name} tail {}", i + 1);
             output.push(Definition {
+                level_params: 0,
                 name: tail_name.clone(),
                 r#type: bundle_type(&fields[i + 1..], &mut vec![]).into(),
                 value: apps("PSigma.snd", levels, args).into(),

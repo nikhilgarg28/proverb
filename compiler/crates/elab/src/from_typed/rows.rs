@@ -70,6 +70,7 @@ impl Restated {
                 .or_else(|_| unsupported(node, "a restated logical member"))
         };
         Ok(Definition {
+            level_params: 0,
             name: self.name.clone(),
             r#type: lower(&self.adapter.0)?,
             value: lower(&self.adapter.1)?,

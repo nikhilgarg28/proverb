@@ -474,7 +474,7 @@ fn embed_named_id(st: &mut Store, t: Id, names: &[String]) -> Tm {
 pub(crate) fn kc(name: &str, levels: &[u32]) -> Term {
     Term::Constant {
         name: name.to_string(),
-        levels: levels.to_vec(),
+        levels: levels.iter().copied().map(Into::into).collect(),
     }
 }
 
@@ -1925,6 +1925,7 @@ fn static_key(x: &str) -> String {
 /// (`Kernel.staticKeyDefinition`).
 pub(super) fn static_key_definition(x: &str, i: usize) -> Definition {
     Definition {
+        level_params: 0,
         name: static_key(x),
         r#type: Term::Constant {
             name: "Nat".into(),
@@ -8698,7 +8699,7 @@ mod graph_tests {
         use crate::proof_kernel::{Ctor, Inductive};
         let c = |name: &str, level: &[u32]| Term::Constant {
             name: name.into(),
-            levels: level.to_vec(),
+            levels: level.iter().copied().map(Into::into).collect(),
         };
         let over = |domain, body| Term::Pi {
             domain: Box::new(domain),
@@ -8706,9 +8707,10 @@ mod graph_tests {
         };
         // `name`, made from one value of `field`
         let holder = |name: &str, field: Term, after: Option<&str>| Inductive {
+            level_params: 0,
             name: name.into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             ctors: vec![Ctor {
                 name: format!("{name}.mk"),
                 r#type: over(field, c(name, &[])).into(),
@@ -8716,12 +8718,13 @@ mod graph_tests {
             after: after.map(str::to_string),
         };
         let define = |name: &str, r#type: Term, value: Term| Definition {
+            level_params: 0,
             name: name.into(),
             r#type: r#type.into(),
             value: value.into(),
             opaque_body: false,
         };
-        let is_type = |name: &str, value| define(name, Term::Sort { level: 1 }, value);
+        let is_type = |name: &str, value| define(name, Term::Sort { level: 1.into() }, value);
         let nat = || c("Nat", &[]);
         let mut library = crate::chapter13::prelude().clone();
         library.inductives.push(holder("Lib", nat(), None));

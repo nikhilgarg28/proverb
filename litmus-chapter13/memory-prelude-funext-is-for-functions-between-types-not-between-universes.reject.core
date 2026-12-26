@@ -50,8 +50,8 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 fn main() -> (result: val bool; pf: @83355eea) {
-    return (true; @4694875c)
+    return (true; @68d2f702)
 }
 
 @83355eea := Eq.{1} ((_: Sort 1) -> Sort 1) (fun _: Sort 1 => #0) (fun _: Sort 1 => #0)
-@4694875c := funext (Sort 1) (Sort 1) (fun _: Sort 1 => #0) (fun _: Sort 1 => #0) (fun _: Sort 1 => Eq.refl.{2} (Sort 1) #0)
+@68d2f702 := funext.{1, 1} (Sort 1) (Sort 1) (fun _: Sort 1 => #0) (fun _: Sort 1 => #0) (fun _: Sort 1 => Eq.refl.{2} (Sort 1) #0)

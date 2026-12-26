@@ -72,7 +72,9 @@ fn beta_head(mut t: c::TmTree) -> c::TmTree {
 }
 
 /// `t` and its arguments, when `t` is a constant applied to them.
-pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
+pub(super) fn spine(
+    t: &c::TmTree,
+) -> Option<(&str, &[proverb_core::proof_kernel::Level], Vec<&c::TmTree>)> {
     let mut args = vec![];
     let mut f = t;
     while let c::TmTree::App { f: g, a } = f {
@@ -374,7 +376,7 @@ impl Opening {
         let [_, a, b] = args.as_slice() else {
             return None;
         };
-        (*level == self.level && same_site(a, &self.call) && same_site(b, &self.body))
+        (*level == self.level.into() && same_site(a, &self.call) && same_site(b, &self.body))
             .then(|| self.proof.clone())
     }
 
@@ -396,7 +398,7 @@ impl Opening {
             return None;
         }
         let call = instantiate(&hole, &self.call);
-        let prop = Sort { u: 0 };
+        let prop = Sort { u: 0.into() };
         let motive = lam(
             ty.clone(),
             lam(
@@ -463,7 +465,7 @@ impl Opening {
                 },
             )
         };
-        let universe = Sort { u: 0 };
+        let universe = Sort { u: 0.into() };
         let motive = Lam {
             domain: Arc::new(universe.clone()),
             body: Arc::new(Lam {

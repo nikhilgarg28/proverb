@@ -143,6 +143,7 @@ impl PendingProp {
             })
         };
         Ok(Inductive {
+            level_params: 0,
             name: self.name.clone(),
             params: self.params,
             r#type: lower(&self.ty)?,
@@ -239,7 +240,7 @@ impl Whole {
                 let before = whole.parts_of(1, c::TmTree::Bound { i: 0 });
                 t_::pi(left.clone(), at(part, &before, 1))
             } else {
-                at(part, &vec![c::TmTree::Sort { u: 0 }; k], 0)
+                at(part, &vec![c::TmTree::Sort { u: 0.into() }; k], 0)
             };
             whole.ty = t_::and_prop(left.clone(), right.clone());
             whole.steps.push((left, right, dependent));
@@ -445,7 +446,7 @@ impl Types<'_> {
                 let Some(body) = abstract_var(&t, x, 0) else {
                     return unsupported(node, "a generic proposition with this condition");
                 };
-                t = t_::pi(c::TmTree::Sort { u: 1 }, body);
+                t = t_::pi(c::TmTree::Sort { u: 1.into() }, body);
             }
             Ok(t)
         };
@@ -481,7 +482,7 @@ impl Types<'_> {
             file: self.d.file,
             node,
             params: (info.generics.len() + info.fixed) as u32,
-            ty: over_generics(pis(&info.params, c::TmTree::Sort { u: 0 }))?,
+            ty: over_generics(pis(&info.params, c::TmTree::Sort { u: 0.into() }))?,
             ctors,
             holes,
         })
@@ -1254,7 +1255,7 @@ impl<'a> Types<'a> {
                 // (`logic.prop.decl.uniform`): the indices before it are
                 // not in it
                 let mut vals = args_out.clone();
-                vals.extend(std::iter::repeat_n(c::TmTree::Sort { u: 0 }, q));
+                vals.extend(std::iter::repeat_n(c::TmTree::Sort { u: 0.into() }, q));
                 let of = Applied {
                     info: of.info,
                     generics: of.generics.clone(),
@@ -1637,6 +1638,7 @@ impl Family {
 
 fn definition(name: String, ty: &c::TmTree, value: &c::TmTree) -> Option<Definition> {
     Some(Definition {
+        level_params: 0,
         name,
         r#type: t_::lower_closed(ty).ok()?,
         value: t_::lower_closed(value).ok()?,
@@ -1646,7 +1648,7 @@ fn definition(name: String, ty: &c::TmTree, value: &c::TmTree) -> Option<Definit
 
 /// `R.$cases`.
 fn cases(r: &Family) -> Option<Definition> {
-    let goal = ("$G".to_string(), c::TmTree::Sort { u: 0 });
+    let goal = ("$G".to_string(), c::TmTree::Sort { u: 0.into() });
     let fields: Vec<Fields> = r
         .ctors
         .iter()
@@ -1746,7 +1748,7 @@ pub(super) fn derived(i: &Inductive) -> Option<Derived> {
 
 fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
     let [_, with_name, forget_name, induct_name] = derived_names(&r.name);
-    let prop = c::TmTree::Sort { u: 0 };
+    let prop = c::TmTree::Sort { u: 0.into() };
     let m: Tele = vec![("$M".into(), all(&r.indices, prop.clone())?)];
     let with_at = |at: Vec<c::TmTree>| {
         t_::apps(
@@ -1779,6 +1781,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
         .collect::<Option<_>>()?;
     let closed = |t: c::TmTree| t_::lower_closed(&all(&r.params, all(&m, t)?)?).ok();
     let declared = Inductive {
+        level_params: 0,
         name: with_name.clone(),
         params: r.params.len() as u32 + 1,
         r#type: closed(all(&r.indices, prop)?)?,

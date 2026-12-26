@@ -418,7 +418,7 @@ pub(crate) fn integer_domain(width: u32, signed: bool) -> Result<&'static str> {
 pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
     let c = |name: &str, levels: &[u32]| Term::Constant {
         name: name.into(),
-        levels: levels.into(),
+        levels: levels.iter().copied().map(Into::into).collect(),
     };
     let apps = |f: Term, args: Vec<Term>| {
         args.into_iter().fold(f, |f, a| Term::App {

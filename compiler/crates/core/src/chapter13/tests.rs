@@ -480,8 +480,9 @@ fn a_definition_the_kernel_does_not_admit_is_named() {
     };
     // `ok : Prop := Bool.true`, a bool where a proposition is claimed.
     p.definitions.push(Definition {
+        level_params: 0,
         name: "ok".into(),
-        r#type: Term::Sort { level: 0 }.into(),
+        r#type: Term::Sort { level: 0.into() }.into(),
         value: k("Bool.true").into(),
         opaque_body: false,
     });
@@ -511,7 +512,7 @@ fn enum_cases_reduce_on_a_variant() {
     let k = Kernel::new(&mut st, &p);
     let con = |n: &str, ls: &[u32]| Tm::Const {
         name: n.into(),
-        levels: ls.to_vec(),
+        levels: ls.iter().copied().map(Into::into).collect(),
     };
     let app = |f: Tm, a: Tm| Tm::App {
         f: Arc::new(f),
@@ -613,11 +614,12 @@ fn models_of_struct_and_enum_values_reduce() {
         r#fn: Box::new(f),
         arg: Box::new(a),
     };
-    let s1 = || Term::Sort { level: 1 };
+    let s1 = || Term::Sort { level: 1.into() };
     let mut p = super::prelude().clone();
     // `Opt.model T` with `None` and `Some(T)`; `Pair.model` with `mk(Nat, Opt.model Nat)`.
     let opt_t = |t: Term| kapp(kc("Opt.model"), t);
     p.inductives.push(Inductive {
+        level_params: 0,
         name: "Opt.model".into(),
         params: 1,
         r#type: pi(s1(), s1()).into(),
@@ -638,6 +640,7 @@ fn models_of_struct_and_enum_values_reduce() {
         after: None,
     });
     p.inductives.push(Inductive {
+        level_params: 0,
         name: "Pair.model".into(),
         params: 0,
         r#type: s1().into(),
@@ -650,6 +653,7 @@ fn models_of_struct_and_enum_values_reduce() {
     // `Grid.model` with `mk(List Pair.model)`, the model of a struct with
     // an array field.
     p.inductives.push(Inductive {
+        level_params: 0,
         name: "Grid.model".into(),
         params: 0,
         r#type: s1().into(),
@@ -677,7 +681,7 @@ fn models_of_struct_and_enum_values_reduce() {
     let k = Kernel::new(&mut st, &p);
     let con = |n: &str, ls: &[u32]| Tm::Const {
         name: n.into(),
-        levels: ls.to_vec(),
+        levels: ls.iter().copied().map(Into::into).collect(),
     };
     let app = |f: Tm, a: Tm| Tm::App {
         f: Arc::new(f),

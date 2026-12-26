@@ -38,7 +38,7 @@ pub fn lam(domain: Tm, body: Tm) -> Tm {
 pub fn c(name: &str, levels: &[u32]) -> Tm {
     Tm::Const {
         name: name.to_string(),
-        levels: levels.to_vec(),
+        levels: levels.iter().copied().map(Into::into).collect(),
     }
 }
 
@@ -64,9 +64,12 @@ pub fn bool_ty() -> Tm {
 /// A closed kernel term as a term of the logic.
 pub fn embed(t: &Term) -> Tm {
     match t {
-        Term::Sort { level } => Tm::Sort { u: *level },
+        Term::Sort { level } => Tm::Sort { u: level.clone() },
         Term::Bound { index } => Tm::Bound { i: *index },
-        Term::Constant { name, levels } => c(name, levels),
+        Term::Constant { name, levels } => Tm::Const {
+            name: name.clone(),
+            levels: levels.clone(),
+        },
         Term::App { r#fn, arg } => app(embed(r#fn), embed(arg)),
         Term::Lam { domain, body } => Tm::Lam {
             domain: Arc::new(embed(domain)),

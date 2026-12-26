@@ -6864,8 +6864,8 @@ mod comparison_tests {
     fn written_rewrite_keeps_the_carrier_universe_in_both_directions() {
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
-        let ty = T::Sort { u: 1 };
-        let pred = c::tree::pi(ty.clone(), T::Sort { u: 0 });
+        let ty = T::Sort { u: 1.into() };
+        let pred = c::tree::pi(ty.clone(), T::Sort { u: 0.into() });
         let eq = apps(c::tree::c("Eq", &[2]), [ty.clone(), var("x"), var("y")]);
         let at = |x| apps(var("P"), [var(x)]);
         for (source, target) in [("x", "y"), ("y", "x")] {
@@ -6890,11 +6890,12 @@ mod comparison_tests {
     #[test]
     fn predicate_search_depends_on_transparency_and_saturation_even_on_first_use() {
         let mut program = c::prelude().clone();
-        let sort = || Box::new(Term::Sort { level: 0 });
+        let sort = || Box::new(Term::Sort { level: 0.into() });
         for (name, opaque_body) in [("test::relation", false), ("test::equiv", true)] {
             program
                 .definitions
                 .push(proverb_core::proof_kernel::Definition {
+                    level_params: 0,
                     name: name.into(),
                     r#type: Term::Pi {
                         domain: sort(),
@@ -7154,9 +7155,10 @@ mod comparison_tests {
         };
         let mut program = c::prelude().clone();
         program.inductives.push(Inductive {
+            level_params: 0,
             name: "test::S".into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             ctors: vec![
                 Ctor {
                     name: "test::S.none".into(),
@@ -7247,10 +7249,11 @@ mod comparison_tests {
     fn final_ordering_after_equal_prefix_is_a_proof() {
         let name = "std::cmp::Ordering.model";
         let mut program = c::prelude().clone();
-        let sort = || Box::new(Term::Sort { level: 0 });
+        let sort = || Box::new(Term::Sort { level: 0.into() });
         program
             .definitions
             .push(proverb_core::proof_kernel::Definition {
+                level_params: 0,
                 name: "test::wrap".into(),
                 r#type: Term::Pi {
                     domain: sort(),
@@ -7265,9 +7268,10 @@ mod comparison_tests {
                 opaque_body: false,
             });
         program.inductives.push(Inductive {
+            level_params: 0,
             name: name.into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             ctors: ["Less", "Equal", "Greater"]
                 .map(|arm| Ctor {
                     name: format!("{name}.{arm}"),
@@ -7292,7 +7296,7 @@ mod comparison_tests {
             apps(
                 c::tree::c("std::cmp::Ordering.model.rec", &[1]),
                 [
-                    lam(order.clone(), T::Sort { u: 0 }),
+                    lam(order.clone(), T::Sort { u: 0.into() }),
                     not_prop(p.clone()),
                     p.clone(),
                     not_prop(p),
@@ -7305,8 +7309,8 @@ mod comparison_tests {
             r: Arc::new(order.clone()),
         };
         let locals = vec![
-            ("P".into(), prop(st, &T::Sort { u: 0 })),
-            ("Q".into(), prop(st, &T::Sort { u: 0 })),
+            ("P".into(), prop(st, &T::Sort { u: 0.into() })),
+            ("Q".into(), prop(st, &T::Sort { u: 0.into() })),
             ("x".into(), x),
             ("hx".into(), prop(st, &contract(var("P"), first))),
             (

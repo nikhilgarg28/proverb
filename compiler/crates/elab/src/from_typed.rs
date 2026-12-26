@@ -939,7 +939,7 @@ impl Interface {
                 Some(s) => (x.clone(), self.supers[s].1.clone()),
                 None => {
                     let family = self.families.get(x).cloned();
-                    (x.clone(), family.unwrap_or(c::TmTree::Sort { u: 1 }))
+                    (x.clone(), family.unwrap_or(c::TmTree::Sort { u: 1.into() }))
                 }
             })
             .collect()
@@ -3313,6 +3313,7 @@ fn elaborate_with_reads(
             };
             let value = lower(st, &def.value)?;
             let definition = proverb_core::proof_kernel::Definition {
+                level_params: 0,
                 r#type: lower(st, &def.ty)?,
                 name,
                 value,
@@ -3327,6 +3328,7 @@ fn elaborate_with_reads(
                 let mut out = vec![];
                 for (name, ty, value) in &derived.parts {
                     out.push(proverb_core::proof_kernel::Definition {
+                        level_params: 0,
                         name: name.clone(),
                         r#type: lower(ty)?,
                         value: lower(value)?,
@@ -3636,6 +3638,7 @@ fn elaborate_with_reads(
                 };
                 for (name, ty, value) in made {
                     deciders.push(proverb_core::proof_kernel::Definition {
+                        level_params: 0,
                         name,
                         r#type: lower(&ty)?,
                         value: lower(&value)?,
@@ -3698,6 +3701,7 @@ fn elaborate_with_reads(
                     })
                 };
                 let witness = proverb_core::proof_kernel::Definition {
+                    level_params: 0,
                     name: format!("{name}.witness"),
                     r#type: lower(st, &ty)?,
                     value: lower(st, &value)?,
@@ -3904,7 +3908,9 @@ fn elaborate_with_reads(
             let ty = domains
                 .iter()
                 .rev()
-                .fold(c::TmTree::Sort { u: 0 }, |r, a| c::tree::pi(a.clone(), r));
+                .fold(c::TmTree::Sort { u: 0.into() }, |r, a| {
+                    c::tree::pi(a.clone(), r)
+                });
             let value = domains
                 .iter()
                 .rev()
@@ -3915,6 +3921,7 @@ fn elaborate_with_reads(
                 })
             };
             let definition = proverb_core::proof_kernel::Definition {
+                level_params: 0,
                 name,
                 r#type: lower(st, &ty)?,
                 value: lower(st, &value)?,
@@ -4633,7 +4640,7 @@ fn trivial_interface(tys: &Types<'_>, d: &t::TypedDecl, tr: &t::TraitDecl) -> R<
         .chain(tr.assocs.iter().map(|n| assoc_model(path, n)))
         .map(|x| {
             let family = families.get(&x).cloned();
-            (x, family.unwrap_or(c::TmTree::Sort { u: 1 }))
+            (x, family.unwrap_or(c::TmTree::Sort { u: 1.into() }))
         })
         .collect();
     Ok(over_domains(domains, c::tree::c("PUnit", &[1])))
@@ -4679,7 +4686,9 @@ fn assoc_families(
             .collect::<R<Vec<_>>>()?
             .into_iter()
             .rev()
-            .fold(c::TmTree::Sort { u: 1 }, |body, dom| c::tree::pi(dom, body));
+            .fold(c::TmTree::Sort { u: 1.into() }, |body, dom| {
+                c::tree::pi(dom, body)
+            });
         families.insert(assoc_model(path, n), family);
     }
     Ok(families)
@@ -4989,7 +4998,7 @@ fn semantic_interface(
     let Some((carrier, domain)) = domains.get_mut(pos) else {
         return unsupported(d.node, "a semantic interface without a carrier");
     };
-    if *domain != (T::Sort { u: 1 })
+    if *domain != (T::Sort { u: 1.into() })
         || (owner && !tr.params.is_empty())
         || !tr.indices.is_empty()
         || (owner && tr.assocs.first() != env.memory_bound.as_ref().map(|(_, assoc, _)| assoc))
@@ -4999,7 +5008,7 @@ fn semantic_interface(
             "a semantic interface with an unexpected parameter telescope",
         );
     }
-    *domain = T::Sort { u: 2 };
+    *domain = T::Sort { u: 2.into() };
     fn lift(t: &mut T, carrier: &str) {
         match t {
             T::App { f, a } => {
@@ -5007,7 +5016,7 @@ fn semantic_interface(
                     && name == "Eq"
                     && matches!(a.as_ref(), T::Var { x } if x == carrier)
                 {
-                    *levels = vec![2];
+                    *levels = vec![2.into()];
                 }
                 lift(Arc::make_mut(f), carrier);
                 lift(Arc::make_mut(a), carrier);
@@ -5023,8 +5032,8 @@ fn semantic_interface(
             }
             T::Const { name, levels } if name.starts_with("Charter.interface") => {
                 *name = format!("$semantic.{name}");
-                if levels.as_slice() == [1] {
-                    *levels = vec![2];
+                if levels.as_slice() == [1.into()] {
+                    *levels = vec![2.into()];
                 }
             }
             _ => {}
@@ -5905,6 +5914,7 @@ fn admit_filled(
                     ds.into_iter()
                         .map(|(n, ty, v)| {
                             let d = proverb_core::proof_kernel::Definition {
+                                level_params: 0,
                                 name: n,
                                 r#type: c::tree::lower_closed(&ty).ok()?,
                                 value: c::tree::lower_closed(&v).ok()?,
@@ -5934,6 +5944,7 @@ fn admit_filled(
         return Ok(made);
     }
     let d = proverb_core::proof_kernel::Definition {
+        level_params: 0,
         r#type: def.ty.lowered(st, env.type_decls()).or_else(refused)?,
         value,
         name: name.clone(),
@@ -5976,6 +5987,7 @@ fn admit_measured(
             .or_else(|_| unsupported(at.1, "a logic fn the proof checker does not represent"))
     };
     let mut defs = vec![proverb_core::proof_kernel::Definition {
+        level_params: 0,
         name: fuel::body_name(name),
         r#type: lower(st, &fuel::body_type(shape))?,
         value: functional.clone(),
@@ -5983,6 +5995,7 @@ fn admit_measured(
     }];
     for f in fuel::definitions(name, shape) {
         defs.push(proverb_core::proof_kernel::Definition {
+            level_params: 0,
             name: f.name,
             r#type: lower(st, &f.ty)?,
             value: lower(st, &f.value)?,
@@ -6004,6 +6017,7 @@ fn admit_measured(
     };
     for t in theorems {
         let d = proverb_core::proof_kernel::Definition {
+            level_params: 0,
             name: t.name,
             r#type: lower(st, &t.ty)?,
             value: lower(st, &t.value)?,
@@ -6038,6 +6052,7 @@ fn admit_decider(
     };
     let definition = |st: &mut Store, (name, ty, value): &declared::Definition, opaque_body| {
         Ok(proverb_core::proof_kernel::Definition {
+            level_params: 0,
             name: name.clone(),
             r#type: lower(st, ty)?,
             value: lower(st, value)?,
@@ -13886,7 +13901,7 @@ impl<'a> Body<'a> {
             ty,
             field,
             of,
-            scope: c::tree::apps(c::tree::c(&name, &levels), args),
+            scope: c::tree::apps(c::TmTree::Const { name, levels }, args),
         })
     }
 
@@ -13998,7 +14013,7 @@ impl<'a> Body<'a> {
                 let site = opening::Opening {
                     call: c::tree::apps(name.clone(), spine.iter().cloned()),
                     body: body.clone(),
-                    ty: Some(c::TmTree::Sort { u: 0 }),
+                    ty: Some(c::TmTree::Sort { u: 0.into() }),
                     level: 1,
                     proof: c::tree::apps(c::tree::c(&equation, &[]), spine.clone()),
                 };

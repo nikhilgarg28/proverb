@@ -59,11 +59,11 @@ fn quote(s: &str) -> String {
     out
 }
 
-fn levels(name: &str, ls: &[u32]) -> String {
+fn levels(name: &str, ls: &[crate::proof_kernel::Level]) -> String {
     if ls.is_empty() {
         name.to_string()
     } else {
-        format!("{name}.{{{}}}", commas(ls.iter().map(u32::to_string)))
+        format!("{name}.{{{}}}", commas(ls.iter().map(ToString::to_string)))
     }
 }
 
@@ -221,7 +221,7 @@ pub fn logical_ty(st: &Store, a: &LogicalTy) -> String {
 fn embed(t: &Term) -> TTm {
     let b = |t: &Term| Arc::new(embed(t));
     match t {
-        Term::Sort { level } => TTm::Sort { u: *level },
+        Term::Sort { level } => TTm::Sort { u: level.clone() },
         Term::Bound { index } => TTm::Bound { i: *index },
         Term::Constant { name, levels } => TTm::Const {
             name: name.clone(),

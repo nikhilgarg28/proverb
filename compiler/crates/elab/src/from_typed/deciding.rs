@@ -620,10 +620,11 @@ mod tests {
         program
             .inductives
             .push(proverb_core::proof_kernel::Inductive {
+                level_params: 0,
                 name: "test::Tree".into(),
                 params: 0,
                 after: None,
-                r#type: lower(&Tm::Sort { u: 1 }),
+                r#type: lower(&Tm::Sort { u: 1.into() }),
                 ctors: vec![ctor("Leaf", tree()), ctor("Node", node)],
             });
         program
@@ -643,7 +644,7 @@ mod tests {
     }
 
     fn into_prop(of: Tm, taken: Option<Tm>) -> Tm {
-        let sort = Tm::Sort { u: 0 };
+        let sort = Tm::Sort { u: 0.into() };
         lam(
             of,
             match taken {
@@ -724,7 +725,7 @@ mod tests {
                     konst("True"),
                     [konst("test::Tree"), konst("Nat"), konst("test::Tree")]
                         .into_iter()
-                        .chain([Tm::Sort { u: 0 }, Tm::Sort { u: 0 }])
+                        .chain([Tm::Sort { u: 0.into() }, Tm::Sort { u: 0.into() }])
                         .rev()
                         .fold(
                             and(and(bound(1), nat_le(bound(3), nat(3))), bound(0)),

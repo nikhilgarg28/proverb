@@ -28,8 +28,8 @@ def spineTm : KTm → SM (UInt32 × Array UInt32)
     pure (function, args.push (← call (← spineTm x)))
   | .var x => do pure (← leaf tagVar (← sym x).toNat, #[])
   | .bound i => do pure (← leaf tagBound i, #[])
-  | .sort u => do pure (← leaf tagSort (← numeric u), #[])
-  | .const name levels => do pure (← constant name (← levels.mapM numeric), #[])
+  | .sort u => do pure (← leaf tagSort (← levelWord u), #[])
+  | .const name levels => do pure (← constant name levels, #[])
   | .lam d b => do
     let d ← call (← spineTm d); let b ← call (← spineTm b)
     pure (← mk tagLam #[d, b], #[])
@@ -114,11 +114,11 @@ def unfoldTmF (s : Store) : Nat → UInt32 → Option KTm
     let n := payload id
     if kind == tagVar then pure (.var (← name n))
     else if kind == tagBound then pure (.bound n.toNat)
-    else if kind == tagSort then pure (.sort n.toNat)
+    else if kind == tagSort then pure (.sort (← readLevel s n.toNat))
     else if kind == tagHole then pure (.hole n.toNat)
     else if kind == tagConstant then
       let (name, levels) ← nearConstant s id
-      pure (.const name (levels.map ProofKernel.Univ.num))
+      pure (.const name levels)
     else if kind == tagNat then pure (.nat (← (← digitsOf s id).toNat?))
     else
       let node ← s.byId.get? id
@@ -141,7 +141,7 @@ def unfoldTmF (s : Store) : Nat → UInt32 → Option KTm
           else if tag == tagNow then pure (.now a.toNat (← name b))
           else if tag == tagFarConstant then
             let (name, levels) ← constantOf s a b
-            pure (.const name (levels.map ProofKernel.Univ.num))
+            pure (.const name levels)
           else none
         | [a, b, c] =>
           if tag == tagLetE then pure (.letE (← sub a) (← sub b) (← sub c))

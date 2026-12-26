@@ -51,11 +51,11 @@ pub enum TmTree {
         i: u32,
     },
     Sort {
-        u: u32,
+        u: crate::proof_kernel::Level,
     },
     Const {
         name: String,
-        levels: Vec<u32>,
+        levels: Vec<crate::proof_kernel::Level>,
     },
     App {
         f: Arc<TmTree>,
@@ -1983,7 +1983,7 @@ impl Program {
             let mut defs = std::mem::take(&mut out.definitions).into_vec();
             for d in &mut defs {
                 if env.is_proof(d)? {
-                    d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
+                    d.value = crate::proof_kernel::Term::Sort { level: 0.into() }.into();
                     d.opaque_body = true;
                 }
             }

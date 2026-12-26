@@ -978,6 +978,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
     let mut p = source.program;
     for name in ["alias", "expected"] {
         p.definitions.push(Definition {
+            level_params: 0,
             name: name.into(),
             r#type: term("Bool"),
             value: term("Bool.true"),

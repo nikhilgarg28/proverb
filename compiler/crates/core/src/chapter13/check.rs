@@ -7600,7 +7600,7 @@ fn bound_ok(p: &Program) -> Chk<()> {
 /// (`Kernel.isDisjunction`).
 fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
     use super::tree::{apps, bound, c, lower_under, pi};
-    let prop = || TT::Sort { u: 0 };
+    let prop = || TT::Sort { u: 0.into() };
     let over = |body| lower_under(&[], &pi(prop(), pi(prop(), body)));
     // under `p`, `q` and a proof of the side
     let side = |i| pi(bound(i), apps(c("Or", &[]), [bound(2), bound(1)]));

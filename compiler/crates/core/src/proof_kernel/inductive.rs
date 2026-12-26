@@ -49,6 +49,12 @@ pub struct Ctor {
 /// parameters and then its indices, ending in `Prop`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inductive {
+    #[serde(
+        default,
+        rename = "levelParams",
+        skip_serializing_if = "crate::proof_kernel::omit_zero"
+    )]
+    pub level_params: u32,
     pub name: String,
     pub params: u32,
     pub r#type: SharedTerm,
@@ -115,6 +121,8 @@ pub(super) struct Admitted {
     /// same one took it from here.
     pub(super) source: Arc<Inductive>,
     params: u32,
+    /// Number of level parameters shared by the block.
+    level_params: u32,
     /// The parameters' types, each under the parameters before it.
     param_types: Vec<Id>,
     /// A declared proposition's indices' types, each under the parameters
@@ -340,8 +348,26 @@ impl Kernel {
         let args: Ids = (0..params)
             .map(|p| self.bound(depth + params - 1 - p))
             .collect();
-        let name = self.constant(name);
+        let own = self.own_levels(name);
+        let name = self.mk_constant(name, &own);
         self.apps(name, &args)
+    }
+
+    /// The level parameters of the inductive type `t`, as levels.
+    fn own_levels(&mut self, t: &str) -> Vec<u32> {
+        (0..self.inductive_params(t) as u32)
+            .map(|i| {
+                self.store
+                    .level_param(i)
+                    .expect("a declared level parameter")
+            })
+            .collect()
+    }
+
+    pub(super) fn inductive_params(&self, t: &str) -> usize {
+        self.inductives
+            .get(t)
+            .map_or(self.pending_params, |a| a.level_params) as usize
     }
 
     /// `t` as the type of `m`, called `name`, at its `params` parameters,
@@ -438,11 +464,11 @@ impl Kernel {
     }
 
     /// The fields of `e`, a value of the structure `t` at `params`.
-    fn projections(&mut self, t: &str, params: &[Id], e: Id) -> Vec<Id> {
+    fn projections(&mut self, t: &str, levels: &[u32], params: &[Id], e: Id) -> Vec<Id> {
         let n = self.inductives[t].ctors[0].fields.len();
         (0..n)
             .map(|i| {
-                let get = self.mk_constant(&proj_name(t, i), &[]);
+                let get = self.mk_constant(&proj_name(t, i), levels);
                 let of = self.apps(get, params);
                 self.app(of, e)
             })
@@ -454,9 +480,10 @@ impl Kernel {
     /// fields; none where `a` is no such value.
     pub(super) fn structure_eta(&mut self, a: Id, b: Id) -> Result<Option<bool>> {
         let (head, args) = self.spine(a);
-        let Node::Constant(c, _) = self.node(head) else {
+        let Node::Constant(c, levels) = self.node(head) else {
             return Ok(None);
         };
+        let levels = self.levels(levels);
         let Some((t, _)) = self.ctor_of.get(&*c).cloned() else {
             return Ok(None);
         };
@@ -469,7 +496,7 @@ impl Kernel {
         if !self.equal(at, bt)? {
             return Ok(Some(false));
         }
-        for (x, y) in (args[n..].iter()).zip(self.projections(&t, &args[..n], b)) {
+        for (x, y) in (args[n..].iter()).zip(self.projections(&t, &levels, &args[..n], b)) {
             if !self.equal(*x, y)? {
                 return Ok(Some(false));
             }
@@ -573,7 +600,7 @@ impl Kernel {
                 ));
             }
         }
-        let ty = self.input_shared(&i.r#type)?;
+        let ty = self.input_shared(&i.r#type, i.level_params)?;
         self.sort_of(ty)?;
         let Some((param_types, sort)) = self.telescope(ty, i.params) else {
             return Err("an inductive type has fewer parameters than it declares".into());
@@ -582,8 +609,8 @@ impl Kernel {
         // any
         let (indices, result) = self.all_binders(sort);
         let (level, prop) = match self.node(result) {
-            Node::Sort(at @ 1..=2) if indices.is_empty() => (at, None),
             Node::Sort(0) => (0, Some(indices)),
+            Node::Sort(at) if indices.is_empty() => (at, None),
             _ => {
                 return Err(format!(
                     "{} is neither a type without indices nor a proposition",
@@ -593,6 +620,8 @@ impl Kernel {
         };
         // Recursive fields may refer to the type. Its recursors must
         // remain unknown until all their minor premises have been checked.
+        let level_params = i.level_params;
+        self.pending_params = level_params;
         self.inductive_types.insert(i.name.clone(), ty);
         let checked = self
             .admit_block(i, &param_types, level, prop.as_deref())
@@ -605,6 +634,7 @@ impl Kernel {
                 }
                 Ok((ctors, aux))
             });
+        self.pending_params = 0;
         let (ctors, aux) = checked.inspect_err(|_| {
             self.inductive_types.remove(&i.name);
             // A retry may give the same type name a different telescope.
@@ -620,6 +650,7 @@ impl Kernel {
             Arc::new(Admitted {
                 source: Arc::new(i.clone()),
                 params: i.params,
+                level_params,
                 param_types,
                 prop,
                 ctors,
@@ -657,7 +688,7 @@ impl Kernel {
         };
         let mut own = vec![];
         for c in &i.ctors {
-            let ty = self.input_shared(&c.r#type)?;
+            let ty = self.input_shared(&c.r#type, i.level_params)?;
             self.sort_of(ty)?;
             let Some((ps, rest)) = self.telescope(ty, n) else {
                 return Err(format!(
@@ -678,7 +709,7 @@ impl Kernel {
                 ));
             };
             // Each field's universe.
-            let mut context = Context::default();
+            let mut context = Context {level_params:i.level_params,..Default::default()};
             for p in param_types {
                 let p = self.open(&context, *p)?;
                 self.bind(&mut context, p, None)?;
@@ -686,16 +717,12 @@ impl Kernel {
             for &f in &fields {
                 let ty = self.open(&context, f)?;
                 // a proposition may quantify over anything
-                if self.sort_of(ty)? > level && prop.is_none() {
+                let field_sort = self.sort_of(ty)?;
+                if prop.is_none() && !self.store.level_le(field_sort, level) {
                     return Err(format!(
                         "a field of {} exceeds its declared universe",
                         c.name
                     ));
-                }
-                // Semantic records may quantify over small types. Keep
-                // recursive blocks in the existing single-universe fragment.
-                if level == 2 && self.mentions(&mut m, f) {
-                    return Err("recursive large records are unsupported".into());
                 }
                 self.bind(&mut context, ty, None)?;
             }
@@ -808,10 +835,12 @@ impl Kernel {
                         ctors.push(self.pair_ctor(ds[0], ds[1])?);
                     }
                     for x in nested.iter().flat_map(|a| &a.ctors) {
+                        let inner_levels = levels;
                         // each field under the parameters, and the fields
                         // before it
                         let mut fields = vec![];
                         for (r, &f) in x.fields.iter().enumerate() {
+                            let f = self.at_levels(f, inner_levels)?;
                             fields.push(self.instantiate_under(f, &ds, r as u32)?);
                         }
                         ctors.push(AdmittedCtor {
@@ -926,10 +955,10 @@ impl Kernel {
                 // the constructor at the parameters, or at the nested
                 // type's arguments, and at the fields
                 let levels = match x {
-                    0 => &[][..],
-                    _ => &a.aux[x as usize - 1].levels,
+                    0 => self.own_levels(t),
+                    _ => a.aux[x as usize - 1].levels.clone(),
                 };
-                let mut made = self.mk_constant(&c.name, levels);
+                let mut made = self.mk_constant(&c.name, &levels);
                 match x {
                     0 => {
                         for p in 0..n {
@@ -1002,13 +1031,14 @@ impl Kernel {
         n: &str,
         levels: &[u32],
     ) -> Result<Option<Id>> {
+        let us = self.store.list(levels);
         if let Some(&ty) = self.inductive_types.get(n) {
-            return Ok(Some(ty));
+            return self.at_levels(ty, us).map(Some);
         }
         if let Some((t, k)) = self.ctor_of.get(n).cloned() {
             let key = (n.to_string(), vec![]);
             if let Some(&id) = self.primitive_types.get(&key) {
-                return Ok(Some(id));
+                return self.at_levels(id, us).map(Some);
             }
             let a = Arc::clone(&self.inductives[&t]);
             let c = &a.ctors[k];
@@ -1017,12 +1047,12 @@ impl Kernel {
             let made = self.pis(&c.fields, made);
             let id = self.pis(&a.param_types, made);
             self.primitive_types.insert(key, id);
-            return Ok(Some(id));
+            return self.at_levels(id, us).map(Some);
         }
         if let Some((t, i)) = self.projection_of(n) {
             let key = (n.to_string(), vec![]);
             if let Some(&id) = self.primitive_types.get(&key) {
-                return Ok(Some(id));
+                return self.at_levels(id, us).map(Some);
             }
             let t = t.to_string();
             let a = Arc::clone(&self.inductives[&t]);
@@ -1030,29 +1060,46 @@ impl Kernel {
             // before this one
             let mut under = self.variables(a.params + 1);
             let value = under.pop().expect("the value");
-            let before = self.projections(&t, &under, value);
+            let own = self.own_levels(&t);
+            let before = self.projections(&t, &own, &under, value);
             under.extend(&before[..i]);
             let field = self.instantiate(a.ctors[0].fields[i], &under)?;
             let of = self.at_params(&t, a.params, 0);
             let read = self.pis(&[of], field);
             let id = self.pis(&a.param_types, read);
             self.primitive_types.insert(key, id);
-            return Ok(Some(id));
+            return self.at_levels(id, us).map(Some);
         }
         if let Some((t, b)) = self.recursor_of(n) {
-            let u = match levels {
-                [u] if !self.inductives[t].is_prop() => *u,
-                [] if self.inductives[t].is_prop() => 0,
-                _ => return Err(format!("wrong universe arity for {n}")),
-            };
-            let key = (n.to_string(), levels.to_vec());
-            if let Some(&id) = self.primitive_types.get(&key) {
+            // the parameters of the type come first here, then the motive's
+            let own = self.inductives[t].level_params;
+            let t = t.to_owned();
+            let prop = self.inductives[&t].is_prop();
+            if levels.len() != own as usize + usize::from(!prop) {
+                return Err(format!("wrong universe arity for {n}"));
+            }
+            if own == 0 {
+                let key = (n.to_owned(), levels.to_vec());
+                if let Some(&id) = self.primitive_types.get(&key) {
+                    return Ok(Some(id));
+                }
+                let id = self.recursor_type(&t, b, levels.first().copied().unwrap_or_default())?;
+                self.primitive_types.insert(key, id);
                 return Ok(Some(id));
             }
-            let t = t.to_string();
+            let u = if prop {
+                0
+            } else {
+                self.store.level_param(own)?
+            };
+            let key = (n.to_string(), vec![]);
+
+            if let Some(&id) = self.primitive_types.get(&key) {
+                return self.at_levels(id, us).map(Some);
+            }
             let id = self.recursor_type(&t, b, u)?;
             self.primitive_types.insert(key, id);
-            return Ok(Some(id));
+            return self.at_levels(id, us).map(Some);
         }
         Ok(None)
     }
@@ -1087,7 +1134,12 @@ impl Kernel {
         let (ctor, fields) = self.spine(major);
         let known = |k: &Self, c: Id| matches!(k.node(c), Node::Constant(c, _) if k.ctor_of.contains_key(&*c));
         if a.is_structure() && !self.preserve_definitions && !known(self, ctor) {
-            let fields = self.projections(&t, &args[..n], major);
+            let Node::Constant(_, levels) = self.node(head) else {
+                return Ok(None);
+            };
+            let levels = self.levels(levels);
+            let fields =
+                self.projections(&t, &levels[..a.level_params as usize], &args[..n], major);
             let out = self.apps(args[n + 1], &fields);
             return Ok(Some(self.apps(out, &args[major_at + 1..])));
         }
@@ -1122,7 +1174,8 @@ impl Kernel {
         let mut out = self.apps(args[minor], &fields[p..]);
         // The ctor's type at the actual parameters and fields, to read the
         // argument types of a recursive field under functions.
-        let ctor_ty = match self.inductive_constant_type(&c, &[])? {
+        let at = self.levels(ctor_levels);
+        let ctor_ty = match self.inductive_constant_type(&c, &at)? {
             Some(id) => id,
             None => self.primitive_type(&c, &self.levels(ctor_levels))?,
         };
@@ -1219,7 +1272,7 @@ mod tests {
     fn constant(name: &str, levels: Vec<u32>) -> Term {
         Term::Constant {
             name: name.into(),
-            levels,
+            levels: levels.iter().copied().map(Into::into).collect(),
         }
     }
 
@@ -1242,13 +1295,14 @@ mod tests {
     fn semantic_records_do_not_resize_into_their_payload_universe() {
         let record = || constant("Record", vec![]);
         let mut decl = Inductive {
+            level_params: 0,
             after: None,
             name: "Record".into(),
             params: 0,
-            r#type: Term::Sort { level: 2 }.into(),
+            r#type: Term::Sort { level: 2.into() }.into(),
             ctors: vec![ctor(
                 "Record.mk",
-                pi(Term::Sort { level: 1 }, pi(bound(0), record())),
+                pi(Term::Sort { level: 1.into() }, pi(bound(0), record())),
             )],
         };
         let mut env = CheckedLogicEnv::with_inductives(&[decl.clone()], vec![]).unwrap();
@@ -1260,19 +1314,20 @@ mod tests {
         assert!(env.check(pack(record(), value), record()).is_err());
 
         // Even a well-typed constructor cannot quantify over its own universe.
-        decl.r#type = Term::Sort { level: 1 }.into();
+        decl.r#type = Term::Sort { level: 1.into() }.into();
         assert!(CheckedLogicEnv::with_inductives(&[decl.clone()], vec![]).is_err());
-        decl.r#type = Term::Sort { level: 2 }.into();
-        decl.ctors[0].r#type = pi(Term::Sort { level: 2 }, record()).into();
+        decl.r#type = Term::Sort { level: 2.into() }.into();
+        decl.ctors[0].r#type = pi(Term::Sort { level: 2.into() }, record()).into();
         assert!(CheckedLogicEnv::with_inductives(&[decl], vec![]).is_err());
     }
 
     #[test]
     fn a_small_claim_can_index_a_large_stake_without_resizing_it() {
-        let small = Term::Sort { level: 1 };
-        let large = Term::Sort { level: 2 };
+        let small = Term::Sort { level: 1.into() };
+        let large = Term::Sort { level: 2.into() };
         let head = |name| constant(name, vec![]);
         let claim = Inductive {
+            level_params: 0,
             after: None,
             name: "Claim".into(),
             params: 2,
@@ -1304,7 +1359,10 @@ mod tests {
         env.check(constant("semanticFunext", vec![]), ext.clone())
             .unwrap();
         assert!(env.check(constant("funext", vec![]), ext).is_err());
-        let wrong = app(constant("semanticFunext", vec![]), Term::Sort { level: 1 });
+        let wrong = app(
+            constant("semanticFunext", vec![]),
+            Term::Sort { level: 1.into() },
+        );
         assert!(env.infer(wrong).is_err());
     }
 
@@ -1313,9 +1371,10 @@ mod tests {
     #[test]
     fn a_structure_is_its_constructor_at_its_fields() {
         let pair = Inductive {
+            level_params: 0,
             name: "Pair".into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             after: None,
             ctors: vec![ctor(
                 "Pair.mk",
@@ -1363,9 +1422,10 @@ mod tests {
     #[test]
     fn a_nested_occurrence_is_admitted_after_the_other_type() {
         let rose = Inductive {
+            level_params: 0,
             name: "Rose".into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             after: None,
             ctors: vec![
                 ctor("Rose.leaf", constant("Rose", vec![])),
@@ -1413,9 +1473,10 @@ mod tests {
     fn tree_over(field: Term) -> Inductive {
         let t = || constant("T", vec![]);
         Inductive {
+            level_params: 0,
             name: "T".into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             after: None,
             ctors: vec![ctor("T.leaf", t()), ctor("T.node", pi(field, t()))],
         }

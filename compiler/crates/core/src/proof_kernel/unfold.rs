@@ -9,7 +9,7 @@ use super::{CheckedLogicEnv, Definition, Term, seal};
 fn c(name: &str, levels: Vec<u32>) -> Term {
     Term::Constant {
         name: name.into(),
-        levels,
+        levels: levels.iter().copied().map(Into::into).collect(),
     }
 }
 fn app(f: Term, arg: Term) -> Term {
@@ -83,7 +83,10 @@ pub fn result_level(
     let Term::Sort { level } = sort else {
         return Err("definition result is not a type".into());
     };
-    Ok(*level)
+    match level {
+        super::Level::Num(u) => Ok(*u),
+        _ => Err("open result level".into()),
+    }
 }
 
 /// `result_level` is the sort of the result type under the parameter telescope,
@@ -142,6 +145,7 @@ pub fn definition(
             (transparent, definition_level),
             (
                 Definition {
+                    level_params: 0,
                     name: equation_name(&d.name),
                     r#type: equation.into(),
                     value: proof.into(),
@@ -169,6 +173,7 @@ mod tests {
     #[test]
     fn pointwise_equations_are_checked_and_do_not_make_bodies_transparent() {
         let d = Definition {
+            level_params: 0,
             name: "next".into(),
             r#type: pi(c("Nat", vec![]), c("Nat", vec![])).into(),
             value: lam(

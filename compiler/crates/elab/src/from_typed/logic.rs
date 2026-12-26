@@ -4745,7 +4745,7 @@ impl Types<'_> {
         // a parameter over the large types makes what it holds large
         let carriers: Vec<&str> = typed
             .iter()
-            .filter(|(_, ty)| *ty == c::TmTree::Sort { u: 2 })
+            .filter(|(_, ty)| *ty == c::TmTree::Sort { u: 2.into() })
             .map(|(p, _)| p.as_str())
             .collect();
         let level = if name == LARGE_OPTION
@@ -4806,9 +4806,13 @@ impl Types<'_> {
             })
             .collect::<R<Vec<_>>>()?;
         Ok(Inductive {
+            level_params: 0,
             name: name.to_string(),
             params: params.len() as u32,
-            r#type: over_params(Term::Sort { level }).into(),
+            r#type: over_params(Term::Sort {
+                level: level.into(),
+            })
+            .into(),
             ctors,
             after: None,
         })
@@ -8805,11 +8809,14 @@ impl Types<'_> {
             && let T::Const { name, levels } = Arc::make_mut(f)
             && matches!(
                 (name.as_str(), levels.as_slice()),
-                ("Eq" | "Eq.refl", [1]) | ("Eq.rec", [_, 1])
+                (
+                    "Eq" | "Eq.refl",
+                    [proverb_core::proof_kernel::Level::Num(1)]
+                ) | ("Eq.rec", [_, proverb_core::proof_kernel::Level::Num(1)])
             )
             && self.env.large(a)
         {
-            *levels.last_mut().unwrap() = 2;
+            *levels.last_mut().unwrap() = 2.into();
         }
         match term {
             T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
@@ -8832,7 +8839,7 @@ impl Types<'_> {
         // definition, so the search and the inference of logical arguments
         // meet one constant for it.
         if let Some(name) = self.env.prelude_fns.get(path) {
-            return t_::c(name, &[]);
+            return prelude_constant(name);
         }
         // A fn still to be written (`mod.std.pending`) is opaque: its value
         // is only some inhabitant of its type, which no proof may see.
@@ -9536,7 +9543,7 @@ impl Types<'_> {
                 let vars = type_var_binders(self.env.pointer_width, &q.name);
                 out.extend(super::used_params::taken(used, &q.name, vars));
             } else {
-                out.push((q.name.clone(), c::TmTree::Sort { u: 1 }));
+                out.push((q.name.clone(), c::TmTree::Sort { u: 1.into() }));
             }
         }
         for q in params {
@@ -9563,7 +9570,7 @@ impl Types<'_> {
                         let x = k::assoc_name(&q.name, &k::slot_trait(tr, index), n);
                         match runtime_q {
                             true => out.extend(type_var_binders(self.env.pointer_width, &x)),
-                            false => out.push((x, c::TmTree::Sort { u: 1 })),
+                            false => out.push((x, c::TmTree::Sort { u: 1.into() })),
                         }
                     }
                     continue;
@@ -9638,7 +9645,7 @@ impl Types<'_> {
                         continue;
                     }
                     args.push(c::TmTree::Var { x: x.clone() });
-                    out.push((x, c::TmTree::Sort { u: 1 }));
+                    out.push((x, c::TmTree::Sort { u: 1.into() }));
                 }
                 args.extend(iface.super_dicts_at(self.env, &q.name));
                 out.push((
@@ -10312,7 +10319,7 @@ impl Types<'_> {
         // propositions are rewritten along an equation of them; `<==>`
         // would need propositional extensionality, which Core lacks
         let is_prop = match self.inferred_type(from, s) {
-            Some(ty) => ty == c::TmTree::Sort { u: 0 },
+            Some(ty) => ty == c::TmTree::Sort { u: 0.into() },
             None => self.sort(from.node, from.ty)? == Sort::Prop,
         };
         if is_prop
@@ -10865,7 +10872,7 @@ impl Types<'_> {
                     )
                 }
                 Some(name) => t_::apps(
-                    t_::c(name, &[]),
+                    prelude_constant(name),
                     binders.iter().map(|(x, _)| c::TmTree::Var { x: x.clone() }),
                 ),
                 None => match super::strategy::declared(item, path, &domains, &ret) {
@@ -11174,7 +11181,9 @@ impl Types<'_> {
         use c::TmTree as T;
         let depth = depth.checked_sub(1)?;
         match ty {
-            T::Sort { u: 0 } => Some(t_::c("True", &[])),
+            T::Sort {
+                u: proverb_core::proof_kernel::Level::Num(0),
+            } => Some(t_::c("True", &[])),
             T::Pi { domain, body } => Some(T::Lam {
                 domain: domain.clone(),
                 body: Arc::new(self.inhabitant(body, depth)?),
@@ -11649,7 +11658,7 @@ pub(super) fn const_terms(w: u32, n: &c::Len) -> [c::TmTree; 2] {
 /// [`type_vars`] as binders, each with its type at the pointer width `w`.
 fn type_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 4] {
     let var = |x: &str| c::TmTree::Var { x: x.to_string() };
-    let sort = c::TmTree::Sort { u: 1 };
+    let sort = c::TmTree::Sort { u: 1.into() };
     let [snapshot, model, reader, layout] = type_vars(a);
     let read = pi(var(&snapshot), var(&model));
     [
@@ -11701,6 +11710,10 @@ fn default_vars(
         }
     }
     out
+}
+
+fn prelude_constant(name: &str) -> c::TmTree {
+    t_::c(name, if name == "funext" { &[1, 1] } else { &[] })
 }
 
 /// The prelude definition a logical language item is (`attr(Lang)`): the
@@ -11807,7 +11820,7 @@ fn sort_type(s: Sort) -> c::TmTree {
         Sort::Nat => t_::c("Nat", &[]),
         Sort::Int => t_::c("Int", &[]),
         Sort::Bool => t_::c("Bool", &[]),
-        Sort::Prop => c::TmTree::Sort { u: 0 },
+        Sort::Prop => c::TmTree::Sort { u: 0.into() },
         Sort::Other(_) => unreachable!("a logical struct or enum is named by its path"),
     }
 }
@@ -11848,7 +11861,7 @@ impl super::LogicalAdt {
             .map(|p| {
                 let ty = match self.numbers.contains(p) {
                     true => t_::c("Nat", &[]),
-                    false => c::TmTree::Sort { u: 1 },
+                    false => c::TmTree::Sort { u: 1.into() },
                 };
                 (p.clone(), ty)
             })
@@ -12092,7 +12105,7 @@ impl super::Env {
                             (
                                 p.clone(),
                                 c::TmTree::Sort {
-                                    u: if j < 2 { 2 } else { 1 },
+                                    u: if j < 2 { 2.into() } else { 1.into() },
                                 },
                             )
                         })
@@ -12126,7 +12139,7 @@ impl Types<'_> {
             return Some(Ok(vec![(
                 "mk".into(),
                 vec![
-                    ("$type".into(), c::TmTree::Sort { u: 1 }),
+                    ("$type".into(), c::TmTree::Sort { u: 1.into() }),
                     ("$snapshot".into(), t_::var(&field_var("$type"))),
                     ("copyable".into(), t_::bool_ty()),
                     ("width".into(), t_::c("Nat", &[])),
@@ -12677,7 +12690,10 @@ fn scalar_model(ty: &c::TmTree, model: &c::TmTree, at: c::TmTree) -> Option<c::T
     }
     match super::trees::spine(ty)? {
         ("PSigma", levels, args) if args.len() == 2 && args[0] == model => Some(t_::apps(
-            t_::c("PSigma.fst", levels),
+            c::TmTree::Const {
+                name: "PSigma.fst".into(),
+                levels: levels.to_vec(),
+            },
             args.into_iter().cloned().chain([at]),
         )),
         _ => None,

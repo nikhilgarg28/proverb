@@ -170,13 +170,13 @@ impl Output {
             ctors.push(json!({"name": c.name, "type": self.term(&c.r#type)?}));
         }
         Ok(json!({
-            "name": i.name, "params": i.params, "type": ty, "ctors": ctors, "after": i.after,
+            "levelParams":i.level_params,"name": i.name, "params": i.params, "type": ty, "ctors": ctors, "after": i.after,
         }))
     }
 
     fn definition(&mut self, d: &Definition) -> Result<Value, String> {
         Ok(json!({
-            "name": d.name,
+            "levelParams":d.level_params,"name": d.name,
             "type": self.term(&d.r#type)?,
             "value": self.term(&d.value)?,
             "opaqueBody": d.opaque_body,
@@ -192,7 +192,7 @@ impl Output {
         judgements
             .list
             .iter()
-            .map(|j| json!({"at": j.at, "term": copy(j.term), "type": copy(j.r#type)}))
+            .map(|j| json!({"levelParams":j.level_params,"at": j.at, "term": copy(j.term), "type": copy(j.r#type)}))
             .collect()
     }
 
@@ -228,6 +228,7 @@ impl Output {
         let mut wrong = vec![];
         for (name, proof) in [("wrong.True", "True.intro"), ("wrong.last", &last.name)] {
             wrong.push(self.definition(&Definition {
+                level_params: 0,
                 name: name.into(),
                 r#type: constant("False").into(),
                 value: constant(proof).into(),

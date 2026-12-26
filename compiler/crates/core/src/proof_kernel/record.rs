@@ -12,6 +12,7 @@ use std::sync::Mutex;
 /// [`Judgements::store`].
 #[derive(Clone, Debug)]
 pub struct Judgement {
+    pub level_params: u32,
     /// The declaration that was checked when this was first asked.
     pub at: String,
     pub term: Id,
@@ -24,7 +25,7 @@ pub struct Judgements {
     pub store: Store,
     pub list: Vec<Judgement>,
     at: String,
-    seen: HashSet<(Id, Id)>,
+    seen: HashSet<(u32, Id, Id)>,
     /// What was copied so far from the store with this lineage.
     copying: Option<(Vec<Layer>, Copying)>,
 }
@@ -55,7 +56,7 @@ impl Record {
             let mut close = |e| k.close(e, &variables[..i], 0);
             entries.push((close(domain)?, value.map(close).transpose()?));
         }
-        self.with(|r| r.typed(&k.store, &entries, term, ty));
+        self.with(|r| r.typed(context.level_params, &k.store, &entries, term, ty));
         Ok(())
     }
 
@@ -83,7 +84,14 @@ impl Record {
 impl Judgements {
     /// A judgement whose bound variables are those of `entries`, the types
     /// and values of its context, each under the ones before it.
-    fn typed(&mut self, from: &Store, entries: &[(Id, Option<Id>)], term: Id, ty: Id) {
+    fn typed(
+        &mut self,
+        level_params: u32,
+        from: &Store,
+        entries: &[(Id, Option<Id>)],
+        term: Id,
+        ty: Id,
+    ) {
         let lineage = from.lineage();
         if !matches!(&self.copying, Some((of, _)) if grown(of, &lineage)) {
             self.copying = Some((lineage, Copying::new(from, &self.store)));
@@ -102,8 +110,9 @@ impl Judgements {
                 }
             };
         }
-        if self.seen.insert((term, ty)) {
+        if self.seen.insert((level_params, term, ty)) {
             self.list.push(Judgement {
+                level_params,
                 at: self.at.clone(),
                 term,
                 r#type: ty,

@@ -91,7 +91,7 @@ fn is(d: Tm, value: bool) -> Tm {
 }
 
 fn sort(u: u32) -> Tm {
-    Tm::Sort { u }
+    Tm::Sort { u: u.into() }
 }
 
 /// `Bool.rec` into `Sort u`: `yes` or `no` by `d`.

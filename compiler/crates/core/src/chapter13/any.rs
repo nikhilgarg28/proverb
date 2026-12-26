@@ -506,11 +506,11 @@ pub fn any_const(skeleton: &str) -> String {
 /// so nothing is known of its values but equality. It is a definition, not
 /// an axiom: its body is `PUnit`.
 fn any_definition(skeleton: &str, n: usize) -> Definition {
-    let sort = || Box::new(Term::Sort { level: 1 });
-    let mut r#type = Term::Sort { level: 1 };
+    let sort = || Box::new(Term::Sort { level: 1.into() });
+    let mut r#type = Term::Sort { level: 1.into() };
     let mut value = Term::Constant {
         name: "PUnit".into(),
-        levels: vec![1],
+        levels: vec![1.into()],
     };
     for _ in 0..n {
         r#type = Term::Pi {
@@ -523,6 +523,7 @@ fn any_definition(skeleton: &str, n: usize) -> Definition {
         };
     }
     Definition {
+        level_params: 0,
         name: any_const(skeleton),
         r#type: r#type.into(),
         value: value.into(),
