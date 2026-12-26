@@ -1,7 +1,8 @@
 # What value should a proved signed-to-unsigned cast expose to proofs?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** design/decisions/proved-signed-to-unsigned.md
 - **Blocks:** giving signed-to-unsigned conversions in std::convert a direct value guarantee
 - **Rules:** `core.check.prim`, `ops.by.prop`
 
@@ -32,3 +33,9 @@ that obligation or permits an implicit lossy conversion.
 The checked integer conversion implementations expose the low-bits
 equation for this case. The result rule is independent of whether the
 backend eliminates a range test.
+
+### 2026-12-26, owner decision following PR #902
+
+The owner approved the exact natural value. Chapter 13 now makes the
+integer value guarantee of RFC 0003 available to proofs for this case.
+The fit obligation and the semantics of truncation stay the same.

@@ -305,6 +305,7 @@ when it is out of date.
 | [A proof of a declared proposition is used only to prove propositions, never to compute a value](proofs-only-prove-propositions.md) | 2026-12-13 02:41Z | core.decl.prop, logic.prop.match.proof | — |
 | [A proposition refers to itself only as a whole `&&` part of an arm, possibly under `forall` or on the right of `==>`](proposition-self-reference-is-a-whole-part.md) | 2026-12-13 02:46Z | logic.prop.decl.recursive | — |
 | [`prove!(_) by e` proves whatever is due at its place](prove-of-a-hole-asks-for-what-is-due.md) | 2026-12-23 06:17Z | `logic.prove.due` (RFC 0101, S2) | — |
+| [A proved signed-to-unsigned cast gives the natural value of its operand](proved-signed-to-unsigned.md) | 2026-12-26 23:03Z | `core.check.prim`, `ops.int.convert`, `ops.as.value`, `ops.by.prop` | — |
 | [**Proverb works on any hardware where Rust runs**](proverb-runs-wherever-rust-runs.md) | 2026-12-12 09:25Z | all | D64 |
 | [Quality first; no hacks; general patterns, never per-case patches](quality-first-no-hacks.md) | 2026-12-08 | all | D4 |
 | [Built-in integer range `for` retired; always std `Range` iterator (RFC 0041)](range-for-via-std-range.md) | 2026-12-09 18:44Z | ch41 | D30 |

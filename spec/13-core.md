@@ -1010,7 +1010,18 @@ holds every value of the source's, signed to unsigned excluded) gives the
 snapshot of the same value, `Int.ofNat x` from unsigned to signed, whose
 fit follows from the source's bound, decided against the target's; a
 proved narrowing conversion from unsigned, or from signed to signed, does
-too, its fit following from its proof parameter. The separate `char_code` primitive takes a `char` and returns a
+too, its fit following from its proof parameter.
+
+A proved conversion from signed to unsigned gives the snapshot of
+`Int.toNat x lo`, where `lo` proves that the operand's value `x` is
+nonnegative. At equal or greater destination width the proof parameter
+is `lo` and the source snapshot supplies the upper bound. At smaller
+destination width the proof parameter supplies both `lo` and the proof
+that `x < Int.ofNat (2^W)`. Thus the result denotes the same integer in
+both cases, as required by `ops.int.convert` and RFC 0003. A negative
+operand cannot meet the obligation, even when the destination is wider.
+
+The separate `char_code` primitive takes a `char` and returns a
 `u32` with the same scalar value. Its fit follows from the upper bound in
 the snapshot. The inverse `char_from` takes a `u32` and a proof of both
 scalar conditions and returns the character with that value. Any other wrapping
