@@ -10,4 +10,4 @@ use std::proof::Goal;
             7
         }
         fn need()->u32 needs(@(P())) { prove(P()); 7 }
-     fn call(b:bool)->u32 { if b { learn(); } else { learn(); }; need() } //~ error[P0312]: cannot prove the condition required by this call
+     fn call(b:bool)->u32 { if b { let _ = learn(); } else { let _ = learn(); }; need() } //~ error[P0312]: cannot prove the condition required by this call

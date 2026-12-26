@@ -23,6 +23,7 @@ use super::terms::{Terms, View, mk};
 use crate::layered::LayeredVec;
 use proverb_store::terms::Store;
 use std::borrow::Cow;
+use std::sync::Arc;
 type TT = super::TmTree;
 use super::kernel::{EnumAt, Inst, Kernel, Lookups, covers, field_name, final_name, lookup};
 use super::lookup::declared;
@@ -1414,20 +1415,19 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// The logical type of the fresh variable that is the content of the
-    /// result, of type `r`, of a call of `fs`, its parameters bound by
-    /// `inst` (`Logic.resultTy`): defined as the value a primitive
-    /// operation computes, where the logic states one (`core.ctx`).
-    fn result_ty(&mut self, fs: &FnSig, inst: &Inst, r: &Ty) -> LogicalTy {
-        let types: Vec<&str> = fs.type_params.iter().map(|q| q.name.as_str()).collect();
-        let ins: Vec<(&str, &Ty)> = fs.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
-        let proofs: Vec<&str> = fs.needs.iter().map(|q| q.name.as_str()).collect();
+    /// result, of type `r`, of a call of `f`, declared as `fs`, its
+    /// parameters bound by `inst` (`Logic.resultTy`): defined as the value a
+    /// primitive operation computes, where the logic states one
+    /// (`core.ctx`).
+    fn result_ty(&mut self, f: &super::Callee, fs: &FnSig, inst: &Inst, r: &Ty) -> LogicalTy {
         let snap = self.k.snap(self.st, r);
-        match fs
-            .intrinsic
-            .and_then(|i| prim_value(self.st, i, &types, &ins, r, &proofs))
-        {
+        let value = match f {
+            super::Callee::Fn { g } => self.k.result_value(self.st, g, fs, r),
+            super::Callee::Member { .. } => result_value(self.st, fs, r),
+        };
+        match value {
             Some(v) => LogicalTy::Defined {
-                r#type: std::sync::Arc::new(snap),
+                r#type: Arc::new(snap),
                 value: self.k.subst_tm(self.st, inst, &v),
             },
             None => snap,
@@ -2848,7 +2848,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     typed.push((
                         v.clone(),
                         LogicalTy::Defined {
-                            r#type: std::sync::Arc::new(a),
+                            r#type: Arc::new(a),
                             value: *t,
                         },
                     ))
@@ -3008,7 +3008,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 s2 = s2.add_logic([(
                     x.clone(),
                     LogicalTy::Defined {
-                        r#type: std::sync::Arc::new(at_b),
+                        r#type: Arc::new(at_b),
                         value: cast,
                     },
                 )]);
@@ -3114,7 +3114,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let (s3, inst) = self.gives(s3, inst, &binds[..bn], &fs.gives[..n])?;
                 let res = self.fresh(&s3)?;
                 let r = k.subst_ty(self.st, &inst, r);
-                let s3 = s3.add_logic([(res.clone(), self.result_ty(&fs, &inst, &r))]);
+                let s3 = s3.add_logic([(res.clone(), self.result_ty(&f.callee, &fs, &inst, &r))]);
                 let v = var(self.st, &res);
                 let (s4, _) =
                     self.gives(s3, inst.bind(&fs.result, v), &binds[bn..], &fs.gives[n..])?;
@@ -4149,7 +4149,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // `core.ctx`: the entry keeps its value, as a primitive's
                 // result does.
                 let ty = LogicalTy::Defined {
-                    r#type: std::sync::Arc::new(ty),
+                    r#type: Arc::new(ty),
                     value,
                 };
                 let s = s.add_logic([(x.clone(), ty)]);
@@ -4890,7 +4890,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // `core.ctx`: the entry keeps the place's value, which a
                 // logical value shares, so the place stays as it was
                 let ty = LogicalTy::Defined {
-                    r#type: std::sync::Arc::new(a),
+                    r#type: Arc::new(a),
                     value,
                 };
                 let s = s.add_logic([(x.clone(), ty)]);
@@ -5747,7 +5747,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             }
             let me = under.model_image(st, &i.ty);
             let want = super::kernel::dict_ty(st, t, me, args, assocs, dicts);
-            let mut scope = under.scope_context(st);
+            let mut scope = under.scope_context(st).to_vec();
             scope.extend(i.indices.iter().cloned());
             if under
                 .check(st, &scope, &i.witness, &LogicalTy::Ty { r#type: want })
@@ -6404,6 +6404,15 @@ pub fn prim_value(
     prim_value_tree(i, types, ins, ret, proofs).map(|t| super::tree::id(st, &t))
 }
 
+/// The value that the logic states, if any, for the result of type `r` of a
+/// function declared as `sig`, over that function's own parameters.
+pub(super) fn result_value(st: &mut Store, sig: &FnSig, r: &Ty) -> Option<Tm> {
+    let types: Vec<&str> = sig.type_params.iter().map(|q| q.name.as_str()).collect();
+    let ins: Vec<(&str, &Ty)> = sig.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
+    let proofs: Vec<&str> = sig.needs.iter().map(|q| q.name.as_str()).collect();
+    prim_value(st, sig.intrinsic?, &types, &ins, r, &proofs)
+}
+
 /// The obligation of a proved primitive operation (`Kernel.primBound`), in
 /// the store.
 pub fn prim_bound(
@@ -6448,9 +6457,9 @@ fn prim_value_tree(
             ],
         );
         Some(TT::LetE {
-            ty: Box::new(c("Nat", &[])),
-            value: Box::new(e),
-            body: Box::new(apps(
+            ty: Arc::new(c("Nat", &[])),
+            value: Arc::new(e),
+            body: Arc::new(apps(
                 c("PSigma.mk", &[1, 0]),
                 [embed(&domain), embed(&range), e0, fits],
             )),
@@ -7076,10 +7085,10 @@ fn prim_value_tree(
             "()",
             vec![
                 super::ShapeTree::Scalar {
-                    r#type: Box::new(super::tree::int_ty(w, true)),
+                    r#type: Arc::new(super::tree::int_ty(w, true)),
                 },
                 super::ShapeTree::Scalar {
-                    r#type: Box::new(super::tree::bool_ty()),
+                    r#type: Arc::new(super::tree::bool_ty()),
                 },
             ],
         );
@@ -7238,10 +7247,10 @@ fn prim_value_tree(
             "()",
             vec![
                 super::ShapeTree::Scalar {
-                    r#type: Box::new(super::tree::int_ty(w, false)),
+                    r#type: Arc::new(super::tree::int_ty(w, false)),
                 },
                 super::ShapeTree::Scalar {
-                    r#type: Box::new(super::tree::bool_ty()),
+                    r#type: Arc::new(super::tree::bool_ty()),
                 },
             ],
         );
@@ -7786,7 +7795,7 @@ pub fn judgements_over(
     p: &Program,
     library: &super::kernel::LibraryKernel,
 ) -> Chk<(CheckedLogicEnv, crate::proof_kernel::Judgements)> {
-    let logic = library.extended(st, p).map_err(unadmitted)?;
+    let logic = (library.extended(st, p, &Default::default())).map_err(unadmitted)?;
     recorded(st, p, Some(library), logic)
 }
 
@@ -8947,7 +8956,7 @@ impl Session {
         if !retyped.only_after(pinned) {
             return None;
         }
-        let known = library?.nodes();
+        let known = library?.places();
         let (reached, names) = if retyped.is_empty() {
             Default::default()
         } else {
@@ -9369,7 +9378,7 @@ impl Session {
         if let (Some(naming), Some(library)) = (&base.naming, library) {
             let pinned = library.prefix(st, p).expect("a checked library");
             let now = base.revision();
-            let whole = Naming::of(st, library.nodes(), pinned, now, &old.solutions);
+            let whole = Naming::of(st, library.places(), pinned, now, &old.solutions);
             naming.assert_same(&whole);
         }
         let kept = &old.solutions;

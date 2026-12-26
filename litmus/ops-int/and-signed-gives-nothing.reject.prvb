@@ -1,0 +1,8 @@
+//~ question: Does a signed `x & y` give no bound, since `-1 & 5` is more than -1?
+//~ rfc: 0156
+//~ spec: ops.result-facts
+
+fn masked(x: i32, y: i32) {
+    let r = x & y;
+    prove!(r <= x); //~ error[P0312]: cannot prove `(r <= x)`
+}

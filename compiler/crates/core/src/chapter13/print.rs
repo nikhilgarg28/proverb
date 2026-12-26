@@ -12,6 +12,7 @@ use super::terms::{unfold, unfold_shape};
 use super::*;
 use crate::proof_kernel::Term;
 use proverb_store::terms::Store;
+use std::sync::Arc;
 type TTm = super::TmTree;
 type TShape = super::ShapeTree;
 
@@ -218,7 +219,7 @@ pub fn logical_ty(st: &Store, a: &LogicalTy) -> String {
 
 /// A kernel term, as a term of the logic (`Kernel.embed`).
 fn embed(t: &Term) -> TTm {
-    let b = |t: &Term| Box::new(embed(t));
+    let b = |t: &Term| Arc::new(embed(t));
     match t {
         Term::Sort { level } => TTm::Sort { u: *level },
         Term::Bound { index } => TTm::Bound { i: *index },

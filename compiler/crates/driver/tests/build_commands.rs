@@ -12043,7 +12043,8 @@ fn a_strategys_error_writes_arithmetic_as_the_program_does() {
 }
 
 /// What `search` finds, one way of reasoning to a lemma. Where two calls may
-/// be equal, it does not find that they differ.
+/// be equal, it does not find that they differ, nor that two are the same
+/// where they may differ.
 #[test]
 fn search_reasons_about_values_and_functions() {
     let source = include_str!("../../elab/tests/proof-search.prvb");
@@ -12054,19 +12055,26 @@ fn search_reasons_about_values_and_functions() {
     let out = w.run(&["check"]);
     assert!(out.status.success(), "{}", text(&out));
 
-    let wrong = source.replace(
-        "none: @(f(a) === Option::None)",
-        "none: @(f(a) === Option::Some(n))",
-    );
-    assert_ne!(wrong, source);
-    w.write("src/main.prvb", wrong);
-    let out = w.run(&["check"]);
-    let errors = text(&out);
-    assert!(!out.status.success(), "{errors}");
-    assert!(
-        errors.contains("`search` could not prove `!(a === b)`"),
-        "{errors}"
-    );
+    let cases = [
+        (
+            "none: @(f(a) === Option::None)",
+            "none: @(f(a) === Option::Some(n))",
+            "!(a === b)",
+        ),
+        // one past the last element that is known
+        ("here: @(j < i + 1)", "here: @(j < i + 2)", "!(a[j] === 0)"),
+        ("low: @(j <= i)", "low: @(j <= i + 1)", "=== 0)"),
+    ];
+    for (from, to, goal) in cases {
+        let wrong = source.replace(from, to);
+        assert_ne!(wrong, source);
+        w.write("src/main.prvb", wrong);
+        let out = w.run(&["check"]);
+        let errors = text(&out);
+        assert!(!out.status.success(), "{errors}");
+        let says = "`search` could not prove `!(";
+        assert!(errors.contains(says) && errors.contains(goal), "{errors}");
+    }
 }
 
 /// An equation between two claims is in a higher universe than one between

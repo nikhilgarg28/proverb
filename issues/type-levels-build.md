@@ -136,15 +136,22 @@ anybody: elaboration that writes levels, a user's program, and derives that std 
 
 - RFC 0127, types that contain each other, is accepted and adds groups of inductive types.
   Whoever comes second includes the other's case, as step 3 says.
-- RFC 0166, being written on 2026-12-26, lets a `Rec` also hold the exact type of its value,
-  with the type's arguments, to close a soundness hole. Read it before step 4 if it is there.
-  As planned, each type parameter whose values can be stored brings one more hidden value.
-  That is an unmarked one. A marked one can stand for `Rec`, which has no such value. A type
-  whose *arguments* hold records, such as `Holding<HeapStake, Heap, x>`, has level 0 by
-  `logic.level`, because the level comes from the fields. It has no such value either, so
-  RFC 0166 has to say whether an unmarked parameter still takes it. Std's proofs make no record
-  of such a type (checked on the term file of 2026-12-26). Type arguments of calls in function
-  bodies were not checked.
+- RFC 0166 lets a `Rec` also hold the exact type of its value, with the type's arguments, to
+  close a soundness hole. On 2026-12-26 it is proposed in PR 876 and not accepted. It changes
+  no rule of RFC 0159 and adds to them. If it is accepted, read `spec/166-proposed-exact-types.md`
+  there before step 4, for three things:
+  - `mach.type.records` says which types have no exact type: those with a value among their
+    arguments whose type isn't ordinary, such as `Holding<HeapStake, Heap, x>`. By `logic.level`
+    that type is ordinary, because its level comes from its fields. `HeapStake` itself has an
+    exact type.
+  - `mach.type.arg` says where such a type is refused, with P0336 too. That covers the type
+    parameters of all functions, marked or not. The type of a value argument there is one more
+    place that takes only an ordinary type, so it can take a mark away in step 5.
+  - `core.type.exact` gives a type parameter up to three more variables, of `Type 1`, next to
+    those that `core.level` speaks of.
+
+  Std's proofs make no record of a type without an exact type (checked on the term file of
+  2026-12-26). Type arguments of calls in function bodies were not checked here.
 - PR 625 changes the kernel too. Several open pull requests add cases to
   `lean/Proverb/CoreSpec/Kernel.lean`.
 
