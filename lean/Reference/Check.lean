@@ -4011,8 +4011,9 @@ partial def memoryArgument (g : Nat) (m : Mode) (exp : Option Ty)
   modify fun st => { st with asmPlace := outside }
   -- unsigned integers of one width have the same numbers
   -- (`core.asm.mem.at`)
+  let bits := (← read).w.pointerBits
   let number : Ty → Option Nat
-    | .int "usize" => some 64
+    | .int "usize" => some bits
     | .int name => if isSignedInt name then none else intBits name
     | _ => none
   let width := number (← zonk actual)
