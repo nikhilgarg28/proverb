@@ -2272,6 +2272,16 @@ impl<'a> Emit<'a> {
             let ty = part(self, decl, w, ret)?;
             let local = self.declare(name, name.text(self.text), ty, false);
             self.components.clear();
+            // a logical value is no value of the program: it is bound by
+            // the call, which returns nothing else (`fn.result.logical`)
+            if self.logical_result(f) {
+                return Ok(Results {
+                    logical: vec![local],
+                    ret: self.intern(t::Ty::Tuple(Vec::new())),
+                    result: None,
+                    parts: Vec::new(),
+                });
+            }
             return Ok(Results {
                 logical,
                 ret: ty,
@@ -2386,6 +2396,36 @@ impl<'a> Emit<'a> {
             );
         }
         Ok(leading)
+    }
+
+    /// Whether the only part of a run-time function's result, which it
+    /// names, is a logical value, as its trait declares it.
+    fn logical_result(&self, f: &FnSig) -> bool {
+        if f.logic {
+            return false;
+        }
+        let f = self.declared_by_trait(f).unwrap_or(f);
+        let reader = crate::items::Reader::new(self.resolved);
+        let decl = self.resolved.world.file(f.file).parsed.tree.node(f.node);
+        let written = (decl.child(K::Ret))
+            .and_then(|r| r.child(K::NamedRet))
+            .and_then(|named| named.child(K::Param))
+            .and_then(|p| {
+                p.children()
+                    .find(|c| crate::items::is_type_node(c.kind()))
+                    .map(Node::unparenthesized_type)
+            });
+        written.is_some_and(|w| {
+            w.kind() != K::ProofType
+                && (crate::items::logical_type_node(&reader, f.file, w)
+                    || match self.view.kind(f.ret) {
+                        Kind::Associated(id, token, ..) => {
+                            crate::items::associated_logical(&reader, id, token)
+                        }
+                        Kind::Param(i) => f.generics.get(i as usize).is_some_and(|g| g.logical),
+                        _ => false,
+                    })
+        })
     }
 
     /// The declaration in its trait of an implementation's method.
@@ -5248,6 +5288,14 @@ impl<'a> Emit<'a> {
         } else {
             components.iter().map(|c| c.index()).collect()
         };
+        // scopes that share a `Period` have one key (`ops.using.period.key`)
+        let mut keyed = Vec::with_capacity(ids.len());
+        for &id in &ids {
+            let at = self.body.scopes.get(&id).map_or(id, |entry| entry.at);
+            if !keyed.contains(&at) {
+                keyed.push(at);
+            }
+        }
         // `using<k>`, `using<(j, k)>`: each name is its scope's key
         let mut named = vec![];
         if let Some(pattern) = n
@@ -5262,15 +5310,15 @@ impl<'a> Emit<'a> {
                 }
             }
             let names: Vec<Node<'a>> = match p.kind() {
-                K::TuplePat if components.len() > 1 => {
+                K::TuplePat if keyed.len() > 1 => {
                     p.children().filter(|c| is_pattern(c.kind())).collect()
                 }
                 _ => vec![p],
             };
-            if names.len() != ids.len() {
+            if names.len() != keyed.len() {
                 return unsupported(pattern, "a key pattern of another shape than the head");
             }
-            for (name, &id) in names.iter().zip(&ids) {
+            for (name, &id) in names.iter().zip(&keyed) {
                 match name.kind() {
                     K::WildPat => {}
                     K::IdentPat => {
@@ -5319,7 +5367,9 @@ impl<'a> Emit<'a> {
             places.push(self.expr(place)?);
         }
         // each scope's key and the deed held inside it are locals of the
-        // block from its start (`ops.using.key`, `ops.using.deed`)
+        // block from its start (`ops.using.key`, `ops.using.deed`), and one
+        // of each for the scopes that share a `Period`
+        let mut periods: Vec<(u32, t::UsingPeriod)> = vec![];
         let mut scopes = Vec::with_capacity(places.len());
         for (&id, c) in ids.iter().zip(&components) {
             let Some(entry) = self.body.scopes.get(&id) else {
@@ -5332,26 +5382,64 @@ impl<'a> Emit<'a> {
                 );
             };
             let key = match self.view.kind(entry.key) {
-                Kind::ScopedIndex(scope, item) if scope == id => self.scope_key(id, item)?,
+                Kind::ScopedIndex(scope, item) if scope == entry.at => {
+                    self.scope_key(entry.at, item)?
+                }
                 // a key of another logical type, a parameter's projection
                 // among them, is a local of that type no type names
-                _ => match self.scope_keys.get(&id) {
+                _ => match self.scope_keys.get(&entry.at) {
                     Some(&local) => local,
                     None => {
                         let ty = self.ty(*c, entry.key)?;
                         let local = self.declare(*c, "key", ty, false);
-                        self.scope_keys.insert(id, local);
+                        self.scope_keys.insert(entry.at, local);
                         local
                     }
                 },
             };
-            scopes.push((key, entry, evidence));
+            let period = if entry.during {
+                let known = periods.iter().position(|(at, _)| *at == entry.at);
+                let at = match known {
+                    Some(i) => i,
+                    None => {
+                        let Some(period) = &entry.period else {
+                            return unsupported(
+                                *c,
+                                "a scope whose `Period` the compiler could not find",
+                            );
+                        };
+                        let held = self.ty(*c, entry.held)?;
+                        let period = t::UsingPeriod {
+                            node: t::NodeId(c.index()),
+                            ty: self.locals[key.0 as usize].ty,
+                            period: self.impl_ref(*c, period)?,
+                            held,
+                            key,
+                            pin: self.declare(*c, "_", held, false),
+                        };
+                        periods.push((entry.at, period));
+                        periods.len() - 1
+                    }
+                };
+                Some((at as u32, periods[at].1.pin))
+            } else {
+                None
+            };
+            scopes.push((key, period, entry, evidence));
         }
         let mut heads = Vec::with_capacity(places.len());
-        for ((place, c), (key, entry, evidence)) in places.into_iter().zip(&components).zip(scopes)
+        for ((place, c), (key, period, entry, evidence)) in
+            places.into_iter().zip(&components).zip(scopes)
         {
             let types = (entry.key, entry.inside, entry.held);
-            heads.push(self.using_head(*c, place, key, types, evidence, entry.exclusive)?);
+            heads.push(self.using_head(
+                *c,
+                place,
+                (key, period),
+                types,
+                evidence,
+                entry.exclusive,
+            )?);
         }
         let pat = match n.children().find(|c| is_pattern(c.kind())) {
             Some(p) => Some(self.pattern(p)?),
@@ -5359,7 +5447,12 @@ impl<'a> Emit<'a> {
         };
         let mut body = self.block(body)?;
         body.stmts.splice(0..0, named);
-        Ok(t::ExprKind::Using { heads, pat, body })
+        Ok(t::ExprKind::Using {
+            periods: periods.into_iter().map(|(_, period)| period).collect(),
+            heads,
+            pat,
+            body,
+        })
     }
 
     /// Bind each name of the pattern `p` to the part it names of the logical
@@ -5403,12 +5496,14 @@ impl<'a> Emit<'a> {
 
     /// The scope at `place`, entered with the key `key`: of `types`, its
     /// key's type, what is inside and what is held. A tuple of scopes is
-    /// its components', each entered on its own (`gen.scope.tuple`).
+    /// its components', each entered on its own (`gen.scope.tuple`). With
+    /// `period`, which of the block's it is entered during and the local
+    /// held for that, the key is the period's.
     fn using_head(
         &mut self,
         at: Node<'a>,
         place: t::Expr,
-        key: t::LocalId,
+        (key, period): (t::LocalId, Option<(u32, t::LocalId)>),
         types: (Ty, Ty, Ty),
         evidence: &CallImpl,
         exclusive: bool,
@@ -5419,13 +5514,18 @@ impl<'a> Emit<'a> {
                 Kind::Tuple(l) => self.view.list(l).get(i).copied(),
                 _ => None,
             };
+            // what scopes entered during one period share is each one's
+            let shared = |ty: Ty, i: usize| match period {
+                Some(_) => Some(ty),
+                None => component(ty, i),
+            };
             let mut each = Vec::with_capacity(nested.len());
             for (i, found) in nested.iter().enumerate() {
                 let (Some(receiver), Some(key), Some(inside), Some(held)) = (
                     component(goal.receiver, i),
-                    component(types.0, i),
+                    shared(types.0, i),
                     component(types.1, i),
-                    component(types.2, i),
+                    shared(types.2, i),
                 ) else {
                     return unsupported(at, "this tuple of scopes");
                 };
@@ -5440,8 +5540,14 @@ impl<'a> Emit<'a> {
                     },
                     ..place.clone()
                 };
-                let ty = self.ty(at, types.0)?;
-                let key = self.declare(at, "key", ty, false);
+                let key = match period {
+                    Some(_) => key,
+                    None => {
+                        let ty = self.ty(at, types.0)?;
+                        self.declare(at, "key", ty, false)
+                    }
+                };
+                let key = (key, period);
                 parts.push(self.using_head(at, place, key, types, found, exclusive)?);
             }
         }
@@ -5450,10 +5556,14 @@ impl<'a> Emit<'a> {
             place,
             scope: self.impl_ref(at, evidence)?,
             exclusive,
+            period: period.map(|(i, _)| i),
             inside: self.ty(at, types.1)?,
             held,
             key,
-            pin: self.declare(at, "_", held, false),
+            pin: match period {
+                Some((_, pin)) => pin,
+                None => self.declare(at, "_", held, false),
+            },
             parts,
         })
     }

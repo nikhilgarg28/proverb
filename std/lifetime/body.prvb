@@ -13,24 +13,30 @@ impl<k: Lifetime, T: Copy> Ref<k, T> {
     }
 }
 
-impl<T: ?Discard> Scope for Lending<T> {
-    fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>, @(x === self.value)) {
-        begin_shared(&self.value)
+impl Period for Lifetime {
+    fn begin() -> (k: Lifetime) gives(Alive<k>) {
+        new()
     }
 
-    fn exit<k: Lifetime>(&self) needs(alive: Alive<k>) {
-        end_shared<k, T>(&self.value);
+    fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k)) {
+        end<k>()
     }
 }
 
-impl<T: ?Discard> ScopeMut for LendingMut<T> {
-    fn enter(&mut self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive<k>, @(x === self.value)) {
-        begin_mutable(&mut self.value)
+impl<T: ?Discard> During for Lending<T> {
+    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>) needs(&Alive<k>) gives(@(x === self.value)) {
+        lend_shared<k, T>(&self.value)
     }
 
-    fn exit<k: Lifetime>(&mut self) needs(alive: Alive<k>) {
-        end_mutable<k, T>(&mut self.value);
+    fn exit<k: Lifetime>(&self) needs(@Dead(k)) {}
+}
+
+impl<T: ?Discard> DuringMut for LendingMut<T> {
+    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>) needs(&Alive<k>) gives(@(x === self.value)) {
+        lend_exclusive<k, T>(&mut self.value)
     }
+
+    fn exit<k: Lifetime>(&mut self) needs(@Dead(k)) {}
 }
 
 impl State {

@@ -983,6 +983,13 @@ def operator (f : SFile) (n : Nat) : String := Id.run do
       seen := true
   return out
 
+/-- Whether only `using` calls the function `name` of the trait `key`: those
+of the scope traits and of `Period` (`ops.using.only`, `ops.using.period.only`). -/
+def onlyUsing (w : World) (key : Nat) (name : String) : Bool :=
+  let among (items : List String) := items.any (isLang w (.item key))
+  (["enter", "exit"].contains name && among ["scope", "scope_mut", "during", "during_mut"]) ||
+    (["begin", "end"].contains name && among ["period"])
+
 def blockLike : List String := ["IfExpr", "MatchExpr", "WhileExpr", "LoopExpr", "ForExpr", "UsingExpr", "TryBlockExpr", "Block"]
 
 /-- The struct, enum or union a type is, with its arguments. -/
@@ -4569,7 +4576,7 @@ partial def qualifiedMember (n : Nat) : B (Option QualifiedMember) := do
   let .item key ← nameOf last | do
     report "P0203" tok
     return none
-  if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text tok) then
+  if onlyUsing w key (f.text tok) then
     report "P0229" tok
     return none
   let sc := (← scope)
@@ -4730,7 +4737,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         let qualifier := toks[toks.size - 2]!
         if let .item key ← nameOf qualifier then
           if w.kinds[key]? == some "TraitItem" then
-            if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text last) then
+            if onlyUsing w key (f.text last) then
               report "P0229" last
               return .error
             let some member := ((w.traitMembers[key]?).getD #[]).find?

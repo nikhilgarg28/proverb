@@ -1093,7 +1093,12 @@ pub enum ExprKind {
     /// language item `scope`); a tuple of them is entered part by part,
     /// left to right, and exited right to left (`gen.scope.tuple`). `P`
     /// binds what is inside: the one head's, or the tuple of each head's.
+    /// Every place is held first. Then each of `periods` begins, and the
+    /// heads are entered; on each way out the periods end, and then the
+    /// heads are exited (`ops.using.period.one`).
     Using {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        periods: Vec<UsingPeriod>,
         heads: Vec<UsingHead>,
         pat: Option<Pat>,
         body: Block,
@@ -1410,6 +1415,22 @@ pub enum Stmt {
     },
 }
 
+/// The time that scopes of one `using` head share: a key of a type that
+/// implements `std::lifetime::Period` (`ops.using.period`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsingPeriod {
+    /// The first head entered during it.
+    pub node: NodeId,
+    /// The key's type, and what makes it a `Period`.
+    pub ty: TyId,
+    pub period: ImplRef,
+    /// What is held until it ends: `<P as Period>::Held<k>` at the key.
+    pub held: TyId,
+    /// The locals that are the key and what is held.
+    pub key: LocalId,
+    pub pin: LocalId,
+}
+
 /// One place a `using` block enters (`ExprKind::Using`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsingHead {
@@ -1422,6 +1443,11 @@ pub struct UsingHead {
     /// by `&`, as `Scope` (`ops.using.exclusive`).
     #[serde(default)]
     pub exclusive: bool,
+    /// Which of the block's `periods` the scope is entered during, as
+    /// `std::lifetime::During` or `DuringMut`: `held`, `key` and `pin` are
+    /// that period's. None for a `Scope`, which has its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<u32>,
     /// What entering the scope binds inside: `<S as Scope>::Inside<k>`
     /// at its key (`ops.using.head`).
     pub inside: TyId,
