@@ -1,0 +1,13 @@
+{
+  "question": "Can a function use its thread's own copy of a global?",
+  "spec": [
+    "static.thread"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::{Current, ThreadId, ThreadLocal};\n\nstatic DEPTH: ThreadLocal<u32> = 0;\n\nfn enter<t: ThreadId>() -> bool needs(&Globals, &Current<t>) {\n    let Some(mut depth) = DEPTH.acquire<t>() else { return false; };\n    depth.get_mut() = depth.get().wrapping_add(1);\n    DEPTH.release<t>(depth);\n    true\n}\n"
+  }
+}

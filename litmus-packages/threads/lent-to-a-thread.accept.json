@@ -1,0 +1,18 @@
+{
+  "question": "Can a thread read what its starter lends it until the join, while its starter reads it too?",
+  "spec": [
+    "corp.apart",
+    "mach.race",
+    "thread.scoped"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::spawn_scoped;\n\nfn largest(xs: &[u32]) -> u32 {\n    let mut m = 0;\n    for i in 0..xs.len() { if m < xs[i] { m = xs[i]; } }\n    m\n}\n\nfn both(a: &[u32], b: &[u32]) -> (u32, u32) needs(&Spawn, &mut Suspend, &Abort) {\n    using<k> a.lend() as xs {\n        let left = spawn_scoped<k>([xs] || needs(&Alive<k>) { largest(&xs.*) }).or_abort();\n        let right = largest(&b);\n        (left.join(), right)\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0134: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "Can asm code use a load that watches its address for a later store?",
+  "spec": [
+    "asm.instr.atomic"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::arch::aarch64::ldxr;\nuse std::sync::Atomic;\n\nfn read(flag: &Atomic<u64>) -> u64 {\n    asm aarch64 [x1 = flag.ptr()] {\n        ldxr(&mut x0, x1.mem(&flag));\n        x0.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0134: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "ldxr"
+  }
+}
