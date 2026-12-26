@@ -33,6 +33,7 @@ deriving instance BEq for Ev
 type equality, being canonical (`core.check.evidence`, RFC 0089). -/
 partial def CTy.stripEv : CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr t.stripEv
+  | .static t => .static t.stripEv
   | .array t n => .array t.stripEv n
   | .slice t => .slice t.stripEv
   | .tuple ts ps => .tuple (ts.map CTy.stripEv) ps
@@ -430,6 +431,8 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     ptr T p && phantom claim && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
   | .viaMut, T :: _, [(.val, p), (.mut, claim)] =>
     ptr T p && phantom claim && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+  | .staticGet, [T], [(.val, .static h)] =>
+    isParam T h && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
   | .sizeOf, [_], [] | .alignOf, [_], [] =>
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
@@ -769,6 +772,14 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
         .fnPtr (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)
           (K.substTy σ R)
     pure (T, K.fnAddr g, S)
+  | .staticAddr p => do
+    let (rp, T, c) ← place S p
+    let .stat x := rp.root
+      | throw (err "core.check.static-addr" "the place is not in a static")
+    need (!D.staticMut x) (err "core.check.static-addr" "the place is in a `static mut`")
+    let .whole t := c | throw (err "core.check.static-addr" "the place is not whole")
+    need (!T.isLogical) (err "core.check.static-addr" "the place has no address")
+    pure (.static T, t, S)
 end
 
 /-- `OperandsOk`. -/

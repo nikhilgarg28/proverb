@@ -59,6 +59,7 @@ def enc : CTy Tm LT → Option α
   | .array t (.lit n) => (enc t).map fun k => spine A 9 [k, A.atom n]
   | .slice t => (enc t).map fun k => spine A 10 [k]
   | .const (.lit n) => some (spine A 12 [A.atom n])
+  | .static t => (enc t).map fun k => spine A 13 [k]
   | .tuple ts [] => (encs ts).map fun ks => spine A 11 ks
   | _ => none
 
@@ -158,7 +159,7 @@ theorem encs_cons {p : String → Option α} {a : CTy Tm LT} {as : List (CTy Tm 
 def tag : CTy Tm LT → Nat
   | .named .. => 1 | .int .. => 2 | .bool => 3 | .char => 4 | .float _ => 5
   | .str => 6 | .never => 7 | .ptr _ => 8 | .array .. => 9 | .slice _ => 10
-  | .tuple .. => 11 | .const _ => 12 | _ => 0
+  | .tuple .. => 11 | .const _ => 12 | .static _ => 13 | _ => 0
 
 /-- A ground key is a spine under its type's head. -/
 theorem enc_tag {b : CTy Tm LT} {k : α} (h : genc A b = some k) :
@@ -169,7 +170,7 @@ theorem enc_tag {b : CTy Tm LT} {k : α} (h : genc A b = some k) :
   | .named n ts (_ :: _) _, h => simp [genc, enc] at h
   | .int .., h | .float _, h | .bool, h | .char, h | .str, h | .never, h | .const (.lit _), h =>
     simp only [genc, enc, Option.some.injEq] at h; subst h; exact ⟨_, rfl⟩
-  | .ptr _, h | .slice _, h | .array _ (.lit _), h =>
+  | .ptr _, h | .static _, h | .slice _, h | .array _ (.lit _), h =>
     simp only [genc, enc, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact ⟨_, rfl⟩
   | .array _ (.param _), h | .const (.param _), h => simp [genc, enc] at h
   | .tuple ts [], h =>
@@ -188,6 +189,7 @@ mutual
 def bare : CTy Tm LT → CTy Tm LT
   | .named n ts is _ => .named n (bares ts) is []
   | .ptr t => .ptr (bare t)
+  | .static t => .static (bare t)
   | .slice t => .slice (bare t)
   | .array t n => .array (bare t) n
   | .tuple ts ps => .tuple (bares ts) ps
@@ -218,7 +220,7 @@ theorem enc_inj (L : A.Lawful) :
     | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht | .str, _, ht
     | .never, _, ht | .ptr _, _, ht | .array .., _, ht | .slice _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical _, _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
+    | .logical _, _, ht | .any .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
   | .named _ _ (_ :: _) _, _, _, ha, _ => by simp [genc, enc] at ha
   | .ptr t, b, k, ha, hb => by
     simp only [genc, enc, Option.map_eq_some_iff] at ha
@@ -235,7 +237,7 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .array .., _, ht | .slice _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical _, _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
+    | .logical _, _, ht | .any .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
   | .slice t, b, k, ha, hb => by
     simp only [genc, enc, Option.map_eq_some_iff] at ha
     obtain ⟨k1, h1, rfl⟩ := ha
@@ -250,6 +252,22 @@ theorem enc_inj (L : A.Lawful) :
       simp only [bare]; rw [enc_inj L t t' _ h1 h2]
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .array .., _, ht | .ptr _, _, ht | .tuple .., _, ht
+    | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
+    | .logical _, _, ht | .any .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
+  | .static t, b, k, ha, hb => by
+    simp only [genc, enc, Option.map_eq_some_iff] at ha
+    obtain ⟨k1, h1, rfl⟩ := ha
+    have ht := enc_head L hb
+    match b, hb, ht with
+    | .static t', hb, _ =>
+      simp only [genc, enc, Option.map_eq_some_iff] at hb
+      obtain ⟨k2, h2, e⟩ := hb
+      have := (spine_inj L e).2
+      simp only [List.cons.injEq, and_true] at this
+      subst this
+      simp only [bare]; rw [enc_inj L t t' _ h1 h2]
+    | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
+    | .str, _, ht | .never, _, ht | .array .., _, ht | .slice _, _, ht | .ptr _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
     | .logical _, _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
   | .array t (.lit n), b, k, ha, hb => by
@@ -269,7 +287,7 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .slice _, _, ht | .ptr _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical _, _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
+    | .logical _, _, ht | .any .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
   | .array _ (.param _), _, _, ha, _ | .const (.param _), _, _, ha, _ => by simp [genc, enc] at ha
   | .const (.lit n), b, k, ha, hb => by
     simp only [genc, enc, Option.some.injEq] at ha
@@ -296,7 +314,7 @@ theorem enc_inj (L : A.Lawful) :
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .slice _, _, ht | .ptr _, _, ht | .array .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
-    | .logical _, _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
+    | .logical _, _, ht | .any .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
   | .tuple _ (_ :: _), _, _, ha, _ => by simp [genc, enc] at ha
   | .int w s z, b, k, ha, hb => by
     simp only [genc, enc, Option.some.injEq] at ha
@@ -367,7 +385,7 @@ theorem enc_ground (p : String → Option α) :
     simp only [genc, enc, Option.map_eq_some_iff] at h ⊢
     obtain ⟨ks, hs, e⟩ := h
     exact ⟨ks, encs_ground p ts ks hs, e⟩
-  | .ptr t, k, h | .slice t, k, h | .array t (.lit _), k, h => by
+  | .ptr t, k, h | .static t, k, h | .slice t, k, h | .array t (.lit _), k, h => by
     simp only [genc, enc, Option.map_eq_some_iff] at h ⊢
     obtain ⟨k1, h1, e⟩ := h
     exact ⟨k1, enc_ground p t k1 h1, e⟩

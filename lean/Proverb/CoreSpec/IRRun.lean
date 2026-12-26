@@ -289,6 +289,9 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
     if l.off % ly.align != 0 then stuck "a misaligned read"
     pure (← readImage l ly.size, t)
   | .function g => pure (scalar (.fn g []) (ptrBytes P), .ptr .unit)
+  | .static x => do
+    let (l, t) ← placeOf P fr ⟨.static x, []⟩
+    pure (scalar (.ptr l.block l.off) (ptrBytes P), .ptr t)
   | .u32 n => pure (scalar (.int n) 4, .u32)
   | .integer w s v => pure (scalar (.int v) (w / 8), .int w s)
   | .bool b => pure (scalar (.bool b) 1, .bool)
@@ -643,6 +646,9 @@ partial def initImage (P : IProgram) (t : IType) : IInit → M Image
     | .array e n => do
       if n != xs.length then stuck "a static with other than its array's elements"
       return ((← xs.mapM (initImage P e)).foldl (· ++ ·) #[])
+    | .slice e => do
+      let [x, n] := xs | stuck "a static with other than a slice's address and length"
+      return (← initImage P (.ptr e) x) ++ (← initImage P (usize P) n)
     | _ => stuck "a static with parts its type does not have"
   | .variant v xs => do
     let .enum n := t | stuck "a static with a variant its type does not have"
