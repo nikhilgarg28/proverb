@@ -55,6 +55,11 @@ impl<'a> Trees<'a> {
         let entry = self.items.get(key)?;
         Some(Tree::new(&entry.input, entry.header.end))
     }
+
+    /// Whether the declaration read this when it was elaborated last.
+    fn read(&self, key: &Key, what: &Read) -> bool {
+        (self.items.get(key)).is_none_or(|entry| entry.dependencies.contains(what))
+    }
 }
 
 /// A declaration, and what of it is its header.
@@ -320,15 +325,22 @@ impl Names {
         let mut found = HashSet::new();
         for (i, name) in reach.names.iter().enumerate() {
             let keys = self.declared.get(name).into_iter().flatten();
-            let mut tellers = keys
+            let tellers: Vec<_> = keys
                 .flat_map(|key| [trees.get(key), trees.before(key)])
                 .flatten()
-                .filter(|tree| tree.path() == name);
-            if tellers.all(|tree| tree.callable()) && same(i) {
+                .filter(|tree| tree.path() == name)
+                .collect();
+            if tellers.iter().all(Tree::callable) && same(i) {
                 continue;
             }
+            // Most bodies that name a static only load or store it, and say
+            // nothing of its value.
+            let is_static = |tree: &Tree<'_>| matches!(tree.decl.kind, t::DeclKind::Static { .. });
+            let value = (tellers.iter().all(is_static)).then(|| Read::Static(name.clone()));
+            let reads = |key: &Key| value.as_ref().is_none_or(|value| trees.read(key, value));
             for key in self.mentions.get(name).into_iter().flatten() {
                 if !again.contains(key)
+                    && reads(key)
                     && trees
                         .get(key)
                         .is_some_and(|tree| tree.mentions(name).is_some())

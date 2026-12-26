@@ -9692,14 +9692,14 @@ fn chapter13_live_headers_reach_their_callers_alone() {
             Ok(Some(1)),
         ),
         // refused, with other edits next to it
-        (with(|s| s.tail = REFUSED), Err("a generic call")),
+        (with(|s| s.tail = REFUSED), Err("a dependent result names")),
         (
             with(|s| {
                 s.tail = REFUSED;
                 s.first = "-> u32 { p.a }";
                 s.low = "12";
             }),
-            Err("a generic call"),
+            Err("a dependent result names"),
         ),
         (
             with(|s| {

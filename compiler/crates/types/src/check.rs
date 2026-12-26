@@ -1427,7 +1427,7 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId, ty: Ty) -> Vec<(FileId,
 
 /// The logical code of the types a struct or a static is declared with.
 pub(crate) fn check_written_types(cx: &Cx<'_>, id: ItemId) -> FnResult {
-    match cx.reader.resolved().world.item(id).kind {
+    match cx.reader.item(id).kind {
         ItemKind::Struct => check_struct(cx, id),
         ItemKind::Static => check_static_type(cx, id),
         ItemKind::Prop => props::check_prop(cx, id),
@@ -1438,7 +1438,7 @@ pub(crate) fn check_written_types(cx: &Cx<'_>, id: ItemId) -> FnResult {
 /// The logical code of a static's type, `Pages<{1 << 20}, 4096>`
 /// (`static.class`), which names no parameter.
 fn check_static_type(cx: &Cx<'_>, id: ItemId) -> FnResult {
-    let item = cx.reader.resolved().world.item(id);
+    let item = cx.reader.item(id);
     let decl = cx.reader.node(item.file, item.node);
     let (Some(&ty), Some(written)) = (
         cx.sigs.values.get(&id),
@@ -3306,7 +3306,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     matches!(d, Def::Item(id)
                         if self.cx.sigs.fn_of_item.get(&id)
                             .is_some_and(|f| self.cx.sigs.fns[f.0 as usize].logic)
-                            && self.cx.reader.resolved().world.item(id).kind == ItemKind::Const)
+                            && self.cx.reader.item(id).kind == ItemKind::Const)
                 })
     }
 
