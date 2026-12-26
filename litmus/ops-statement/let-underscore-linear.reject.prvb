@@ -1,0 +1,14 @@
+//~ question: Can `let _ =` ignore a value that must be used?
+//~ spec: ops.statement.value
+//~ rfc: 0146
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+fn make() -> Ticket { Ticket { id: 1 } }
+
+fn main() {
+    let _ = make(); //~ error[P0245]: the `Ticket` is linear
+}
+
+//~ if-run: the ticket is lost
