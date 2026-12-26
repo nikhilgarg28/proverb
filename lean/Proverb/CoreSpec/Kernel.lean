@@ -1325,13 +1325,15 @@ structure StructDecl where
   align : Option Len := none
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
-its initializer is a constant. A string literal is a static of type `str`
+its initializer is data. A string literal is a static of type `str`
 with no name in the source.
- -/
+
+The type of a `static mut` is the one of its place, a `StaticMut<T>`
+(`staticMutOf`), and its initializer is of type `T`. -/
 structure StaticDecl where
   name : String
   ty : Ty
-  init : Const
+  init : Datum
   mutable : Bool := false
 
 /-- A trait, as far as the logic sees it: the family `Type → Type` of the
@@ -1896,6 +1898,15 @@ def anyDefinition (skeleton : String) (n : Nat) : ProofKernel.Definition :=
     type := tele .pi (.sort 1) n
     value := tele .lam (.constant "PUnit" [1]) n
     opaqueBody := true }
+
+/-- The kernel's constant for the key of the `static mut` named `x`. -/
+def staticKey (x : String) : String := s!"Static#{x}"
+
+/-- Which static `x` is, a number of which nothing is known
+(`static.mut.handle`): a definition whose body the kernel does not unfold.
+So no proof shows that two statics are one, or that they are not. -/
+def staticKeyDefinition (x : String) (i : Nat) : ProofKernel.Definition :=
+  { name := staticKey x, type := .constant "Nat" [], value := .nat (toString i), opaqueBody := true }
 
 /-! ## Array and slice contents (RFC 0031) -/
 
@@ -3071,6 +3082,46 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
     d.fieldsNamed.fieldsAt P (image P) (modelImage P) (modelFn P) ts is es
   | _ => none
 
+/-- `T`, if `S` is the union `Slot<T>` (`mem.slot`): a variant without a
+payload, then one with a `T`. -/
+def slotOf (P : Program) (S : Ty) : Option Ty := do
+  let .named n ts _ es := S | none
+  let d ← P.enums.find? fun d => d.name == n && d.union
+  let [(_, []), (_, [T])] ← d.variantsAt P (image P) (modelImage P) (modelFn P) ts es | none
+  return T
+
+/-- `T`, if `S` is a `StaticMut<T>` (`static.mut.handle`): a struct of the
+static's key, a logical number, its storage, a `Slot<T>`, and the mark that
+says whether the storage is held, a `Slot<bool>`. -/
+def staticMutOf (P : Program) (S : Ty) : Option Ty := do
+  -- the declaration tells most structs apart, before the fields are read at
+  -- the type's arguments
+  let .named n .. := S | none
+  let [(_, .logical (.ty key)), _, _] := (← P.structs.find? (·.name == n)).fields | none
+  guard (key == c "Nat")
+  let [_, (_, storage), (_, mark)] ← fieldsOf P S | none
+  guard (slotOf P mark == some .bool)
+  slotOf P storage
+
+/-- The first variant of `S`, if it is a union. -/
+def firstOfUnion (P : Program) (S : Ty) : Option String := do
+  let .named n .. := S | none
+  let d ← P.enums.find? fun d => d.name == n && d.union
+  return (← d.variants.head?).1
+
+/-- The value of a `static mut`: its key, a storage and a mark of which the
+value says that they are unwritten. Any bytes are such a union, so the
+value stays true whatever is written there, and no read of the place gives
+what they are (`core.check.select`). -/
+def staticMutValue (P : Program) (d : StaticDecl) : KTm :=
+  let value : Option KTm := do
+    let values ← (← fieldsOf P d.ty).mapM fun (_, U) =>
+      match firstOfUnion P U with
+      | some v => return .variant (← shapeOfTy P fuel U) v .nil
+      | none => some (c (staticKey d.name))
+    return .record (← shapeOfTy P fuel d.ty) (.ofList values)
+  value.getD (.unrepresented "a static mut")
+
 /-- The field `f` of `T` is mentioned by the type of a sibling, which
 names it (`values.open.dependent`): a write to it alone would leave that
 sibling's type about another value. -/
@@ -3910,6 +3961,19 @@ def accepted : Except String Unit → Bool
   | .ok _ => true
   | .error _ => false
 
+/-- The largest alignment that every target guarantees for a static, as the
+exponent of a power of two (`static.align`): older program loaders align to a
+page at most. -/
+def staticAlignLog : Nat := 12
+
+/-- A static whose place has the type `T` is aligned to no more than a target
+guarantees (`static.align`). Text has the alignment of a byte. -/
+def staticAligned (P : Program) (T : Ty) : Bool :=
+  T == .str ||
+    let log := apps (c "Layout.log") [.nat P.maxSize, layoutTerm P T]
+    accepted (Kernel.check P [] (refl (c "Bool") (c "Bool.true"))
+      (.ty (eq (c "Bool") (apps (c "Nat.ble") [log, .nat staticAlignLog]) (c "Bool.true"))))
+
 /-- Two runtime types are equal up to conversion of the logical parts in
 them, under `L` (`Logic.convTy`, `core.check.call`): the same shape, with
 indices the same term. A logical component not written alike is compared
@@ -4676,6 +4740,49 @@ def memberBounds (P : Program) (f : Target KTm KTy) : Bool := Option.getD (dflt 
   return ts.length == lead.length && es.length == reqs.length &&
     (reqs.zip es).all fun ((u, b), e) => checkEvidence P e u b
 
+/-- The value of `d` at the closed type `T`, or why it is none
+(`core.check.static`). Data has no logical part, and builds a sealed struct
+only where it is written in that struct's module, `m`. -/
+partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := none) :
+    Except String KTm := do
+  let T := normTy P T
+  let K := logic P
+  let each (Us : List Ty) (xs : List Datum) : Except String (List KTm) := do
+    if Us.length != xs.length then throw "the initializer has another number of parts than its type"
+    if Us.any (·.isLogical) then throw "the initializer's type has a logical part"
+    (Us.zip xs).mapM fun (U, x) => datumValue P U x m
+  match d with
+  | .const c => do
+    let U ← (constTy c : Chk Ty).mapError (·.detail)
+    if normTy P U != T then throw "the initializer has another type"
+    return K.const c
+  | .fields xs => do
+    let some fs := fieldsOf P T | throw "the initializer has another type"
+    if isSealedFrom P T m then throw "the initializer builds a sealed struct"
+    let ts ← each (fs.map (·.2)) xs
+    return if T matches .tuple .. then K.tuple T ts else K.struct T ((fs.map (·.1)).zip ts)
+  | .variant v xs => do
+    let .named n ts _ es := T | throw "the initializer has another type"
+    let some vs := (P.enums.find? (·.name == n)).bind
+        (·.variantsAt P (image P) (modelImage P) (modelFn P) ts es)
+      | throw "the initializer has another type"
+    let some Us := vs.lookup v | throw "the initializer's type has no such variant"
+    return K.variant T v (← each Us xs)
+  | .array xs => do
+    let .array U (.lit n) := T | throw "the initializer has another type"
+    return K.array U (← each (List.replicate n U) xs)
+  | .repeated x => do
+    let .array U n@(.lit _) := T | throw "the initializer has another type"
+    return K.repeated U (← datumValue P U x m) n
+  | .within m x => datumValue P T x (some m)
+
+/-- The value of the immutable static `d`, which `check` has found to have
+one. -/
+def staticValue (P : Program) (d : StaticDecl) : KTm :=
+  match datumValue P d.ty d.init with
+  | .ok t => t
+  | .error why => .unrepresented why
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f, _ => P.sigs.lookup f
@@ -4704,8 +4811,8 @@ def decls (P : Program) : Decls KTm KTy where
       let e ← P.enums.find? (fun e => e.name == n && e.union)
       e.variantsAt P (image P) (modelImage P) (modelFn P) ts es
     | _ => none
-  statics x := (P.statics.find? fun d => d.name == x && !d.mutable).map fun d =>
-    (d.ty, (logic P).const d.init)
+  statics x := (P.statics.find? fun d => d.name == x).map fun d =>
+    (d.ty, if d.mutable then staticMutValue P d else staticValue P d)
   scopeEnter := scopeMember P "enter"
   scopeExit := scopeMember P "exit"
   exitOf f k := scopeExitOf P f k
@@ -5410,7 +5517,10 @@ def Program.prepareTypes (P : Program) : Chk Program := do
       if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
       else acc ++ [anyDefinition skeleton holes.length]
     | none => acc
-  return { P with definitions := P.definitions ++ defs }.withSnapshots
+  let keys := (P.statics.filter (·.mutable)).zipIdx.map fun (d, i) => staticKeyDefinition d.name i
+  let keys := keys.filter fun k => !P.definitions.any fun d =>
+    d.name == k.name && d.type == k.type && d.value == k.value && d.opaqueBody == k.opaqueBody
+  return { P with definitions := P.definitions ++ defs ++ keys }.withSnapshots
 
 /-- Whether a struct can be aligned to `n` (`layout.repr.align`). -/
 def isAlignment (n : Nat) : Bool := n == 2 ^ Nat.log2 n && n ≤ 2 ^ 28
@@ -5678,7 +5788,7 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := name, rule := "core.check.copy", detail := "a type parameter is both Copy and ?Discard" }
   for (name, sig) in P.fns do
     if let some i := sig.intrinsic then
-      unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) do
+      unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) (staticMutOf P) do
         throw { decl := name, rule := "core.check.prim", detail := "the signature is not the primitive operation's" }
       if (P.bodies.lookup name).isSome then
         throw { decl := name, rule := "core.check.prim", detail := "a primitive operation has a body" }
@@ -5723,9 +5833,18 @@ def Program.check (P : Program) : Chk Unit := do
     if sig.results > sig.gives.length then
       throw { decl := name, rule := "core.check.call", detail := "more logical results than gives" }
   for d in P.statics do
-    let T ← (constTy d.init : Chk Ty)
-    unless normTy P T == normTy P d.ty do
-      throw { decl := d.name, rule := "core.check.static", detail := "the initializer has another type" }
+    let ty := normTy P d.ty
+    let some stored := if d.mutable then staticMutOf P ty else some ty
+      | throw { decl := d.name, rule := "core.check.static-mut", detail := "its place is not a `StaticMut`" }
+    -- a copy would be another static with the same value
+    if d.mutable && isCopy P ty then
+      throw { decl := d.name, rule := "core.check.static-mut", detail := "its place can be copied" }
+    unless isDiscardF P 64 stored do
+      throw { decl := d.name, rule := "core.check.static", detail := "its value would never be consumed" }
+    if let .error detail := datumValue P stored d.init then
+      throw { decl := d.name, rule := "core.check.static", detail }
+    unless staticAligned P ty do
+      throw { decl := d.name, rule := "static.align", detail := s!"its type is aligned to more than {2 ^ staticAlignLog}" }
   let mut erasedBodies := []
   for (name, sig, body) in P.erasedFns do
     unless sig.erased do

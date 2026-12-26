@@ -1,0 +1,11 @@
+//~ question: Is a function that lends a page of 0 bytes refused if nothing calls it?
+//~ spec: mem.block.uninit
+//~ rfc: 0128
+
+use std::mem::MemBlock;
+
+fn odd(page: &mut MemBlock<0, 16>) {
+    using<_a> &mut page as _p { } //~ error[P0901]: the block has no bytes
+}
+
+fn main() -> u32 { 42 }

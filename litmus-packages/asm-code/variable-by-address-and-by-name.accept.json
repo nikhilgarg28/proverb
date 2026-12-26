@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may a block reach one variable both by its address and by its name?",
+  "spec": [
+    "core.asm.mem.together",
+    "core.place.home",
+    "asm.mem.right"
+  ],
+  "rfc": "0149",
+  "issue": "issues/asm-memory-behind-a-borrow.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{mov, mov_mem};\nfn f(x: u64, y: u64, i: u64) -> (r: u64)\n    needs(@(i < 2))\n    gives(@(i === 0 ==> r === y))\n{\n    let mut s: [u64; 2] = [x, x];\n    asm x86_64 [rdi = s.ptr(), rdx = y, rcx = i] {\n        mov_mem(rdi.index(rcx, 8).mem(&mut s[i]), rdx);\n        mov(&mut rax, s[0]);\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
