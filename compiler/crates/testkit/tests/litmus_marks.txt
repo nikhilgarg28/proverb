@@ -216,6 +216,7 @@ gen-exact-equiv/option-law-cycle.reject.prvb:19 P0326: reported
 gen-exact-equiv/option-law-inexact.reject.prvb:6 P0225: reported
 gen-exact-equiv/refl-missing.reject.prvb:18 P0225: reported
 gen-exact-equiv/rewrite-equiv.reject.prvb:8 P0312: reported
+gen-exact-equiv/runtime-inexact.reject.prvb:6 P0312: reported
 gen-impl/concrete-equality-conditional-impls.reject.prvb:5 P0103: reported
 gen-impl/identity-differs.reject.prvb:16 P0225: reported
 gen-impl/impl-cannot-change-contract-variant-2.reject.prvb:28 P0200: reported

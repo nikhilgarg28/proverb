@@ -140,8 +140,39 @@ def prevEnd : P Nat := do
   let s ← get
   return if s.pos == 0 then 0 else s.toks[s.pos - 1]!.stop
 
+/-- The index of the token that closes the bracket at the token `i`. A closer
+pairs with the nearest open bracket of its kind; the brackets left open
+inside it have no pair. -/
+def closerOf (toks : Array Tok) (i : Nat) : Option Nat := Id.run do
+  let mut opened : List (Nat × String) := []
+  for j in [0:toks.size] do
+    let kind := toks[j]!.kind
+    if ["LParen", "LBracket", "LBrace"].contains kind then
+      opened := (j, kind) :: opened
+    let opener := match kind with
+      | "RParen" => "LParen"
+      | "RBracket" => "LBracket"
+      | "RBrace" => "LBrace"
+      | _ => ""
+    match opened.dropWhile (·.2 != opener) with
+    | (k, _) :: rest =>
+      if k == i then return some j
+      opened := rest
+    | [] => pure ()
+  return none
+
 def setNoStruct (b : Bool) : P Unit := modify fun s => { s with noStruct := b }
 def noStruct : P Bool := return (← get).noStruct
+
+/-- Whether the current token is the word that begins a closure's `needs(..)`
+(`syntax.closure.needs`): the body's `{` follows the list, and is not the one
+that begins the block of a `match` or an `if`. -/
+def atClosureNeeds : P Bool := do
+  if (← noStruct) || !(← atWord 0 "needs") || (← nth 1) != "LParen" then return false
+  let s ← get
+  match closerOf s.toks (s.pos + 1) with
+  | some close => return s.toks[close + 1]!.kind == "LBrace"
+  | none => return false
 
 /-- Inside brackets of their own, `{` after a path is a struct literal, `as`
 a cast, `by` a proof slot, and a contract after a function pointer type its
@@ -1995,11 +2026,16 @@ partial def matchArms : P Unit := do
       if !(← at_ "RBrace") && !blockLike && (← atPatStart) then fail EXPECTED (← prevEnd)
   leaveBrackets ns
 
-/-- `move |x, y: T| -> R body` -/
+/-- `move |x, y: T| -> R body`, or `|x| needs(&A) { .. }` -/
 partial def closure : P Unit := do
   discard <| eat "Move"
   if ← at_ "Pipe" then closureParams else expected
   if ← eat "Arrow" then discard tyNoArrow
+  if ← atClosureNeeds then
+    contract
+    if ← at_ "LBrace" then
+      discard block
+      return
   expr
 
 partial def closureParams : P Unit := do

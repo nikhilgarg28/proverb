@@ -4165,7 +4165,6 @@ fn specialized_projection_selects_only_the_matching_issuer_interface() {
             assocs: vec![],
             defaults: BTreeMap::new(),
             laws: BTreeSet::new(),
-            contract_calls: BTreeMap::new(),
         },
     );
     let tys = Types::new(&env, &d);
