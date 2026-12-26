@@ -1,0 +1,17 @@
+{
+  "question": "May a function return an iterator whose type it keeps hidden?",
+  "spec": [
+    "gen.some.type",
+    "gen.some.hide",
+    "gen.some.result",
+    "gen.some.core"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Count { i: u32, n: u32 }\nimpl Iterator for Count {\n    type Item = u32;\n    fn next(&mut self) -> Option<u32> {\n        if self.i < self.n { let v = self.i; self.i = self.i + 1; Some(v) } else { None }\n    }\n}\n\nfn upto(n: u32) -> Some<|S: Iterator<Item = u32>| -> S> {\n    Count { i: 0, n }\n}\n\nfn first(n: u32) -> Option<u32> {\n    let mut s = upto(n);\n    s.next()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "The parser accepts `Item = u32` only in a bound's trait arguments (P0022) and does not yet read a `Some` binder's bound as one; this is paper source."
+  }
+}
