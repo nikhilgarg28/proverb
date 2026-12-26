@@ -519,41 +519,10 @@ pub fn int_ty(st: &mut Store, width: u32, signed: bool) -> Tm {
     apps(st, sigma, [ty, range])
 }
 
-/// `value <= max` for two numerals, by the recursor at `d := max - value`.
+/// `value <= max` for two numerals, decided by computation.
 pub(super) fn numeral_le(value: u128, max: u128) -> Term {
-    let v = knat(value);
-    let le = |hi: Term| kapps(kc("Nat.le", &[]), [v.clone(), hi]);
-    let add = |d: Term| kapps(kc("Nat.add", &[]), [v.clone(), d]);
-    let motive = Term::Lam {
-        domain: Box::new(kc("Nat", &[])),
-        body: Box::new(le(add(Term::Bound { index: 0 }))),
-    };
-    let step = Term::Lam {
-        domain: Box::new(kc("Nat", &[])),
-        body: Box::new(Term::Lam {
-            domain: Box::new(le(add(Term::Bound { index: 0 }))),
-            body: Box::new(kapps(
-                kc("Nat.le.step", &[]),
-                [
-                    v.clone(),
-                    add(Term::Bound { index: 1 }),
-                    Term::Bound { index: 0 },
-                ],
-            )),
-        }),
-    };
-    kapps(
-        kc("Nat.rec", &[0]),
-        [
-            motive,
-            Term::App {
-                r#fn: Box::new(kc("Nat.le.refl", &[])),
-                arg: Box::new(v.clone()),
-            },
-            step,
-            knat(max.saturating_sub(value)),
-        ],
-    )
+    let yes = kapps(kc("Eq.refl", &[1]), [kc("Bool", &[]), kc("Bool.true", &[])]);
+    kapps(kc("Nat.ble.sound", &[]), [knat(value), knat(max), yes])
 }
 
 /// The snapshot of an integer constant. A value out of range gives a term the

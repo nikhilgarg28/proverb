@@ -49,15 +49,12 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main() -> (result: val u32; pf: Eq.{1} (PSigma.{1, 0} Nat u32.fits) result @e3808aa1) {
+fn main() -> (result: val u32; pf: Eq.{1} (PSigma.{1, 0} Nat u32.fits) result @282f1f96) {
     var x: u32;
     var o: u32;
     o := replace(&mut x, 5u32);
-    return (copy o; @c096c4f2)
+    return (copy o; @55af915d)
 }
 
-@d15af1f2 := fun _: Nat.le 1 (Nat.add 1 #0) => Nat.le.step 1 (Nat.add 1 #1) #0
-@0bf6a13b := fun _: Nat => @d15af1f2
-@b6e7c9a7 := Nat.rec.{0} (fun _: Nat => Nat.le 1 (Nat.add 1 #0)) (Nat.le.refl 1) @0bf6a13b 4294967294
-@e3808aa1 := PSigma.mk.{1, 0} Nat u32.fits 1 @b6e7c9a7
-@c096c4f2 := Eq.refl.{1} (PSigma.{1, 0} Nat u32.fits) @e3808aa1
+@282f1f96 := PSigma.mk.{1, 0} Nat u32.fits 1 (Nat.ble.sound 1 4294967295 (Eq.refl.{1} Bool Bool.true))
+@55af915d := Eq.refl.{1} (PSigma.{1, 0} Nat u32.fits) @282f1f96

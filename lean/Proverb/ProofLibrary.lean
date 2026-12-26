@@ -72,8 +72,6 @@ structure Library extends Declarations where
   They show that this check can fail. -/
   wrong : List Definition
   judgements : Array Judgement
-  /-- The declarations with a judgement that may run out of time, and does. -/
-  unfinished : List String
   /-- Each is checked after the library alone. -/
   programs : Array Program
   deriving FromJson
@@ -248,19 +246,13 @@ def admit (s : Store) (before : Admitted) (l : Declarations) : Translate Admitte
       A ← tryCatch (induct s l.reserved A i) (throw <| named i.name ·)
   return A
 
-/-- What of `a` is not in `b`, and what of `b` is not in `a`. -/
-def differ (a b : List String) : List String × List String :=
-  (a.filter (!b.contains ·), b.filter (!a.contains ·))
-
 /-- The library's declarations, then its judgements, then that each wrong
 declaration is refused, then each program after the library's
 declarations. -/
 def check (initial : Environment) (s : Store) (l : Library) : Except String Unit := do
   let (A, seen) ← (admit s (← Admitted.start initial) l.toDeclarations).run {}
   let (slow, _) ← (judge s A l.judgements).run seen
-  let (new, done) := differ slow l.unfinished
-  unless new.isEmpty do throw s!"{outOfTime} on a judgement of each of {new}"
-  unless done.isEmpty do throw s!"listed as unfinished, but Lean finishes them: {done}"
+  unless slow.isEmpty do throw s!"{outOfTime} on a judgement of each of {slow}"
   for d in l.wrong do
     match (define s A d).run seen with
     | .ok _ => throw s!"`{d.name}` is wrong and was accepted"

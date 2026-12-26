@@ -182,10 +182,6 @@ fn main() -> (result: val u8) {
     var b: Buf<4>;
     b := fill<4>(7u8);
     var r: u8;
-    r := copy b.b[3u64; @0b4d0c3b];
+    r := copy b.b[3u64; Nat.ble.sound 4 4 (Eq.refl.{1} Bool Bool.true)];
     return (copy r)
 }
-
-@6731aa42 := fun _: Nat.le 4 (Nat.add 4 #0) => Nat.le.step 4 (Nat.add 4 #1) #0
-@54f26870 := fun _: Nat => @6731aa42
-@0b4d0c3b := Nat.rec.{0} (fun _: Nat => Nat.le 4 (Nat.add 4 #0)) (Nat.le.refl 4) @54f26870 0

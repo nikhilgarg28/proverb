@@ -6381,8 +6381,8 @@ pub fn intrinsic_ok(
 /// on a `bool` (`Kernel.primValue`, `core.check.prim`): the value of the
 /// result of a primitive operation where the logic states one. A proved
 /// `+`, `*` or `<<` on unsigned operands gives the snapshot of its exact
-/// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter
-/// through `Nat.ble.complete` and `Nat.ble.sound`.
+/// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter,
+/// `e + 1 <= 2^W`, through `Nat.le_of_succ_le_succ'`.
 ///
 /// A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
 /// `x / pow2 n`.
@@ -6437,25 +6437,17 @@ fn prim_value_tree(
         ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
         OpMode::Wrapping,
     };
+    // `x + 1 <= m + 1` from `pf : x <= m`, and back. The kernel computes
+    // `m + 1` for a numeral `m`.
+    let raised = |x: TT, m: u128, pf: TT| apps(c("Nat.succ_le_succ'", &[]), [x, nat(m), pf]);
+    let lowered = |x: TT, m: u128, pf: TT| apps(c("Nat.le_of_succ_le_succ'", &[]), [x, nat(m), pf]);
     // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
     // `e` bound once by a `let` (its fit mentions it twice more): `pf` has
     // no loose bound variables.
     let fitting = |w: u32, e: TT, pf: TT| -> Option<TT> {
         let (domain, range) = super::kernel::int_parts(w, false).ok()?;
-        let lim = pow2(w);
-        let below = nat(u128::MAX >> (128 - w.min(128)));
         let e0 = TT::Bound { i: 0 };
-        let fits = apps(
-            c("Nat.ble.sound", &[]),
-            [
-                e0.clone(),
-                below,
-                apps(
-                    c("Nat.ble.complete", &[]),
-                    [app(c("Nat.succ", &[]), e0.clone()), lim, pf],
-                ),
-            ],
-        );
+        let fits = lowered(e0.clone(), u128::MAX >> (128 - w.min(128)), pf);
         Some(TT::LetE {
             ty: Arc::new(c("Nat", &[])),
             value: Arc::new(e),
@@ -6797,21 +6789,7 @@ fn prim_value_tree(
             }
             (false, false, Proved, [pf]) if wt < ws => exactly(wt, x, pf),
             (false, true, Proved, [pf]) if wt <= ws => {
-                let fits = apps(
-                    c("Nat.ble.sound", &[]),
-                    [
-                        x.clone(),
-                        nat(cap(wt, true)),
-                        apps(
-                            c("Nat.ble.complete", &[]),
-                            [
-                                app(c("Nat.succ", &[]), x.clone()),
-                                pow2(wt - 1),
-                                super::tree::var(pf),
-                            ],
-                        ),
-                    ],
-                );
+                let fits = lowered(x.clone(), cap(wt, true), super::tree::var(pf));
                 snap(wt, true, int_of_nat(x), fits)
             }
             (_, _, Wrapping, _) => wrapping(),
@@ -7135,25 +7113,12 @@ fn prim_value_tree(
         };
         let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let below = |v: &str| {
-            let m = int_model(w, false, v);
-            apps(
-                c("Nat.ble.sound", &[]),
-                [
-                    app(c("Nat.succ", &[]), m.clone()),
-                    pow2(w),
-                    apps(
-                        c("Nat.ble.complete", &[]),
-                        [
-                            m,
-                            nat(u128::MAX >> (128 - w.min(128))),
-                            apps(
-                                c("PSigma.snd", &[1, 0]),
-                                [embed(&domain), embed(&range), super::tree::var(v)],
-                            ),
-                        ],
-                    ),
-                ],
-            )
+            let snd = apps(
+                c("PSigma.snd", &[1, 0]),
+                [embed(&domain), embed(&range), super::tree::var(v)],
+            );
+            let max = u128::MAX >> (128 - w.min(128));
+            raised(int_model(w, false, v), max, snd)
         };
         let (x, y) = (int_model(w, false, a), int_model(w, false, b));
         let e = apps(c(f, &[]), [x.clone(), y.clone()]);
@@ -7343,16 +7308,10 @@ fn prim_value_tree(
                 ));
             }
             let lim = pow2(w);
-            let ones = nat(u128::MAX >> (128 - w.min(128)));
+            let max = u128::MAX >> (128 - w.min(128));
+            let ones = nat(max);
             let yes = apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]);
-            let below = apps(
-                c("Nat.ble.sound", &[]),
-                [
-                    app(c("Nat.succ", &[]), x.clone()),
-                    lim.clone(),
-                    apps(c("Nat.ble.complete", &[]), [x.clone(), ones.clone(), snd]),
-                ],
-            );
+            let below = raised(x.clone(), max, snd);
             let e = apps(c("Nat.xor", &[]), [x.clone(), ones.clone()]);
             let pf = apps(
                 c("Nat.xor_lt", &[]),
