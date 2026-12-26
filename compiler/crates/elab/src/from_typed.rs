@@ -1440,7 +1440,7 @@ impl Env {
         let members: BTreeSet<&str> = (implementations.iter())
             .flat_map(|(d, i, _)| i.members.iter().map(|(_, f)| d.path_of(*f)))
             .collect();
-        let fns: Vec<used_params::LogicFn<'_>> = (inputs.dependency_order().into_iter())
+        let fns: Vec<used_params::LogicFn<'_>> = (inputs.dependency_rounds().into_iter().flatten())
             .map(|(d, f)| (d.path_of(d.path), d, f))
             .filter(|(path, ..)| {
                 self.runtime_params.contains_key(*path)
