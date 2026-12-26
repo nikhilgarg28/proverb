@@ -1352,6 +1352,24 @@ fn a_law_denies_a_member_or_goes_on_from_it() {
     assert_source_returns_42(include_str!("source-runs/laws-over-members.prvb"));
 }
 
+/// A Corp that is not the Heap keeps a value that may not be lost, because it
+/// says which claim owns it (`corp.owns`). If it says that no claim does, its
+/// law `owns_stored` has no proof.
+#[test]
+fn a_programs_own_corp_keeps_a_value_that_may_not_be_lost() {
+    let text = include_str!("source-runs/own-corp.prvb");
+    assert_source_returns_42(text);
+    let owns = "claimed((x.at)(l.addr().blk)) === true";
+    assert_eq!(text.matches(owns).count(), 1);
+    let error = proverb_testkit::checked::with_program(
+        &text.replace(owns, "true === false"),
+        proverb_target::Target::host(),
+        |_, _| (),
+    )
+    .unwrap_err();
+    assert!(error.contains("the strategy found no proof"), "{error}");
+}
+
 #[test]
 fn a_named_matches_states_its_guard_of_the_pattern_s_bindings() {
     assert_source_returns_42(include_str!("source-runs/named-matches.prvb"));
