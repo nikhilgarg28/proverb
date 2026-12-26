@@ -2007,7 +2007,7 @@ pub(crate) const CLOSURE_LIMIT: usize = 256;
 
 /// Adds what each available bound requires (supertraits and `where`
 /// clauses, whatever their receiver), transitively, up to `limit` bounds.
-fn close_bounds(
+pub(crate) fn close_bounds(
     sigs: &Sigs,
     store: &mut impl Store,
     available: &mut Vec<TraitApplication>,

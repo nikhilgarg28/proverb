@@ -13,10 +13,9 @@ fn total<A: ?Discard + Allocator>(v: &Vec<u32, A>) -> u32 needs(&Abort) {
     sum
 }
 
-fn swap<A: ?Discard + Allocator>(v: &mut Vec<u32, A>, i: usize, j: usize) needs(
-    @(i < length(model!(v))),
-    @(j < length(model!(v))),
-) {
+fn swap<A: ?Discard + Allocator>(v: &mut Vec<u32, A>, i: usize, j: usize)
+    needs(@(i < length(model!(v))), @(j < length(model!(v))))
+{
     let a = v[i];
     v[i] = v[j];
     v[j] = a;
@@ -24,6 +23,12 @@ fn swap<A: ?Discard + Allocator>(v: &mut Vec<u32, A>, i: usize, j: usize) needs(
 
 fn bump(n: &mut u32) {
     n = n.wrapping_add(1);
+}
+
+// The models of a slice and of a vector are lists of the same type, on
+// either side of `===`.
+fn same_elements<T: Copy>(s: &[T], v: &Vec<T, Malloc>) needs(@(model!(s) === model!(v))) {
+    prove!(model!(v) === model!(s));
 }
 
 fn main() -> u32 needs(Abort, Heap) {

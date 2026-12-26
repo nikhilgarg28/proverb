@@ -338,7 +338,6 @@ fn declared_model(
         .filter(|imp| matches!(store.kind(imp.self_ty), Kind::Adt(head, _) if head == id));
     let imp = candidates.next()?;
     if candidates.next().is_some()
-        || !imp.bounds.is_empty()
         || !imp.equalities.is_empty()
         || imp.interface_args.as_deref() != Some(&[])
         || !imp.interface_indices.is_empty()
@@ -346,6 +345,16 @@ fn declared_model(
         || imp.generics.len() != store.len(args)
     {
         return None;
+    }
+    // The type's own bounds, and what they require, hold of every type that
+    // is written.
+    if !imp.bounds.is_empty() {
+        let mut known = adt.bounds.clone();
+        crate::queries::close_bounds(sigs, store, &mut known, crate::queries::CLOSURE_LIMIT)
+            .ok()?;
+        if imp.bounds.iter().any(|b| !known.contains(b)) {
+            return None;
+        }
     }
     let Kind::Adt(_, head) = store.kind(imp.self_ty) else {
         return None;

@@ -3749,6 +3749,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             || self.stands_for(x, y)
                     })
             }
+            // the model of a slice or an array where one is compared,
+            // `model!(slice) === model!(vec)`
+            (Kind::Adt(id, _), Kind::Array(..) | Kind::Slice(_))
+                if self.cx.sigs.list_adt == Some(id) =>
+            {
+                self.model_projection(expected)
+                    .is_some_and(|m| self.unify(found, m))
+            }
             (Kind::Adt(id, _), _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
             (Kind::Param(i), Kind::Param(j)) => {
                 let logical = |p: u32| self.f.generics.get(p as usize).is_some_and(|g| g.logical);

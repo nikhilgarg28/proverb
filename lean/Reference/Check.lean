@@ -675,6 +675,12 @@ partial def standsFor (found expected : Ty) : B Bool := do
     return ok
   | .adt k _, _ =>
     let w := (← read).w
+    -- the model of a slice or an array where one is compared,
+    -- `model!(slice) === model!(vec)`
+    let sequence := match expected with | .array .. | .slice _ => true | _ => false
+    if sequence && w.lang.get? "list" == some k then
+      let some model := w.lang.get? "model" | return false
+      return ← unify found (← resolvedType (.assoc model "M" [expected]))
     return (w.adts[k]?).any fun a => !hasClass w a.file a.node "Logical"
   | .param i, .param j =>
     let sc ← scope
