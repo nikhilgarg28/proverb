@@ -289,26 +289,3 @@ impl Store for Database {
         Ok(())
     }
 }
-
-/// Which steps of linear arithmetic led to a proof. A plan speaks of
-/// normalized rows of integers, never of a program's terms.
-pub(crate) struct LinearPlans {
-    pub db: Arc<Database>,
-    pub context: Key,
-}
-
-impl proverb_elab::from_typed::PlanStore for LinearPlans {
-    fn read_plan(&self, key: &Key) -> Option<Vec<u8>> {
-        self.db.read(self.address(key))
-    }
-
-    fn write_plan(&self, key: Key, plan: Vec<u8>) {
-        self.db.publish([(self.address(&key), plan.into())]);
-    }
-}
-
-impl LinearPlans {
-    fn address(&self, key: &Key) -> Key {
-        jitter_store::hash(&[b"proverb/linear/v2", &self.context, key])
-    }
-}

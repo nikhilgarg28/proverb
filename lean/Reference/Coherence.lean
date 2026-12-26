@@ -55,8 +55,17 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .number n => some (.node s!"number:{n}" [])
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
-  | .fnPtr ps r ext => do return .node s!"fn:{ext}" ((← ps.mapM (headPattern w)) ++ [← headPattern w r])
+  -- one implementation for `fn(&P)` and one for `fn() needs(&P)` would be
+  -- for one type of the core, whose pointers have the entries as their last
+  -- parameters and results
+  | .fnPtr ps r ext => do
+    let inputs ← (ps.filter (fun | .entry _ true => false | _ => true)).mapM (headPattern w)
+    let results ← (ps.filter (fun | .entry _ true => true | _ => false)).mapM (headPattern w)
+    let r ← headPattern w r
+    let r := if results.isEmpty then r else .node "tuple" (r :: results)
+    return .node s!"fn:{ext}" (inputs ++ [r])
   | .lent t m => do return .node s!"lent:{m}" [← headPattern w t]
+  | .entry t _ => headPattern w t
   | .snap t => do return .node "Snap" [← headPattern w t]
   | .adt k args => do
     let adt ← w.adts[k]?

@@ -82,7 +82,7 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
             m.size = 1;
             list(&mut m, l);
         }
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
             m.size = 1;
             m.add(&measure(store, generics, e));
         }
@@ -116,7 +116,9 @@ pub(crate) fn names_associated(store: &impl Store, t: Ty) -> bool {
     match store.kind(t) {
         Kind::Associated(..) => true,
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => names_associated(store, e),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
+            names_associated(store, e)
+        }
         Kind::Arrow(a, b) => names_associated(store, a) || names_associated(store, b),
         Kind::FnPtr(l, r, _) => list(l) || names_associated(store, r),
         _ => false,
@@ -570,7 +572,7 @@ fn definition(
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(store, l)
             .into_iter()
             .find_map(|t| definition(reader, imp, store, t, head, shown_head)),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
             definition(reader, imp, store, e, head, shown_head)
         }
         Kind::Arrow(a, b) => definition(reader, imp, store, a, head, shown_head)
@@ -1262,9 +1264,20 @@ pub(crate) fn contract_requirement(
     goal: &TraitApplication,
 ) -> bool {
     let mut store = crate::ty::Types::new(&sigs.interner);
+    requirement_in(reader, sigs, &mut store, scope, goal)
+}
+
+/// `contract_requirement` for a goal whose types are in `store`.
+pub(crate) fn requirement_in(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    scope: &crate::items::FnSig,
+    goal: &TraitApplication,
+) -> bool {
     let mut solver = Solver::new(sigs, scope.owner);
-    solver.assume(&mut store, &scope.bounds);
-    solver.requirement(reader, &mut store, goal, &|store, root| {
+    solver.assume(store, &scope.bounds);
+    solver.requirement(reader, store, goal, &|store, root| {
         crate::queries::contract_classes(reader, sigs, store, scope, root)
     })
 }
@@ -1684,7 +1697,9 @@ pub(crate) fn matches(
             matches(store, p, a, subst) && matches(store, n, m, subst)
         }
         (Kind::Slice(p), Kind::Slice(a)) => matches(store, p, a, subst),
-        (Kind::Lent(p, x), Kind::Lent(a, y)) if x == y => matches(store, p, a, subst),
+        (Kind::Lent(p, x), Kind::Lent(a, y)) | (Kind::Entry(p, x), Kind::Entry(a, y)) if x == y => {
+            matches(store, p, a, subst)
+        }
         (Kind::FnPtr(p, r, x), Kind::FnPtr(a, s, y)) if x == y => {
             lists(p, a, subst) && matches(store, r, s, subst)
         }

@@ -12,6 +12,7 @@ mod fmt;
 mod jit;
 mod kv;
 mod manifest;
+mod native;
 mod package_graph;
 mod pipeline;
 mod restart;

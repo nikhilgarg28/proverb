@@ -149,7 +149,7 @@ impl Emit<'_> {
             Value::Range(place, lo, hi) => {
                 let root = self.p.place_ty(self.f, place);
                 let t = match self.p.types[root.0] {
-                    Type::Array(t, _) | Type::Slice(t) => t,
+                    Type::Array(t, _) | Type::Slice(t) | Type::Pointer(t) => t,
                     _ => unreachable!(),
                 };
                 let lo = self.index(*lo);
@@ -157,7 +157,10 @@ impl Emit<'_> {
                 let address = if self.p.zero_sized(t) || self.p.zero_sized(root) {
                     "PV_NO_BYTES".into()
                 } else {
-                    let data = format!("({}).data", self.place(place));
+                    let data = match self.p.types[root.0] {
+                        Type::Pointer(_) => format!("({})", self.place(place)),
+                        _ => format!("({}).data", self.place(place)),
+                    };
                     // Checked Core only lends immutable statics by shared reference.
                     let data = if place.path.is_empty() && matches!(place.root, Root::Static(_)) {
                         format!("(({} *){data})", c_type(t))

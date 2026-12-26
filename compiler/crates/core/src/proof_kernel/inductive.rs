@@ -13,8 +13,8 @@
 //! record in `Type 1`, with parameters and no indices, whose
 //! constructors' fields are strictly positive: a field either does not
 //! mention the type, or is the type at its parameters, or a nested
-//! occurrence (another admitted inductive applied to arguments that mention
-//! the type), possibly under function arguments that do not mention it.
+//! occurrence (another admitted inductive, or `PSigma`, applied to arguments
+//! that mention the type), possibly under function arguments that do not mention it.
 //! A nested occurrence `I Ds` is an auxiliary type of the block, its
 //! constructors `I`'s at `Ds`, found in order of first occurrence and
 //! checked the same way (Lean 4's kernel, `core.decl.inductive`): the
@@ -95,7 +95,15 @@ struct Aux {
     args: Vec<Id>,
     /// `I`'s constructors at `Ds`.
     ctors: Vec<AdmittedCtor>,
+    /// The universes of `I` and its constructors, which a pair has and an
+    /// admitted type does not.
+    levels: Vec<u32>,
 }
+
+/// The type of pairs and its constructor. The kernel has them as constants
+/// of its own, and Lean 4 as an inductive type, in which another may nest.
+const PAIR: &str = "PSigma";
+const PAIR_CTOR: &str = "PSigma.mk";
 
 /// The most auxiliary types a block may have.
 const MAX_AUX: usize = 64;
@@ -712,18 +720,18 @@ impl Kernel {
             // a nested occurrence: another admitted type at arguments
             // that mention only the parameters
             let (h, xs) = self.spine(head);
-            let Node::Constant(inner, _) = self.node(h) else {
+            let Node::Constant(inner, levels) = self.node(h) else {
                 return Err(not_positive());
             };
-            let Some(a) = self
-                .inductives
-                .get(inner.as_str())
-                .filter(|a| inner != i.name.as_str() && !a.is_prop())
-                .cloned()
-            else {
-                return Err(not_positive());
+            let nested = self.inductives.get(inner.as_str());
+            let nested = nested.filter(|a| inner != i.name.as_str() && !a.is_prop());
+            let nested = nested.cloned();
+            let params = match &nested {
+                Some(a) => a.params as usize,
+                None if &*inner == PAIR => 2,
+                None => return Err(not_positive()),
             };
-            if xs.len() != a.params as usize {
+            if xs.len() != params {
                 return Err(not_positive());
             }
             let mut done = HashMap::default();
@@ -748,7 +756,10 @@ impl Kernel {
                         ));
                     }
                     let mut ctors = vec![];
-                    for x in &a.ctors {
+                    if nested.is_none() {
+                        ctors.push(self.pair_ctor(ds[0], ds[1])?);
+                    }
+                    for x in nested.iter().flat_map(|a| &a.ctors) {
                         // each field under the parameters, and the fields
                         // before it
                         let mut fields = vec![];
@@ -766,6 +777,7 @@ impl Kernel {
                         major,
                         args: ds,
                         ctors,
+                        levels: self.levels(levels),
                     });
                     aux.len() - 1
                 }
@@ -777,6 +789,25 @@ impl Kernel {
             }));
         }
         Ok(out)
+    }
+
+    /// `PSigma.mk` at the parameters `a` and `b`, as a constructor of the
+    /// inductive type that Lean 4 declares `PSigma` to be: a first component
+    /// of `a`, and a second of `b` at the first.
+    fn pair_ctor(&mut self, a: Id, b: Id) -> Result<AdmittedCtor> {
+        let second = match self.node(b) {
+            Node::Lam(_, body) => body,
+            _ => {
+                let (b, first) = (self.shift(b, 1, 0)?, self.bound(0));
+                self.app(b, first)
+            }
+        };
+        Ok(AdmittedCtor {
+            name: PAIR_CTOR.into(),
+            fields: vec![a, second],
+            recursive: vec![],
+            at: vec![],
+        })
     }
 
     /// The type of the recursor of block type `b` of `t` at the motive's
@@ -846,7 +877,11 @@ impl Kernel {
                 let depth = base + k + rec.len() as u32;
                 // the constructor at the parameters, or at the nested
                 // type's arguments, and at the fields
-                let mut made = self.constant(&c.name);
+                let levels = match x {
+                    0 => &[][..],
+                    _ => &a.aux[x as usize - 1].levels,
+                };
+                let mut made = self.mk_constant(&c.name, levels);
                 match x {
                     0 => {
                         for p in 0..n {
@@ -1008,13 +1043,15 @@ impl Kernel {
             let out = self.apps(args[n + 1], &fields);
             return Ok(Some(self.apps(out, &args[major_at + 1..])));
         }
-        let Node::Constant(c, _) = self.node(ctor) else {
+        let Node::Constant(c, ctor_levels) = self.node(ctor) else {
             return Ok(None);
         };
         // Use the same constructor index as type lookup. Auxiliary
         // blocks specialize the original constructors in declaration order.
-        let Some(&(_, j)) = self.ctor_of.get(&*c) else {
-            return Ok(None);
+        let j = match self.ctor_of.get(&*c) {
+            Some(&(_, j)) => j,
+            None if &*c == PAIR_CTOR => 0,
+            None => return Ok(None),
         };
         let Some(ci) = a.ctors_of(b).get(j).filter(|ci| ci.name == *c) else {
             return Ok(None);
@@ -1039,7 +1076,7 @@ impl Kernel {
         // argument types of a recursive field under functions.
         let ctor_ty = match self.inductive_constant_type(&c, &[])? {
             Some(id) => id,
-            None => return Ok(None),
+            None => self.primitive_type(&c, &self.levels(ctor_levels))?,
         };
         for (r, rec) in ci.recursive.iter().enumerate() {
             let Some(Recursive {
@@ -1070,6 +1107,11 @@ impl Kernel {
                 let field_ty = self.instantiate(field_ty, &fields[..p + r])?;
                 let mut domains = vec![];
                 let mut f = field_ty;
+                if !matches!(self.node(f), Node::Pi(..)) {
+                    // that of a pair's second component is a function at
+                    // the first
+                    f = self.whnf(f)?;
+                }
                 for _ in 0..ar {
                     let Node::Pi(d, b) = self.node(f) else {
                         return Ok(None);
@@ -1308,5 +1350,96 @@ mod tests {
             .err()
             .unwrap();
         assert!(e.contains("unknown logical constant List"), "{e}");
+    }
+
+    /// `PSigma (_ : first), second`, with `second` under the first component.
+    fn pair_of(first: Term, second: Term) -> Term {
+        let second = Term::Lam {
+            domain: Box::new(first.clone()),
+            body: Box::new(second),
+        };
+        apps(constant("PSigma", vec![1, 1]), [first, second])
+    }
+
+    /// `T.leaf : T` and `T.node : (field) -> T`.
+    fn tree_over(field: Term) -> Inductive {
+        let t = || constant("T", vec![]);
+        Inductive {
+            name: "T".into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 }.into(),
+            after: None,
+            ctors: vec![ctor("T.leaf", t()), ctor("T.node", pi(field, t()))],
+        }
+    }
+
+    /// A type may nest in a pair, as in Lean 4, and the recursor goes through
+    /// the pair to the part inside it.
+    #[test]
+    fn a_type_may_nest_in_a_pair() {
+        let c = |n: &str| constant(n, vec![]);
+        let lam = |domain: Term, body: Term| Term::Lam {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        };
+        let pair = || pair_of(c("Nat"), c("T"));
+        let tree = tree_over(pair());
+        let mut env = CheckedLogicEnv::with_inductives(&[tree], vec![]).unwrap();
+        // a leaf counts 0, and a node one more than the tree in its pair
+        let one_more = app(c("Nat.succ"), bound(0));
+        let depth = |t: Term| {
+            apps(
+                constant("T.rec", vec![1]),
+                [
+                    lam(c("T"), c("Nat")),
+                    lam(pair(), c("Nat")),
+                    c("Nat.zero"),
+                    lam(pair(), lam(c("Nat"), one_more.clone())),
+                    lam(c("Nat"), lam(c("T"), lam(c("Nat"), bound(0)))),
+                    t,
+                ],
+            )
+        };
+        let node = |t: Term| {
+            let second = lam(c("Nat"), c("T"));
+            let mk = constant("PSigma.mk", vec![1, 1]);
+            app(c("T.node"), apps(mk, [c("Nat"), second, c("Nat.zero"), t]))
+        };
+        let one = || app(c("Nat.succ"), c("Nat.zero"));
+        let two = || app(c("Nat.succ"), one());
+        let mut is = |t: Term, n: Term| {
+            let eq = apps(constant("Eq", vec![1]), [c("Nat"), depth(t), n.clone()]);
+            let refl = apps(constant("Eq.refl", vec![1]), [c("Nat"), n]);
+            env.check(refl, eq).is_ok()
+        };
+        assert!(is(c("T.leaf"), c("Nat.zero")));
+        assert!(is(node(node(c("T.leaf"))), two()));
+        assert!(!is(node(node(c("T.leaf"))), one()));
+
+        // a list of pairs, and a pair in a pair
+        let listed = tree_over(app(c("List"), pair()));
+        CheckedLogicEnv::with_inductives(&[list_inductive(), listed], vec![]).unwrap();
+        let twice = tree_over(pair_of(c("Nat"), pair_of(c("T"), c("T"))));
+        CheckedLogicEnv::with_inductives(&[twice], vec![]).unwrap();
+    }
+
+    /// A pair hides no occurrence that is not strictly positive, in either
+    /// component.
+    #[test]
+    fn a_pair_does_not_make_an_occurrence_positive() {
+        let c = |n: &str| constant(n, vec![]);
+        let takes = || pi(c("T"), c("Nat"));
+        for field in [
+            takes(),
+            pair_of(takes(), c("Nat")),
+            pair_of(c("Nat"), takes()),
+            pair_of(c("Nat"), pair_of(c("Nat"), takes())),
+            pair_of(c("Nat"), pi(takes(), c("T"))),
+        ] {
+            let e = CheckedLogicEnv::with_inductives(&[tree_over(field)], vec![])
+                .err()
+                .unwrap();
+            assert!(e.contains("positive"), "{e}");
+        }
     }
 }

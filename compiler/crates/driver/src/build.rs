@@ -169,7 +169,7 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
 }
 
 /// The reference checks the identical unfilled program in the same term
-/// store serially, with no retained judgments or stored search plans.
+/// store serially, with no retained judgments.
 pub(crate) fn proof_reference(
     source: &Chapter13Source,
     options: &Options,
@@ -227,7 +227,6 @@ pub(crate) fn check_chapter13<'p>(
     // it stands (`elab.hole`); the library's are checked already
     // (`core.syntax.decls`).
     let reference = proof_reference(source, options, timings, st, joined);
-    let search = crate::cache::proof_search(loaded.cache.as_ref());
     let checked = timings.measure("chapter13-check", || {
         if options.core {
             return Checked13::verifying_parallel(
@@ -240,12 +239,11 @@ pub(crate) fn check_chapter13<'p>(
         Checked13::filling_parallel(
             st,
             joined,
-            &search,
+            &proverb_elab::from_typed::FactSearch,
             source.library_kernel.as_deref(),
             options.threads,
         )
     });
-    timings.proof_plans(&search);
     compare_proofs(checked.as_ref().map(|ok| ok.program()), reference)?;
     let checked = checked.map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
     if options.core {
@@ -665,7 +663,7 @@ fn emit(
                     }
                 })
                 .map_err(|error| preparation_error(error, loaded, options))?;
-            let gcc = |flags: &[&str], input: &Path, output: &Path, stage| {
+            let gcc = |flags: &[&str], input: &Path, output: &Path, libraries: &[String], stage| {
                 let paths = if toolchain.is_some() {
                     [input.file_name().unwrap(), output.file_name().unwrap()]
                 } else {
@@ -675,6 +673,8 @@ fn emit(
                     .iter()
                     .map(OsStr::new)
                     .chain([paths[0], OsStr::new("-o"), paths[1]])
+                    // a library follows the code that uses it
+                    .chain(libraries.iter().map(OsStr::new))
                     .collect();
                 match toolchain {
                     Some(pin) => pin.gcc(&scratch.path, &args, stage),
@@ -710,6 +710,7 @@ fn emit(
                                     &[standard, probes, optimize, "-fPIC"],
                                     &source,
                                     &executable,
+                                    &loaded.link_arguments,
                                     "C compilation and linking",
                                 )
                             })?;
@@ -721,6 +722,7 @@ fn emit(
                                     &[standard, probes, optimize, "-fPIC", "-c"],
                                     &source,
                                     &object,
+                                    &[],
                                     "C compilation",
                                 )
                             })?;
@@ -787,7 +789,7 @@ fn emit(
                 let exe = scratch.path.join("program");
                 timings.measure("link", || {
                     if extra_objects.is_empty() {
-                        gcc(&[], &object, &exe, "linking")
+                        gcc(&[], &object, &exe, &loaded.link_arguments, "linking")
                     } else {
                         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
                         tool(
@@ -795,7 +797,8 @@ fn emit(
                                 .arg(&object)
                                 .args(&extra_objects)
                                 .arg("-o")
-                                .arg(&exe),
+                                .arg(&exe)
+                                .args(&loaded.link_arguments),
                             "linking",
                         )
                     }

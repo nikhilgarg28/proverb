@@ -1,7 +1,7 @@
 //! Local, versioned build artifacts. Failed computations leave no receipt.
 use crate::build::Scratch;
 use crate::build_options::Options;
-use crate::kv::{Database, LinearPlans};
+use crate::kv::Database;
 use crate::manifest::{Resolution, Selected};
 use jitter_store::Bytes;
 use proverb_resolve::CrateEdges;
@@ -42,18 +42,6 @@ pub struct TargetCache {
     directory: PathBuf,
     /// The results of this build. It may still turn out to be wrong.
     source: Mutex<HashMap<Digest, Bytes>>,
-}
-
-pub(crate) fn proof_search(cache: Option<&TargetCache>) -> proverb_elab::from_typed::ProofSearch {
-    if let Some(cache) = cache
-        && let Some(db) = cache.database()
-    {
-        return proverb_elab::from_typed::ProofSearch::with_plans(LinearPlans {
-            db: db.clone(),
-            context: cache.item_context,
-        });
-    }
-    proverb_elab::from_typed::FactSearch
 }
 
 /// Tells builds of the compiler apart, so that one never reads what another

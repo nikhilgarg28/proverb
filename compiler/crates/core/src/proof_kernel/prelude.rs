@@ -1,9 +1,10 @@
 //! Types of the fixed kernel vocabulary. These are the constructors and
 //! elimination principles of the admitted logical data, plus natural-number
-//! operations, and the logic's two assumptions: `Prop.classical` with its
-//! law (`assumed.classical`), and function extensionality
-//! (`logic.funext`). User text cannot add a bodyless declaration to this
-//! table.
+//! operations, the logic's two assumptions, `Prop.classical` with its law
+//! (`assumed.classical`) and function extensionality (`logic.funext`), and
+//! the certificates of linear arithmetic (`logic.hole.linear.certificate`),
+//! which `super::linear` computes. User text cannot add a bodyless
+//! declaration to this table.
 use super::{Result, Term};
 
 pub(super) fn arity(name: &str) -> Option<usize> {
@@ -19,6 +20,7 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         | "Or.elim" => 0,
         "funext" | "semanticFunext" => 0,
         "Prop.classical" | "Prop.classical.law" => 0,
+        "Lin.ok" | "Lin.Holds" | "Lin.holds" => 0,
         _ => return None,
     })
 }
@@ -147,6 +149,27 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
         // The `bool` that is `true` exactly when the proposition holds
         // (`logic.classical`). It has no body, so it has no value.
         "Prop.classical" => arrow(prop.clone(), bool_.clone()),
+        "Lin.ok" => arrow(nat.clone(), arrow(nat.clone(), bool_.clone())),
+        "Lin.Holds" => arrow(nat.clone(), prop.clone()),
+        "Lin.holds" => pi(
+            "s",
+            nat.clone(),
+            pi(
+                "c",
+                nat.clone(),
+                arrow(
+                    apps(
+                        cu("Eq", 1),
+                        [
+                            bool_.clone(),
+                            apps(c("Lin.ok"), [v("s"), v("c")]),
+                            c("Bool.true"),
+                        ],
+                    ),
+                    app(c("Lin.Holds"), v("s")),
+                ),
+            ),
+        ),
         "Prop.classical.law" => {
             let value = app(c("Prop.classical"), v("p"));
             let holds = apps(cu("Eq", 1), [bool_.clone(), value, c("Bool.true")]);

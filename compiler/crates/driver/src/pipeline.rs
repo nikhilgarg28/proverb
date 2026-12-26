@@ -163,6 +163,8 @@ pub struct Metadata {
     pub inputs: Vec<PathBuf>,
     /// Each imported function's program path and C name.
     pub imports: Vec<(String, String)>,
+    /// Linker arguments for the native libraries that the packages name.
+    pub link_arguments: Vec<String>,
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
     /// What tells whether the target without its tests needs its own check.
@@ -1049,6 +1051,7 @@ pub fn load_in(
                 tests: Default::default(),
                 inputs: vec![path.clone()],
                 imports: vec![],
+                link_arguments: vec![],
                 cache: None,
                 frontend_key: None,
                 additions: None,
@@ -1071,8 +1074,10 @@ pub fn load_in(
     let mut prefix = None;
     // the root package as it was selected, and how many files all have
     let mut added_from = None;
+    let mut link_arguments = vec![];
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
+        link_arguments = crate::native::link_arguments(&graph.units)?;
         // The cache keys on the compiler, whose standard library `--std`
         // replaces, so a build with `--std` is not cached.
         if options.standard.is_none() && options.cache {
@@ -1699,6 +1704,7 @@ pub fn load_in(
             tests,
             inputs,
             imports,
+            link_arguments,
             cache,
             frontend_key,
             additions,

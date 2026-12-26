@@ -106,13 +106,17 @@ fn a_component_proved_by_another_fact_is_a_mismatch() {
     for program in [
         format!("fn f({given}) {{ let h: @(x === z) = p; }}"),
         format!("fn f({given}) {{ let (low, h): (low: u64, @(low === z)) = (x, p); }}"),
-        format!("fn f({given}) -> (low: u64, @(low === z)) {{ (x, p) }}"),
         format!(
             "struct S {{ low: u64, z: u64, h: @(low === z) }}
              fn f({given}) {{ let s = S {{ low: x, z, h: p }}; }}"
         ),
     ] {
         expect_source_error(&format!("{program} fn main() {{}}"), "P0200");
+    }
+    // the function's own result is given at its return, as `gives` is
+    for list in ["(low: u64, @(low === z))", "(low: u64, h: @(low === z))"] {
+        let program = format!("fn f({given}) -> {list} {{ (x, p) }} fn main() {{}}");
+        expect_source_error(&program, "P0312");
     }
 }
 

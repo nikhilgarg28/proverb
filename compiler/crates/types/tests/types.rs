@@ -1430,7 +1430,7 @@ fn trusted_declarations_leave_other_modules_permissions_alone() {
             "use foundation::corp::{{AllocId, Claim, Corp, Fresh, Holding}}; \
              use foundation::mem::Loc; use foundation::perm::{{Asset, Charter, Share}}; \
              use std::heap::Grant; use std::mem::Ptr; \
-             const POOL: AllocId = AllocId::named(1); {items} \
+             struct Pool {{}} const POOL: AllocId = AllocId::of<Pool>(); {items} \
              use \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
         )
     };
@@ -1497,14 +1497,14 @@ fn trusted_declarations_leave_other_modules_permissions_alone() {
         ),
         (
             "",
-            "<a: Loc>() needs(Fresh<a, 64, 8, {AllocId::named(1)}>)",
+            "<a: Loc>() needs(Fresh<a, 64, 8, {AllocId::of<Pool>()}>)",
             Some("is not a named constant".to_string()),
         ),
         // new memory, from any allocator
         ("", "() -> Option<(a: Loc, f: Fresh<a, 64, 8, POOL>)>", None),
         (
             "",
-            "() -> (a: Loc, f: Fresh<a, 64, 8, {AllocId::named(1)}>)",
+            "() -> (a: Loc, f: Fresh<a, 64, 8, {AllocId::of<Pool>()}>)",
             None,
         ),
         // back to the one it names

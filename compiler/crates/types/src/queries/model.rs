@@ -51,6 +51,14 @@ pub enum Data {
     Arrow,
 }
 
+/// What a type in a function pointer type's list is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Slot {
+    Param(Mode),
+    Needs(Mode),
+    Gives(Mode),
+}
+
 /// Copies of a type share its parts.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -65,7 +73,7 @@ pub enum Ty {
     /// its length stands as a type argument does
     Array(Arc<Ty>, Arc<Ty>),
     Slice(Arc<Ty>),
-    FnPtr(List<(Mode, Ty)>, Arc<Ty>),
+    FnPtr(List<(Slot, Ty)>, Arc<Ty>),
     ExternFn(List<Ty>, Arc<Ty>),
 }
 

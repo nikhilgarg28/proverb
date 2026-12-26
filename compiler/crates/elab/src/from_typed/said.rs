@@ -72,6 +72,7 @@ said! {
         supers_met: Vec<String>,
         impl_indices: Vec<ImplIndex>,
         runtime_params: Vec<String>,
+        used_params: used_params::UsedParams,
         param_indices: Vec<Option<ParamIndices>>,
         dependent_results: DependentResult,
         result_tuples: results::ResultTuple,
@@ -95,6 +96,7 @@ said! {
         props: props::PropInfo,
         decided_by: String,
         statics: Static,
+        no_snapshot: no_snapshot::NoSnapshot,
     }
     sets {
         perms,
@@ -111,6 +113,7 @@ said! {
         semantic_access,
         semantic_traits,
         decidable,
+        unnamed,
     }
     // The ordered rows, what goes with `field_keys`, and what only language
     // items say, which no session follows.

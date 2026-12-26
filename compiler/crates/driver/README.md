@@ -383,11 +383,8 @@ current answers. Each key includes the ordered queries and their answers.
 Equal answers to different queries, including empty implementation sets,
 cannot substitute for each other.
 
-A plan tells `by linear`, and the linear arithmetic that a proof hole falls
-back to, which rows to combine. Speculative subgoals and diagnostic retries
-do not look for one. The key has the normalized signed rows, and each saved
-step names two rows, a pivot and a result. A plan that does not work is
-replaced by a search. `--timings` reports these lookups under `linear-plan`.
+`--verify-incremental` compares the filled program or rejection against
+a serial check.
 
 ### C headers
 

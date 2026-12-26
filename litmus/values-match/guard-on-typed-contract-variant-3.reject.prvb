@@ -4,4 +4,4 @@
 use std::proof::Goal;
 
 logic fn model(n: Nat) -> Nat { n }
-fn keep(n: u32) -> (r: u32) gives(@(r === model(n)) if 42) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n } //~ error[P0300]: the compiler cannot translate a conditional typed contract yet
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n)) if 42) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n } //~ error[P0017]: an entry of `gives` has no condition

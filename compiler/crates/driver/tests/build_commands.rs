@@ -5489,12 +5489,12 @@ fn chapter13_checks_unused_initializers() {
     for (src, code) in [
         ("const BAD: u32 = true;", "P0200"),
         ("static BAD: u32 = true;", "P0200"),
-        ("const BAD: u32 = 4u32 / 0u32;", "P0300"),
+        ("const BAD: u32 = 4u32 / 0u32;", "P0207"),
         (
             "#[derive(!Discard)] struct Ticket {} static T: Ticket = Ticket {};",
             "P0227",
         ),
-        ("static PENDING: u32 = 4u32 / 0u32;", "P0300"),
+        ("static NONE: u32 = 4u32 / 0u32;", "P0207"),
         ("static mut CELL: u32 = true;", "P0200"),
         ("static X: u32 = 3u32; const Y: u32 = X;", "P0330"),
     ] {
@@ -5698,7 +5698,7 @@ fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
 }
 
 #[test]
-fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
+fn chapter13_linear_proves_only_from_the_facts_of_this_check() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"proofs\"\n");
@@ -5711,65 +5711,24 @@ fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
             }}"
             ),
         );
-        w.run(&["check", "--timings", "--verify-incremental"])
+        w.run(&["check", "--verify-incremental"])
     };
-    let first = success(check("b < c", "a < c", " by linear"));
-    assert_reuse(&first, "linear-plan", 0, 1);
-    let second = success(check("b < c", "a < c", " by linear"));
-    assert_reuse(&second, "linear-plan", 1, 0);
-    // The search gives a comparison to arithmetic first, by the same plan.
-    let direct = success(check("b < c", "a < c", ""));
-    assert_reuse(&direct, "linear-plan", 1, 0);
-    // Two strict inequalities imply a gap of at least two. Both forms
-    // now reach arithmetic with the same rows.
-    let gap = |bound, procedure| check(bound, "a + 2 <= c", procedure);
-    for (first, second) in [(" by linear", ""), ("", " by linear")] {
-        w.forget();
-        for forget in [false, true] {
-            let counts = reuse_counts(&success(gap("b < c", first)), "linear-plan");
-            assert_eq!(counts, if forget { (1, 0) } else { (0, 1) });
-            assert_reuse(&success(gap("b < c", second)), "linear-plan", 1, 0);
-            if forget {
-                w.forget();
+    // Two strict inequalities imply a gap of at least two.
+    for goal in ["a < c", "a + 2 <= c", "a < b && a + 2 <= c"] {
+        for procedure in ["", " by linear"] {
+            if goal.contains("&&") && !procedure.is_empty() {
+                continue;
             }
-            let bad = gap("c < b", second);
+            success(check("b < c", goal, procedure));
+            let bad = check("c < b", goal, procedure);
             assert!(
                 !bad.status.success() && text(&bad).contains("P0312"),
                 "{}",
                 text(&bad)
             );
+            success(check("b < c", goal, procedure));
         }
-        assert_reuse(&success(gap("b < c", second)), "linear-plan", 0, 1);
     }
-    // A required conjunct shares the standalone plan. The other one
-    // uses an existing premise without reading the store.
-    let both = "a < b && a + 2 <= c";
-    assert_reuse(&success(check("b < c", both, "")), "linear-plan", 1, 0);
-    for forget in [false, true] {
-        if forget {
-            w.forget();
-        }
-        let bad = check("c < b", both, "");
-        assert!(
-            !bad.status.success() && text(&bad).contains("P0312"),
-            "{}",
-            text(&bad)
-        );
-    }
-    for forget in [false, true] {
-        if forget {
-            w.forget();
-        }
-        let bad = check("c < b", "a < c", " by linear");
-        assert!(
-            !bad.status.success() && text(&bad).contains("P0312"),
-            "{}",
-            text(&bad)
-        );
-    }
-    // Nothing is left of what was refused.
-    let last = success(check("b < c", "a < c", " by linear"));
-    assert_reuse(&last, "linear-plan", 0, 1);
 }
 
 #[test]
@@ -5949,6 +5908,14 @@ fn index_and_range_need_bounds_proofs() {
         (
             "fn f(a: &[u32], i: usize, j: usize) -> u32 needs(@(i < a.len())) { let x = a[i]; let y = a[j]; x + y }",
             "a[j]",
+        ),
+        (
+            "fn f(a: &[u32], i: usize, x: u32) -> u32 { if x < 3 && a[i] < 5 { 1 } else { 2 } }",
+            "a[i]",
+        ),
+        (
+            "fn f(a: &[u32], i: usize) -> u32 { if h: a[i] < 5 { 1 } else { 2 } }",
+            "a[i]",
         ),
     ] {
         w.write("main.prvb", source);
@@ -12026,6 +11993,69 @@ fn proof_strategy_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 70);
 }
 
+/// The examples of what a loop forgets (RFC 0132), each checked the same
+/// way. Those in `loop-labels` that it does not decide are of RFC 0097, which
+/// is not built.
+#[test]
+fn loop_write_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("loop-writes", &[]), 12);
+    let labels = [
+        "character-value.accept.json",
+        "lifetime.reject.json",
+        "while-else-never-ends.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("loop-labels", &labels), 5);
+}
+
+/// A write on a path that leaves counts neither at the top of a loop nor at
+/// the end of an `if`, for one field of a struct as for a local, and also
+/// where the place was written before (`elab.loop.writes`, `elab.join`).
+#[test]
+fn a_write_on_a_path_that_leaves_forgets_no_other_field_or_earlier_write() {
+    let source = "\
+struct Two { a: u32, b: u32 }
+
+fn small(m: u32) needs(@(m < 2)) { let _m = m; }
+
+pub fn field(c: bool) {
+    let mut t = Two { a: 0, b: 0 };
+    let mut i = 0u32;
+    while i < 3 {
+        small(t.a);
+        if c { t.a = 9; let _x = t.a; return; }
+        t.b = 9;
+        i = i + 1;
+    }
+    small(t.a);
+}
+
+pub fn earlier(c: bool, d: bool) {
+    let mut m = 9u32;
+    m = m - 8;
+    if c {
+        if d { m = 7; let _x = m; return; }
+    }
+    small(m);
+}
+";
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"leaves\"\n");
+    w.write("src/lib.prvb", source);
+    let out = w.run(&["check"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // the pass that comes back writes the field, the one that leaves another
+    let repeats = source.replace("t.b = 9;", "t.a = 9;").replace(
+        "if c { t.a = 9; let _x = t.a; return; }",
+        "if c { t.b = 9; let _x = t.b; return; }",
+    );
+    w.write("src/lib.prvb", &repeats);
+    let out = w.run(&["check"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("lib.prvb:9:9"), "{}", text(&out));
+}
+
 /// The laws that a derive writes prove themselves on types of each shape,
 /// and with a field whose relation is weaker, the error is at the derive.
 #[test]
@@ -13522,6 +13552,164 @@ fn logical_constants_in_claim_indices_and_proofs() {
     }
 }
 
+// `const.expr`, `const.eval`: operators in an initializer are worked out when
+// the program is compiled.
+#[test]
+fn constants_compute_with_operators() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "\
+const BLOCK: usize = 4096;
+const MASK: usize = BLOCK - 1;
+const BIG: usize = 1 << 20;
+const PAGES: usize = BIG / BLOCK;
+const ALL: usize = !0;
+const LOW: i32 = -(5 + 3);
+const BYTE: u8 = (BLOCK >> 5) as u8 - 1;
+const WITHIN: bool = 1 < PAGES <= 256 && !(MASK != 4095);
+const GUARDED: bool = LOW == 0 || 40 / LOW == -5;
+const LETTER: u32 = 'a' as u32;
+const TABLE: [u32; 3] = [1 + 1, 2 * 2, LETTER];
+const PAIR: (u8, bool) = (200 + 55, 1 < PAGES);
+const FLIP: i8 = !-128;
+const SHR: i32 = -3 >> 1;
+
+#[derive(Literal)]
+struct Size<T> { wide: T, low: u16 }
+const SIZE: Size<u64> = Size { wide: 1 << 40, low: 256 * 2 - 1 };
+static PAIRS: [u32; 2] = [LETTER * 2, LETTER + 1];
+
+fn mask() -> (r: usize) gives(@(r === 4095)) { MASK }
+fn within(n: usize) -> (r: usize) gives(@(r < BLOCK)) { n % BLOCK }
+
+fn main() -> u32 {
+    let numbers = BIG == 1048576 && ALL == usize::MAX && LOW == -8 && BYTE == 127;
+    let truths = WITHIN && GUARDED && PAIR.1;
+    let rest = PAIR.0 == 255 && FLIP == 127 && SHR == -2 && PAIRS[0] == 194 && PAIRS[1] == 98;
+    let t = TABLE;
+    let table = t[0] == 2 && t[1] == 4 && t[2] == 97;
+    let s = SIZE;
+    let size = s.wide == 1099511627776 && s.low == 511;
+    if numbers && truths && rest && table && size && mask() == 4095 && within(4097) == 1 { 0 } else { 1 }
+}
+",
+    );
+    success(w.run(&["run", "main.prvb"]));
+
+    for (source, code, found) in [
+        (
+            "const A: u8 = 200 + 56;",
+            "P0207",
+            "`200 + 56` is not a value of `u8`",
+        ),
+        (
+            "const A: u8 = 200 + 100 - 100;",
+            "P0207",
+            "`200 + 100` is not a value of `u8`",
+        ),
+        (
+            "const A: usize = 1; const B: usize = A - 2;",
+            "P0207",
+            "less than 0",
+        ),
+        (
+            "const A: i32 = 0; const B: i32 = 5 / A;",
+            "P0207",
+            "a division by 0",
+        ),
+        (
+            "const A: i8 = -128; const B: i8 = A % -1;",
+            "P0207",
+            "the least `i8` divided by -1",
+        ),
+        (
+            "const A: u8 = 256u32 as u8;",
+            "P0207",
+            "out of the range of `u8`",
+        ),
+        (
+            "fn f() -> u32 { 1 } const A: u32 = f() + 1;",
+            "P0330",
+            "a call is not a constant",
+        ),
+        (
+            "const A: u8 = 1u32 + 1;",
+            "P0200",
+            "expected `u8`, found `u32`",
+        ),
+        // reported once, where it stands
+        (
+            "const A: u8 = 200 + 56; const B: u8 = A + 1; const C: u8 = A;",
+            "P0207",
+            "`200 + 56`",
+        ),
+    ] {
+        w.write("main.prvb", format!("{source}\nfn main() {{}}\n"));
+        let result = w.run(&["check", "main.prvb"]);
+        let shown = text(&result);
+        assert!(
+            !result.status.success() && shown.contains(found),
+            "{source}\n{shown}"
+        );
+        assert_eq!(shown.matches("error[").count(), 1, "{source}\n{shown}");
+        assert!(shown.contains(code), "{source}\n{shown}");
+    }
+}
+
+// `const.use`: a constant with parts in logical code, and an associated one.
+#[test]
+fn contracts_name_constants_with_parts() {
+    let accepted = "\
+const PRIMES: [u32; 3] = [2, 3, 5];
+const PAIR: (u32, bool) = (3, true);
+const NOTHING: () = ();
+
+#[derive(Literal)]
+struct Size { width: u32, open: bool }
+#[derive(Literal)]
+enum Shape { Empty, Square(u32) }
+const DOOR: Size = Size { width: 90, open: false };
+const TILE: Shape = Shape::Square(4);
+
+fn next(x: usize) -> (r: usize) needs(@(x < usize::MAX)) gives(@(r === x + 1)) { x + 1 }
+fn primes() -> (r: [u32; 3]) gives(@(r === PRIMES)) { PRIMES }
+fn first() -> (r: u32) gives(@(r === PAIR.0)) { PAIR.0 }
+fn nothing() -> (r: ()) gives(@(r === NOTHING)) { NOTHING }
+fn door() -> (r: Size) gives(@(r === DOOR)) { DOOR }
+fn narrow(x: u32) -> (r: u32) needs(@(x < DOOR.width)) gives(@(r === x)) { x }
+fn tile() -> (r: Shape) gives(@(r === TILE)) { TILE }
+
+fn main() -> u32 {
+    let d = door();
+    let same: @(d.width === DOOR.width) = _;
+    let w: @(d.width === 90) = _;
+    if next(6) == 7 && first() == 3 { narrow(89) - 89 } else { 1 }
+}
+";
+    let w = Workspace::new();
+    w.write("main.prvb", accepted);
+    success(w.run(&["run", "main.prvb"]));
+
+    for (from, to) in [
+        ("next(6)", "next(usize::MAX)"),
+        ("{ PRIMES }", "{ [2, 3, 7] }"),
+        ("{ PAIR.0 }", "{ 4 }"),
+        ("{ DOOR }", "{ Size { width: 90, open: true } }"),
+        ("narrow(89)", "narrow(90)"),
+        ("{ TILE }", "{ Shape::Empty }"),
+    ] {
+        assert_eq!(accepted.matches(from).count(), 1, "{from}");
+        w.write("main.prvb", accepted.replace(from, to));
+        let result = w.run(&["check", "main.prvb"]);
+        assert!(
+            !result.status.success() && text(&result).contains("P0312"),
+            "{to}\n{}",
+            text(&result)
+        );
+    }
+}
+
 #[test]
 fn ordinary_methods_and_explicit_lending_are_independent() {
     let w = Workspace::new();
@@ -14648,6 +14836,179 @@ fn a_test_calls_the_c_functions_that_a_build_calls() {
     let out = w.run(&["test"]);
     assert!(!out.status.success());
     assert!(text(&out).contains("error[P0909]"), "{}", text(&out));
+}
+
+/// Build `lib<name>.a`, whose one function `host_level` returns `level`,
+/// in `native/` below the workspace.
+fn native_library(w: &Workspace, name: &str, level: u32) {
+    fs::create_dir_all(w.0.join("native")).unwrap();
+    w.write(
+        "native/level.c",
+        format!("#include <stdint.h>\nuint32_t host_level(void) {{ return {level}u; }}\n"),
+    );
+    let run = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        success(
+            command
+                .current_dir(w.0.join("native"))
+                .args(args)
+                .output()
+                .unwrap(),
+        );
+    };
+    let archive = format!("lib{name}.a");
+    let _ = fs::remove_file(w.0.join("native").join(&archive));
+    run("cc", &["-c", "level.c", "-o", "level.o"]);
+    run("ar", &["rcs", &archive, "level.o"]);
+}
+
+/// A program and the package `level` it depends on, which imports a
+/// function of the C library that its manifest names.
+fn native_workspace(app: &str, level: &str) -> Workspace {
+    let w = Workspace::new();
+    for package in ["app", "level"] {
+        fs::create_dir_all(w.0.join(package).join("src")).unwrap();
+    }
+    w.write(
+        "app/Proverb.toml",
+        format!(
+            "[package]\nname = \"app\"\n[dependencies]\n\
+             level = {{ path = \"../level\", trusted = \"*\" }}\n{app}"
+        ),
+    );
+    w.write(
+        "level/Proverb.toml",
+        format!("[package]\nname = \"level\"\nversion = \"1.0.0\"\n{level}"),
+    );
+    w.write("app/src/main.prvb", "fn main() -> u32 { level::get() }\n");
+    w.write(
+        "level/src/level.h",
+        "#include <stdint.h>\nuint32_t host_level(void);\n",
+    );
+    w.write(
+        "level/src/lib.prvb",
+        "use \"level.h\" { trusted \"returns a number\" fn host_level() -> u32; }\n\
+         pub fn get() -> u32 { host_level() }\n\
+         #[test]\nfn is_forty_two() needs(Abort) { std::ops::assert(get() == 42); }\n",
+    );
+    w
+}
+
+const NATIVE_LEVEL: &str = "[native.level]\nlink = \"level\"\n";
+
+#[test]
+fn a_native_library_is_linked_for_the_package_that_names_it_and_its_users() {
+    let w = native_workspace("", NATIVE_LEVEL);
+    native_library(&w, "level", 42);
+    let run = |args: &[&str]| {
+        let mut command = w.command(args);
+        command.env("LIBRARY_PATH", w.0.join("native"));
+        command.output().unwrap()
+    };
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let args = ["run", "app", "--backend", backend, "--profile", profile];
+            let out = run(&args);
+            assert_eq!(out.status.code(), Some(42), "{args:?}\n{}", text(&out));
+        }
+    }
+    let manifest = "level/Proverb.toml";
+    for profile in [&[][..], &["--release"]] {
+        success(run(
+            &[&["test", "--manifest-path", manifest], profile].concat()
+        ));
+    }
+    // Naming the same library again is fine.
+    let user = fs::read_to_string(w.0.join("app/Proverb.toml")).unwrap();
+    w.write("app/Proverb.toml", format!("{user}{NATIVE_LEVEL}"));
+    assert_eq!(run(&["run", "app"]).status.code(), Some(42));
+}
+
+#[test]
+fn a_test_runner_is_linked_again_when_its_native_library_changes() {
+    let w = native_workspace("", NATIVE_LEVEL);
+    native_library(&w, "level", 42);
+    native_library(&w, "loud", 90);
+    let test = || {
+        let mut command = w.command(&["test", "--manifest-path", "level/Proverb.toml"]);
+        command.env("LIBRARY_PATH", w.0.join("native"));
+        command.output().unwrap()
+    };
+    success(test());
+    success(test());
+    let manifest = fs::read_to_string(w.0.join("level/Proverb.toml")).unwrap();
+    // Another library behind the same sources.
+    w.write(
+        "level/Proverb.toml",
+        manifest.replace("link = \"level\"", "link = \"loud\""),
+    );
+    assert!(!test().status.success());
+    // The same name, with other contents.
+    w.write("level/Proverb.toml", manifest);
+    success(test());
+    native_library(&w, "level", 7);
+    assert!(!test().status.success());
+}
+
+#[test]
+fn native_library_tables_are_checked_before_anything_is_linked() {
+    let reject = |app: &str, level: &str, expected: &str| {
+        let w = native_workspace(app, level);
+        let out = w.run(&["build", "app"]);
+        assert!(!out.status.success(), "{level}");
+        assert!(text(&out).contains(expected), "{level}\n{}", text(&out));
+        assert!(!text(&out).contains("linking"), "{}", text(&out));
+    };
+    let table = |fields: &str| format!("[native.level]\n{fields}\n");
+    for (fields, expected) in [
+        ("", "`native.level` needs `link`"),
+        ("link = 3", "`link` must be a string"),
+        (
+            "link = \"\"",
+            "`native.level.link` must be a library's name",
+        ),
+        ("link = \"../liblevel.a\"", "must be a library's name"),
+        ("link = \":liblevel.a\"", "must be a library's name"),
+        (
+            "link = \"level\"\nkind = \"shared\"",
+            "`native.level.kind` must be \"dynamic\" or \"static\"",
+        ),
+        (
+            "link = \"level\"\nkind = \"static\"",
+            "does not support `kind = \"static\"` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nsearch = [\"native\"]",
+            "does not support `search` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nheaders = [\"include\"]",
+            "does not support `headers` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nversion = \"1\"",
+            "unknown key `native.level.version`",
+        ),
+    ] {
+        reject("", &table(fields), expected);
+    }
+    reject(
+        "",
+        "[native]\nlevel = \"level\"\n",
+        "`native.level` must be a table",
+    );
+    // One artifact has one provider of `level`.
+    let w = native_workspace("[native.level]\nlink = \"loud\"\n", NATIVE_LEVEL);
+    let out = w.run(&["build", "app"]);
+    assert!(!out.status.success());
+    for expected in [
+        "two packages of this build name different libraries for `native.level`",
+        "\"level\" here, and \"loud\" in",
+    ] {
+        assert!(text(&out).contains(expected), "{}", text(&out));
+    }
+    // The packages are fine apart from each other.
+    success(w.run(&["check", "level"]));
 }
 
 /// A trait and its subtrait whose contracts call the first one's logic fn.

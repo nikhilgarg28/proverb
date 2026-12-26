@@ -17,6 +17,7 @@ pub(crate) mod chain;
 mod decided;
 pub(crate) use decided::decider_site;
 mod patterns;
+mod pointers;
 pub(crate) mod props;
 pub(crate) mod strategy;
 mod type_applications;
@@ -36,6 +37,38 @@ use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help, Invented};
 use proverb_syntax::expansion::is_closure_generic;
 use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
+
+/// The parts of a function's result that are themselves proofs, where
+/// `final!` may stand (`fn.contract.final`). A proof inside another type,
+/// `Option<@(..)>`, is not one: its holder could read it at any time.
+fn result_proofs(decl: Node<'_>) -> Vec<Node<'_>> {
+    let Some(ret) = decl.child(K::Ret) else {
+        return vec![];
+    };
+    if let Some(proof) = ret.proof_annotation() {
+        return vec![proof];
+    }
+    if let Some(named) = ret.child(K::NamedRet) {
+        return named
+            .children()
+            .filter_map(Node::proof_annotation)
+            .collect();
+    }
+    let tuple = ret.child(K::TupleType).map(Node::unparenthesized_type);
+    tuple
+        .into_iter()
+        .filter(|t| t.kind() == K::TupleType)
+        .flat_map(Node::children)
+        .map(|part| {
+            if is_type_node(part.kind()) {
+                part.unparenthesized_type()
+            } else {
+                part
+            }
+        })
+        .filter(|part| part.kind() == K::ProofType)
+        .collect()
+}
 
 /// Own generic arguments, excluding arguments of the receiver or trait.
 pub(crate) fn written_call_args(n: Node<'_>) -> Option<Node<'_>> {
@@ -304,6 +337,55 @@ pub(crate) fn exit_tail(block: Node<'_>) -> Option<Node<'_>> {
     block_tail(block).filter(|e| is_entries_after_value(*e))
 }
 
+/// Each expression that a function's body ends in, or a `return`'s value:
+/// the last ones of the blocks and branches inside `e`
+/// (`fn.contract.tail.branches`).
+pub(crate) fn each_last<'a>(e: Node<'a>, found: &mut impl FnMut(Node<'a>)) {
+    match e.kind() {
+        K::Block => {
+            if let Some(tail) = block_tail(e) {
+                each_last(tail, found);
+            }
+        }
+        K::ParenExpr => {
+            for inner in exprs(e) {
+                each_last(inner, found);
+            }
+        }
+        K::UsingExpr => {
+            if let Some(&body) = exprs(e).get(1) {
+                each_last(body, found);
+            }
+        }
+        K::IfExpr => {
+            let parts = e.children().filter(|c| !c.is_token());
+            for branch in parts.skip(1) {
+                each_last(branch, found);
+            }
+        }
+        K::MatchExpr => {
+            for arm in e.children().filter(|c| c.kind() == K::MatchArm) {
+                if let Some(body) = arm.children().filter(|c| is_expr(c.kind())).last() {
+                    each_last(body, found);
+                }
+            }
+        }
+        _ => found(e),
+    }
+}
+
+/// The operation whose outputs `let y # (..) = init;` names: `init`
+/// without the entries passed to it or parentheses around it, which make
+/// no difference (`fn.contract.explicit`).
+pub(crate) fn outermost_call(mut init: Node<'_>) -> Node<'_> {
+    while matches!(init.kind(), K::WithPerms | K::ParenExpr)
+        && let Some(inner) = first_expr(init)
+    {
+        init = inner;
+    }
+    init
+}
+
 /// The expression that ends a block and is its value, with no `;` after it.
 pub(crate) fn block_tail(block: Node<'_>) -> Option<Node<'_>> {
     let last = block.children().filter(|c| !c.is_token()).last()?;
@@ -372,6 +454,9 @@ pub struct Body {
     pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
+    /// The names a `let` gives to what a block or a form with branches hands
+    /// on (`fn.contract.tail`).
+    pub passed_names: Vec<PassedName>,
     /// Primitive operation and operand node, indexed by call.
     pub builtins: FastMap<u32, (BuiltinOp, u32)>,
     /// The logic fn each name of a `names!` is, by the name's node.
@@ -406,6 +491,64 @@ pub struct Body {
     /// The hidden types the body takes apart (`gen.any.destructure`), each
     /// a generic parameter after the signature's, by parameter index.
     pub opened: Vec<BodyOpened>,
+}
+
+/// An entry that an expression leaves in scope where it stands.
+#[derive(Clone, Copy)]
+struct Passed<'r> {
+    /// The call that gives it, the first where branches meet, and its
+    /// position in the callee's `gives`.
+    call: u32,
+    position: usize,
+    /// The file and node of its declaration.
+    entry: (u32, u32),
+    label: Option<&'r str>,
+    /// Whether it has left a form with branches.
+    merged: bool,
+    /// `None` for a proof, whose proposition elaboration knows.
+    ty: Option<Ty>,
+}
+
+/// Why an entry given inside a block or a form with branches does not leave
+/// it (`fn.contract.tail`).
+enum Stays<'r> {
+    Differ,
+    /// It is a place, or tells of one, whose access ends inside.
+    Place,
+    /// It is about this local, which ends inside.
+    Mentions(&'r str),
+}
+
+impl Stays<'_> {
+    /// The error of a `let` whose `#` list `list` names such an entry.
+    fn diagnostic(&self, list: Node<'_>) -> Diagnostic {
+        let (message, help) = match self {
+            Stays::Differ => (
+                "the branches do not give the same proofs or permissions, so a `let` cannot name them".to_owned(),
+                "name what a branch gives in a `let` inside the branch, and make it a part of the branch's value",
+            ),
+            Stays::Place => (
+                "a borrowed entry does not leave the block that it is given in".to_owned(),
+                "name it in a `let` inside the block, and use it there",
+            ),
+            Stays::Mentions(name) => (
+                format!("what this `let` names mentions `{name}`, which ends with the block"),
+                "declare that local before the block, or name the proof in a `let` inside the block",
+            ),
+        };
+        Diagnostic::new(codes::WRONG_COUNT, message, list.span(), "named here").help(help)
+    }
+}
+
+/// A name for an entry that the form at `form` hands on: the entry of the first path
+/// that reaches the form's end, by the call that gives it and its position
+/// in the callee's `gives`, and the declaring token.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct PassedName {
+    pub form: u32,
+    pub call: u32,
+    pub position: usize,
+    pub token: u32,
 }
 
 /// A hidden type a trait value pattern takes apart: the parameter
@@ -716,9 +859,9 @@ struct Fcx<'c, 'r> {
     /// Only this call receives the written evidence. Calls nested in
     /// its arguments still have to determine their own contract indices.
     contract_call: Option<(u32, Node<'r>)>,
-    /// The call whose outputs the `let` being checked names, kept for
-    /// [`Self::bind_given_outputs`].
-    named_call: Option<u32>,
+    /// The value whose outputs the `let` being checked names: the calls and
+    /// types in it are kept for [`Self::bind_given_outputs`].
+    named_value: Option<Span>,
     /// the iterator the `for` loop being checked steps (`ops.for.iter`)
     for_iterator: Option<Ty>,
     /// The place under assignment or an explicit exclusive loan.
@@ -735,6 +878,10 @@ struct Fcx<'c, 'r> {
     call_input_indices: FastMap<u32, Vec<usize>>,
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
     call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
+    /// Each call through a function pointer, with the parameters and entries
+    /// of the pointer's type.
+    pointer_calls: Vec<(u32, List)>,
+    passed_names: Vec<PassedName>,
     /// Set where [`Self::call_impls`] stops at a bound of an implementation
     /// that nothing meets, not at something it cannot represent.
     unmet: bool,
@@ -1059,9 +1206,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         fcx.check(body, Some(&Exp { ty, why }));
         return fcx.finish();
     }
-    if let Some(t) = exit_tail(body) {
-        fcx.return_tails.push(t.index());
-    }
+    fcx.push_return_tails(body);
     let ret = fcx.f.ret;
     fcx.body(body, ret, why);
     fcx.unused_locals(decl);
@@ -1129,7 +1274,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             calls: Vec::new(),
             call_values: FastMap::default(),
             contract_call: None,
-            named_call: None,
+            named_value: None,
             for_iterator: None,
             mutable_place: None,
             reference_fields: Vec::new(),
@@ -1138,6 +1283,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_input_indices: FastMap::default(),
             call_output_names: FastMap::default(),
             call_agreements: FastMap::default(),
+            passed_names: Vec::new(),
+            pointer_calls: Vec::new(),
             unmet: false,
             builtins: FastMap::default(),
             names: FastMap::default(),
@@ -1757,6 +1904,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let t = self.zonk(t);
                 self.mk(Kind::Lent(t, m))
             }
+            Kind::Entry(t, g) => {
+                let t = self.zonk(t);
+                self.mk(Kind::Entry(t, g))
+            }
             Kind::Adt(id, l) => {
                 let l = each(self, l);
                 self.mk(Kind::Adt(id, l))
@@ -1807,7 +1958,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::Associated(_, _, l, _)
             | Kind::Hidden(l, _)
             | Kind::Trait(_, l) => self.tys.list(l).iter().any(|t| self.occurs(v, *t)),
-            Kind::Slice(e) | Kind::HiddenValue(e) | Kind::Lent(e, _) => self.occurs(v, e),
+            Kind::Slice(e) | Kind::HiddenValue(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
+                self.occurs(v, e)
+            }
             Kind::Array(a, b) | Kind::Arrow(a, b) | Kind::Equal(a, b) => {
                 self.occurs(v, a) || self.occurs(v, b)
             }
@@ -2104,7 +2257,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
                     (0..store.len(l)).any(|i| contains(cx, store.at(l, i)))
                 }
-                Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => contains(cx, t),
+                Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
+                    contains(cx, t)
+                }
                 Kind::Arrow(a, b) => contains(cx, a) || contains(cx, b),
                 Kind::FnPtr(l, r, _) => {
                     (0..store.len(l)).any(|i| contains(cx, store.at(l, i))) || contains(cx, r)
@@ -2195,6 +2350,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Kind::FnPtr(l, self.equalities_applied(r), ext)
             }
             Kind::Lent(e, m) => Kind::Lent(self.equalities_applied(e), m),
+            Kind::Entry(e, m) => Kind::Entry(self.equalities_applied(e), m),
             _ => return t,
         };
         let out = self.mk(k);
@@ -2288,7 +2444,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Kind::FnPtr(x, a, e), Kind::FnPtr(y, b, f)) if e == f => {
                 self.unify_lists(x, y) && self.unify(a, b)
             }
-            (Kind::Lent(x, m), Kind::Lent(y, n)) if m == n => self.unify(x, y),
+            (Kind::Lent(x, m), Kind::Lent(y, n)) | (Kind::Entry(x, m), Kind::Entry(y, n))
+                if m == n =>
+            {
+                self.unify(x, y)
+            }
             (Kind::Associated(i, m, ..), Kind::Associated(j, n, ..)) if i == j && m == n => {
                 // Outputs are not injective: never infer a receiver or trait
                 // argument by unifying two associated results backwards.
@@ -2430,15 +2590,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::FnPtr(l, r, ext) => {
                 let ret = match self.kind(r) {
                     Kind::Tuple(u) if self.tys.list(u).is_empty() => String::new(),
-                    _ => format!(" -> {}", self.show_at(r, level)),
+                    _ => self.show_at(r, level),
                 };
                 let ext = if ext { "extern " } else { "" };
-                format!("{ext}fn({}){ret}", list(self, l).join(", "))
+                let shown = list(self, l);
+                crate::ty::pointer_text(ext, &self.tys, l, &shown, r, &ret)
             }
             Kind::Lent(t, m) => {
                 let amp = if m { "&mut " } else { "&" };
                 format!("{amp}{}", self.show_at(t, level))
             }
+            Kind::Entry(t, _) => self.show_at(t, level),
             Kind::Associated(id, member, l, own) => {
                 let tr = self.cx.reader.item(id);
                 let member = self
@@ -2684,7 +2846,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
                 self.tys.list(l).iter().any(|&t| self.contains_ty(t, part))
             }
-            Kind::Slice(e) | Kind::Lent(e, _) => self.contains_ty(e, part),
+            Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => self.contains_ty(e, part),
             Kind::Array(a, b) | Kind::Arrow(a, b) => {
                 self.contains_ty(a, part) || self.contains_ty(b, part)
             }
@@ -4373,6 +4535,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         self.any_witnesses();
+        self.pointer_entries_fungible();
         // Checking the body of a literal can discover another call with
         // its own literal. Visit those calls before freezing the call table
         // so the driver can lower the inner callback first. A named local
@@ -4896,6 +5059,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 calls,
                 implementations,
                 call_input_indices: self.call_input_indices,
+                passed_names: self.passed_names,
                 builtins: self.builtins,
                 names: self.names,
                 scopes: std::mem::take(&mut scopes),
@@ -5633,7 +5797,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             t = self.error_ty();
         }
 
-        if self.cx.locals {
+        if self.keeps(n) {
             self.exprs.push((n.index(), t));
         }
         t
@@ -5680,7 +5844,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .list(args)
                     .iter()
                     .any(|&t| escapes(f, t, destination, returning)),
-                Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => {
+                Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
                     escapes(f, t, destination, returning)
                 }
                 Kind::Arrow(a, b) => {
@@ -6316,7 +6480,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 why: self.why(span, Reason::Annotated),
             });
             if s.child(K::PermBinds).is_some() {
-                self.named_call = init.map(|e| Self::outermost_call(e).index());
+                self.named_value = init.map(Node::span);
             }
             let ty = match init {
                 Some(e) => self.check(e, exp.as_ref()),
@@ -6417,18 +6581,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if diverges { self.never() } else { self.unit() }
     }
 
-    /// The operation whose outputs `let y # (..) = init;` names: `init`
-    /// without the entries passed to it or parentheses around it, which make
-    /// no difference (`fn.contract.explicit`).
-    fn outermost_call(mut init: Node<'r>) -> Node<'r> {
-        while matches!(init.kind(), K::WithPerms | K::ParenExpr)
-            && let Some(inner) = first_expr(init)
-        {
-            init = inner;
-        }
-        init
-    }
-
     /// What the outermost form of `e` is called, if it is no operation: a
     /// `let` with `#` has nothing to name there, whatever a call inside it
     /// gives (`fn.contract.explicit`, `values.place.fresh.known`).
@@ -6440,15 +6592,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::TupleExpr => "a tuple",
             K::ArrayExpr | K::RepeatExpr => "an array",
             K::StructExpr => "a struct value",
-            K::Block => "a block",
-            K::IfExpr => "an `if`",
-            K::MatchExpr => "a `match`",
             _ => return None,
         })
     }
 
     fn bind_given_outputs(&mut self, list: Node<'r>, init: Node<'r>) {
-        let call = Self::outermost_call(init);
+        let call = outermost_call(init);
+        if matches!(
+            call.kind(),
+            K::Block | K::IfExpr | K::MatchExpr | K::UsingExpr
+        ) {
+            return self.bind_passed_on(list, call);
+        }
+        if let Some(gives) = self.given_by_pointer(call) {
+            let name = first_expr(call).map_or("", |f| f.text(self.text));
+            return self.bind_pointer_outputs(list, name, &gives);
+        }
         let Some((target, types)) = self
             .calls
             .iter()
@@ -6543,6 +6702,288 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 local.origin = Origin::ContractPermission;
             }
         }
+    }
+
+    /// Note each `v # (..)` that returns from the function where `e` does.
+    fn push_return_tails(&mut self, e: Node<'r>) {
+        each_last(e, &mut |v| {
+            if is_entries_after_value(v) {
+                self.return_tails.push(v.index());
+            }
+        });
+    }
+
+    /// `let y # (a, b) = form;` where `form` is a block or has branches: the
+    /// names stand for the entries it hands on, in the order in which the
+    /// first path that reaches its end gives them (`fn.contract.tail`).
+    fn bind_passed_on(&mut self, list: Node<'r>, form: Node<'r>) {
+        let owner = match form.kind() {
+            K::Block => "this block",
+            K::IfExpr => "this `if`",
+            K::MatchExpr => "this `match`",
+            _ => "this `using`",
+        };
+        let mut stays = None;
+        let entries = self.passed_on(form, &mut stays);
+        let labels: Vec<_> = entries.iter().map(|e| e.label).collect();
+        let names: Vec<Option<Node<'r>>> = match list.child(K::NamedPerms) {
+            Some(named) => {
+                let Some(slots) = self.entry_labels(named, &labels, owner, codes::NO_ENTRY) else {
+                    return;
+                };
+                slots
+                    .into_iter()
+                    .map(|entry| {
+                        let names = entry?.children().filter(|n| n.kind() == K::Ident);
+                        names.into_iter().nth(1)
+                    })
+                    .collect()
+            }
+            None => list
+                .children()
+                .filter(|n| matches!(n.kind(), K::Ident | K::Underscore))
+                .map(|n| (n.kind() == K::Ident).then_some(n))
+                .collect(),
+        };
+        if names.len() > entries.len() {
+            if let Some(why) = stays {
+                self.report(why.diagnostic(list));
+            } else {
+                self.extra_output_names(list, owner, names.len(), entries.len());
+            }
+            return;
+        }
+        for (entry, name) in entries.into_iter().zip(names) {
+            let Some(name) = name else { continue };
+            let Some(ty) = entry.ty else {
+                let proof = self.mk(Kind::Proof);
+                self.bind(name, proof, false, Mode::Val);
+                // with one way through the form, the call itself names it
+                if !entry.merged {
+                    let names = self.call_output_names.entry(entry.call).or_default();
+                    names.push((entry.position, name.index()));
+                    continue;
+                }
+                self.passed_names.push(PassedName {
+                    form: form.index(),
+                    call: entry.call,
+                    position: entry.position,
+                    token: name.index(),
+                });
+                continue;
+            };
+            self.bind(name, ty, false, Mode::Val);
+            if let Some(local) = self.locals.get_mut(&name.index()) {
+                local.origin = Origin::ContractPermission;
+            }
+            self.passed_names.push(PassedName {
+                form: form.index(),
+                call: entry.call,
+                position: entry.position,
+                token: name.index(),
+            });
+        }
+    }
+
+    /// The entries that `e` leaves in scope where it stands: what a call
+    /// gives, and what the last expression of a block or of each branch
+    /// does. Proofs and other entries leave the branches apart, each list
+    /// where every branch that reaches its end gives the same one
+    /// (`fn.contract.tail.branches`); `stays` tells
+    /// why one did not leave.
+    fn passed_on(&mut self, e: Node<'r>, stays: &mut Option<Stays<'r>>) -> Vec<Passed<'r>> {
+        let e = outermost_call(e);
+        let branches: Vec<Node<'r>> = match e.kind() {
+            K::Block => {
+                let last = e.children().filter(|c| !c.is_token()).last();
+                let tail = match last {
+                    Some(s) if s.kind() == K::ExprStmt => {
+                        let semi = s.children().any(|c| c.kind() == K::Semi);
+                        first_expr(s).filter(|_| !semi)
+                    }
+                    s => s.filter(|s| is_expr(s.kind())),
+                };
+                let Some(tail) = tail else {
+                    return Vec::new();
+                };
+                return self.leaving(e, tail, stays);
+            }
+            K::UsingExpr => {
+                return match exprs(e).get(1) {
+                    Some(&body) => self.leaving(e, body, stays),
+                    None => Vec::new(),
+                };
+            }
+            K::IfExpr => match e.children().filter(|c| !c.is_token()).collect::<Vec<_>>()[..] {
+                [_, then, els] => vec![then, els],
+                _ => return Vec::new(),
+            },
+            K::MatchExpr => e
+                .children()
+                .filter(|c| c.kind() == K::MatchArm)
+                .filter_map(|arm| arm.children().filter(|c| is_expr(c.kind())).last())
+                .collect(),
+            _ => return self.given_by_call(e, stays),
+        };
+        let mut lists = Vec::with_capacity(branches.len());
+        for b in branches {
+            let at = b.index();
+            let ends = !self
+                .exprs
+                .iter()
+                .rev()
+                .find(|(n, _)| *n == at)
+                .is_some_and(|&(_, t)| matches!(self.kind(t), Kind::Never));
+            if ends {
+                lists.push(self.passed_on(b, stays));
+            }
+        }
+        let mut lists = lists.into_iter();
+        let Some(mut first) = lists.next() else {
+            return Vec::new();
+        };
+        for p in &mut first {
+            p.merged = true;
+        }
+        for other in lists {
+            for proofs in [true, false] {
+                let of = |list: &[Passed<'r>]| -> Vec<Passed<'r>> {
+                    let part = list.iter().filter(|p| p.ty.is_none() == proofs);
+                    part.copied().collect()
+                };
+                let (ours, theirs) = (of(&first), of(&other));
+                let same = ours.len() == theirs.len()
+                    && ours.iter().zip(&theirs).all(|(a, b)| match (a.ty, b.ty) {
+                        (Some(s), Some(t)) => self.resolved_type(s) == self.resolved_type(t),
+                        _ => a.entry == b.entry,
+                    });
+                if !same {
+                    *stays = Some(Stays::Differ);
+                    first.retain(|p| p.ty.is_none() != proofs);
+                }
+            }
+        }
+        first
+    }
+
+    /// What `last`, the last expression of the block or `using` at `form`,
+    /// leaves outside it: not a proof about a local that ends there.
+    fn leaving(
+        &mut self,
+        form: Node<'r>,
+        last: Node<'r>,
+        stays: &mut Option<Stays<'r>>,
+    ) -> Vec<Passed<'r>> {
+        let mut list = self.passed_on(last, stays);
+        list.retain(|p| {
+            let ended = (p.ty.is_none())
+                .then(|| self.mentions_local_of(form, p))
+                .flatten();
+            if let Some(name) = ended {
+                *stays = Some(Stays::Mentions(name));
+            }
+            ended.is_none()
+        });
+        list
+    }
+
+    /// The local declared inside `form` that the proof `p` is about: the
+    /// argument of its call for a parameter that the proof mentions.
+    fn mentions_local_of(&self, form: Node<'r>, p: &Passed<'r>) -> Option<&'r str> {
+        let call = self.cx.reader.node(self.file, p.call);
+        let (_, target, _) = self.calls.iter().rev().find(|c| c.0 == p.call)?;
+        let function = &self.cx.sigs.fns[target.0 as usize];
+        let entry = self.cx.reader.node(FileId(p.entry.0), p.entry.1);
+        let mut arguments: Vec<Node<'r>> = Vec::new();
+        if call.kind() == K::MethodCall {
+            arguments.extend(first_expr(call));
+        }
+        if let Some(list) = call.child(K::Args) {
+            arguments.extend(exprs(list));
+        }
+        let mut about: Vec<u32> = Vec::new();
+        let mut inside = vec![entry];
+        while let Some(n) = inside.pop() {
+            if let Some(Def::Local(l)) = self.cx.reader.def(function.file, n.index()) {
+                about.push(l.decl);
+            }
+            inside.extend(n.children());
+        }
+        let text = self.cx.reader.text(self.file);
+        (function.params.iter().zip(arguments))
+            .filter(|(param, _)| about.contains(&param.decl))
+            .find_map(|(_, mut argument)| {
+                while matches!(argument.kind(), K::RefExpr | K::ParenExpr | K::FieldExpr) {
+                    argument = first_expr(argument)?;
+                }
+                let name = last_segment(argument)?;
+                let Some(Def::Local(l)) = self.cx.reader.def(self.file, name.index()) else {
+                    return None;
+                };
+                let declared = self.cx.reader.node(self.file, l.decl).span();
+                let form = form.span();
+                (form.start <= declared.start && declared.end <= form.end).then(|| name.text(text))
+            })
+    }
+
+    /// The entries the call `e` gives when it returns.
+    fn given_by_call(&mut self, e: Node<'r>, stays: &mut Option<Stays<'r>>) -> Vec<Passed<'r>> {
+        if let Some(gives) = self.given_by_pointer(e) {
+            let passed = |(position, ty): (usize, Ty)| {
+                let ty = Some(ty).filter(|&t| self.tys.kind(t) != Kind::Proof);
+                Passed {
+                    call: e.index(),
+                    position,
+                    entry: (self.file.0, e.index()),
+                    label: None,
+                    merged: false,
+                    ty,
+                }
+            };
+            return gives.into_iter().enumerate().map(passed).collect();
+        }
+        let found = self.calls.iter().rev().find(|c| c.0 == e.index());
+        let Some((target, types)) = found.map(|(_, f, types)| (*f, types.clone())) else {
+            return Vec::new();
+        };
+        let sigs = self.cx.sigs;
+        let function = &sigs.fns[target.0 as usize];
+        let declaration = self.cx.reader.node(function.file, function.node);
+        let text = self.cx.reader.text(function.file);
+        let entries: Vec<_> = crate::items::contract_entries(declaration, K::Gives)
+            .enumerate()
+            .collect();
+        let mut out = Vec::new();
+        for (position, entry) in entries {
+            // an accessor's entries come with the place, whose access ends
+            // inside the form
+            if function.ret_mode != Mode::Val {
+                *stays = Some(Stays::Place);
+                break;
+            }
+            let ty = if entry.child(K::ProofType).is_some() {
+                None
+            } else {
+                let mut outputs = function.permission_outputs();
+                let Some((_, output)) = outputs.find(|(_, o)| o.position == position) else {
+                    continue;
+                };
+                if output.mode != Mode::Val {
+                    *stays = Some(Stays::Place);
+                    continue;
+                }
+                Some(self.tys.subst(output.ty, &types))
+            };
+            out.push(Passed {
+                call: e.index(),
+                position,
+                entry: (function.file.0, entry.index()),
+                label: entry.child(K::Ident).map(|name| name.text(text)),
+                merged: false,
+                ty,
+            });
+        }
+        out
     }
 
     /// The `count` named results of the call that the binding around `list`
@@ -7091,7 +7532,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.check_yielded_place(n, self.f.ret_mode == Mode::Mut);
         }
-        if self.cx.locals {
+        if self.keeps(n) {
             self.exprs.push((n.index(), t));
         }
         if self.by_operands {
@@ -7333,9 +7774,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // lowering. Only an ordinary function item can survive elaboration.
             K::ClosureExpr
                 if let Some(e) = exp
-                    && let Kind::FnPtr(params, ..) = self.kind(self.shallow(e.ty)) =>
+                    && let Kind::FnPtr(list, ..) = self.kind(self.shallow(e.ty)) =>
             {
-                let given = self.tys.list(params).len();
+                let given = self.pointer_contract(list).params.len();
                 if let Some(mut d) = self.closure_count(n, given) {
                     if let Some(why) = &e.why {
                         let text = why.reason.text(&self.show(e.ty));
@@ -7343,6 +7784,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     self.report(d);
                 }
+                self.closure_as_pointer(n, list, e.ty);
                 e.ty
             }
             // Only a closure type, a trait with one method or a function
@@ -7635,17 +8077,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a bare name written as an index term, `A::Bound<p>`
             K::PathExpr | K::PathType => self.path_value(n),
             // An exit snapshot is in scope only in the function's
-            // postcondition (fn.contract.final). A loop's own gives
-            // block cannot introduce a function exit value.
+            // postcondition (fn.contract.final): its `gives` block, or a
+            // proof in its result. A loop's own gives block cannot
+            // introduce a function exit value.
             K::FinalExpr => {
                 let Some(e) = first_expr(n) else {
                     return self.unknown();
                 };
                 let ty = self.check(e, None);
                 let decl = self.cx.reader.node(self.sig.file, self.sig.node);
-                let at_exit = decl.child(K::Gives).is_some_and(|g| {
-                    g.span().start <= n.span().start && n.span().end <= g.span().end
-                });
+                let at_exit = decl
+                    .child(K::Gives)
+                    .into_iter()
+                    .chain(result_proofs(decl))
+                    .any(|stated| {
+                        stated.span().start <= n.span().start && n.span().end <= stated.span().end
+                    });
                 let local = last_segment(e)
                     .and_then(|seg| self.cx.reader.def(self.file, seg.index()))
                     .and_then(|def| match def {
@@ -7661,7 +8108,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         codes::WRONG_MODE,
                         "`final!` requires an exclusive borrow in a function postcondition",
                         n.span(),
-                        "only available in `gives` for an exclusive borrow",
+                        "only available in `gives`, or in a proof the function returns, for an exclusive borrow",
                     ));
                 }
                 ty
@@ -7846,9 +8293,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 match first_expr(n) {
                     Some(v) => {
                         self.result = true;
-                        if is_entries_after_value(v) {
-                            self.return_tails.push(v.index());
-                        }
+                        self.push_return_tails(v);
                         self.check(v, Some(&exp));
                     }
                     None => {
@@ -7899,6 +8344,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             );
                             self.record_input_indices(e, signature, &types);
                         }
+                    } else if let Some(needs) = self.needs_of_pointer(e) {
+                        let name = first_expr(e).map_or("", |f| f.text(self.text));
+                        self.check_pointer_entries(n, name, &needs);
                     }
                     return t;
                 }
@@ -7974,11 +8422,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         matches!(self.kind(t), Kind::Unknown | Kind::Error)
     }
 
+    /// Whether the type of `n`, and the call it is, are kept.
+    fn keeps(&self, n: Node<'r>) -> bool {
+        self.cx.locals
+            || (self.named_value.as_ref())
+                .is_some_and(|v| v.start <= n.span().start && n.span().end <= v.end)
+    }
+
     /// The call of `Try`'s member `name` at `carrier` that `key` makes,
     /// kept for elaboration (`ops.try`, `ops.try.block`), and what it
     /// returns.
     fn try_call(&mut self, key: Node<'r>, name: &str, carrier: Ty) -> Option<Ty> {
-        if !self.cx.locals && self.named_call != Some(key.index()) {
+        if !self.keeps(key) {
             return None;
         }
         let id = self.cx.reader.std().lang_item("try")?;
@@ -9052,7 +9507,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
                 tys.list(l).iter().any(|&t| Self::fixes(tys, t, i))
             }
-            Kind::Slice(e) | Kind::Lent(e, _) => Self::fixes(tys, e, i),
+            Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => Self::fixes(tys, e, i),
             Kind::Array(a, b) | Kind::Arrow(a, b) => {
                 Self::fixes(tys, a, i) || Self::fixes(tys, b, i)
             }
@@ -9202,7 +9657,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.qualified_call(n, callee, &args);
         }
         if callee.kind() != K::PathExpr {
-            return self.call_value(callee, callee, &args);
+            return self.call_value(n, callee, callee, &args);
         }
         let names = segments(callee);
         let Some(last) = names.last().copied() else {
@@ -9264,7 +9719,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.unchecked_args(&args);
                         self.error_ty()
                     }
-                    _ => self.call_value(callee, last, &args),
+                    _ => self.call_value(n, callee, last, &args),
                 }
             }
             Some(Def::Variant(id, i)) => {
@@ -9592,7 +10047,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 self.unchecked_args(&args)
             }
-            _ => self.call_value(callee, last, &args),
+            _ => self.call_value(n, callee, last, &args),
         }
     }
 
@@ -10007,7 +10462,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn call_value(&mut self, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
+    fn call_value(&mut self, n: Node<'r>, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
         let t = self.check(callee, None);
         // a parameter of a proof closure, written without its type, is a
         // hypothesis where it is applied: a function would need its type
@@ -10076,7 +10531,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return f;
         }
         if let Kind::FnPtr(params, ret, ext) = self.kind(self.shallow(t)) {
-            return self.call_pointer(callee, at, args, (params, ret, ext));
+            return self.call_pointer(n, at, args, (params, ret, ext));
         }
         if matches!(
             self.tys.kind(t),
@@ -10524,7 +10979,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else if self
             .contract_call
             .is_some_and(|(call, _)| call == n.index())
-            || self.named_call == Some(n.index())
+            || self.keeps(n)
         {
             // `f(..) # (..)`: its contract arguments are checked against it,
             // and the names of `let y # (..) = f(..)`
@@ -11042,7 +11497,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .flat_map(|l| tys.list(l))
                 .any(|&t| Self::mentions(tys, t, named)),
             Kind::Array(e, n) => Self::mentions(tys, e, named) || Self::mentions(tys, n, named),
-            Kind::Slice(e) | Kind::Lent(e, _) => Self::mentions(tys, e, named),
+            Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => Self::mentions(tys, e, named),
             _ => false,
         }
     }
@@ -12898,7 +13353,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::LocalTerm(_) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
             // function pointers are not compared (`fn.pointer.limits`)
-            Kind::FnPtr(..) | Kind::Lent(..) => false,
+            Kind::FnPtr(..) | Kind::Lent(..) | Kind::Entry(..) => false,
             // a trait value implements no comparison (`gen.any.no-impl`)
             Kind::Any(..)
             | Kind::Hidden(..)
@@ -13998,9 +14453,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.open_names(p, out);
                 }
             }
-            Kind::Array(e, _) | Kind::Slice(e) | Kind::HiddenValue(e) | Kind::Lent(e, _) => {
-                self.open_names(e, out)
-            }
+            Kind::Array(e, _)
+            | Kind::Slice(e)
+            | Kind::HiddenValue(e)
+            | Kind::Lent(e, _)
+            | Kind::Entry(e, _) => self.open_names(e, out),
             Kind::Arrow(a, b) | Kind::Equal(a, b) => {
                 self.open_names(a, out);
                 self.open_names(b, out);
@@ -15268,14 +15725,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(d);
             return self.error_ty();
         }
+        let unsaid = self.unsaid_contract(f, decl);
         let why = if f.logic {
             Some("is a logic function")
         } else if f.owner.is_some() || f.trait_owner.is_some() {
             Some("is a member, and only a function declared on its own gives an address here")
-        } else if decl.child(K::Needs).is_some() {
-            Some("has a needs block")
-        } else if decl.child(K::Gives).is_some() {
-            Some("has a gives block")
+        } else if ext && (decl.child(K::Needs).is_some() || decl.child(K::Gives).is_some()) {
+            Some("has a `needs` or a `gives`, and an `extern fn` pointer has none")
         } else if f.ret_mode != Mode::Val {
             Some("returns a place, not a value")
         } else if f.generics.iter().any(|g| g.kind != GenericKind::Type) {
@@ -15300,7 +15756,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             Some("names a logical result, which a pointer has no place for")
         } else {
-            None
+            unsaid.as_deref()
         };
         if let Some(why) = why {
             let d = Diagnostic::new(
@@ -15309,8 +15765,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 last.span(),
                 "its address is taken here",
             )
-            .note("a function pointer has no contract, so a call through it could not meet one")
-            .help("pass a function with no contract, or call this one directly");
+            .note("a function pointer type has the modes and types of the parameters, the result and the entries, and nothing else")
+            .help("call this function directly, or pass one that calls it");
             let d = self.point(d, f.file, f.name_span, "declared here".to_string());
             self.report(d);
             return self.error_ty();
@@ -15327,9 +15783,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Mode::Mut => self.mk(Kind::Lent(ty, true)),
             });
         }
+        params.extend(self.contract_parts(f, decl, &targs));
         let l = self.tys.mk_list(&params);
         let ret = self.tys.subst(f.ret, &targs);
         let t = self.mk(Kind::FnPtr(l, ret, ext));
+        if self.other_contract(last.span(), f, t, exp.ty) {
+            return t;
+        }
         self.expect(n, t, Some(exp));
         // the use's generic arguments and what meets their bounds, for
         // the stages after this one, as for a call
@@ -15341,10 +15801,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// arguments at the parameters' types and modes, and the result.
     fn call_pointer(
         &mut self,
+        n: Node<'r>,
         callee: Node<'r>,
-        at: Node<'r>,
         args: &[Node<'r>],
-        (params, ret, ext): (List, Ty, bool),
+        (list, ret, ext): (List, Ty, bool),
     ) -> Ty {
         if self.logic {
             self.report(
@@ -15354,7 +15814,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     callee.span(),
                     "called here",
                 )
-                .note("a function pointer has no contract and no model, so the logic knows nothing of what it returns"),
+                .note("a function pointer has no model, so the logic knows nothing of what it returns"),
             );
             self.unchecked_args(args);
             return self.error_ty();
@@ -15379,8 +15839,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .help("call it inside a function declared `trusted \"..\"`"),
             );
         }
-        let params = self.tys.list(params).to_vec();
-        let name = at.text(self.text).to_string();
+        self.pointer_calls.push((n.index(), list));
+        let params = self.pointer_contract(list).params;
+        let name = callee.text(self.text).to_string();
         if args.len() != params.len() {
             let given = args.len();
             self.report(Diagnostic::new(
@@ -15397,11 +15858,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let span = callee.span();
         for (&a, &p) in args.iter().zip(&params) {
-            let (mode, ty) = match self.kind(p) {
-                Kind::Lent(t, true) => (Mode::Mut, t),
-                Kind::Lent(t, false) => (Mode::Shr, t),
-                _ => (Mode::Val, p),
-            };
+            let (mode, ty) = self.lent(p);
             self.check_parameter_argument(a, &name, ("", mode, ty, span, self.file));
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());

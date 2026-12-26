@@ -1027,6 +1027,31 @@ pub fn sum() -> u32 {
 }
 #[test] fn values() -> Result<(), u32> { Err(sum()) }
 ";
+    // How much `outer` uses of its type parameter is said in `inner`.
+    const SIZES: &str = "
+use foundation::mem::layout_size;
+pub logic fn inner<T>(n: Nat) -> Prop { n === n }
+pub logic fn outer<T>(n: Nat) -> Prop { inner<T>(n) }
+pub fn told<T>(n: u32) -> u32 needs(@(outer<T>(0))) { n }
+pub fn passed<T>(n: u32) -> u32 needs(@(outer<T>(0))) { told<T>(n) }
+";
+    const SIZED: &str = "n === layout_size<T>() }";
+    const WHOLE: &str = "forall |x: Snap<T>| x === x }";
+    // `Item` holds itself in a way that proofs cannot follow, or does not,
+    // and so does what holds one.
+    const ITEMS: &str = "
+use std::boxed::Box;
+#[derive(!Discard)]
+pub struct Item { pub n: u32, pub next: [Option<Box<u32, Malloc>>; 2] }
+#[derive(!Discard)]
+pub struct Held { pub item: Item }
+pub fn keep(h: Held) -> Held { h }
+";
+    const TOLD: &str = "keep(h: Held) -> (r: Held) gives(@(r === h)) {";
+    const MORE: &str = "#[derive(!Discard)]
+pub struct More { pub held: Held }
+pub fn more(m: More) -> (r: More) gives(@(r === m)) { m }
+pub fn keep";
     const FACT: (&str, &str) = ("= 9;", "= 9; prove!(h.value === 9);");
     let lead = [("OWN", OWN), ("LENT", LENT), ("BACK", BACK)]
         .iter()
@@ -1078,18 +1103,38 @@ pub fn sum() -> u32 {
         ("uses", FACT.1, FACT.0, false),
         ("lead", CLOSED, &back, true),
         ("lead", "p.value === v", "v === p.value", true),
+        ("sizes", "n === n }", SIZED, true),
+        ("sizes", SIZED, WHOLE, true),
+        ("sizes", WHOLE, "n === n }", true),
+        ("items", "Box<u32", "Box<Item", true),
+        ("items", "keep(h: Held) -> Held {", TOLD, false),
+        ("items", TOLD, "keep(h: Held) -> Held {", true),
+        ("items", "pub fn keep", MORE, false),
+        ("items", "Box<Item", "Box<u32", true),
+        ("items", "Box<u32", "Box<Item", false),
+        ("items", "Box<Item", "Box<u32", true),
+        (
+            "values",
+            "BOTH: (u32, u32) = (5, 60)",
+            "BOTH: (u32, u32) = (5 + 1, 60)",
+            true,
+        ),
+        ("values", "(8, 90)", "(8, 45 * 2)", true),
     ];
     let warm = directory("constants-live");
     let cold = directory("constants-alone");
     let mut files = [
         (
             "lib",
-            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\n".to_owned(),
+            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\n"
+                .to_owned(),
         ),
         ("values", VALUES.to_owned()),
         ("counts", COUNTS.to_owned()),
         ("lead", lead),
         ("uses", USES.to_owned()),
+        ("sizes", SIZES.to_owned()),
+        ("items", ITEMS.to_owned()),
     ];
     let write = |root: &Path, files: &[(&str, String)]| {
         fs::create_dir_all(root.join("src")).unwrap();

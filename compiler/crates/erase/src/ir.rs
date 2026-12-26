@@ -589,6 +589,8 @@ pub enum Value {
     SlotMark,
     Array(Vec<Operand>),
     ArrayRepeat(Operand),
+    /// The elements between two positions of an array or a slice, or of the
+    /// cells from a held pointer on, as a slice.
     Range(Place, Index, Index),
     Len(Place, u32),
     CallPtr(Operand, Vec<Arg>),

@@ -2135,6 +2135,9 @@ pub struct Kernel<'p> {
     /// What the proof search found for the hole it is at, `None` between
     /// holes ([`Kernel::keeping_found`]). No judgement reads it.
     found: RefCell<Option<Found>>,
+    /// What the proof search keeps from one goal to the next
+    /// ([`Kernel::keeping`]). No judgement reads it.
+    kept: RefCell<Kept>,
     /// What the types met so far are in the logic.
     types: Known,
     scope: Vec<TyParam>,
@@ -2307,6 +2310,15 @@ pub struct EnumAt<'t> {
 /// What a proof search found for each goal it asked for, by the scope it
 /// asked in: a proof, or that it has none.
 type Found = crate::intern::FxMap<Rc<[(String, LogicalTy)]>, crate::intern::FxMap<Tm, Option<Tm>>>;
+
+/// What a proof search keeps between goals, as the type it chose, and the
+/// type parameters that the goals were under.
+#[derive(Default)]
+struct Kept {
+    scope: Vec<TyParam>,
+    by_search: Option<Box<dyn std::any::Any>>,
+}
+
 /// The snapshots of the scalar constants met so far, each built once in the
 /// store numbered `store`. An integer or a `char` carries the proof that it
 /// is in range, which is large next to the constant it is for, and the same
@@ -2371,6 +2383,7 @@ impl<'p> Shared<'_, 'p> {
             tele: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
+            kept: RefCell::default(),
             types: Known::default(),
             scope: vec![],
         }
@@ -3502,11 +3515,13 @@ impl<'p> Impls<'p, '_> {
 
     /// An associated snapshot may mention an implementation parameter, one
     /// of `params`, or an associated type of one, by its snapshot type,
-    /// model type, model function or layout, even when the trait has no
-    /// indices. Instantiate those variables in both the requirements and
-    /// the outputs of an implementation (`Kernel.bindingTerms`). `evs` is
+    /// model type, model function or layout, or a bound's dictionary, even
+    /// when the trait has no indices. Instantiate those variables in both the
+    /// requirements and the outputs of an implementation
+    /// (`Kernel.bindingTerms`). `evs` is
     /// the evidence of each parameter's bounds, by which its associated
-    /// types are read; `indices` has the terms of the const parameters.
+    /// types and dictionaries are read; `indices` has the terms of the const
+    /// parameters.
     fn binding_terms<'a>(
         &self,
         st: &mut Store,
@@ -3523,6 +3538,7 @@ impl<'p> Impls<'p, '_> {
         };
         // an associated type with logical parameters is a function of them
         let mut variables: Vec<(Name, Ty, Vec<Ty>)> = vec![];
+        let mut dicts: Vec<(String, super::Ev)> = vec![];
         for (a, t) in types {
             if matches!(t, Ty::Const { .. }) {
                 continue;
@@ -3542,6 +3558,12 @@ impl<'p> Impls<'p, '_> {
                 let b = formal.subst(types);
                 let es = lookup(evs, a.as_str()).map_or(&[][..], |es| es);
                 let e = self.slot_ev(st, q, es, &formal);
+                let dict = dict_name(a, &key);
+                if let Some(e) = &e
+                    && mentions(st, &|x| x == dict)
+                {
+                    dicts.push((dict, e.clone()));
+                }
                 let traits = &self.program.traits;
                 let assocs = traits.iter().find(|tr| tr.name == b.r#trait);
                 for (tr, n) in assocs
@@ -3564,6 +3586,12 @@ impl<'p> Impls<'p, '_> {
         }
         let mut terms = indices.to_vec();
         let mut shapes = None;
+        for (dict, e) in dicts {
+            let k = shapes.get_or_insert_with(|| self.shapes());
+            if let Some(w) = k.ev_dict(st, Walk::TOP, &e) {
+                terms.push((dict, w));
+            }
+        }
         for (variable, t, over) in &variables {
             // what the variable's type gives each of its logical variables
             // (`type_var_context`, `Kernel::type_terms`)
@@ -3578,20 +3606,7 @@ impl<'p> Impls<'p, '_> {
                 if !mentions(st, &|x| x == name) {
                     continue;
                 }
-                // Shape construction uses the program and scope only. It
-                // must not admit the program as part of resolving a trait.
-                let k = shapes.get_or_insert_with(|| {
-                    Kernel::from_admission(
-                        self.program,
-                        Err(Unadmitted {
-                            decl: String::new(),
-                            why: "shape calculation only".into(),
-                            binding: None,
-                        }),
-                        Functions::retained(self.program, Default::default()),
-                    )
-                    .scoped(self.scope.to_vec())
-                });
+                let k = shapes.get_or_insert_with(|| self.shapes());
                 let term = term(k, st, t);
                 let term = over.iter().rev().fold(term, |body, u| {
                     let domain = k.model_image(st, u);
@@ -3601,6 +3616,22 @@ impl<'p> Impls<'p, '_> {
             }
         }
         terms
+    }
+
+    /// A kernel for the shapes of types, which take the program and the scope
+    /// only: resolving a trait must not admit the program.
+    fn shapes(&self) -> Kernel<'p> {
+        let unadmitted = Unadmitted {
+            decl: String::new(),
+            why: "shape calculation only".into(),
+            binding: None,
+        };
+        Kernel::from_admission(
+            self.program,
+            Err(unadmitted),
+            Functions::retained(self.program, Default::default()),
+        )
+        .scoped(self.scope.to_vec())
     }
 
     /// The bound `bound recv k via` stands for: the `k`-th bound of the
@@ -4502,6 +4533,7 @@ impl<'p> Admission<'p> {
     /// Admit an inductive type that waited, once the definitions it names
     /// are admitted (`core.syntax.decls`).
     pub fn admit_inductive(&mut self, st: &mut Store, i: Inductive) -> Result<(), Unadmitted> {
+        self.0.kept.take();
         self.0
             .with_env(st, |env| env.admit_inductive(i))
             .map_err(Unadmitted::inductive)
@@ -4521,6 +4553,7 @@ impl<'p> Admission<'p> {
         st: &mut Store,
         d: Definition,
     ) -> Result<(), Unadmitted> {
+        self.0.kept.take();
         match &mut *self.0.env.borrow_mut() {
             Ok(env) => env.with_store(st, |env| admit_definition(env, &d)),
             Err(e) => Err(Unadmitted::definition(&d.name, e.why.clone(), None)),
@@ -4549,6 +4582,7 @@ impl<'p> Admission<'p> {
             env.end_trial();
         }
         *self.0.tele.borrow_mut() = Telescope::default();
+        self.0.kept.take();
         made
     }
 
@@ -4566,6 +4600,7 @@ impl<'p> Admission<'p> {
         st: &mut Store,
         definition: &Certified,
     ) -> Result<(), Unadmitted> {
+        self.0.kept.take();
         match &mut *self.0.env.borrow_mut() {
             Ok(env) => env.with_store(st, |env| {
                 env.admit_certified(definition)
@@ -4655,6 +4690,7 @@ impl<'p> Kernel<'p> {
             tele: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
+            kept: RefCell::default(),
             types: Known::default(),
             scope: vec![],
         }
@@ -4742,6 +4778,7 @@ impl<'p> Kernel<'p> {
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
             found: RefCell::default(),
+            kept: RefCell::default(),
             types: self.types.rescoped(),
             scope,
         }
@@ -4762,6 +4799,23 @@ impl<'p> Kernel<'p> {
         let before = self.found.replace(Some(Found::default()));
         let out = search();
         self.found.replace(before);
+        out
+    }
+
+    /// `search` with what it kept the last time, or with a new `T`: that goes
+    /// when a definition is admitted, and under other type parameters.
+    pub fn keeping<T: Default + 'static, R>(&self, search: impl FnOnce(&mut T) -> R) -> R {
+        let kept = self.kept.take();
+        let same = kept.scope == self.scope;
+        let by_search = kept.by_search.filter(|_| same);
+        let mut mine: Box<T> = by_search
+            .and_then(|kept| kept.downcast().ok())
+            .unwrap_or_default();
+        let out = search(&mut mine);
+        self.kept.replace(Kept {
+            scope: if same { kept.scope } else { self.scope.clone() },
+            by_search: Some(mine),
+        });
         out
     }
 

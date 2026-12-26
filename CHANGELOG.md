@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### Parts of registers and addresses as arguments (RFC 0153, accepted, not built)
+
+- The core gets a form for `rcx.u32()` as an input of an instruction, and for the address that `lea` takes
+  ([chapter 153](spec/153-proposed-asm-parts.md)). The text of an instruction names a part as `{d:32}`.
+
 ### Memory behind a borrow in asm code (RFC 0149, accepted, not built)
 
 - `p.addr()` is the virtual address of a pointer, a `u64` (`mem.addr`). The pair of allocation and offset
@@ -14,12 +19,31 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### C allocators named by types (RFC 0143, accepted, not built)
+
+- `AllocId::of<T>()` replaces `AllocId::named(k)`, so two packages can't name
+  one allocator by accident.
+- `Vec::push` and `Box::new` return a `Result`, over every allocator, and
+  `or_abort()` ends the program instead. `try_push` and `try_new_in` go away.
+
 ### Following a type to its value (RFC 0148, accepted, not on main yet)
 
 - `x.*` is the value that a `Box`, `Ref`, `RefMut`, `Vec` or `Static` leads to, and any type can
   implement `Deref` to do the same (`ops.deref`, `ops.deref.trait`). The prefix `*x` goes.
 - `&x` lends `x` itself. A dot and an index follow one type by themselves, as in Zig
   (`ops.deref.explicit`, `ops.deref.dot`, `ops.deref.index`).
+
+### Arenas over any allocator (RFC 0152, accepted, on main)
+
+- `Arena<k, B>` takes its pages from any allocator `B`. Before, it needed a first page and took later ones
+  from the global heap. It can start in a page of its caller's, has a fixed
+  size over `NoPages`, and `reset` empties it for the next use (`mem.alloc.arena`).
+- A receipt's `Issuer` says who takes memory back: a C allocator, or the ledger of one written in Proverb.
+  It replaces an `AllocId` with a mark `direct` (`heap.bytes`, `mem.alloc.id`).
+- The trusted rule for two borrowed shares is One-or-two: their stakes are equal or have a valid join.
+  Validate-two, trusted before and in need of a proof that the stakes differ, follows from it (`perm.rules.validate-two.borrowed`).
+- A logical member of an implementation may name an index that the implementation's type fixes
+  (`core.check.trait`). Such a member was refused before.
 
 ### Constants (RFC 0138, accepted, partly on main)
 

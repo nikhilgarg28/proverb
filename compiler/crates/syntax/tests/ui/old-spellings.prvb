@@ -15,3 +15,6 @@ pub use std::text;
 struct Twice { x: u32 }
 
 fn f() -> u32 { let export = 1; export }
+
+fn sometimes(c: bool) needs(a: Abort) gives(Abort if c, @(c === c)) {}
+fn proved(x: u32) needs(@(x === 1) if x < 3) {}
