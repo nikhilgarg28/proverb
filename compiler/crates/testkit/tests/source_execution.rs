@@ -1225,6 +1225,21 @@ fn linear_solves_the_equations_of_many_steps() {
     assert_source_returns_42(include_str!("source-runs/linear-many-steps.prvb"));
 }
 
+/// Checking a body takes no stack for each of its statements. The call of
+/// `least` needs a proof, and the body is copied to hold it.
+#[test]
+fn a_function_may_have_thousands_of_statements() {
+    let steps: String = (0..3000)
+        .map(|k| format!("let _a{k} = same({k}); "))
+        .collect();
+    assert_source_returns_42(&format!(
+        "fn same(x: u32) -> (r: u32) gives(@(r === x)) {{ x }}
+         fn least(x: u32, y: u32) -> u32 needs(@(x <= y)) {{ x }}
+         fn long(x: u32) -> u32 {{ let y = same(x); {steps} least(x, y) }}
+         fn main() -> u32 {{ long(42) }}"
+    ));
+}
+
 /// A loop unrolled by hand names every step, and each is one more unknown for
 /// `linear`, up to its limit of 64.
 #[test]
