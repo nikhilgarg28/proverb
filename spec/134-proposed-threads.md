@@ -25,7 +25,7 @@ A program runs on one or more threads that share the memory of chapter 82. Each 
 a step of one thread. Its accesses are *plain*. An *atomic* step (`mach.atomic`) is indivisible.
 Which value an access reads, and which accesses *happen before* which, is what C++20 says of a
 program with the same accesses, where a plain access is a non-atomic one. Beyond C++20, no step sees
-a write that comes later: the order that has each step before the later ones of its thread, and each
+a write that comes later: the order that has each access before those it happens before, and each
 write before the steps that read from it, has no cycle, whatever orders the steps name. Starting a
 thread happens before its first step, and its last step happens before the return of its join.
 
@@ -556,8 +556,9 @@ r[asm.instr.atomic]
 An instruction that reads or writes memory atomically has the contract of one function of
 `foundation::atomic`, its order included, and takes the same claim. Where an instruction set makes
 one ordering stronger than its name says, the contract does not. Where a CPU may do a later store
-before a `Relaxed` read, the read is declared together with a branch that keeps it from that
-(`mach.thread`). `pause`-like hints have no
+before an atomic read that is no acquire, the instruction is declared together with a branch on the
+value read that keeps the CPU from that (`mach.thread`). The two are one instruction in `asm.instr`
+and `asm.exact`, and the declaration names the flags that they change. `pause`-like hints have no
 contract. Pairs such as `ldxr` and `stxr`, stores that bypass the cache, and atomic accesses to
 parts of a location have no declaration, so asm code cannot use them.
 
@@ -577,6 +578,7 @@ parts of a location have no declaration, so asm code cannot use them.
 | `fn.entry.roots`, `test.permissions` | an entry may have a logical parameter `t: ThreadId` and list `&Current<t>` and `&mut Suspend` |
 | `trust.abi.definition` | a defined `extern fn` may have such a parameter and these entries, and may take a root by value, a new one at each call |
 | `syntax.closure.direct`, `fn.closure.needs.about` (chapters 91 and 133) | names in angle brackets may stand between the captures and the parameters, and an entry may mention them (`fn.closure.generics`) |
+| `asm.instr` (chapter 121) | "orders memory between threads" does not hold of the instructions of `asm.instr.atomic`, and one of those may be an atomic instruction and a branch to its end |
 | `gen.any.class` | a hidden type has `Send` unless its bound includes `?Send` |
 | `gen.any.construct` | the witness of a hidden type also satisfies `types.owner.hidden` |
 | the grammar of bounds (chapter 30) | `?Send` is written where `?Discard` is |
