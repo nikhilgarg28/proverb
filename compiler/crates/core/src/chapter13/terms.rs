@@ -705,7 +705,7 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
         },
         View::App { f, args } => {
             (s.args_items(args).into_iter()).fold(unfold(s, f), |f, a| Tm::App {
-                f: Box::new(f),
+                f: Arc::new(f),
                 a: bx(a),
             })
         }
