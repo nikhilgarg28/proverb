@@ -1468,7 +1468,7 @@ fn quotient_facts(st: &mut Store, a: Tm, own: &mut Vec<Fact>) {
 /// `y`, and a recursor at a constructor of an inductive type of the program
 /// is that constructor's case at its fields (iota, which the kernel's
 /// conversion confirms). So is a field read from a struct's snapshot written
-/// out, and case analysis that is a definition ([`c::snaps::cases_name`]).
+/// out, and case analysis that is a definition ([`c::snaps::Eliminator`]).
 /// `None` for a constructor with a field of the type itself, whose case
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
@@ -1486,13 +1486,13 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
         let whole = args.len() == params + 1 && inner == d.ctor("mk");
         return whole.then(|| inner_args.get(params + i).copied()).flatten();
     }
-    let name = c::snaps::eliminates(head)?;
+    let (name, by) = c::snaps::Eliminator::read(head)?;
     let ind = k.inductives().find(|i| i.name == name)?;
     let j = ind.ctors.iter().position(|c| c.name == inner)?;
     let params = ind.params as usize;
     if args.len() != params + 1 + ind.ctors.len() + 1
         || inner_args.len() < params
-        || c::snaps::cases_of(head).is_none() && recursive(ind, j)
+        || by.hypotheses() && recursive(ind, j)
     {
         return None;
     }

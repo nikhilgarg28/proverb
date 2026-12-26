@@ -18,6 +18,7 @@ use super::search::{decided, decided_as};
 use super::term::{Along, Tm, bool_const, bool_eq, bool_value, head_const, konst, spine, tm};
 use super::{deciders, equations};
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::snaps::Eliminator;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, unshift};
 use proverb_store::terms::Store;
 
@@ -123,9 +124,7 @@ fn shape(k: &Kernel<'_>, st: &Store, d: Tm, role: Role) -> Option<Form> {
         }
         ("Nat.all_below", &[_, p]) => Form::Below(body(st, p)?),
         _ => {
-            let rec = Recursor::read(st, d, Into::Bool, |name, hypotheses| {
-                constructors(k, name, hypotheses)
-            })?;
+            let rec = Recursor::read(st, d, Into::Bool, |name, by| constructors(k, name, by))?;
             // at a constructor it is the arm for it
             if is_constructor(k, st, rec.name(), rec.value()) {
                 return None;
@@ -147,9 +146,9 @@ fn is_constructor(k: &Kernel<'_>, st: &Store, name: &str, t: Tm) -> bool {
     }
 }
 
-/// The constructors of the inductive type `name`, as case analysis on it takes
-/// them: with `hypotheses` for the fields of the type itself, or with none.
-fn constructors(k: &Kernel<'_>, name: &str, hypotheses: bool) -> Option<Constructors> {
+/// The constructors of the inductive type `name`, as case analysis `by` this
+/// takes them.
+fn constructors(k: &Kernel<'_>, name: &str, by: Eliminator) -> Option<Constructors> {
     use proverb_core::proof_kernel::Term;
     if name == "Bool" {
         return Some(Constructors::bool());
@@ -167,11 +166,11 @@ fn constructors(k: &Kernel<'_>, name: &str, hypotheses: bool) -> Option<Construc
                 head = r#fn;
             }
             match head {
-                _ if !hypotheses => Some(false),
+                _ if !by.hypotheses() => Some(false),
                 Term::Constant { name: head, .. } if head == name => Some(true),
                 // a type inside another type of its own fields has more than
                 // one motive
-                _ if ty.constants().contains(name) => None,
+                _ if !by.defined() && ty.constants().contains(name) => None,
                 _ => Some(false),
             }
         };

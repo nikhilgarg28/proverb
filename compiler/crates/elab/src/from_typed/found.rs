@@ -423,11 +423,11 @@ impl<'b> Body<'b> {
     ) -> R<Verdict> {
         let (path, adt, _) = self.tys.adt_at(pat.node, pat.ty)?;
         let of = adt.params.len();
-        let Some(rec) = adt.eliminator(path, 0) else {
+        let Some(rec) = adt.eliminator(adt.for_cases(), path, 0) else {
             return Ok(None);
         };
         // whether each case has a hypothesis for a field of the same type
-        let hypotheses = !adt.nested;
+        let hypotheses = adt.for_cases().hypotheses();
         let variants = adt.ctors.iter().map(|(name, fields)| (name, fields.len()));
         let variants: Vec<(String, usize)> = variants.map(|(v, n)| (v.clone(), n)).collect();
         let (Some((states, value)), Some((_, _, args))) =

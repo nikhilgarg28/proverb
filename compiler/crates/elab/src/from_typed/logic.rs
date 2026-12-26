@@ -23,6 +23,7 @@ use super::{R, Types, sizes, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::layout;
+use proverb_core::chapter13::snaps::Eliminator;
 use proverb_core::chapter13::tree as t_;
 use proverb_core::shared::SharedTm;
 use proverb_typed as t;
@@ -1713,10 +1714,11 @@ impl Types<'_> {
         // Only a recursive type, or a binder or result whose type mentions
         // the parameter, needs the generalized motive; otherwise it is
         // plain, so the fn unfolds to the match as written.
+        let own_type = adt.itself();
         let recursive = adt
             .ctors
             .iter()
-            .any(|(_, fields)| fields.iter().any(|(_, ty)| adt.has_hypothesis(ty)));
+            .any(|(_, fields)| adt.own_fields(fields) > 0);
         let general = match (on_param, &s.this) {
             (Some(p), Some(this)) => {
                 let g = this.generalized(this.params[p], s);
@@ -1845,7 +1847,7 @@ impl Types<'_> {
                         arm: a,
                     });
                 }
-                let recursive = adt.hypotheses(fields);
+                let recursive = adt.own_fields(fields);
                 s.binders
                     .extend(std::iter::repeat_n(None, fields.len() + recursive));
                 let body = self.match_rows(e.node, rows, &result, outer, deciding, s);
@@ -1883,7 +1885,7 @@ impl Types<'_> {
             if binders.len() != fields.len() {
                 return unsupported(arm.pat.node, "this pattern in logic");
             }
-            let recursive = adt.hypotheses(fields);
+            let recursive = adt.own_fields(fields);
             let nf = fields.len();
             // The body, under the fields, the induction hypotheses and,
             // for a generalized motive, the binders it takes, which stand
@@ -1904,7 +1906,7 @@ impl Types<'_> {
             if general.is_some() || !carried.is_empty() {
                 let mut r = 0;
                 for (j, (_, ty)) in fields.iter().enumerate() {
-                    if adt.has_hypothesis(ty) {
+                    if *ty == own_type {
                         ih_tys.push(at(
                             nf + r,
                             c::TmTree::Bound {
@@ -1938,7 +1940,7 @@ impl Types<'_> {
             } else if proves {
                 let mut r = 0;
                 for (j, (_, ty)) in fields.iter().enumerate() {
-                    if adt.has_hypothesis(ty) {
+                    if *ty == own_type {
                         ih_tys.push(at(
                             nf + r,
                             c::TmTree::Bound {
@@ -1958,7 +1960,7 @@ impl Types<'_> {
             if let Some(param) = matched {
                 let mut r = 0;
                 for (j, (_, ty)) in fields.iter().enumerate() {
-                    if !adt.has_hypothesis(ty) {
+                    if *ty != own_type {
                         continue;
                     }
                     if let Some(field) = binders[j] {
@@ -2092,7 +2094,7 @@ impl Types<'_> {
                     .iter()
                     .zip(&adt.ctors)
                     .map(|(minor, (_, fields))| {
-                        let own = adt.hypotheses(fields);
+                        let own = adt.own_fields(fields);
                         without_carried(minor, fields.len(), own, j)
                     })
                     .collect::<Option<Vec<_>>>();
@@ -2111,7 +2113,19 @@ impl Types<'_> {
         } else {
             1
         };
-        let Some(cases) = adt.eliminator(path, level) else {
+        let mut by = Eliminator::Recursor;
+        if adt.nested {
+            // without the hypotheses, where no arm uses one
+            let plain = minors.iter().zip(&adt.ctors).map(|(minor, (_, fields))| {
+                (0..adt.own_fields(fields))
+                    .try_fold(minor.clone(), |arm, _| without_binder(&arm, fields.len()))
+            });
+            match plain.collect::<Option<Vec<_>>>() {
+                Some(plain) => (by, minors) = (Eliminator::Cases, plain),
+                None => by = Eliminator::Induction,
+            }
+        }
+        let Some(cases) = adt.eliminator(by, path, level) else {
             return unsupported(e.node, LARGE_FROM_NESTED);
         };
         Ok(t_::apps(
@@ -2529,7 +2543,9 @@ impl Types<'_> {
                     body: Box::new(prop.clone()),
                 };
                 let x = at(s, level);
-                let cases = adt.eliminator(path, 1).expect("into a small universe");
+                let cases = adt
+                    .eliminator(adt.for_cases(), path, 1)
+                    .expect("into a small universe");
                 Ok(t_::apps(
                     cases,
                     args.into_iter().chain([motive]).chain(minors).chain([x]),
@@ -2797,7 +2813,7 @@ impl Types<'_> {
             minors.push(minor);
         }
         let level = 1 + u32::from(self.env.large(result));
-        let Some(cases) = adt.eliminator(path, level) else {
+        let Some(cases) = adt.eliminator(adt.for_cases(), path, level) else {
             return unsupported(node, LARGE_FROM_NESTED);
         };
         Ok(t_::apps(
@@ -5286,7 +5302,7 @@ pub(super) fn project_field(
         1 + u32::from(env.large(ty))
     };
     let nested = env.logical_adts.get(path).filter(|a| a.nested);
-    let rec = match nested.and_then(|a| a.eliminator(path, level)) {
+    let rec = match nested.and_then(|a| a.eliminator(a.for_cases(), path, level)) {
         Some(cases) => cases,
         None => t_::c(&format!("{path}.rec"), &[level]),
     };

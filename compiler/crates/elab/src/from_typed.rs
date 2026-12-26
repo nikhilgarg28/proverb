@@ -29,6 +29,7 @@ use std::mem;
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::{Unfound, Why};
+use proverb_core::chapter13::snaps::Eliminator;
 use proverb_store::terms::Store;
 use proverb_typed as t;
 
@@ -1007,27 +1008,35 @@ impl LogicalAdt {
         c::tree::apps(c::tree::c(&self.name, &[]), params)
     }
 
-    /// How many of `fields` have an induction hypothesis in the arm of a
-    /// `match`: those that are the type itself, unless its case analysis
-    /// gives none ([`Self::eliminator`]).
+    /// How many of `fields` have the type itself: a case by induction has a
+    /// hypothesis for each.
+    fn own_fields(&self, fields: &[(String, c::TmTree)]) -> usize {
+        fields.iter().filter(|f| f.1 == self.itself()).count()
+    }
+
+    /// How many hypotheses the case with `fields` has in a `match` that uses
+    /// none.
     fn hypotheses(&self, fields: &[(String, c::TmTree)]) -> usize {
-        fields.iter().filter(|f| self.has_hypothesis(&f.1)).count()
-    }
-
-    fn has_hypothesis(&self, field: &c::TmTree) -> bool {
-        !self.nested && *field == self.itself()
-    }
-
-    /// Case analysis into `Sort u`; none for a type of a higher universe
-    /// where it is a definition.
-    /// The type is named `path`, which is not `name` for a model of a higher
-    /// universe.
-    fn eliminator(&self, path: &str, u: u32) -> Option<c::TmTree> {
-        match (self.nested, u) {
-            (false, _) => Some(c::tree::c(&format!("{path}.rec"), &[u])),
-            (true, 0 | 1) => Some(c::tree::c(&c::snaps::cases_name(path, u), &[])),
-            _ => None,
+        match self.for_cases().hypotheses() {
+            true => self.own_fields(fields),
+            false => 0,
         }
+    }
+
+    /// How a `match` that uses no hypothesis takes a value apart.
+    fn for_cases(&self) -> Eliminator {
+        match self.nested {
+            true => Eliminator::Cases,
+            false => Eliminator::Recursor,
+        }
+    }
+
+    /// Case analysis `by` this into `Sort u`; none for a type of a higher
+    /// universe where it is a definition. The type is named `path`, which is
+    /// not `name` for a model of a higher universe.
+    fn eliminator(&self, by: Eliminator, path: &str, u: u32) -> Option<c::TmTree> {
+        let (name, levels) = by.constant(path, u);
+        (u < 2 || !by.defined()).then(|| c::tree::c(&name, &levels))
     }
 }
 
@@ -2490,17 +2499,17 @@ impl Env {
 }
 
 impl deciding::Declarations for Env {
-    fn constructors(&self, name: &str, hypotheses: bool) -> Option<decision::Constructors> {
+    fn constructors(&self, name: &str, by: Eliminator) -> Option<decision::Constructors> {
         if name == "Bool" {
             return Some(decision::Constructors::bool());
         }
         let adt = opening::adt(self, name)?;
         let own = |ty: &c::TmTree| match opening::spine(ty) {
-            _ if !hypotheses => Some(false),
+            _ if !by.hypotheses() => Some(false),
             Some((head, _, _)) if head == name => Some(true),
             // a type inside another type of its own fields has more than one
             // motive
-            _ if ty.constants().contains(name) => None,
+            _ if !by.defined() && ty.constants().contains(name) => None,
             _ => Some(false),
         };
         Some(decision::Constructors {

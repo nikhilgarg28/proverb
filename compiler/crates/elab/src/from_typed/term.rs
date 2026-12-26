@@ -7,7 +7,7 @@
 //! that matters to it.
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::snaps::{SnapDecl, cases_of, eliminates, field_names};
+use proverb_core::chapter13::snaps::{Eliminator, SnapDecl, eliminates, field_names};
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_core::layered::LayeredVec;
 use proverb_store::fx::FxMap;
@@ -60,17 +60,16 @@ pub(super) fn spine(st: &Store, t: Tm) -> Option<(&str, Vec<u32>, Vec<Tm>)> {
     }
 }
 
-/// Case analysis on a value of an inductive type, by its recursor or by a
-/// definition: the type, the `Sort` it is into and the arguments.
-pub(super) fn elimination(st: &Store, t: Tm) -> Option<(&str, u32, Vec<Tm>)> {
+/// Case analysis into `Sort u` on a value of an inductive type: the type, how
+/// it is taken apart and the arguments.
+pub(super) fn elimination(st: &Store, t: Tm, u: u32) -> Option<(&str, Eliminator, Vec<Tm>)> {
     let (name, levels, args) = spine(st, t)?;
-    if let Some((ty, u)) = cases_of(name) {
-        return Some((ty, u, args));
-    }
-    match levels[..] {
-        [u] => Some((name.strip_suffix(".rec")?, u, args)),
-        _ => None,
-    }
+    let (ty, by) = Eliminator::read(name)?;
+    let into = match by.defined() {
+        true => name.ends_with(char::from_digit(u, 10)?),
+        false => levels == [u],
+    };
+    into.then_some((ty, by, args))
 }
 
 /// Whether `t` is case analysis on a value of an inductive type.

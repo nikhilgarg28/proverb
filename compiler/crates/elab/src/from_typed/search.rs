@@ -4204,14 +4204,14 @@ fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> boo
     // Logical records project with a one-constructor recursor.
     // The arm must simply select a field, not compute a result.
     let projection = |f: Tm| {
-        let Some((name, level, args)) = elimination(st, f) else {
+        let Some((name, _, args)) = elimination(st, f, 1) else {
             return false;
         };
         let Some(ind) = k.inductives().find(|ind| ind.name == name) else {
             return false;
         };
         let params = ind.params as usize;
-        if level != 1 || ind.ctors.len() != 1 || args.len() != params + 2 || occurs(st, t, f) {
+        if ind.ctors.len() != 1 || args.len() != params + 2 || occurs(st, t, f) {
             return false;
         }
         let mut arm = args[params + 1];
@@ -5118,10 +5118,10 @@ impl<'p> CtorValue<'p> {
         only: Option<usize>,
     ) -> Option<Tm> {
         let sort = mk::sort(st, 0);
-        let (rec, hypotheses) = c::snaps::eliminator(st, k.types(), self.ind, 1);
+        let by = c::snaps::Eliminator::for_cases(k.types(), self.ind);
         let mut minors = vec![];
         for j in 0..self.ind.ctors.len() {
-            let (mut fields, recursive) = self.telescope(st, j, hypotheses)?;
+            let (mut fields, recursive) = self.telescope(st, j, by.hypotheses())?;
             let body = match only {
                 Some(o) if o != j => konst(st, "True"),
                 _ => {
@@ -5138,6 +5138,7 @@ impl<'p> CtorValue<'p> {
         let motive = mk::lam(st, self_ty, sort);
         let value = mk::bound(st, 1);
         let args = self.params.iter().copied().chain([motive]);
+        let rec = by.at(st, &self.ind.name, 1);
         Some(mk::apps(st, rec, args.chain(minors).chain([value])))
     }
 }
@@ -5998,7 +5999,7 @@ fn field_reader(
     for f in fields.iter().rev() {
         case = mk::lam(st, *f, case);
     }
-    let (rec, _) = c::snaps::eliminator(st, k.types(), ind, 1);
+    let rec = c::snaps::Eliminator::for_cases(k.types(), ind).at(st, &ind.name, 1);
     Some(mk::apps(st, rec, args.into_iter().chain([motive, case])))
 }
 
@@ -6006,11 +6007,11 @@ fn field_reader(
 /// struct's recursor whose one case is that field, and the type names no
 /// other field.
 fn field_type_read(st: &Store, f: Tm) -> Option<Tm> {
-    let (_, level, args) = elimination(st, f)?;
+    let (_, _, args) = elimination(st, f, 1)?;
     let [.., motive, case] = args[..] else {
         return None;
     };
-    if level != 1 || has_loose(st, f) {
+    if has_loose(st, f) {
         return None;
     }
     let View::Lam { body: ty, .. } = st.tm_view(motive) else {
@@ -6183,7 +6184,7 @@ fn returned_match(
     // a fact in a conjunction, too
     let parts = known.iter().filter(|part| !props.contains(part));
     for &(proof, fact) in props.iter().chain(&tags).chain(parts) {
-        let Some((_, 1, args)) = elimination(st, fact) else {
+        let Some((_, _, args)) = elimination(st, fact, 1) else {
             continue;
         };
         // A generic enum maps its payloads with explicit cases. The
@@ -6565,7 +6566,7 @@ fn read_match(
     known: &Facts,
     (mut g, mut f): (Tm, Tm),
 ) -> Option<(Tm, Tm)> {
-    if !elimination(st, f).is_some_and(|(_, level, _)| level == 1) {
+    if elimination(st, f, 1).is_none() {
         return None;
     }
     let mut moved = false;

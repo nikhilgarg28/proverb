@@ -138,8 +138,9 @@ impl SnapDecl {
     /// definition ([`Self::cases`]).
     pub fn cases_by(&self, c: &str) -> bool {
         self.recursive
-            && cases_of(c)
-                .is_some_and(|(ty, _)| owner(c) == Some(&self.name) && ty.ends_with(".snap"))
+            && Eliminator::read(c).is_some_and(|(ty, by)| {
+                by == Eliminator::Cases && owner(c) == Some(&self.name) && ty.ends_with(".snap")
+            })
     }
 
     /// Case analysis into `Sort u`: the recursor, and for a type that
@@ -147,7 +148,7 @@ impl SnapDecl {
     /// known of its parts, a definition by it.
     pub fn cases(&self, st: &mut Store, u: u32) -> Tm {
         match self.recursive {
-            true => mk::c(st, &cases_name(&self.type_name(), u), &[]),
+            true => Eliminator::Cases.at(st, &self.type_name(), u),
             false => mk::c(st, &format!("{}.snap.rec", self.name), &[u]),
         }
     }
@@ -261,7 +262,7 @@ impl SnapDecl {
             params: d.params.clone(),
             ctors: ctors.collect(),
         };
-        of.definitions(st, recursor)
+        of.definitions(st, Eliminator::Cases, recursor)
     }
 
     /// The definitions that read a struct's fields; none for an enum or
@@ -326,16 +327,17 @@ struct Cases {
 }
 
 impl Cases {
-    /// Into `Sort 0` and `Sort 1`, from the type of the recursor at each.
+    /// `by`, into `Sort 0` and `Sort 1`, from the type of the recursor at each.
     fn definitions(
         &self,
         st: &mut Store,
+        by: Eliminator,
         mut recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
     ) -> Result<Vec<Definition>, String> {
         (0..2)
             .map(|u| {
                 let rec = recursor(st, u)?;
-                self.definition(st, u, rec)
+                self.definition(st, by, u, rec)
             })
             .collect()
     }
@@ -347,13 +349,19 @@ impl Cases {
         mk::apps(st, head, ps)
     }
 
-    /// Case analysis into `Sort u`, from the type `rec` of the recursor at
+    /// Case analysis `by` a definition into `Sort u`, from the type `rec` of the recursor at
     /// that universe. The recursor has a motive for each type of the group
     /// and one for each type their fields nest them in, then a case for each
     /// constructor of those, which also takes what the motives give for the
-    /// parts. Here the motives of other types are trivial and what is known
-    /// of a part is not used.
-    fn definition(&self, st: &mut Store, u: u32, rec: Tm) -> Result<Definition, String> {
+    /// parts. Here the motives of other types are trivial, and of what is known
+    /// of the parts only an induction uses that of a field of the type itself.
+    fn definition(
+        &self,
+        st: &mut Store,
+        by: Eliminator,
+        u: u32,
+        rec: Tm,
+    ) -> Result<Definition, String> {
         let n = self.params.len() as u32;
         let arms = self.ctors.len() as u32;
         // the parameters, the motive, the arms, the value
@@ -361,6 +369,11 @@ impl Cases {
         let domain = self.applied(st, 0);
         let sort = mk::sort(st, u);
         binders.push(mk::pi(st, domain, sort));
+        // whether the case `i` has a hypothesis for its field `j`
+        let own_field = |st: &mut Store, i: u32, j: u32| {
+            let of = self.applied(st, j);
+            by.hypotheses() && self.ctors[i as usize].1[j as usize] == of
+        };
         for (i, (ctor, ts)) in self.ctors.iter().enumerate() {
             let (i, m) = (i as u32, ts.len() as u32);
             // under the parameters, the motive and the arms before this one
@@ -370,6 +383,16 @@ impl Cases {
             let made = mk::apps(st, ctor, args);
             let motive = mk::bound(st, i + m);
             let mut ty = mk::app(st, motive, made);
+            for j in (0..m).rev() {
+                if !own_field(st, i, j) {
+                    continue;
+                }
+                let field = mk::bound(st, m - 1 - j);
+                let known = mk::app(st, motive, field);
+                // under a binder that nothing names
+                let to = shift_at(st, ty, 1, 0);
+                ty = mk::pi(st, known, to);
+            }
             for (j, &t) in ts.iter().enumerate().rev() {
                 let t = shift_at(st, t, i + 1, j as u32);
                 ty = mk::pi(st, t, ty);
@@ -412,7 +435,14 @@ impl Cases {
                 let body = if mk::spine(st, end).0 == motive {
                     let (ts, i) = own.next().ok_or("the recursor has too many cases")?;
                     let arm = mk::bound(st, arms - i + k);
-                    let ys = bounds(st, ts.len() as u32, k - ts.len() as u32);
+                    let mut ys = bounds(st, ts.len() as u32, k - ts.len() as u32);
+                    for (j, d) in (0..k).zip(&ds).skip(ts.len()) {
+                        // the motive under the binders before this one
+                        let motive = mk::bound(st, arms + 1 + j);
+                        if by.hypotheses() && mk::spine(st, *d).0 == motive {
+                            ys.push(mk::bound(st, k - 1 - j));
+                        }
+                    }
                     mk::apps(st, arm, ys)
                 } else {
                     star
@@ -435,38 +465,74 @@ impl Cases {
         let body = mk::apps(st, head, all);
         let body = close(st, mk::lam, &binders, body);
         let value = close(st, mk::lam, &self.params, body);
-        Ok(definition(st, cases_name(&self.name, u), r#type, value))
+        Ok(definition(st, by.constant(&self.name, u).0, r#type, value))
     }
 }
 
-/// The name of case analysis into `Sort u` on the inductive type `name`, where
-/// it is a definition. A program can't write it, not even as a variant's name.
-pub fn cases_name(name: &str, u: u32) -> String {
-    format!("{name}.cases#{u}")
+/// The ways to take a value of an inductive type `T` apart: each a constant
+/// that takes the parameters, a motive, a case for each constructor and the
+/// value.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Eliminator {
+    /// `T.rec`, where it has one motive. A case has an induction hypothesis
+    /// for each field of the type itself.
+    Recursor,
+    /// `T.induct#u`, the same as a definition by a recursor that has more
+    /// motives.
+    Induction,
+    /// `T.cases#u`, a definition whose cases have no hypotheses.
+    Cases,
 }
 
-/// The inductive type that the constant `c` is case analysis on by a
-/// definition, and into which `Sort` ([`cases_name`]).
-pub fn cases_of(c: &str) -> Option<(&str, u32)> {
-    let into = |suffix, u| c.strip_suffix(suffix).map(|name| (name, u));
-    into(".cases#1", 1).or_else(|| into(".cases#0", 0))
+impl Eliminator {
+    /// The type that the constant `c` takes apart, and how.
+    pub fn read(c: &str) -> Option<(&str, Eliminator)> {
+        let by = |suffix, by| c.strip_suffix(suffix).map(|ty| (ty, by));
+        // A program can't write these names, not even as a variant's.
+        by(".rec", Eliminator::Recursor)
+            .or_else(|| by(".cases#1", Eliminator::Cases))
+            .or_else(|| by(".cases#0", Eliminator::Cases))
+            .or_else(|| by(".induct#1", Eliminator::Induction))
+            .or_else(|| by(".induct#0", Eliminator::Induction))
+    }
+
+    /// Its name for the type `ty` into `Sort u`, and its levels there.
+    pub fn constant(self, ty: &str, u: u32) -> (String, Vec<u32>) {
+        match self {
+            Eliminator::Recursor => (format!("{ty}.rec"), vec![u]),
+            Eliminator::Induction => (format!("{ty}.induct#{u}"), vec![]),
+            Eliminator::Cases => (format!("{ty}.cases#{u}"), vec![]),
+        }
+    }
+
+    pub fn at(self, st: &mut Store, ty: &str, u: u32) -> Tm {
+        let (name, levels) = self.constant(ty, u);
+        mk::c(st, &name, &levels)
+    }
+
+    /// Whether a case has induction hypotheses.
+    pub fn hypotheses(self) -> bool {
+        self != Eliminator::Cases
+    }
+
+    /// Whether it is a definition.
+    pub fn defined(self) -> bool {
+        self != Eliminator::Recursor
+    }
+
+    /// Case analysis on the inductive type `i` that uses no hypothesis.
+    pub fn for_cases(types: TypeDecls<'_>, i: &Inductive) -> Eliminator {
+        let snap = owner(&i.name).and_then(|name| types.snap(name));
+        match snap.map_or_else(|| has_more_motives(i), |d| d.recursive) {
+            true => Eliminator::Cases,
+            false => Eliminator::Recursor,
+        }
+    }
 }
 
-/// The inductive type that the constant `c` takes a value of apart: its
-/// recursor or a definition by it, which gives no induction hypotheses.
+/// The inductive type that the constant `c` takes a value of apart.
 pub fn eliminates(c: &str) -> Option<&str> {
-    c.strip_suffix(".rec")
-        .or_else(|| cases_of(c).map(|(name, _)| name))
-}
-
-/// What takes a value of the inductive type `i` apart into `Sort u`, and
-/// whether it gives an induction hypothesis for each field of the type itself.
-pub fn eliminator(st: &mut Store, types: TypeDecls<'_>, i: &Inductive, u: u32) -> (Tm, bool) {
-    let snap = owner(&i.name).and_then(|name| types.snap(name));
-    if snap.map_or_else(|| has_more_motives(i), |d| d.recursive) {
-        return (mk::c(st, &cases_name(&i.name, u), &[]), false);
-    }
-    (mk::c(st, &format!("{}.rec", i.name), &[u]), true)
+    Eliminator::read(c).map(|(ty, _)| ty)
 }
 
 /// Whether the recursor of `i` has a motive for more than this type: it is
@@ -490,7 +556,7 @@ pub fn has_more_motives(i: &Inductive) -> bool {
 pub fn logical_cases(
     st: &mut Store,
     i: &Inductive,
-    recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
+    mut recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
 ) -> Result<Vec<Definition>, String> {
     let n = i.params as usize;
     let mut of = Cases {
@@ -505,7 +571,9 @@ pub fn logical_cases(
         of.params = fields;
         of.ctors.push((ctor.name.clone(), rest));
     }
-    of.definitions(st, recursor)
+    let mut out = of.definitions(st, Eliminator::Cases, &mut recursor)?;
+    out.extend(of.definitions(st, Eliminator::Induction, &mut recursor)?);
+    Ok(out)
 }
 
 /// Whether a constructor's field mentions the type `i` itself or one of its

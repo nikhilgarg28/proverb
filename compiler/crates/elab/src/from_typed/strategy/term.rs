@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::snaps::{cases_of, eliminates};
+use proverb_core::chapter13::snaps::{Eliminator, eliminates};
 use proverb_core::chapter13::terms::{
     Terms, View, any_var, instantiate, is_tm, map_free, mk, shift, subst,
 };
@@ -200,7 +200,7 @@ impl<'a, 'p> Logic<'a, 'p> {
         }
         let ty = self.st.name(name);
         let of = self.k.inductive(eliminates(ty).unwrap_or(ty));
-        let hypotheses = cases_of(ty).is_none();
+        let hypotheses = Eliminator::read(ty).is_none_or(|(_, by)| by.hypotheses());
         let of = of.map(|of| Rc::new(Constructors::of_inductive(of, hypotheses)));
         self.constructors.insert(name, of.clone());
         of

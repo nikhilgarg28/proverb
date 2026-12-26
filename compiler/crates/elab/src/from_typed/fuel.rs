@@ -791,8 +791,8 @@ impl Cong<'_> {
             }
             View::Const { name, .. } => {
                 let name = self.st.name(name).to_string();
-                if let Some(ind) = c::snaps::eliminates(&name)
-                    && let Some(p) = self.split(head, ind, &args)?
+                if let Some((ind, by)) = c::snaps::Eliminator::read(&name)
+                    && let Some(p) = self.split(head, (ind, by), &args)?
                 {
                     return Ok(Some(p));
                 }
@@ -939,12 +939,16 @@ impl Cong<'_> {
         Ok(pf)
     }
 
-    /// An elimination of the inductive type `ind` by `head`, its recursor or a
-    /// definition by it,
+    /// An elimination of the inductive type `ind` by `head`, which is `by`,
     /// whose arms make recursive calls: the equation by the same
     /// elimination, arm by arm. `None` when the recursive calls are
     /// elsewhere than in the arms.
-    fn split(&mut self, head: Tm, ind: &str, args: &[Tm]) -> Result<Option<Tm>, Refused> {
+    fn split(
+        &mut self,
+        head: Tm,
+        (ind, by): (&str, c::snaps::Eliminator),
+        args: &[Tm],
+    ) -> Result<Option<Tm>, Refused> {
         // The recursor's telescope: parameters, motive, minors, major. Its
         // result is the motive at the major, which says where the motive is.
         let mut rty = self.infer_whnf(head)?;
@@ -1000,10 +1004,8 @@ impl Cong<'_> {
         // The minors' types at motive', each a telescope of the arm's
         // fields (and recursive results) before `motive' (ctor ..)`.
         let known = args[..params].iter().copied().chain([motive]);
-        let mut elim = match mk::as_const(self.st, head).and_then(c::snaps::cases_of) {
-            Some(_) => self.call(&c::snaps::cases_name(ind, 0), &[], known),
-            None => self.call(&format!("{ind}.rec"), &[0], known),
-        };
+        let (name, levels) = by.constant(ind, 0);
+        let mut elim = self.call(&name, &levels, known);
         let mut ety = self.infer_whnf(elim)?;
         self.splitting.push(rec);
         for &m in &args[params + 1..major_at] {
