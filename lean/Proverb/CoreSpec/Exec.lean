@@ -86,6 +86,8 @@ structure Oracle (Tm LT : Type) where
   sealedFrom : CTy Tm LT → Option String → Bool := fun _ _ => false
   /-- `Decls.phantom`. -/
   phantom : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.exact`. -/
+  exact : List (String × LT) → CTy Tm LT → Bool := fun _ _ => true
   /-- `Decls.norm`. -/
   norm : CTy Tm LT → CTy Tm LT := id
   /-- The holes (`none`) and current values (`some x`) a term or a type
@@ -559,6 +561,7 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (err "core.check.evidence" "the evidence for a type argument's bound does not prove it")
   need ((typeParams.zip f.types).all fun e => !e.1.phantom || O.phantom e.2)
     (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
+  need (f.types.all (O.exact L)) (err "core.type.exact" "a type argument names records")
   pure σ
 
 def Operand.isMove : Operand Tm LT → Bool
