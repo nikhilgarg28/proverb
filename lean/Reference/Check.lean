@@ -4454,13 +4454,13 @@ partial def methodHolds (t : Ty) (choice : Nat × Option Nat) : B Bool := do
 
 /-- Whether a type has a method that can be called on a value of it here:
 visible, and with bounds that hold (`ops.deref.dot`). -/
-partial def hasMethod (t : Ty) (name : String) : B Bool := do
+partial def hasMethod (t : Ty) (name : String) (holds := true) : B Bool := do
   let c ← read
   if ["lend", "lend_mut", "acquire", "release"].contains name then return true
   let usable := fun (choice : Nat × Option Nat) => do
     let sig := c.w.fns[choice.1]!
     if sig.receiver.isNone || !visibleFrom c.w sig.vis sig.visFile c.fi then return false
-    methodHolds t choice
+    if holds then methodHolds t choice else return true
   match t with
   | .param _ | .assoc .. =>
     if (← boundMembers t name).any fun (i, _) => c.w.fns[i]!.receiver.isSome then return true
@@ -5713,6 +5713,11 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     if let some target := ← leadsTo rt then
       if let some choice := ← writtenMethod rt target name then
         return ← selectedCall n recv rt target choice exp
+      -- else a method of the type of `x` whose bounds do not hold is the one
+      -- meant, and its call says so
+      if target matches .adt .. | .param _ | .assoc .. then
+        if !(← hasMethod target name) && (← hasMethod rt name (holds := false)) then
+          return ← methodOn n recv rt name exp
     let t ← stepTo n rt member application
     methodOn n recv t name exp
   | .undetermined =>

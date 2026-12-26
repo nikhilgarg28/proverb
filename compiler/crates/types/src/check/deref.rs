@@ -361,7 +361,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `x.m(..)` (`ops.deref.dot`): the method of the type of `x`, else one
     /// whose receiver is written with that type, else the method of what
-    /// `x` leads to.
+    /// `x` leads to. Where that has none either, a method of the type of `x`
+    /// whose bounds do not hold is the one meant, and its call says which.
     pub(super) fn method_of_step(
         &mut self,
         n: Node<'r>,
@@ -373,7 +374,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Dot::Of(ty);
         }
         let lead = self.lead(ty, DEREF);
-        if matches!(lead, Lead::None | Lead::Unknown) || self.has_method(ty, name) {
+        if matches!(lead, Lead::None | Lead::Unknown) || self.has_method(ty, name, true) {
             return Dot::Of(ty);
         }
         let Lead::To(member, application) = lead else {
@@ -384,9 +385,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(written) = self.written_method(ty, target, name) {
             return Dot::Written(written);
         }
+        if matches!(
+            self.kind(target),
+            Kind::Adt(..) | Kind::Param(_) | Kind::Associated(..)
+        ) && !self.has_method(target, name, true)
+            && self.has_method(ty, name, false)
+        {
+            return Dot::Of(ty);
+        }
         let to = self.step(n, recv, ty, member, &application);
         if matches!(self.kind(to), Kind::Adt(..))
-            && !self.has_method(to, name)
+            && !self.has_method(to, name, true)
             && let Some(help) = self.second_step(n, name)
         {
             let shown = self.show(to);
@@ -406,9 +415,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// Whether a type has a method that a value of it can call here:
-    /// visible, and with bounds that hold. A method of a trait to import
-    /// counts, and its call says so.
-    fn has_method(&mut self, ty: Ty, name: &str) -> bool {
+    /// visible, and with bounds that hold if `holds` asks for that. A method
+    /// of a trait to import counts, and its call says so.
+    fn has_method(&mut self, ty: Ty, name: &str, holds: bool) -> bool {
         let sigs = self.cx.sigs;
         if sigs.derived_methods.contains_key(name) {
             return true;
@@ -428,7 +437,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if f.receiver.is_some()
                 && self.visible(f.vis, f.visibility_file)
                 && applies(self, imp)
-                && self.method_holds(ty, (fid, owner))
+                && (!holds || self.method_holds(ty, (fid, owner)))
             {
                 return true;
             }
@@ -648,7 +657,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let next = self.led(step.to)?;
         let (has, call) = if n.kind() == K::MethodCall {
             let known = matches!(self.kind(next), Kind::Adt(..) | Kind::Param(_));
-            (!known || self.has_method(next, name), "(..)")
+            (!known || self.has_method(next, name, true), "(..)")
         } else {
             (self.has_field(next, name), "")
         };

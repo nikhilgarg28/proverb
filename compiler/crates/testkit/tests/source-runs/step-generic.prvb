@@ -4,18 +4,36 @@ use std::boxed::Box;
 use std::ops::{AddAssign, Deref};
 use std::perm::{Abort, Heap};
 
-struct Held<T> { a: T, n: u32 }
+struct Held<T> {
+    a: T,
+    n: u32,
+}
+
 impl<T: AddAssign<u32>> Held<T> {
     fn at(&mut self) -> (r: &mut T)
         needs(@(<T as AddAssign<u32>>::add_assign_ok(self.a, self.n)))
         gives(@(<T as AddAssign<u32>>::add_assign_ok(r, self.n)))
-    { self.a }
+    {
+        self.a
+    }
 }
 
-fn get<T: Copy>(b: &Box<T, Malloc>) -> T { b.* }
-fn set<T: Copy>(b: &mut Box<T, Malloc>, y: T) { b.* = y; }
-fn same<T: PartialEq>(b: &Box<T, Malloc>, y: &T) -> bool { b.* == y }
-fn led<D: Deref<Target = u32> + ?Discard>(d: &D) -> u32 needs(&D::Needs) { d.* }
+fn get<T: Copy>(b: &Box<T, Malloc>) -> T {
+    b.*
+}
+
+fn set<T: Copy>(b: &mut Box<T, Malloc>, y: T) {
+    b.* = y;
+}
+
+fn same<T: PartialEq>(b: &Box<T, Malloc>, y: &T) -> bool {
+    b.* == y
+}
+
+fn led<D: Deref<Target = u32> + ?Discard>(d: &D) -> u32 needs(&D::Needs) {
+    d.*
+}
+
 fn add<T: AddAssign<u32> + Copy>(h: &mut Held<T>)
     needs(small: @(<T as AddAssign<u32>>::add_assign_ok(h.a, h.n)))
 {
@@ -23,7 +41,7 @@ fn add<T: AddAssign<u32> + Copy>(h: &mut Held<T>)
 }
 
 fn main() -> u32 needs(Heap, Abort) {
-    let mut b = Box::new(1u32);
+    let mut b: Box<u32, Malloc> = Box::new(1u32).or_abort();
     set(&mut b, 41);
     let (old, new) = (1u32, 41u32);
     let known = same(&b, &new) && !same(&b, &old);
@@ -31,5 +49,9 @@ fn main() -> u32 needs(Heap, Abort) {
     let mut h = Held { a: get(&b), n: 1 };
     b.into_inner();
     let sum = h.a.wrapping_add(h.n);
-    if known && n == 41 { sum } else { 0 }
+    if known && n == 41 {
+        sum
+    } else {
+        0
+    }
 }
