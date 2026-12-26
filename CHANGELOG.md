@@ -12,6 +12,20 @@ only the current rules; the history lives here.
 - `Vec::push` and `Box::new` return a `Result`, over every allocator, and
   `or_abort()` ends the program instead. `try_push` and `try_new_in` go away.
 
+### Following a type to its value (RFC 0148, accepted, not on main yet)
+
+- `x.*` is the value that a `Box`, `Ref`, `RefMut`, `Vec` or `Static` leads to, and any type can
+  implement `Deref` to do the same (`ops.deref`, `ops.deref.trait`). The prefix `*x` goes.
+- `&x` lends `x` itself. A dot and an index follow one type by themselves, as in Zig
+  (`ops.deref.explicit`, `ops.deref.dot`, `ops.deref.index`).
+
+### Constants (RFC 0138, accepted, partly on main)
+
+- A `const` follows the same rules in a module, a function, an `impl` and a trait. A type and a contract may
+  name one, and its value may use operators, `if`, `size_of`, fields and `len()`
+  (`const.item`, `const.expr`, `const.trait`, `types.arg.const`).
+- A text constant is `const NAME: Static<str> = "north";`, passed as `&NAME.*`.
+
 ### Named allocators (RFC 0139, accepted, not built)
 
 - `Malloc`, the C library's allocator, replaces `System` and `Global`, and

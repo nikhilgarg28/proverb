@@ -1,0 +1,17 @@
+{
+  "question": "Is a float constant that is not a number an error?",
+  "spec": [
+    "ops.float.exact",
+    "const.eval.supplied"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const ZERO: f32 = 0.0;\nconst N: f32 = ZERO / ZERO;\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "NaN"
+  }
+}
