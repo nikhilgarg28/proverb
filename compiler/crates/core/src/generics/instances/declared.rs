@@ -375,7 +375,7 @@ impl<'p> Follow<'p> {
                 ty: self.ty(ty, names),
                 types: self.list(types, names),
             },
-            InstanceUse::Lends(..) => return None,
+            InstanceUse::Lends(..) | InstanceUse::Pointer(..) => return None,
         })
     }
 
@@ -633,6 +633,10 @@ pub enum InstanceUse<'a> {
     /// (`values.place.tuple`), by position; no target for a call through a
     /// pointer. They need no instance.
     Lends(Option<&'a c::Target>, Vec<usize>),
+    /// A call through a pointer held in the local, if it is in one, with
+    /// the types that the body declares the local with: none for a
+    /// parameter, or for a borrowed place. It needs no instance.
+    Pointer(Option<&'a str>, Vec<&'a Ty>),
 }
 
 /// What the check reads of a body, in order.
@@ -650,6 +654,30 @@ pub fn instance_uses<'a>(body: &'a Stmt, mut visit: impl FnMut(InstanceUse<'a>, 
             visit(ask, path);
         }
     });
+}
+
+/// The local that a place is in, if it is in one.
+fn local_of(p: &c::Place) -> Option<&str> {
+    use c::Place as P;
+    match p {
+        P::Loc { x } => Some(x),
+        P::Stat { .. } => None,
+        P::Field { p, .. }
+        | P::Elem { p, .. }
+        | P::Range { p, .. }
+        | P::Payload { p, .. }
+        | P::AnyPayload { p } => local_of(p),
+    }
+}
+
+/// The types that a body declares a local with.
+fn declared_types<'a>(body: &'a Stmt, local: Option<&str>) -> Vec<&'a Ty> {
+    let mut types = vec![];
+    erase::statements(body, |s, _| match s {
+        Stmt::Var { x, ty, .. } if local == Some(x) => types.push(ty),
+        _ => {}
+    });
+    types
 }
 
 pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
@@ -673,6 +701,18 @@ pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
             if !parts.is_empty() {
                 needs(InstanceUse::Lends(erase::target(s), parts));
             }
+        }
+        if let Stmt::Assign {
+            r:
+                RVal::CallPtr {
+                    o: Operand::Copy { p } | Operand::Move { p },
+                    ..
+                },
+            ..
+        } = s
+        {
+            let local = local_of(p);
+            needs(InstanceUse::Pointer(local, declared_types(body, local)));
         }
         if let Stmt::Assign {
             r: RVal::AnyMk { ty, witnesses, .. },
