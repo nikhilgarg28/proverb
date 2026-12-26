@@ -86,7 +86,6 @@ impl<'a> Emit<'a> {
         };
         let proofs = |emit: &mut Self, clause: K, list: Vec<&mut t::TyId>| -> R<()> {
             let written = crate::items::contract_entries(syntax, clause)
-                .into_iter()
                 .filter_map(|e| e.children().find(|c| c.kind() == K::ProofType));
             let open = (list.into_iter())
                 .filter(|ty| matches!(emit.tys[ty.0 as usize], t::Ty::Proof(_)))
