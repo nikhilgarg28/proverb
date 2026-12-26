@@ -39,10 +39,12 @@ def check_timeline(row):
             if abs(gaps - trace["outside_session_ms"]) > 0.000002:
                 raise RuntimeError(f"unaccounted process time {trace}")
         names = {span["name"] for span in startup[0]["intervals"]}
-        required = {"identity", "prelude", "frontend-prefix", "instances"}
+        required = {"identity", "frontend-prefix", "instances"}
         if "build-library" in names and row["sample"]:
             raise RuntimeError("rebuilt the shipped library on a fresh edit")
-        if "build-library" not in names:
+        if "build-library" in names:
+            required.add("prelude")
+        else:
             required.update(("map", "container", "frozen-terms", "prefix-check",
                              "validate-program", "decode-program", "decode-bodies",
                              "index-definitions", "index-signatures", "decode-env",
@@ -61,7 +63,7 @@ def check_timeline(row):
             if sum(s["name"] == "map" for s in spans) != 1:
                 raise RuntimeError("mapped the prepared library more than once")
             image = next(s for s in spans if s["name"] == "prepared-image")
-            for name in ("identity", "frontend-prefix", "freeze-admit", "prelude"):
+            for name in ("identity", "frontend-prefix", "freeze-admit"):
                 jobs = [s for s in spans if s["name"] == name]
                 if len(jobs) != 1 or not (
                         image["start_ns"] <= jobs[0]["start_ns"] <= jobs[0]["end_ns"] <= image["end_ns"]):

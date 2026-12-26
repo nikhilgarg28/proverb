@@ -837,6 +837,10 @@ structure State (Tm LT : Type) where
   which sealed structs are closed (`perm.struct`). -/
   module : Option String := none
 
+/-- The listed place, which evaluates no index. -/
+def _root_.Proverb.CoreSpec.Listed.resolved (xv : Listed Tm) : RPlace Tm :=
+  ⟨.loc xv.place, xv.fields.map .field⟩
+
 /-- A join point's or loop's signature, with the state at its statement and
 the plain locals that merge as unavailable (`core.check.join`,
 `core.check.loop`). -/

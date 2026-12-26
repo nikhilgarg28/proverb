@@ -154,8 +154,6 @@ pub struct Replacement {
 #[derive(Clone, Default)]
 struct ExportRevision {
     version: ExportVersion,
-    /// the last revision in which a position moved
-    relocated: u32,
     /// the last revision in which more than bodies of functions changed
     declared: u32,
     /// the declarations that changed, with none for one that is gone, and
@@ -178,7 +176,6 @@ impl ExportRevision {
     /// The revision after this one.
     fn next(
         &self,
-        relocated: bool,
         declared: bool,
         changes: impl IntoIterator<Item = Replacement>,
         gone: impl IntoIterator<Item = identity::Identity>,
@@ -186,9 +183,6 @@ impl ExportRevision {
         let mut next = self.clone();
         next.version.revision += 1;
         let revision = next.version.revision;
-        if relocated {
-            next.relocated = revision;
-        }
         if declared {
             next.declared = revision;
         }
@@ -214,12 +208,6 @@ impl Checked {
     /// Whether this edits only bodies of the revision `parent`.
     pub fn follows(&self, parent: &ExportVersion) -> bool {
         self.edits(parent) && self.export_revision.declared <= parent.revision
-    }
-
-    /// Byte-position consumers require a stronger guarantee than consumers
-    /// of declaration and syntax node IDs.
-    pub fn retains_positions(&self, parent: &ExportVersion) -> bool {
-        self.follows(parent) && self.export_revision.relocated <= parent.revision
     }
 
     /// The declarations that are not those of the revision `parent`. None
@@ -1474,7 +1462,7 @@ fn run(
             next.incremental.contents[i] = found.text;
         }
         let gone = unchecked.gone_keys.iter().copied();
-        next.revision = (base.revision).next(unchecked.moved, unchecked.declared, changes, gone);
+        next.revision = (base.revision).next(unchecked.declared, changes, gone);
         // The next revision asks who reads what. Nothing below fails.
         let mut readers = old.readers.lock().unwrap().take();
         if let Some(readers) = &mut readers {

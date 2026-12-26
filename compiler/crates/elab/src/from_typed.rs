@@ -48,11 +48,6 @@ mod derived;
 mod embedded;
 mod equations;
 
-/// The places a join point lists, as the core writes them: none of their
-/// variables defined, which filling may do (`elab.join.common`).
-fn listed_core(ls: Vec<(String, String)>) -> Vec<c::Listed> {
-    ls.into_iter().map(c::Listed::from).collect()
-}
 mod fuel;
 mod holes;
 mod laws;
@@ -87,6 +82,7 @@ mod telescope;
 mod term;
 mod trees;
 mod unused;
+mod writes;
 
 use conditions::Knows;
 use found::{Found, Matched};
@@ -96,6 +92,7 @@ use rows::Rows;
 pub use search::{ProofSearch, ProofSearch::FactSearch};
 use snaps::SnapShape;
 pub use unused::{UNUSED_NEED, Unused};
+use writes::Writes;
 #[cfg(test)]
 mod tests;
 
@@ -7756,6 +7753,15 @@ impl Types<'_> {
         id: t::TyId,
         interface: t::PathId,
     ) -> R<c::Ty> {
+        // an implementation for the structural model of `S<..>` is chosen by
+        // `S<..>`, whatever its trait (RFC 0072)
+        if let t::Ty::Assoc { r#trait, args, .. } = self.d.ty(id)
+            && self.path(*r#trait) == MODEL
+            && args.len() == 1
+            && matches!(self.d.ty(args[0]), t::Ty::Adt { .. })
+        {
+            return self.ty(st, node, args[0]);
+        }
         if self.d.langs.iter().any(|(id, name)| {
             *id == interface
                 && matches!(
@@ -7766,32 +7772,23 @@ impl Types<'_> {
                         | "logic.total_order"
                 )
         }) {
-            match self.d.ty(id) {
-                t::Ty::Assoc { r#trait, args, .. }
-                    if self.path(*r#trait) == MODEL
-                        && args.len() == 1
-                        && matches!(self.d.ty(args[0]), t::Ty::Adt { .. }) =>
-                {
-                    return self.ty(st, node, args[0]);
-                }
-                // The model of [T] is List<ModelOf<T>> (RFC 0031).
-                t::Ty::Adt {
-                    path,
-                    args,
-                    indices,
-                } if self
+            // The model of [T] is List<ModelOf<T>> (RFC 0031).
+            if let t::Ty::Adt {
+                path,
+                args,
+                indices,
+            } = self.d.ty(id)
+                && self
                     .env
                     .bound
                     .get(self.d.path_of(*path))
                     .is_some_and(|n| n == "List")
-                    && indices.is_empty()
-                    && args.len() == 1 =>
-                {
-                    return Ok(c::Ty::Slice {
-                        elem: Box::new(self.ty(st, node, args[0])?),
-                    });
-                }
-                _ => {}
+                && indices.is_empty()
+                && args.len() == 1
+            {
+                return Ok(c::Ty::Slice {
+                    elem: Box::new(self.ty(st, node, args[0])?),
+                });
             }
         }
         self.ty(st, node, id)
@@ -9052,7 +9049,7 @@ enum Frame {
     /// A join point: the rest of the block is its body.
     Join {
         j: String,
-        listed: Vec<(String, String)>,
+        listed: Vec<c::Listed>,
         /// The proofs each jump passes.
         params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
@@ -9061,7 +9058,7 @@ enum Frame {
     /// jumps to it, and is not the code after it.
     Shared {
         j: String,
-        listed: Vec<(String, String)>,
+        listed: Vec<c::Listed>,
         params: Vec<(String, c::LogicalTy)>,
         body: Closed,
     },
@@ -9096,8 +9093,8 @@ enum Frame {
     /// A loop: the rest of the block is its exit.
     Loop {
         l: String,
-        listed: Vec<(String, String)>,
-        exit_listed: Vec<(String, String)>,
+        listed: Vec<c::Listed>,
+        exit_listed: Vec<c::Listed>,
         /// `[(z, @False)]` for a loop no `break` leaves, so the code after
         /// it ends with `absurd z` (`core.check.absurd`); otherwise empty.
         exit_params: Vec<(String, c::LogicalTy)>,
@@ -9433,7 +9430,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 } => (
                     c::Stmt::Join {
                         j,
-                        listed: listed_core(listed),
+                        listed,
                         params,
                         body: rest,
                         rest: Box::new(r),
@@ -9449,7 +9446,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 } => (
                     c::Stmt::Join {
                         j,
-                        listed: listed_core(listed),
+                        listed,
                         params,
                         body: Box::new(b),
                         rest,
@@ -9468,10 +9465,10 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 } => (
                     c::Stmt::Loop {
                         l,
-                        listed: listed_core(listed),
+                        listed,
                         params,
                         inits,
-                        exit_listed: listed_core(exit_listed),
+                        exit_listed,
                         exit_params,
                         body: Box::new(b),
                         rest,
@@ -9672,8 +9669,8 @@ fn all_there(open: &Opened) -> bool {
 struct Seg {
     frames: Vec<(t::NodeId, Frame)>,
     flow: Flow,
-    /// The locals of an enclosing scope it writes.
-    written: BTreeSet<String>,
+    /// What it writes of the locals of an enclosing scope.
+    written: Writes,
     /// The statement that ended the path, after which nothing runs.
     tail: Option<Closed>,
     /// The logical value each run-time local that a type names has here,
@@ -9687,14 +9684,14 @@ impl Seg {
         Seg {
             frames: vec![],
             flow,
-            written: BTreeSet::new(),
+            written: Writes::default(),
             tail: None,
             values: BTreeMap::new(),
         }
     }
 
     /// The path as an arm, which has ended, and what it writes.
-    fn arm(self) -> (Arm, BTreeSet<String>) {
+    fn arm(self) -> (Arm, Writes) {
         let tail = self.tail.expect("an arm ends");
         let frames = self.frames;
         (Arm { frames, tail }, self.written)
@@ -10120,8 +10117,8 @@ struct Body<'a> {
     placed: Option<(t::NodeId, c::Ty)>,
     /// Every local of the function, each read in a type by its name.
     all_locals: Vec<t::LocalId>,
-    /// The names of the run-time parameters.
-    params: BTreeSet<String>,
+    /// The run-time parameters, with their types.
+    params: BTreeMap<String, c::Ty>,
     /// The locals the next call binds its logical results to, from the
     /// tuple pattern that receives it (`types.tuple.dependent`).
     call_results: Vec<Option<t::LocalId>>,
@@ -10863,24 +10860,19 @@ impl<'a> Body<'a> {
         let result_gives = result_gives(st, sig);
         // The signature already removed proof parameters and lowered each
         // runtime type. Start the body from those exact modes and types.
-        let mut params = Vec::with_capacity(sig.params.len());
         let mut owned = BTreeMap::new();
         for (k, (x, (mode, ty))) in sig.params.iter().enumerate() {
-            params.push(x.clone());
             // A drop's `self` is owned: the drop ends what of it is left.
             if *mode == c::Mode::Val || (drop_def && k == 0) {
                 owned.insert(x.clone(), ty.clone());
             }
         }
-        let drop_self = if drop_def {
-            params.first().cloned()
-        } else {
-            None
-        };
+        let params = || sig.params.iter().map(|(x, _)| x.clone());
+        let drop_self = if drop_def { params().next() } else { None };
         let flow = Flow {
             once: BTreeMap::new(),
-            whole: params.iter().cloned().collect(),
-            scope: params.clone(),
+            whole: params().collect(),
+            scope: params().collect(),
             open: BTreeMap::new(),
             dirty: BTreeMap::new(),
         };
@@ -10891,7 +10883,11 @@ impl<'a> Body<'a> {
                 _ => None,
             },
             placed: None,
-            params: params.iter().cloned().collect(),
+            params: sig
+                .params
+                .iter()
+                .map(|(x, (_, ty))| (x.clone(), ty.clone()))
+                .collect(),
             all_locals: (0..f.locals.len()).map(|i| t::LocalId(i as u32)).collect(),
             call_results: Vec::new(),
             leading_results: f.logical_results.len(),
@@ -11817,7 +11813,7 @@ impl<'a> Body<'a> {
         if let Some(v) = self.seg.values.get(x) {
             return Ok(Some(c::terms::mk::var(self.st, v)));
         }
-        if self.params.contains(x) || !self.seg.flow.scope.iter().any(|y| y == x) {
+        if self.params.contains_key(x) || !self.seg.flow.scope.iter().any(|y| y == x) {
             return Ok(None);
         }
         let Some(l) = self.names.iter().position(|n| n == x) else {
@@ -11939,10 +11935,43 @@ impl<'a> Body<'a> {
         x
     }
 
-    /// Record that this path writes the local `x`.
-    fn wrote(&mut self, x: String) {
+    /// Record that this path writes the place `p`, or all of its local
+    /// where a join cannot list the place by itself.
+    fn wrote(&mut self, p: &c::Place) {
+        let Some(x) = root(p).map(str::to_string) else {
+            return;
+        };
         self.changed(&Source::Place(x.clone()));
-        self.seg.written.insert(x);
+        // A place written while its local is whole is never one a sibling's
+        // type mentions: Core refuses that write.
+        if self.seg.flow.whole.contains(&x) || self.apart(&x, p) {
+            self.seg.written.place(x, p);
+        } else {
+            self.seg.written.whole(x);
+        }
+    }
+
+    /// Whether no sibling's type mentions a field on the way from the local
+    /// `x` to its part `p`, so that the part may change by itself
+    /// (`core.syntax.places`).
+    fn apart(&mut self, x: &str, p: &c::Place) -> bool {
+        let Some(mut ty) = self.owned.get(x).or(self.params.get(x)).cloned() else {
+            return false;
+        };
+        for f in writes::fields(p) {
+            let Ok(mut fields) = self.fields_of(&ty) else {
+                return false;
+            };
+            let name = c::kernel::field_name(&f);
+            if fields.iter().any(|(_, u)| u.mentions(self.st, &name)) {
+                return false;
+            }
+            let Some(i) = fields.iter().position(|(g, _)| *g == f) else {
+                return false;
+            };
+            ty = fields.swap_remove(i).1;
+        }
+        true
     }
 
     fn write(&mut self, p: c::Place, r: c::RVal) {
@@ -11951,14 +11980,11 @@ impl<'a> Body<'a> {
 
     fn write_at(&mut self, at: t::NodeId, p: c::Place, r: c::RVal) {
         let value = mem::replace(&mut self.at, at);
-        if let Some(x) = root(&p) {
-            let x = x.to_string();
-            if matches!(p, c::Place::Loc { .. }) {
-                self.seg.flow.whole.insert(x.clone());
-                self.seg.flow.open.remove(&x);
-            }
-            self.wrote(x);
+        if let c::Place::Loc { x } = &p {
+            self.seg.flow.whole.insert(x.clone());
+            self.seg.flow.open.remove(x);
         }
+        self.wrote(&p);
         self.push(Frame::Assign { p, r, value });
         self.at = value;
     }
@@ -12757,10 +12783,8 @@ impl<'a> Body<'a> {
     ) -> R<()> {
         let ty = self.ty(place)?;
         let old = self.temp(ty);
-        // The place's root changes too: a join after this lists it.
-        if let Some(x) = root(&p) {
-            self.wrote(x.to_string());
-        }
+        // The place changes too: a join after this lists it.
+        self.wrote(&p);
         self.write_at(
             e.node,
             c::Place::Loc { x: old.clone() },
@@ -13059,7 +13083,7 @@ impl<'a> Body<'a> {
         let mut arms = Vec::new();
         let mut children = Vec::new();
         let mut arrivals = Vec::new();
-        let mut written = BTreeSet::new();
+        let mut written = Writes::default();
         for (v, tys) in &e.variants {
             let xs: Vec<(String, c::Ty)> = tys
                 .iter()
@@ -13080,14 +13104,14 @@ impl<'a> Body<'a> {
             arms.push((v.clone(), (Some(binds), s.0)));
             children.push(s.1);
             arrivals.extend(a);
-            written.extend(w);
+            written.extend(&w);
         }
         let case = c::Stmt::Case {
             o: c::Operand::Move { p },
             h,
             arms,
         };
-        self.seg.written.extend(written.iter().cloned());
+        self.seg.written.extend(&written);
         if arrivals.is_empty() {
             self.end_with(case, children);
             return Ok(());
@@ -13133,7 +13157,7 @@ impl<'a> Body<'a> {
         depth: usize,
         exit: Exit,
         f: impl FnOnce(&mut Self) -> R<()>,
-    ) -> R<(Arm, Option<Flow>, BTreeSet<String>)> {
+    ) -> R<(Arm, Option<Flow>, Writes)> {
         let (arrives, child) = self.on_path(self.seg.flow.clone(), |fx| {
             f(fx)?;
             fx.leave_arm(depth, exit)
@@ -13283,16 +13307,45 @@ impl<'a> Body<'a> {
         r
     }
 
+    /// What a join point after here lists of the locals `xs`: each part that
+    /// is `written`, with a name for its value, which for the whole of a
+    /// local `head` may give. A local that is not whole here is listed as all
+    /// of it: a part keeps the rest as it is.
+    fn listed<'x>(
+        &mut self,
+        xs: impl Iterator<Item = &'x String>,
+        written: &Writes,
+        head: impl Fn(&str) -> Option<String>,
+    ) -> Vec<c::Listed> {
+        let mut out = vec![];
+        for x in xs {
+            let paths = match written.paths(x) {
+                [_, ..] if !self.seg.flow.whole.contains(x) => writes::WHOLE,
+                paths => paths,
+            };
+            for fields in paths {
+                let named = if fields.is_empty() { head(x) } else { None };
+                out.push(c::Listed {
+                    place: x.clone(),
+                    fields: fields.clone(),
+                    var: named.unwrap_or_else(|| self.fresh("v")),
+                    value: None,
+                });
+            }
+        }
+        out
+    }
+
     /// The flow after a join of `arrivals` over the locals `base`: those
     /// whole at every arrival, and those open the same way at each
-    /// (`values.open.join`); with the whole ones written on the way, each
-    /// with a fresh name for its value.
+    /// (`values.open.join`); with what was written on the way of the whole
+    /// ones, each place with a fresh name for its value.
     fn merge(
         &mut self,
         base: &[String],
         arrivals: &[Flow],
-        written: &BTreeSet<String>,
-    ) -> R<(Flow, Vec<(String, String)>)> {
+        written: &Writes,
+    ) -> R<(Flow, Vec<c::Listed>)> {
         let flow = agree(base, arrivals);
         // A hold an alias names is a place too: one written on some path
         // takes the join's value like a local (`core.check.join`).
@@ -13305,10 +13358,10 @@ impl<'a> Body<'a> {
         let places: Vec<String> = base
             .iter()
             .chain(holds)
-            .filter(|x| flow.whole.contains(*x) && written.contains(*x))
+            .filter(|x| flow.whole.contains(*x))
             .cloned()
             .collect();
-        let listed = places.into_iter().map(|x| (x, self.fresh("v"))).collect();
+        let listed = self.listed(places.iter(), written, |_| None);
         Ok((flow, listed))
     }
 
@@ -15312,7 +15365,7 @@ impl<'a> Body<'a> {
         j: String,
         scope: &[String],
         arrivals: &[Flow],
-        written: &BTreeSet<String>,
+        written: &Writes,
         rest: Closed,
     ) -> R<()> {
         let params = self.join_proofs.remove(&j).unwrap_or_default();
@@ -15325,7 +15378,7 @@ impl<'a> Body<'a> {
         j: String,
         scope: &[String],
         arrivals: &[Flow],
-        written: &BTreeSet<String>,
+        written: &Writes,
         mut params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
     ) -> R<()> {
@@ -15349,11 +15402,11 @@ impl<'a> Body<'a> {
         j: String,
         scope: &[String],
         arrivals: &[Flow],
-        written: &BTreeSet<String>,
+        written: &Writes,
         params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
         body: impl FnOnce(&mut Self) -> R<()>,
-    ) -> R<(Closed, BTreeSet<String>)> {
+    ) -> R<(Closed, Writes)> {
         self.path_w(|fx| {
             fx.join_with(j, scope, arrivals, written, params, rest)?;
             body(fx)
@@ -15377,13 +15430,7 @@ impl<'a> Body<'a> {
     /// Go on after a form with branches inside `live`, the one branch that
     /// finishes, where the facts of its tests still stand: it jumps to `j`,
     /// the end of the form, with the flow `arrival`.
-    fn only_branch(
-        &mut self,
-        j: String,
-        live: Arm,
-        arrival: &Flow,
-        written: &BTreeSet<String>,
-    ) -> R<()> {
+    fn only_branch(&mut self, j: String, live: Arm, arrival: &Flow, written: &Writes) -> R<()> {
         let alone = !self.join_proofs.contains_key(&j) && self.proved_again(&j).is_empty();
         // Nested guards introduce no branch locals. Keep them around
         // the continuation, so a surviving short-circuit path keeps
@@ -15760,7 +15807,7 @@ impl<'a> Body<'a> {
             exit_params.extend(own);
             proved.extend(prop.map(|prop| (h, prop)));
         }
-        self.seg.written.extend(written.iter().cloned());
+        self.seg.written.extend(&written);
         // the carried iterator's value at the head has the name its
         // passes already use
         // As at a join, a named hold carries its updated snapshot into
@@ -15773,20 +15820,15 @@ impl<'a> Body<'a> {
             .filter(|h| !base.scope.contains(h));
         // Nothing comes back to the head of a body passed through once, so
         // every place keeps the value it had before (`ops.try.block`).
-        let changed: Vec<_> = base
+        let changed: Vec<String> = base
             .scope
             .iter()
             .chain(holds)
-            .filter(|x| !once && head.whole.contains(*x) && written.contains(*x))
+            .filter(|x| !once && head.whole.contains(*x))
             .cloned()
             .collect();
-        let listed: Vec<(String, String)> = changed
-            .iter()
-            .map(|x| match &carried {
-                Some(cr) if *x == cr.local => (x.clone(), cr.head.clone()),
-                _ => (x.clone(), self.fresh("v")),
-            })
-            .collect();
+        let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
+        let listed = self.listed(changed.iter(), &written, |x| Some(steps(x)?.head.clone()));
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written)?;
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
@@ -15804,7 +15846,7 @@ impl<'a> Body<'a> {
         // iterator
         let (mut params, mut inits) = match carried {
             Some(cr) => {
-                if !listed.iter().any(|(x, _)| *x == cr.local) {
+                if !listed.iter().any(|l| l.var == cr.head) {
                     return unsupported(cr.node, "a loop that does not step its iterator");
                 }
                 let m = self
@@ -17370,7 +17412,7 @@ impl<'a> Body<'a> {
                 }
                 t::Mode::Shr => c::Arg::Shr { p },
                 t::Mode::Mut => {
-                    self.wrote(self.local(local));
+                    self.wrote(&p);
                     c::Arg::Mut { p }
                 }
             });
@@ -18389,9 +18431,7 @@ impl<'a> Body<'a> {
                     match mode {
                         t::Mode::Shr => c::Arg::Shr { p },
                         t::Mode::Mut => {
-                            if let Some(x) = root(&p) {
-                                self.wrote(x.to_string());
-                            }
+                            self.wrote(&p);
                             c::Arg::Mut { p }
                         }
                         t::Mode::Val => return unsupported(e.node, "a borrow by value"),
@@ -18406,9 +18446,7 @@ impl<'a> Body<'a> {
                         t::Mode::Shr => c::Arg::Shrs { ps },
                         t::Mode::Mut => {
                             for p in &ps {
-                                if let Some(x) = root(p) {
-                                    self.wrote(x.to_string());
-                                }
+                                self.wrote(p);
                             }
                             c::Arg::Muts { ps }
                         }
@@ -19534,14 +19572,14 @@ impl<'a> Body<'a> {
         self.match_depths.push(depth);
         let r = self.with_drops(&end, &base.scope, |fx| {
             let mut arrivals = vec![];
-            let mut written = BTreeSet::new();
+            let mut written = Writes::default();
 
             // The tree, on a path of its own that ends in jumps.
             let (tree, tree_written) = fx.path_from(inner.clone(), |fx| {
                 let rows = rows.clone();
                 fx.tree(rows, arms, &exits, &end, inner_depth, &dest, &mut arrivals)
             })?;
-            written.extend(tree_written);
+            written.extend(&tree_written);
 
             // Each arm's join point: its body, then the end.
             let mut rest = tree;
@@ -19576,7 +19614,7 @@ impl<'a> Body<'a> {
                         Ok(())
                     })?;
                 rest = joined;
-                written.extend(arm_written);
+                written.extend(&arm_written);
             }
             let ends: Vec<Flow> = arrivals
                 .iter()
@@ -19594,7 +19632,7 @@ impl<'a> Body<'a> {
                 rest: Box::new(rest.0),
             };
         }
-        self.seg.written.extend(written.iter().cloned());
+        self.seg.written.extend(&written);
         self.seg.flow = inner;
         if ends.is_empty() {
             self.seg.tail = Some(rest);
@@ -19683,7 +19721,7 @@ impl<'a> Body<'a> {
                         }
                         fx.leave_to(depth, depth, &end, &mut arrivals)
                     })?;
-                written.extend(else_written);
+                written.extend(&else_written);
                 joined
             };
             let ends: Vec<Flow> = arrivals
@@ -19693,7 +19731,7 @@ impl<'a> Body<'a> {
                 .collect();
             Ok(((rest, written), ends))
         })?;
-        self.seg.written.extend(written.iter().cloned());
+        self.seg.written.extend(&written);
         if ends.is_empty() {
             self.seg.tail = Some(rest);
             return Ok(());
@@ -19878,8 +19916,9 @@ impl<'a> Body<'a> {
         // the parent, even on a link that fails before the first write.
         let x = self.fresh(&HELD[1..]);
         if exclusive && let Some(parent) = root(&place) {
-            self.wrote(parent.to_string());
-            self.exclusive.insert(x.clone(), vec![parent.to_string()]);
+            let parent = parent.to_string();
+            self.wrote(&place);
+            self.exclusive.insert(x.clone(), vec![parent]);
         }
         self.held_from.insert(
             x.clone(),
@@ -21407,18 +21446,14 @@ impl<'a> Body<'a> {
     }
 
     /// The same, with the locals of enclosing scopes the path writes.
-    fn path_w(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<(Closed, BTreeSet<String>)> {
+    fn path_w(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<(Closed, Writes)> {
         self.path_from(self.seg.flow.clone(), f)
     }
 
     /// The same, for a path that starts from `flow`.
-    fn path_from(
-        &mut self,
-        flow: Flow,
-        f: impl FnOnce(&mut Self) -> R<()>,
-    ) -> R<(Closed, BTreeSet<String>)> {
+    fn path_from(&mut self, flow: Flow, f: impl FnOnce(&mut Self) -> R<()>) -> R<(Closed, Writes)> {
         let ((), path) = self.on_path(flow, f)?;
-        self.seg.written.extend(path.written.iter().cloned());
+        self.seg.written.extend(&path.written);
         let tail = path.tail.expect("a path ends");
         Ok((close(path.frames, tail), path.written))
     }

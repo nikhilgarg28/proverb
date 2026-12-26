@@ -597,6 +597,9 @@ permissions describes them and does not contain them
 r[logic.version]
 Every write to a place gives it a new version. A proposition is about the
 versions it read. A proof about one version is not a proof about another.
+A write to a field `p.x` gives a new version to `p.x` and to `p`, and none
+to another field `p.y`: what is known of `p.y` stays known, also after a
+branch or a loop that writes only `p.x`.
 
 r[logic.facts.flow]
 A condition gives its fact to the branch it guards. The right operand of

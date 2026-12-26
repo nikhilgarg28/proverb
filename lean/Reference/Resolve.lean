@@ -1536,20 +1536,14 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
       if f.has n "For" then
         if let (some (ip, id), some (tp, td)) := (heads[0]?, heads[1]?) then
           if let Def.item i := id then interface := some i
-          -- A structural model relation belongs to the modeled type.
-          -- Only the standard crates' marked relations get this coherence rule.
+          -- A structural model belongs to the modeled type (RFC 0072).
           let mut owner := td
-          if let (.item i, .planned "logical" "ModelOf") := (c.w.canonical id, c.w.canonical td) then
-            let item := c.w.items[i]!
-            let file := c.w.files[item.file]!
-            let (af, an) := item.attributed
-            if c.w.isLibrary file.pkg &&
-                ownModelTraits.contains ((c.w.files[af]!.src.langAttr an).getD "") then
-              let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
-              if let some inner := args.back?.bind (fun a => f.child a "PathType") then
-                if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then
-                  if let some tok := (f.children seg).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t)) then
-                    if let some (_, d) := (← get).uses.reverse.find? (·.1 == tok) then owner := d
+          if let .planned "logical" "ModelOf" := c.w.canonical td then
+            let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
+            if let some inner := args.back?.bind (fun a => f.child a "PathType") then
+              if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then
+                if let some tok := (f.children seg).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t)) then
+                  if let some (_, d) := (← get).uses.reverse.find? (·.1 == tok) then owner := d
           -- a crate loaded from its module roots is checked whole, by the
           -- types (`mod.coherence`): the standard crates
           if let (some im, some tm) := (origin id, origin owner) then

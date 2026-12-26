@@ -14116,6 +14116,35 @@ fn main() -> u32 {
     );
 }
 
+#[test]
+fn a_test_calls_the_c_functions_that_a_build_calls() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"distance\"\n");
+    let source = "use \"stdlib.h\" { trusted \"C17 7.22.6.1\" fn abs(x: i32) -> i32; }\n\
+                  pub fn distance(x: i32) -> i32 { abs(x) }\n\
+                  #[test]\n\
+                  fn is_not_negative() needs(Abort) { std::ops::assert(distance(-3) == 3); }\n\
+                  #[test]\n\
+                  fn is_wrong() needs(Abort) { std::ops::assert(distance(-3) == 4); }\n";
+    w.write("src/lib.prvb", source);
+    for profile in [&[][..], &["--release"]] {
+        let args = |filter| [&["test", filter][..], profile].concat();
+        // The second run takes the linked runner from the cache.
+        for _ in 0..2 {
+            success(w.run(&args("is_not_negative")));
+        }
+        let out = w.run(&args("is_wrong"));
+        assert!(!out.status.success());
+        assert!(!text(&out).contains("error["), "{}", text(&out));
+    }
+    // The declaration is checked against its header, as in a build.
+    w.write("src/lib.prvb", source.replace("x: i32)", "x: i64)"));
+    let out = w.run(&["test"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("error[P0909]"), "{}", text(&out));
+}
+
 /// A trait and its subtrait whose contracts call the first one's logic fn.
 const LEAD: &str = r#"
 use foundation::perm::Fungible;

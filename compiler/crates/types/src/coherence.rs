@@ -242,39 +242,13 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
         return None;
     }
 
-    // The structural model of a local record belongs to its declaring
-    // crate. A custom Model implementation can select a foreign type.
-    if reader.is_model_relation(trait_id)
-        && let Kind::Associated(model, _, list, _) = sigs.interner.global_kind(imp.self_ty)
-        && reader.is_lang(model, "model")
-        && let [of] = sigs.interner.global_list(list)
-        && let Kind::Adt(id, _) = sigs.interner.global_kind(*of)
-        && package(id) == owning_crate
-        && !sigs.impls_of_trait.get(&model).into_iter().flat_map(|all| all.iter()).any(|other| {
-            let receiver = sigs.impls[other.0 as usize].self_ty;
-            matches!(sigs.interner.global_kind(receiver), Kind::Adt(other_id, _) if other_id == id)
-        })
-    {
-        return None;
-    }
-
     let args = imp.interface_args.as_ref()?;
     let mut uncovered = None;
     let mut local = None;
-    // `ModelOf<S<..>>` is `S`'s model, so it is local where `S` is
-    // (RFC 0072 impls on structural models)
-    let model = sigs.model_trait;
-    let unwrap_model = |ty: Ty| match sigs.interner.global_kind(ty) {
-        Kind::Associated(t, _, args, _) if Some(t) == model => sigs
-            .interner
-            .global_list(args)
-            .first()
-            .copied()
-            .unwrap_or(ty),
-        _ => ty,
-    };
     for ty in std::iter::once(imp.self_ty).chain(args.iter().copied()) {
-        let ty = unwrap_model(ty);
+        // the structural model of `S` is local exactly when `S` is, and
+        // covers parameters as `S` does
+        let ty = crate::projection::structural_source(sigs, &sigs.interner, ty).unwrap_or(ty);
         match sigs.interner.global_kind(ty) {
             Kind::Adt(id, _) if package(id) == owning_crate => {
                 local = Some(&reader.item(id).name);

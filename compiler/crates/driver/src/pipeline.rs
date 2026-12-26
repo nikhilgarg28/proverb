@@ -125,12 +125,9 @@ pub struct Chapter13Source {
     /// Trusted declarations in the checked prefix have no body origins
     /// in this program. Keep their locations only for an inventory.
     pub trust_origins: std::collections::HashMap<String, (u32, u32)>,
-    pub unbound_import: Option<(usize, Span)>,
     /// Each C header with the import blocks' declarations to check
     /// against it (`trust.import.check`).
     pub headers: Vec<proverb_c_headers::Probe>,
-    /// Each imported function's program path and C name.
-    pub imports: Vec<(String, String)>,
     pub foreign: proverb_erase::chapter13::Foreign,
     pub requests: Option<proverb_work::Requests>,
     /// The library's logical declarations, admitted once.
@@ -157,6 +154,8 @@ pub struct Metadata {
     pub origins: Origins,
     pub tests: std::sync::Arc<crate::testing::TestList>,
     pub inputs: Vec<PathBuf>,
+    /// Each imported function's program path and C name.
+    pub imports: Vec<(String, String)>,
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
 }
@@ -246,7 +245,6 @@ impl Metadata {
 /// the current program even when its package interface is unchanged.
 #[derive(Clone)]
 struct PackageInterface {
-    unbound_import: Option<(usize, Span)>,
     headers: Vec<proverb_c_headers::Probe>,
     imports: Vec<(String, String)>,
     foreign: proverb_erase::chapter13::Foreign,
@@ -266,7 +264,6 @@ fn package_interface(
     foreign: &mut PerFile<bool>,
     options: &Options,
 ) -> Result<PackageInterface> {
-    let unbound_import = referenced_import(resolved);
     let world = &resolved.world;
     foreign.update(world, |i, file| {
         let own = !world.beside_std(proverb_resolve::FileId(i as u32));
@@ -291,41 +288,12 @@ fn package_interface(
         .and_then(|item| checked.sigs.fn_of_item.get(&item))
         .map(|&id| proverb_types::typed_out::fn_path(resolved, &checked.sigs, id));
     Ok(PackageInterface {
-        unbound_import,
         headers,
         imports,
         foreign,
         main,
         start,
     })
-}
-
-/// Checking an imported signature and its callers does not require a
-/// runtime binding. Keep the declaration site for consumers of executable
-/// code. Unused imports still count towards dependency trust.
-fn referenced_import(resolved: &proverb_resolve::Resolved) -> Option<(usize, Span)> {
-    if resolved
-        .files
-        .iter()
-        .all(|f| f.trusted_c_imports.is_empty())
-    {
-        return None;
-    }
-    resolved
-        .files
-        .iter()
-        .flat_map(|file| &file.uses)
-        .find_map(|use_| {
-            let proverb_resolve::Def::Item(id) = use_.def else {
-                return None;
-            };
-            let item = resolved.world.item(id);
-            let file = item.file.0 as usize;
-            resolved.files[file]
-                .trusted_c_imports
-                .contains(&item.node)
-                .then_some((file, item.name_span))
-        })
 }
 
 fn foreign_interface(
@@ -972,6 +940,7 @@ pub fn load_in(
                 origins: Default::default(),
                 tests: Default::default(),
                 inputs: vec![path.clone()],
+                imports: vec![],
                 cache: None,
                 frontend_key: None,
             },
@@ -1395,12 +1364,7 @@ pub fn load_in(
         .filter(|old| {
             old.target == options.target
                 && !options.verify_incremental
-                && (checked.retains_positions(&old.version)
-                    || (old.interface.unbound_import.is_none()
-                        // A rebound call may be the first reference to a
-                        // trusted import in another file.
-                        && resolved.files.iter().all(|f|f.trusted_c_imports.is_empty())
-                        && checked.follows(&old.version)))
+                && checked.follows(&old.version)
         });
     let reused = previous.is_some();
     let interface = if let Some(old) = previous {
@@ -1428,7 +1392,6 @@ pub fn load_in(
         });
     }
     let PackageInterface {
-        unbound_import,
         headers,
         imports,
         foreign,
@@ -1638,9 +1601,7 @@ pub fn load_in(
             program,
             source: Chapter13Source {
                 trust_origins,
-                unbound_import,
                 headers,
-                imports,
                 foreign,
                 requests,
                 library_kernel: library.and_then(|l| l.kernel.clone()),
@@ -1656,6 +1617,7 @@ pub fn load_in(
             origins,
             tests,
             inputs,
+            imports,
             cache,
             frontend_key,
         },

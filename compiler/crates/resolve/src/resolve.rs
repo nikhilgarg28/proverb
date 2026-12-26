@@ -3432,8 +3432,7 @@ impl<'w> R<'w> {
     fn coherence(&mut self, iface: Node<'w>, iface_def: Def, ty: Node<'w>, ty_def: Def) {
         // A structural model belongs to the module of the modeled type.
         // The type checker rejects projections with replacement models.
-        let (ty, ty_def) = if matches!(self.canonical(iface_def), Def::Item(id) if self.w.is_model_relation(id))
-            && matches!(self.canonical(ty_def), Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf")
+        let (ty, ty_def) = if matches!(self.canonical(ty_def), Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf")
             && let Some(inner) = ty
                 .children()
                 .filter_map(|s| s.child(Kind::GenericArgs))

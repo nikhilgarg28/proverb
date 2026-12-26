@@ -301,21 +301,41 @@ pub(crate) fn finish_chapter13_check(
         eprintln!("{}", crate::denied_warnings(warnings));
         return Err(Failure::reported());
     }
-    // a build binds each import to its C symbol (`emit`); a test build
-    // does not yet
-    if options.test_build
-        && let Some((file, span)) = source.unbound_import
-    {
-        let d = proverb_syntax::Diagnostic::new(
-            proverb_elab::codes::NOT_YET,
-            "the compiler cannot translate a trusted C import without a validated runtime binding yet",
-            span,
-            "trusted declaration",
-        );
-        pipeline::report(&loaded.files, [(file, &d)], options.json);
-        return Err(Failure::reported());
-    }
     Ok(())
+}
+
+/// Check each import block against its header, with the target's C
+/// compiler (`trust.import.check`).
+pub fn check_headers(
+    source: &Chapter13Source,
+    loaded: &Metadata,
+    options: &Options,
+    timings: &mut Timings,
+    toolchain: Option<&Toolchain>,
+) -> Result<()> {
+    if source.headers.is_empty() {
+        return Ok(());
+    }
+    let errors = timings
+        .measure("c-headers", || {
+            proverb_c_headers::check(&source.headers, |scratch, dir| match toolchain {
+                None => Ok(proverb_c_headers::host_compiler(scratch, dir)),
+                Some(pin) => {
+                    let mut command = pin.command(scratch, dir).map_err(|f| f.message)?;
+                    if dir.is_some() {
+                        command.args(["-iquote", crate::toolchain::INCLUDE]);
+                    }
+                    Ok(command)
+                }
+            })
+        })
+        .map_err(|message| Failure::new(903, message, "Check the C compiler."))?;
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let errors = errors.iter().map(|(file, d)| (*file, d));
+    pipeline::report(&loaded.files, errors, options.json);
+    Err(Failure::reported())
 }
 
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then
@@ -345,29 +365,7 @@ fn build(
         source,
     } = input;
     let checked = check_chapter13(source, loaded, options, timings, st, joined)?;
-    // each import block against its header, with the target's C compiler
-    // (`trust.import.check`)
-    if !source.headers.is_empty() {
-        let errors = timings
-            .measure("c-headers", || {
-                proverb_c_headers::check(&source.headers, |scratch, dir| match toolchain {
-                    None => Ok(proverb_c_headers::host_compiler(scratch, dir)),
-                    Some(pin) => {
-                        let mut command = pin.command(scratch, dir).map_err(|f| f.message)?;
-                        if dir.is_some() {
-                            command.args(["-iquote", crate::toolchain::INCLUDE]);
-                        }
-                        Ok(command)
-                    }
-                })
-            })
-            .map_err(|message| Failure::new(903, message, "Check the C compiler."))?;
-        if !errors.is_empty() {
-            let errors = errors.iter().map(|(file, d)| (*file, d));
-            pipeline::report(&loaded.files, errors, options.json);
-            return Err(Failure::reported());
-        }
-    }
+    check_headers(source, loaded, options, timings, toolchain)?;
     let policy = options.erasure();
     let unsupported = |e: proverb_erase::Error| {
         let (code, help) = e.refusal().unwrap_or((
@@ -423,15 +421,7 @@ fn build(
             .map_err(unsupported)?;
         (&ordinary, None)
     };
-    let artifact = emit(
-        ir,
-        entry,
-        loaded,
-        options,
-        timings,
-        toolchain,
-        &source.imports,
-    )?;
+    let artifact = emit(ir, entry, loaded, options, timings, toolchain)?;
     if let Some(path) = &options.trust_report {
         // Write only after the selected artifact passed backend validation.
         // The filled program and its store are the pair used by Checked13.
@@ -535,6 +525,20 @@ fn chapter13_report(
     })
 }
 
+/// The bindings of a build or a test build. An imported function is the
+/// C function its header declares, found when linking (`trust.import`).
+pub fn bindings(loaded: &Metadata, options: &Options) -> proverb_codegen::Options {
+    let mut bindings = proverb_codegen::Options::model_memory();
+    bindings.threads = options.threads;
+    for (function, symbol) in &loaded.imports {
+        bindings.bindings.insert(
+            function.clone(),
+            proverb_codegen::Binding::External(symbol.clone()),
+        );
+    }
+    bindings
+}
+
 /// The backend half of a build: an IR program, and its entry for an
 /// executable, to the requested artifact.
 fn emit(
@@ -544,7 +548,6 @@ fn emit(
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
-    imports: &[(String, String)],
 ) -> Result<Option<PathBuf>> {
     if options.mode == Mode::Check {
         timings
@@ -571,16 +574,7 @@ fn emit(
                 .map_err(backend_error)?;
             timings.measure("write-artifact", || scratch.write("program.h", header))?
         } else {
-            let mut bindings = proverb_codegen::Options::model_memory();
-            bindings.threads = options.threads;
-            // an imported function is the C function its header declares,
-            // found when linking (`trust.import`)
-            for (function, symbol) in imports {
-                bindings.bindings.insert(
-                    function.clone(),
-                    proverb_codegen::Binding::External(symbol.clone()),
-                );
-            }
+            let bindings = bindings(loaded, options);
             let prepared = timings
                 .measure("backend-prepare", || {
                     proverb_codegen::Prepared::whole_program(ir, &bindings)

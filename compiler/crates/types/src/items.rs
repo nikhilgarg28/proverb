@@ -1144,12 +1144,6 @@ impl<'r> Reader<'r> {
         self.std().is_lang(id, name)
     }
 
-    /// Whether an item is one of the logical comparison traits.
-    pub fn is_model_relation(&self, id: ItemId) -> bool {
-        crate::record::record(crate::record::Dep::Item(id));
-        self.std().is_model_relation(id)
-    }
-
     /// A structural model or a derive fully represented by generated
     /// impls. Neither imposes an extra class requirement on the data.
     pub fn represented_derive(

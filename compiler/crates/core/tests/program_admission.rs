@@ -681,7 +681,8 @@ fn a_new_static_reaches_only_the_searches_that_missed_a_name() {
     ]);
     p["erasedFns"] = json!([]);
     let mut live = c::check::FillingSession::new(Permitted, None);
-    let flag = |name: &str| json!({"name":name,"ty":"bool","init":{"const":{"bool":{"value":true}}}});
+    let flag =
+        |name: &str| json!({"name":name,"ty":"bool","init":{"const":{"bool":{"value":true}}}});
     for (names, reuse) in [
         (&["other"][..], Some(0)),
         (&["other", "another"], Some(1)),
