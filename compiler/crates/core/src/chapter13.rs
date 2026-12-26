@@ -980,14 +980,15 @@ pub enum Stmt {
         binds: Vec<String>,
         rest: Box<Stmt>,
     },
-    /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
-    /// `Scope::enter` call for the hold `x`.
+    /// `enter v := f(&x, args..) -> (binds..); s` (`core.check.enter`): the
+    /// call of a scope trait's `enter` for the hold `x`. `binds` name its
+    /// logical results: its key, if it gives one, and then its facts.
     Enter {
         v: String,
         f: Target,
         x: String,
-        key: String,
-        facts: Vec<String>,
+        args: Vec<Arg>,
+        binds: Vec<String>,
         rest: Box<Stmt>,
     },
     /// `open p: T as <S.., a..> { s }` (`core.any.open`): the trait value
@@ -1775,6 +1776,13 @@ pub struct Program {
     /// through an exclusive hold (`core.check.enter`), if the program has it.
     #[serde(default)]
     pub scope_trait_mut: Option<String>,
+    /// The traits that are `std`'s language items `during` and
+    /// `during_mut`: scopes entered for a key that already exists
+    /// (`core.check.enter.key`), if the program has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub during_trait: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub during_trait_mut: Option<String>,
 }
 
 /// A library declaration bound to the prelude's of the same name
@@ -1933,6 +1941,12 @@ impl Program {
             scope_trait_mut: self
                 .scope_trait_mut
                 .filter(|i| base.scope_trait_mut.as_ref() != Some(i)),
+            during_trait: self
+                .during_trait
+                .filter(|i| base.during_trait.as_ref() != Some(i)),
+            during_trait_mut: self
+                .during_trait_mut
+                .filter(|i| base.during_trait_mut.as_ref() != Some(i)),
         })
     }
 
@@ -2009,6 +2023,10 @@ impl Program {
             scope_trait_mut: self
                 .scope_trait_mut
                 .or_else(|| prelude.scope_trait_mut.clone()),
+            during_trait: self.during_trait.or_else(|| prelude.during_trait.clone()),
+            during_trait_mut: self
+                .during_trait_mut
+                .or_else(|| prelude.during_trait_mut.clone()),
         }
     }
 }

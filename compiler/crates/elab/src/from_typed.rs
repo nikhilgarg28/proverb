@@ -273,6 +273,10 @@ pub struct Env {
     pub scope_trait: Option<String>,
     /// The trait that is the language item "scope_mut", `ScopeMut`.
     pub scope_trait_mut: Option<String>,
+    /// The traits that are the language items "during" and "during_mut",
+    /// `During` and `DuringMut` (`ops.using.period`).
+    pub during_trait: Option<String>,
+    pub during_trait_mut: Option<String>,
     /// Supertraits without arguments bring their own where-bound witnesses.
     #[serde(default)]
     pub simple_supers: LayeredMap<String, Vec<String>>,
@@ -1352,6 +1356,8 @@ impl Env {
             fungible: None,
             scope_trait: None,
             scope_trait_mut: None,
+            during_trait: None,
+            during_trait_mut: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
             trait_bounds: LayeredMap::new(),
@@ -1627,6 +1633,8 @@ impl Env {
                         Some("fungible") => env.fungible = Some(path.to_string()),
                         Some("scope") => env.scope_trait = Some(path.to_string()),
                         Some("scope_mut") => env.scope_trait_mut = Some(path.to_string()),
+                        Some("during") => env.during_trait = Some(path.to_string()),
+                        Some("during_mut") => env.during_trait_mut = Some(path.to_string()),
                         _ => {}
                     }
                     traits.push((d, tr));
@@ -4804,6 +4812,8 @@ pub(crate) fn elaborate_program_over(
         scalar_align: env.scalar_align,
         scope_trait: env.scope_trait.clone(),
         scope_trait_mut: env.scope_trait_mut.clone(),
+        during_trait: env.during_trait.clone(),
+        during_trait_mut: env.during_trait_mut.clone(),
         ..Default::default()
     };
     let mut origins = Vec::new();
@@ -5395,6 +5405,8 @@ fn declarations_of(p: &c::Program) -> c::Program {
         reserved: p.reserved.clone(),
         scope_trait: p.scope_trait.clone(),
         scope_trait_mut: p.scope_trait_mut.clone(),
+        during_trait: p.during_trait.clone(),
+        during_trait_mut: p.during_trait_mut.clone(),
     }
 }
 
@@ -8949,8 +8961,8 @@ enum Frame {
         v: String,
         f: c::Target,
         x: String,
-        key: String,
-        facts: Vec<String>,
+        args: Vec<c::Arg>,
+        binds: Vec<String>,
     },
     Hold {
         x: String,
@@ -9224,15 +9236,15 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     v,
                     f,
                     x,
-                    key,
-                    facts,
+                    args,
+                    binds,
                 } => (
                     c::Stmt::Enter {
                         v,
                         f,
                         x,
-                        key,
-                        facts,
+                        args,
+                        binds,
                         rest,
                     },
                     vec![],
@@ -11445,7 +11457,7 @@ impl<'a> Body<'a> {
                 }
                 | Frame::HoldCall { binds, .. }
                 | Frame::Release { binds, .. }
-                | Frame::Enter { facts: binds, .. } => {
+                | Frame::Enter { binds, .. } => {
                     let level = self.level;
                     self.scoped_facts
                         .extend(binds.iter().map(|x| (x.clone(), level)));
@@ -13501,8 +13513,10 @@ impl<'a> Body<'a> {
             v: v.clone(),
             f: enter,
             x: x.clone(),
-            key: key.clone(),
-            facts: facts.clone(),
+            args: vec![],
+            binds: std::iter::once(key.clone())
+                .chain(facts.iter().cloned())
+                .collect(),
         });
         let wraps = match &before {
             Some(before) => self.wraps_in_head(head, &x, before),

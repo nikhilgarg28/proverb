@@ -2981,8 +2981,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     return Err(no_sig(&f.callee));
                 }
                 let s = if k.scope_exit(self.st, &f.callee) {
-                    // `RValOk.exitCall`: `f(&x, o)` for the hold `x` a scope
-                    // was entered through, whichever permission `o` is.
+                    // `RValOk.exitCall`: `f(&x, args..)` for the hold `x` a
+                    // scope was entered through.
                     let [
                         Arg::Shr {
                             p: Place::Loc { x },
@@ -2990,12 +2990,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         | Arg::Mut {
                             p: Place::Loc { x },
                         },
-                        Arg::Val { .. },
+                        ..,
                     ] = args.as_slice()
                     else {
                         fail!(
                             Rule::CheckEnterPinned,
-                            "exit is called with &x for the hold and a permission by value"
+                            "exit is called with &x for the hold"
                         )
                     };
                     let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
@@ -4946,8 +4946,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 v,
                 f,
                 x,
-                key,
-                facts,
+                args,
+                binds,
                 rest,
             } => {
                 let Some(fs) = k.sig(self.st, &f.callee, &f.evidence) else {
@@ -4956,15 +4956,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     k.scope_enter(self.st, &f.callee),
                     Rule::CheckEnter,
-                    "the function does not implement Scope::enter"
+                    "the function does not implement a scope trait's enter"
                 );
-                need!(
-                    fs.results == 1,
-                    Rule::CheckEnter,
-                    "enter returns one logical key"
-                );
-                let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
-                self.closed_args(&s, &fs, f)?;
                 let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
                     fail!(Rule::CheckEnter, "{x} is not bound by a hold")
                 };
@@ -4972,56 +4965,33 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(l) = s.lookup(x) else {
                     fail!(Rule::Ctx, "no local {x}")
                 };
-                let exclusive = matches!(fs.params.as_slice(), [(_, (Mode::Mut, _))]);
+                let exclusive = matches!(fs.params.first(), Some((_, (Mode::Mut, _))));
                 need!(
                     l.access == Access::Lent(exclusive),
                     Rule::CheckEnter,
                     "the hold is not of the mode enter takes"
                 );
-                let Content::Whole(t) = &l.content else {
-                    fail!(Rule::CheckEnter, "the held place is not whole")
-                };
-                let [(this, (Mode::Shr | Mode::Mut, p))] = fs.params.as_slice() else {
-                    fail!(Rule::CheckEnter, "enter takes &self alone")
-                };
                 need!(
-                    {
-                        let w = k.subst_ty(self.st, &inst0, p);
-                        k.conv_ty(self.st, &s.logic, &l.ty, &w)
-                    },
+                    matches!(l.content, Content::Whole(_)),
                     Rule::CheckEnter,
-                    "the held place has another type"
+                    "the held place is not whole"
                 );
-                let own = RPlace::root(Root::Loc(x.clone()));
-                need!(
-                    if exclusive {
-                        self.can_write(&s, &own)
-                    } else {
-                        self.can_read(&s, &own)
-                    },
-                    Rule::CheckHold,
-                    "the place {x} entered is itself held"
-                );
-                need!(
-                    fs.needs.is_empty(),
-                    Rule::CheckEnter,
-                    "enter has a needs block"
-                );
+                // `enter` is passed the hold and its other arguments as any
+                // call is, so one that takes `&mut` may write the place
+                let p = Place::Loc { x: x.clone() };
+                let held = match exclusive {
+                    true => Arg::Mut { p },
+                    false => Arg::Shr { p },
+                };
+                let args: Vec<Arg> = std::iter::once(held).chain(args.iter().cloned()).collect();
+                let (fs, inst, s1, ws, _) = self.passes(s, f, &args, &[], &[])?;
                 let FnResult::Owned { ty: r } = &fs.ret else {
                     fail!(Rule::CheckEnter, "enter yields places")
                 };
-                let n = fs.gives.len().min(1);
-                let mut inst0 = inst0.bind(this, *t);
-                let mut held = s.clone();
-                // `enter(&mut self)` may write the place it holds
-                if exclusive {
-                    let ty = l.ty.clone();
-                    let (s1, w) = self.rewritten(held, x, &ty)?;
-                    held = s1;
-                    inst0 = inst0.bind(&final_name(this), w);
-                }
-                let (mut s0, inst) =
-                    self.gives(held, inst0, std::slice::from_ref(key), &fs.gives[..n])?;
+                let s2 = self.writes_all(s1, &ws)?;
+                let n = fs.results.min(fs.gives.len());
+                let bn = n.min(binds.len());
+                let (mut s0, inst) = self.gives(s2, inst, &binds[..bn], &fs.gives[..n])?;
                 need!(
                     !s0.has_name(v),
                     Rule::CheckEnter,
@@ -5038,11 +5008,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     },
                 ));
                 s0.logic.push((v.clone(), k.snap(self.st, &r)));
-                let (mut s1, _) = self.gives(s0, inst, facts, &fs.gives[n..])?;
-                let key_tm = var(self.st, key);
-                let Some(target) = k.exit_of(f, key_tm) else {
+                let (mut s1, _) = self.gives(s0, inst, &binds[bn..], &fs.gives[n..])?;
+                let keys: Vec<Tm> = binds[..bn].iter().map(|y| var(self.st, y)).collect();
+                let Some(target) = k.exit_of(f, &keys) else {
                     fail!(Rule::CheckEnterPinned, "the implementation names no exit")
                 };
+                let own = RPlace::root(Root::Loc(x.clone()));
                 for h in s1.holds.iter_mut() {
                     if h.name == *x {
                         h.entered = true;
@@ -8101,6 +8072,8 @@ impl Snapshot {
             reserved: p.reserved.clone(),
             scope_trait: p.scope_trait.clone(),
             scope_trait_mut: p.scope_trait_mut.clone(),
+            during_trait: p.during_trait.clone(),
+            during_trait_mut: p.during_trait_mut.clone(),
         };
         let bodies = p.bodies.iter().skip(prefix).cloned().collect();
         Self {
@@ -8153,6 +8126,8 @@ impl Snapshot {
             bound,
             scope_trait,
             scope_trait_mut,
+            during_trait,
+            during_trait_mut,
         ) || p.statics.len() != self.environment.statics.len()
         {
             return None;

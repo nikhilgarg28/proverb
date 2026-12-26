@@ -1834,7 +1834,7 @@ impl Fx<'_, '_> {
                     self.hold_call(x, f, args, out)?;
                     rest
                 }
-                c::Stmt::Enter { v, f, x, rest, .. } => {
+                c::Stmt::Enter { v, f, x, args, rest, .. } => {
                     let Some(sig) = self.enter_sig(f)? else {
                         return Err(unsupported("an erased entry"));
                     };
@@ -1843,10 +1843,10 @@ impl Fx<'_, '_> {
                     };
                     self.bind_local(v, ty)?;
                     let p = c::Place::Loc { x: x.clone() };
-                    let arg = if matches!(sig.params.as_slice(), [(_, (CMode::Mut, _))]) { CArg::Mut {p} } else { CArg::Shr {p} };
+                    let arg = if matches!(sig.params.first(), Some((_, (CMode::Mut, _)))) { CArg::Mut {p} } else { CArg::Shr {p} };
                     let r = c::RVal::Call {
                         f: f.clone(),
-                        args: vec![arg],
+                        args: std::iter::once(arg).chain(args.iter().cloned()).collect(),
                         largs: vec![],
                         binds: vec![],
                         apart: vec![],

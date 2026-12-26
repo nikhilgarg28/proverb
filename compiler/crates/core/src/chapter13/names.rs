@@ -112,15 +112,10 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 rest
             }
             Stmt::Enter {
-                v,
-                key,
-                facts,
-                rest,
-                ..
+                v, binds, rest, ..
             } => {
                 f(v);
-                f(key);
-                facts.iter().for_each(|x| f(x));
+                binds.iter().for_each(|x| f(x));
                 rest
             }
             Stmt::Case { h, arms, .. } => {

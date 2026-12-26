@@ -3222,6 +3222,7 @@ fn lends_dynamic_parts(cx: &Cx<'_>, body: &c::Stmt) -> bool {
     c::erase::statements(body, |s, _| {
         let args = match s {
             c::Stmt::HoldCall { args, .. }
+            | c::Stmt::Enter { args, .. }
             | c::Stmt::Assign {
                 r: c::RVal::Call { args, .. } | c::RVal::CallPtr { args, .. },
                 ..

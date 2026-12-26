@@ -193,8 +193,14 @@ impl Stmt {
                     }
                     rest
                 }
-                Stmt::Enter { f, key, rest, .. } => {
-                    if terms(&f.indices, p) || p.var(key) {
+                Stmt::Enter {
+                    f,
+                    args: a,
+                    binds,
+                    rest,
+                    ..
+                } => {
+                    if terms(&f.indices, p) || args(a, p) || binds.iter().any(|y| p.var(y)) {
                         return true;
                     }
                     rest

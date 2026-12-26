@@ -122,9 +122,13 @@ pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
                 rest
             }
             Stmt::Enter {
-                f: callee, rest, ..
+                f: callee,
+                args,
+                rest,
+                ..
             } => {
                 target(callee, f);
+                arguments(args, f);
                 rest
             }
             Stmt::Case { arms, .. } => {
