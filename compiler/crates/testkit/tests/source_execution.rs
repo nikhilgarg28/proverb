@@ -507,6 +507,31 @@ fn a_fact_on_all_elements_keeps_the_condition_they_rely_on() {
     assert_source_returns_42(include_str!("source-runs/lengths-in-conditions.prvb"));
 }
 
+/// A condition that reads elements tells each branch what it found, by name
+/// too, and is refused where an index may be out of bounds.
+#[test]
+fn conditions_state_what_they_read_of_elements() {
+    let source = include_str!("source-runs/conditions-on-elements.prvb");
+    assert_source_returns_42(source);
+    // what the branch doesn't know is still refused
+    let wrong = source.replace(
+        "prove!(v[i] <= 5);\n        v[i]",
+        "prove!(v[i] < 5);\n        v[i]",
+    );
+    assert_ne!(wrong, source);
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    let error = check(&wrong).unwrap_err();
+    assert!(error.contains("example::both"), "{error}");
+    let open = "fn main() -> u32 { 42 }
+        fn f(v: &[u32], i: usize, x: u32) -> u32 {
+            if x < 3 && v[i] < 5 { 1 } else { 2 }
+        }";
+    let error = check(open).unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
 /// A contract that fixes a slice's length to a number leaves the bounds of
 /// `s[k..]` provable, and still refuses one past the end.
 #[test]
