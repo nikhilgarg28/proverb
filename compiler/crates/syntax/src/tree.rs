@@ -230,6 +230,18 @@ impl<'t> Node<'t> {
         &source[self.elem().start as usize..self.elem().end as usize]
     }
 
+    /// The words in the branches that configuration left out of this node
+    /// (`cfg.helpers`).
+    pub fn left_out_words(self, source: &'t str) -> impl Iterator<Item = &'t str> {
+        let nodes = (self.index()..self.end_index()).map(move |i| self.tree.node(i));
+        let left_out = nodes.filter(|n| n.kind() == Kind::LeftOut);
+        left_out.flat_map(move |n| {
+            n.text(source)
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .filter(|word| !word.is_empty())
+        })
+    }
+
     /// Declarations whose nearest enclosing declaration is this node
     /// (or the file). Skip each declaration's contents so nested items
     /// belong to their own parent. Blocks introduce no identity layer.

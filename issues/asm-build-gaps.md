@@ -8,8 +8,8 @@
 ## Goal
 
 Blocks with general registers, labels and jumps run from source, with proofs, through every
-backend. Of the 102 examples in `litmus-packages/asm-code` that are to be accepted, 54 are. Most
-others need what is not built: vectors, `flags` in source, `if cfg!`, label tables and more instructions. This issue is about what is built
+backend. Of the 102 examples in `litmus-packages/asm-code` that are to be accepted, 57 are. Most
+others need what is not built: vectors, `flags` in source, label tables and more instructions. This issue is about what is built
 and falls short of a rule or an example.
 
 ## Required behavior

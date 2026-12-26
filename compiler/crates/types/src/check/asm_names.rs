@@ -26,9 +26,31 @@ pub(crate) fn named_place(s: Node<'_>) -> Option<(Node<'_>, Node<'_>, bool)> {
     Some((name, first_expr(init)?, init.child(K::Mut).is_some()))
 }
 
+/// Where the names that the statement `s` of asm code declares go out of
+/// scope before the block ends: at the end of the `if` on `cfg!` that it
+/// was written in, whose statements stand in its place (`asm.code`).
+fn scope_end(s: Node<'_>) -> Option<u32> {
+    let after = s
+        .parent()?
+        .children()
+        .skip_while(|c| c.index() != s.index());
+    let mut inner = 0;
+    for c in after {
+        match c.kind() {
+            K::BranchOpen => inner += 1,
+            K::BranchClose if inner == 0 => return Some(c.span().start),
+            K::BranchClose => inner -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// A name of a register, declared by the statement `at`.
 struct Name<'r> {
     at: usize,
+    /// where its scope ends, if before the block does
+    end: Option<u32>,
     name: Node<'r>,
     register: u32,
     mutable: bool,
@@ -42,6 +64,13 @@ struct Use<'r> {
     name: Option<usize>,
     writes: bool,
     by: Option<&'r str>,
+}
+
+impl Name<'_> {
+    /// Whether it is in scope in the statement `i`, which is `s`.
+    fn holds_in(&self, i: usize, s: Node<'_>, flow: &Flow) -> bool {
+        self.at < i && self.end.is_none_or(|end| s.span().start < end) && flow.sees(self.at, i)
+    }
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
@@ -63,6 +92,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             names.push(Name {
                 at: i,
+                end: scope_end(*s),
                 name,
                 register,
                 mutable,
@@ -72,14 +102,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         for (i, (s, _)) in items.iter().enumerate() {
-            let uses = self.register_uses(&names, *s, |n| n.at < i && flow.sees(n.at, i));
+            let uses = self.register_uses(&names, *s, |n| n.holds_in(i, *s, flow));
             for u in uses {
                 let holds = names.iter().enumerate().rev().find(|(k, n)| {
                     let after = u.name.is_none_or(|own| *k > own);
                     after
                         && n.register == u.register
-                        && n.at < i
-                        && flow.sees(n.at, i)
+                        && n.holds_in(i, *s, flow)
                         && (n.mutable || u.writes)
                 });
                 if let Some((_, holds)) = holds {

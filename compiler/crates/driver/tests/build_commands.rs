@@ -11687,6 +11687,77 @@ fn main() { }
     assert!(!failed.status.success(), "{}", text(&failed));
 }
 
+/// An `if` on `cfg!` in asm code: the lines of the branch that is selected
+/// stand in its place, and a name declared in the braces ends with them
+/// (`asm.code`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_if_on_cfg_in_asm_code_is_no_jump() {
+    let w = Workspace::new();
+    let imports = "use foundation::arch::x86_64::{inc, jmp, mov};\n";
+    let main = "fn main() -> u32 { if f(41) == 42 { 42 } else { 1 } }\n";
+    let program = |code: &str| {
+        format!(
+            "{imports}fn f(x: u64) -> (r: u64) needs(@(x < 100)) gives(@(r === x + 1)) {{
+    asm x86_64 [rax = x] {{
+        {code}
+        rax.get()
+    }}
+}}
+{main}"
+        )
+    };
+    w.write(
+        "main.prvb",
+        program(
+            "if cfg!(target_arch = \"x86_64\") {
+            let acc = &mut rax;
+            inc(&mut acc);
+            if !cfg!(true) { jmp('missing); } else if cfg!(true) { mov(&mut rcx, 7); }
+        } else {
+            mov(&mut acc, 0);
+        }",
+        ),
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let out = w.run(&["run", "main.prvb", "--backend", backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "main.ll",
+    ]));
+    let ir = std::fs::read_to_string(w.0.join("main.ll")).unwrap();
+    assert!(ir.contains(r"inc rax\0Amov rcx, 7"), "{ir}");
+    for (code, message) in [
+        (
+            "if cfg!(true) { let acc = &mut rax; inc(&mut acc); } inc(&mut acc);",
+            "nothing named `acc` is in scope",
+        ),
+        (
+            "if cfg!(true) { jmp('end); 'end: inc(&mut rax); }",
+            "a label cannot stand in the braces of an `if`",
+        ),
+        (
+            "if cfg!(true) && x == 1 { inc(&mut rax); }",
+            "asm code has no `if`",
+        ),
+        (
+            "if cfg!(true) { jmp('end); } inc(&mut rax); 'end:",
+            "this statement is never reached",
+        ),
+    ] {
+        w.write("wrong.prvb", program(code));
+        let out = w.run(&["check", "wrong.prvb"]);
+        assert!(!out.status.success(), "{code}");
+        assert!(text(&out).contains(message), "{code}: {}", text(&out));
+    }
+}
+
 /// Variables and stack data as operands in memory (`asm.operand.memory`):
 /// read, written, a field and an element among them, and what is known of
 /// what a block stored passed on as its value (`asm.block.facts`).

@@ -3767,9 +3767,41 @@ impl<'w> R<'w> {
     // ---- everything else -----------------------------------------------
 
     fn children(&mut self, n: Node<'w>) {
+        let mut branches = Vec::new();
         for c in n.children() {
-            self.walk(c);
+            // half of a tree is tokens, which hold nothing to resolve
+            if !c.is_token() {
+                self.walk(c);
+                continue;
+            }
+            match c.kind() {
+                Kind::LeftOut => self.left_out(c),
+                // the braces of an `if` on `cfg!` in asm code
+                Kind::BranchOpen => branches.push(self.locals.len()),
+                Kind::BranchClose => {
+                    if let Some(scope) = branches.pop() {
+                        self.leave(scope);
+                    }
+                }
+                _ => {}
+            }
         }
+    }
+
+    /// The names in a branch that configuration leaves out are not looked
+    /// up, but an import that has one of them counts as used (`cfg.helpers`).
+    fn left_out(&mut self, n: Node<'w>) {
+        let mut used = Vec::new();
+        for word in n.left_out_words(&self.f.text) {
+            for ty in [false, true] {
+                for block in &self.blocks {
+                    block.lookup(word, ty);
+                }
+                let imports = &self.w.imports;
+                imports.lookup(self.w, self.f.module, word, ty, self.id, &mut used);
+            }
+        }
+        self.used_imports.extend(used);
     }
 
     /// A called path: a value, or an alias of a trait value type, which
@@ -4009,6 +4041,9 @@ impl<'w> R<'w> {
             self.bind(name, LocalKind::Label);
             let used = text.starts_with("'_")
                 || label.child(Kind::Needs).is_some()
+                || body
+                    .left_out_words(&self.f.text)
+                    .any(|word| text.strip_prefix('\'') == Some(word))
                 || (body.index()..body.end_index())
                     .map(|i| self.f.parsed.tree.node(i))
                     .any(|n| n.kind() == Kind::LabelExpr && self.text(n) == text);

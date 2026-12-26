@@ -186,3 +186,136 @@ fn raw_parse_cache_cannot_drop_a_selected_declarations_ordinal() {
     );
     assert!(selected.encode_clean().is_none());
 }
+
+/// The tree of a body after selection. `cfg!(test)` is false.
+fn body(text: &str) -> (String, Vec<proverb_syntax::Diagnostic>) {
+    let text = format!("fn f() {{ {text} }}");
+    let parsed = select(parse_module(&text), &text, &configuration(&[]));
+    (parsed.tree.dump(&text), parsed.diags)
+}
+
+#[test]
+fn an_if_on_cfg_keeps_one_branch() {
+    // each names the branches that stay
+    for (text, kept) in [
+        ("if cfg!(test) { a() } else { b() }", "b"),
+        ("if cfg!(true) { a() } else { b() }", "a"),
+        ("if !cfg!(test) { a() } else { b() }", "a"),
+        ("if !(cfg!(true)) { a() } else { b() }", "b"),
+        ("if (cfg!(true) && !cfg!(test)) { a() } else { b() }", "a"),
+        ("if cfg!(test) { a() }", ""),
+        (
+            "if cfg!(true) && cfg!(test) && on { a() } else { b() }",
+            "b",
+        ),
+        (
+            "if cfg!(true) && (cfg!(test) && on) { a() } else { b() }",
+            "b",
+        ),
+        ("if cfg!(test) { a() } else if cfg!(true) { b() }", "b"),
+        ("if cfg!(test) { a() } else if cfg!(test) { b() }", ""),
+        (
+            "if cfg!(test) { a() } else if cfg!(true) { b() } else { c() }",
+            "b",
+        ),
+        (
+            "if cfg!(true) && on { a() } else if cfg!(true) { b() }",
+            "ab",
+        ),
+        (
+            "if cfg!(test) { a() } else if on { b() } else { c() }",
+            "bc",
+        ),
+        // the `if` stays, so both are checked
+        ("if cfg!(true) { a() }", "a"),
+        ("if cfg!(true) && on { a() } else { b() }", "ab"),
+        ("if on && cfg!(test) { a() } else { b() }", "ab"),
+        ("if cfg!(test) || on { a() } else { b() }", "ab"),
+        ("if h: cfg!(test) { a() } else { b() }", "ab"),
+        ("if on { a() } else if cfg!(true) { b() }", "ab"),
+        ("while cfg!(test) { a() }", "a"),
+    ] {
+        let (tree, diags) = body(text);
+        assert!(diags.is_empty(), "{text}: {diags:?}");
+        let calls: String = ["a", "b", "c"]
+            .into_iter()
+            .filter(|f| {
+                tree.contains(&format!("Ident \"{f}\"")) || tree.contains(&format!("Ident {f}"))
+            })
+            .collect();
+        assert_eq!(calls, kept, "{text}: {tree}");
+    }
+}
+
+#[test]
+fn predicates_that_are_left_out_are_checked() {
+    let text = "if cfg!(test) { cfg!(typo); } else if cfg!(true) { a() } else { cfg!(slip); }";
+    let (_, diags) = body(text);
+    let found: Vec<_> = diags.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].contains("typo") && found[1].contains("slip"));
+    // and those of the test itself once, with both branches kept
+    let (tree, diags) = body("if cfg!(typo) { a() } else { b() }");
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert!(tree.contains("IfExpr"));
+}
+
+#[test]
+fn a_signature_has_no_cfg() {
+    for text in [
+        "fn f(a: u32) -> (r: u32) gives(@(cfg!(test) ==> r === a)) { a }",
+        "fn f(a: u32) -> (r: u32) gives(@(if cfg!(test) { r === a } else { true })) { a }",
+        "fn f() needs(@({ cfg!(test) })) {}",
+        "struct Row { cells: u32, few: @(cfg!(test) ==> cells === 4) }",
+        "fn f() { fn g() needs(@(cfg!(test))) {} }",
+        "const SIZE: [u8; if cfg!(test) { 1 } else { 2 }] = x;",
+        "prop P(n: Nat) { A => { cfg!(test) } }",
+    ] {
+        let parsed = select(parse_module(text), text, &configuration(&[]));
+        assert_eq!(parsed.diags.len(), 1, "{text}: {:?}", parsed.diags);
+        let gate = proverb_syntax::codes::SIGNATURE_GATE;
+        assert_eq!(parsed.diags[0].code, gate, "{text}");
+    }
+    // the value of a constant may ask, and has no `if` that is selected
+    let text = "const SIZE: u32 = if cfg!(test) { 1 } else { 2 };";
+    let parsed = select(parse_module(text), text, &configuration(&[]));
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    assert!(parsed.tree.dump(text).contains("IfExpr"));
+}
+
+#[test]
+fn the_selected_statements_stand_in_asm_code() {
+    let shape = |text: &str| {
+        let text = format!("asm x86_64 {{ {text} rax.get() }}");
+        let (tree, diags) = body(&text);
+        assert!(diags.is_empty(), "{text}: {diags:?}");
+        let words = ["one", "two", "three", "IfExpr", "BranchOpen", "BranchClose"];
+        let lines = tree.lines().filter(|l| !l.contains("LeftOut"));
+        let found = lines.filter_map(|l| words.into_iter().find(|w| l.contains(w)));
+        found.collect::<Vec<_>>().join(" ")
+    };
+    for (text, expected) in [
+        (
+            "if cfg!(true) { one(); two(); } three();",
+            "BranchOpen one two BranchClose three",
+        ),
+        ("if cfg!(test) { one(); } three();", "three"),
+        (
+            "if cfg!(test) { one(); } else { two(); } three();",
+            "BranchOpen two BranchClose three",
+        ),
+        (
+            "if cfg!(test) { one(); } else if !cfg!(test) { two(); } three();",
+            "BranchOpen two BranchClose three",
+        ),
+        (
+            "if cfg!(true) { one(); if cfg!(true) { two(); } }",
+            "BranchOpen one BranchOpen two BranchClose BranchClose",
+        ),
+        // no `if` that stays may stand in asm code, which is reported later
+        ("if on { one(); }", "IfExpr one"),
+        ("if cfg!(true) && on { one(); }", "IfExpr one"),
+    ] {
+        assert_eq!(shape(text), expected, "{text}");
+    }
+}

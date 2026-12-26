@@ -63,11 +63,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.asm_input(arch, input);
         }
         self.registers(arch, body);
+        self.labels_under_cfg(body);
         let outside = (self.asm_code, self.asm_arch);
         (self.asm_code, self.asm_arch) = (true, Some(arch.name));
         let ty = self.block(body, exp, false);
         (self.asm_code, self.asm_arch) = outside;
         ty
+    }
+
+    /// An `if` on `cfg!` has no label in its braces (`asm.code`).
+    fn labels_under_cfg(&mut self, body: Node<'r>) {
+        let mut depth = 0;
+        for c in body.children() {
+            match c.kind() {
+                K::BranchOpen => depth += 1,
+                K::BranchClose => depth -= 1,
+                K::LabelStmt if depth > 0 => self.report(
+                    Diagnostic::new(
+                        codes::ASM_CODE,
+                        "a label cannot stand in the braces of an `if`",
+                        c.span(),
+                        "only the block itself has labels",
+                    )
+                    .help("move the label out of the `if`, and give it a `#[cfg]`"),
+                ),
+                _ => {}
+            }
+        }
     }
 
     /// `rax = e` in the brackets: a `u64` for a general register.
