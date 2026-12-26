@@ -69,12 +69,20 @@ At run time `xs.ptr()` stands in the inputs of a block only. There it is the add
 make, and `h` proves that `t` equals the address of `p`. What the call reads, writes and learns is as in
 RFC 0142.
 
-### What is known of an address
+### The address of a part
 
-These are the facts of `asm.mem.address`. For a place that may be read or written now, of `n` bytes and
-alignment `a`: `0 < x`, `x + n + 4096 <= 2^64`, and, if `0 < n`, also `4096 <= x` and `x % a === 0`. The
-core gives them for a place in scope and for nothing else, by a statement `let h = address p`. The
-compiler writes that statement where `linear` uses such a fact, so a source program never does.
+Most operands name a part, such as `xs[i]`. The core gets its address by a statement of its own:
+
+```
+let q, h = address xs[i];    // q: Ptr<u64>
+                             // h: q.addr() === (ptr xs).addr() + i * 8, 0 < q.addr(), ...
+mov(&mut rax, mem &xs[i] at rdi + rcx * 8 # ..h..);
+```
+
+So the core needs one logic function on pointers, `addr`, and nothing about locations or allocations,
+which are declared in `foundation`. `h` also has the facts of `asm.mem.address` about range and
+alignment. The compiler writes the statement where a proof uses the address, so a source program never
+does, and a function that speaks of no address has nothing added.
 
 ## Rules
 
@@ -82,7 +90,7 @@ compiler writes that statement where `linear` uses such a fact, so a source prog
 |---|---|
 | `mem.addr` | `litmus-packages/asm-code/usize-from-memory.accept.json`, `litmus-packages/asm-code/address-as-pointer.reject.json` |
 | `core.place.ptr` | `litmus-packages/asm-code/address-of-a-lent-place.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/equal-values-two-addresses.reject.json`, `litmus-packages/asm-code/address-of-a-tuple-parameter.reject.json` |
-| `core.place.ptr.facts` | `litmus-packages/asm-code/aligned-by-its-type.accept.json`, `litmus-packages/asm-code/unaligned.reject.json`, `litmus-packages/asm-code/array-of-no-known-length-may-be-unaligned.reject.json` |
+| `core.place.ptr.part` | `litmus-packages/asm-code/aligned-by-its-type.accept.json`, `litmus-packages/asm-code/unaligned.reject.json`, `litmus-packages/asm-code/array-of-no-known-length-may-be-unaligned.reject.json` |
 | `core.rval.ptr` | `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-of-a-value.reject.json` |
 | `core.asm.mem.at` | `litmus-packages/asm-code/stores-into-one-slice.accept.json`, `litmus-packages/asm-code/wrong-address.reject.json`, `litmus-packages/asm-code/out-of-bounds.reject.json`, `litmus-packages/asm-code/store-through-shared.reject.json` |
 
