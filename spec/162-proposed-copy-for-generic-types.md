@@ -1,7 +1,7 @@
 # 162. Proposed: `Copy` for generic types (RFC 0162)
 
-**This chapter is proposed in [RFC 0162](../design/rfcs/0162-copy-for-generic-types.md) and is not
-accepted.** It lets a generic type be `Copy` for some arguments and not for others, as
+**This chapter is from [RFC 0162](../design/rfcs/0162-copy-for-generic-types.md), which the owner accepted on
+2026-12-26.** It lets a generic type be `Copy` for some arguments and not for others, as
 [types.class.discard.param](02-types.md) does for `Discard`.
 
 r[types.class.copy.param]

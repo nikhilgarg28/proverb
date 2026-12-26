@@ -1,7 +1,8 @@
 # `Copy` for generic types
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0162 on a decision card, 2026-12-26
 - **Blocks:** `Option<u32>` used twice, and loading an `Option<Ptr<T>>` in asm code (RFC 0158)
 - **Rules:** `types.class.copy.param`, `types.class.copy`, `core.asm.mem.ptr`
 
@@ -24,3 +25,6 @@ missing, not decided against. RFC 0162 drafted.
 ### 2026-12-26, review of the draft
 A fresh adversarial review found no program that is unsound, and three conflicts: with the derived `Drop` of RFC
 0049, with associated types that a bound fixes, and with logical fields such as the one of `Ref`. They are repaired.
+
+### 2026-12-26, acceptance
+The owner accepted the RFC on a decision card.

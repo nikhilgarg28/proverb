@@ -1,6 +1,6 @@
 # RFC 0162: A generic type is `Copy` where its fields are
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/copy-for-generic-types.md
 - **Supersedes:** none
 
