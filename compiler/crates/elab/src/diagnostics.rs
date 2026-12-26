@@ -153,7 +153,7 @@ pub fn rejection<'a>(
             {
                 let give = match (&e.cause, e.path.as_slice()) {
                     (Some(Cause::TraitGuarantee(i)), _) => Some(*i),
-                    (Some(Cause::BindingType), [n]) => {
+                    (Some(Cause::BindingType | Cause::JoinProof), [n]) => {
                         contract.statements.get(*n as usize).copied().flatten()
                     }
                     _ => None,
