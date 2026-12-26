@@ -4975,6 +4975,94 @@ fn main() -> u32 {{
     }
 }
 
+/// A permission ties a statement to the database that it points to. C sees
+/// neither the permission nor the number they share.
+#[test]
+fn objects_of_c_keep_others() {
+    let w = Workspace::new();
+    w.write(
+        "db.h",
+        r#"
+#include <stdint.h>
+struct db;
+struct stmt;
+struct db *db_open(int32_t rows);
+struct stmt *db_prepare(struct db *d);
+int32_t stmt_step(struct stmt *s);
+void stmt_end(struct stmt *s);
+int32_t db_close(struct db *d);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include <stdlib.h>
+#include "db.h"
+struct db { int32_t rows, open; };
+struct stmt { struct db *of; };
+struct db *db_open(int32_t rows) {
+    struct db *d = malloc(sizeof *d);
+    d->rows = rows;
+    d->open = 0;
+    return d;
+}
+struct stmt *db_prepare(struct db *d) {
+    struct stmt *s = malloc(sizeof *s);
+    s->of = d;
+    d->open++;
+    return s;
+}
+int32_t stmt_step(struct stmt *s) { return s->of->rows--; }
+void stmt_end(struct stmt *s) { s->of->open--; free(s); }
+int32_t db_close(struct db *d) { int32_t open = d->open; free(d); return open; }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"use std::ffi::Foreign;
+use std::perm::Fungible;
+
+#[derive(Phantom, !Discard)]
+struct Connected<id: Nat> { _seal: () }
+
+impl<id: Nat> Fungible for Connected<id> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+import c "db.h" {
+    trusted "a database keeps nothing outside itself"
+    struct db<id: Nat>;
+    trusted "a statement changes its database, for which each function takes the permission"
+    struct stmt<id: Nat>;
+
+    trusted "opens a database"
+    fn db_open(rows: i32) -> (id: Nat, right: Connected<id>, d: Foreign<db<id>>);
+    trusted "the statement keeps a pointer to the database"
+    fn db_prepare<id: Nat>(d: &mut db<id>) -> Foreign<stmt<id>> needs(&mut Connected<id>);
+    trusted "changes the database that the statement was made for"
+    fn stmt_step<id: Nat>(s: &mut stmt<id>) -> i32 needs(&mut Connected<id>);
+    trusted "ends the statement"
+    fn stmt_end<id: Nat>(s: Foreign<stmt<id>>) needs(&mut Connected<id>);
+    trusted "ends the database"
+    fn db_close<id: Nat>(d: Foreign<db<id>>) -> i32 needs(right: Connected<id>);
+}
+
+fn main() -> u32 {
+    let (id, mut right, mut d) = db_open(7);
+    let mut first = db_prepare(&mut d.get_mut());
+    let mut second = db_prepare(&mut d.get_mut());
+    let a = stmt_step(&mut first.get_mut());
+    let b = stmt_step(&mut second.get_mut());
+    stmt_end(first);
+    stmt_end(second);
+    let open = db_close(d);
+    if a == 7 && b == 6 && open == 0 { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
 /// An object that C makes for Proverb to end (`foreign.own`,
 /// `foreign.own.cross`): it comes and goes as one pointer, in imports and in
 /// exports, and contracts follow its logical fields.
@@ -12182,11 +12270,6 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "right-from-an-export.reject.json",
         "roots-taken.accept.json",
     ];
-    // results of several parts, and objects told apart by logical arguments
-    let named = [
-        "object-ended-while-kept.reject.json",
-        "object-that-keeps-another.accept.json",
-    ];
     // `Option` and `Result` as results, `extern enum`, `CStr`
     let results = [
         "c-string-lent-to-be-changed.reject.json",
@@ -12253,18 +12336,10 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "native-two-providers.reject.json",
         "native-without-link.reject.json",
     ];
-    let pending = [
-        &objects[..],
-        &named,
-        &results,
-        &callbacks,
-        &threads,
-        &declarations,
-    ]
-    .concat();
+    let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        68
+        70
     );
 }
 

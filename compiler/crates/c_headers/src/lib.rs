@@ -22,7 +22,7 @@
 
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Code, Diagnostic, Kind as K, Node, Span};
-use proverb_types::items::Generic;
+use proverb_types::items::{Generic, GenericKind};
 use proverb_types::{IntTy, Kind, Mode, Std, Ty};
 use std::{
     collections::HashMap,
@@ -376,7 +376,14 @@ impl Writer<'_> {
             }
             .into(),
             Kind::Bool => "bool".into(),
-            Kind::Adt(id, args) if sigs.interner.global_list(args).is_empty() => {
+            // C sees no logical argument: `db<id>` is its `struct db`
+            Kind::Adt(id, _)
+                if sigs.adts.get(&id).is_some_and(|adt| {
+                    adt.generics
+                        .iter()
+                        .all(|g| g.logical || g.kind == GenericKind::Logical)
+                }) =>
+            {
                 format!("struct {}", self.imported_struct(id)?)
             }
             _ => return None,
