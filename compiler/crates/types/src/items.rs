@@ -667,6 +667,10 @@ pub struct Sigs {
     /// (`foreign.own`)
     #[serde(skip)]
     pub foreign_adt: Option<ItemId>,
+    /// std's `Box` (lang item `box`), which foreign code holds as one pointer
+    /// (`foreign.own.cross`)
+    #[serde(skip)]
+    pub box_adt: Option<ItemId>,
     /// std's `Drop` (lang item `drop`): what runs when a value goes out
     /// of scope (`values.drop`)
     #[serde(skip)]
@@ -4063,6 +4067,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     runtime_parameters_in_logic(&mut sigs, done);
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.foreign_adt = resolved.world.lang_item("foreign");
+    sigs.box_adt = resolved.world.lang_item("box");
     sigs.drop_trait = resolved.world.lang_item("drop");
     sigs.unreachable = resolved.world.lang_item("unreachable");
     sigs

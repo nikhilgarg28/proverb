@@ -1237,7 +1237,7 @@ def ForeignLoanOk (exclusive : Bool) (T : CTy Tm LT) : Prop :=
     (exclusive = false ∧ T = .str)
 
 /-- What foreign code may pass for one parameter: a plain value, the right to
-one of its own objects (`foreign.own.cross`), a borrow, or a right that the
+one of its own objects or a box (`foreign.own.cross`), a borrow, or a right that the
 signature lists, always lent with `&` (`foreign.roots`). -/
 def ForeignParamOk : Mode → CTy Tm LT → Prop
   | .val, T => D.complete T ∨ D.owner T

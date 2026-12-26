@@ -22,7 +22,7 @@
 
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Code, Diagnostic, Kind as K, Node, Span};
-use proverb_types::items::{Generic, GenericKind};
+use proverb_types::items::{AdtKind, Generic, GenericKind};
 use proverb_types::{IntTy, Kind, Mode, Std, Ty};
 use std::{
     collections::HashMap,
@@ -500,6 +500,44 @@ impl Writer<'_> {
         self.line_out("#endif");
     }
 
+    /// What a `Foreign` or a `Box` owns, also where it stands in an `Option`, and
+    /// where that is written.
+    fn owned<'t>(&self, at: Option<Node<'t>>, ty: Ty) -> Option<(Option<Node<'t>>, Ty)> {
+        let interner = &self.sigs.interner;
+        let Kind::Adt(id, args) = interner.global_kind(ty) else {
+            return None;
+        };
+        let (held, at) = (
+            *interner.global_list(args).first()?,
+            at.and_then(type_argument),
+        );
+        if [self.sigs.foreign_adt, self.sigs.box_adt].contains(&Some(id)) {
+            return Some((at, held));
+        }
+        let world = &self.resolved.world;
+        // an option in an option is no pointer
+        let Kind::Adt(inner, _) = interner.global_kind(held) else {
+            return None;
+        };
+        (world.is_lang(id, "option") && !world.is_lang(inner, "option"))
+            .then(|| self.owned(at, held))
+            .flatten()
+    }
+
+    /// What C calls an object of Proverb (`foreign.object`), which it holds a
+    /// pointer to.
+    fn object(&self, ty: Ty) -> Option<String> {
+        let Kind::Adt(id, _) = self.sigs.interner.global_kind(ty) else {
+            return None;
+        };
+        let object = self.sigs.adts.get(&id)?;
+        let named = matches!(object.kind, AdtKind::Struct | AdtKind::Enum)
+            && object.generics.is_empty()
+            && object.indices.is_empty()
+            && !object.logical;
+        named.then(|| format!("struct {}", object.name))
+    }
+
     /// The C parameters that one parameter stands for, or the result
     /// (`foreign.borrow`), added to `out`; false if it has no C type.
     fn slots(
@@ -528,13 +566,12 @@ impl Writer<'_> {
             written: written.clone(),
             role,
         };
-        if let Kind::Adt(id, args) = kind
-            && mode == Mode::Val
-            && Some(id) == self.sigs.foreign_adt
-            && let [object] = interner.global_list(args)
+        if mode == Mode::Val
+            && let Some((at, object)) = self.owned(at, ty)
         {
             // the pointer that it holds (`foreign.own.cross`)
-            let Some(c) = self.spelled(generics, at.and_then(type_argument), *object) else {
+            let spelled = self.spelled(generics, at, object);
+            let Some(c) = spelled.or_else(|| self.object(object)) else {
                 return false;
             };
             let matching = vec![format!("{c} *"), "void *".into()];
@@ -567,7 +604,8 @@ impl Writer<'_> {
                 (targets, true)
             }
             _ => {
-                let Some(c) = self.spelled(generics, at, ty) else {
+                let spelled = self.spelled(generics, at, ty);
+                let Some(c) = spelled.or_else(|| self.object(ty)) else {
                     return false;
                 };
                 (vec![c, "void".into()], false)

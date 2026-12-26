@@ -4708,12 +4708,44 @@ def ownsForeign (s : StructDecl) : Bool :=
       rest.all (·.2.isLogical)
   | _, _ => false
 
-/-- An owner of a foreign object, or of a plain value of C. -/
-private def foreignOwner (P : Program) : Ty → Bool
+/-- `foreign.own.cross`: a sealed linear struct that holds one value of its
+first type parameter where a pointer leads, such as std's `Box`. The pointer is
+its first field and its other fields leave nothing that runs, so it crosses as
+that pointer. Foreign code that gives one back gives what it was given
+(`foreign.caller`). -/
+def ownsObject (P : Program) (s : StructDecl) : Bool :=
+  match s.typeParams, s.fields with
+  | p :: _, (_, first) :: rest => !p.maybeForeign && s.sealed.isSome && s.linear &&
+      s.drop.isNone && s.indices.isEmpty && first == .ptr (.param p.name) &&
+      rest.all fun (_, t) => t.isLogical || match t with
+        | .named name .. => P.structs.any fun s => s.name == name && s.phantom
+        | _ => false
+  | _, _ => false
+
+/-- An owner of a foreign object, or of a plain value of C, and a box of an
+object of Proverb or of a plain value. -/
+private def foreignOwner (P : Program) (T : Ty) : Bool := boxed T || match T with
   | .named name [T] [] _ => P.structs.any (fun s => s.name == name && ownsForeign s) &&
     match T with
     | .named object .. => P.structs.any (fun s => s.name == object && s.foreign) ||
         foreignValue P P.structs.length T
+    | _ => false
+  | _ => false
+where
+  boxed : Ty → Bool
+    | .named name (T :: _) [] _ => P.structs.any (fun s => s.name == name && ownsObject P s) &&
+        (foreignValue P P.structs.length T || foreignObject P T && !isForeignObject P T)
+    | _ => false
+
+/-- What crosses by value as one pointer, which may be null for an enum such as
+`Option`: one variant holds nothing, and the other an address or an owner
+(`foreign.value`, `foreign.own.cross`). -/
+private def foreignPointer (P : Program) (T : Ty) : Bool := foreignOwner P T || match T with
+  | .named n ts [] es =>
+    match (P.enums.find? fun e => e.name == n && !e.union).bind fun e =>
+        e.variantsAt P (image P) (modelImage P) (modelFn P) ts es with
+    | some [(_, []), (_, [held])] | some [(_, [held]), (_, [])] =>
+        foreignOwner P held || (held matches .ptr _)
     | _ => false
   | _ => false
 
@@ -4864,7 +4896,7 @@ def decls (P : Program) : Decls KTm KTy where
   complete T := foreignValue P P.structs.length T = true
   lendable T := foreignRight P T = true
   object T := foreignObject P T = true
-  owner T := foreignOwner P T = true
+  owner T := foreignPointer P T = true
   erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
@@ -4893,7 +4925,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   complete := foreignValue P P.structs.length
   lendable := foreignRight P
   object := foreignObject P
-  owner := foreignOwner P
+  owner := foreignPointer P
   erasable := isPhantom P
   sealedFrom := isSealedFrom P
   phantom := isPhantom P

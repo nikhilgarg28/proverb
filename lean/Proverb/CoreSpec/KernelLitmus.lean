@@ -3764,6 +3764,23 @@ def foreignCases : List TraitCase :=
       TraitCase :=
     { case_ name { params := [("a", mode, ownOf t)], ret := .owned (ownOf t), cAbi := true } pair expect
         (.ret (.move (loc "a")) []) with structs := pair :: owner :: list :: rights }
+  -- a box of an object of Proverb: a pointer, facts and rights
+  let box : StructDecl :=
+    { name := "Box", typeParams := [{ name := "T" }], linear := true, sealed := some "std",
+      fields := [("pointer", .ptr (.param "T")), ("at", .logical (.ty (c "Nat"))), ("grant", named "Claim")] }
+  let boxOf (t : Ty) : Ty := .named "Box" [t] [] []
+  let boxed (name : String) (t : Ty) (owner := box) (expect := "core.check.foreign") : TraitCase :=
+    { case_ name { params := [("a", .val, boxOf t)], ret := .owned (boxOf t), cAbi := true } pair expect
+        (.ret (.move (loc "a")) []) with structs := pair :: owner :: list :: rights }
+  -- one pointer that may be null, and enums that are not
+  let maybe : EnumDecl :=
+    { name := "Maybe", typeParams := [{ name := "T" }], variants := [("Some", [.param "T"]), ("None", [])] }
+  let orNull (name : String) (t : Ty) (maybe := maybe) (expect := "core.check.foreign") (mode := Mode.val) :
+      TraitCase :=
+    let T : Ty := .named "Maybe" [t] [] []
+    { case_ name { params := [("a", mode, T)], ret := .owned (if mode == .val then T else .bool), cAbi := true }
+        pair expect (if mode == .val then .ret (.move (loc "a")) [] else retBool true)
+      with structs := pair :: own :: box :: list :: rights, enums := [maybe] }
   let returning (name : String) (ps : List (Mode × Ty)) (places : List (Bool × Ty))
       (what : List (Place KTm KTy)) (expect := "core.check.foreign") : TraitCase :=
     case_ name { taking ps with ret := .places places } pair expect (.retPlaces what [])
@@ -3812,6 +3829,30 @@ def foreignCases : List TraitCase :=
     held "an owner that anyone can build" .val (named "list") { own with sealed := none },
     held "an owner with more at run time" .val (named "list")
       { own with fields := own.fields ++ [("more", .bool)] },
+    boxed "a box of an object, taken and given back" table box "ok",
+    boxed "a box of a plain value" wire box "ok",
+    boxed "a box of an integer" u8 box "ok",
+    boxed "a box of a slice" (.slice u8),
+    boxed "a box of a tuple" (.tuple [table]),
+    boxed "a box of a right" (named "Abort"),
+    boxed "a box that may be forgotten" table { box with linear := false },
+    boxed "a box that anyone can build" table { box with sealed := none },
+    boxed "a box with more at run time" table { box with fields := box.fields ++ [("more", .bool)] },
+    boxed "a box whose pointer is not first" table { box with fields := box.fields.reverse },
+    boxed "a box that points to something else" table
+      { box with fields := ("pointer", .ptr u8) :: box.fields.drop 1 },
+    orNull "a box that may be missing" (boxOf table) maybe "ok",
+    orNull "an owner that may be missing" (ownOf (named "list")) maybe "ok",
+    orNull "an address that may be null" (.ptr u8) maybe "ok",
+    orNull "the variant without a value first" (.ptr u8) { maybe with variants := maybe.variants.reverse } "ok",
+    orNull "an integer that may be missing" u8,
+    orNull "a box that cannot cross, which may be missing" (boxOf (.slice u8)),
+    orNull "a missing value beside a third variant" (.ptr u8) { maybe with variants := ("More", []) :: maybe.variants },
+    orNull "two pointers" (.ptr u8) { maybe with variants := [("Left", [.param "T"]), ("Right", [.param "T"])] },
+    orNull "a pointer beside another payload" (.ptr u8)
+      { maybe with variants := [("Some", [.param "T", .bool]), ("None", [])] },
+    orNull "a union with a pointer" (.ptr u8) { maybe with union := true },
+    orNull "a borrow of an address that may be null" (.ptr u8) (mode := .shr),
     case_ "a borrowed tuple" (taking [(.shr, .tuple [table])]),
     returning "a borrowed field" [(.shr, table)] [(false, .bool)] (field "a0") "ok",
     returning "a field that may be changed" [(.mut, table)] [(true, .bool)] (field "a0") "ok",

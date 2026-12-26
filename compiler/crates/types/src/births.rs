@@ -7,7 +7,8 @@
 //! are exempt. A `Fresh` says that a block of memory is new, which a C
 //! allocator knows. A `Foreign` says that foreign code made an object, which
 //! that code knows. A `Share` is a claim at an asset, and the trusted reason
-//! answers for it.
+//! answers for it. An imported function may also return a `Box`: it gives back
+//! one that it was given (`foreign.frame`).
 
 use crate::codes;
 use crate::items::{AdtSig, FnSig, GenericKind, Mode, Reader, Sigs, last_segment};
@@ -72,7 +73,10 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         let span = |node: u32| reader.node(f.file, node).span();
         let outputs = std::iter::once((f.ret, f.ret_span.unwrap_or(f.name_span)))
             .chain(gives.iter().map(|q| (q.ty, span(q.node))));
-        for (ty, at) in outputs {
+        for (i, (ty, at)) in outputs.enumerate() {
+            if i == 0 && returns_box(reader, sigs, f) {
+                continue;
+            }
             if let Some(id) = given.within(f.file, ty, &[]) {
                 errors.push((f.file, foreign(reader, &sigs.adts[&id], at, Does::Give)));
             }
@@ -101,6 +105,22 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         }
     }
     errors
+}
+
+/// Whether `f` is an imported function that returns a `Box`, or an `Option` of
+/// one, which is what a `Box` that comes back from foreign code looks like
+/// (`foreign.own.cross`).
+fn returns_box(reader: &Reader<'_>, sigs: &Sigs, f: &FnSig) -> bool {
+    let resolved = reader.resolved();
+    let types = &sigs.interner;
+    let held = match types.global_kind(f.ret) {
+        Kind::Adt(id, args) if resolved.world.is_lang(id, "option") => types.global_list(args)[0],
+        _ => f.ret,
+    };
+    matches!(types.global_kind(held), Kind::Adt(id, _) if Some(id) == sigs.box_adt)
+        && resolved.files[f.file.0 as usize]
+            .trusted_c_imports
+            .contains(&f.node)
 }
 
 /// What a trusted declaration does to a permission of another module.

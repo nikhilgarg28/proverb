@@ -33,7 +33,7 @@ error[P0221]: `missing_opt_in` cannot have an extern interface
   |                             ^^^^^^^^ parameter `x`: `Ordinary` crosses only behind a pointer: it is not declared `extern`
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `proof_input` cannot have an extern interface
  --> rejected/main.prvb:5:26
@@ -43,7 +43,7 @@ error[P0221]: `proof_input` cannot have an extern interface
   |                          ^^^^^^^ parameter `p`: `@(..)` cannot cross to foreign code
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `even_true_needs` cannot have an extern interface
  --> rejected/main.prvb:6:48
@@ -53,7 +53,7 @@ error[P0221]: `even_true_needs` cannot have an extern interface
   |                                                ^^^^^^^ foreign code cannot give a proof, so test the condition in the body
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `generic` cannot have an extern interface
  --> rejected/main.prvb:7:1
@@ -62,7 +62,7 @@ error[P0221]: `generic` cannot have an extern interface
   | ^^^^^^ an exported function has no type parameters
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `unit_input` cannot have an extern interface
  --> rejected/main.prvb:8:25
@@ -72,7 +72,7 @@ error[P0221]: `unit_input` cannot have an extern interface
   |                         ^^ parameter `x`: `()` cannot cross to foreign code
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `tuple_result` cannot have an extern interface
  --> rejected/main.prvb:9:29
@@ -82,7 +82,7 @@ error[P0221]: `tuple_result` cannot have an extern interface
   |                             ^^^^^^^^^^^ result: `(u32, bool)` cannot cross to foreign code
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0222]: `MissingInnerOptIn` cannot have an extern interface
   --> rejected/main.prvb:11:15
@@ -182,7 +182,7 @@ error[P0221]: `wide` cannot have an extern interface
    |                   ^^^^ parameter `x`: `u128` cannot cross to foreign code
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `objects` cannot have an extern interface
   --> rejected/main.prvb:29:22
@@ -192,7 +192,7 @@ error[P0221]: `objects` cannot have an extern interface
    |                      ^^^^^^^^^^^ parameter `x`: the elements of a slice that crosses are plain values, and `Ordinary` is not one
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `text_to_change` cannot have an extern interface
   --> rejected/main.prvb:30:29
@@ -202,7 +202,7 @@ error[P0221]: `text_to_change` cannot have an extern interface
    |                             ^^^^^^^^ parameter `x`: a text crosses only behind `&`
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `right_as_parameter` cannot have an extern interface
   --> rejected/main.prvb:31:33
@@ -212,7 +212,7 @@ error[P0221]: `right_as_parameter` cannot have an extern interface
    |                                 ^^^^^^ parameter `a`: `Abort` has no counterpart in C; list it in `needs`
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `root_to_change` cannot have an extern interface
   --> rejected/main.prvb:32:34
@@ -222,7 +222,7 @@ error[P0221]: `root_to_change` cannot have an extern interface
    |                                  ^^^^^^^^^^ a defined extern function borrows a root with `&`
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `root_twice` cannot have an extern interface
   --> rejected/main.prvb:33:38
@@ -232,7 +232,7 @@ error[P0221]: `root_twice` cannot have an extern interface
    |                                      ^^^^^^ each root is listed at most once
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `elements` cannot have an extern interface
   --> rejected/main.prvb:34:23
@@ -242,7 +242,7 @@ error[P0221]: `elements` cannot have an extern interface
    |                       ^^^^^^^^^^^ parameter `x`: the elements of a slice that crosses are plain values, and `Ordinary` is not one
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `two_results` cannot have an extern interface
   --> rejected/main.prvb:35:56
@@ -252,7 +252,7 @@ error[P0221]: `two_results` cannot have an extern interface
    |                                                        ^^^^^^^^^^^^^^^^^^^^^^^^ an extern function returns at most one borrow
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `pair_result` cannot have an extern interface
   --> rejected/main.prvb:36:38
@@ -262,7 +262,7 @@ error[P0221]: `pair_result` cannot have an extern interface
    |                                      ^^^^^^^^^^^^ result: `(u32, bool)` cannot cross to foreign code
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `with_params` cannot have an extern interface
   --> rejected/main.prvb:39:26
@@ -272,7 +272,7 @@ error[P0221]: `with_params` cannot have an extern interface
    |                          ^^^^^^^^^^^^ parameter `x`: `Params<u32>` has no name in C
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `by_value` cannot have an extern interface
   --> rejected/main.prvb:40:23
@@ -282,7 +282,7 @@ error[P0221]: `by_value` cannot have an extern interface
    |                       ^^^^^^ parameter `x`: `Holder` crosses only behind a pointer: it is not declared `extern`
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `tuple_behind` cannot have an extern interface
   --> rejected/main.prvb:41:27
@@ -292,7 +292,7 @@ error[P0221]: `tuple_behind` cannot have an extern interface
    |                           ^^^^^^^^^^^^ parameter `x`: `(u32, bool)` cannot cross to foreign code
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0331]: the C header has one name, `Str`, for two things
   --> rejected/main.prvb:44:24
@@ -323,7 +323,7 @@ error[P0221]: `elided_needs` cannot have an extern interface
    |                                           ^^^^^^^^^ extern contracts cannot contain `..`
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `elided_gives` cannot have an extern interface
   --> rejected/main.prvb:50:43
@@ -333,5 +333,5 @@ error[P0221]: `elided_gives` cannot have an extern interface
    |                                           ^^^^^^^^^ extern contracts cannot contain `..`
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 

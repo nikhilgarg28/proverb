@@ -51,12 +51,30 @@ private def object (w : World) (key : String) : Option Adt := do
 end it (`foreign.own`). -/
 def ownsForeign (w : World) (key : String) : Bool := isLang w (.item key) "foreign"
 
-/-- What may cross in a mode, in either direction: by value a plain value
-or a `Foreign`, which is one pointer (`foreign.own.cross`); with `&` a text; with `&` or `&mut` a plain value, a slice of them, or an
+/-- std's `Box` of a plain value or of an object, which C holds as one pointer
+(`foreign.own.cross`). -/
+private def boxedObject (w : World) (key : String) : List Ty → Bool
+  | t :: _ => isLang w (.item key) "box" && (value w t || match t with
+    | .adt held [] => (object w held).isSome
+    | _ => false)
+  | [] => false
+
+/-- What crosses by value as one pointer: a `Foreign`, a `Box`, and an `Option` of
+either or of an address, null for `None` (`foreign.value`,
+`foreign.own.cross`). -/
+private def pointer (w : World) : Ty → Bool
+  | .adt key args => ownsForeign w key || boxedObject w key args ||
+      isLang w (.item key) "option" && match args with
+      | [.ptr _] => true
+      | [.adt key args] => ownsForeign w key || boxedObject w key args
+      | _ => false
+  | _ => false
+
+/-- What may cross in a mode, in either direction: by value a plain value or
+what is one pointer; with `&` a text; with `&` or `&mut` a plain value, a slice of them, or an
 object. -/
 private def crosses (w : World) : Mode → Ty → Bool
-  | .val, .adt key args => ownsForeign w key || value w (.adt key args)
-  | .val, t => value w t
+  | .val, t => pointer w t || value w t
   | .shr, .str => true
   | _, .slice t => value w t
   | _, .adt key args => value w (.adt key args) || (args.isEmpty && (object w key).isSome)
@@ -296,7 +314,14 @@ def externNameErrors (w : World) : Array (Nat × Nat) := Id.run do
         let ret := ((f.child n "Ret").bind fun m =>
           (f.child m "NamedRet").orElse fun _ => (f.nodes m).find? (fun t => isType (f.kind t))).getD ident
         for (mode, ty, pos) in s.params.toList.map (fun p => (p.mode, p.ty, at_ p)) ++ [(s.retMode, s.ret, ret)] do
-          if mode == .val then continue
+          let ty := match ty with
+            | .adt key [t] => if isLang w (.item key) "option" then t else ty
+            | _ => ty
+          -- the object that a box holds is named as a borrowed one
+          let (seen, ty) := match ty with
+            | .adt key (t :: _) => if isLang w (.item key) "box" then (true, t) else (mode != Mode.val, ty)
+            | _ => (mode != Mode.val, ty)
+          if !seen then continue
           if let .adt key [] := ty then
             if let some a := object w key then taken := taken.push (pos, a.name, key, true, false)
         match s.retMode, s.ret with
@@ -365,7 +390,16 @@ def foreignPermissions (w : World) (sc : TyScope) (s : FnSig) : Array Nat := Id.
   let written := (f.child s.node "Ret").bind fun n =>
     (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (isType <| f.kind ·)
   let mut out := #[]
-  if given s.ret then out := out.push (written.getD name)
+  -- an imported function gives back a `Box` that it was given (`foreign.frame`)
+  let imported := (f.nodes 0).any fun block => f.kind block == "ForeignBlock" &&
+    ((f.child block "ItemList").map f.nodes).any (·.contains s.node)
+  let box : Ty → Bool
+    | .adt key _ => isLang w (.item key) "box"
+    | _ => false
+  let boxed := imported && (box s.ret || match s.ret with
+    | .adt key [t] => isLang w (.item key) "option" && box t
+    | _ => false)
+  if given s.ret && !boxed then out := out.push (written.getD name)
   if let some (.mut, _) := s.receiver then
     if (s.writtenReceiver.orElse fun _ => s.owner).any changed then out := out.push name
   for p in s.params do
