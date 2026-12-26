@@ -8257,6 +8257,11 @@ impl Types<'_> {
     }
 
     fn ty_params(&self, st: &mut Store, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
+        let levels = match &self.d.kind {
+            t::DeclKind::Enum(_) => true,
+            t::DeclKind::Fn(f) => f.type_params.iter().all(|q| q.bounds.is_empty()),
+            _ => false,
+        };
         ps.iter()
             .map(|p| {
                 let bounds = p
@@ -8266,7 +8271,13 @@ impl Types<'_> {
                     .map(|b| self.bound_on(st, node, b, &p.name, false))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
-                    any_level: false,
+                    any_level: levels && self
+                        .env
+                        .type_levels
+                        .get(self.d.path_of(self.d.path))
+                        .is_some_and(|sig| {
+                            sig.params.iter().any(|(n, marked)| n == &p.name && *marked)
+                        }),
                     name: p.name.clone(),
                     r#const: p.r#const,
                     bounds,

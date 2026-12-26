@@ -230,10 +230,34 @@ impl Env {
             }
             let decl = SnapDecl {
                 name: name.to_string(),
-                // read by name until the program is whole, which has their
-                // types ([`declarations`])
+                // Lowering a closed helper already needs the level arguments
+                // of a named snapshot. Core fills the remaining types later.
                 params: (found.params.iter())
-                    .map(|x| (x.clone(), c::LogicalTy::None))
+                    .map(|x| {
+                        let ty =
+                            self.core_params(name)
+                                .and_then(|(ps, _)| {
+                                    ps.iter().filter(|q| q.any_level).enumerate().find_map(
+                                        |(i, q)| {
+                                            let j = if x == &q.name {
+                                                0
+                                            } else if x == &k::model_name(&q.name) {
+                                                1
+                                            } else {
+                                                return None;
+                                            };
+                                            let u = proverb_core::proof_kernel::Level::param(
+                                                2 * i as u32 + j,
+                                            );
+                                            Some(c::LogicalTy::Ty {
+                                                r#type: c::tree::id(st, &c::TmTree::Sort { u }),
+                                            })
+                                        },
+                                    )
+                                })
+                                .unwrap_or(c::LogicalTy::None);
+                        (x.clone(), ty)
+                    })
                     .collect(),
                 is_struct: found.is_struct,
                 variants,
