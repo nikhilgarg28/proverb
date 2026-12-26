@@ -362,6 +362,20 @@ impl Writer<'_> {
         }
     }
 
+    /// The C type of a struct's field, which may also be an array of a fixed
+    /// length (`foreign.value.struct`). C has none without elements.
+    fn field(&self, generics: &[Generic], at: Option<Node<'_>>, ty: Ty) -> Option<String> {
+        let interner = &self.sigs.interner;
+        let Kind::Array(element, length) = interner.global_kind(ty) else {
+            return self.spelled(generics, at, ty);
+        };
+        let Kind::Numeral(length @ 1..) = interner.global_kind(length) else {
+            return None;
+        };
+        let element = self.field(generics, at.and_then(type_node), element)?;
+        Some(format!("__typeof__(__typeof__({element})[{length}])"))
+    }
+
     /// The C name of a type written as one of `std::ffi`'s C type names
     /// (`trust.import.types`), which are language items.
     fn c_name(&self, n: Node<'_>) -> Option<&'static str> {
@@ -782,7 +796,7 @@ impl Writer<'_> {
             let at = (written.len() == adt.fields.len())
                 .then(|| type_node(written[i]))
                 .flatten();
-            match self.spelled(&adt.generics, at, f.ty) {
+            match self.field(&adt.generics, at, f.ty) {
                 Some(c) => fields.push((f, c)),
                 None => {
                     self.no_c_type(f.span);
