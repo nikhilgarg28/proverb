@@ -661,6 +661,9 @@ struct Fcx<'c, 'r> {
     tys: Types<'r>,
     vars: Vec<Var>,
     locals: FastMap<u32, Local>,
+    /// the open types already reported, or left to elaboration
+    /// (`gen.infer.known`)
+    open_known: Vec<Ty>,
     closure_initializers: FastMap<u32, Node<'r>>,
     /// The `@(..)` written for a proof local of this body, by its
     /// declaring token: its stated proposition (`logic.call.infer.proposition`).
@@ -1092,6 +1095,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             tys: Types::new(&cx.sigs.interner),
             vars: Vec::new(),
             locals: FastMap::default(),
+            open_known: Vec::new(),
             closure_initializers: FastMap::default(),
             stated: FastMap::default(),
             loops: Vec::new(),
@@ -4242,13 +4246,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
+        let incomplete = self.diags.iter().any(|(_, d)| !d.is_warning());
         let mut calls = std::mem::take(&mut self.calls);
         let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
         let mut call_contracts: Vec<Vec<Ty>> = Vec::with_capacity(calls.len());
-        for (node, fid, arguments) in &mut calls {
+        for (_, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
             }
+            let callee = &self.cx.sigs.fns[fid.0 as usize];
+            // elaboration reads a logical argument, and any argument of a
+            // logic call, from the proofs given
+            for (g, &t) in callee.generics.iter().zip(arguments.iter()) {
+                if callee.logic || g.kind == GenericKind::Logical {
+                    let mut open = Vec::new();
+                    self.open_parts(t, &mut open);
+                    self.open_known.extend(open);
+                }
+            }
+        }
+        // a variable's own type says more than a later call that needs it
+        self.undetermined_locals();
+        for (node, fid, arguments) in &mut calls {
             let callee = &self.cx.sigs.fns[fid.0 as usize];
             let mut contract = Vec::new();
             if self.cx.locals {
@@ -4274,6 +4293,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         && d.primary.span.start < span.end
                 })
             {
+                continue;
+            }
+            // what a call leaves open makes its bounds unknown too
+            if self.undetermined_types(span, callee, arguments, incomplete) {
                 continue;
             }
             self.closed_arguments(span, callee, arguments);
@@ -10249,6 +10272,127 @@ impl<'c, 'r> Fcx<'c, 'r> {
         ));
         let d = self.point(d, f.file, f.name_span, "declared here".to_string());
         self.report(d);
+    }
+
+    /// Reports a type argument of a run-time call that nothing in the
+    /// function fixes (`gen.infer.known`). A logic call's is left to
+    /// elaboration, which reads it from the proofs given. In a function
+    /// with another error, `incomplete`, that error may be the reason.
+    fn undetermined_types(
+        &mut self,
+        span: Span,
+        callee: &FnSig,
+        arguments: &[Ty],
+        incomplete: bool,
+    ) -> bool {
+        if callee.logic || self.f.logic {
+            return false;
+        }
+        let open: Vec<(&Generic, Ty)> = (callee.generics.iter().zip(arguments))
+            .map(|(g, &t)| (g, t))
+            .filter(|&(g, t)| g.kind == GenericKind::Type && matches!(self.kind(t), Kind::Var(_)))
+            .collect();
+        if open.is_empty() {
+            return false;
+        }
+        // the variable, or the first call, that needs a type reports it
+        if open.iter().all(|(_, t)| self.open_known.contains(t)) {
+            return true;
+        }
+        self.open_known.extend(open.iter().map(|(_, t)| *t));
+        if incomplete {
+            return true;
+        }
+        let names: Vec<String> = open.iter().map(|(g, _)| format!("`{}`", g.name)).collect();
+        let result = self.tys.subst(callee.ret, arguments);
+        let result = self.final_type(result);
+        let mut in_result = Vec::new();
+        self.open_parts(result, &mut in_result);
+        let shown_open = !in_result.is_empty();
+        let d = Diagnostic::new(
+            codes::UNDETERMINED_TYPE,
+            format!(
+                "nothing says which type {} is in this call of `{}`",
+                names.join(" or "),
+                callee.name
+            ),
+            span,
+            "a type argument is not known",
+        );
+        let d = if shown_open {
+            let shown = self.show(result);
+            d.help(format!(
+                "The call's result is `{shown}`. State that type in full where the value is bound, with each `_` filled in."
+            ))
+        } else {
+            d.help(format!(
+                "write the type in the call, as in `{}<..>`",
+                callee.name
+            ))
+        };
+        self.report(d);
+        true
+    }
+
+    /// Reports the variables whose types inference left open, as in
+    /// `let v = None;` (`gen.infer.known`): the first for each open part.
+    /// A function with an error may be missing what fixes one.
+    fn undetermined_locals(&mut self) {
+        if self.f.logic || self.diags.iter().any(|(_, d)| !d.is_warning()) {
+            return;
+        }
+        let mut locals: Vec<(Span, String, Ty)> = (self.locals.values())
+            .map(|l| (l.span, l.name.clone(), l.ty))
+            .collect();
+        locals.sort_by_key(|(span, ..)| span.start);
+        for (span, name, ty) in locals {
+            let ty = self.final_type(ty);
+            // elaboration also fixes the parameters of a proof written as
+            // a closure, whose types are open as a whole
+            if matches!(self.kind(ty), Kind::Var(_)) {
+                continue;
+            }
+            let mut open = Vec::new();
+            self.open_parts(ty, &mut open);
+            if open.iter().all(|v| self.open_known.contains(v)) {
+                continue;
+            }
+            self.open_known.extend(open);
+            let shown = self.show(ty);
+            self.report(
+                Diagnostic::new(
+                    codes::UNDETERMINED_TYPE,
+                    format!("nothing says the whole type of `{name}`"),
+                    span,
+                    format!("its type is `{shown}` so far"),
+                )
+                .help("State its type in full here, with each `_` filled in."),
+            );
+        }
+    }
+
+    /// The parts of a type that inference left open.
+    fn open_parts(&self, t: Ty, out: &mut Vec<Ty>) {
+        match self.tys.kind(t) {
+            Kind::Var(_) => out.push(t),
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                for &t in self.tys.list(l) {
+                    self.open_parts(t, out);
+                }
+            }
+            Kind::Slice(e) | Kind::Lent(e, _) => self.open_parts(e, out),
+            Kind::Array(a, b) | Kind::Arrow(a, b) => {
+                self.open_parts(a, out);
+                self.open_parts(b, out);
+            }
+            Kind::FnPtr(l, r, _) => {
+                for &t in self.tys.list(l) {
+                    self.open_parts(t, out);
+                }
+                self.open_parts(r, out);
+            }
+            _ => {}
+        }
     }
 
     /// Whether `term` names a local declared inside `within`, as a
