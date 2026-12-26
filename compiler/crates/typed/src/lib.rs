@@ -549,7 +549,8 @@ pub struct ImplDecl {
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
     pub members: Vec<(String, PathId)>,
-    /// The values of the associated types with indices.
+    /// The values of the associated types with indices, and of those that
+    /// have proofs, whose propositions name locals of their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assoc_values: Vec<AssocValue>,
 }
@@ -877,10 +878,12 @@ pub enum ExprKind {
         mode: Mode,
         place: Box<Expr>,
     },
-    /// `&(p, ..)` or `&mut (p, ..)` (RFC 0024).
+    /// `(&p, ..)` or `(&mut p, ..)`, a tuple of places (RFC 0024). Each part
+    /// is a place, a proof about the places (RFC 0136), or again such a
+    /// tuple.
     PlaceTuple {
         mode: Mode,
-        places: Vec<Expr>,
+        parts: Vec<Expr>,
     },
 
     /// A const parameter (`types.param.const.value`): its value, a `usize`,

@@ -11691,7 +11691,12 @@ fn derived_laws_are_proved_for_each_shape() {
     }
 }
 
-/// The examples of arrays lent whole (RFC 0106), each checked the same way.
+/// RFC 0136.
+#[test]
+fn place_tuple_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("place-tuples", &[]), 9);
+}
+
 /// RFC 0123. Facts in a closure's list and closures that keep what they
 /// borrow are not built.
 #[test]
@@ -11708,6 +11713,7 @@ fn closure_list_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("closure-lists", &pending), 19);
 }
 
+/// The examples of arrays lent whole (RFC 0106), each checked the same way.
 #[test]
 fn whole_view_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("whole-view", &[]), 23);
@@ -13847,6 +13853,31 @@ fn closures_borrow_slices_and_text() {
             );
         }
     }
+}
+
+/// Runs a program that returns 42 on every backend, in both profiles.
+#[track_caller]
+fn returns_42_everywhere(name: &str, source: &str) {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", format!("[package]\nname = \"{name}\"\n"));
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            let code = out.status.code();
+            assert_eq!(code, Some(42), "{backend} {profile}: {}", text(&out));
+        }
+    }
+}
+
+/// RFC 0136, with proofs in nested tuples, in the middle and about a unit.
+#[test]
+fn tuples_of_places_carry_proofs() {
+    returns_42_everywhere(
+        "place_proofs",
+        include_str!("../../elab/tests/places-with-proofs.prvb"),
+    );
 }
 
 /// A proof by cases in a closure of a run-time function, of a goal that

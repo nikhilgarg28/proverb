@@ -927,11 +927,16 @@ pub(crate) fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
 }
 
 /// Whether an argument is written as a tuple of places, `(&p, &q)`
-/// (`values.place.tuple`). `()` is the one of no places.
+/// (`values.place.tuple`). `()` is the one of no places. A part may again be
+/// such a tuple, and one that is neither is a proof about the places
+/// (`values.place.tuple.proofs`).
 pub(crate) fn is_place_tuple(argument: Node<'_>) -> bool {
     argument.kind() == K::TupleExpr && {
         let parts = exprs(argument);
-        parts.is_empty() || parts.iter().any(|part| part.kind() == K::RefExpr)
+        parts.is_empty()
+            || parts
+                .iter()
+                .any(|&part| part.kind() == K::RefExpr || is_place_tuple(part))
     }
 }
 
@@ -1255,19 +1260,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 }
 
-/// The logical code of an implementation's value of an associated type
-/// with indices, `type Bound<p: Prop> = @(p && q);`: checked in the
-/// implementation's scope, each index a value of the type it is declared
-/// with (`gen.assoc`).
+/// The logical code of an implementation's value of an associated type,
+/// `type Bound<p: Prop> = @(p && q);` or `type At = (i: Nat, @(i < 4));`:
+/// checked in the implementation's scope, each index a value of the type it
+/// is declared with (`gen.assoc`).
 pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
     let imp = &cx.sigs.impls[id.0 as usize];
     let a = &imp.associated[k];
     let member = cx.reader.node(imp.file, a.node);
-    let (true, Some(ret), Some(value)) = (
-        a.indexed,
-        a.value,
-        member.children().find(|c| is_type_node(c.kind())),
-    ) else {
+    let (Some(ret), Some(value)) = (a.value, member.children().find(|c| is_type_node(c.kind())))
+    else {
         return FnResult::default();
     };
     let names = |tok: u32| cx.reader.def(imp.file, tok);
@@ -1281,6 +1283,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
     let scope = impl_scope(cx, id, a.name.clone(), a.node, token.span(), ret);
     let mut fcx = Fcx::new(cx, &scope);
     fcx.bind_indices(&a.indices);
+    fcx.bind_components(value);
     for p in found {
         fcx.proposition(p);
     }
@@ -3092,7 +3095,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn bind_components(&mut self, ty: Node<'r>) {
         let ty = ty.unparenthesized_type();
         if ty.kind() == K::TupleType {
-            for p in ty.children().filter(|c| c.kind() == K::Param) {
+            for p in ty.children().filter(|c| !c.is_token()) {
+                if p.kind() != K::Param {
+                    self.bind_components(p);
+                    continue;
+                }
                 let Some(t) = p.children().find(|c| crate::items::is_type_node(c.kind())) else {
                     continue;
                 };
@@ -11043,30 +11050,113 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if mode == Mode::Val || !is_place_tuple(a) {
             return self.lent_place(a, fname, parameter, Some(&exp));
         }
-        // `(&mut p, &mut q)` where one place of tuple type is taken: each
-        // part a place, lent as the parameter takes the whole
-        // (`values.place.tuple`)
+        self.lent_tuple(a, fname, parameter, Some(&exp))
+    }
+
+    /// `(&mut p, &mut q)` where one place of tuple type is taken: each part a
+    /// place, lent as the parameter takes the whole, or again such a tuple
+    /// (`values.place.tuple`). By `&`, a part whose type is a proof is one
+    /// about the places, written by value (`values.place.tuple.proofs`).
+    fn lent_tuple(
+        &mut self,
+        a: Node<'r>,
+        fname: &str,
+        parameter: (&'r str, Mode, Span, FileId),
+        exp: Option<&Exp<'r>>,
+    ) -> Ty {
         let parts = exprs(a);
-        let expected = match self.kind(self.shallow(ty)) {
-            Kind::Tuple(l) if self.tys.list(l).len() == parts.len() => self.tys.list(l).to_vec(),
+        // the places stand in the types of the later parts for the names of
+        // the components they are passed for (`types.tuple.dependent`)
+        let whole = exp.map(|e| self.resolved_type(e.ty));
+        let stated = whole.filter(|&ty| Self::mentions(&self.tys, ty, Named::Component));
+        let ty = match stated {
+            Some(ty) => {
+                let values: Vec<Ty> = parts
+                    .iter()
+                    .map(|&part| {
+                        let place = match part.kind() {
+                            K::RefExpr => exprs(part).first().copied().unwrap_or(part),
+                            _ => part,
+                        };
+                        self.value_argument(place)
+                    })
+                    .collect();
+                Some(self.tys.subst_components(ty, &values))
+            }
+            None => whole,
+        };
+        let expected = match ty.map(|ty| self.kind(self.shallow(ty))) {
+            Some(Kind::Tuple(l)) if self.tys.list(l).len() == parts.len() => {
+                self.tys.list(l).to_vec()
+            }
             _ => vec![],
         };
+        let why = exp.and_then(|e| e.why.clone());
         let mut tys = Vec::with_capacity(parts.len());
         for (i, part) in parts.into_iter().enumerate() {
             let exp = expected.get(i).map(|&ty| Exp {
                 ty,
-                why: exp.why.clone(),
+                why: why.clone(),
             });
-            tys.push(self.lent_place(part, fname, parameter, exp.as_ref()));
+            let proof = expected
+                .get(i)
+                .is_some_and(|&ty| self.kind(self.shallow(ty)) == Kind::Proof);
+            tys.push(if proof {
+                self.lent_proof(part, parameter, exp.as_ref())
+            } else if is_place_tuple(part) {
+                self.lent_tuple(part, fname, parameter, exp.as_ref())
+            } else {
+                self.lent_place(part, fname, parameter, exp.as_ref())
+            });
         }
         let l = self.tys.mk_list(&tys);
         let t = self.mk(Kind::Tuple(l));
-        self.expect(a, t, Some(&exp));
+        let whole = ty.map(|ty| Exp { ty, why });
+        self.expect(a, t, whole.as_ref());
+        let t = stated.unwrap_or(t);
         if self.cx.locals {
             let t = self.resolved_type(t);
             self.exprs.push((a.index(), t));
         }
         t
+    }
+
+    /// A proof in a tuple of places (`values.place.tuple.proofs`).
+    fn lent_proof(
+        &mut self,
+        part: Node<'r>,
+        (pname, mode, span, file): (&'r str, Mode, Span, FileId),
+        exp: Option<&Exp<'r>>,
+    ) -> Ty {
+        if mode == Mode::Mut {
+            let d = Diagnostic::new(
+                codes::WRONG_MODE,
+                "a tuple of places passed by `&mut` cannot carry a proof",
+                part.span(),
+                "the callee could change what this is about",
+            )
+            .help("pass one place that holds the whole tuple");
+            let d = self.point(d, file, span, format!("`{pname}` is taken by `&mut`"));
+            self.report(d);
+        }
+        if part.kind() != K::RefExpr {
+            return self.check(part, exp);
+        }
+        let Some(&proof) = exprs(part).first() else {
+            return self.unknown();
+        };
+        if mode != Mode::Mut {
+            self.report(
+                Diagnostic::new(
+                    codes::WRONG_MODE,
+                    "a proof is passed by value",
+                    part.span(),
+                    "a proof cannot be borrowed",
+                )
+                .help("write it without the borrow"),
+            );
+        }
+        self.check(proof, exp)
     }
 
     /// The argument `a`, or one part of it, for a parameter passed in `mode`:
