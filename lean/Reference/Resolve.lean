@@ -43,7 +43,7 @@ def prelude : List (String × String) :=
   [("Option", "option"), ("Some", "option"), ("None", "option"),
    ("Result", "result"), ("Ok", "result"), ("Err", "result"),
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
-   ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
+   ("Malloc", "alloc"), ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Drop", "marker"), ("Logical", "marker"),
    ("Literal", "marker"), ("Phantom", "marker"), ("Closed", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),

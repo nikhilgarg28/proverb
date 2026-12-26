@@ -817,9 +817,9 @@ fn a_trait_used_only_in_a_type_is_no_unused_import() {
     w.write(
         "main.prvb",
         "\
-use std::alloc::{Allocator, System};
+use std::alloc::{Allocator, Malloc};
 use std::clone::Clone;
-pub struct Known { pub same: @(System::id() === System::id()) }
+pub struct Known { pub same: @(Malloc::id() === Malloc::id()) }
 fn main() -> u32 { 0 }
 ",
     );
@@ -10233,16 +10233,16 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 fn same_storage<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
-    empty: Grant<Box<Vec<T>>, a, FULL>, block: Spent<a, n>,
-) -> (out: Grant<Box<Vec<U>>, a, FULL>, next: Spent<a, n>)
+    empty: Grant<Box<Vec<T, Malloc>, Malloc>, a, FULL>, block: Spent<a, n>,
+) -> (out: Grant<Box<Vec<U, Malloc>, Malloc>, a, FULL>, next: Spent<a, n>)
     needs(
         @(empty.slot() === Slot::Uninit),
-        @(block.size() === layout_size<Box<Vec<T>>>() && block.count() === 1),
-        @(layout_size<Box<Vec<T>>>() === n && layout_size<Box<Vec<U>>>() === n),
-        @(layout_align<Box<Vec<U>>>() <= block.align()),
+        @(block.size() === layout_size<Box<Vec<T, Malloc>, Malloc>>() && block.count() === 1),
+        @(layout_size<Box<Vec<T, Malloc>, Malloc>>() === n && layout_size<Box<Vec<U, Malloc>, Malloc>>() === n),
+        @(layout_align<Box<Vec<U, Malloc>, Malloc>>() <= block.align()),
     )
 {
-    recarve<Box<Vec<T>>, Box<Vec<U>>, a, n>(empty, block)
+    recarve<Box<Vec<T, Malloc>, Malloc>, Box<Vec<U, Malloc>, Malloc>, a, n>(empty, block)
 }
 
 fn main() {}
@@ -10257,8 +10257,8 @@ fn main() {}
             .replace("Loc, FULL", "Loc, Frac, FULL")
             .replace("n: Nat>", "n: Nat, f: Frac>")
             .replace(
-                "empty: Grant<Box<Vec<T>>, a, FULL>",
-                "empty: Grant<Box<Vec<T>>, a, f>",
+                "empty: Grant<Box<Vec<T, Malloc>, Malloc>, a, FULL>",
+                "empty: Grant<Box<Vec<T, Malloc>, Malloc>, a, f>",
             ),
         wrong_block.replace(", a, n>(empty", ", {a}, {n}>(empty"),
         wrong_block,
@@ -10280,9 +10280,9 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 fn move_all<T: ?Discard, a: Loc, b: Loc, n: Nat>(
-    p: Ptr<Box<Vec<T>>>, q: Ptr<Box<Vec<T>>>, len: usize,
-    src: Grants<Box<Vec<T>>, a, n, FULL>, dst: Grants<Box<Vec<T>>, b, n, FULL>,
-) -> (empty: Grants<Box<Vec<T>>, a, n, FULL>, live: Grants<Box<Vec<T>>, b, n, FULL>)
+    p: Ptr<Box<Vec<T, Malloc>, Malloc>>, q: Ptr<Box<Vec<T, Malloc>, Malloc>>, len: usize,
+    src: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, dst: Grants<Box<Vec<T, Malloc>, Malloc>, b, n, FULL>,
+) -> (empty: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, live: Grants<Box<Vec<T, Malloc>, Malloc>, b, n, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === n),
         @(all_init(src.slots())), @(every_is(dst.slots(), snap!(Slot::Uninit))))
     gives(@(every_is(empty.slots(), snap!(Slot::Uninit)) && live.slots() === src.slots()))
@@ -10291,9 +10291,9 @@ fn move_all<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 }
 
 fn resize<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
-    p: Ptr<Box<Vec<T>>>, q: Ptr<Box<Vec<T>>>, len: usize, k: Nat,
-    src: Grants<Box<Vec<T>>, a, n, FULL>, dst: Grants<Box<Vec<T>>, b, m, FULL>,
-) -> (empty: Grants<Box<Vec<T>>, a, n, FULL>, live: Grants<Box<Vec<T>>, b, m, FULL>)
+    p: Ptr<Box<Vec<T, Malloc>, Malloc>>, q: Ptr<Box<Vec<T, Malloc>, Malloc>>, len: usize, k: Nat,
+    src: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, dst: Grants<Box<Vec<T, Malloc>, Malloc>, b, m, FULL>,
+) -> (empty: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, live: Grants<Box<Vec<T, Malloc>, Malloc>, b, m, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === k), @(k <= n && k <= m),
         @(all_init(take(src.slots(), k))), @(every_is(skip(src.slots(), k), snap!(Slot::Uninit))),
         @(every_is(dst.slots(), snap!(Slot::Uninit))))
@@ -10311,8 +10311,8 @@ fn main() {}
     for bad in [
         source.replace(", src, dst)", ", dst, src)"),
         source.replace(
-            "live: Grants<Box<Vec<T>>, b, m,",
-            "live: Grants<Box<Vec<T>>, b, n,",
+            "live: Grants<Box<Vec<T, Malloc>, Malloc>, b, m,",
+            "live: Grants<Box<Vec<T, Malloc>, Malloc>, b, n,",
         ),
     ] {
         w.write("main.prvb", bad);
@@ -10500,7 +10500,7 @@ pub struct Ticket<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>
 }
 
 fn edit<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
-    values: &mut Box<Vec<Box<Ticket<S, K, U, L, x, y>>>>, i: usize,
+    values: &mut Box<Vec<Box<Ticket<S, K, U, L, x, y>, Malloc>, Malloc>, Malloc>, i: usize,
 ) -> (out: &mut Ticket<S, K, U, L, x, y>)
     needs(@(i < len(Vec::elems(Box::value(snap!(values))))))
 {

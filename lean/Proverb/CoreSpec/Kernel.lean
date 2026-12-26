@@ -5491,6 +5491,8 @@ def Program.prepareTypes (P : Program) : Chk Program := do
       else acc ++ [anyDefinition skeleton holes.length]
     | none => acc
   let keys := (P.statics.filter (·.mutable)).zipIdx.map fun (d, i) => staticKeyDefinition d.name i
+  let keys := keys.filter fun k => !P.definitions.any fun d =>
+    d.name == k.name && d.type == k.type && d.value == k.value && d.opaqueBody == k.opaqueBody
   return { P with definitions := P.definitions ++ defs ++ keys }.withSnapshots
 
 /-- Whether a struct can be aligned to `n` (`layout.repr.align`). -/
