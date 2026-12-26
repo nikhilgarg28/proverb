@@ -2681,7 +2681,10 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
         Some(b) => Some(fx.block(&b)?),
-        None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
+        None => match fx.range_binding(&inst.name, &closed, &params, result)? {
+            Some(b) => Some(b),
+            None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
+        },
     };
     let linkage = if sig.c_abi {
         crate::Linkage::C
@@ -2689,6 +2692,60 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         crate::Linkage::Internal
     };
     Ok(fx.finish(instance_name(inst), linkage, params, result, body))
+}
+
+// The trusted, bodyless `range_slice` and `range_slice_mut` of
+// `foundation::corp`, which `std::mem` names too
+// (`mem.trusted`): the pointer and the number of cells after it, as a slice.
+impl Fx<'_, '_> {
+    fn range_binding(
+        &mut self,
+        name: &str,
+        sig: &c::FnSig,
+        params: &[Param],
+        result: TypeId,
+    ) -> Result<Option<StmtId>> {
+        // the copy that is closed over a memory's owner is the same function
+        let name = name
+            .strip_prefix("$semantic.")
+            .and_then(|closed| closed.split_once('.'))
+            .map_or(name, |(_, function)| function);
+        let exclusive = match name {
+            "foundation::corp::range_slice" => false,
+            "foundation::corp::range_slice_mut" => true,
+            _ => return Ok(None),
+        };
+        let FnResult::Places { components } = &sig.ret else {
+            return Err(unsupported("a range of cells that yields no place"));
+        };
+        // the claim and the values are not there at run time
+        let ([cells, count], [(mutable, target @ Ty::Slice { elem })]) =
+            (params, components.as_slice())
+        else {
+            return Err(unsupported("a range of cells of another form"));
+        };
+        let pointer = RTy::Ptr(Box::new(self.rty(elem)?));
+        if *mutable != exclusive
+            || self.types[self.locals[cells.local.0].ty.0] != pointer
+            || self.types[result.0] != self.rty(target)?
+        {
+            return Err(unsupported("a range of cells of another type"));
+        }
+        let slice = Place::local(self.temp(self.rty(target)?));
+        let start = self.stmts.len();
+        self.emit(Stmt::Assign(
+            slice.clone(),
+            Value::Range(
+                Place::local(cells.local),
+                Index::Literal(0),
+                Index::Local(count.local),
+            ),
+        ));
+        self.emit(Stmt::Return(Operand::Read(slice)));
+        Ok(Some(self.emit(Stmt::Block(
+            (start..self.stmts.len()).map(StmtId).collect(),
+        ))))
+    }
 }
 
 // Runtime implementations of the trusted, bodyless declarations

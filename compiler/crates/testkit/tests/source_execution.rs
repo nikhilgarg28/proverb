@@ -293,6 +293,11 @@ fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
 }
 
 #[test]
+fn a_vector_is_read_written_and_extended_through_slices() {
+    assert_source_returns_42(include_str!("source-runs/vec-slices.prvb"));
+}
+
+#[test]
 fn a_whole_empty_run_can_change_stride_and_count() {
     proverb_testkit::checked::with_program(
         include_str!("recarve-run.prvb"),
