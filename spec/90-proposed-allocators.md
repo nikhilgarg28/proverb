@@ -1,9 +1,9 @@
 # 90. Proposed: allocators feed the Heap (RFC 0090)
 
 **Every rule in this chapter is from
-[RFC 0090](../design/rfcs/0090-allocators-feed-the-heap.md), a proposal the
-owner has not decided. None is implemented.** Until it is accepted and
-built, `env.birth` (chapter 82) and chapter 9's `mem.alloc.trait`,
+[RFC 0090](../design/rfcs/0090-allocators-feed-the-heap.md), which the owner
+accepted on 2026-12-25. None is implemented yet.** Until it is built,
+`env.birth` (chapter 82) and chapter 9's `mem.alloc.trait`,
 `mem.alloc.sys` and `mem.containers` keep their current text.
 
 r[env.fresh]
@@ -11,37 +11,33 @@ r[env.fresh]
 bytes at `a`, aligned to `al`, that no Corp keeps: its bytes are
 uninitialized and it has no ghost record. `a` is the block's first byte.
 `from` is the allocator it goes back to. It is sealed, linear and `Fungible`. Every live block is
-tagged by exactly one Corp or held by exactly one `Fresh`, whose size and
-alignment are the block's. A trusted declaration in any module may give a
-`Fresh` in its results or `gives`. A trusted declaration may take a `Fresh`
-by value, and its type must then name the origin with a declared constant. No
+tagged by exactly one Corp or held by exactly one `Fresh`. The block is at
+least as large and as strictly aligned as the `Fresh` says; a backend may
+round it up, as it does the storage of `MemBlock<10, 16>`, and nothing
+reaches the bytes past the `n` that the `Fresh` holds. A trusted
+declaration in any module may give a `Fresh` in its results or `gives`. A trusted declaration may take a `Fresh`
+by value. One without a body then names its origin with a constant whose
+initializer is a call of `AllocId::named`, or the name of another such
+constant, in parentheses or not; `INLINE` is no such constant. No
 trusted declaration takes a `&mut Fresh`.
 
-r[mem.stack-block]
-`foundation::mem::StackBlock<N, ALIGN>` is `N` uninitialized bytes, aligned
-to `ALIGN`, in the frame of the function that declares it. It implements
-`ScopeMut`. Entering it gives a pointer to the bytes, a new location `a`
-that is the pointer's, and a `Fresh<a, N, ALIGN, STACK>`; leaving it takes
-a `Fresh` of that type. No trusted C declaration takes a `Fresh` whose
-origin is `STACK`. A function whose frame is larger than a page writes to
-each page of it in order before its body runs, so a frame that does not fit
-reaches the guard page.
-
-r[static.mut.block]
-A `static mut` of type `foundation::mem::StaticBlock<N, ALIGN>` declares
-`N` uninitialized bytes aligned to `ALIGN` and takes no space in the program
-file. Its initializer is `StaticBlock::uninit()`. Its `acquire` gives a pointer, its location `a`,
-and a `Fresh<a, N, ALIGN, NAME>`, where `NAME` is the identity of that
-static, or `None` if it was acquired and not released. Its `release` needs
-that `Fresh`.
+r[mem.block]
+`std::mem::MemBlock<N, ALIGN>` is `N` uninitialized bytes, aligned to
+`ALIGN`, that lie in the value itself. It implements `ScopeMut`. Entering it
+gives a pointer to the bytes, a new location `a` that is the pointer's, a
+`Fresh<a, N, ALIGN, INLINE>`, and the proof that `a` is aligned to `ALIGN`,
+that `N` is positive and that `ALIGN` is a power of two; leaving it takes a
+`Fresh` of that type. No trusted C declaration takes a `Fresh` whose origin
+is `INLINE`, under any name (`env.fresh`). A function whose frame is larger
+than a page writes to each page of it in order before its body runs, so a
+frame that does not fit reaches the guard page.
 
 r[corp.adopt]
 `foundation::corp::adopt<K>` takes a `Fresh<a, n, al, from>` and a proof that
 a stake `x` is `K::born(a.start(), n, al)`, where `a.start()` is the
 block's first address. It tags the block `K`'s and gives a sealed linear
 record `Born<K, a, n, al, from>` and `Holding<K::Stake, K, x>`, the claim to
-`x` in `K`'s books, with a proof that `a` is the block's first location.
-`release<K>` takes that record, that claim, and a proof
+`x` in `K`'s books. `release<K>` takes that record, that claim, and a proof
 of `clean_on_return<K>(a.start().blk, x)`, and gives the `Fresh`
 back: every view and frame accepted with this stake must give a live block
 of the recorded extent and alignment with no records. Release clears byte
@@ -52,27 +48,22 @@ birth into `Mem<K>`, so `adopt` keeps `K`'s books by `born_ok`, and
 
 r[heap.bytes]
 `std::heap::Bytes<a, n>` is an interval of uninitialized bytes at
-`a`. Its alignment, `align`, and that of the block it is in, `block_align`,
-are read through logic accessors. `Heap::adopt` needs the root permission
-`Heap` and a positive-size `Fresh` whose alignment is a power of two. It gives
-the interval and a sealed linear `Receipt<a, n>` holding the unsplit `Born`
-record. A receipt's `issuer` says who takes the bytes back: `Direct(from)`,
-the source that the `Fresh` names, or `Ledger(k)`, an allocator written in
-Proverb; never `Nobody`. `Heap::release<a, n, al, from>` consumes a receipt whose issuer is
-`Direct(from)` and the matching whole uncarved interval, both of block
-alignment `al`, to restore the `Fresh<a, n, al, from>`.
+`a`. Its alignment and backing origin are read through logic accessors.
+`Heap::adopt` needs the root permission `Heap` and a positive-size
+`Fresh`. It gives the interval and a sealed linear `Receipt<a, n>`
+holding the unsplit `Born` record. `Heap::release` consumes that direct
+receipt and the matching whole uncarved interval to restore the `Fresh`.
 A prefix or interior interval cannot release the backing allocation.
 
-An arena keeps its backing receipt. Lending a free positive interval
-enters an exclusive loan for its exact base and length in the arena's ledger
-`k`, under a number that no loan out has. The receipt for it has the issuer
-`Ledger(k)`. Returning a loan consumes its receipt and uncarved interval
-and clears only that entry. No receipt has both kinds of issuer.
+An arena retains its backing receipt. Lending a free positive interval
+registers an exclusive loan for its exact base, length and arena key.
+The loan receipt names that arena as issuer. The backing origin stays
+unchanged. Returning a loan consumes its receipt and uncarved interval
+and clears only that entry. Direct and arena issuers are disjoint.
 Backing release requires all loans returned and the whole interval rejoined.
 
-`nothing` creates a fresh aligned synthetic identity with a
-zero-length receipt, whose issuer nothing is known of. Only `forget_nothing`
-retires this identity once the interval is uncarved. It
+`nothing` creates a fresh aligned synthetic identity with a non-direct
+zero-length receipt. Only `forget_nothing` retires this identity once the interval is uncarved. It
 cannot be freed, split or joined to another interval.
 
 `into_grant<T>` needs
@@ -81,22 +72,12 @@ gives an empty `Grant<T, a, 1>` with a `Spent<a, n>`; `from_grant` takes
 an empty Grant with its matching `Spent` of count one and the same width and gives the `Bytes` back.
 
 r[mem.alloc.arena]
-`std::alloc::Arena<k, B>` is a linear allocator that owns the allocator `B`
-its pages come from. Its identity is `Ledger(k.loans)`, the ledger it
-creates. `new` starts it without a page. `start_in` starts it in a
-`Raw<page, room>` of its caller's, whose place, size, issuer and block
-alignment are `k.page`, `k.room`, `k.source` and `k.align`; `k.room` is 0 for
-an arena from `new`. When its current page cannot hold a request, it takes
-another from `B` that can, and the request fails, with the arena unchanged, if
-`B` has none. A returned allocation is not reused before a reset. `is_unused`
-tests at run time that no allocation is still out, `live() === 0`. `reset`,
-`finish` and `finish_in` need that fact. `reset` keeps the current page and the
-caller's, returns every other page to `B`, and lends the kept memory again.
-`finish` needs `k.room === 0`; it returns every page to `B` and gives back `B`.
-`finish_in` does the same for an arena from `start_in`, and also gives back its
-`Raw<page, room>` whole, with a receipt whose issuer is `k.source`.
-`std::alloc::NoPages` is an allocator whose every request fails; its identity
-is `Nobody`, which no receipt names.
+`std::alloc::Arena<k, a, n>` is an allocator made from a `Raw<a, n>` that its
+caller gives it, its first page. When its current page cannot hold a
+request, it takes another from `Global` that can. A returned allocation is
+not reused. `is_unused` tests at run time that no allocation is still out,
+`live() === 0`. `finish` needs that fact; it
+returns every later page to `Global` and gives back the `Raw<a, n>` whole.
 
 r[fn.contract.ambient]
 `foundation::marker::Ambient` is derived, and the derive is accepted only
@@ -122,7 +103,7 @@ dividing both the backing block's alignment and the absolute byte offset
 `a.offset + k`. The left part keeps `self.align_at(0)`, the current
 alignment. Byte join requires adjacent positive intervals
 of one backing block, gives the whole the length its caller names, and
-restores the left alignment.
+restores the left alignment and common origin.
 
 For two disjoint whole runs of equal length, `move_cells` requires
 `count` equal to that length, an initialized source and an empty destination. It transfers each
@@ -142,6 +123,5 @@ When built, this replaces the law of `Fungible` in `fn.contract.fungible`
 @(snap!(a) === snap!(b))`: any two values of the type held at once have the
 same snapshot. It is an ordinary function, neither a logic fn nor erased.
 The two arguments may be one value, so an implementation that holds a Share
-learns that the two stakes are equal or have a valid join
-(`perm.rules.validate-two.borrowed`, which RFC 0090 rewords), and has to show
-the snapshots equal in both cases.
+needs a proof that the two stakes differ before it validates them together
+(`perm.rules.validate-two.borrowed`).

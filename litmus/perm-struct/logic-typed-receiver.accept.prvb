@@ -2,6 +2,8 @@
 //~ spec: logic.fn.signature
 //~ rfc: 0080
 
+use std::proof::Goal;
+
 #[derive(Copy)]
 struct Flag { on: bool }
 
@@ -17,7 +19,8 @@ fn check(a: Flag, b: Flag) -> bool needs(@(a.same_as(b))) { a.on == b.on }
 fn main() -> u32 {
     let a = Flag { on: true };
     let b = Flag { on: true };
-    rewrite a.same_as(b) => (snap!(a).on == snap!(b).on) by Flag::same_as_on(snap!(a), snap!(b));
+    let known = Flag::same_as_on(snap!(a), snap!(b));
+    let same: @(a.same_as(b)) = prove!(_) by |g: Goal| g.substitute().check();
     if check(a, b) { 1 } else { 0 }
 }
 

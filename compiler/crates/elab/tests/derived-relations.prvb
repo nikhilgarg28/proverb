@@ -1,0 +1,37 @@
+// The laws that a derive writes, on types of each shape: the search reads a
+// long conjunction in parts, so there are more fields than it reads at once.
+use std::logical::{Equiv, ExactEquiv, PartialEquiv};
+
+#[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]
+struct Empty {}
+
+#[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]
+struct Pair(Nat, bool);
+
+#[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]
+struct Wide { a: Nat, b: Nat, c: Nat, d: Nat, e: Nat, f: Nat, g: Nat, h: Nat, i: Nat }
+
+#[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]
+enum One { Only(Nat, Nat) }
+
+#[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]
+enum Mixed { Unit, Same(Nat, Nat), Other(Pair), Last }
+
+#[derive(Model(derive(PartialEquiv, Equiv, ExactEquiv)), PartialEq, Eq, Copy)]
+enum Run { Unit, Word(u32), Two(u32, bool) }
+
+// From four variants without fields on, `eq` compares their numbers.
+#[derive(Model(derive(PartialEquiv, Equiv, ExactEquiv)), PartialEq, Eq, Copy)]
+enum Suit { Clubs, Diamonds, Hearts, Spades }
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq)]
+enum Token<T, U> where T: Copy { Open, Word(T), Close, Pair(U, u32), Comma, Suited(Suit), End }
+
+fn suits(a: &Suit, b: &Suit) -> (r: bool) gives(@(r <==> a == b)) { a == b }
+
+logic fn wide(x: Wide, y: Wide, z: Wide, h: @(x == y), k: @(y == z)) -> @(z == x) {
+    let xz: @(x == z) = Wide::trans(x, y, z, h, k);
+    Wide::symm(x, z, xz)
+}
+
+logic fn mixed(x: Mixed, y: Mixed, h: @(x == y)) -> @(x === y) { Mixed::exact(x, y, h) }

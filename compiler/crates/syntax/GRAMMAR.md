@@ -132,7 +132,8 @@ also describe a hidden type with bounds. Resolution distinguishes these.
 
 ```
 pattern     = alternative (`|` alternative)*
-alternative = name `@` alternative | pattern1 (`@` (name | `_`))?
+alternative = name `@` alternative | pattern1 (`@` proof-names)?
+proof-names = name | `_` | `(` list(name | `_`) `)`                   -- at least one
 pattern1    = `_` | literal | `-` number | `mut`? name
             | `&` `mut`? alternative
             | `(` list(pattern | `..`) `)`
@@ -196,7 +197,8 @@ From loosest to tightest. Operators on one line hold equally.
 ```
 prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix
             | `..` expr? | `..=` expr
-            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)? expr     -- a closure
+            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)?
+              (needs block | expr)               -- a closure; needs only outside a condition or subject
             | (`forall` | `exists`) `|` list(alternative (`:` type)?) `|` expr
             | `return` expr? | `break` (expr | entries)?
             | postfix
@@ -242,7 +244,7 @@ parentheses:
 |---|---|
 | `snap!`, `model!`, `final!` | one place |
 | `held!` | one value |
-| `decide!` | one proposition |
+| `decide!`, `classical!` | one proposition |
 | `matches!` | an expression, a pattern and an optional `if` guard |
 | `assume!` | one proposition, or `_` |
 | `cfg!` | one configuration predicate |
@@ -343,6 +345,11 @@ pub(crate) mod store {
 
 fn capture(n: u32) {
     apply([n] |x| x.wrapping_add(n));
+    apply(
+        [n] |x| needs(&Abort) {
+            x + n
+        },
+    );
 }
 
 spec mod api {
@@ -369,6 +376,11 @@ pub struct Pair<T>(pub T, T);
 struct Buffer<T, const N: usize = 4> {
     items: [T; N],
     ..,
+}
+
+#[repr(align(ALIGN))]
+struct Aligned<T, const ALIGN: usize> {
+    value: T,
 }
 
 enum Maybe<T> {
@@ -434,6 +446,7 @@ prop Ready(x: u32) {
     }
 }
 
+#[decidable(prove!(valid(x) <==> x > 0))]
 logic fn valid(x: u32) -> Prop {
     x > 0
 }
@@ -529,12 +542,14 @@ fn reasoning() {
     let h = x !== y;
     let t = Now() @ proof;
     prove!(true) by compute;
+    prove!(_) by |g: Goal| g.open(names!(max, a::min)).linear();
     rewrite a => b by p;
     rewrite a => b by (prove!(a === b) by p);
     rewrite a => b by linear;
     unfold!(valid(0));
     assume!(true);
     decide!(false);
+    classical!(false);
     assert!(a);
     assert_eq!(x, y);
     let state = (snap!(x), model!(x), final!(x), held!(x), cfg!(test));

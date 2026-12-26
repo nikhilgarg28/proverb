@@ -1,5 +1,6 @@
 use proverb_codegen::{Options, Prepared, verify};
 use proverb_erase::*;
+use proverb_target::{Endian, PointerWidth, Target};
 
 fn program() -> Program {
     Program {
@@ -17,6 +18,8 @@ fn program() -> Program {
             copy: true,
             discard: true,
             has_erased_fields: false,
+            align: None,
+            shared_writes: false,
             fields: vec![Field {
                 name: "n".into(),
                 ty: TypeId(0),
@@ -89,6 +92,7 @@ fn validates_parameter_slots_before_reading_a_static_method_signature() {
                 name: "method".into(),
                 ty,
                 init: vec![Operand::Function(0)],
+                variants: vec![],
             });
         },
         "parameter has unknown local",
@@ -112,6 +116,12 @@ fn diagnoses_type_tables_and_layout_cycles() {
     );
     rejected(|p| p.functions[0].result = TypeId(99), "unknown type");
     rejected(|p| p.functions[0].locals[0].ty = TypeId(99), "unknown type");
+    for of in [Operand::SizeOf, Operand::AlignOf, Operand::IsPointer] {
+        rejected(
+            |p| p.functions[0].statements[0] = Stmt::Return(of(TypeId(99))),
+            "unknown type",
+        );
+    }
     rejected(
         |p| p.type_exports.push(("Alias".into(), Some(TypeId(99)))),
         "unknown type",
@@ -145,6 +155,17 @@ fn diagnoses_statement_graph_and_loop_scope() {
 }
 #[test]
 fn diagnoses_runtime_types_places_and_pointer_operations() {
+    statement(Stmt::Free(Operand::U32(0)), "needs a pointer");
+    statement(
+        Stmt::Assign(Place::local(LocalId(0)), Value::IsNull(Operand::U32(0))),
+        "needs a pointer",
+    );
+    for pointer in [Value::EmptyPtr, Value::NullPtr] {
+        statement(
+            Stmt::Assign(Place::local(LocalId(0)), pointer),
+            "an empty or null pointer requires an object pointer destination",
+        );
+    }
     statement(
         Stmt::Assign(
             Place::local(LocalId(1)),
@@ -405,6 +426,7 @@ fn revised_program() -> Program {
         name: "values".into(),
         ty: TypeId(6),
         init: vec![Operand::U32(1), Operand::U32(2)],
+        variants: vec![],
     });
     p
 }
@@ -450,9 +472,15 @@ fn diagnoses_revised_runtime_representation_and_constants() {
         |p| p.types[6] = Type::Array(TypeId(99), 2),
         "element must precede",
     );
+    // A `usize` counts 2^32 elements on a 64-bit target only.
+    let long = |p: &mut Program| p.types[6] = Type::Array(TypeId(0), 1 << 32);
+    revised_rejection(long, "initializer length");
     revised_rejection(
-        |p| p.types[6] = Type::Array(TypeId(0), u64::from(u32::MAX) + 1),
-        "array length",
+        |p| {
+            p.target = Some(Target::new(PointerWidth::W32, Endian::Little));
+            long(p);
+        },
+        "array length exceeds usize",
     );
     revised_rejection(
         |p| p.types[8] = Type::FnPtr(vec![], TypeId(99)),
@@ -828,6 +856,7 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
         name: "input".into(),
         ty: TypeId(0),
         init: vec![Operand::U32(11)],
+        variants: vec![],
     });
     p.functions[0].statements[0] = Stmt::Assign(
         Place::local(LocalId(0)),
@@ -882,6 +911,7 @@ fn relink_retains_only_bodies_with_stable_imports() {
         name: "data".into(),
         ty: TypeId(0),
         init: vec![Operand::U32(1)],
+        variants: vec![],
     });
     let old = VerifiedProgram::new(p.clone(), 1).unwrap();
     let publish = |p: Program| VerifiedProgram::publish(p.into(), Some(&old), 2);

@@ -1,0 +1,55 @@
+mod groups;
+
+mod references;
+
+mod split_off;
+
+mod views;
+
+use std::iter::Iterator;
+use std::test::{TestResult, expect};
+
+#[test]
+fn empty_array_views() -> TestResult {
+    let mut data: [u32; 0] = [];
+    {
+        let view = &mut data.as_mut_slice();
+        let _empty: @(view.len() === 0) = _;
+    }
+    let view = &data.as_slice();
+    expect(view.len() == 0)
+}
+
+#[test]
+fn mutable_view_writes_back() -> TestResult {
+    let mut data = [7u32, 8u32, 9u32];
+    {
+        let view = &mut data.as_mut_slice();
+        view[1] = 42u32;
+    }
+    let view = &data.as_slice();
+    expect(view[0] == 7 && view[1] == 42 && view[2] == 9)
+}
+
+#[test]
+fn yielded_element_survives_suffix_recovery() -> TestResult {
+    let mut data = [1u32, 2u32, 3u32];
+    {
+        let view = &mut data[..];
+        using view.lend_mut() as r {
+            let mut it = r.iter_mut();
+            let first = it.next();
+            let tail = it.into_slice();
+            for mut item in tail.iter_mut() {
+                item.deref_mut() = 5;
+            }
+            match first {
+                Some(mut item) => {
+                    item.deref_mut() = 7;
+                },
+                None => {},
+            }
+        }
+    }
+    expect(data[0] == 7 && data[1] == 5 && data[2] == 5)
+}

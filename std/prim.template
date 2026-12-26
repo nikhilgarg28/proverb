@@ -8,7 +8,34 @@
 // Methods of `{T}` ({W} bits, `types.primitive`, declared by `mod.std.builtin`).
 
 use std::iter::{SumItem, ProductItem};
-use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, remainder_is, ModelOf};
+use std::num::{
+    self,
+    IntErrorKind,
+    Magnitude,
+    Reads,
+    ReadsSigned,
+    Zeroable,
+    ReadAscii,
+    unsigned_value,
+    signed_value,
+    above,
+    outside,
+};
+use std::proof::Goal;
+use std::logical::{
+    TotalOrder,
+    pow,
+    pow_int,
+    pow2,
+    shl,
+    shr,
+    count_finite,
+    widen,
+    integer_bits,
+    remainder_is,
+    ModelOf,
+    subst,
+};
 use std::ops::{
     Assurance,
     Truncate,
@@ -35,7 +62,7 @@ use std::ops::{
     BitOrAssign,
     BitXorAssign,
 };
-use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::cmp::{PartialOrd, Ord, Ordering};
 
 impl {T} {
     pub const MIN: {T} = {MIN}{T};
@@ -74,7 +101,28 @@ impl {T} {
         gives(@(r === (self * b) % pow(2, {W})));
     pub fn checked_mul(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, {W}) }))
-    { .. }
+    {
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, {W})), no: @(!flag))
+        -> @(n < pow(2, {W}))
+    {
+        let big: @(n >= pow(2, {W}) ==> flag) = _;
+        let small: @(!(n >= pow(2, {W}))) = |h: @(n >= pow(2, {W}))| {
+            let impossible = big(h);
+            _
+        };
+        _
+    }
     #[attr(Lang { item: "intrinsic.mul.overflowing.{T}" })]
     pub fn overflowing_mul(self, b: {T}) -> (r: {T}, o: bool)
         gives(@(r === (self * b) % pow(2, {W}) && (o <==> self * b >= pow(2, {W}))));
@@ -336,18 +384,10 @@ impl {T} {
 // contracts differ by the source's width.
 #truncate
 
-// The comparison traits for `{T}` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = {T}`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `{T}`s never
-// calls these.
-impl PartialEq for {T} {
-    fn eq(&self, other: &Self) -> (r: bool)
-        gives(@(r <==> self == other))
-    { self == other }
-}
-
-impl Eq for {T} {}
-
+// The orders for `{T}` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = {T}` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `{T}`s
+// never calls these.
 impl PartialOrd for {T} {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other { Some(Ordering::Less) }
@@ -358,8 +398,14 @@ impl PartialOrd for {T} {
 
 impl Ord for {T} {
     fn cmp(&self, other: &Self) -> (r: Ordering)
-        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+        gives(@(match r {
+            Ordering::Less => <{M} as TotalOrder>::le(self,other) && !<{M} as TotalOrder>::le(other,self) && !(self == other),
+            Ordering::Equal => self == other && <{M} as TotalOrder>::le(self,other) && <{M} as TotalOrder>::le(other,self),
+            Ordering::Greater => <{M} as TotalOrder>::le(other,self) && !<{M} as TotalOrder>::le(self,other) && !(self == other),
+        }))
     {
+        let _dir = {M}::order_le(self, other);
+        let _rev = {M}::order_le(other, self);
         if self < other { Ordering::Less }
         else if self == other { Ordering::Equal }
         else { Ordering::Greater }
@@ -508,7 +554,6 @@ impl Shr<u32> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        rewrite Self::shr_ok(self, rhs) => unfold!(Self::shr_ok(self, rhs)) by prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -519,7 +564,6 @@ impl ShrAssign<u32> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        rewrite Self::shr_assign_ok(self, rhs) => unfold!(Self::shr_assign_ok(self, rhs)) by prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -531,7 +575,6 @@ impl BitAnd<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        rewrite Self::bitand_ok(self, rhs) => unfold!(Self::bitand_ok(self, rhs)) by prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -542,7 +585,6 @@ impl BitAndAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        rewrite Self::bitand_assign_ok(self, rhs) => unfold!(Self::bitand_assign_ok(self, rhs)) by prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -554,7 +596,6 @@ impl BitOr<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        rewrite Self::bitor_ok(self, rhs) => unfold!(Self::bitor_ok(self, rhs)) by prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -565,7 +606,6 @@ impl BitOrAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        rewrite Self::bitor_assign_ok(self, rhs) => unfold!(Self::bitor_assign_ok(self, rhs)) by prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -577,7 +617,6 @@ impl BitXor<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        rewrite Self::bitxor_ok(self, rhs) => unfold!(Self::bitxor_ok(self, rhs)) by prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -588,7 +627,6 @@ impl BitXorAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        rewrite Self::bitxor_assign_ok(self, rhs) => unfold!(Self::bitxor_assign_ok(self, rhs)) by prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -602,7 +640,6 @@ impl Not for {T} {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        rewrite Self::not_ok(self) => unfold!(Self::not_ok(self)) by prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -743,7 +780,6 @@ impl Shr<u32> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        rewrite Self::shr_ok(self, rhs) => unfold!(Self::shr_ok(self, rhs)) by prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -754,7 +790,6 @@ impl ShrAssign<u32> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        rewrite Self::shr_assign_ok(self, rhs) => unfold!(Self::shr_assign_ok(self, rhs)) by prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -766,7 +801,6 @@ impl BitAnd<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        rewrite Self::bitand_ok(self, rhs) => unfold!(Self::bitand_ok(self, rhs)) by prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -777,7 +811,6 @@ impl BitAndAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        rewrite Self::bitand_assign_ok(self, rhs) => unfold!(Self::bitand_assign_ok(self, rhs)) by prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -789,7 +822,6 @@ impl BitOr<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        rewrite Self::bitor_ok(self, rhs) => unfold!(Self::bitor_ok(self, rhs)) by prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -800,7 +832,6 @@ impl BitOrAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        rewrite Self::bitor_assign_ok(self, rhs) => unfold!(Self::bitor_assign_ok(self, rhs)) by prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -812,7 +843,6 @@ impl BitXor<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        rewrite Self::bitxor_ok(self, rhs) => unfold!(Self::bitxor_ok(self, rhs)) by prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -823,7 +853,6 @@ impl BitXorAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        rewrite Self::bitxor_assign_ok(self, rhs) => unfold!(Self::bitxor_assign_ok(self, rhs)) by prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -845,7 +874,6 @@ impl Not for {T} {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        rewrite Self::not_ok(self) => unfold!(Self::not_ok(self)) by prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -1005,5 +1033,155 @@ impl ProductItem for {T} {
     fn mul_checked(self, x: Self) -> Option<Self> {
         let (product, overflow) = self.overflowing_mul(x);
         if overflow { None } else { Some(product) }
+    }
+}
+
+// Numbers from text (`std::num`). A text is read as a 64-bit number, and
+// for the 128-bit types as a 128-bit one, never past the greatest value of
+// the type asked for.
+#wide
+impl {T} {
+    // A result that did not overflow is exact.
+    logic fn exact(
+        n: Nat,
+        r: Nat,
+        over: bool,
+        e: @(r === n % pow(2, {W}) && (over <==> n >= pow(2, {W}))),
+        no: @(!over),
+    ) -> @(r === n) {
+        if decide!(n < pow(2, {W})) { _ } else { unreachable(_) }
+    }
+}
+
+impl Magnitude for {T} {
+    logic fn size(v: Nat) -> Nat { v }
+
+    fn small(n: u32) -> (r: Self) needs(@(n <= 36)) gives(@(r === n)) { n as {T} }
+
+    fn with_digit(self, radix: Self, d: Self, most: Self) -> (r: Option<Self>)
+        gives(@(match r {
+            Some(v) => v === self * radix + d && v <= most,
+            None => most < self * radix + d,
+        }))
+    {
+        let (scaled, over) # times = self.overflowing_mul(radix);
+        if over { return None; }
+        let first: @(scaled === self * radix) =
+            {T}::exact(self * radix, model!(scaled), over, times, _);
+        let (value, carry) # plus = scaled.overflowing_add(d);
+        if carry { return None; }
+        let _value: @(value === self * radix + d) = subst(
+            first,
+            |n: Nat| model!(value) === n + model!(d),
+            {T}::exact(scaled + d, model!(value), carry, plus, _),
+        );
+        if value <= most { Some(value) } else { None }
+    }
+}
+#end
+#unsigned
+impl {T} {
+    // The number a text of ASCII digits is written for, in base ten. The
+    // digits may follow a `+`.
+    pub fn from_ascii(text: &[u8]) -> (r: Result<{T}, IntErrorKind>)
+        gives(@(match r {
+            Ok(v) => unsigned_value(text, 10) === Some(v),
+            Err(_) => above(unsigned_value(text, 10), {MAX}),
+        }))
+    {
+        {T}::from_ascii_radix(&text, 10)
+    }
+
+    // The same in another base. The digits above 9 are letters of either
+    // case.
+    pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<{T}, IntErrorKind>)
+        needs(@(2 <= radix && radix <= 36))
+        gives(@(match r {
+            Ok(v) => unsigned_value(text, radix) === Some(v),
+            Err(_) => above(unsigned_value(text, radix), {MAX}),
+        }))
+    {
+        num::read_unsigned<{T}, {WIDE}>(&text, radix)
+    }
+}
+
+impl Reads<{T}> for {WIDE} {
+    logic fn nat(v: Nat) -> Nat { v }
+
+    logic fn greatest() -> Nat { {MAX} }
+
+    fn most() -> (r: Self) gives(@(r === {MAX})) { {MAX} }
+
+    fn narrow(self) -> (r: {T}) needs(@(self <= {MAX})) gives(@(r === self)) { self as {T} }
+}
+#end
+#signed
+impl {T} {
+    // The number a text of ASCII digits is written for, in base ten. The
+    // digits may follow a `+` or a `-`.
+    pub fn from_ascii(text: &[u8]) -> (r: Result<{T}, IntErrorKind>)
+        gives(@(match r {
+            Ok(v) => signed_value(text, 10) === Some(v),
+            Err(_) => outside(signed_value(text, 10), {MIN}, {MAX}),
+        }))
+    {
+        {T}::from_ascii_radix(&text, 10)
+    }
+
+    // The same in another base. The digits above 9 are letters of either
+    // case.
+    pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<{T}, IntErrorKind>)
+        needs(@(2 <= radix && radix <= 36))
+        gives(@(match r {
+            Ok(v) => signed_value(text, radix) === Some(v),
+            Err(_) => outside(signed_value(text, radix), {MIN}, {MAX}),
+        }))
+    {
+        num::read_signed<{T}, {WIDE}>(&text, radix)
+    }
+}
+
+impl ReadsSigned<{T}> for {WIDE} {
+    logic fn int(v: Int) -> Int { v }
+
+    logic fn least() -> Nat { {LOW} }
+
+    logic fn greatest() -> Nat { {MAX} }
+
+    fn limits() -> (r: (Self, Self)) gives(@(r.0 === {LOW}), @(r.1 === {MAX})) { ({LOW}, {MAX}) }
+
+    fn positive(self) -> (r: {T}) needs(@(self <= {MAX})) gives(@(r === self)) { self as {T} }
+
+    // The least `{T}` is not the negation of one, so what is negated is one
+    // less than `self`.
+    fn negative(self) -> (r: {T}) needs(@(self <= {LOW})) gives(@(r === -self)) {
+        if self == 0 {
+            return 0;
+        }
+        let less = self - 1;
+        let c = less as {T};
+        let _same: @(c === less) = _;
+        let r = -1 - c;
+        let _value: @(r === -1 - c) = _;
+        r
+    }
+}
+#end
+
+impl Zeroable for {T} {
+    logic fn zero_value() -> {M} { 0 }
+
+    fn is_zero(self) -> (r: bool) gives(@(r <==> self === <Self as Zeroable>::zero_value())) {
+        let _zero: @(<Self as Zeroable>::zero_value() === 0) =
+            prove!(<Self as Zeroable>::zero_value() === unfold!(<Self as Zeroable>::zero_value()));
+        self == 0
+    }
+}
+
+impl ReadAscii for {T} {
+    fn read_ascii(text: &[u8], radix: u32) -> Result<Self, IntErrorKind>
+        needs(@(2 <= radix && radix <= 36))
+    {
+        {T}::from_ascii_radix(&text, radix)
     }
 }

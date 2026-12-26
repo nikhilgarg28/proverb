@@ -316,21 +316,38 @@ fn unproved_sums_in_the_original_name_binding_examples_reject() {
 fn a_failed_arithmetic_proof_says_why_it_stopped() {
     let dir = std::env::temp_dir().join(format!("proverb-linear-why-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let params = (0..34)
+    let params = (0..66)
         .map(|i| format!("x{i}: u32"))
         .collect::<Vec<_>>()
         .join(", ");
-    let sum = (0..34)
+    let sum = (0..66)
         .map(|i| format!("x{i}"))
         .collect::<Vec<_>>()
         .join(" + ");
     let cases = [
         (
             format!("fn f({params}) {{ let h = prove!({sum} < 1); }}\nfn main() {{}}"),
-            "`linear` stopped at its limit of 32 atoms",
+            "`linear` stopped at its limit of 64 atoms",
         ),
         (
             "fn f(a: u32, b: u32) { let h = prove!(a * b < 1); }\nfn main() {}".to_owned(),
+            "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let h = prove!(a * b < 1) by linear; }\nfn main() {}"
+                .to_owned(),
+            "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
+        ),
+        // an index names the access, and still says why
+        (
+            "fn f(a: &[u32], i: usize, j: usize) -> u32 needs(@(0 < j)) { a[i / j] }\nfn main() {}"
+                .to_owned(),
+            "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
+        ),
+        // a proof in a logic fn is checked on another path
+        (
+            "logic fn f(x: Nat, y: Nat, h: @(x < y)) -> @(x * y < 5) { _ }\nfn main() {}"
+                .to_owned(),
             "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
         ),
     ];
@@ -436,6 +453,37 @@ fn main() {}
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, "P0312");
     assert_eq!(errors[0].line, Some(7));
+}
+
+/// Neither a predicate nor an equation selects a variant it does not fix,
+/// or one of another value.
+#[test]
+fn union_selection_requires_a_fact_that_fixes_the_variant() {
+    for needs in [
+        "matches!(s, S::C)",
+        "matches!(s, S::A(_) | S::B(_))",
+        "matches!(r, S::A(_))",
+        "s === S::B(3)",
+        "r === S::A(3)",
+        "matches!(s, S::A(_)) || 1 < 2",
+        "!matches!(s, S::A(_))",
+    ] {
+        let report = litmus::report(&format!(
+            r#"union S {{ A(u32), B(u32), C }}
+fn payload(s: S, r: S) -> u32 needs(@({needs})) {{
+    match s {{
+        S::A(x) => x,
+        S::B(_) => unreachable(_),
+        S::C => unreachable(_),
+    }}
+}}
+fn main() {{}}
+"#
+        ));
+        let errors = report.all().collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1, "{needs}");
+        assert_eq!(errors[0].code, "P0312", "{needs}");
+    }
 }
 
 #[test]

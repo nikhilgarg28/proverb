@@ -1,0 +1,23 @@
+// A closure's `needs` is read as a function's is (`fn.closure.needs`): the
+// types are looked up where the closure stands, and a name is the body's.
+fn shown(a: &Abort) {}
+fn call(f: |u32| -> u32) -> u32 { f(1) }
+
+fn named() -> u32 needs(&Abort) {
+    call(|x| needs(a: &Abort) { shown(&a); x })
+}
+
+// the name ends with the closure
+fn ended() -> u32 needs(&Abort) {
+    let n = call(|x| needs(a: &Abort) { x });
+    shown(&a);
+    n
+}
+
+// no list: a call of a function that has the name
+fn needs(x: u32) -> u32 { x }
+fn plain() -> u32 { call(|x| needs(x)) }
+
+fn missing() -> u32 { call(|x| needs(&Absent) { x }) }
+
+fn main() {}

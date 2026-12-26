@@ -29,7 +29,7 @@ fn place_ok(p: &Place) -> bool {
 fn operand_ok(o: &Operand) -> bool {
     match o {
         Operand::Copy { p } | Operand::Move { p } => place_ok(p),
-        Operand::Const { .. } => true,
+        Operand::Const { .. } | Operand::Param { .. } => true,
         Operand::FnAddr { .. } => false,
     }
 }
@@ -86,7 +86,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
         RVal::Term { .. } => Ok(()),
         RVal::Use { o } | RVal::Transport { o, .. } => no_static(operand_ok(o)),
         RVal::Call { f, args, .. } => {
-            let Some(fs) = k.sig(st, &f.callee) else {
+            let Some(fs) = k.sig(st, &f.callee, &f.evidence) else {
                 return Err(super::check::no_sig(&f.callee));
             };
             need!(
@@ -247,7 +247,7 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
     walk(body, &mut Vec::new(), &mut visit);
 }
 
-pub(crate) fn target(s: &Stmt) -> Option<&super::Target> {
+pub fn target(s: &Stmt) -> Option<&super::Target> {
     match s {
         Stmt::Assign {
             r: RVal::Call { f, .. },

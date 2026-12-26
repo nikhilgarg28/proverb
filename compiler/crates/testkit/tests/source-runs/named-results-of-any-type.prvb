@@ -1,0 +1,69 @@
+//~ exit 42
+// A function returns its named results as one dependent tuple, whatever
+// their types: a logical one is not run (`fn.result.logical`).
+use std::marker::{Copy, Logical, Phantom};
+use std::perm::Fungible;
+
+#[derive(Logical, Copy)]
+struct Key { n: Nat }
+logic fn zero() -> Key { Key { n: 0 } }
+
+struct Tag<k: Key> { v: u32 }
+struct Sized<n: Nat> { v: u32 }
+
+#[derive(Phantom, !Discard)]
+struct Token<n: Nat> { _s: () }
+
+impl<n: Nat> Fungible for Token<n> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+fn literal(v: u32) -> (n: Nat, t: Sized<n>) { (3, Sized { v: v }) }
+fn forward(v: u32) -> (n: Nat, t: Sized<n>) { literal(v) }
+fn local(v: u32) -> (k: Key, t: Tag<k>) { let k = zero(); let j = k; (j, Tag { v: v }) }
+fn constructed(v: u32) -> (k: Key, t: Tag<k>) { (Key { n: 0 }, Tag { v: v }) }
+// a block or a loop ends in the whole tuple too
+fn chosen(v: u32) -> (n: Nat, t: Sized<n>) {
+    loop { break if v == 0u32 { literal(v) } else { (4, Sized { v: v }) }; }
+}
+fn unit(v: u32) -> (n: (), t: u32) { ((), v) }
+fn unused(v: u32) -> (n: Nat, t: u32) { (3, v) }
+fn proof(_v: u32) -> (n: Nat, e: @(n === 0)) { let k = Key { n: 0 }; let m = k.n; (m, _) }
+
+fn token(v: u32) -> (n: Nat, t: Sized<n>) gives(Token<n>, @(t.v === v)) {
+    let h: Token<0> = Token { _s: () };
+    (0, Sized { v: v }) # (h, _)
+}
+fn spend<n: Nat>(t: Sized<n>) -> u32 needs(h: Token<n>) { let Token { _s } = h; t.v }
+
+// A trait's member returns one too, and an implementation may name it
+// differently.
+trait Issue {
+    type Key: Logical;
+    type Ticket<k: Self::Key>;
+    fn issue(&self) -> (k: Self::Key, t: Self::Ticket<{k}>);
+}
+struct Desk { next: u32 }
+impl Issue for Desk {
+    type Key = Nat;
+    type Ticket<k: Nat> = Sized<k>;
+    fn issue(&self) -> (n: Nat, t: Sized<n>) { (0, Sized { v: self.next }) }
+}
+fn any<I: Issue>(i: &I, v: u32) -> u32 { let (_k, _t) = i.issue(); v }
+
+fn main() -> u32 {
+    let whole = chosen(1u32);
+    let (_n, a) = whole;
+    let (_k, b) = local(2u32);
+    let (_j, c) = constructed(3u32);
+    let (_u, d) = unit(4u32);
+    let (_m, e) = unused(5u32);
+    let (_z, _p) = proof(0u32);
+    let (_t, f) = token(6u32);
+    let g = spend(f);
+    let desk = Desk { next: 7u32 };
+    let (_i, h) = desk.issue();
+    let i = any(&desk, 14u32);
+    a.v.wrapping_add(b.v).wrapping_add(c.v).wrapping_add(d).wrapping_add(e)
+        .wrapping_add(g).wrapping_add(h.v).wrapping_add(i)
+}

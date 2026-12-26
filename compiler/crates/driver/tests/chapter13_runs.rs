@@ -49,7 +49,7 @@ fn source_programs_meet_their_runtime_expectations() {
     let ran = outcomes.iter().filter(|o| o.is_some()).count();
     let failures: Vec<String> = outcomes.into_iter().flatten().flatten().collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    assert!(ran >= 92, "only {ran} programs ran");
+    assert!(ran >= 96, "only {ran} programs ran");
 }
 
 /// Collect every disagreement. The generic identity fixture has a u64
@@ -145,7 +145,7 @@ fn a_single_file_runs_a_range_loop() {
 }
 
 /// These archived inputs predate the built-in spelling (logic.forms).
-/// Keep their original bytes in `tests/frozen` and exercise only the
+/// Keep that spelling in `tests/frozen` and exercise only the
 /// reviewed substitutions here. In particular, preserve every contract.
 #[test]
 fn mutable_final_spelling_migrations() {
@@ -174,7 +174,7 @@ fn mutable_final_spelling_migrations() {
 /// More archived programs in the superseded spelling `final(x)`, each a
 /// write through an enum payload lent out by a `&mut` match, which states
 /// `final!(p)` as a case on `p` (M1-202). Only `final(` is replaced, as for
-/// M1-21; the originals stay unchanged in `tests/frozen`.
+/// M1-21; the originals keep `final(` in `tests/frozen`.
 #[test]
 fn payload_final_spelling_migrations() {
     let scratch = &Workspace::new().0;
@@ -200,7 +200,7 @@ fn payload_final_spelling_migrations() {
 
 /// The rest of the archived programs in the superseded spelling `final(x)`
 /// whose current spelling runs unchanged otherwise (M1-611, as M1-21).
-/// The originals stay unchanged in `tests/frozen`.
+/// The originals keep `final(` in `tests/frozen`.
 #[test]
 fn remaining_final_spelling_migrations() {
     let scratch = &Workspace::new().0;
@@ -287,7 +287,7 @@ fn mixed_value_match_migration() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// Frozen generic execution inputs recovered on Chapter 13, unchanged.
+/// Frozen generic execution inputs recovered on Chapter 13.
 /// Their original tests expected 42 on every backend and profile.
 #[test]
 fn recovered_generic_execution_inputs_return_42() {
@@ -480,10 +480,11 @@ fn c_type_names_follow_the_target_triple() {
         error.contains("error[P0909]: the target's C compiler does not agree with the target"),
         "{error}"
     );
-    let (ok, error) = check(char_u8, "mips-unknown-linux-gnu");
+    // rustc knows it, but its pointers have 16 bits
+    let (ok, error) = check(char_u8, "msp430-none-elf");
     assert!(!ok);
     assert!(
-        error.contains("the target architecture `mips` is not supported"),
+        error.contains("Proverb does not know the target `msp430-none-elf`"),
         "{error}"
     );
 }
@@ -520,7 +521,7 @@ fn a_header_function_the_c_library_defines_runs() {
 }
 
 #[test]
-fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
+fn computation_opens_named_functions_and_checks_disjunctions() {
     let source = include_str!("../../resolve/tests/ui/proof-procedure/app/main.prvb");
     let scratch = &Workspace::new().0;
     let failures = run_source("proof-procedure", source, 42, scratch);
@@ -528,15 +529,16 @@ fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
 
     // Keep the executable and its result identical for the first three.
     // Each unused definition must be checked before any proof is erased.
-    for (name, before, after) in [
+    for (name, before, after, unproved) in [
         (
             "opaque",
-            "rewrite identity(n) => n by prove!(identity(n) === unfold!(identity(n)));",
-            "",
+            "g.open(names!(identity)).compute()",
+            "g.compute()",
+            "`compute` could not prove `identity(n) === n`",
         ),
-        ("false-alternatives", "2 <= 3", "4 <= 3"),
-        ("local-proof", "by (compute)", "by compute"),
-        ("false-sum", "2 + 5 === 7", "2 + 5 === 8"),
+        ("false-alternatives", "2 <= 3", "4 <= 3", " by compute\n"),
+        ("local-proof", "by given", "by compute", " by compute\n"),
+        ("false-sum", "2 + 5 === 7", "2 + 5 === 8", " by compute\n"),
     ] {
         let wrong = source.replace(before, after);
         assert_ne!(wrong, source);
@@ -547,7 +549,7 @@ fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{name}: {error}");
         assert!(
-            error.contains("P0312") && error.contains("by compute"),
+            error.contains("error[P0312]: ") && error.contains(unproved),
             "{name}: {error}"
         );
     }
@@ -561,8 +563,10 @@ fn dependent_permission_results_erase_after_checking() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// The frozen legacy corpus programs these tests run, unchanged, one file
-/// per input id in `tests/frozen` (their litmus copies may be migrated).
+/// The frozen legacy corpus programs these tests run, one file per input
+/// id in `tests/frozen` (their litmus copies may be migrated). They are as
+/// captured, but for the proofs that used `rewrite`, which now use
+/// strategies (RFC 0120).
 fn frozen_source(id: &str) -> String {
     let path = format!("{}/tests/frozen/{id}.prvb", env!("CARGO_MANIFEST_DIR"));
     let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -625,6 +629,43 @@ fn shared_deed_fields_leave_the_record_owned() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// `#` passes what an argument may be: a field, or the value of a call.
+#[test]
+fn written_entries_are_ordinary_arguments() {
+    let scratch = &Workspace::new().0;
+    let source = include_str!("../../elab/tests/written-entries.prvb");
+    let failures = run_source("written-entries", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    for (body, code) in [
+        (
+            "fn twice(p: Pair) -> u32 { take(1) # (p.a) | take(1) # (p.a) }",
+            "P0310",
+        ),
+        (
+            "fn lent(mut p: Pair) -> u32 { over(&p.a) # (&mut p.a) }",
+            "P0307",
+        ),
+        ("fn kept(p: &Pair) -> u32 { take(1) # (p.a) }", "P0308"),
+        (
+            "fn held(mut a: Abort) -> u32 { let h = &mut a; over(&a) # (&mut h) }",
+            "P0307",
+        ),
+        (
+            "fn fixed_twice<n: Nat>(x: u32) -> u32 needs(h: @(x === n)) { at(x) # (_, _) }",
+            "P0300",
+        ),
+    ] {
+        let over = "fn over(_a: &Abort) -> u32 needs(&mut Abort) { 1 }";
+        let rejected = format!("{source}\n{over}\n{body}\n");
+        let failures = run_source("written-entries-rejected", &rejected, 42, scratch);
+        assert!(
+            !failures.is_empty() && failures.iter().all(|f| f.contains(code)),
+            "{body}: {}",
+            failures.join("\n\n")
+        );
+    }
+}
+
 /// The max programs prove each branch's result reflexive by calling the
 /// bound's law, as the migration ledger records: search does not try a
 /// trait's proof members (logic.hole). The frozen inputs stay gaps; this
@@ -649,21 +690,13 @@ fn max_migrations_call_the_reflexivity_law() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// `a < b` on bool states `r = !a && b`, from which each side of the
+/// result's guarantee is proved with `before` opened (M1-605).
 #[test]
-fn bool_comparison_migration_branches_on_the_left_operand() {
-    // M1-605: `a < b` on bool states `r = !a && b`, and search splits on one
-    // atom only, so the original cannot prove `b` from `r`. The migration
-    // writes the comparison as a branch (owner choice, 12-15).
+fn a_bool_comparison_proves_its_opened_order() {
     let scratch = &Workspace::new().0;
     let id = "fd24aec09a206db3e052";
-    let original = frozen_source(id);
-    let comparison = "unfold!(before(a,b)));\n    a < b";
-    assert!(original.contains(comparison));
-    let migrated = original.replace(
-        comparison,
-        "unfold!(before(a,b)));\n    if a { false } else { b }",
-    );
-    let failures = run_source(id, &migrated, 42, scratch);
+    let failures = run_source(id, &frozen_source(id), 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
@@ -722,6 +755,71 @@ fn main() -> u32 { let _ = consume<bool>(); consume<()>() }
 "#,
     );
     let failures = run_source("associated-drop", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Associated types of a type parameter are worked out by the evidence for
+/// its bounds (`core.check.evidence`), wherever a declaration writes them:
+/// an implementation's own associated type, another bound's argument, a
+/// `where` clause's receiver, and the types an implementation is used at.
+#[test]
+fn associated_types_of_parameters_are_worked_out_by_evidence() {
+    let scratch = &Workspace::new().0;
+    let sources = [
+        (
+            "associated-forwarded",
+            r#"
+struct Wrap<I> { s: I }
+impl<I: Src> Src for Wrap<I> { type Item = I::Item; fn pull(&self) -> I::Item { self.s.pull() } }
+fn exact<I: Src<Item = u32>>(s: I) -> u32 { s.pull() }
+fn main() -> u32 { exact(Wrap { s: Wrap { s: One {} } }) }
+"#,
+        ),
+        (
+            "associated-bound-argument",
+            r#"
+trait Apply<A> { type Out; fn apply(&self, x: A) -> Self::Out; }
+struct Keep {}
+impl Apply<u32> for Keep { type Out = u32; fn apply(&self, x: u32) -> u32 { x } }
+fn both<I: Src<Item = u32>, F: Apply<I::Item>>(i: I, f: F) -> F::Out { f.apply(i.pull()) }
+fn main() -> u32 { both(One {}, Keep {}) }
+"#,
+        ),
+        (
+            "associated-where",
+            r#"
+struct Two {}
+impl Src for Two { type Item = One; fn pull(&self) -> One { One {} } }
+fn inner<I: Src>(i: I) -> <I::Item as Src>::Item where I::Item: Src { i.pull().pull() }
+fn main() -> u32 { inner(Two {}) }
+"#,
+        ),
+        (
+            "associated-implementation-argument",
+            r#"
+struct Two {}
+impl Src for Two { type Item = One; fn pull(&self) -> One { One {} } }
+struct Flat<I, A, B> { s: I }
+impl<B, A: Src<Item = B>, I: Src<Item = A>> Src for Flat<I, A, B> {
+    type Item = B;
+    fn pull(&self) -> B { self.s.pull().pull() }
+}
+fn flat<I: Src>(s: I) -> Flat<I, I::Item, <I::Item as Src>::Item> where I::Item: Src { Flat { s } }
+fn answer<I: Src>(s: I) -> u32 { let _ = s.pull(); 42 }
+fn through<I: Src>(s: I) -> u32 where I::Item: Src { answer(flat(s)) }
+fn main() -> u32 { through(Two {}) }
+"#,
+        ),
+    ];
+    let common = r#"
+trait Src { type Item; fn pull(&self) -> Self::Item; }
+struct One {}
+impl Src for One { type Item = u32; fn pull(&self) -> u32 { 42 } }
+"#;
+    let failures: Vec<String> = sources
+        .iter()
+        .flat_map(|(id, source)| run_source(id, &format!("{common}{source}"), 42, scratch))
+        .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 

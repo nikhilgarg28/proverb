@@ -1,2 +1,1 @@
-logic-prop/declared-props-construct-match-variant-2.accept.prvb P0300
-logic-prop/visible-proposition-arms.accept.prvb P0300
+types-groups/across-files.accept.prvb P0300

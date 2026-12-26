@@ -1,6 +1,6 @@
 # RFC 0090: Allocators feed the Heap; containers need their allocator
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/allocators-feed-the-heap.md
 - **Supersedes:** none
 
@@ -19,7 +19,7 @@ This RFC splits birth in two:
 1. **A fresh block belongs to no Corp.** `foundation::corp::Fresh<a, n, al, from>`
    is the right to a live block at `a` that no Corp keeps yet. Any
    module's trusted declaration may give or take one, because it holds no
-   Corp's Shares. A static and a local of the current function give one too.
+   Corp's Shares. A local of the current function gives one too.
 2. **A Corp adopts it.** `foundation::corp::adopt` tags the block as
    `K`'s and gives the Share at `K::born(a, n, al)`; `release`
    takes the whole born stake back and gives the `Fresh` back. Each is
@@ -35,7 +35,8 @@ RFC 0082's `try_alloc` does today. `Vec<T, A>` holds a range of cells,
 `Grants<T, a, n, FULL>`, the range permission RFC 0082 left as Q4.
 
 A container stores no allocator (the owner's decision, 2026-12-19). There
-is one `Box<T, A = Global>` and one `Vec<T, A = Global>`. Every call that
+is one `Box<T, A>` and one `Vec<T, A>`, and neither has a default allocator
+(below). Every call that
 may allocate or free, `Drop` included, takes the allocator through
 `needs(&mut A)`. An allocator is therefore `Fungible`: an arena is branded
 by the ledger asset it creates, so two `Arena<k>` never exist together. For
@@ -43,19 +44,30 @@ an arena to satisfy it, the law of `Fungible` changes to speak of two values
 held at once (`perm.fungible`), where RFC 0080 (D22) made it speak of every
 two snapshots.
 `Global` is *ambient*: a call that needs it finds one without the caller
-holding it, so `Box<T>` and `Vec<T>` code writes nothing about
-allocators.
+holding it, so code over `Box<T, Global>` and `Vec<T, Global>` lists no
+allocator in its `needs`.
+
+The allocator parameter has no default (the owner's decision, 2026-12-25). With
+one, `fn total(v: &Vec<u32>)` would look general and accept only `Global`'s
+vectors, and libraries written that way would not work with any other
+allocator. Without one, the signature says which it is:
+
+```
+fn total<A: ?Discard + Allocator>(v: &Vec<u32, A>) -> u32   // any allocator
+fn total(v: &Vec<u32, Global>) -> u32                       // only Global's
+```
+
+A reference that leaves the allocator out is an error, whose help names the
+general form first. The cost is one `Global` where a container is made and
+nothing else fixes its allocator: `let v: Vec<u32, Global> = Vec::new()`. The
+same holds for every type of std, for now: none has a default for a generic
+parameter. A default can be added later without breaking code, and cannot be
+removed without breaking it. Traits keep theirs, such as `Add<Rhs = Self>`.
 
 Accepting this authorizes changing `env.birth` (accepted with RFC 0082,
 not yet built), `mem.alloc.trait`, `mem.alloc.sys` and `mem.containers`
-(chapter 9), and adding `env.fresh`, `corp.adopt` and `heap.bytes`.
-
-A trial build of `corp.adopt`, `heap.bytes`, `mem.alloc.trait`,
-`mem.alloc.ledger`, `mem.alloc.arena` and the two rule changes they need is on
-the branches of PRs 463 and 562, and the signatures below are the ones it has.
-`StackBlock` is not built. The two examples of a stack block that must be
-refused, and the one that is accepted, were checked there with a function that
-takes the block's `Fresh` in place of the `using` block.
+(chapter 9), and adding `env.fresh`, `corp.adopt` and `heap.bytes`. PR 463
+builds it.
 
 ## Motivation
 
@@ -99,34 +111,39 @@ of it, so two `Fresh` of one type are equal, and `needs` may name one. A locatio
 `a` of a new block is new even where its address was used before.
 
 The machine's invariant (`mach.model`) gains one clause: every live block
-is either tagged by exactly one Corp or held by exactly one `Fresh`, whose
-size and alignment are the block's.
+is either tagged by exactly one Corp or held by exactly one `Fresh`. The
+block is at least as large and as strictly aligned as that `Fresh` says.
 
 `env.fresh`: a trusted declaration in any module may give a `Fresh` in its
 results or `gives`; giving one states that the block is fresh, with the
 size, alignment and origin its type names. A trusted declaration may take
-a `Fresh` by value, as a parameter or in `needs`, and must then name its origin with a declared constant: that is
-the C function's statement of which allocator it returns memory to. No trusted
+a `Fresh` by value, as a parameter or in `needs`. One without a body must
+then name its origin with a constant whose initializer is a call of
+`AllocId::named`, or the name of another such constant: that is the C
+function's statement of which allocator it returns memory to. `INLINE`, the
+origin of a stack block, is no such constant under any name. No trusted
 declaration takes a `&mut Fresh`. `Fresh` is the only sealed type a
 trusted declaration outside its declaring module may give, and that is
 safe because a `Fresh` holds no Corp's Shares, so no Corp's books depend
 on it.
 
 ```
-const MMAP: AllocId = AllocId::named(1);
+const LIBC: AllocId = AllocId::named(1);
 
-use "sys/mman.h" {
-    trusted "mmap: n fresh bytes, page aligned, or MAP_FAILED"
-    fn mmap_anon(size: usize)
-        -> Option<(a: Loc, n: Nat, p: Ptr<u8>, f: Fresh<a, n, PAGE, MMAP>, at: @(p.loc() === a && n === size))>
-        needs(@(size > 0));
-    trusted "munmap: returns a block mmap gave"
-    fn munmap<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>, f: Fresh<a, n, al, MMAP>) needs(@(p.loc() === a));
+use "stdlib.h" {
+    trusted "aligned_alloc(3): size fresh bytes at the alignment, or null"
+    fn aligned_alloc(align: usize, size: usize)
+        -> Option<(a: Loc, n: Nat, p: Ptr<c_void>, f: Fresh<a, n, 4096, LIBC>, at: @(p.loc() === a && n === size))>
+        needs(@(align === 4096 && size > 0));
+    trusted "free(3): takes back a block aligned_alloc gave"
+    fn free<a: Loc, n: Nat, al: Nat>(p: Ptr<c_void>, f: Fresh<a, n, al, LIBC>) needs(@(p.loc() === a));
 }
 ```
 
-`munmap` takes the `Fresh` as a parameter, not in `needs`, because the call
-finds the size and alignment from the value it is given.
+`free` takes the `Fresh` as a parameter, not in `needs`, because the call
+finds the size and alignment from the value it is given. `mmap` reports a
+failure as `MAP_FAILED`, which is not the null pointer that `None` stands
+for, so a program binds it through a C function that returns null instead.
 
 With the origin in the `Fresh`, the guarantees of `mem.alloc.guarantees`
 (not freed twice, not freed to the wrong allocator, not freed through an
@@ -134,30 +151,38 @@ interior pointer) hold for C allocators without a separate `Block`:
 chapter 9's `Block` stays for allocators written in Proverb, which keep
 their own ledger (`mem.alloc.ledger`).
 
-### Memory of the program's own (`mem.stack-block`, `static.mut.block`)
+### Memory of the program's own (`mem.block`)
 
-C is not the only source of a block. A function's frame and a static are
-memory too, and an arena may want either as its first page.
+C is not the only source of a block. A value is memory too, and an arena may
+want one as its first page.
 
-**A local.** `StackBlock` is uninitialized storage in the frame of the
-function that declares it. A `using` block lends it:
+**A value.** `MemBlock` is uninitialized storage that lies in the value
+itself: in the function's frame for a local, on the heap for a field of a
+boxed struct. A `using` block lends it:
 
 ```
-// foundation::mem
-pub struct StackBlock<const N: usize, const ALIGN: usize> { .. }
+// std::mem
+#[repr(align(ALIGN))]
+pub struct MemBlock<const N: usize, const ALIGN: usize> { .. }
 
-impl<const N: usize, const ALIGN: usize> ScopeMut for StackBlock<N, ALIGN> {
+impl<const N: usize, const ALIGN: usize> ScopeMut for MemBlock<N, ALIGN> {
     type Key = Loc;
     type Inside<a: Loc> = Ptr<u8>;
-    type Held<a: Loc> = Fresh<a, N, ALIGN, STACK>;
+    type Held<a: Loc> = Fresh<a, N, ALIGN, INLINE>;
 
-    trusted fn enter(&mut self) -> (a: Loc, p: Ptr<u8>) gives(Self::Held<a>, @(p.loc() === a));
+    logic fn entered<a: Loc>(s: ModelOf<Self>, p: ModelOf<Ptr<u8>>) -> Prop {
+        p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)
+    }
+
+    trusted fn enter(&mut self) -> (a: Loc, p: Ptr<u8>)
+        gives(Self::Held<a>, @(p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)));
     trusted fn exit<a: Loc>(&mut self) needs(Self::Held<a>);
 }
 ```
 
-Each entry gives a new `a`. `exit` runs on every way out of the block
-(RFC 0087) and needs the `Fresh`, so a program that leaves while part of
+Each entry gives a new `a`, and the facts that `adopt` needs of the block:
+where the pointer is, and that the size is positive and the alignment a
+power of two. `exit` runs on every way out of the block (RFC 0087) and needs the `Fresh`, so a program that leaves while part of
 the block is in use does not compile:
 
 - A container over the block still owns part of its bytes, so no `Fresh`
@@ -167,34 +192,25 @@ the block is in use does not compile:
   way out that skips `exit`.
 
 The body consumes the `Fresh` in `adopt` and gets an equal one from
-`release`. RFC 0087 lets a body lend what its block holds and not consume
-it. The rule this needs, that the block holds a permission of the type
-`Held<a>` at every exit, whichever value it is, is a separate RFC (the
-owner approved its direction on 2026-12-23), and `StackBlock` waits for it.
+`release`. RFC 0109 allows this: the block must hold a permission of the type
+`Held<a>` at every exit, whichever value it is.
 
-No C function takes `STACK` as an origin, so the block cannot reach `free`.
+`Heap::release` says that the block it gives has the alignment and origin
+it was adopted with as facts about the claim, not in the type. The caller
+moves the block to the type it owes with those proofs,
+`block by (same_align, same_origin)`. A block for `free` needs the same
+step.
+
+The origin `INLINE` says that the bytes belong to the value and go back to
+no allocator. No C function takes it, so the block cannot reach `free`.
 A frame larger than a page must touch each of its pages in order
-(`mem.stack-block`), so that it reaches the guard page and does not
+(`mem.block`), so that it reaches the guard page and does not
 pass over it.
 
-**A static.** A `static mut` of type `StaticBlock<N, ALIGN>` declares
-uninitialized storage that takes no space in the program file:
-
-```
-static mut POOL: StaticBlock<{1 << 20}, 4096> = StaticBlock::uninit();
-
-fn first_page() -> Option<(a: Loc, page: Raw<a, {1 << 20}>)> needs(&Globals, &Heap) {
-    let (a, p, block) = POOL.acquire()?;      // None while someone holds it
-    Some((a, Raw::adopt(p) # {f: block}))
-}
-```
-
-`acquire` and `release` are those of every `static mut`
-(`static.mut.acquire`), with a `Fresh<a, N, ALIGN, POOL>` in place of the
-cell permission. A run-time flag records whether the block is out, so it is
-handed out once until it is released. The origin is the static itself, so
-one static's block is not given back to another. A program that never
-releases it keeps it for the whole run.
+**A static.** This RFC says nothing about static memory, except that a
+static's bytes get no type of their own. RFC 0128 states `static mut` and how
+an arena starts on a static page. Until it is built, an arena's
+first page is a mem block, memory from C or a block of another allocator.
 
 ### Adoption (`corp.adopt`)
 
@@ -207,7 +223,7 @@ pub struct Born<K: ?Discard, a: Loc, n: Nat, al: Nat, from: AllocId> { _seal: ()
 pub trusted "Every Corp keeps its books when a fresh block is born to it"
 fn adopt<S: Charter, K: Corp<Stake = S>>(
     a: Loc, n: Nat, al: Nat, from: AllocId, x: S, f: Fresh<a, n, al, from>)
-    -> (born: Born<K, a, n, al, from>, claim: Holding<S, K, x>, start: @(a.addr().off === 0))
+    -> (born: Born<K, a, n, al, from>, claim: Holding<S, K, x>)
     needs(@(x === K::born(a.start(), n, al)));
 
 #[attr(Erase)]
@@ -267,24 +283,23 @@ such types, so no C function gives either.
 ```
 // std::heap
 #[derive(Phantom, !Discard)]
-pub struct Bytes<a: Loc, n: Nat> { ... }     // private claim to the bytes
+pub struct Bytes<a: Loc, n: Nat> { ... }     // private interval claim
 #[derive(Phantom, !Discard)]
 pub struct Receipt<a: Loc, n: Nat> { ... }   // private return authority
 impl<a: Loc, n: Nat> Receipt<a, n> {
-    pub logic fn issuer(self: Snap<Self>) -> Issuer;       // who takes the bytes back
-    pub logic fn align(self: Snap<Self>) -> Nat;           // of the block the bytes are in
-    pub logic fn issued(t: Snap<Self>) -> @(Self::issuer(t) !== Issuer::Nobody);
+    pub logic fn issuer(self: Snap<Self>) -> AllocId;
+    pub logic fn direct(self: Snap<Self>) -> Prop;
 }
 impl<a: Loc, n: Nat> Bytes<a, n> {
-    pub logic fn align(self: Snap<Self>) -> Nat;           // of the first byte
+    pub logic fn align(self: Snap<Self>) -> Nat;
     pub logic fn align_at(self: Snap<Self>, k: Nat) -> Nat;
-    pub logic fn block_align(self: Snap<Self>) -> Nat;     // of the block the bytes are in
+    pub logic fn origin(self: Snap<Self>) -> AllocId;
 }
 
 #[derive(Phantom, !Discard)]
 pub struct Spent<a: Loc, n: Nat> { ... }     // what a cell made from Bytes leaves behind
 impl<a: Loc, n: Nat> Spent<a, n> {
-    pub logic fn block_align(self: Snap<Self>) -> Nat;
+    pub logic fn origin(self: Snap<Self>) -> AllocId;
     pub logic fn align(self: Snap<Self>) -> Nat;
     pub logic fn size(self: Snap<Self>) -> Nat;   // width of one cell
     pub logic fn count(self: Snap<Self>) -> Nat;
@@ -293,55 +308,35 @@ impl<a: Loc, n: Nat> Spent<a, n> {
 impl Heap {
     pub fn adopt<a: Loc, n: Nat, al: Nat, from: AllocId>(p: Ptr<u8>, f: Fresh<a, n, al, from>)
         -> (b: Bytes<a, n>, ticket: Receipt<a, n>)
-        needs(&Heap, @(is_pow2(al)), @(p.loc() === a && n > 0))
-        gives(@(ticket.issuer() === Issuer::Direct(from) && ticket.align() === al),
-              @(b.align() === al && b.block_align() === al));
+        needs(&Heap, @(p.loc() === a && n > 0))
+        gives(@(ticket.direct() && ticket.issuer() === from), @(b.align() === al && b.origin() === from));
     pub fn release<a: Loc, n: Nat, al: Nat, from: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>)
         -> Fresh<a, n, al, from>
-        needs(@(n > 0 && ticket.issuer() === Issuer::Direct(from)),
-              @(ticket.align() === b.block_align()), aligned: @(al === ticket.align()));
+        needs(@(ticket.direct() && ticket.issuer() === from && b.align() === al));
 }
 
 impl<a: Loc, n: Nat> Bytes<a, n> {
     // a cell of T over the whole block: the exchange RFC 0082's try_alloc makes
     pub fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
-        needs(@(layout_size<T>() === n && layout_align<T>() <= self.align()))
+        needs(@(layout_size<T>() === n &&layout_align<T>() <= self.align()))
         gives(@(rest.size() === layout_size<T>() && rest.count() === 1),
-              @(g.slot() === Slot::Uninit),
-              @(rest.block_align() === self.block_align() && rest.align() === self.align()));
+              @(g.slot() === Slot::Uninit && rest.origin() === self.origin() && rest.align() === self.align()));
     pub fn from_grant<T: ?Discard>(g: Grant<T, a, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
         needs(@(g.slot() === Slot::Uninit), @(rest.size() === layout_size<T>() && rest.count() === 1))
-        gives(@(b.block_align() === rest.block_align() && b.align() === rest.align()));
+        gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
 }
 ```
 
 `Bytes` is what RFC 0082 called the private Share of a block's bytes, made
-public. A `Receipt` says who takes the bytes back:
-
-```
-// std::alloc
-#[derive(Logical, Copy)]
-pub enum Issuer {
-    Direct(AllocId),         // the source that a `Fresh` names
-    Ledger(Asset<Loans>),    // an allocator written in Proverb, by the ledger of its loans
-    Nobody,                  // hands out nothing, so no receipt names it
-}
-```
-
-The receipt that `Heap::adopt` gives keeps the linear `Born` record, with the
-block's base, size, alignment and source. The Heap must combine
-that receipt with the claim to all of the block's bytes to recover the whole
-born stake. A receipt cannot be split or copied, and only `Heap::adopt`
-makes one whose issuer is `Direct`. A strict prefix, an interior suffix
-and a synthetic empty allocation therefore cannot supply those inputs.
+public. The direct receipt keeps the linear `Born` record, including the
+original base, size, alignment and backing origin. The Heap must combine
+that receipt with the matching empty interval to recover the whole born
+stake. A receipt cannot be split or copied. A strict prefix, an interior
+suffix and a synthetic empty allocation cannot supply those inputs.
 The location includes the allocation identity, even across address reuse.
 Only positive intervals split, at a strictly interior offset. Join requires
-adjacency in the same backing block. Both keep the block's alignment, and a
-split and its reunion restore the alignment of the first byte. The bytes do
-not say which source the block came from: the receipt does, and the block's
-alignment, which both name, ties the two together. The caller of `release`
-names the alignment and the source of the `Fresh` it wants, because it is the
-one who hands the block on, and proves both of the receipt.
+adjacency in the same backing block and preserves its origin. A split and
+reunion must restore the original alignment.
 `into_grant` needs the cell to fill the block exactly, and leaves the
 rest of what `Bytes` held in `Spent`, so `from_grant` returns the whole
 block and never a smaller one. Both the cell width and the count must
@@ -360,28 +355,28 @@ allocation does (D169, `heap.grant`).
 pub struct Raw<a: Loc, n: Nat> {
     pub ptr: Ptr<u8>, pub at: @(ptr.loc() === a),
     pub bytes: Bytes<a, n>, pub ticket: Receipt<a, n>,
-    pub paired: @(ticket.align() === bytes.block_align()),
 }
 
 // Heap::adopt and Heap::release, with the pointer kept beside what they give
 impl<a: Loc, n: Nat> Raw<a, n> {
-    pub fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>) -> (raw: Self)
-        needs(&Heap, f: Fresh<a, n, al, from>, @(is_pow2(al)), @(p.loc() === a && n > 0))
-        gives(@(raw.ticket.issuer() === Issuer::Direct(from)),
-              @(raw.bytes.align() === al && raw.bytes.block_align() === al));
-    // the block for the source that its receipt names
-    pub fn release<al: Nat, from: AllocId>(self) -> (p: Ptr<u8>, f: Fresh<a, n, al, from>)
-        needs(@(n > 0 && self.ticket.issuer() === Issuer::Direct(from)),
-              aligned: @(al === self.bytes.block_align()))
-        gives(@(p.loc() === a));
+    pub fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>, f: Fresh<a, n, al, from>) -> Self
+        needs(&Heap, @(p.loc() === a && n > 0 && is_pow2(al)))
+        gives(@(result.ticket.direct() && result.ticket.issuer() === from && result.bytes.align() === al),
+              @(a.addr().off === 0));
+    // what the block goes back with: its alignment and source, from the receipt
+    pub fn release(self) -> (p: Ptr<u8>, al: Nat, from: AllocId, f: Fresh<a, n, al, from>)
+        needs(@(self.ticket.direct()))
+        gives(@(p.loc() === a && from === self.ticket.issuer() && al === self.bytes.align()));
 }
 
 pub trait Allocator: Fungible {
-    logic fn id() -> Issuer;           // one identity per type: no two values coexist
-    fn alloc(&mut self, size: usize, align: usize)
-        -> Option<(a: Loc, n: Nat, r: Raw<a, n>,
-                   h: @(n === size && r.ticket.issuer() === Self::id() && r.bytes.align() >= align))>
-        needs(&Heap, @(size > 0 && is_pow2(align)));
+    logic fn id() -> AllocId;          // one identity per type: no two values coexist
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(a: Loc, n: Nat, r: Raw<a, n>)>
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+        gives(@(match result {
+            Some((a, n, r)) => n === size && r.bytes.align() >= align
+                && r.ticket.issuer() === Self::id(),
+            None => true }));
     fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>) needs(@(n > 0 && r.ticket.issuer() === Self::id()));
 }
 ```
@@ -398,114 +393,48 @@ An allocator is `Fungible`, because containers take it through `needs`
 (`fn.contract.fungible`). Its identity is therefore a property of its
 type, `A::id()`, not of a value. A zero-sized allocator (`System`,
 `Global`) is `Fungible` because its snapshot is the unit value. An arena
-is `Fungible` because it holds the whole Share at an asset it created, which
-its type names, and that Share's stake says what the arena's state is.
-
-A container takes `A: ?Discard + Allocator`. An arena is linear, since
-dropping one would lose the page its caller gave it, so a bound that says
-only `A: Allocator` refuses it.
+is `Fungible` because it holds the whole Share at the ledger asset `k` it
+created, and that Share's stake says what the arena's state is.
 
 ### The arena (`mem.alloc.arena`)
 
 ```
-// std::arena, also exported by std::alloc
-#[derive(Logical, Copy)]
-pub struct ArenaKey {              // which arena
-    loans: Asset<Loans>,           // the ledger of its loans
-    state: Asset<ArenaBook>,       // the Share of its own state
-    pub page: Loc, pub room: Nat,  // the first page its caller gave: `room` bytes at `page`
-    pub source: Issuer,            // who takes that page back
-    pub align: Nat,                // the alignment of the block it is in
+// std::alloc (sketch)
+pub struct Arena<k: Asset<ArenaBook>, a: Loc, n: Nat> {
+    first: Raw<a, n>,              // the caller's page
+    later: Option<Ptr<Page>>,      // pages from Global; each starts with its own header
+    next: Ptr<u8>, left: usize,    // bump position in the current page
+    live: usize,                   // allocations not yet returned
+    book: ArenaBook, says: @(book === ArenaBook::of(next, left, live, later)),
+    whole: Share<ArenaBook, k, book>,
 }
 
-#[derive(!Discard)]
-pub struct Arena<k: ArenaKey, B: ?Discard + Allocator = Global> { ... }
-
-impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
-    pub logic fn live(self: Snap<Self>) -> Nat;               // how many loans are out
-
-    // every page comes from `pages`, the first one with the first allocation
-    pub fn new(pages: B) -> (key: ArenaKey, arena: Arena<key, B>)
-        gives(@(key.room === 0), @(arena.live() === 0));
-    // starts in a page of the caller's
-    pub fn start_in<page: Loc, room: Nat>(first: Raw<page, room>, size: usize, align: usize, pages: B)
-        -> (key: ArenaKey, arena: Arena<key, B>)
-        needs(@(room > 0 && size === room), @(align <= first.bytes.align()))
-        gives(@(key.page === page && key.room === room),
-              @(key.source === first.ticket.issuer() && key.align === first.bytes.block_align()),
-              @(arena.live() === 0));
-
-    pub fn is_unused(&self) -> (unused: bool)                 // reads the count
-        gives(@(unused === true ==> self.live() === 0));
-    // empties it, for the next request or frame
-    pub fn reset(&mut self)
-        needs(@(self.live() === 0)) gives(@(final!(self).live() === 0));
-
-    // ends it
-    pub fn finish(self) -> (pages: B)
-        needs(@(k.room === 0), @(self.live() === 0));
-    pub fn finish_in<page: Loc, room: Nat>(self) -> (first: Raw<page, room>, pages: B)
-        needs(@(room > 0 && k.page === page && k.room === room), @(self.live() === 0))
-        gives(@(first.ticket.issuer() === k.source && first.bytes.block_align() === k.align));
+impl<k: Asset<ArenaBook>, a: Loc, n: Nat> Arena<k, a, n> {
+    pub fn new(first: Raw<a, n>) -> (k: Asset<ArenaBook>, arena: Arena<k, a, n>);
+    pub fn is_unused(&self) -> (r: bool) gives(@(r <==> self.live() === 0));   // reads the count
+    pub fn finish(self) -> Raw<a, n> needs(&mut Global, @(self.live() === 0));
 }
-impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
-    logic fn id() -> Issuer { Issuer::Ledger(k.loans) }
-    ..
-}
-
-// An allocator that never has a page.
-pub struct NoPages {}
-impl Allocator for NoPages { logic fn id() -> Issuer { Issuer::Nobody } .. }
+impl<k: Asset<ArenaBook>, a: Loc, n: Nat> Allocator for Arena<k, a, n> { logic fn id() -> AllocId { arena_id(k) } .. }
 ```
 
-**Where pages come from.** An arena takes its pages from an allocator `B`
-that its caller gives it, and does not know what it is: the heap, `mmap`,
-another arena, or a pool of the program's own. An allocation moves the
-arena's position in its page past the bytes it gives. When the page is full,
-the arena asks `B` for the next, of twice the size or, if a request needs
-more, of that size. If `B` has no room for that, it asks for what the request
-needs. If `B` has none either, the allocation fails and the arena is as
-before. The arena keeps its full pages in a list whose own memory comes from
-`B` too (`Vec`'s `Parts`, below).
+The first page is whatever the caller has: a mem block, pages
+from `mmap`, or a block from another allocator. When a page is full, the
+arena takes the next from `Global`, at least as large as the request. An
+allocation is a bump of `next`; a return is a decrement of `live`, and no
+memory is used again before the end. `finish` frees the later pages and
+gives the first one back whole, so the caller can end the `using` block it
+came from, or unmap it.
 
-**A first page of the caller's.** `start_in` begins in a page the caller has:
-a stack block, a static, pages from `mmap`, or a block from another allocator.
-The arena never frees that page. `finish_in` gives it back whole, so the
-caller can end the `using` block it came from, release the static, or unmap
-it. The page's size and alignment are erased in `Raw`, so `start_in` takes
-them as numbers. The key says which page it was, and `finish` is refused for
-an arena that has one, so the page is never lost.
+Code that is generic over `A: Allocator` cannot say what it leaves in an
+arena, because it does not know that `A` is one. Its caller learns that
+nothing is left from `is_unused`, a test of the count at run time, and so
+can prove what `finish` needs.
 
-**A fixed size.** `start_in(page, size, align, NoPages {})` is an arena that
-never grows and never touches the heap. `NoPages` answers each request with
-none. Nothing is ever issued by `Issuer::Nobody`, so its `free` cannot be
-called.
-
-**One lifetime.** A return subtracts one from the count of loans, and no
-memory is used again before the arena is reset or ends. `reset` empties the
-arena: it keeps the page it lends from now, which is the newest and as a rule
-the largest, and starts again at that page's beginning. It frees every other
-page it took from `B`. An arena that is reset once per request therefore soon
-has one page that holds a whole request, and calls `B` no more. `finish` frees
-every page it took from `B`, and gives `B` back.
-
-Both need a proof that nothing is lent. Code that is generic over
-`A: Allocator` cannot say what it leaves in an arena, because it does not
-know that `A` is one. Its caller learns that nothing is left from
-`is_unused`, a test of the count at run time.
-
-**The arena owns `B`.** `Allocator::alloc` has one contract for every
-allocator, so an arena cannot ask its caller for `B` there. The trait would
-have to name an inner allocator, and all code generic over `A` would need
-`&mut A` and `&mut A::Inner`, and one more for each arena inside an arena.
-Containers do not store their allocator because many of them share one. An
-arena has its own `B`, and an arena over `Global` stores nothing for it. While
-an arena takes pages from another arena, nothing else can allocate from that
-one. An allocator that borrows its parent can lift that later without a change
-to `Arena`.
-
-Two arenas of one key hold equal values of `B`, because `B` is `Fungible`
-too. So an arena is `Fungible` whatever `B` is.
+The arena needs no record at run time of where a page goes back: the first
+page has its own field, and every later one goes to `Global`. Later pages
+come from an *ambient* allocator only, because `Allocator::alloc` has one
+contract for every allocator and an arena cannot add a need to it. An arena
+that grows from another arena waits for a way to state that.
 
 ### Two values held at once (`perm.fungible`)
 
@@ -524,30 +453,12 @@ A call holds a borrow of each value, so the two exist at once.
 
 `a` and `b` may be the same value, as any two `&` arguments may. An
 implementation therefore cannot take two borrowed Shares to be two parts of
-the whole. What it can know of them is that they are one Share, or two parts
-of the whole. That is the trusted rule (`perm.rules.validate-two.borrowed`,
-revised; the owner's decision, 2026-12-23):
-
-```
-// foundation::perm, in `impl Share<C, asset, x>`
-#[attr(Erase)]
-pub trusted "Two borrowed shares are one share, or two whose join is valid"
-fn one_or_two<y: C>(first: &Share<C, asset, x>, second: &Share<C, asset, y>)
-    -> @(x === y || C::valid(C::join(x, y)));
-
-// was trusted; now proved from `one_or_two`
-#[attr(Erase)]
-pub fn validate_two<y: C>(first: &Share<C, asset, x>, second: &Share<C, asset, y>, distinct: @(x !== y))
-    -> @(C::valid(C::join(x, y)));
-```
-
-An arena keeps its state in the stake of its Share, and `ArenaBook` has no
-valid join of two states. So two borrowed arenas of one key have the same
-stake, and the states are equal. With `validate_two` alone, an arena would first need
-a proof that its two states are equal or not, and it has none. This
-is why the arena updates the Share when it allocates and when it takes
-memory back. The rule trusts no more than before: one Share has one stake,
-and two Shares are parts of a whole whose stake is valid.
+the whole. `Share::validate_two` (`perm.rules.validate-two.borrowed`) asks
+for a proof that the stakes differ, and an arena has one exactly when the
+two states differ: their stakes then differ, are jointly valid, and `ArenaBook`
+has no valid join of two states. So the states are equal. This is why the
+arena keeps its state in its stake, and updates the Share when it allocates
+and when it takes memory back. No trusted function is added.
 
 `same` is not a logic fn, whose parameters are logical values only
 (`logic.fn.signature`). It is not `#[attr(Erase)]` either: an arena has a
@@ -559,79 +470,25 @@ call from a logic fn or an erased function that knows only `T: Fungible`. A
 type whose equality is wanted there states it as its own logic fn over two
 snapshots, and `same` calls that.
 
-### An allocator's loans (`mem.alloc.ledger`)
+The arena retains the backing receipt and registers each positive slice
+as one outstanding loan in its ledger. Issuing a loan consumes the free
+interval entry and produces a sealed receipt for that exact base, length
+and arena key. Returning it consumes the receipt and the uncarved slice and
+clears that entry. Neither operation changes the backing origin on `Bytes`.
+An arena ID is disjoint from direct allocator IDs. A positive receipt
+issued by a direct allocator implies `direct()`. Only after all loans
+return and the slices rejoin can the arena use the backing receipt.
+The [Lean ledger](https://github.com/nikhilgarg28/proverb/pull/359) checks
+exclusive loans and backing release. The build must still link each
+ledger exchange with its source interval permission.
 
-An arena keeps its backing receipt, and enters each slice it hands out as
-one loan in a ledger. Any allocator written in Proverb can use the same two
-types:
-
-```
-// std::loans, all erased
-pub struct Out { pub at: Nat -> Option<Span> }                // what is out, by serial number
-pub struct Ledger<k: Asset<Loans>, out: Out> { ... }          // the allocator's side
-pub struct Lent<k: Asset<Loans>, i: Nat, at: Loc, len: Nat, align: Nat> { ... }   // one loan
-
-pub fn open() -> (k: Asset<Loans>, out: Out, book: Ledger<k, out>) gives(@(out === none()));
-impl<k: Asset<Loans>, out: Out> Ledger<k, out> {
-    // enters loan `i`, which must be free; every other entry stays
-    pub fn lend<next: Out, i: Nat, at: Loc, len: Nat, align: Nat>(self, ..)
-        -> (book: Ledger<k, next>, entry: Lent<k, i, at, len, align>);
-    // takes loan `i` back, and learns that it is what the book says
-    pub fn settle<next: Out, i: Nat, at: Loc, len: Nat, align: Nat>(self, entry: Lent<k, i, at, len, align>, ..)
-        -> (book: Ledger<k, next>)
-        gives(@((out.at)(i) === Option::Some(Span { at, len, align })));
-}
-// std::heap: a loan as the receipt a borrower gets, and back
-impl<a: Loc, n: Nat> Receipt<a, n> {
-    pub fn of_loan<k: Asset<Loans>, i: Nat, al: Nat>(entry: Lent<k, i, a, n, al>) -> (ticket: Self)
-        needs(@(n > 0), @(is_pow2(al)))
-        gives(@(ticket.issuer() === Issuer::Ledger(k) && ticket.align() === al));
-    pub fn into_loan<k: Asset<Loans>>(self) -> (i: Nat, al: Nat, entry: Lent<k, i, a, n, al>)
-        needs(@(self.issuer() === Issuer::Ledger(k)))
-        gives(@(al === self.align()));
-}
-```
-
-A receipt for a loan names the ledger as its issuer, so it cannot be given to
-a C allocator, nor to another arena. Taking the loan back
-consumes the receipt and the uncarved slice, and shows that the slice is the
-one the ledger lent under that number. The bytes an arena has not lent are one
-claim, whatever lies between them, and a slice that comes back joins it. Once
-nothing is out, that claim is all of the first page, and the arena can give
-the page back with the receipt it kept.
-The Lean model of the ledger is `lean/Proverb/Machine/Arena.lean`.
-
-### Members that name their type's indices (`core.check.trait`)
-
-`Arena<k, B>::id()` is `Issuer::Ledger(k.loans)`: it names `k`, an
-index of the implementation. `core.check.trait` rejected that, because a
-logical member is checked once as a term over types alone. It now says (the
-owner's decision, 2026-12-23): a logical member may name an index that the
-implementation's type or the trait's type arguments fix. Selecting the
-implementation at a type instantiates the member with that type's indices. An
-index that only the trait's own indices fix is still not available, because
-the selection does not know it:
-
-```
-impl<k: Asset<Loans>> Allocator for Pool<k> {
-    logic fn id() -> Issuer { Issuer::Ledger(k) }     // accepted: `Pool<k>` fixes `k`
-}
-impl<n: Nat> Holds<n> for Page {                      // `trait Holds<n: Nat>`
-    logic fn size() -> Nat { n }                      // rejected: only the trait's index fixes `n`
-}
-```
-
-### Identities and the system allocator
-
-`AllocId` stays opaque (`mem.alloc.id`). `SYS` and `MMAP` stand for the
-sources that `System` and `Pages` name in `id()`: an opaque type has no
-complete constant to write in a spec. An allocator over a C source has the
-identity `Issuer::Direct(..)` of that source, and `Global::id()` is
-`System::id()` unless the program names another.
-No receipt has the issuer `Issuer::Nobody`, which `NoPages` names.
-An allocator written in Proverb has the identity `Issuer::Ledger(k)`, where
-`k` is a ledger it creates, so two arenas never share one and neither is ever
-taken for a C allocator.
+`AllocId` stays opaque (`mem.alloc.id`). `SYS` and `LIBC` stand for the
+identities `System::id()` and `Pages::id()`: an opaque type has no
+complete constant to write in a spec, so an identity is always an
+allocator's `id`, and `Global::id()` is `System::id()` unless the program
+names another;
+an allocator written in Proverb takes its identity from a ledger `Asset`
+it creates (`mem.alloc.ledger`), so two arenas never share one.
 
 The system allocator (`mem.alloc.sys`, revised) is checked code over the
 C binding, which gives and takes a `Fresh` whose origin is `SYS`:
@@ -640,19 +497,16 @@ C binding, which gives and takes a `Fresh` whose origin is `SYS`:
 // std::alloc
 pub struct System;
 impl Allocator for System {
-    logic fn id() -> Issuer { Issuer::Direct(SYS) }
-    fn alloc(&mut self, size: usize, align: usize) -> Option<(a: Loc, n: Nat, r: Raw<a, n>, h: ..)>
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+    logic fn id() -> AllocId { SYS }
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(a: Loc, n: Nat, r: Raw<a, n>)>
+        needs(&Heap)
     {
         let (a, n, p, f, at) = aligned_alloc(align, size)?; // trusted: gives Fresh<a, n, align, SYS>
-        Some((a, n, Raw::adopt(p) # {f: f}, _))
+        Some((a, n, Raw::adopt(p)))
     }
-    fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>)
-        needs(@(n > 0 && r.ticket.issuer() === Self::id()))
-    {
-        let al: Nat = Bytes::block_align(snap!(r.bytes));
-        let (p, f) = r.release<{al}, {SYS}>();
-        free(p, f)                                         // trusted: takes Fresh<a, n, al, SYS>
+    fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>) {
+        let p = r.release();
+        free(p)                                            // trusted: needs Fresh<a, n, al, SYS>
     }
 }
 
@@ -679,25 +533,25 @@ and the other roots are not, since they are made only by `start`.
 
 ```
 // std::boxed
-pub struct Box<T: ?Discard, A: ?Discard + Allocator = Global> {
+pub struct Box<T: ?Discard, A: Allocator> {
     ptr: Ptr<T>, a: Loc, at: @(ptr.loc() === a),
     grant: Grant<T, a, FULL>, full: @(matches!(grant.slot(), Slot::Init(_))),
     n: Nat, sized: @(n === layout_size<T>()),
     rest: Spent<a, n>, carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> ticket.issuer() === A::id()) && ticket.align() === rest.block_align()),
+    from: @(ticket.issuer() === A::id()),
     _alloc: PhantomData<A>,
 }
 
-impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
+impl<T: ?Discard, A: Allocator> Box<T, A> {
     pub fn try_new_in(x: T) -> Result<Self, T> needs(&Heap, &mut A);
     pub fn into_inner(self) -> T needs(&mut A);
 }
-impl<T> Box<T> {
+impl<T> Box<T, Global> {
     pub fn new(x: T) -> Self needs(&Heap, &Abort);      // over Global, ambient; aborts on failure
 }
-impl<T: ?Discard, A: ?Discard + Allocator> Deref for Box<T, A> { ... }  // self.ptr.via(&self.grant)
-impl<T: ?Discard, A: ?Discard + Allocator> DerefMut for Box<T, A> { ... }
+impl<T: ?Discard, A: Allocator> Deref for Box<T, A> { ... }  // self.ptr.via(&self.grant)
+impl<T: ?Discard, A: Allocator> DerefMut for Box<T, A> { ... }
 ```
 
 A blanket destructor for `T: ?Discard` would silently consume linear
@@ -719,7 +573,7 @@ everyday wrapper.
 
 - **Over `Global`**, nothing is written: `Global` is ambient, so
   `Box::new`, `v.push(x)` and the implicit drop at the end of a scope
-  find it at the call. A `Box<T>` is one pointer at run time.
+  find it at the call. A `Box<T, A>` is one pointer at run time.
 - **Over an arena**, the code that makes, grows or drops the container
   needs the arena: `needs(&mut Arena<k>)` on the function, or the arena
   as a local in scope. Dropping a `Box<T, Arena<k>>` where the arena is
@@ -739,12 +593,12 @@ record, no block). `Drop` frees nothing for it.
 a function that may fail to allocate; only `Box::new` over `Global`
 aborts.
 
-`Vec<T, A: ?Discard + Allocator = Global>` has the same shape, with a range of cells
+`Vec<T, A: Allocator>` has the same shape, with a range of cells
 in place of one `Grant`:
 
 ```
 // std::vec
-pub struct Vec<T: ?Discard, A: ?Discard + Allocator = Global> {
+pub struct Vec<T: ?Discard, A: Allocator> {
     ptr: Ptr<T>, a: Loc, at: @(ptr.loc() === a),
     cap: usize, len: usize, fits: @(len <= cap),
     cells: Grants<T, a, cap, FULL>,
@@ -752,10 +606,10 @@ pub struct Vec<T: ?Discard, A: ?Discard + Allocator = Global> {
     n: Nat, sized: @(n === cap * layout_size<T>()),
     rest: Spent<a, n>, carved: @(rest.size() === layout_size<T>() && rest.count() === cap),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> ticket.issuer() === A::id()) && ticket.align() === rest.block_align()),
+    from: @(ticket.issuer() === A::id()),
     _alloc: PhantomData<A>,
 }
-impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
+impl<T: ?Discard, A: Allocator> Vec<T, A> {
     pub fn new() -> Self;                                    // no memory until the first push
     pub fn try_push(&mut self, x: T) -> (r: Result<(), T>) needs(&Heap, &mut A)
         gives(@(match r {
@@ -768,28 +622,6 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 }
 
 ```
-
-An arena keeps a list of its full pages, in memory from `B`. Its state and the
-proofs about it know `B` only by its identity, so they are written and checked
-once for every `B`. `Parts` is a vector in that form, without its allocator's
-type:
-
-```
-pub struct Parts<T: ?Discard> { .. }              // linear
-impl<T: ?Discard> Parts<T> {
-    pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
-    pub logic fn is_from(p: Snap<Self>, id: Issuer) -> Prop;   // its block, if any, is from `id`
-    pub fn new(id: Issuer) -> (p: Self);                       // no elements, no block
-}
-impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
-    pub fn into_parts(self, id: Issuer, named: @(A::id() === id)) -> (p: Parts<T>)
-        gives(@(p.elems() === self.elems()), @(Parts::is_from(snap!(p), id)));
-    pub fn from_parts(p: Parts<T>, id: Issuer, kept: @(Parts::is_from(snap!(p), id)), named: @(A::id() === id))
-        -> (v: Self) gives(@(v.elems() === p.elems()));
-}
-```
-
-Only as a `Vec` over the same allocator can it grow or give its block back.
 
 Growing splits both runs at `len`, moves the two equal-length prefixes
 with the machine's typed `move` (`mach.model`), then rejoins each suffix
@@ -819,20 +651,20 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         needs(@(count * layout_size<T>() === n && layout_align<T>() <= self.align()))
         gives(@(every_is(g.slots(), snap!(Slot::Uninit))),
               @(rest.size() === layout_size<T>() && rest.count() === count),
-              @(rest.block_align() === self.block_align() && rest.align() === self.align()));
+              @(rest.origin() === self.origin() && rest.align() === self.align()));
     pub fn from_grants<T: ?Discard, m: Nat>(g: Grants<T, a, m, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
         needs(@(every_is(g.slots(), snap!(Slot::Uninit))),
               @(rest.size() === layout_size<T>() && rest.count() === m))
-        gives(@(b.block_align() === rest.block_align() && b.align() === rest.align()));
+        gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
     // the first k bytes, and the rest at a.offset + k
     pub fn split_at(self, k: Nat) -> (b: Loc, m: Nat, l: Bytes<a, k>, r: Bytes<b, m>)
         needs(@(0 < k && k < n))
-        gives(@(l.block_align() === self.block_align() && r.block_align() === self.block_align()),
+        gives(@(l.origin() === self.origin() && r.origin() === self.origin()),
               @(b === a.byte(k) && m === n - k && m + k === n && l.align() === self.align()
                 && r.align() === self.align_at(k)));
     pub fn join<b: Loc, m: Nat, k: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (j: Bytes<a, k>)
-        needs(@(b === a.byte(n) && l.block_align() === r.block_align()), @(n > 0 && m > 0), @(k === n + m))
-        gives(@(j.block_align() === l.block_align() && j.align() === l.align()));
+        needs(@(b === a.byte(n) && l.origin() === r.origin()), @(n > 0 && m > 0), @(k === n + m))
+        gives(@(j.origin() === l.origin() && j.align() === l.align()));
 }
 
 pub fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
@@ -864,10 +696,10 @@ pub fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
           @(filled.slots() === from.slots()));
 
 // a zero-sized block, for a container of a zero-sized T: no allocation
-pub fn nothing(align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt<a, 0>)
+pub fn nothing(origin: AllocId, align: Nat) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt<a, 0>)
     needs(@(is_pow2(align)))
-    gives(@(ticket.align() === b.block_align()), @(p.loc() === a && b.align() === align));
-pub fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) needs(@(n === 0), @(ticket.align() === b.block_align()));
+    gives(@(!ticket.direct() && ticket.issuer() === origin), @(p.loc() === a && b.origin() === origin && b.align() === align));
+pub fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) needs(@(n === 0));
 ```
 
 Only the Heap module may change the slots or count of a run. Clients
@@ -918,20 +750,17 @@ carries the Corp too.
 | Rule | Examples |
 |---|---|
 | `mach.model` | `litmus/machine/cell-fits.accept.prvb`, `litmus/machine/cell-misaligned.reject.prvb`, `litmus/machine/cell-past-end.reject.prvb`, `litmus/machine/cell-weak-block.reject.prvb`, `litmus/machine/store-only-live.reject.prvb`, `litmus/machine/store-over-linear.reject.prvb`, `litmus/machine/store-spares-linear.accept.prvb` |
-| `env.fresh` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/fresh-forged.reject.prvb`, `litmus/allocator/fresh-unstated.reject.prvb` |
-| `mem.stack-block` | `litmus/allocator/stack-block-arena.accept.prvb`, `litmus/allocator/stack-block-in-use.reject.prvb`, `litmus/allocator/stack-block-early-return.reject.prvb` |
-| `static.mut.block` | `litmus/allocator/static-block-arena.accept.prvb`, `litmus/allocator/static-block-other-static.reject.prvb` |
-| `mem.alloc.arena` | `litmus/allocator/arena-from-allocator.accept.prvb`, `litmus/allocator/arena-in-arena.accept.prvb`, `litmus/allocator/arena-fixed-size.accept.prvb`, `litmus/allocator/arena-reset.accept.prvb`, `litmus/allocator/stack-block-arena.accept.prvb`, `litmus/allocator/arena-finish-in-use.reject.prvb`, `litmus/allocator/arena-reset-in-use.reject.prvb`, `litmus/allocator/arena-finish-keeps-page.reject.prvb` |
+| `env.fresh` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/fresh-forged.reject.prvb`, `litmus/allocator/fresh-unstated.reject.prvb`, `litmus/allocator/origin-alias-of-inline.reject.prvb`, `litmus/allocator/origin-alias-in-parens.reject.prvb`, `litmus/allocator/origin-from-logic-fn.reject.prvb`, `litmus/allocator/origin-associated-const.reject.prvb`, `litmus/allocator/origin-alias-of-named.accept.prvb` |
+| `mem.block` | `litmus/allocator/mem-block-arena.accept.prvb`, `litmus/allocator/mem-block-in-use.reject.prvb`, `litmus/allocator/mem-block-early-return.reject.prvb` |
+| `mem.alloc.arena` | `litmus/allocator/mem-block-arena.accept.prvb`, `litmus/allocator/arena-finish-in-use.reject.prvb` |
 | `corp.adopt` | `litmus/allocator/adopt-any-corp.accept.prvb`, `litmus/allocator/release-partial-stake.reject.prvb` |
 | `env.birth` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/birth-share-from-c.reject.prvb`, `litmus/allocator/birth-claim-from-c.reject.prvb` |
 | `heap.bytes` | `litmus/allocator/bytes-into-grant.accept.prvb`, `litmus/allocator/bytes-too-small.reject.prvb`, `litmus/allocator/bytes-too-large.reject.prvb`, `litmus/allocator/zero-release.reject.prvb`, `litmus/allocator/zero-split.reject.prvb` |
-| `mem.alloc.trait` | `litmus/allocator/mmap-allocator.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb`, `litmus/mem-alloc/raw-to-its-allocator.accept.prvb`, `litmus/mem-alloc/raw-to-other-allocator.reject.prvb` |
+| `mem.alloc.trait` | `litmus/allocator/page-allocator.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb`, `litmus/mem-alloc/raw-to-its-allocator.accept.prvb`, `litmus/mem-alloc/raw-to-other-allocator.reject.prvb` |
 | `mem.alloc.sys` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
 | `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-not-allocator.reject.prvb`, `litmus/allocator/box-drop-without-arena.reject.prvb`, `litmus/mem-containers/box-after-move.reject.prvb`, `litmus/mem-containers/vec-index-after-push.accept.prvb`, `litmus/mem-containers/vec-index-past-end.reject.prvb`, `litmus/mem-containers/vec-not-released.reject.prvb`, `litmus/mem-containers/vec-swap.accept.prvb`, `litmus/mem-containers/linked-list.accept.prvb`, `litmus/mem-containers/linked-list-value.reject.prvb` |
 | `heap.grants` | `litmus/allocator/grants-split-join.accept.prvb`, `litmus/allocator/grants-split-past-end.reject.prvb`, `litmus/allocator/grants-one-cell.accept.prvb`, `litmus/allocator/grants-join-not-adjacent.reject.prvb`, `litmus/allocator/move-run.accept.prvb`, `litmus/allocator/move-occupied.reject.prvb`, `litmus/allocator/move-hole.reject.prvb` |
 | `fn.contract.ambient` | `litmus/allocator/global-is-ambient.accept.prvb`, `litmus/allocator/heap-not-ambient.reject.prvb`, `litmus/allocator/ambient-with-private-field.reject.prvb` |
-| `core.check.trait` | `litmus/allocator/id-names-type-index.accept.prvb`, `litmus/allocator/id-names-type-index.reject.prvb` |
-| `perm.rules.validate-two.borrowed` | `litmus/allocator/borrowed-shares-one-or-two.accept.prvb`, `litmus/allocator/borrowed-shares-may-be-one.reject.prvb` |
 | `perm.fungible.held` | `litmus/perm-fungible/held-values-law.accept.prvb`, `litmus/perm-fungible/held-values-from-logic.reject.prvb`, `litmus/perm-fungible/held-values-differ.reject.prvb` |
 
 Accepting this flips one decided example: `litmus/machine/birth-corp-binding.accept.prvb`
@@ -943,6 +772,7 @@ The examples under RFC 0080 that write the old law keep their question and
 are rewritten to the new one by the build: those that call `same` on two
 snapshots pass borrows, and those that call it from a logic fn call it from
 an ordinary function.
+
 ## Rules revised when built
 
 These rules keep their text until the build lands. Then each reads as
@@ -950,37 +780,35 @@ shown here.
 
 | Rule | Revision |
 |---|---|
-| `mach.model` | Every live block is tagged by exactly one Corp or held by exactly one `Fresh`, whose size and alignment are the block's. |
+| `mach.model` | Every live block is tagged by exactly one Corp or held by exactly one `Fresh`, which says no more bytes and no stricter alignment than the block has. |
 | `perm.fungible` | `Fungible` has one member, `fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b))`: any two values held at once have the same snapshot. The two arguments may be one value. Replaces the law over every two snapshots (RFC 0080, D22). |
+| `perm.fungible.same.kind` | Retired. `same` is an ordinary function whatever the receiver, so logical code never calls it. |
 | `fn.contract.fungible` | "Any two values of the type are equal" reads "any two values of the type held at once are equal". |
 | `corp.trait` | At a Corp's asset a Share is created only by `adopt` and given up only by `release`, in place of "a birth" and "a retire". |
 | `env.birth` | Its first clause applies to sealed types other than `Share` and `Fresh`. No trusted declaration may give a `Share` at a Corp's asset, and none births memory into a Corp. |
 | `heap.grant` | A Grant is made from Heap `Bytes` (`into_grant`) and given back to them (`from_grant`); `try_alloc`, `alloc` and `free` become `Box`'s and the allocators' business. Allocation still needs the root permission `Heap`. |
-| `perm.rules.validate-two.borrowed` | The sixth trusted step is One-or-two: from `&Share<C>(asset, a)` and `&Share<C>(asset, b)` it gives `@(a === b \|\| valid(join(a, b)))`, with no condition. Validate-two for borrowed shares follows from it, and still needs `a !== b`. |
-| `core.check.trait` | A generic implementation's witness may also mention each of its indices that an index of its receiver or arguments fixes. Selecting the implementation at types instantiates the witness with them. An index that only the trait's indices fix is not known where the implementation is selected, and a witness that mentions one is rejected. |
-| `mem.alloc.id` | An allocator's identity is an `Issuer`: `Direct(id)` for a C source, whose `AllocId` is a constant such as `SYS`, or `Ledger(k)` for an allocator written in Proverb, where `k` is the asset of the ledger it creates. `Nobody` issues nothing: it is the identity of an allocator that never has memory. |
-| `mem.alloc.block` | An allocator written in Proverb gives `Lent<k, i, at, len, align>` in place of `Block`: loan `i` of its ledger. A C allocator's entry is the origin of its `Fresh`. The borrower holds either one in a `Receipt`. |
-| `mem.alloc.ledger` | The record maps serial numbers to loans, each a location, a length and the alignment of its block. The allocator holds `Ledger<k, out>`; `lend` adds an entry and `settle` removes it. |
+| `mem.alloc.id` | `SYS` and `LIBC` are constants; an allocator written in Proverb takes its identity from a ledger asset it creates. |
+| `mem.alloc.block` | `Block` is the ledger entry of an allocator written in Proverb only; a C allocator's entry is the origin of its `Fresh`. |
 | `mem.alloc.sys` | The C binding gives and takes a `Fresh` whose origin is `SYS`; `System` is checked code that adopts and releases through `Heap`. |
-| `mem.alloc.trait` | `Allocator: Fungible` has `logic fn id() -> Issuer`, one per type; `alloc` needs `&Heap` and gives a `Raw<a, n>` of Heap `Bytes` with a receipt issued by `Self::id()`. `free` needs that issuer and positive size. |
+| `mem.alloc.trait` | `Allocator: Fungible` has `logic fn id() -> AllocId`, one per type; `alloc` needs `&Heap` and gives a `Raw<a, n>` of Heap `Bytes` with a receipt issued by `Self::id()`. `free` needs that issuer and positive size. |
 | `mem.alloc.failure` | Unchanged in meaning; `Box::try_new_in` returns `Err(x)`, and only `Box::new` over `Global` aborts. |
-| `mem.containers` | A container stores no allocator, and retains a receipt whose issuer is `A::id()`. Every call that may allocate or free, and its `Drop`, takes the allocator through `needs(&mut A)`. Its bound is `A: ?Discard + Allocator`. |
-| `mem.containers.sys` | The everyday form is the same type at its default allocator, `Box<T>` = `Box<T, Global>`, not a separate wrapper; `Global` is ambient. |
+| `mem.containers` | A container stores no allocator, and retains a receipt whose issuer is `A::id()`. Every call that may allocate or free, and its `Drop`, takes the allocator through `needs(&mut A)`., `litmus/mem-containers/linked-list.accept.prvb`, `litmus/mem-containers/linked-list-value.reject.prvb` |
+| `mem.containers.sys` | The everyday form is the same type at `Global`, `Box<T, Global>`, written out: the parameter has no default, and there is no separate wrapper. `Global` is ambient. |
 | `mem.containers.release` | `Dissolve` is indexed by the allocator's identity as a logical field, as `Block` is. |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Box` and `Vec` gain an allocator parameter with a default, so `Box<T>` keeps its meaning. `Allocator` becomes `Fungible` and gains a per-type `id`; its methods keep `&mut self`. `Ambient` is a new derived marker. |
+| Types and interfaces | `Box` and `Vec` gain an allocator parameter without a default, so every use names its allocator or is generic over it. `Allocator` becomes `Fungible` and gains a per-type `id`; its methods keep `&mut self`. `Ambient` is a new derived marker. |
 | Contracts | Container calls and `Drop` impls need `&mut A`. An ambient entry is made at the call when the caller holds none (`fn.contract.ambient`). |
 | Contracts, logic and proofs | `adopt` and `release` rest on the books laws. Release additionally requires a clean block. |
 | Ownership and permissions | `Fresh`, `Born`, `Receipt`, `Spent` and `Grants` are new sealed, linear permissions; `Grants` answers RFC 0082's Q4. A Corp's Shares come only from `adopt`. `Bytes` becomes public. |
 | Erasure and runtime behavior | `Fresh`, `Receipt`, `Bytes`, `Block` and `Grant` erase. Every box is one pointer at run time, whatever its allocator; the allocator is passed to the calls that use it. |
 | Modules, compilation and caching | Any module may call `adopt` and `release`. |
 | C interoperability | Any module's trusted declaration may give or take `Fresh`; none may give a Corp's Share. `birth-corp-binding.accept.prvb` (RFC 0082) becomes a rejection, and its Corp adopts instead. |
-| Diagnostics | A trusted declaration giving a Corp's Share reports P0290 (RFC 0082). A `needs(&mut A)` entry missing at a drop or call reports P0224 (no local of an entry's type in scope). A rejected `#[derive(Ambient)]` reports a new code, P0292 (planned): "a type every module could make cannot have fields, a size, a destructor or a value other than its unit". |
-| Trust model and Lean model | Trusted: each C declaration's statement that the block it gives is fresh, as today; `adopt` and `release`; `StackBlock`'s `enter` and `exit`; the block a `StaticBlock` gives. Not trusted: the allocators and the arena. The Lean model of RFC 0082 (`lean/Proverb/Machine`) gains the fresh-block clause of the invariant and the two operations, proved from the `Corp` obligations, and a frame's block as a birth at entry and a retire at exit. |
+| Diagnostics | A trusted declaration giving a Corp's Share reports P0290 (RFC 0082). A `needs(&mut A)` entry missing at a drop or call reports P0224 (no local of an entry's type in scope). A rejected `#[derive(Ambient)]` reports P0282, as any derive that a type cannot have. Leaving a `using` block without the permission its scope takes back reports P0316 (RFC 0109). |
+| Trust model and Lean model | Trusted: each C declaration's statement that the block it gives is fresh, as today; `adopt` and `release`; `MemBlock`'s `enter` and `exit`. Not trusted: the allocators and the arena. The Lean model of RFC 0082 (`lean/Proverb/Machine`) gains the fresh-block clause of the invariant and the two operations, proved from the `Corp` obligations, and a value's block as a birth at entry and a retire at exit. |
 
 ## Alternatives
 
@@ -991,10 +819,14 @@ shown here.
   own pair, and the compiler checks the caller's module. The caller chooses
   nothing that the Corp's laws do not already cover, so the check adds no
   safety (the owner's decision, 2026-12-23).
-- **Lend a stack block to a closure.** `with_stack_block(|p, fresh| ..)`
+- **Lend a mem block to a closure.** `with_mem_block(|p, fresh| ..)`
   needs a second trusted way to enter and leave a scope, and a `return` or
   `?` inside the closure leaves only the closure. `using` is the language's
   one way to do this (the owner's decision, 2026-12-23).
+- **A type of its own for a static's bytes**, `StaticBlock<N, ALIGN>`, with
+  its own `acquire` and `release`. It repeats what `static mut` and
+  `MemBlock` do, and needs its own trusted operations (the owner's decision,
+  2026-12-25).
 - **Let any trusted declaration give Heap Shares directly.** Simpler, but
   a binding outside `std::heap` would then state facts about Heap's books,
   which only Heap's module can keep true.
@@ -1007,13 +839,6 @@ shown here.
 - **State the law over `&mut Self` and `&Self`.** The two arguments could
   not be one value, but a caller that holds two shared borrows could not
   use it.
-- **An arena over `Global` only, with a page of the caller's first.** The first
-  version of this section. An arena could then not grow from `mmap`ed pages or
-  from another arena, and none had a fixed size.
-- **An arena that never allocates, and is handed each page.** When a `Vec`
-  inside a library call fills the last page, nobody there can hand over
-  another, so the call fails.
-- **An arena that takes `B` through `needs`.** See "The arena owns `B`".
 - **Two forms, as Zig's `ArrayList` and `ArrayListUnmanaged`.** A linear
   allocator-taking form ended by hand, plus a `Global`-only wrapper with
   `Drop`. Two types for one thing; with `drop` able to need the
@@ -1031,12 +856,6 @@ shown here.
 - Zig passes an allocator to every allocating call (`ArrayListUnmanaged`),
   and stores it only in managed containers; the unmanaged form is the
   one this RFC keeps, with Proverb's `needs` finding the allocator.
-- Arenas: Zig's `ArenaAllocator` grows from any allocator it is given and
-  can keep its memory on a reset, and `FixedBufferAllocator` never grows. C++'s
-  `monotonic_buffer_resource` starts in a buffer of the caller's and then asks
-  an upstream resource, which may be one that always fails. Odin's `Arena` has
-  the same three kinds. Rust's `bumpalo` grows from the global heap, and its
-  `reset` keeps the newest chunk.
 - Odin's implicit `context.allocator` is an ambient allocator found at
   the call, as `Global` is here, though Odin's can be swapped at run
   time.
@@ -1058,7 +877,9 @@ Listed with recommendations in `issues/allocators-feed-the-heap.md`:
   `#[lang]` exception for `Global` alone.
 - **D7, decided 2026-12-23.** `adopt` and `release` are declared once in
   foundation, and any module may call them.
-- **D8, decided 2026-12-23.** A stack block is lent by a `using` block.
+- **D8, decided 2026-12-23.** A mem block is lent by a `using` block. On
+  2026-12-24 the owner chose two numbers for its size and alignment, and the
+  name `MemBlock`, since it is not tied to the stack.
 - **D6, decided 2026-12-23.** The law of `Fungible` is about two values
   held at once, `fn same(a: &Self, b: &Self)`.
 - **D5 (RFC 0082's Q4).** The range permission: `Grants<T, a, n, f>` with

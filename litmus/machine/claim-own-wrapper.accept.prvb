@@ -2,6 +2,7 @@
 //~ spec: corp.claim, ptr.borrow
 //~ rfc: 0107
 
+use std::proof::Goal;
 use foundation::corp::{claim, holding as unclaim, borrow, borrow_mut, may_read, may_read_of, may_write, may_write_of, reads, writes, Claim, State};
 use foundation::logical::Snap;
 use foundation::marker::Phantom;
@@ -22,47 +23,45 @@ impl<T: ?Discard> State<HeapStake, Loc> for Value<T> {
 }
 
 logic fn holding_is<T: ?Discard>(now: Snap<T>) -> @(holding<T>(now).now === now) {
-    rewrite holding<T>(now) => unfold!(holding<T>(now));
-    _
+    prove!(_) by |g: Goal| g.open(names!(holding)).check()
 }
 
 impl<T: ?Discard> Value<T> {
     logic fn valid(self: Snap<Self>, a: Loc) -> @(Self::holds(self, a)) {
-        rewrite Self::holds(self, a) => unfold!(Self::holds(self, a));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::holds)).check()
     }
 
     logic fn stake_is(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now))
         -> @(Self::stake(self, a) === cell_of<T>(a, filled<T>(now)))
     {
-        rewrite Self::stake(self, a) => unfold!(Self::stake(self, a));
-        rewrite self.now => now by at;
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::stake)).check()
     }
 
     logic fn is_stake(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now))
         -> @(cell_of<T>(a, filled<T>(now)) === Self::stake(self, a))
     {
-        rewrite Self::stake(self, a) => cell_of<T>(a, filled<T>(now)) by Self::stake_is(self, a, now, at);
+        let known = Self::stake_is(self, a, now, at);
         _
     }
 
     logic fn reads(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now))
         -> @(may_read<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, now))
     {
-        let ok: @(reads<Heap, Snap<T>>(Self::stake(self, a), a, now, copyable<T>())) = {
-            rewrite Self::stake(self, a) => cell_of<T>(a, filled<T>(now)) by Self::stake_is(self, a, now, at);
-            cell_reads<T>(a, now)
+        let ok: @(reads<Heap, T>(Self::stake(self, a), a, now, copyable<T>())) = {
+            let known = Self::stake_is(self, a, now, at);
+            let there = cell_reads<T>(a, now);
+            prove!(_) by |g: Goal| g.substitute().check()
         };
         may_read_of<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, now, ok)
     }
 
     logic fn write(self: Snap<Self>, a: Loc, old: Snap<T>, at: @(self.now === old), v: Snap<T>, next: Snap<Self>, to: @(next.now === v))
-        -> @(writes<Heap, Snap<T>>(Self::stake(self, a), a, old, v, copyable<T>(), Self::stake(next, a)))
+        -> @(writes<Heap, T>(Self::stake(self, a), a, old, v, copyable<T>(), Self::stake(next, a)))
     {
-        rewrite Self::stake(self, a) => cell_of<T>(a, filled<T>(old)) by Self::stake_is(self, a, old, at);
-        rewrite Self::stake(next, a) => cell_of<T>(a, filled<T>(v)) by Self::stake_is(next, a, v, to);
-        cell_writes<T>(a, old, v)
+        let known = Self::stake_is(self, a, old, at);
+        let known2 = Self::stake_is(next, a, v, to);
+        let there = cell_writes<T>(a, old, v);
+        prove!(_) by |g: Goal| g.substitute().check()
     }
 
     logic fn writes(self: Snap<Self>, a: Loc, old: Snap<T>, at: @(self.now === old))
@@ -82,8 +81,7 @@ logic fn holding_all<T: ?Discard>() -> @(forall |v: Snap<T>| holding<T>(v).now =
 logic fn at_state<T: ?Discard>(s: Snap<Value<T>>, t: Snap<Value<T>>, same: @(s === t), now: Snap<T>, at: @(t.now === now))
     -> @(s.now === now)
 {
-    rewrite s => t by same;
-    at
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // A cell and a count of the writes made to it.
@@ -126,8 +124,7 @@ impl<T: ?Discard, a: Loc> Counted<T, a> {
         let ok: @(may_read<T, HeapStake, Heap, Loc, Value<T>>(self.cell.state, a, p.loc(), now)) = {
             let there: @(may_read<T, HeapStake, Heap, Loc, Value<T>>(self.cell.state, a, a, now)) =
                 Value::reads(self.cell.state, a, now, at);
-            rewrite p.loc() => a;
-            _
+            prove!(_) by |g: Goal| g.substitute().check()
         };
         let out = &borrow<T, HeapStake, Heap, Loc, Value<T>, a>(p, &self.cell, now) # (ok);
         out
@@ -144,8 +141,7 @@ impl<T: ?Discard, a: Loc> Counted<T, a> {
         let ok: @(may_write<T, HeapStake, Heap, Loc, Value<T>>(self.cell.state, a, p.loc(), old, |v: Snap<T>| holding<T>(v))) = {
             let there: @(may_write<T, HeapStake, Heap, Loc, Value<T>>(self.cell.state, a, a, old, |v: Snap<T>| holding<T>(v))) =
                 Value::writes(self.cell.state, a, old, at);
-            rewrite p.loc() => a;
-            _
+            prove!(_) by |g: Goal| g.substitute().check()
         };
         let out = &mut borrow_mut<T, HeapStake, Heap, Loc, Value<T>, a>(p, &mut self.cell, old,
             |v: Snap<T>| holding<T>(v), |s: Snap<Value<T>>, v: Snap<T>| s.now === v) # (ok, holding_all<T>());
@@ -154,13 +150,13 @@ impl<T: ?Discard, a: Loc> Counted<T, a> {
 }
 
 logic fn now_filled<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === Slot::Init(v))) -> @(s === filled<T>(v)) {
-    rewrite filled<T>(v) => Slot::Init(v) by filled_is<T>(v);
-    at
+    let known = filled_is<T>(v);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn was_filled<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === filled<T>(v))) -> @(s === Slot::Init(v)) {
-    rewrite s => filled<T>(v) by at;
-    filled_is<T>(v)
+    let found = filled_is<T>(v);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 fn pointed<a: Loc>(p: Ptr<u32>, at: @(p.loc() === a), g: Grant<u32, a, FULL>) -> (n: u32, back: Grant<u32, a, FULL>)

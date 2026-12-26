@@ -116,7 +116,8 @@ fn generate(spec: &Spec) -> PreludeProgram {
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     // The workload uses no std functions. Include only its own declarations
     // over the prelude so every sample measures the requested workload.
-    let (mut st, mut p) = measured_elab(&resolved, checked, 1)
+    let (st, env) = elab_inputs(&resolved, &checked);
+    let (mut st, mut p) = measured_elab(&resolved, checked, 1, st, &env)
         .unwrap_or_else(|why| panic!("benchmark elaboration: {why}"));
     proverb_elab::from_typed::fill_holes(&mut st, &mut p).expect("benchmark proofs");
     let name = |i| format!("example::bench_function_{i}");
@@ -712,18 +713,37 @@ fn elab_package(dir: &Path, functions: usize) -> (PathBuf, usize, usize) {
     (path, text.lines().count(), 1)
 }
 
+// Brackets select std accessors even though their specialized bodies
+// need no runtime library. Inspect the same typed declarations as the
+// driver, outside the measured interval, keeping the workload unchanged.
+// `measured_elab` borrows them: the driver keeps std's for the life of the
+// process, so freeing them is no part of a build's cost.
+fn elab_inputs(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+) -> (Store, proverb_elab::from_typed::Env) {
+    let mut st = c::new_store();
+    let decls: Vec<_> = proverb_types::typed_out::emit_std(resolved, checked)
+        .into_iter()
+        .map(|(_, tree)| tree.expect("benchmark std declaration"))
+        .collect();
+    let env = proverb_elab::from_typed::Env::of(&mut st, 64, &decls);
+    (st, env)
+}
+
 #[inline(never)]
 fn measured_elab(
     resolved: &proverb_resolve::Resolved,
     checked: proverb_types::Checked,
     threads: usize,
+    mut st: Store,
+    env: &proverb_elab::from_typed::Env,
 ) -> Result<(Store, Program), String> {
-    let mut st = c::new_store();
     proverb_elab::from_source::chapter13_program_parallel(
         &mut st,
         resolved,
         checked,
-        &proverb_elab::from_typed::Env::empty(64),
+        env,
         c::prelude(),
         threads.into(),
         None,
@@ -762,8 +782,9 @@ fn one_elab(dir: &Path, threads: usize, runs: usize, fill: bool) -> bool {
             eprintln!("{}{}", resolved.render(), checked.render(&resolved));
             return false;
         }
+        let (st, env) = elab_inputs(&resolved, &checked);
         let mut start = Instant::now();
-        let (mut st, mut program) = match measured_elab(&resolved, checked, threads) {
+        let (mut st, mut program) = match measured_elab(&resolved, checked, threads, st, &env) {
             Ok(input) => input,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -1201,9 +1222,17 @@ pub fn launch_gate(root: &Path, args: &[String]) -> bool {
 }
 
 /// Compare the instructions the checker executes here with what it executes
-/// at `base`, both built and counted on this machine. Fails if any program
+/// at the commit of `base` that this tree contains, both built and counted
+/// on this machine. What `base` gained since then is not here, so counting
+/// it would lay its changes to the cost on this tree. Fails if any program
 /// costs more than `limit` percent more.
 pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
+    let start = sh(root, "git", &["merge-base", base, "HEAD"]);
+    if start.is_empty() {
+        eprintln!("error: {base} and this tree share no commit; fetch the history");
+        return false;
+    }
+    let base = start.as_str();
     let dir = root.join("compiler/target/bench");
     let _ = fs::create_dir_all(&dir);
     let exe = std::env::current_exe().expect("this program has a path");

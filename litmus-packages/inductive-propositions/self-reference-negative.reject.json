@@ -1,0 +1,16 @@
+{
+  "question": "May a proposition refer to itself on the left of an implication?",
+  "spec": [
+    "logic.prop.decl.recursive",
+    "core.decl.inductive"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Bad(n: Nat) {\n    Flip => { Bad(n) ==> n === 0 }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Bad` cannot appear on the left of `==>` in the condition of `Bad::Flip`"
+  }
+}

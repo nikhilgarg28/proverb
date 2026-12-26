@@ -47,6 +47,22 @@ pub(crate) fn validate(
                     ));
             }
         }
+        // Expansion does not read `needs(..)` yet, and must not drop it.
+        for i in f.node..tree.node(f.node).end_index() {
+            if tree.node(i).kind() == K::ClosureExpr
+                && let Some(needs) = tree.node(i).child(K::Needs)
+            {
+                resolved.files[f.file.0 as usize].diags.push(
+                    Diagnostic::new(
+                        proverb_elab::codes::NOT_YET,
+                        "`needs` on a closure is not compiled yet",
+                        needs.span(),
+                        "the compiler does not support this yet",
+                    )
+                    .help("without the list, a closure still uses the permissions that its body finds"),
+                );
+            }
+        }
         let mut literals = Vec::new();
         for (&at, call) in &body.calls {
             let Some(args) = tree.node(at).child(K::Args) else {
@@ -114,7 +130,11 @@ pub(crate) fn validate(
                     literals.push((n, false));
                 }
             }
+            // A closure bound at a written type that is not a closure type
+            // is a proof or a function pointer, which has no capture list.
+            let other_type = n.child(K::Colon).is_some() && n.child(K::ClosureType).is_none();
             if n.kind() == K::LetStmt
+                && !other_type
                 && let Some(c) = n.child(K::ClosureExpr)
                 && n.child(K::IdentPat)
                     .and_then(|p| p.child(K::Ident))
@@ -126,6 +146,20 @@ pub(crate) fn validate(
                 literals.push((c, stored));
             }
         }
+        // A proof or a function of the logic has no value at run time, so it
+        // stores nothing and may name every local (`logic.prop.forall`).
+        literals.retain(|(n, _)| {
+            !body.exprs.get(&n.index()).is_some_and(|&ty| {
+                matches!(
+                    (proverb_types::View {
+                        global: &checked.sigs.interner,
+                        local: &body.local
+                    })
+                    .kind(ty),
+                    proverb_types::Kind::Proof | proverb_types::Kind::Arrow(..)
+                )
+            })
+        });
         literals.sort_by_key(|(n, _)| n.index());
         for (literal, stored) in literals {
             if let Some(d) = diagnose(resolved, f.file, body, literal, stored) {

@@ -15,9 +15,6 @@ impl Corp for Pool {
     logic fn books_empty() -> @(Self::books(Mem::empty(), Owned::empty())) { Owned::covers_empty() }
     logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
     { Owned::covers_valid(m, x) }
-    logic fn books_drop(m: Snap<Mem<Self>>, x: Owned, y: Owned)
-        -> @(Self::books(m, Owned::join(x, y)) ==> Self::books(m, x))
-    { Owned::covers_drop(m, x, y) }
     logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
         -> @(Self::books(m, x) && m.fresh(a, n, al)
              ==> Self::books(m.birth(a, n, al), Owned::join(x, Self::born(a, n, al))))
@@ -28,6 +25,14 @@ impl Corp for Pool {
     logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
         -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> m.live(a))
     { Owned::covers_live(m, x, a, n, al) }
+    logic fn owns(x: Owned, l: Loc) -> Prop { Owned::has(x, l) }
+    logic fn owns_empty(l: Loc) -> @(!Self::owns(Owned::empty(), l)) { Owned::has_empty(l) }
+    logic fn owns_join(x: Owned, y: Owned, l: Loc, v: @(Owned::valid(Owned::join(x, y))))
+        -> @(Self::owns(Owned::join(x, y), l) <==> (Self::owns(x, l) || Self::owns(y, l)))
+    { Owned::has_join(x, y, l, v) }
+    logic fn owns_stored(m: Snap<Mem<Self>>, x: Owned, l: Loc)
+        -> @(Self::books(m, x) && m.has_linear(l) ==> Self::owns(x, l))
+    { Owned::covers_linear(m, x, l) }
 }
 
 #[derive(Phantom, !Discard)]

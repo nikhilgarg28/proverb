@@ -3,7 +3,7 @@
 use proverb_syntax::Code;
 
 pub const PERMISSION_NOT_IN_SCOPE: Code = Code(224);
-pub const GROWING_RECURSION: Code = Code(237);
+pub use proverb_types::codes::GROWING_RECURSION;
 pub const NOT_YET: Code = Code(300);
 /// What P0300 asks of the programmer: it marks a limit of the compiler,
 /// never an error in the program.
@@ -34,13 +34,30 @@ pub const NO_DECIDER: Code = Code(325);
 /// that depends on itself through other definitions
 pub const LOGICAL_CYCLE: Code = Code(326);
 
+/// `logic.strategy.run`: a strategy that is stopped, or that reaches a
+/// value or a body that is not known
+pub const STRATEGY_NOT_RUN: Code = Code(328);
+/// `logic.prop.decl.mutual`: propositions declared in terms of each other
+/// (types reports the other misplaced uses)
+pub const RECURSIVE_PROP: Code = Code(239);
+
 /// RFC 0080 `logic.transport`: `o by h` where a proof `h` is not of an
 /// equality
 pub const NOT_AN_EQUALITY: Code = Code(267);
 
+/// A `using` block is left where it holds no permission for its scope's
+/// `exit` (`ops.using.deed`).
+pub const NO_PERMISSION_AT_EXIT: Code = Code(316);
+
+/// `mem.block.uninit`: a program that lends the bytes of a mem block that has
+/// none. Erasure reports the other programs that are not built.
+pub const NOT_BUILT: Code = Code(901);
+
 /// Every code elaboration reports.
 pub const ALL: &[Code] = &[
+    NOT_BUILT,
     PERMISSION_NOT_IN_SCOPE,
+    NO_PERMISSION_AT_EXIT,
     GROWING_RECURSION,
     NOT_YET,
     COMPILER_BUG,
@@ -60,5 +77,7 @@ pub const ALL: &[Code] = &[
     NOT_EXHAUSTIVE,
     NO_DECIDER,
     LOGICAL_CYCLE,
+    STRATEGY_NOT_RUN,
+    RECURSIVE_PROP,
     NOT_AN_EQUALITY,
 ];

@@ -1,0 +1,17 @@
+{
+  "question": "Can a stored closure be called where the permission that it needs isn't available?",
+  "spec": [
+    "fn.closure.needs"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn first() -> Option<u32> {\n    let mut it = (0u32..4).map(|x| needs(&Abort) {\n        assert!(x < 9);\n        x\n    });\n    it.next()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Abort"
+  }
+}

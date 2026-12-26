@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -72,9 +72,12 @@ fn other_exit<; k: Nat>(x: &bool, p: Pin) -> (result: val bool; done: Bool);
 
 fn consume<; k: Nat>(x: &bool, p: Pin) -> (result: val bool; done: Bool);
 
+fn issue() -> (result: val Pin);
+
 fn main(x: bool) -> (result: val bool) {
     hold held = &x;
-    enter tag := begin(&held) -> (key, fact) pin tag.1;
+    enter tag := begin(&held) -> (key, fact);
+    unpack tag;
     var out: bool;
     out := begin_exit<; 0>(&held, move tag.1) -> (done);
     release held;

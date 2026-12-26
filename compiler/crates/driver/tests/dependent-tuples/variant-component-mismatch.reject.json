@@ -1,0 +1,14 @@
+{
+  "question": "Is a tuple written in a variant checked against the dependent tuple the variant is expected to hold?",
+  "spec": [
+    "types.tuple.dependent"
+  ],
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct R<n: Nat> { x: u8 }\n\nfn make() -> Option<(n: Nat, raw: R<n>)> {\n    let raw: R<1> = R { x: 3 };\n    Some((2, raw))\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected `(Nat, R<2>)`, found `(Nat, R<1>)`"
+  }
+}

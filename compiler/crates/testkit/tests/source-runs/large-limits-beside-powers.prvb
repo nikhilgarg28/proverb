@@ -1,0 +1,23 @@
+// Proving a comparison with a large literal while the facts in scope speak
+// of powers of two (a wrapped sum's modulus, a shift) looks at which fns are
+// powers of two, and never computes `pow2` at the literal.
+//~ exit 42
+fn above(x: u32, n: u32, k: u32) -> (r: u32)
+    needs(@(n < 5000), @(x > 9000 && k > 7))
+    gives(@(r === n + 5001), @(r > 5000))
+{
+    let sum = x.wrapping_add(k);
+    let shifted = x >> k;
+    let r = n + 5001;
+    if sum == shifted {
+        r
+    } else {
+        n + 5001
+    }
+}
+
+fn main() -> u32 needs(Abort) {
+    let r = above(10000, 41, 8);
+    assert(r == 5042);
+    42
+}

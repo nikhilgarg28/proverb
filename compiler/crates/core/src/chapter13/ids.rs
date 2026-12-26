@@ -4,9 +4,11 @@
 
 use super::fill::Map;
 use super::{
-    Bound, BoundDecl, EnumDecl, FnResult, FnSig, Impl, LogicalTy, NeedsParam, Program, Shape,
+    Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, LogicalTy, NeedsParam, Program, Shape,
     StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
 };
+use crate::proof_kernel::Inductive;
+use crate::shared::SharedTerm;
 use proverb_store::terms::{Copying, Store};
 use std::sync::Arc;
 
@@ -59,6 +61,9 @@ impl Map for Every<'_> {
     fn ty(&mut self, t: &mut Ty) {
         t.ids(self.0)
     }
+    fn ev(&mut self, e: &mut Ev) {
+        e.ids(self.0)
+    }
 }
 
 fn terms(ts: &mut [Tm], m: &mut dyn Ids) {
@@ -102,12 +107,26 @@ impl Ty {
             | Ty::Float { .. }
             | Ty::Str
             | Ty::Never
-            | Ty::Param { .. } => {}
+            | Ty::Param { .. }
+            | Ty::Const { .. } => {}
             Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => t.ids(m),
             Ty::Tuple { elems, .. } => types(elems, m),
-            Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
+            Ty::Named {
+                name: _,
+                args,
+                indices,
+                evidence: es,
+            }
+            | Ty::Assoc {
+                r#trait: _,
+                name: _,
+                args,
+                indices,
+                evidence: es,
+            } => {
                 types(args, m);
                 terms(indices, m);
+                evidence(&mut es.0, m);
             }
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
                 types(params, m);
@@ -127,6 +146,28 @@ impl Ty {
             }
         }
     }
+}
+
+impl Ev {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        match self {
+            Ev::Impl {
+                name: _,
+                types: ts,
+                indices,
+                reqs,
+            } => {
+                types(ts, m);
+                terms(indices, m);
+                evidence(reqs, m);
+            }
+            Ev::Bound { recv, k: _, via: _ } => recv.ids(m),
+        }
+    }
+}
+
+fn evidence(es: &mut [Ev], m: &mut dyn Ids) {
+    es.iter_mut().for_each(|e| e.ids(m));
 }
 
 impl Bound {
@@ -181,9 +222,19 @@ impl Stmt {
 impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         ty_params(&mut self.type_params, m);
+        logical(&mut self.indices, m);
         named(&mut self.fields, m, Ty::ids);
         if let Some(o) = &mut self.own {
             o.ty = m.tm(o.ty);
+        }
+    }
+}
+
+impl super::snaps::SnapDecl {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        logical(&mut self.params, m);
+        for (_, s) in &mut self.variants {
+            *s = m.shape(*s);
         }
     }
 }
@@ -195,26 +246,62 @@ impl EnumDecl {
     }
 }
 
+// Both name every field, so that a new one that holds an id is not left out.
 impl TraitDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
-        self.interface = m.tm(self.interface);
-        logical(&mut self.indices, m);
-        named(&mut self.assoc_bounds, m, Bound::ids);
-        self.supers.iter_mut().for_each(|b| b.ids(m));
-        named(&mut self.members, m, FnSig::ids);
-        named(&mut self.assoc_params, m, |ps, m| named(ps, m, Ty::ids));
+        let TraitDecl {
+            name: _,
+            interface,
+            params: _,
+            indices,
+            assocs: _,
+            maybe_linear_assocs: _,
+            copy_assocs: _,
+            assoc_bounds,
+            supers,
+            super_dicts,
+            members,
+            defaults: _,
+            assoc_params,
+        } = self;
+        *interface = m.tm(*interface);
+        logical(indices, m);
+        named(assoc_bounds, m, Bound::ids);
+        supers.iter_mut().for_each(|b| b.ids(m));
+        super_dicts.iter_mut().for_each(|b| b.ids(m));
+        named(members, m, FnSig::ids);
+        named(assoc_params, m, |ps, m| named(ps, m, Ty::ids));
     }
 }
 
 impl Impl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
-        ty_params(&mut self.type_params, m);
-        logical(&mut self.indices, m);
-        self.ty.ids(m);
-        self.witness = m.tm(self.witness);
-        types(&mut self.args, m);
-        terms(&mut self.trait_indices, m);
-        named(&mut self.assoc_tys, m, Ty::ids);
+        let Impl {
+            name: _,
+            type_params,
+            indices,
+            ty,
+            r#trait: _,
+            witness,
+            args,
+            trait_indices,
+            assoc_tys,
+            assoc_binders: _,
+            members: _,
+            supers,
+            assoc_evidence,
+            member_evidence,
+        } = self;
+        ty_params(type_params, m);
+        logical(indices, m);
+        ty.ids(m);
+        *witness = m.tm(*witness);
+        types(args, m);
+        terms(trait_indices, m);
+        named(assoc_tys, m, Ty::ids);
+        evidence(supers, m);
+        named(assoc_evidence, m, |es, m| evidence(es, m));
+        named(member_evidence, m, |es, m| named(es, m, Ev::ids));
     }
 }
 
@@ -226,8 +313,9 @@ impl StaticDecl {
 
 impl Program {
     /// Every term and shape id of the program. Its kernel definitions and
-    /// inductives are trees, and hold none.
+    /// inductives have stores of their own, and hold none ([`Program::shared`]).
     pub fn ids(&mut self, m: &mut dyn Ids) {
+        self.snaps.iter_mut().for_each(|d| d.ids(m));
         self.structs.iter_mut().for_each(|d| d.ids(m));
         self.enums.iter_mut().for_each(|d| d.ids(m));
         self.traits.iter_mut().for_each(|d| d.ids(m));
@@ -243,11 +331,23 @@ impl Program {
         self.statics.iter_mut().for_each(|d| d.ids(m));
         named(&mut self.bound, m, BoundDecl::ids);
     }
+
+    /// The kernel terms of the program's logical declarations, which a
+    /// library's store keeps ([`crate::shared`]).
+    pub fn shared(&self) -> impl Iterator<Item = &SharedTerm> {
+        let bound = self.bound.iter().filter_map(|(_, d)| match d {
+            BoundDecl::Inductive { d } => Some(d),
+            BoundDecl::Trait { .. } => None,
+        });
+        let inductives = self.inductives.iter().chain(bound);
+        let definitions = self.definitions.iter().flat_map(|d| [&d.r#type, &d.value]);
+        inductives.flat_map(Inductive::terms).chain(definitions)
+    }
 }
 
 impl BoundDecl {
     /// Every term and shape id of the library's declaration; an
-    /// inductive's is trees.
+    /// inductive has none ([`Program::ids`]).
     pub fn ids(&mut self, m: &mut dyn Ids) {
         match self {
             BoundDecl::Trait { d } => d.ids(m),

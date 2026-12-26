@@ -137,8 +137,39 @@ def prevEnd : P Nat := do
   let s ← get
   return if s.pos == 0 then 0 else s.toks[s.pos - 1]!.stop
 
+/-- The index of the token that closes the bracket at the token `i`. A closer
+pairs with the nearest open bracket of its kind; the brackets left open
+inside it have no pair. -/
+def closerOf (toks : Array Tok) (i : Nat) : Option Nat := Id.run do
+  let mut opened : List (Nat × String) := []
+  for j in [0:toks.size] do
+    let kind := toks[j]!.kind
+    if ["LParen", "LBracket", "LBrace"].contains kind then
+      opened := (j, kind) :: opened
+    let opener := match kind with
+      | "RParen" => "LParen"
+      | "RBracket" => "LBracket"
+      | "RBrace" => "LBrace"
+      | _ => ""
+    match opened.dropWhile (·.2 != opener) with
+    | (k, _) :: rest =>
+      if k == i then return some j
+      opened := rest
+    | [] => pure ()
+  return none
+
 def setNoStruct (b : Bool) : P Unit := modify fun s => { s with noStruct := b }
 def noStruct : P Bool := return (← get).noStruct
+
+/-- Whether the current token is the word that begins a closure's `needs(..)`
+(`syntax.closure.needs`): the body's `{` follows the list, and is not the one
+that begins the block of a `match` or an `if`. -/
+def atClosureNeeds : P Bool := do
+  if (← noStruct) || !(← atWord 0 "needs") || (← nth 1) != "LParen" then return false
+  let s ← get
+  match closerOf s.toks (s.pos + 1) with
+  | some close => return s.toks[close + 1]!.kind == "LBrace"
+  | none => return false
 
 /-- Inside brackets of their own, `{` after a path is a struct literal, `as`
 a cast and `by` a proof slot again. What was in force before. -/
@@ -426,6 +457,9 @@ def forms : List (String × String × Args) :=
   [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
    ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
    ("assume", "AssumeExpr", .exprs 1 1), ("decide", "DecideExpr", .exprs 1 1),
+   ("classical", "ClassicalExpr", .exprs 1 1),
+   -- counted where the names are resolved (`logic.strategy.names`)
+   ("names", "NamesExpr", .exprs 0 1000000000),
    ("cfg", "CfgExpr", .predicate),
    ("abort", "AbortExpr", .none), ("debug", "DebugExpr", .format),
    ("assert", "AssertExpr", .exprs 1 2), ("assert_eq", "AssertEqExpr", .exprs 2 3),
@@ -491,18 +525,6 @@ def cfgArguments (text : ByteArray) : Bool :=
     let j := if kind j == "Comma" then j + 1 else j
     kind j == "Eof"
 
-
-/-- Whether the proof after `by` starts with the name of a procedure,
-`compute` or `linear` (`logic.prove`). -/
-def atProcedure : P Bool := do
-  return (← atWord 0 "compute") || (← atWord 0 "linear")
-
-/-- A proof that is a procedure's name alone, one word with nothing after
-it, is a `ComputeProof`. -/
-def procedure (named : Bool) (start : Nat) (proof : Nat) : P Unit := do
-  if named && (← get).pos == start + 1 then
-    let p ← openBefore proof
-    discard <| close p "ComputeProof"
 
 mutual
 
@@ -587,7 +609,8 @@ partial def moduleRest : P Unit := do
   if ← at_ "LBrace" then discard itemList else expect "Semi"
 
 /-- `#[...]`: its contents are kept as tokens, but for the measure of
-`#[decreases(e)]`. -/
+`#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+`#[repr(align(e))]`. -/
 partial def attr : P Unit := do
   let m ← openN
   bump
@@ -598,6 +621,23 @@ partial def attr : P Unit := do
     bumpN 2
     expr
     expect "RParen"
+  -- `#[repr(align(e))]`: a const argument, an expression of the struct's
+  -- const parameters (layout.repr.align)
+  if (← atWord 0 "repr") && (← nth 1) == "LParen" && (← atWord 2 "align") && (← nth 3) == "LParen" then
+    bumpN 2
+    let align ← openN
+    bumpN 2
+    expr
+    expect "RParen"
+    discard <| close align "ReprAlign"
+  -- `#[decidable(p)]`: `p` names a function (logic.decide.fn.proof).
+  if ← atWord 0 "decidable" then
+    let d ← openN
+    bump
+    if ← eat "LParen" then
+      expr
+      expect "RParen"
+    discard <| close d "Decidable"
   let mut depth := 1
   while depth > 0 do
     match ← nth 0 with
@@ -1239,7 +1279,11 @@ partial def pat : P Nat := do
     if ← atPatStart then discard pat else expected
     close m "BindPat"
   else
-    if !(← eat "Ident") then
+    -- one name for the proof, or `(h1, .., hn)`, one for each part
+    -- (`logic.prop.match.parts`)
+    if (← at_ "LParen") && (← nth 1) != "RParen" then
+      listHere "RParen" (atAny ["Ident", "Underscore"]) bump
+    else if !(← eat "Ident") then
       if !(← eat "Underscore") then expected
     close m "WitnessPat"
 
@@ -1482,15 +1526,11 @@ partial def bySuffix (target : Nat) (ends : Bool) : P Nat := do
     fail PROOF_ENDS (← tok 0).start
   return done
 
-/-- The proof after a `by` (`ops.by`): a postfix expression, `_`, `compute`
-or `linear`. A `prove!` that is the proof takes no `by` (`ops.by.where`). -/
+/-- The proof or strategy after a `by` (`ops.by`): `_` or a postfix
+expression. A `prove!` that is the proof takes no `by` (`ops.by.where`). -/
 partial def proofAfterBy : P Unit := do
   if ← atAny ["Minus", "Bang", "Star", "Amp", "DotDot", "DotDotEq", "Move", "Pipe"] then expected
-  else
-    let start := (← get).pos
-    let named ← atProcedure
-    let proof ← withOuterBy postfixExpr
-    procedure named start proof
+  else discard <| withOuterBy postfixExpr
 
 /-- A rewrite's proof after its right side (`logic.rewrite.by`): `by p`, or
 nothing for a hole. `using` there is a spelling Proverb no longer has. -/
@@ -1781,10 +1821,7 @@ partial def atom : P Nat := do
     -- `by`, leaves the `by` after it to that construct
     if !(← outerBy) && (← atWord 0 "by") then
       bump
-      let start := (← get).pos
-      let named ← atProcedure
-      let witness ← exprBp 0
-      procedure named start witness
+      discard <| exprBp 0
     close m "ProveExpr"
   | _ => abandon; expected
 
@@ -1965,11 +2002,16 @@ partial def matchArms : P Unit := do
       if !(← at_ "RBrace") && !blockLike && (← atPatStart) then fail EXPECTED (← prevEnd)
   leaveBrackets ns
 
-/-- `move |x, y: T| -> R body` -/
+/-- `move |x, y: T| -> R body`, or `|x| needs(&A) { .. }` -/
 partial def closure : P Unit := do
   discard <| eat "Move"
   if ← at_ "Pipe" then closureParams else expected
   if ← eat "Arrow" then discard tyNoArrow
+  if ← atClosureNeeds then
+    contract
+    if ← at_ "LBrace" then
+      discard block
+      return
   expr
 
 partial def closureParams : P Unit := do

@@ -8,7 +8,8 @@ use crate::{Function, Program, Result};
 use std::collections::HashSet;
 
 /// Shared immutable environment for a checked revision. Building this
-/// index computes specialization constraints, but lowers no instances.
+/// index lowers no instances. Which functions must be specialized is found
+/// as they are met.
 pub struct Erasure<'p> {
     pub(super) cx: Cx<'p>,
     policy: Specialization,
@@ -31,43 +32,21 @@ pub struct LocalBody<'e, 'p> {
 /// in this revision. Its method addresses are resolved by the collector.
 pub enum DataRef<'a> {
     Static(&'a str),
-    Members(&'a c::Bound, &'a c::Ty),
+    /// A member table, with the type's evidence for the bound's trait.
+    Members(&'a c::Bound, &'a c::Ty, &'a [c::Ev]),
     Record(&'a c::Ty),
-}
-
-/// A proof-only generic does not prevent object emission. A length
-/// binder used by the ABI does: its declaration has been checked, but
-/// it has no concrete layout until a caller supplies the length.
-fn has_open_length(sig: &c::FnSig) -> bool {
-    if sig.generic.is_empty() {
-        return false;
-    }
-    let open = |ty| {
-        super::ty::any_component(ty, &|u| {
-            matches!(u, c::Ty::Array { len: c::Len::Param { name }, .. }
-                if sig.generic.iter().any(|(x, _)| x == name))
-        })
-    };
-    sig.params.iter().any(|(_, (_, t))| open(t))
-        || match &sig.ret {
-            c::FnResult::Owned { ty } => open(ty),
-            c::FnResult::Places { components } => components.iter().any(|(_, t)| open(t)),
-        }
 }
 
 impl Instance {
     pub(super) fn root(name: &str, sig: &c::FnSig) -> Option<Self> {
-        if sig.erased
-            || sig.intrinsic.is_some()
-            || !sig.type_params.is_empty()
-            || has_open_length(sig)
-        {
+        if sig.erased || sig.intrinsic.is_some() || !sig.type_params.is_empty() {
             return None;
         }
         Some(Self {
             name: name.into(),
             types: vec![],
             key: InstanceKey::root(name),
+            evidence: vec![],
         })
     }
 }
@@ -78,12 +57,13 @@ impl<'p> Erasure<'p> {
         target: proverb_target::Target,
         policy: Specialization,
     ) -> Result<Self> {
-        Self::prepare(checked, target, policy, None).map(|(plan, _)| plan)
+        Self::prepare(checked, target, policy, None, true).map(|(plan, _)| plan)
     }
 
     /// Live checking supplies changes only under an unchanged declaration
     /// environment. Return names whose sharing constraints changed,
-    /// including unedited callers that depend on a shared callee.
+    /// including unedited callers that depend on a shared callee. A
+    /// `projected` plan serves one revision and is not kept for the next.
     pub(super) fn prepare(
         checked: &Checked13<'p>,
         target: proverb_target::Target,
@@ -93,6 +73,7 @@ impl<'p> Erasure<'p> {
             super::functions::Rows,
             &c::check::Changes,
         )>,
+        projected: bool,
     ) -> Result<(Self, HashSet<String>)> {
         if checked
             .program
@@ -101,6 +82,11 @@ impl<'p> Erasure<'p> {
         {
             return Err(unsupported(
                 "a program checked for a different pointer width",
+            ));
+        }
+        if checked.program.scalar_align != target.scalar_align {
+            return Err(unsupported(
+                "a program checked for a different alignment of scalars",
             ));
         }
         let (prior, rows) = match prior {
@@ -115,9 +101,11 @@ impl<'p> Erasure<'p> {
         if policy != Specialization::AlwaysSpecialize {
             cx.constraints = if let Some((mut graph, edits)) = prior {
                 changed = graph.update(&cx, edits.bodies.iter().map(String::as_str));
-                graph
+                super::Sharing::Complete(graph)
+            } else if projected {
+                super::Sharing::Projected(Default::default())
             } else {
-                body::Constraints::new(&cx)
+                super::Sharing::Complete(body::Constraints::new(&cx))
             };
         }
         Ok((Self { cx, policy }, changed))
@@ -220,8 +208,8 @@ impl<'e, 'p> LocalBody<'e, 'p> {
         self.body.slots.data.iter().map(|data| match data {
             body::Data::Static(name) => DataRef::Static(name),
             body::Data::Table(k) => match &self.body.slots.tables[*k] {
-                (Table::Members(b), t) => DataRef::Members(b, t),
-                (Table::Record, t) => DataRef::Record(t),
+                (Table::Members(b), t, e) => DataRef::Members(b, t, e),
+                (Table::Record, t, _) => DataRef::Record(t),
             },
         })
     }
@@ -259,7 +247,7 @@ impl DataKey {
         // Use the Core tree encoding, including terms inside types. Keep
         // the revision immutable. The batch linker compares bounds in one
         // store directly and computes this encoding once per linked table.
-        let mut local = c::new_store();
+        let mut local = proverb_store::terms::Store::new();
         let mut bound = bound.clone();
         bound.ids(&mut c::ids::Moved::new(st, &mut local));
         let bound = c::terms::with_store(&mut local, || serde_json::to_vec(&bound))
@@ -299,17 +287,17 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
         match self.item {
             DataRef::Static(name) => Ok(DataKey::Static(name.into())),
             DataRef::Record(t) => Ok(DataKey::Record(cx.rty(t)?)),
-            DataRef::Members(bound, t) => DataKey::members(cx.st, cx.rty(t)?, bound),
+            DataRef::Members(bound, t, _) => DataKey::members(cx.st, cx.rty(t)?, bound),
         }
     }
 
     pub fn lower(&self) -> Result<LocalData<'e, 'p>> {
         let cx = &self.plan.cx;
         let recipe = match self.item {
-            DataRef::Static(name) => super::data::source(&cx.statics[cx.static_ids[name]])?,
-            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, cx.rty(t)?)?,
-            DataRef::Members(bound, t) => {
-                super::data::table(cx, &Table::Members(bound.clone()), t, cx.rty(t)?)?
+            DataRef::Static(name) => super::data::source(cx, &cx.statics[cx.static_ids[name]])?,
+            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, &[], cx.rty(t)?)?,
+            DataRef::Members(bound, t, e) => {
+                super::data::table(cx, &Table::Members(bound.clone()), t, e, cx.rty(t)?)?
             }
         };
         Ok(LocalData {
@@ -380,7 +368,7 @@ mod tests {
             [1; 32]
         );
         let tuple = InstanceKey::SharedTupleGlue(3);
-        let named = InstanceKey::SharedNamedGlue("tuple 3".into());
+        let named = InstanceKey::SharedNamedGlue("tuple 3".into(), vec![]);
         assert_eq!(tuple.scheduling_key(plan), tuple.symbol());
         assert_ne!(tuple.scheduling_key(plan), named.scheduling_key(plan));
     }
@@ -395,7 +383,7 @@ mod tests {
             InstanceKey::root("$drop.none")
         );
         assert_ne!(
-            InstanceKey::SharedNamedGlue("tuple 3".into()),
+            InstanceKey::SharedNamedGlue("tuple 3".into(), vec![]),
             InstanceKey::SharedTupleGlue(3)
         );
     }

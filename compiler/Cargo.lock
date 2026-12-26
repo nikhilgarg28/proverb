@@ -1020,7 +1020,7 @@ dependencies = [
  "num-traits",
  "proverb-layered",
  "proverb-store",
- "proverb-unify",
+ "proverb-target",
  "proverb-work",
  "serde",
  "serde_json",
@@ -1080,6 +1080,7 @@ dependencies = [
  "blake3",
  "num-bigint",
  "num-traits",
+ "postcard",
  "proverb-core",
  "proverb-resolve",
  "proverb-store",
@@ -1135,6 +1136,7 @@ dependencies = [
 name = "proverb-resolve"
 version = "0.0.0"
 dependencies = [
+ "postcard",
  "proverb-std",
  "proverb-syntax",
  "proverb-target",
@@ -1154,6 +1156,7 @@ dependencies = [
 name = "proverb-store"
 version = "0.0.0"
 dependencies = [
+ "hashbrown 0.17.2",
  "memmap2",
 ]
 
@@ -1204,11 +1207,13 @@ dependencies = [
  "proverb-elab",
  "proverb-erase",
  "proverb-resolve",
+ "proverb-store",
  "proverb-syntax",
  "proverb-sysroot",
  "proverb-target",
  "proverb-types",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1239,6 +1244,9 @@ dependencies = [
 [[package]]
 name = "proverb-unify"
 version = "0.0.0"
+dependencies = [
+ "proverb-work",
+]
 
 [[package]]
 name = "proverb-work"

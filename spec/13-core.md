@@ -240,7 +240,8 @@ what the components hold for a tuple of scopes
 
 r[core.syntax.decls]
 `D` holds the declarations of a program: structs, enums and unions;
-functions and trusted declarations; logic functions and logical types;
+functions and trusted declarations; logic functions, logical types and
+declared propositions;
 traits, each with its members' declarations; implementations, each
 naming the trait, the type and the function or term for each member;
 and statics. The kernel admits the logical types and definitions in
@@ -263,14 +264,18 @@ r[core.check.bound]
 Some declarations of the prelude have a readable declaration in `std`,
 bound to the prelude's by language item: the logical types `List`
 (language item `list`, the twin of array and slice contents) and `Asset`
-(`asset`), the trait `Charter` (`charter`) with its interface, and the
+(`asset`), the proposition `Or` (`or`, the twin of the prelude's
+disjunction), the trait `Charter` (`charter`) with its interface, and the
 trusted share rules (`share.create` and the others). `D` records each such
 declaration, as written, with the name of the prelude declaration it is
 bound to. Each must be the prelude's declaration of that name, or the
 program is rejected at it. "Be" means the same terms, compared as written:
 binders are by position, so the names of bound variables do not matter,
-and universe levels, constructor names and their order must match. A
-logical type has the same parameters, type and constructors; a trusted
+and universe levels, constructor names and their order must match, except
+that a proposition's arms are the prelude's constructors by position. A
+logical type has the same parameters, type and constructors; a proposition
+has the same parameters and, arm by arm, the same witnesses and condition;
+a trusted
 rule has the same signature, its logical arguments, `needs` and `gives`
 renamed in order; a trait has the same interface, parameters, indices,
 associated types, supertraits and members. Every use names the prelude's
@@ -332,6 +337,9 @@ c ::= t                 whole: t is a term of type Snap T describing the value
 
 `G` also records each hold in force: its name, the place or the accessor
 arguments it holds, and the mode ([core.check.hold](#checking-statements)).
+For a hold a scope was entered through it records the `exit` function and
+its key, and whether that function has been called
+([core.check.enter.pinned](#checking-statements)).
 
 A place is *whole* when its content is a term.
 
@@ -585,9 +593,12 @@ A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range
 leaves `r` whole. Afterwards the content of `r` is its old content with the
 part replaced by the fresh variable `v`: `t{f := v}` for a field,
 `t.update(i, v)` for an element at `i`, `t.splice(lo, hi, v)` for a range,
-composed along the path. Where, at any level of the path, the field the
-path goes through is mentioned by the type of a sibling field at that
-level, the part is not passed so: the struct at that level is opened first
+composed along the path. For a range that covers an array
+([core.check.element](#checking-statements)) and is the whole of `q`, `v`
+has type `Snap [T; n]` and replaces that array's content, and the final
+content of the argument is the content the range has at `v`. Where, at any
+level of the path, the field the path goes through is mentioned by the type
+of a sibling field at that level, the part is not passed so: the struct at that level is opened first
 ([values.open.dependent](03-values-and-places.md)). Facts stated before the
 call keep their meaning: they mention the old content, which is the version
 they are about ([core.ctx.read](#contexts)), and nothing about the new
@@ -609,8 +620,11 @@ An element place `p[o; t]` needs `p` of type `[T; n]` or `[T]` and
 `t : @(o < len)`, where `len` is `n` for an array and the length of `p`'s
 content for a slice. Its content is the element of `p`'s content at `o`. A
 range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`; its type is
-`[T]` and its content is the subsequence from `o1` to `o2`. An element or
-range place is copied, passed or held by `&` or `&mut`, or branched on by
+`[T]` and its content is the subsequence from `o1` to `o2`. A range
+*covers* an array when the content term of `o1` is the literal 0 and that of
+`o2` is the literal `n` or the const parameter `n`. Neither term is computed
+further, and no proof is used. The content of a range that covers `p` is the
+element list of `p`'s content itself. An element or range place is copied, passed or held by `&` or `&mut`, or branched on by
 `case &` or `case &mut`. It is never the operand of `move`, the target of
 `:=`, opened by `unpack`, or the place of a `take` or `put`. Its whole
 changes only by [core.check.call.part](#checking-statements) or
@@ -686,7 +700,8 @@ path `p` from the binding to the end of the alias's block; an alias of an
 accessor's result is a hold of the accessor call. Each index in the path is
 an immutable temporary that elaboration evaluated at the binding, so a
 later change to the variables the index was computed from does not change
-the place.
+the place. An alias of a range that covers an array is a hold of the array, and each use of the alias as a slice is the range of
+the held name that covers it.
 
 r[core.check.release]
 `release x -> (zs)` ends the parent hold `x` and all its yielded names;
@@ -701,14 +716,14 @@ retained remainder and establishes the parents' types and invariants as
 its yielded content; each mutable result supplies its final content.
 Only then are the `gives` entries mentioning `final` bound to `zs`, with
 those component contents and argument variables substituted. A single
-component cannot release the parent or establish its final facts. No
-permission pinned to `x` remains in `L`
+component cannot release the parent or establish its final facts. A hold
+that was entered has been exited
 ([core.check.enter.pinned](#checking-statements)).
 
 r[core.check.hold.exit]
 At a `return`, no hold is in force, except as
-[core.check.accessor.pass](#checking-statements) allows. The holds in force
-are part of the state that must agree across the jumps to one join point
+[core.check.accessor.pass](#checking-statements) allows. The holds in force,
+with everything `G` records of each, are part of the state that must agree across the jumps to one join point
 and the `continue`s of one loop ([core.check.join](#checking-statements)):
 a hold may span a merge or an iteration, and is released on every path.
 
@@ -759,29 +774,30 @@ on the component places of the hold `x`; `v` is the tuple of their results
 and `ys` the tuple of their keys, the tuple of what they hold, and the
 facts each component's `enter` gives, in order, which together are the
 tuple's `entered` ([gen.scope.tuple](07-generics.md)). Its `exit`
-is checked as each component's `exit`, in reverse order, with the
-component of what is held. What a tuple scope holds is pinned to `x` as one permission
-(`core.check.enter.pinned`). When types are known, elaboration may emit
+is checked as each component's `exit`, in reverse order, each with the
+component of the permission it is passed. When types are known, elaboration may emit
 the components' enters and exits directly, which this rule makes
 equivalent. A `using` head that mixes `Scope` and `ScopeMut` is no tuple
 scope, and is always emitted that way: one hold for each component, then
 one entry through each hold.
 
 r[core.check.enter.pinned]
-The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
-by `&` or `&mut`. It is passed by value, moved or, where its type is `Copy`, copied, only
-to the function the same implementation names for `exit`, called with `&x`, or `&mut x` where
-the entry was exclusive, and that is the only way a function implementing `exit` of `Scope`
-or `ScopeMut` is called. It is never an argument of
-a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
-place. `release x` requires that it has been passed to `exit`.
+An entry records in the hold `x` the function the same implementation names
+for `exit`, at the key that `enter` returned. A function implementing
+`exit` of `Scope` or `ScopeMut` is called only as `exit(&x, o)`, or
+`exit(&mut x, o)` where the entry was exclusive, for a hold `x` that was
+entered and has not been exited, and only when it is the function that `x`
+recorded, at the same key. `o` is passed by value, moved or, where its type
+is `Copy`, copied, so its type is the permission `Held` at that key
+([core.check.call](#checking-statements)). The call marks `x` as exited, and
+`release x` requires that.
 
-The rule is stricter than "the permission is back before the scope ends".
-A helper that takes it by value and gives it back is rejected; a helper
-that borrows it is accepted. That is deliberate: the checker never follows
-the permission through calls, fields or other values, and `exit` is the
-only function that can consume it. The core does not know what the
-permission is; for a lifetime scope it is `Alive(k)`
+The permission that `enter` gives is otherwise an ordinary value: it may be
+moved, stored, joined and passed to calls. The core does not require that
+`exit` is passed the very permission that `enter` gave. `Held` is
+`Fungible` for every scope ([ops.using](06-operations.md)), so no contract
+can tell two permissions of its type apart. The core does not know what the
+permission is; for a lending scope it is `Alive(k)`
 ([ops.using.deed](06-operations.md)).
 
 r[core.check.case]
@@ -874,7 +890,8 @@ bound by a hold of a place or an accessor call so rooted, or in storage
 reached through a permission held by `&` or `&mut`. A `&mut` result needs a
 `&mut` root, and a static is never one. A local, including a by-value
 parameter, is not a root. A trusted declaration has no body, and this rule
-does not apply to it. The rule applies to every yielded component, and two
+does not apply to it. It does apply to a trusted function that has one
+([mod.std.trusted.checked](16-modules.md)). The rule applies to every yielded component, and two
 yielded components of which one is exclusive are apart
 ([fn.accessor.one](04-functions.md)). The
 body additionally proves [fn.accessor.restore](04-functions.md) for the
@@ -1314,8 +1331,8 @@ contract; `acquire` and `release` of each `static mut` give out its
 permission at most once at a time; and each trusted declaration of the
 lifetime library ([life.rules](10-lifetimes.md)) satisfies its contract in
 a model of lifetimes over the ledger, given that a hold lasts until its
-`release` and that the permission a scope's `enter` gives is passed to its
-`exit` before then ([core.check.enter.pinned](#checking-statements)). Among
+`release` and that a scope's `exit` is passed a permission of the type its
+`enter` gave before then ([core.check.enter.pinned](#checking-statements)). Among
 those contracts, *New* and the lending scopes' `enter` must give a lifetime
 distinct from every existing one on each run of the call.
 

@@ -90,7 +90,9 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
     let mut work = Vec::new();
     for d in declarations(reader, sigs, self_param) {
         for g in &d.generics[d.own..] {
-            if let (Some(node), GenericKind::Type) = (g.default, g.kind) {
+            if let Some(node) = g.default
+                && (g.kind == GenericKind::Type || g.counts)
+            {
                 work.push((
                     d.file,
                     d.generics.clone(),
@@ -98,22 +100,25 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
                     d.trait_context.clone(),
                     g.decl,
                     node,
+                    g.kind,
                 ));
             }
         }
     }
     let Sigs {
+        target,
         interner,
         short_heads,
         aliases,
         defaults,
         ..
     } = sigs;
-    for (file, generics, self_ty, trait_context, decl, node) in work {
+    for (file, generics, self_ty, trait_context, decl, node, kind) in work {
         let mut scratch = Vec::new();
-        let ty = Lower {
+        let mut lower = Lower {
             heads: short_heads,
             reader,
+            target: *target,
             interner: &mut *interner,
             file,
             generics: &generics,
@@ -134,8 +139,13 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             short_queries: vec![],
             filled: None,
             equalities: Vec::new(),
-        }
-        .ty(reader.node(file, node));
+        };
+        let node = reader.node(file, node);
+        let ty = if kind == GenericKind::Const {
+            lower.const_argument(node)
+        } else {
+            lower.ty(node)
+        };
         defaults.insert((file, decl), ty);
     }
 }
@@ -167,6 +177,13 @@ fn default_error(
     let text = reader.text(d.file);
     let written = default.text(text);
     match p.kind {
+        GenericKind::Const if p.counts => {
+            let earlier = &d.generics[..index];
+            match crate::count::read(reader, sigs.target, earlier, d.file, default) {
+                Err(crate::count::NoCount::Wrong(d)) => Some(*d),
+                _ => None,
+            }
+        }
         GenericKind::Const => {
             let declared = tree.node(p.decl);
             const_default_error(reader, sigs, d.file, declared, default, written)
@@ -219,6 +236,11 @@ fn default_error(
             let requirement = match failure {
                 RequirementFailure::Copy(_) => "Copy".to_string(),
                 RequirementFailure::Discard(_) => "Discard".to_string(),
+                RequirementFailure::Endless(i) => {
+                    let name = &reader.resolved().world.item(goals[i].interface).name;
+                    let written = format!("`{written}: {name}`");
+                    return Some(crate::founded::endless(&written, default.span()));
+                }
                 RequirementFailure::Bound(i) => {
                     let name = &reader.resolved().world.item(goals[i].interface).name;
                     bound_text(reader, d.file, p, goals[i].interface).unwrap_or(name.clone())
@@ -255,11 +277,16 @@ fn default_error(
 fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
     match types.kind(t) {
         Kind::Param(j) => j == i,
-        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
             types.list(l).iter().any(|&t| mentions(types, t, i))
         }
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => mentions(types, e, i),
-        Kind::Arrow(a, b) => mentions(types, a, i) || mentions(types, b, i),
+        Kind::Associated(_, _, l, own) => types
+            .list(l)
+            .iter()
+            .chain(types.list(own))
+            .any(|&t| mentions(types, t, i)),
+        Kind::Slice(e) | Kind::Lent(e, _) => mentions(types, e, i),
+        Kind::Array(a, b) | Kind::Arrow(a, b) => mentions(types, a, i) || mentions(types, b, i),
         Kind::FnPtr(l, r, _) => {
             types.list(l).iter().any(|&t| mentions(types, t, i)) || mentions(types, r, i)
         }

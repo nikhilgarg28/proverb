@@ -1,7 +1,8 @@
 //! Chapter 13 regressions from the migration off the legacy compiler
 //! (ledger M1-*): each test pairs a recovered behavior with nearby
 //! programs that must still reject. Programs of the frozen legacy corpus
-//! they start from are kept unchanged in `tests/frozen`, one per input id.
+//! they start from are kept in `tests/frozen`, one per input id, as captured
+//! but for proofs that used `rewrite`, which now use strategies (RFC 0120).
 use proverb_testkit::litmus;
 
 #[test]
@@ -32,6 +33,86 @@ fn proof_search_cannot_supply_a_data_argument() {
         if let Some(error) = first {
             assert_eq!(error.code, "P0312", "{}", error.rendered);
         }
+    }
+}
+
+/// Each part of a `&&` fact is known, however deep it stands
+/// (`logic.hole.fact`): `a && b && ..` nests once for each part.
+#[test]
+fn every_part_of_a_long_conjunction_is_known() {
+    let given = "a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool";
+    for (part, known) in [("a", true), ("d", true), ("f", true), ("g", false)] {
+        for fact in [
+            "a && b && c && d && e && f",
+            "a && (b && (c && (d && (e && f))))",
+        ] {
+            let source = format!("logic fn part({given}, h: @({fact})) -> @({part}) {{ _ }}");
+            let report = litmus::report(&source);
+            let codes: Vec<_> = report.all().map(|e| e.code.clone()).collect();
+            assert_eq!(
+                codes,
+                if known { vec![] } else { vec!["P0312"] },
+                "{source}"
+            );
+        }
+    }
+}
+
+/// A tuple's type reads the value of a local that is not a parameter
+/// (`types.tuple.dependent`), so its proof is checked against that value:
+/// a false one is refused, wherever the local was given it. A local with
+/// no value where the tuple is made has none to read.
+#[test]
+fn a_tuple_type_reads_the_value_of_the_local_it_names() {
+    let program = |body: &str| {
+        format!(
+            "fn f(x: u64, y: u64, c: bool, p: @(x === y)) -> u64 {{ {body} low }} fn main() {{}}"
+        )
+    };
+    let pair = "let (low, h): (low: u64, @(low === high)) =";
+    for body in [
+        format!("let high = y; {pair} (x, p);"),
+        format!("let high: u64; {pair} {{ high = y; (x, p) }};"),
+        format!("let high: u64; {pair} {{ let k = x; {{ high = y; (k, p) }} }};"),
+        format!("let high: u64; {pair} {{ high = y; if c {{ (x, p) }} else {{ (y, _) }} }};"),
+    ] {
+        expect_accepted(&program(&body));
+    }
+    for (body, code) in [
+        (format!("let high = 7; {pair} (x, p);"), "P0200"),
+        (format!("let high = 7; {pair} (x, _);"), "P0312"),
+        (
+            format!("let high: u64; {pair} {{ high = 7; (x, _) }};"),
+            "P0312",
+        ),
+        (format!("let mut high = y; {pair} (x, p);"), "P0268"),
+        (format!("let high: u64; {pair} (x, p); high = y;"), "P0310"),
+        (
+            format!(
+                "let high: u64; {pair} if c {{ high = y; (x, p) }} else {{ high = x; (x, _) }};"
+            ),
+            "P0300",
+        ),
+    ] {
+        expect_source_error(&program(&body), code);
+    }
+}
+
+/// A proof written for a tuple's component or a struct's field that proves
+/// something else is a mismatch in the program, as it is for a `let`.
+#[test]
+fn a_component_proved_by_another_fact_is_a_mismatch() {
+    let given = "x: u64, y: u64, z: u64, p: @(x === y)";
+    for program in [
+        format!("fn f({given}) {{ let h: @(x === z) = p; }}"),
+        format!("fn f({given}) {{ let (low, h): (low: u64, @(low === z)) = (x, p); }}"),
+        format!("fn f({given}) -> (low: u64, @(low === z)) {{ (x, p) }}"),
+        format!(
+            "struct S {{ low: u64, z: u64, h: @(low === z) }}
+             fn f({given}) {{ let s = S {{ low: x, z, h: p }}; }}"
+        ),
+    ] {
+        expect_source_error(&format!("{program} fn main() {{}}"), "P0200");
     }
 }
 
@@ -477,14 +558,13 @@ fn logical_requirements_apply_to_defaults_and_nominal_arguments() {
 #[test]
 fn a_decidable_natural_equality_selects_only_its_own_branch() {
     let source = r#"
+use std::proof::Goal;
 logic fn choose(n: Nat) -> Nat { if decide!(n === 0) { 42 } else { n } }
 logic fn zero() -> @(choose(0) === 42) {
-    rewrite choose(0) => (if decide!(0 === 0) { 42 } else { 0 }) by prove!(choose(0) === unfold!(choose(0)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(choose)).check()
 }
 logic fn nonzero() -> @(choose(3) === 3) {
-    rewrite choose(3) => (if decide!(3 === 0) { 42 } else { 3 }) by prove!(choose(3) === unfold!(choose(3)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(choose)).check()
 }
 "#;
     if let Some(e) = litmus::report(source).all().next() {
@@ -550,10 +630,10 @@ fn a_runtime_type_parameter_enters_a_logical_signature_through_its_model() {
     }
     let source = r#"
 use std::logical::ModelOf;
+use std::proof::Goal;
 logic fn f<T>(x: ModelOf<T>) -> ModelOf<T> { x }
 logic fn g(x: u32) -> @(f<u32>(x) === x) {
-    rewrite f<u32>(x) => x by prove!(f<u32>(x) === unfold!(f<u32>(x)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(f)).check()
 }
 struct R { x: u32 }
 logic fn moved(r: ModelOf<R>) -> ModelOf<R> { f<R>(r) }
@@ -678,12 +758,7 @@ fn a_constructed_receiver_can_break_default_dispatch_recursion() {
     for receiver in ["Wrap<T>", "Wrap<Wrap<T>>"] {
         let cycle = source.replace("{ _ }", &format!("{{ helper<{receiver}>(n) }}"));
         let report = litmus::report(&cycle);
-        assert!(
-            report
-                .all()
-                .any(|e| e.message.contains("recursive") || e.message.contains("cycle")),
-            "{receiver}"
-        );
+        assert!(report.all().any(|e| e.code == "P0326"), "{receiver}");
     }
 }
 
@@ -775,33 +850,46 @@ fn permission_step_results_bind_the_evidence_for_the_returned_value() {
     }
 }
 
+/// `a === c` through one middle value (`logic.hole.fact`), each equation
+/// read either way. The step does not chain: through two, only `linear`
+/// proves it, and only for numbers.
 #[test]
-fn equality_chains_require_arithmetic_or_an_explicit_proof() {
+fn equality_goes_through_one_middle_value() {
+    let abstract_type = |source: &str| {
+        source
+            .replace("fn chain", "fn chain<A: Logical + Copy>")
+            .replace(": Nat", ": A")
+    };
     for second in ["b === c", "c === b"] {
-        let source = format!(
-            "logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @(a === b), bc: @({second})) -> @(a === c) {{ _ }}"
+        let one = format!(
+            "logic fn chain(a: Nat, b: Nat, c: Nat, ab: @(a === b), bc: @({second})) -> @(a === c) {{ _ }}"
         );
-        let report = litmus::report(&source);
-        let error = report.all().next().expect("inferred abstract transitivity");
-        assert_eq!(error.code, "P0312", "{}", error.rendered);
-        let arithmetic = source
-            .replace("<A: Logical + Copy>", "")
-            .replace(": A", ": Nat");
-        if let Some(error) = litmus::report(&arithmetic).all().next() {
-            panic!("{}", error.rendered);
+        let two = format!(
+            "logic fn chain(a: Nat, b: Nat, c: Nat, d: Nat, ab: @(a === b), bc: @({second}), cd: @(c === d)) -> @(a === d) {{ _ }}"
+        );
+        for source in [&one, &abstract_type(&one), &two] {
+            if let Some(error) = litmus::report(source).all().next() {
+                panic!("{}", error.rendered);
+            }
         }
+        let report = litmus::report(&abstract_type(&two));
+        let error = report.all().next().expect("a chain of three equations");
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
     }
 }
 
+/// `x === opaque(y)` does not make `opaque(y)` a known value of `x`, to be
+/// put in its place: each goal would then need one middle value and not two.
 #[test]
 fn an_opaque_application_is_not_a_match_pattern() {
-    for (left, right, goal) in [
-        ("a === opaque(b)", "opaque(b) === c", "a === c"),
-        ("b === opaque(a)", "c === b", "c === opaque(a)"),
+    for (facts, goal) in [
+        (["a === opaque(b)", "opaque(b) === c", "c === d"], "a === d"),
+        (["b === opaque(a)", "c === b", "d === c"], "d === opaque(a)"),
     ] {
+        let [first, second, third] = facts;
         let source = format!(
             "logic fn opaque<A: Logical + Copy>(x: A) -> A {{ x }}
-             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @({left}), bc: @({right})) -> @({goal}) {{ _ }}"
+             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, d: A, h: @({first}), i: @({second}), j: @({third})) -> @({goal}) {{ _ }}"
         );
         let report = litmus::report(&source);
         let error = report
@@ -1420,6 +1508,7 @@ fn binding_a_proof_field_keeps_its_record_identity() {
 #[test]
 fn shared_deed_validity_uses_explicit_record_equality() {
     let source = "use std::perm::{Asset, Charter, Share};
+        use std::proof::Goal;
         #[derive(Phantom, !Discard)]
         struct Right<R: ?Discard + Charter> {
             asset: Asset<R>,
@@ -1427,11 +1516,10 @@ fn shared_deed_validity_uses_explicit_record_equality() {
         }
         #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) -> @(R::valid(R::empty())) {
             let eq = right.et;
-            rewrite right.e => R::empty() by eq;
             let valid = Share::validate(&right.owned);
-            _
+            prove!(_) by |g: Goal| g.search(names!())
         }";
-    let implicit = source.replace("rewrite right.e => R::empty() by eq;", "");
+    let implicit = source.replace("let eq = right.et;", "");
     expect_source_error(&implicit, "P0312");
     let missing = source.replace("let valid = Share::validate(&right.owned);", "");
     expect_source_error(&missing, "P0312");
@@ -1479,7 +1567,7 @@ fn shared_tuple_groups_stop_at_generic_parameters() {
     expect_accepted(
         "use std::perm::Fungible;
         impl Fungible for ((), ()) {
-            logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+            fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
         }
         fn take_group<T: Fungible>() needs(&(T, ())) {}
         fn caller() needs(x: &(((), ()), ())) { take_group<((), ())>() #(&x); }",
@@ -1845,6 +1933,67 @@ fn compound_loop_conditions_migrate_to_written_exits() {
     expect_source_error(&stronger, "P0312");
 }
 
+/// Every run-time condition tells its branches what it came to there, and no
+/// more (`logic.facts.flow`): not which operand of an `||` held, nothing of a
+/// place assigned since, and nothing after a loop that a `break` leaves.
+#[test]
+fn a_condition_tells_its_branches_only_what_it_came_to() {
+    for (source, code) in [
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; let mut b = b; while a > 3 || b > 3 { prove!(a > 3); a = 0; b = 0; } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while a > 3 && b > 3 { a = 0; prove!(a > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a = 0; prove!(a > 3 && b > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut b = b; while a > 3 && b > 3 { b = 0; if a == 9 { continue; } prove!(b > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a -= 1; } else { prove!(a <= 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { if a == 9 { break; } a -= 1; } prove!(!(a > 3 && b > 3)); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32) { let mut a = a; while a > 3 { if a == 9 { break; } a -= 1; } prove!(a <= 3); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 0 ==> a <= 3)) { if a > 3 && b > 3 { 1 } else { 0 } }",
+            "P0312",
+        ),
+        ("fn f(a: u32) { if !(a > 3) { prove!(a > 3); } }", "P0312"),
+        (
+            "fn f(a: u32) { if h: a > 3 { } else { prove!(a > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => {}, Some(k) => { prove!(k < n); }, None => {} } }",
+            "P0312",
+        ),
+    ] {
+        expect_source_error(source, code);
+    }
+    for source in [
+        "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 1 ==> a > 3 && b > 3), @(r === 0 ==> !(a > 3 && b > 3))) { if a > 3 && b > 3 { 1 } else { 0 } }",
+        "fn f(a: u32, b: u32, c: u32) -> u32 { if (a > 3 || b > 3) && c > 3 { prove!(a > 3 || b > 3); prove!(c > 3); 1 } else { 0 } }",
+        "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => { prove!(k < n); }, Some(k) => { prove!(k >= n); }, None => {} } }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+}
+
 /// A trait's proof member called through a generic bound states its
 /// declared law at the bound's witness; the law is checked, not assumed
 /// (M1-603).
@@ -2073,6 +2222,36 @@ fn joins_keep_unchanged_fields_and_rebuilt_scrutinees() {
     );
 }
 
+// A short-circuit join states its guard after substituting both element
+// reads. The field projections must still have their record shapes.
+#[test]
+fn indexed_record_fields_survive_short_circuit_joins() {
+    for source in [
+        "struct Parcel { value: u32 }
+         fn f(a: &[Parcel; 2]) -> u32 {
+             if a[0].value != 1 || a[1].value != 2 { return 0; }
+             42
+         }",
+        "struct Cell { value: u32 }
+         struct Row { cell: Cell }
+         fn f(a: &[Row]) -> u32 needs(@(2 <= a.len())) {
+             if a[0].cell.value == 1 && a[1].cell.value == 2 { return 42; }
+             0
+         }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+    expect_source_error(
+        "struct Parcel { value: u32 }
+         fn f(a: &[Parcel]) -> bool needs(@(1 <= a.len())) {
+             a[0].value == 1 && a[1].value == 2
+         }",
+        "P0312",
+    );
+}
+
 /// The place an accessor yields is a place: a field of it is borrowed and
 /// matched, and the accessor's hold lasts for the whole match, released
 /// before each exit from its arms (`elab.accessor-extent`, M1-203).
@@ -2180,10 +2359,10 @@ fn a_logic_if_proves_by_cases_on_its_condition() {
 /// (`logic.prove`).
 #[test]
 fn a_proof_block_after_by_proves_the_stated_proposition() {
-    let decl = "logic fn same(a: Nat, b: Nat) -> Prop { a === b }\n";
+    let decl = "use std::proof::Goal;\nlogic fn same(a: Nat, b: Nat) -> Prop { a === b }\n";
     let accepted = [
         "fn f(x: u32) -> u32 { prove(x === x) by { _ }; x }",
-        "fn f(x: u32) -> u32 { prove(same(x, x)) by { rewrite same(x, x) => (x === x) by prove!(same(x, x) === unfold!(same(x, x))); _ }; x }",
+        "fn f(x: u32) -> u32 { prove(same(x, x)) by { prove!(_) by |g: Goal| g.open(names!(same)).check() }; x }",
     ];
     for body in accepted {
         let source = format!("{decl}{body}");
@@ -2283,7 +2462,7 @@ fn a_named_arm_keeps_the_value_it_was_written_about() {
 fn a_proof_closure_parameter_takes_the_binder_type() {
     for source in [
         "logic fn self_eq<A: Logical + Copy>() -> @(forall |x: A| x === x) { |x| _ }",
-        "logic fn flip() -> @(forall |x: Nat, y: Nat| x === y ==> y === x) { |x, y, h| { rewrite x => y by h; _ } }",
+        "logic fn flip() -> @(forall |x: Nat, y: Nat| x === y ==> y === x) { |x, y, h| _ }",
         "logic fn models<T: ?Discard>() -> @(forall |x: ModelOf<T>| x === x) { |x| _ }\n\
          fn same<T: Copy>(x: T) -> (r: T) gives(@(x === r)) { let all = models<T>(); prove(x === x) by all(x); x }",
     ] {
@@ -2473,7 +2652,7 @@ fn a_match_on_a_parameter_unfolds_as_written() {
         #[derive(Copy)] enum Maybe { Nothing, Value(u32) }\n\
         logic fn get(x: ModelOf<Maybe>, o: Nat) -> Nat { match x { Maybe::Nothing => o, Maybe::Value(n) => n } }\n";
     let accepted = format!(
-        "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => n }}) by prove!(get(x, o) === unfold!(get(x, o))); o }}"
+        "{decl}fn f(x: Maybe, o: u32) -> u32 {{ let e: @(get(x, o) === match x {{ Maybe::Nothing => o, Maybe::Value(n) => n }}) = prove!(get(x, o) === unfold!(get(x, o))); o }}"
     );
     if let Some(error) = litmus::report(&accepted).all().next() {
         panic!("{accepted}\n{}", error.rendered);
@@ -2481,7 +2660,7 @@ fn a_match_on_a_parameter_unfolds_as_written() {
     // another match than the body
     expect_source_error(
         &format!(
-            "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => o }}) by prove!(get(x, o) === unfold!(get(x, o))); o }}"
+            "{decl}fn f(x: Maybe, o: u32) -> u32 {{ let e: @(get(x, o) === match x {{ Maybe::Nothing => o, Maybe::Value(n) => o }}) = prove!(get(x, o) === unfold!(get(x, o))); o }}"
         ),
         "P0200",
     );
@@ -2491,8 +2670,9 @@ fn a_match_on_a_parameter_unfolds_as_written() {
 /// branch gives, as for `let h = if ..` (`logic.kept`, M1-610).
 #[test]
 fn a_proof_block_ending_in_an_if_takes_each_branch() {
-    let decl = "logic fn model(n: Nat) -> Nat { n }\n\
-        fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n by prove!(model(n) === unfold!(model(n))); n }\n";
+    let decl = "use std::proof::Goal;\n\
+        logic fn model(n: Nat) -> Nat { n }\n\
+        fn learn(n: u32) -> u32 gives(@(model(n) === n)) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n }\n";
     let accepted = format!(
         "{decl}fn f(n: u32, b: bool) -> u32 {{ let h = {{ let a = learn(n); if b {{ let y = learn(n); prove(model(n) === n) }} else {{ prove(model(n) === n) }} }}; prove(model(n) === n) by h; n }}"
     );
@@ -2623,7 +2803,7 @@ fn logical_values_and_proof_blocks_in_bodies() {
         ),
         "P0312",
     );
-    let learn = "logic fn model(n: Nat) -> Nat { n } fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n by prove!(model(n) === unfold!(model(n))); n }";
+    let learn = "use std::proof::Goal; logic fn model(n: Nat) -> Nat { n } fn learn(n: u32) -> u32 gives(@(model(n) === n)) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n }";
     expect_accepted(&format!(
         "{learn} fn f(n: u32) -> u32 {{ {{ let y = learn(n); prove(model(n) === n) }}; n }}"
     ));
@@ -2872,6 +3052,652 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
     }
 }
 
+/// `gen.std.pointer`: `==` of two pointers is about their addresses, so no
+/// proof may take it for `===`, which also says that they belong to the same
+/// allocation. `===` itself is about the whole pointer.
+#[test]
+fn equal_addresses_are_not_the_same_pointer() {
+    let of = |needs: &str, gives: &str| {
+        format!(
+            "fn f<T>(a: Ptr<T>, b: Ptr<T>) -> bool needs(@({needs})) gives(@({gives})) {{ true }}"
+        )
+    };
+    expect_source_error(&of("a == b", "a === b"), "P0300");
+    expect_source_error(&of("a !== b", "a != b"), "P0300");
+    expect_accepted(&of("a === b", "a.loc() === b.loc()"));
+    expect_source_error(&of("a.loc() === b.loc()", "a !== b"), "P0312");
+}
+
+/// A call that borrows one field of a struct can take a proof field of the
+/// same struct: its proposition is about what the struct holds now. A proof
+/// read before the struct was replaced is not about the new one.
+#[test]
+fn a_proof_field_is_passed_beside_a_borrow_of_its_struct() {
+    let make = |body: &str| {
+        format!(
+            "use std::perm::{{Asset, Charter, Share}};\n\
+             #[derive(Phantom, !Discard)]\n\
+             struct Right<R: ?Discard + Charter, asset: Asset<R>> {{\n\
+                 e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,\n\
+             }}\n\
+             #[attr(Erase)] fn change<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>) {{}}\n\
+             #[attr(Erase)] fn read<R: ?Discard + Charter, key: Asset<R>, e: R>(\n\
+                 loan: &mut Share<R, key, e>\n\
+             ) -> @(0 === 0) needs(h: @(e === R::empty())) {{ _ }}\n\
+             #[attr(Erase)] fn f<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>)\n\
+                 -> @(0 === 0) {{\n{body}\n}}"
+        )
+    };
+    expect_accepted(&make("read(&mut right.owned) # (right.et)"));
+    expect_accepted(&make("let p = right.et; read(&mut right.owned) # (p)"));
+    expect_accepted(&make(
+        "change(&mut right); read(&mut right.owned) # (right.et)",
+    ));
+    expect_source_error(
+        &make("let p = right.et; change(&mut right); read(&mut right.owned) # (p)"),
+        "P0200",
+    );
+}
+
+#[test]
+fn logical_law_and_caller_share_the_models_equivalence() {
+    let source = r#"
+        use std::logical::{Equiv, PartialEquiv, ModelOf};
+        trait Relation: Equiv where ModelOf<Self>: PartialEquiv {
+            logic fn related(a: Self, b: Self) -> Prop;
+            logic fn sound(a: Self, b: Self, h: @(Self::related(a,b))) -> @(a == b);
+        }
+        impl Relation for Nat {
+            logic fn related(a: Nat, b: Nat) -> Prop { a === b }
+            logic fn sound(a: Nat, b: Nat, h: @(<Nat as Relation>::related(a,b))) -> @(a == b) {
+                rewrite <Nat as Relation>::related(a,b) => unfold!(<Nat as Relation>::related(a,b));
+                _
+            }
+        }
+        logic fn use_law<T: Relation + Copy>(a: T, b: T, h: @(T::related(a,b))) -> @(a == b) {
+            T::sound(a,b,h)
+        }
+    "#;
+    expect_accepted(source);
+    let false_law = source.replace("{ a === b }", "{ a === a }");
+    let report = litmus::report(&false_law);
+    let error = report.all().next().expect("accepted a false law");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+}
+
+#[test]
+fn total_order_proves_equivalence_without_assuming_identity() {
+    let source = include_str!("../../elab/tests/logical-order-client.prvb");
+    expect_accepted(source);
+    for invalid in [
+        source.replace("    a == b\n", "    a === b\n"),
+        source.replace("h: @(a <= b)", "h: @(b <= a)"),
+        source.replace("Ordering::Less\n", "Ordering::Greater\n"),
+    ] {
+        assert_ne!(invalid, source);
+        let report = litmus::report(&invalid);
+        let error = report
+            .all()
+            .next()
+            .expect("accepted an invalid order claim");
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
+    }
+}
+
+#[test]
+fn tuple_order_requires_evidence_for_the_reverse_direction() {
+    expect_accepted(include_str!("../../elab/tests/tuple-logical-order.prvb"));
+    let report = litmus::report(
+        r#"
+        use std::logical::TotalOrder;
+        logic fn reverse(a: (Nat, Nat), b: (Nat, Nat),
+            ab: @(<(Nat, Nat) as TotalOrder>::le(a, b)))
+            -> @(<(Nat, Nat) as TotalOrder>::le(b, a)) { _ }
+    "#,
+    );
+    let error = report.all().next().expect("reversed an arbitrary order");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+}
+
+#[test]
+fn structural_order_has_a_nominal_receiver_and_checked_laws() {
+    let source = include_str!("../../elab/tests/structural-order.prvb");
+    expect_accepted(source);
+    // The original proof no longer has the direction this relation requires.
+    expect_source_error(
+        &source.replace("::le(a.value, b.value)", "::le(b.value, a.value)"),
+        "P0312",
+    );
+    // Sharing the declaration of Tagged does not give the runtime
+    // constructor access to the structural model's member bodies.
+    let carrier = r#"
+impl<T: ?Discard + PartialEq + Eq> Tagged<T> {
+    logic fn trespass(a: ModelOf<Tagged<T>>) -> Prop {
+        unfold!(<ModelOf<Tagged<T>> as TotalOrder>::le(a, a))
+    }
+}
+"#;
+    expect_source_error(&format!("{source}{carrier}"), "P0250");
+}
+
+#[test]
+fn nested_matches_refine_the_remaining_proof_parameters() {
+    let source = r#"
+#[derive(Logical, Copy)]
+enum Bit { Zero, One }
+logic fn keep(a: Bit, b: Bit, h: @(a === b)) -> @(a === b) {
+    match a {
+        Bit::Zero => match b {
+            Bit::Zero => h,
+            Bit::One => h,
+        },
+        Bit::One => match b {
+            Bit::Zero => h,
+            Bit::One => h,
+        },
+    }
+}
+"#;
+    expect_accepted(source);
+    expect_source_error(&source.replace("h: @(a === b)", "h: @(a === a)"), "P0312");
+
+    // Field binders move both the premises and the earlier constructor
+    // arguments when the third parameter is scrutinized.
+    let fields = r#"
+#[derive(Logical, Copy)]
+enum Cell { Empty, Item(Nat) }
+logic fn preserve(a: Cell, b: Cell, c: Cell, h: @(a === b && b === c)) -> @(a === b && b === c) {
+    match a {
+        Cell::Empty => h,
+        Cell::Item(_) => match b {
+            Cell::Empty => h,
+            Cell::Item(_) => match c {
+                Cell::Empty => h,
+                Cell::Item(_) => h,
+            },
+        },
+    }
+}
+"#;
+    expect_accepted(fields);
+    expect_source_error(
+        &fields.replace("h: @(a === b && b === c)", "h: @(a === b && b === b)"),
+        "P0312",
+    );
+}
+
+#[test]
+fn inherited_comparison_uses_the_declared_model_evidence() {
+    let source = include_str!("../../elab/tests/inherited-model-order.prvb");
+    expect_accepted(source);
+    // Both directions are needed even when the relation is inherited.
+    expect_source_error(&source.replace(", ab, ba)", ", ab, ab)"), "P0312");
+}
+
+#[test]
+fn sum_models_order_the_payload_but_do_not_reverse_inequalities() {
+    let source = include_str!("../../elab/tests/sum-logical-order.prvb");
+    expect_accepted(source);
+    let reverse = r#"
+logic fn reverse_order(a: ModelOf<Option<u8>>, b: ModelOf<Option<u8>>,
+    ab: @(<ModelOf<Option<u8>> as TotalOrder>::le(a, b)))
+    -> @(<ModelOf<Option<u8>> as TotalOrder>::le(b, a)) { ab }
+"#;
+    expect_source_error(&format!("{source}{reverse}"), "P0312");
+}
+
+/// A bound also gives the supertraits that take arguments, at the bound's
+/// own arguments, in a logic fn as in a run-time one (`gen.trait.super`).
+#[test]
+fn logic_fns_reach_supertraits_that_take_arguments() {
+    expect_accepted(
+        r#"
+use std::logical::ModelOf;
+use std::ops::IndexMut;
+trait Base<I> { type Out; logic fn ok(v: ModelOf<Self>, i: ModelOf<I>) -> Prop; }
+trait Mid<I, J>: Base<J> + Base<I> {}
+trait Top<K>: Mid<K, (K, K)> {}
+struct S {}
+impl Base<u32> for S {
+    type Out = u8;
+    logic fn ok(v: ModelOf<Self>, i: ModelOf<u32>) -> Prop { i < 5 }
+}
+impl Base<(u32, u32)> for S {
+    type Out = u8;
+    logic fn ok(v: ModelOf<Self>, i: ModelOf<(u32, u32)>) -> Prop { i.0 < 7 }
+}
+impl Mid<u32, (u32, u32)> for S {}
+impl Top<u32> for S {}
+logic fn one<T: Top<I>, I>(v: ModelOf<T>, i: ModelOf<I>) -> Prop { <T as Base<I>>::ok(v, i) }
+logic fn two<T: Top<I>, I>(v: ModelOf<T>, i: ModelOf<(I, I)>) -> Prop {
+    <T as Base<(I, I)>>::ok(v, i)
+}
+logic fn both(v: ModelOf<S>) -> Prop { one<S, u32>(v, 3) && two<S, u32>(v, (3, 4)) }
+logic fn element<T: IndexMut<I>, I>(
+    v: ModelOf<T>, i: ModelOf<I>, h: @(T::in_bounds(v, i)),
+) -> ModelOf<T::Output> { T::index_value(v, i, h) }
+fn main() -> u32 { 42 }
+"#,
+    );
+}
+
+#[test]
+fn comparison_direction_distinguishes_strict_order_and_ties() {
+    let source = include_str!("../../elab/tests/comparison-direction.prvb");
+    expect_accepted(source);
+    for claim in [
+        source.replace("Ordering::Greater => false", "Ordering::Greater => true"),
+        source.replace("Ordering::Equal => false", "Ordering::Equal => true"),
+        source.replace(
+            "!<ModelOf<T> as TotalOrder>::le(y, x)",
+            "!<ModelOf<T> as TotalOrder>::le(x, y)",
+        ),
+    ] {
+        assert_ne!(claim, source);
+        expect_source_error(&claim, "P0312");
+    }
+}
+
+#[test]
+fn explicit_model_in_logic_functions_uses_no_dictionary_slot() {
+    let source = r#"
+use std::logical::{ModelOf, TotalOrder};
+logic fn keep<T: ?Discard + Model>(x: ModelOf<T>) -> ModelOf<T> { x }
+logic fn nested<T: ?Discard + Model>(x: ModelOf<T>) -> ModelOf<T> { keep<T>(x) }
+logic fn diagonal<T: ?Discard + Model + Ord>(x: ModelOf<T>) -> @(
+    <ModelOf<T> as TotalOrder>::le(x, x)
+) {
+    <ModelOf<T> as TotalOrder>::le_refl(x)
+}
+fn example(n: u8) {
+    let _image: Nat = nested<u8>(n);
+    let _order: @(<Nat as TotalOrder>::le(n, n)) = diagonal<u8>(n);
+}
+"#;
+    expect_accepted(source);
+    expect_accepted(&source.replace(" + Model", ""));
+    // Model is universal. The following Ord bound must still be met.
+    let missing = source.replace(" + Model + Ord", " + Model");
+    expect_source_error(&missing, "P0203");
+}
+
+#[test]
+fn inherent_logic_calls_keep_record_indices() {
+    let source = r#"
+use std::lifetime::{Lifetime, Ref};
+use std::logical::{Model, ModelOf};
+
+pub struct Cursor<k: Lifetime, R> {
+    pub source: R,
+    pub pos: usize,
+}
+
+impl<k: Lifetime, T: ?Discard + Model> Cursor<k, Ref<k, [T]>> {
+    pub logic fn position(b: ModelOf<Self>, n: Nat, h: @(b.pos === n)) -> @(b.pos === n) {
+        h
+    }
+}
+
+logic fn forward<k: Lifetime, T: ?Discard + Model>(
+    b: ModelOf<Cursor<k, Ref<k, [T]>>>,
+) -> @(b.pos === b.pos) {
+    Cursor<k, Ref<k, [T]>>::position(b, b.pos, _)
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let wrong = source.replace("position(b, b.pos, _)", "position(b, 0, _)");
+    let report = litmus::report(&wrong);
+    let error = report.all().next().expect("proved an arbitrary position");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+}
+
+#[test]
+fn associated_model_keeps_the_snapshot_separate_from_the_receivers_model() {
+    // The same T occurs as Snap<T> in the associated type and as
+    // ModelOf<T> in the receiver. Instantiating at Small separates them.
+    let source = r#"
+        use std::logical::{Model, ModelOf};
+        pub struct Wrapper<T> { t: T }
+        impl<T> Model for Wrapper<T> {
+            type M = Snap<T>;
+            logic fn model(s: Snap<Self>) -> Snap<T> { s.t }
+        }
+        pub trait Produce {
+            type Item;
+            logic fn first(x: ModelOf<Self::Item>, y: ModelOf<Self>) -> ModelOf<Self::Item>;
+        }
+        pub struct Token<T> { value: T }
+        impl<T> Produce for Token<T> {
+            type Item = Wrapper<T>;
+            logic fn first(x: ModelOf<Wrapper<T>>, y: ModelOf<Self>) -> ModelOf<Wrapper<T>> { x }
+        }
+        pub struct Small { n: u32 }
+        impl Model for Small {
+            type M = bool;
+            logic fn model(s: Snap<Self>) -> bool { true }
+        }
+        impl<T> Wrapper<T> {
+            pub logic fn identity(x: ModelOf<Self>) -> ModelOf<Self> { x }
+        }
+        fn selected_member(x: &Wrapper<Small>) {
+            let v: ModelOf<Wrapper<Small>> = Wrapper<Small>::identity(model!(x));
+        }
+        fn require<A: Produce>(x: &A) {}
+        fn concrete(y: &Token<Small>) { require<Token<Small>>(&y); }
+        logic fn observe<A: Produce>(x: ModelOf<A>) -> ModelOf<A> { x }
+        logic fn selected(y: ModelOf<Token<Small>>) -> ModelOf<Token<Small>> {
+            observe<Token<Small>>(y)
+        }
+    "#;
+    let valid = litmus::report(source);
+    assert_eq!(valid.all().next().map(|e| &e.rendered), None);
+    for (rhs, code) in [("Small", "P0200"), ("Wrapper<Small>", "P0312")] {
+        let bad = format!(
+            "{source} logic fn bad(x: ModelOf<Wrapper<Small>>, y: ModelOf<{rhs}>) -> @(x === y) {{ _ }}"
+        );
+        let report = litmus::report(&bad);
+        let error = report
+            .all()
+            .next()
+            .expect("unrelated snapshots compared equal");
+        assert_eq!(error.code, code, "{}", error.rendered);
+    }
+}
+
+/// The laws of `==` at a generic type's implementation (`logic.hole.laws`).
+/// `List`'s relation is written for the slice `[T]`, whose model is the
+/// plain list, though a slice's snapshot also bounds the list's length.
+#[test]
+fn search_reads_the_laws_of_a_generic_implementation() {
+    let make = |bounds: &str, item: &str, given: &str, goal: &str| {
+        format!(
+            "use std::logical::{{List, Equiv, ExactEquiv}};
+             logic fn f{bounds}(a: List<{item}>, b: List<{item}>, h: @({given})) -> @({goal}) {{ _ }}"
+        )
+    };
+    for item in ["Nat", "List<Nat>", "(Nat, bool)"] {
+        expect_accepted(&make("", item, "a == b", "a === b"));
+    }
+    // the type parameter as the item, and inside a tuple's type
+    for item in ["T", "(T, Nat)"] {
+        expect_accepted(&make("<T: Copy + ExactEquiv>", item, "a == b", "a === b"));
+        expect_accepted(&make("<T: Copy + Equiv>", item, "a === b", "a == b"));
+        // the element's relation may hold of different values
+        expect_source_error(
+            &make("<T: Copy + Equiv>", item, "a == b", "a === b"),
+            "P0312",
+        );
+    }
+}
+
+/// `core.syntax.decls`: what a struct is given for its parameters is never
+/// read as one of its fields, however the caller spells it.
+#[test]
+fn an_argument_spelled_as_a_field_is_not_the_field() {
+    let program = |function: &str| {
+        format!("pub struct Fixed<n: Nat> {{ a: Nat, p: @(a === n), v: u32 }}\n{function}")
+    };
+    // `a` is the caller's, whatever the field `a` is given
+    for name in ["a", "c"] {
+        let write = |given: &str| {
+            program(&format!(
+                "fn write<{name}: Nat>(r: &mut Fixed<{name}>) {{ r = Fixed {{ a: {given}, p: _, v: 1u32 }}; }}"
+            ))
+        };
+        expect_source_error(&write("5"), "P0312");
+        expect_accepted(&write(name));
+        expect_accepted(&program(&format!(
+            "fn open<{name}: Nat>(r: Fixed<{name}>) -> u32 {{ let Fixed {{ a: b, p, v }} = r; prove(b === {name}); v }}"
+        )));
+    }
+}
+
+/// A place an accessor yields may be lent to a call, and is held until the
+/// call returns (`elab.accessor-extent`).
+#[test]
+fn a_place_an_accessor_yields_is_held_for_a_call() {
+    let program = |body: &str| {
+        format!(
+            "struct Pair {{ a: u32, b: u32 }}
+            fn left(p: &Pair) -> &u32 {{ p.a }}
+            fn left_mut(p: &mut Pair) -> &mut u32 {{ p.a }}
+            fn two(x: &mut u32, y: &mut u32) -> u32 {{ x = 1; y = 2; x }}
+            fn mix(x: &u32, y: &mut u32) -> u32 {{ y = 2; x }}
+            fn set(x: &mut u32) {{ x = 5; }}
+            fn main() -> u32 {{ let mut p = Pair {{ a: 7, b: 9 }}; {body} }}"
+        )
+    };
+    for body in [
+        "set(&mut left_mut(&mut p)); p.a",
+        "let mut z = 1u32; let y = mix(&left(&p), &mut z); p.a = 3; y",
+    ] {
+        if let Some(error) = litmus::report(&program(body)).all().next() {
+            panic!("{body}: {}", error.rendered);
+        }
+    }
+    for body in [
+        "two(&mut left_mut(&mut p), &mut p.a)",
+        "two(&mut left_mut(&mut p), &mut left_mut(&mut p))",
+        "mix(&left(&p), &mut p.a)",
+        "let x = &left(&p); p.a = 3; x",
+    ] {
+        let report = litmus::report(&program(body));
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted: {body}"));
+        assert_eq!(error.code, "P0307", "{body}: {}", error.rendered);
+    }
+}
+
+/// A logic function that leaves a proof to the search is admitted after
+/// every definition it names, wherever the name stands: here only inside
+/// the snapshot type of a type argument, as a struct's proof field, alone
+/// or in a tuple. The order of the declarations does not matter.
+#[test]
+fn a_name_inside_a_type_argument_orders_the_definitions() {
+    let make = |argument: &str| {
+        let user = format!("logic fn a() -> @(f<{argument}>() === f<{argument}>()) {{ _ }}");
+        let used = "logic fn z(n: Nat) -> bool { let h: @(n === n) = _; true }";
+        let types = "struct S { x: u32, h: @(z(x) === true) } logic fn f<T>() -> bool { true }";
+        [
+            format!("{types} {user} {used}"),
+            format!("{used} {types} {user}"),
+        ]
+    };
+    for argument in ["S", "(u8, S)", "Option<S>", "(u8, (S, bool))"] {
+        for source in make(argument) {
+            expect_accepted(&source);
+        }
+    }
+}
+
+/// A self-reference in a tuple is allowed (`types.logical.recursive.nested`)
+/// and not built yet: a match on one says so, and is not a program that
+/// Core rejects.
+#[test]
+fn a_match_on_a_type_recursive_in_a_tuple_is_unsupported() {
+    expect_source_error(
+        "#[derive(Logical)] enum T { N, C((Nat, T)) } \
+         logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(_) => 1 } }",
+        "P0300",
+    );
+}
+
+/// The model of a struct that holds a pointer names a definition, so it is
+/// admitted among the definitions. A tuple that holds the struct names its
+/// model only inside the tuple's snapshot type.
+#[test]
+fn a_tuple_that_holds_a_struct_with_a_pointer_is_a_type_argument() {
+    for argument in [
+        "P",
+        "(u8, P)",
+        "(P, P)",
+        "(u8, (P, bool))",
+        "Option<(u8, P)>",
+    ] {
+        expect_accepted(&format!(
+            "use std::mem::Ptr; struct P {{ a: Ptr<i64> }} \
+             logic fn f<T>() -> bool {{ true }} \
+             logic fn p() -> @(f<{argument}>() === f<{argument}>()) {{ _ }}"
+        ));
+    }
+}
+
+/// A pointer in a field names its target's model, whatever the target is
+/// and whichever type parameter it is written with, in an enum as in a
+/// struct. Logic and running code then see the value at one type.
+#[test]
+fn a_pointer_in_a_generic_type_names_its_target_s_model() {
+    let types = "use std::mem::Ptr; \
+                 struct S { a: u8, b: bool } \
+                 struct At<T> { at: Ptr<T> } \
+                 enum Maybe<T> { Missing, At(Ptr<T>) } \
+                 enum Nested<T> { No, Yes(Maybe<T>, At<At<T>>) } \
+                 enum Fixed { Missing, At(At<u8>) } \
+                 struct Targets<T> { \
+                     one: Ptr<S>, two: Ptr<(T, u8)>, three: At<S>, four: Ptr<Option<T>>, \
+                     five: Ptr<Maybe<T>>, six: At<Option<Ptr<T>>>, \
+                 }";
+    for ty in [
+        "Fixed",
+        "Maybe<u8>",
+        "Maybe<S>",
+        "(u8, Maybe<Fixed>)",
+        "Nested<bool>",
+        "Targets<u8>",
+        "Targets<(u8, S)>",
+        "Option<Ptr<u8>>",
+        "Ptr<Option<Ptr<u8>>>",
+    ] {
+        expect_accepted(&format!(
+            "{types} logic fn f<T>() -> bool {{ true }} \
+             logic fn p() -> @(f<{ty}>() === f<{ty}>()) {{ _ }} \
+             fn same(x: {ty}) -> (r: {ty}) gives(@(snap!(r) === snap!(x))) {{ x }}"
+        ));
+    }
+}
+
+/// The model of a struct with its own model beside a pointer, which has
+/// none: the pointer is seen by its snapshot.
+#[test]
+fn a_struct_s_own_model_beside_a_pointer() {
+    let types = "use std::logical::{Model, Snap}; use std::mem::Ptr; \
+                 struct Meter { cm: u32 } \
+                 impl Model for Meter { \
+                     type M = Snap<u32>; \
+                     logic fn model(s: Snap<Self>) -> Snap<u32> { s.cm } \
+                 } \
+                 struct Pair<A, B> { a: A, b: B }";
+    expect_accepted(&format!(
+        "{types} fn f(p: &Pair<Meter, Ptr<u8>>) -> (r: bool, pf: @(p === p)) {{ (true, _) }}"
+    ));
+    expect_source_error(
+        &format!(
+            "{types} fn f(p: &Pair<Meter, Ptr<u8>>, q: &Pair<Meter, Ptr<u8>>) \
+             -> (r: bool, pf: @(p === q)) {{ (true, _) }}"
+        ),
+        "P0312",
+    );
+}
+
+/// A fact about every `T`, taken at a struct whose own model is not its
+/// fields in order: the value the fact is about holds the struct in a tuple,
+/// a tuple's tuple, a struct, and one in the other, and its model reads the
+/// struct's own. At the fields in order the fact would prove `false`.
+#[test]
+fn a_generic_fact_at_a_struct_with_its_own_model_reads_that_model() {
+    let types = "use std::logical::{Model, ModelOf, Snap}; \
+                 #[derive(Logical, Copy)] pub struct Two { x: Nat, y: Nat } \
+                 struct Flip { a: Nat, b: Nat } \
+                 impl Model for Flip { \
+                     type M = Two; \
+                     logic fn model(s: Snap<Self>) -> Two { Two { x: s.b, y: s.a } } \
+                 } \
+                 struct Wrap<T> { v: T, n: u8 } \
+                 struct Holds<T> { p: (T, u8), n: u8 }";
+    // the type at `T`, where its value of `T` and its `u8`s are, and its model
+    for (ty, value, [n, k], model) in [
+        ("(T, u8)", ".0", [".1", ".1"], "(p, n)"),
+        ("(u8, T)", ".1", [".0", ".0"], "(n, p)"),
+        ("((T, u8), u8)", ".0 .0", [".0 .1", ".1"], "((p, n), k)"),
+        ("Wrap<T>", ".v", [".n", ".n"], "Wrap { v: p, n: n }"),
+        (
+            "(Wrap<T>, u8)",
+            ".0 .v",
+            [".0 .n", ".1"],
+            "(Wrap { v: p, n: n }, k)",
+        ),
+        (
+            "Holds<T>",
+            ".p.0",
+            [".p.1", ".n"],
+            "Holds { p: (p, n), n: k }",
+        ),
+    ] {
+        let at = |x: &str, y: &str| {
+            let concrete = ty.replace('T', "Flip");
+            format!(
+                "{types} fn made<T>(t: &{ty}, p: ModelOf<T>, n: Nat, k: Nat, \
+                 h: @(t{value} === p), i: @(t{n} === n), j: @(t{k} === k)) \
+                 -> @(t === {model}) {{ _ }} \
+                 fn f(t: &{concrete}) {{ \
+                     let e = made(&t, Two {{ x: t{value}.{x}, y: t{value}.{y} }}, t{n}, t{k}, _, _, _); \
+                 }}"
+            )
+        };
+        expect_accepted(&at("b", "a"));
+        expect_source_error(&at("a", "b"), "P0312");
+    }
+}
+
+/// A value whose type holds a proof has a model wherever the proof sits:
+/// in an enum's payload, a list's element or a tuple's component, and
+/// where the proof is about a field before it. A changed value is told
+/// apart from the old one.
+#[test]
+fn a_proof_held_at_any_depth_does_not_hide_the_model() {
+    let types = "struct S { x: u32, y: u32, h: @(x <= y) } \
+                 struct Cell<k: Nat> { v: bool, at: @(k === k) } \
+                 struct Indexed { m: Snap<Nat>, all: [Cell<m>; 2] }";
+    for ty in [
+        "Option<S>",
+        "(u8, Option<S>)",
+        "[S; 2]",
+        "Option<[(bool, S); 2]>",
+        "Indexed",
+    ] {
+        expect_accepted(&format!(
+            "{types} fn f(o: &{ty}) -> (r: bool, pf: @(o === o)) {{ (true, _) }}"
+        ));
+        expect_source_error(
+            &format!(
+                "{types} fn f(o: &{ty}, p: &{ty}) -> (r: bool, pf: @(o === p)) {{ (true, _) }}"
+            ),
+            "P0312",
+        );
+    }
+}
+
+/// A loop over an iterator whose permission holds a struct of the library:
+/// the implementation's associated types are read again once the structs
+/// they name are declared.
+#[test]
+fn a_loop_over_an_iterator_that_needs_a_lifetime_and_its_source() {
+    expect_accepted(
+        "use std::lifetime::Lend; use std::iter::once; \
+         fn f(x: &u32) -> u32 { \
+             let mut total = 0u32; \
+             using x.lend() as r { \
+                 for n in once(r).copied() { total = total.wrapping_add(n); } \
+             } \
+             total \
+         }",
+    );
+}
+
 /// A `?` that leaves to a `try` block inside a scope leaves the scope
 /// entered, so its place is still held (`ops.try.cleanup`).
 #[test]
@@ -2887,5 +3713,299 @@ fn a_try_block_does_not_leave_the_scope_around_it() {
              }
          }",
         "P0307",
+    );
+}
+
+/// What a `using` block enters through `lend` or `lend_mut` reads the lent
+/// place's value by one fact, which a hole finds at any type: nothing else
+/// in a block joins two equations but arithmetic (`life.lend`).
+#[test]
+fn what_a_loan_reads_is_one_fact_at_any_type() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &T) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === true); } }",
+        "struct P { a: u32, b: bool }
+         fn f(p: &mut P) {
+             p.b = true;
+             using p.b.lend_mut() as mut r { prove!(model!(r) === true); }
+             using p.lend() as r { prove!(model!(r) === model!(p)); }
+         }",
+        "fn f(x: &[u32], y: &[u32]) {
+             using (x.lend(), y.lend()) as (r, s) {
+                 prove!(model!(r) === model!(x));
+                 prove!(model!(s) === model!(y));
+             }
+         }",
+        "fn f(x: &u32) {
+             using x.lend() as r {
+                 let c = r;
+                 using c.lend() as w { prove!(model!(w) === model!(c)); }
+             }
+         }",
+        "fn f(x: &[(u32, u8); 3]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &(T, u32)) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+    for program in [
+        "fn f(x: &[u32], y: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(y)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === false); } }",
+    ] {
+        expect_source_error(&format!("{uses} {program}"), "P0312");
+    }
+}
+
+/// Fields of one value are lent apart from each other, by `&` and by
+/// `&mut`, and each block still knows what its own field holds
+/// (`life.lend`).
+#[test]
+fn a_field_is_lent_while_another_is_lent_by_mut() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f() -> u32 {
+             let mut pair = (1u32, 42u32);
+             let n = pair.1;
+             let mut out = 0u32;
+             using pair.0.lend_mut() as mut left {
+                 using pair.1.lend() as right { out = right.get(); prove!(out === n); }
+             }
+             out
+         }",
+        "fn f() -> u32 {
+             let mut pair = (1u32, 42u32);
+             let mut out = 0u32;
+             using (pair.0.lend_mut(), pair.1.lend()) as (mut left, right) { out = right.get(); }
+             out
+         }",
+        "struct P<T> { a: T, b: T }
+         fn f<T>(p: &mut P<T>) {
+             using p.a.lend_mut() as mut x { using p.b.lend_mut() as mut y {} }
+         }",
+        "struct P { xs: [u32; 4], y: (u32, u32) }
+         fn f(p: &mut P) {
+             using p.xs[1].lend_mut() as mut x { using p.y.0.lend() as y {} }
+         }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+    expect_source_error(
+        &format!(
+            "{uses} fn f() {{
+                 let mut pair = (1u32, 42u32);
+                 using pair.1.lend_mut() as mut x {{ using pair.1.lend() as y {{}} }}
+             }}"
+        ),
+        "P0307",
+    );
+}
+
+/// A type whose model the kernel does not have yet can still be lent: the
+/// block then states nothing of what is inside.
+#[test]
+fn a_value_with_no_model_of_its_own_is_lent() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &Option<(u32, bool)>) -> u32 { using x.lend() as _r { 1 } }",
+        "struct P { t: (u32, u8) }
+         fn f(x: &[P; 3]) -> u32 { using x.lend() as _r { 1 } }
+         fn g() -> u32 {
+             let mut p = P { t: (1, 2) };
+             using p.lend_mut() as mut _r { 1 }
+         }",
+        "struct P { a: u32, b: u32, h: @(a <= b) }
+         fn f(x: &P) -> u32 { using x.lend() as _r { 1 } }
+         fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+}
+
+/// What a trait's logic cannot name of a supertrait yet is refused at the
+/// trait, before anything uses it: the snapshot type of an associated type,
+/// at any level.
+#[test]
+fn a_supertraits_snapshot_type_is_refused_at_the_trait() {
+    let own = "trait Base { type Key; }
+         trait Sub: Base { logic fn owns(k: Snap<<Self as Base>::Key>) -> Prop; }
+         trait Last: Sub { }";
+    let above = "trait Sub { type Key; logic fn owns(k: Snap<Self::Key>) -> Prop; }
+         trait Last: Sub { logic fn has(k: Snap<<Self as Sub>::Key>, h: @(Self::owns(k))) -> @(Self::owns(k)); }";
+    for program in [own, above] {
+        let source = format!("use std::logical::Snap;\n{program}");
+        let report = litmus::report(&source);
+        let error = report.all().next().expect("accepted");
+        assert_eq!(error.code, "P0300", "{}", error.rendered);
+        assert!(
+            error
+                .rendered
+                .contains("`Snap` of a supertrait's associated type"),
+            "{}",
+            error.rendered
+        );
+    }
+}
+
+/// A proof of one type parameter's fact is not one of another's, though
+/// both have the supertrait's type.
+#[test]
+fn a_supertraits_type_keeps_type_parameters_apart() {
+    let of = |s: &str| {
+        format!(
+            "use std::logical::ModelOf;
+             trait Base {{ type Key; }}
+             trait Sub: Base {{ logic fn owns(k: ModelOf<<Self as Base>::Key>) -> Prop; }}
+             fn f<S: Sub + Base<Key = u32>, T: Sub + Base<Key = u32>>(k: u32)
+             needs(h: @(S::owns(k))) gives(@({s}::owns(k))) {{ }}"
+        )
+    };
+    expect_accepted(&of("S"));
+    expect_source_error(&of("T"), "P0312");
+}
+
+/// An implementation may write its trait's contract out for an accessor that
+/// yields two places, with type parameters of its own or without
+/// (`gen.trait.contract.restate`).
+#[test]
+fn a_restated_accessor_may_yield_two_places() {
+    let program = |generics: &str, of: &str, needs: &str, gives: &str| {
+        format!(
+            "pub trait Halves<T: ?Discard> {{
+                type Part: ?Discard;
+                logic fn ok(w: ModelOf<T>) -> Prop;
+                logic fn kept(a: ModelOf<Self::Part>, b: ModelOf<Self::Part>) -> Prop;
+                fn halves(self, whole: &mut T) -> (a: &mut Self::Part, b: &mut Self::Part)
+                    needs(@(Self::ok(whole)))
+                    gives(@(Self::kept(a, b)));
+            }}
+            pub struct Pair<T: ?Discard> {{ pub a: T, pub b: T }}
+            #[derive(Copy)]
+            pub struct Both {{}}
+            impl{generics} Halves<Pair<{of}>> for Both {{
+                type Part = {of};
+                logic fn ok(w: ModelOf<Pair<{of}>>) -> Prop {{ w.a === w.a }}
+                logic fn kept(a: ModelOf<{of}>, _b: ModelOf<{of}>) -> Prop {{ a === a }}
+                fn halves(self, whole: &mut Pair<{of}>) -> (a: &mut {of}, b: &mut {of})
+                    needs(@({needs}))
+                    gives(@({gives}))
+                {{ (whole.a, whole.b) }}
+            }}
+            fn main() -> u32 {{ 42 }}"
+        )
+    };
+    for (generics, of) in [("", "u32"), ("<T: ?Discard>", "T")] {
+        let source = program(generics, of, "whole.a === whole.a", "a === a");
+        if let Some(error) = litmus::report(&format!("use std::logical::ModelOf;\n{source}"))
+            .all()
+            .next()
+        {
+            panic!("{of}: {}", error.rendered);
+        }
+        // Another proposition is not the trait's.
+        let source = program(generics, of, "whole.a === whole.a", "b === b");
+        let report = litmus::report(&format!("use std::logical::ModelOf;\n{source}"));
+        assert!(report.all().next().is_some(), "accepted: {of}");
+    }
+}
+
+/// A proof argument left out of a recursive call is found, as one of any
+/// other call is: beside the proof the recursion is on, and beside a measure.
+#[test]
+fn a_recursive_call_finds_its_proof_arguments() {
+    for (positive, call) in [("@(0 < k)", "k"), ("@(1 < k)", "(k - 1)")] {
+        let on_a_proof = format!(
+            "prop Reachable(from: Nat, to: Nat) {{
+                 Same => {{ from === to }}
+                 Via(middle: Nat) => {{ middle === from + 1 && Reachable(middle, to) }}
+             }}
+             logic fn le(a: Nat, b: Nat, k: Nat, h: {positive}, ab: @Reachable(a, b)) -> @(a <= b) {{
+                 match ab {{
+                     Reachable::Same @ eq => _,
+                     Reachable::Via(m) @ (next, rest) => {{ let h = le(m, b, {call}, _, rest); _ }}
+                 }}
+             }}"
+        );
+        let on_a_measure = format!(
+            "#[decreases(n)]
+             logic fn sum(n: Nat, k: Nat, h: {positive}) -> Nat {{
+                 if decide!(n == 0) {{ 0 }} else {{ k + sum(n - 1, {call}, _) }}
+             }}"
+        );
+        for program in [on_a_proof, on_a_measure] {
+            if call == "k" {
+                expect_accepted(&program);
+            } else {
+                expect_source_error(&program, "P0312");
+            }
+        }
+    }
+}
+
+/// In an arm of a `match` on the measured value, a call must be below the
+/// measure at the arm's constructor (`logic.fn.total`): not at the value
+/// itself, at a longer one, or at one nothing is known about.
+#[test]
+fn a_match_on_the_measured_value_does_not_loosen_the_measure() {
+    for (nil, cons) in [
+        ("_", "grows(xs)"),
+        ("_", "grows(List::Cons(x, rest))"),
+        ("_", "grows(List::Cons(x, List::Cons(x, rest)))"),
+        ("grows(List::Cons(1, List::Nil))", "_"),
+        // the inner `match` says nothing smaller of the outer value
+        (
+            "_",
+            "match rest { List::Nil => grows(xs), List::Cons(y, more) => grows(List::Cons(y, rest)) }",
+        ),
+    ] {
+        expect_source_error(
+            &format!(
+                "use std::logical::List;
+                 logic fn size(xs: List<Nat>) -> Nat {{
+                     match xs {{ List::Nil => 0, List::Cons(_x, rest) => 1 + size(rest) }}
+                 }}
+                 #[decreases(size(xs))]
+                 logic fn grows(xs: List<Nat>) -> @(0 <= 1) {{
+                     match xs {{ List::Nil => {nil}, List::Cons(x, rest) => {cons} }}
+                 }}"
+            ),
+            "P0312",
+        );
+    }
+}
+
+/// A struct's own model replaces its structural one inside a tuple too
+/// (`types.logical.model.replace`). `parts` is true of every `T`; read at
+/// `Flip` with the tuple's first component taken field by field, it gave
+/// `t.0.a === t.0.b`, and so `false`.
+#[test]
+fn a_tuple_does_not_read_a_struct_past_its_own_model() {
+    let parts = "use std::logical::{Model, ModelOf, Snap};
+         fn parts<T>(t: &(T, u8), p: ModelOf<T>, r: ModelOf<T>, n: Nat, h: @(t === (p, n)), k: @(t.0 === r)) -> @(p === r) { _ }";
+    expect_accepted(&format!(
+        "{parts} fn f(t: &(u16, u8)) {{ let _h = parts(&t, t.0, t.0, t.1, _, _); }}"
+    ));
+    expect_source_error(
+        &format!(
+            "{parts}
+             #[derive(Logical, Copy)]
+             pub struct Pair {{ x: Nat, y: Nat }}
+             struct Flip {{ a: Nat, b: Nat }}
+             impl Model for Flip {{
+                 type M = Pair;
+                 logic fn model(s: Snap<Self>) -> Pair {{ Pair {{ x: s.b, y: s.a }} }}
+             }}
+             logic fn first(p: Pair, q: Pair, h: @(p === q)) -> @(p.x === q.x) {{ _ }}
+             fn equal(t: &(Flip, u8)) -> @(t.0.a === t.0.b) {{
+                 let e = parts(&t, Pair {{ x: t.0.a, y: t.0.b }}, Pair {{ x: t.0.b, y: t.0.a }}, t.1, _, _);
+                 first(Pair {{ x: t.0.a, y: t.0.b }}, Pair {{ x: t.0.b, y: t.0.a }}, e)
+             }}
+             fn absurd() -> @(false) {{
+                 let t = (Flip {{ a: 1, b: 2 }}, 3u8);
+                 let e = equal(&t);
+                 _
+             }}"
+        ),
+        "P0312",
     );
 }

@@ -49,6 +49,8 @@ pub enum Rule {
     CheckClear,
     #[serde(rename = "core.check.bind")]
     CheckBind,
+    #[serde(rename = "core.check.const")]
+    CheckConst,
     #[serde(rename = "core.check.construct")]
     CheckConstruct,
     #[serde(rename = "core.check.copy")]
@@ -103,10 +105,16 @@ pub enum Rule {
     CheckForeign,
     #[serde(rename = "core.check.static")]
     CheckStatic,
+    #[serde(rename = "core.check.static-mut")]
+    CheckStaticMut,
+    #[serde(rename = "static.align")]
+    StaticAlign,
     #[serde(rename = "core.check.take")]
     CheckTake,
     #[serde(rename = "core.check.trait")]
     CheckTrait,
+    #[serde(rename = "core.check.evidence")]
+    CheckEvidence,
     #[serde(rename = "core.check.impl.founded")]
     CheckImplFounded,
     #[serde(rename = "core.check.impl.founded.assoc")]
@@ -139,6 +147,10 @@ pub enum Rule {
     FnEraseBody,
     #[serde(rename = "fn.erase.signature")]
     FnEraseSignature,
+    #[serde(rename = "gen.recursion")]
+    GenRecursion,
+    #[serde(rename = "mem.block.uninit")]
+    MemBlockUninit,
     #[serde(rename = "logic.transport")]
     LogicTransport,
     #[serde(rename = "perm.struct")]
@@ -166,6 +178,7 @@ impl Rule {
             Rule::CheckCase => "core.check.case",
             Rule::CheckClear => "core.check.clear",
             Rule::CheckBind => "core.check.bind",
+            Rule::CheckConst => "core.check.const",
             Rule::CheckConstruct => "core.check.construct",
             Rule::CheckCopy => "core.check.copy",
             Rule::CheckDestruct => "core.check.destruct",
@@ -193,8 +206,11 @@ impl Rule {
             Rule::CheckSelect => "core.check.select",
             Rule::CheckForeign => "core.check.foreign",
             Rule::CheckStatic => "core.check.static",
+            Rule::CheckStaticMut => "core.check.static-mut",
+            Rule::StaticAlign => "static.align",
             Rule::CheckTake => "core.check.take",
             Rule::CheckTrait => "core.check.trait",
+            Rule::CheckEvidence => "core.check.evidence",
             Rule::CheckImplFounded => "core.check.impl.founded",
             Rule::CheckImplFoundedAssoc => "core.check.impl.founded.assoc",
             Rule::TypesDeclFinite => "types.decl.finite",
@@ -218,6 +234,8 @@ impl Rule {
             Rule::FnErase => "fn.erase",
             Rule::FnEraseBody => "fn.erase.body",
             Rule::FnEraseSignature => "fn.erase.signature",
+            Rule::GenRecursion => "gen.recursion",
+            Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
             Rule::PermStruct => "perm.struct",
             Rule::TypesClassPhantom => "types.class.phantom",
@@ -255,6 +273,10 @@ pub enum Cause {
     NoDrop,
     LocalRoot,
     DependentField,
+    /// A field lent for exclusive access that a sibling's type mentions.
+    DependentPart,
+    /// A struct opened outside the module that may see all its fields.
+    SealedOpen,
     OverlappingResults,
     HeldResult,
     BindingType,
@@ -301,11 +323,34 @@ pub struct CoreError {
     pub detail: String,
     #[serde(skip)]
     pub cause: Option<Cause>,
-    /// Why elaboration's search found no proof, in the program's words,
-    /// for the diagnostic only (`logic.hole.linear.fail`). Like `cause`,
-    /// outside equality and the comparison with the model.
+    /// Why elaboration's search found no proof, for the diagnostic only.
+    /// Like `cause`, outside equality and the comparison with the model.
     #[serde(skip)]
-    pub why: Option<Box<String>>,
+    pub why: Option<Box<Why>>,
+}
+
+/// Why elaboration's search found no proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// In the program's words (`logic.hole.linear.fail`).
+    Note(Box<str>),
+    /// What a strategy was left with, or why it stopped.
+    Strategy(Box<Unfound>),
+    /// The compiler broke a rule of its own.
+    Broken(Box<str>),
+}
+
+/// The diagnostic of a strategy that found no proof
+/// (`logic.strategy.run`), placed at the strategy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfound {
+    /// The hole the strategy was to fill.
+    pub hole: u32,
+    pub code: u16,
+    pub message: String,
+    pub label: String,
+    pub notes: Vec<String>,
+    pub help: String,
 }
 
 // Equality is equality of the four model fields, including the exact

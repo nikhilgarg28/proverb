@@ -1,0 +1,48 @@
+error[P0228]: `TABLE` is a static, so it cannot be assigned
+ --> app/main.prvb:3:17
+  |
+3 | fn assigned() { TABLE[0] = 1; }
+  |                 ^^^^^ a static is never written
+help: borrow it by `&`, or declare it `static mut` and write it through the cell that `acquire` returns
+
+warning[W0003]: `table` is never used
+ --> app/main.prvb:4:21
+  |
+4 | fn borrowed() { let table = &mut TABLE; }
+  |                     ^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+4 | fn borrowed() { let _table = &mut TABLE; }
+
+error[P0228]: `TABLE` is a static, so it cannot be borrowed by `&mut`
+ --> app/main.prvb:4:34
+  |
+4 | fn borrowed() { let table = &mut TABLE; }
+  |                                  ^^^^^ a static is never written
+help: borrow it by `&`, or declare it `static mut` and write it through the cell that `acquire` returns
+
+warning[W0002]: the parameter `x` is never used
+ --> app/main.prvb:5:13
+  |
+5 | fn returned(x: &mut u32) -> &mut u32 { &mut TABLE[0] }
+  |             ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+5 | fn returned(_x: &mut u32) -> &mut u32 { &mut TABLE[0] }
+
+error[P0228]: `TABLE` is a static, so it cannot be borrowed by `&mut`
+ --> app/main.prvb:5:45
+  |
+5 | fn returned(x: &mut u32) -> &mut u32 { &mut TABLE[0] }
+  |                                             ^^^^^ a static is never written
+help: borrow it by `&`, or declare it `static mut` and write it through the cell that `acquire` returns
+
+warning[W0002]: the parameter `x` is never used
+ --> app/main.prvb:6:9
+  |
+6 | fn read(x: &u32) -> &u32 { &TABLE[0] }
+  |         ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+6 | fn read(_x: &u32) -> &u32 { &TABLE[0] }
+

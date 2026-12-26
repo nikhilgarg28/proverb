@@ -16,8 +16,9 @@
 //! a dynamic value copies its bytes; a field of concrete type under a
 //! dynamic place is read through a typed pointer at its offset.
 
+use super::super::ty::number;
 use super::super::{
-    RECORD_DROP_NONE, Table, bound_at, bound_at_in, bound_refs, bound_tables, runtime_members,
+    RECORD_DROP_NONE, Table, bound_at, bound_refs, bound_tables, own_bound, runtime_members,
     trait_decl,
 };
 use super::*;
@@ -71,6 +72,7 @@ impl Fx<'_, '_> {
         &mut self,
         t: &Ty,
         witnesses: &[Ty],
+        evidence: &[c::Ev],
         o: &c::Operand,
     ) -> Result<Option<Value>> {
         if t.is_logical() {
@@ -89,7 +91,17 @@ impl Fx<'_, '_> {
                     .ok_or_else(|| unsupported("a trait value"))?,
             );
         }
-        for (w, group) in witnesses.iter().zip(groups) {
+        // each binder's evidence, one per bound it declares (`core.any.dyn`)
+        let binders = match t {
+            Ty::Any { binders, .. } => self.cx.any_params(binders),
+            _ => vec![],
+        };
+        let mut evs = evidence.iter().map(|e| self.close_evidence(e));
+        let per_binder: Vec<Vec<c::Ev>> = binders
+            .iter()
+            .map(|p| evs.by_ref().take(p.bounds.len()).collect())
+            .collect();
+        for (k, (w, group)) in witnesses.iter().zip(groups).enumerate() {
             let u = self.close(w);
             fields.push(if let Ty::Param { name } = &u {
                 let opened = self
@@ -100,7 +112,11 @@ impl Fx<'_, '_> {
                 self.static_record(&u)
             });
             for family in group {
-                fields.push(self.table_of(&c::Bound::new(family), &u)?);
+                let e = binders
+                    .get(k)
+                    .zip(per_binder.get(k))
+                    .and_then(|(p, es)| self.cx.brought_ev(p, es, &c::Bound::new(family)));
+                fields.push(self.table_of(&c::Bound::new(family), &u, e)?);
             }
         }
         Ok(Some(Value::Struct(self.type_id(rt).0, fields)))
@@ -173,6 +189,8 @@ pub(super) struct Shared {
     pub(super) prologue_ids: HashSet<usize>,
     /// The layouts computed so far (a core type is not hashable).
     layouts: Vec<(Ty, Rc<Layout>)>,
+    /// Whether each dynamic type asked about so far is one pointer.
+    pointers: Vec<(Ty, Flag)>,
     /// The runtime result of a body whose result is concrete.
     result: RTy,
 }
@@ -185,6 +203,22 @@ struct Layout {
     fields: Vec<Option<Operand>>,
     /// The offsets of each variant's payload fields, for an enum.
     variants: Vec<Vec<Option<Operand>>>,
+    /// When and how an enum has no tag ([`crate::Program::nullable`]).
+    nullable: Option<Nullable>,
+}
+
+/// A `bool` known when a body runs; none for one that is false whatever the
+/// type arguments are.
+type Flag = Option<Operand>;
+
+/// An enum that is one pointer and has no tag at some type arguments.
+#[derive(Clone)]
+struct Nullable {
+    /// Whether it is, at this body's.
+    holds: Operand,
+    /// If so, the variant stored as the null pointer, and the other.
+    null: Operand,
+    other: Operand,
 }
 
 pub(crate) fn byte_ptr() -> RTy {
@@ -349,6 +383,166 @@ impl Fx<'_, '_> {
         Operand::Read(Place::local(t))
     }
 
+    /// `yes` where `c` holds and `no` elsewhere, set on entry.
+    fn select(&mut self, c: Operand, yes: Operand, no: Operand, rt: RTy) -> Operand {
+        let t = self.temp(rt);
+        let yes = self.entry_child(Stmt::Assign(Place::local(t), Value::Use(yes)));
+        let no = self.entry_child(Stmt::Assign(Place::local(t), Value::Use(no)));
+        self.entry(Stmt::If(c, yes, no));
+        Operand::Read(Place::local(t))
+    }
+
+    fn select_word(&mut self, c: &Operand, yes: Operand, no: Operand) -> Operand {
+        self.select(c.clone(), yes, no, self.cx.usize_rty())
+    }
+
+    /// `a` where `size` is `n`, and false elsewhere.
+    fn when_size(&mut self, size: Operand, n: Operand, a: Operand) -> Operand {
+        let is = self.temp(RTy::Bool);
+        self.entry(Stmt::Assign(
+            Place::local(is),
+            Value::Prim(Op::Eq, Overflow::Checked, size, n),
+        ));
+        self.select(
+            Operand::Read(Place::local(is)),
+            a,
+            Operand::Bool(false),
+            RTy::Bool,
+        )
+    }
+
+    /// `a` or `b`.
+    fn either(&mut self, a: Flag, b: Flag) -> Flag {
+        match (a, b) {
+            (Some(a), Some(b)) => Some(self.select(a, Operand::Bool(true), b, RTy::Bool)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Whether a value of the type is one pointer and nothing else
+    /// ([`crate::Program::is_pointer`]).
+    fn pointer(&mut self, t: &Ty) -> Result<Flag> {
+        if !self.is_dyn(t) {
+            let rt = self.rty(t)?;
+            return Ok(rt
+                .is_runtime()
+                .then(|| Operand::IsPointer(self.type_id(rt))));
+        }
+        if let Some((_, f)) = self.sh().pointers.iter().find(|(u, _)| u == t) {
+            return Ok(f.clone());
+        }
+        let f = match t {
+            Ty::Param { .. } => {
+                let r = self.record(t)?;
+                let at = self.entry_record(r).field(3);
+                Some(self.entry_read(at, RTy::Bool))
+            }
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } => {
+                let Some(Ty::Param { name: p }) = args.first() else {
+                    return Err(unsupported("an associated type of a generic type"));
+                };
+                let (table, at) = self.assoc_entry(p, r#trait, &args[1..], name)?;
+                Some(self.entry_read(Place::local(table).deref().field(at + 3), RTy::Bool))
+            }
+            Ty::Ptr { .. } => Some(Operand::Bool(true)),
+            Ty::Tuple { elems, .. } => self.sole_pointer(elems, |fx| fx.size(t))?,
+            Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
+                let word = u64::from(self.cx.target.pointer_width.bits() / 8);
+                if self.cx.declared_align(t).is_some_and(|n| n > word) {
+                    None
+                } else {
+                    let fields = self.cx.struct_fields(t)?;
+                    let fields: Vec<Ty> = fields.into_iter().map(|f| f.1).collect();
+                    self.sole_pointer(&fields, |fx| fx.size(t))?
+                }
+            }
+            _ => None,
+        };
+        self.sh().pointers.push((t.clone(), f.clone()));
+        Ok(f)
+    }
+
+    fn size(&mut self, t: &Ty) -> Result<Operand> {
+        Ok(self.witness(t)?.0)
+    }
+
+    /// Whether fields of these types, of this size together, are one
+    /// pointer and nothing else: one of them is, and the others have no
+    /// bytes.
+    fn sole_pointer(
+        &mut self,
+        ts: &[Ty],
+        size: impl FnOnce(&mut Self) -> Result<Operand>,
+    ) -> Result<Flag> {
+        let mut any = None;
+        let mut runtime = 0;
+        for t in ts {
+            if self.has_form(t)? {
+                runtime += 1;
+                let f = self.pointer(t)?;
+                any = self.either(any, f);
+            }
+        }
+        match any {
+            Some(any) if runtime > 1 => {
+                let size = size(self)?;
+                let word = self.type_id(byte_ptr());
+                Ok(Some(self.when_size(size, Operand::SizeOf(word), any)))
+            }
+            any => Ok(any),
+        }
+    }
+
+    /// Whether a value of the type has a runtime form, whatever its size.
+    fn has_form(&self, t: &Ty) -> Result<bool> {
+        Ok(self.is_dyn(t) || self.rty(t)?.is_runtime())
+    }
+
+    /// When an enum with these payloads, of these sizes, has no tag.
+    fn nullable(&mut self, variants: &[Vec<Ty>], sizes: &[Operand]) -> Result<Option<Nullable>> {
+        let ([a, b], [a_size, b_size]) = (variants, sizes) else {
+            return Ok(None);
+        };
+        // one payload has no bytes and the other is one pointer
+        type Payload<'a> = (&'a [Ty], &'a Operand);
+        let empty_beside = |fx: &mut Self, empty: Payload, other: Payload| -> Result<Flag> {
+            let (ts, size) = empty;
+            let Some(pointer) = fx.sole_pointer(other.0, |_| Ok(other.1.clone()))? else {
+                return Ok(None);
+            };
+            for t in ts {
+                if fx.has_form(t)? {
+                    let zero = fx.cx.usize_const(0);
+                    return Ok(Some(fx.when_size(size.clone(), zero, pointer)));
+                }
+            }
+            Ok(Some(pointer))
+        };
+        let first = empty_beside(self, (a, a_size), (b, b_size))?;
+        let second = empty_beside(self, (b, b_size), (a, a_size))?;
+        let u32t = RTy::Int {
+            bits: 32,
+            signed: false,
+        };
+        let (zero, one) = (Operand::U32(0), Operand::U32(1));
+        let (null, other) = match (&first, &second) {
+            (None, None) => return Ok(None),
+            (Some(_), None) => (zero, one),
+            (None, Some(_)) => (one, zero),
+            (Some(f), Some(_)) => (
+                self.select(f.clone(), zero.clone(), one.clone(), u32t.clone()),
+                self.select(f.clone(), one, zero, u32t),
+            ),
+        };
+        let holds = self.either(first, second).expect("one of them");
+        Ok(Some(Nullable { holds, null, other }))
+    }
+
     /// The size and alignment of a type: constants for a concrete one.
     pub(super) fn witness(&mut self, t: &Ty) -> Result<(Operand, Operand)> {
         if let Ty::Param { name } = t {
@@ -380,6 +574,7 @@ impl Fx<'_, '_> {
                 align: align.clone(),
                 fields: vec![],
                 variants: vec![],
+                nullable: None,
             };
             self.sh().layouts.push((t.clone(), Rc::new(l)));
             return Ok((size, align));
@@ -398,7 +593,8 @@ impl Fx<'_, '_> {
 
     /// The member table of the bound `trait` of the type parameter `p`, and
     /// the position in it of the entries of its associated type `name`: its
-    /// size, its alignment and the drop entry of its record.
+    /// size, its alignment, the drop entry of its record and whether it is
+    /// one pointer.
     fn assoc_entry(
         &self,
         p: &str,
@@ -410,7 +606,7 @@ impl Fx<'_, '_> {
             .bound_table(p, r#trait, args)
             .ok_or_else(|| unsupported("an associated type through a bound not declared"))?;
         let at = runtime_members(self.cx, r#trait)?.len()
-            + 3 * trait_decl(self.cx, r#trait)?
+            + 4 * trait_decl(self.cx, r#trait)?
                 .assocs
                 .iter()
                 .position(|a| a == name)
@@ -424,7 +620,7 @@ impl Fx<'_, '_> {
         let mut align = self.cx.usize_const(1);
         let mut fields = vec![];
         for t in ts {
-            if !self.is_dyn(t) && !self.rty(t)?.is_runtime() {
+            if !self.has_form(t)? {
                 fields.push(None);
                 continue;
             }
@@ -440,7 +636,30 @@ impl Fx<'_, '_> {
             align,
             fields,
             variants: vec![],
+            nullable: None,
         })
+    }
+
+    /// A struct's layout at its declared alignment `n`, which one without
+    /// bytes does not have (`layout.repr.align`).
+    fn raised(&mut self, l: Layout, n: u64) -> Layout {
+        let empty = self.temp(RTy::Bool);
+        self.entry(Stmt::Assign(
+            Place::local(empty),
+            Value::Prim(
+                Op::Eq,
+                Overflow::Checked,
+                l.size.clone(),
+                self.cx.usize_const(0),
+            ),
+        ));
+        let raised = self.max(l.align.clone(), self.cx.usize_const(n));
+        let align = self.select_word(&Operand::Read(Place::local(empty)), l.align, raised);
+        Layout {
+            size: self.align_up(l.size, align.clone()),
+            align,
+            ..l
+        }
     }
 
     /// A union type (`types.union`): an enum that stores no tag.
@@ -449,21 +668,38 @@ impl Fx<'_, '_> {
             if self.cx.enums.get(name.as_str()).is_some_and(|d| d.union))
     }
 
-    /// The layout of a dynamic struct, tuple or enum, computed on entry once.
+    /// The layout of a dynamic pointer, struct, tuple or enum, computed on entry once.
     fn layout(&mut self, t: &Ty) -> Result<Rc<Layout>> {
         if let Some((_, l)) = self.sh().layouts.iter().find(|(u, _)| u == t) {
             return Ok(l.clone());
         }
         let l = match t {
+            // The pointee varies, but a pointer always occupies a word.
+            Ty::Ptr { .. } => {
+                let id = self.type_id(byte_ptr());
+                Layout {
+                    size: Operand::SizeOf(id),
+                    align: Operand::AlignOf(id),
+                    fields: vec![],
+                    variants: vec![],
+                    nullable: None,
+                }
+            }
             Ty::Tuple { elems, .. } => self.tuple_layout(elems)?,
             Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
-                self.tuple_layout(&fields)?
+                let l = self.tuple_layout(&fields)?;
+                match self.cx.declared_align(t) {
+                    Some(n) => self.raised(l, n),
+                    None => l,
+                }
             }
             Ty::Named { name, .. } if self.cx.enums.contains_key(name.as_str()) => {
+                let types: Vec<Vec<Ty>> =
+                    self.cx.enum_variants(t)?.into_iter().map(|v| v.1).collect();
                 let mut payloads = vec![];
-                for (_, ts) in self.cx.enum_variants(t)? {
-                    payloads.push(self.tuple_layout(&ts)?);
+                for ts in &types {
+                    payloads.push(self.tuple_layout(ts)?);
                 }
                 let mut union_size = self.cx.usize_const(0);
                 let mut union_align = self.cx.usize_const(1);
@@ -480,6 +716,7 @@ impl Fx<'_, '_> {
                         align: union_align,
                         fields: vec![],
                         variants: payloads.into_iter().map(|p| p.fields).collect(),
+                        nullable: None,
                     });
                     self.sh().layouts.push((t.clone(), l.clone()));
                     return Ok(l);
@@ -516,6 +753,17 @@ impl Fx<'_, '_> {
                     self.entry_child(Stmt::Assign(Place::local(al), Value::Use(align)));
                 let no = self.entry_child(Stmt::Block(vec![full_size, full_align]));
                 self.entry(Stmt::If(Operand::Read(Place::local(empty)), yes, no));
+                let mut size = Operand::Read(Place::local(size));
+                let mut align = Operand::Read(Place::local(al));
+                let mut start = start;
+                let sizes: Vec<_> = payloads.iter().map(|p| p.size.clone()).collect();
+                let nullable = self.nullable(&types, &sizes)?;
+                if let Some(n) = &nullable {
+                    let id = self.type_id(byte_ptr());
+                    size = self.select_word(&n.holds, Operand::SizeOf(id), size);
+                    align = self.select_word(&n.holds, Operand::AlignOf(id), align);
+                    start = self.select_word(&n.holds, self.cx.usize_const(0), start);
+                }
                 let mut variants = vec![];
                 for p in payloads {
                     let mut offs = vec![];
@@ -525,10 +773,11 @@ impl Fx<'_, '_> {
                     variants.push(offs);
                 }
                 Layout {
-                    size: Operand::Read(Place::local(size)),
-                    align: Operand::Read(Place::local(al)),
+                    size,
+                    align,
                     fields: vec![],
                     variants,
+                    nullable,
                 }
             }
             _ => return Err(unsupported("a value of this generic type in a shared body")),
@@ -670,6 +919,24 @@ impl Fx<'_, '_> {
         Ok(Operand::Read(Place::local(v)))
     }
 
+    fn write_pointer(&mut self, dest: Option<Operand>, value: Value) -> Result<()> {
+        // Ptr<T> itself is dynamic. Write its pointer bytes into
+        // the caller's slot, just as a load writes its result.
+        let Some(Operand::Read(Place {
+            root: crate::ir::Root::Local(l),
+            path,
+        })) = dest
+        else {
+            return Err(unsupported("a pointer result without a local slot"));
+        };
+        if !path.is_empty() {
+            return Err(unsupported("a projected pointer result slot"));
+        }
+        let slot = self.typed_pointer(l, byte_ptr());
+        self.emit(Stmt::Assign(Place::local(slot).deref(), value));
+        Ok(())
+    }
+
     /// A memory operation (RFC 0082 `mach.model`) at a type parameter `T` in
     /// a shared body (`Erase.memDyn`): byte copies of `T`'s size from its
     /// record. A loaded value goes to the dynamic place `dest`; a stored one
@@ -678,9 +945,55 @@ impl Fx<'_, '_> {
         &mut self,
         op: c::MemOp,
         types: &[Ty],
+        ret: &FnResult,
         args: &[CArg],
         dest: Option<Operand>,
     ) -> Result<Value> {
+        use c::MemOp::{StaticMark, StaticStorage, StaticUnmark};
+        if matches!(op, StaticMark | StaticStorage | StaticUnmark) {
+            let Some(CArg::Shr { p }) = args.first() else {
+                return Err(unsupported("a step on a static mut without its place"));
+            };
+            let PlaceL::Dyn(l, t) = self.place(p)? else {
+                return Err(unsupported("a step on a static mut of a known type"));
+            };
+            let fields = self.cx.struct_fields(&t)?;
+            let [_, (storage, _), (mark, _)] = fields.as_slice() else {
+                return Err(unsupported("an invalid static mut"));
+            };
+            if op == StaticStorage {
+                let PlaceL::Dyn(s, slot) = self.dyn_field(l, &t, storage)? else {
+                    return Err(unsupported("a static mut without its storage"));
+                };
+                let PlaceL::Dyn(at, _) = self.dyn_payload_field(s, &slot, 1, 0)? else {
+                    return Err(unsupported("a static mut without its storage"));
+                };
+                self.write_pointer(dest, Value::Use(Operand::Read(Place::local(at))))?;
+                return Ok(Value::Use(Operand::Unit));
+            }
+            let PlaceL::Whole(mark, _) = self.dyn_field(l, &t, mark)? else {
+                return Err(unsupported("a static mut without its mark"));
+            };
+            return self.mark_static(op, mark.then(FULL), ret);
+        }
+        if op == c::MemOp::PtrCast {
+            let ([t, u], [p]) = (types, args) else {
+                return Err(unsupported("invalid pointer cast"));
+            };
+            let src = self.ptr_arg(t, p)?;
+            let rt = abi_rty(
+                self.cx,
+                &Ty::Ptr {
+                    target: Box::new(u.clone()),
+                },
+            )?;
+            let value = Value::PointerCast(src, self.type_id(rt));
+            if !mentions_param(u) {
+                return Ok(value);
+            }
+            self.write_pointer(dest, value)?;
+            return Ok(Value::Use(Operand::Unit));
+        }
         let [t] = types else {
             return Err(unsupported("a memory operation without its type"));
         };
@@ -717,17 +1030,26 @@ impl Fx<'_, '_> {
         };
         use c::MemOp as M;
         match (op, args) {
-            (M::Load | M::Take, [p]) => {
+            // Shared calls still carry the Core argument list. For these
+            // three operations Core checks every trailing argument is a
+            // by-value Phantom holding. Only the pointer and (for a store)
+            // the value have runtime operands.
+            (M::Load | M::Take, [p, ..]) => {
                 let Some(d) = dest else {
                     return Err(unsupported("a generic result with nowhere to go"));
                 };
                 let p = self.ptr_arg(t, p)?;
                 self.emit(Stmt::CopyBytes(d, p, size));
             }
-            (M::Store, [p, CArg::Val { o: v }]) => {
+            (M::Store, [p, CArg::Val { o: v }, ..]) => {
                 let src = self.dyn_source(v)?;
                 let p = self.ptr_arg(t, p)?;
                 self.emit(Stmt::CopyBytes(p, Operand::Read(Place::local(src)), size));
+            }
+            (M::Offset, [p, _, i]) => {
+                let base = self.ptr_arg(t, p)?;
+                let n = bytes(self, i)?;
+                self.write_pointer(dest, Value::Offset(base, n))?;
             }
             (M::Copy, [s, d, n]) => {
                 let d = self.ptr_arg(t, d)?;
@@ -816,23 +1138,14 @@ impl Fx<'_, '_> {
                     .iter()
                     .position(|(n, _)| n == v)
                     .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
+                let layout = self.layout(t)?;
                 // a union stores no tag (`types.union`)
                 if !self.is_union(t) {
-                    let tag = self.offset(
-                        l,
-                        self.cx.usize_const(0),
-                        RTy::Int {
-                            bits: 32,
-                            signed: false,
-                        },
-                    );
-                    self.emit(Stmt::Assign(
-                        Place::local(tag).deref(),
-                        Value::Use(Operand::U32(vi as u32)),
-                    ));
+                    self.write_tag(l, &layout, vi as u32);
                 }
-                let layout = self.layout(t)?;
-                for (j, (ft, o)) in variants[vi].1.iter().zip(fields).enumerate() {
+                // the operands are the run-time components' (`core.syntax.rvalues`)
+                let runtime = (variants[vi].1.iter().enumerate()).filter(|(_, t)| !t.is_logical());
+                for ((j, ft), o) in runtime.zip(fields) {
                     if let Some(at) = layout.variants[vi][j].clone() {
                         self.write_part(l, at, ft, o)?;
                     }
@@ -843,7 +1156,8 @@ impl Fx<'_, '_> {
                     return Err(unsupported("a tuple value of another type"));
                 };
                 let layout = self.layout(t)?;
-                for (i, (et, o)) in ts.iter().zip(elems).enumerate() {
+                let runtime = ts.iter().enumerate().filter(|(_, t)| !t.is_logical());
+                for ((i, et), o) in runtime.zip(elems) {
                     if let Some(at) = layout.fields[i].clone() {
                         self.write_part(l, at, et, o)?;
                     }
@@ -952,7 +1266,7 @@ impl Fx<'_, '_> {
 
     /// The member table of `trait` at `u` for a call: a type parameter's
     /// from its bound; a concrete type's static.
-    fn table_of(&mut self, b: &c::Bound, u: &Ty) -> Result<Operand> {
+    fn table_of(&mut self, b: &c::Bound, u: &Ty, e: Option<c::Ev>) -> Result<Operand> {
         match u {
             Ty::Param { name } => {
                 let table = self
@@ -961,7 +1275,7 @@ impl Fx<'_, '_> {
                 Ok(Operand::Read(Place::local(table)))
             }
             _ if !mentions_param(u) && !b.args.iter().any(mentions_param) => {
-                Ok(self.table_address(b, u))
+                Ok(self.table_address(b, u, e))
             }
             _ => Err(unsupported(
                 "a bound at a type argument that is not a parameter",
@@ -1042,7 +1356,14 @@ impl Fx<'_, '_> {
                 let decl = members[k].1.clone();
                 let mut s = trait_subst(self.cx, r#trait, &targs)?;
                 s.extend(bind(&decl.type_params, &types)?);
-                let closed = close_sig_in(self.cx, &decl, &s, &self.scope);
+                // the member's own evidence, after the receiver's
+                let own: Vec<c::Ev> = f
+                    .own_evidence(&decl.type_params)
+                    .iter()
+                    .map(|e| self.close_evidence(e))
+                    .collect();
+                let es = c::kernel::evidence_for(&decl.type_params, &own);
+                let closed = close_sig_ev(self.cx, &decl, &s, &es, &self.scope);
                 // The member's own type arguments: records, then tables.
                 let mut out = vec![];
                 for u in &types {
@@ -1050,8 +1371,13 @@ impl Fx<'_, '_> {
                     out.push(Arg::Value(r));
                 }
                 for (p, u) in decl.type_params.iter().zip(&types) {
+                    let mine = c::kernel::lookup(&es, p.name.as_str())
+                        .cloned()
+                        .unwrap_or_default();
                     for b in &bound_refs(self.cx, p) {
-                        let t = self.table_of(&bound_at_in(self.cx, b, &s, &self.scope), u)?;
+                        let e = self.cx.brought_ev(p, &mine, b);
+                        let b = bound_at(self.cx, b, &decl.type_params, &s, &es, &self.scope);
+                        let t = self.table_of(&b, u, e)?;
                         out.push(Arg::Value(t));
                     }
                 }
@@ -1090,12 +1416,33 @@ impl Fx<'_, '_> {
                     return Ok(Some(self.drop_dyn(l, t)?));
                 }
                 if let Some(c::Intrinsic::Mem { op }) = sig.intrinsic {
-                    return self.mem_dyn(op, &types, args, dest).map(Some);
+                    // A Corp can bring additional type arguments. The
+                    // pointer in the checked signature selects the layout.
+                    if matches!(op, c::MemOp::Load | c::MemOp::Take | c::MemOp::Store) {
+                        let subst = bind(&sig.type_params, &types)?;
+                        let closed = close_sig_in(self.cx, sig, &subst, &self.scope);
+                        let Some((_, (_, Ty::Ptr { target }))) = closed.params.first() else {
+                            return Err(unsupported("a memory operation without a pointer"));
+                        };
+                        return self
+                            .mem_dyn(
+                                op,
+                                std::slice::from_ref(target.as_ref()),
+                                &closed.ret,
+                                args,
+                                dest,
+                            )
+                            .map(Some);
+                    }
+                    let subst = bind(&sig.type_params, &types)?;
+                    let closed = close_sig_in(self.cx, sig, &subst, &self.scope);
+                    return self.mem_dyn(op, &types, &closed.ret, args, dest).map(Some);
                 }
                 if sig.intrinsic.is_some() {
                     return Err(unsupported("a primitive operation at a type parameter"));
                 }
-                let (closed, out) = self.shared_fn_args(sig, &types, args)?;
+                let evs: Vec<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
+                let (closed, out) = self.shared_fn_args(sig, &types, &evs, args)?;
                 let id = self.shared_callee(g);
                 self.shared_result(&sig.ret, &closed.ret, dest, out, |args| {
                     Value::Call(id, args)
@@ -1127,7 +1474,7 @@ impl Fx<'_, '_> {
                 return Ok(Some(close_sig_in(self.cx, sig, &s, &self.scope)));
             }
         }
-        Ok(self.target(f)?.map(|(_, _, sig)| sig))
+        Ok(self.target(f)?.map(|(_, _, _, sig)| sig))
     }
 
     /// The arguments of a call of `sig`'s shared body at `types`: their
@@ -1137,18 +1484,25 @@ impl Fx<'_, '_> {
         &mut self,
         sig: &c::FnSig,
         types: &[Ty],
+        evs: &[c::Ev],
         args: &[CArg],
     ) -> Result<(c::FnSig, Vec<Arg>)> {
         let s = bind(&sig.type_params, types)?;
-        let closed = close_sig_in(self.cx, sig, &s, &self.scope);
+        let es = c::kernel::evidence_for(&sig.type_params, evs);
+        let closed = close_sig_ev(self.cx, sig, &s, &es, &self.scope);
         let mut out = vec![];
         for t in types {
             let r = self.record(t)?;
             out.push(Arg::Value(r));
         }
         for (p, t) in sig.type_params.iter().zip(types) {
+            let mine = c::kernel::lookup(&es, p.name.as_str())
+                .cloned()
+                .unwrap_or_default();
             for b in &bound_refs(self.cx, p) {
-                let table = self.table_of(&bound_at_in(self.cx, b, &s, &self.scope), t)?;
+                let e = self.cx.brought_ev(p, &mine, b);
+                let b = bound_at(self.cx, b, &sig.type_params, &s, &es, &self.scope);
+                let table = self.table_of(&b, t, e)?;
                 out.push(Arg::Value(table));
             }
         }
@@ -1214,7 +1568,8 @@ impl Fx<'_, '_> {
         let FnResult::Places { components: decl } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));
         };
-        let (closed, call_args) = self.shared_fn_args(sig, &types, args)?;
+        let evs: Vec<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
+        let (closed, call_args) = self.shared_fn_args(sig, &types, &evs, args)?;
         let FnResult::Places { components } = &closed.ret else {
             unreachable!("closing keeps a result's form")
         };
@@ -1231,22 +1586,22 @@ impl Fx<'_, '_> {
                 Yielded::Erased => Bind::Erased(t.clone()),
             },
             _ => {
-                let mut parts = vec![];
-                for y in &yielded {
-                    parts.push(match y {
-                        Yielded::Typed(p) => Some(Place::local(*p).deref()),
-                        Yielded::Erased => None,
-                        Yielded::Dyn(_) => {
-                            return Err(unsupported(
-                                "a hold of several places of a generic type, shared",
-                            ));
-                        }
+                let whole = Ty::tuple(components.iter().map(|c| c.1.clone()).collect());
+                let parts = yielded.iter().zip(components).map(|(y, (_, t))| match y {
+                    Yielded::Typed(p) => Bind::Place(Place::local(*p).deref(), t.clone()),
+                    Yielded::Dyn(l) => Bind::Dyn(*l, t.clone()),
+                    Yielded::Erased => Bind::Erased(t.clone()),
+                });
+                // Only a group holds a place of a generic type.
+                if yielded.iter().any(|y| matches!(y, Yielded::Dyn(_))) {
+                    Bind::Group(parts.collect(), whole)
+                } else {
+                    let parts = parts.map(|b| match b {
+                        Bind::Place(p, _) => Some(p),
+                        _ => None,
                     });
+                    Bind::Split(parts.collect(), whole)
                 }
-                Bind::Split(
-                    parts,
-                    Ty::tuple(components.iter().map(|c| c.1.clone()).collect()),
-                )
             }
         };
         self.names.insert(x.to_string(), bind);
@@ -1326,6 +1681,7 @@ impl Fx<'_, '_> {
             name: g.to_string(),
             types: vec![],
             key: key.clone(),
+            evidence: vec![],
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
         self.callees.len() - 1
@@ -1381,7 +1737,7 @@ impl Fx<'_, '_> {
     ) -> Result<StmtId> {
         let variants = self.cx.enum_variants(t)?;
         let layout = self.layout(t)?;
-        let tag = self.dyn_tag(l);
+        let tag = self.dyn_tag(l, &layout);
         self.flush(start, out);
         let saved = self.names.clone();
         let mut lowered = vec![];
@@ -1413,20 +1769,79 @@ impl Fx<'_, '_> {
         self.tag_chain(tag, lowered)
     }
 
-    /// The tag of the dynamic enum whose address is in `l`, read into a
-    /// temporary.
-    fn dyn_tag(&mut self, l: LocalId) -> LocalId {
+    /// The start of the dynamic enum at the address in `l`, where its tag is.
+    fn tag_place(&mut self, l: LocalId) -> Place {
         let u32t = RTy::Int {
             bits: 32,
             signed: false,
         };
-        let tag_ptr = self.offset(l, self.cx.usize_const(0), u32t.clone());
-        let tag = self.temp(u32t);
-        self.emit(Stmt::Assign(
-            Place::local(tag),
-            Value::Use(Operand::Read(Place::local(tag_ptr).deref())),
+        let tag = self.offset(l, self.cx.usize_const(0), u32t);
+        Place::local(tag).deref()
+    }
+
+    /// The same as the pointer that the enum is where it has no tag.
+    fn pointer_place(&mut self, l: LocalId) -> Place {
+        let pointer = self.offset(l, self.cx.usize_const(0), byte_ptr());
+        Place::local(pointer).deref()
+    }
+
+    /// `if c { yes } else { no }`, neither of them in the block around it.
+    fn branch(&mut self, c: Operand, yes: Stmt, no: Stmt) -> StmtId {
+        let (yes, no) = (self.emit(yes), self.emit(no));
+        self.branch_arms.extend([yes.0, no.0]);
+        self.emit(Stmt::If(c, yes, no))
+    }
+
+    /// The variant of the dynamic enum whose address is in `l`, read into a
+    /// temporary: its tag or, where it has none, whether it is the null
+    /// pointer.
+    fn dyn_tag(&mut self, l: LocalId, layout: &Layout) -> LocalId {
+        let tag = self.tag_place(l);
+        let v = self.temp(RTy::Int {
+            bits: 32,
+            signed: false,
+        });
+        let set = |o| Stmt::Assign(Place::local(v), Value::Use(o));
+        let Some(n) = &layout.nullable else {
+            self.emit(set(Operand::Read(tag)));
+            return v;
+        };
+        let pointer = self.pointer_place(l);
+        let is_null = self.temp(RTy::Bool);
+        let test = self.emit(Stmt::Assign(
+            Place::local(is_null),
+            Value::IsNull(Operand::Read(pointer)),
         ));
-        tag
+        let which = self.branch(
+            Operand::Read(Place::local(is_null)),
+            set(n.null.clone()),
+            set(n.other.clone()),
+        );
+        self.branch_arms.extend([test.0, which.0]);
+        self.branch(
+            n.holds.clone(),
+            Stmt::Block(vec![test, which]),
+            set(Operand::Read(tag)),
+        );
+        v
+    }
+
+    /// Say that the dynamic enum whose address is in `l` holds variant `v`,
+    /// whose payload is written after: by its tag or, where it has none, by
+    /// the null pointer, which the payload of the other variant replaces.
+    fn write_tag(&mut self, l: LocalId, layout: &Layout, v: u32) {
+        let tag = self.tag_place(l);
+        let v = Value::Use(Operand::U32(v));
+        let Some(n) = &layout.nullable else {
+            self.emit(Stmt::Assign(tag, v));
+            return;
+        };
+        let pointer = self.pointer_place(l);
+        self.branch(
+            n.holds.clone(),
+            Stmt::Assign(pointer, Value::NullPtr),
+            Stmt::Assign(tag, v),
+        );
     }
 
     /// `case p of ..` on a dynamic place whose address is in `l`, its arms
@@ -1440,7 +1855,8 @@ impl Fx<'_, '_> {
         out: &mut Vec<StmtId>,
     ) -> Result<StmtId> {
         let variants = self.cx.enum_variants(t)?;
-        let tag = self.dyn_tag(l);
+        let layout = self.layout(t)?;
+        let tag = self.dyn_tag(l, &layout);
         self.flush(start, out);
         let saved = self.names.clone();
         let mut lowered = vec![];
@@ -1513,7 +1929,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             });
             tables.push(TableSlot {
                 param: p.name.clone(),
-                bound: bound_at_in(cx, &b, &fx.s, &fx.scope),
+                bound: own_bound(cx, &b, &fx.scope),
                 local: l,
             });
         }
@@ -1557,6 +1973,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         prologue: vec![],
         prologue_ids: HashSet::new(),
         layouts: vec![],
+        pointers: vec![],
         result: result.clone(),
     });
     fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
@@ -1585,24 +2002,31 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
 }
 
 impl Fx<'_, '_> {
+    /// The position among the tables the function refers to of `key` at
+    /// the concrete type `t`, added with the evidence `e` for its trait
+    /// there when first asked for.
+    fn table_slot(&mut self, key: Table, t: &Ty, e: Option<c::Ev>) -> usize {
+        match self.tables.iter().position(|(r, u, _)| *r == key && u == t) {
+            Some(k) => k,
+            None => {
+                self.tables.push((key, t.clone(), e.into_iter().collect()));
+                self.tables.len() - 1
+            }
+        }
+    }
+
     /// The address of the member table of the bound `b`, its arguments
     /// concrete, at concrete type `t`.
-    fn table_address(&mut self, b: &c::Bound, t: &Ty) -> Operand {
+    fn table_address(&mut self, b: &c::Bound, t: &Ty, e: Option<c::Ev>) -> Operand {
         let rt = RTy::Table(b.r#trait.clone());
-        let (s, _) = self.static_table(Table::Members(b.clone()), t, rt);
+        let (s, _) = self.static_table(Table::Members(b.clone()), t, rt, e);
         s
     }
 
     /// The address of the static the linker makes for `key` at the
     /// concrete type `t`, of type `*rt`, and the statement that takes it.
-    fn static_table(&mut self, key: Table, t: &Ty, rt: RTy) -> (Operand, StmtId) {
-        let k = match self.tables.iter().position(|(r, u)| *r == key && u == t) {
-            Some(k) => k,
-            None => {
-                self.tables.push((key, t.clone()));
-                self.tables.len() - 1
-            }
-        };
+    fn static_table(&mut self, key: Table, t: &Ty, rt: RTy, e: Option<c::Ev>) -> (Operand, StmtId) {
+        let k = self.table_slot(key, t, e);
         let tmp = self.temp(RTy::Ptr(Box::new(rt)));
         let table = self.data_place(super::Data::Table(k));
         let s = self.emit(Stmt::Assign(Place::local(tmp), Value::Address(table)));
@@ -1611,7 +2035,7 @@ impl Fx<'_, '_> {
 
     /// The record of the concrete type `t` (a static), as a byte pointer.
     fn static_record(&mut self, t: &Ty) -> Operand {
-        let (a, _) = self.static_table(Table::Record, t, RTy::Record(0));
+        let (a, _) = self.static_table(Table::Record, t, RTy::Record(0), None);
         self.byte_cast(a)
     }
 
@@ -1625,6 +2049,7 @@ impl Fx<'_, '_> {
             name: RECORD_DROP_NONE.to_string(),
             types: vec![],
             key: key.clone(),
+            evidence: vec![],
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
         self.callees.len() - 1
@@ -1662,23 +2087,14 @@ impl Fx<'_, '_> {
             return Ok(o.clone());
         }
         let o = if !self.is_dyn(t) {
-            let k = match self
-                .tables
-                .iter()
-                .position(|(r, u)| *r == Table::Record && u == t)
-            {
-                Some(k) => k,
-                None => {
-                    self.tables.push((Table::Record, t.clone()));
-                    self.tables.len() - 1
-                }
-            };
+            let k = self.table_slot(Table::Record, t, None);
             let table = self.data_place(super::Data::Table(k));
             self.entry_byte_cast(Value::Address(table), RTy::Record(0))
         } else {
             let (size, align) = self.witness(t)?;
+            // a const argument has no record: the glue is of its number
             let args: Vec<Ty> = match t {
-                Ty::Named { args, .. } => args.clone(),
+                Ty::Named { args, .. } => args.iter().filter(|u| !is_const(u)).cloned().collect(),
                 Ty::Tuple { elems, .. } => elems.clone(),
                 _ => vec![],
             };
@@ -1689,25 +2105,40 @@ impl Fx<'_, '_> {
             // After the records, the member tables of the bounds the type
             // declares on each parameter, which its shared glue needs.
             let ps = decl_params(self.cx, t);
-            let s: Subst = ps
-                .iter()
+            let s: Subst = (ps.iter().filter(|p| !p.r#const))
                 .map(|p| p.name.clone())
                 .zip(args.iter().cloned())
                 .collect();
-            for (p, u) in ps.iter().zip(&args) {
+            // the evidence the type carries for those bounds
+            // (`core.check.evidence`)
+            let held: Vec<c::Ev> = match t {
+                Ty::Named { evidence, .. } => {
+                    evidence.0.iter().map(|e| self.close_evidence(e)).collect()
+                }
+                _ => vec![],
+            };
+            let es = c::kernel::evidence_for(ps, &held);
+            for (p, u) in ps.iter().filter(|p| !p.r#const).zip(&args) {
+                let mine = c::kernel::lookup(&es, p.name.as_str())
+                    .cloned()
+                    .unwrap_or_default();
                 for b in &bound_refs(self.cx, p) {
-                    recs.push(self.entry_table(&bound_at_in(self.cx, b, &s, &self.scope), u)?);
+                    let e = self.cx.brought_ev(p, &mine, b);
+                    let b = bound_at(self.cx, b, ps, &s, &es, &self.scope);
+                    recs.push(self.entry_table(&b, u, e)?);
                 }
             }
             let drop = self.record_drop_dyn(t)?;
+            let pointer = self.pointer(t)?.unwrap_or(Operand::Bool(false));
             let n = recs.len();
             let rec = self.temp(RTy::Record(n));
             let at = |i| Place::local(rec).field(i);
             self.entry(Stmt::Assign(at(0), Value::Use(size)));
             self.entry(Stmt::Assign(at(1), Value::Use(align)));
             self.entry(Stmt::Assign(at(2), Value::Use(drop)));
+            self.entry(Stmt::Assign(at(3), Value::Use(pointer)));
             if n > 0 {
-                self.entry(Stmt::Assign(at(3), Value::Array(recs)));
+                self.entry(Stmt::Assign(at(4), Value::Array(recs)));
             }
             self.entry_byte_cast(Value::Address(Place::local(rec)), RTy::Record(n))
         };
@@ -1720,7 +2151,7 @@ impl Fx<'_, '_> {
     /// bound's member table; for a struct, enum or tuple, the shared glue of
     /// its constructor, which reads its arguments' records from the record.
     fn record_drop_dyn(&mut self, t: &Ty) -> Result<Operand> {
-        if self.cx.classes().plain(t) {
+        if self.cx.plain(t) {
             return Ok(Operand::Function(self.record_drop_none()));
         }
         match t {
@@ -1745,6 +2176,7 @@ impl Fx<'_, '_> {
                     name,
                     types: vec![open],
                     key: key.clone(),
+                    evidence: vec![],
                 });
                 self.callee_ids.insert(key, self.callees.len() - 1);
                 Ok(Operand::Function(self.callees.len() - 1))
@@ -1755,7 +2187,7 @@ impl Fx<'_, '_> {
 
     /// The member table of `trait` at `u`, as a byte pointer made on
     /// entry: a type parameter's from its bound; a concrete type's static.
-    fn entry_table(&mut self, b: &c::Bound, u: &Ty) -> Result<Operand> {
+    fn entry_table(&mut self, b: &c::Bound, u: &Ty, e: Option<c::Ev>) -> Result<Operand> {
         let pointee = RTy::Table(b.r#trait.clone());
         let v = match u {
             Ty::Param { name } => {
@@ -1765,14 +2197,7 @@ impl Fx<'_, '_> {
                 Value::Use(Operand::Read(Place::local(l)))
             }
             _ if !self.is_dyn(u) && !b.args.iter().any(|a| self.is_dyn(a)) => {
-                let key = Table::Members(b.clone());
-                let k = match self.tables.iter().position(|(r, w)| *r == key && w == u) {
-                    Some(k) => k,
-                    None => {
-                        self.tables.push((key, u.clone()));
-                        self.tables.len() - 1
-                    }
-                };
+                let k = self.table_slot(Table::Members(b.clone()), u, e);
                 Value::Address(self.data_place(super::Data::Table(k)))
             }
             _ => {
@@ -1792,17 +2217,20 @@ impl Fx<'_, '_> {
         Operand::Read(Place::local(t))
     }
 
+    /// The type record at the byte pointer `r`, as a place.
+    fn entry_record(&mut self, r: Operand) -> Place {
+        let rp = self.temp(RTy::Ptr(Box::new(RTy::Record(0))));
+        let pid = self.type_id(RTy::Ptr(Box::new(RTy::Record(0))));
+        self.entry(Stmt::Assign(Place::local(rp), Value::PointerCast(r, pid)));
+        Place::local(rp).deref()
+    }
+
     /// The size and alignment of type parameter `p`, loaded on entry from
     /// its record, the byte pointer in `r`.
     fn load_witness(&mut self, p: &str, r: LocalId) {
-        let rp = self.temp(RTy::Ptr(Box::new(RTy::Record(0))));
-        let pid = self.type_id(RTy::Ptr(Box::new(RTy::Record(0))));
-        self.entry(Stmt::Assign(
-            Place::local(rp),
-            Value::PointerCast(Operand::Read(Place::local(r)), pid),
-        ));
-        let size = self.entry_u64(Value::Use(Operand::Read(Place::local(rp).deref().field(0))));
-        let align = self.entry_u64(Value::Use(Operand::Read(Place::local(rp).deref().field(1))));
+        let record = self.entry_record(Operand::Read(Place::local(r)));
+        let size = self.entry_u64(Value::Use(Operand::Read(record.clone().field(0))));
+        let align = self.entry_u64(Value::Use(Operand::Read(record.field(1))));
         self.sh().params.insert(p.to_string(), (size, align));
     }
 
@@ -1828,41 +2256,23 @@ impl Fx<'_, '_> {
     /// body; else the end of each part that may have cleanup, in order; for
     /// an enum, those of the variant it holds.
     fn glue_dyn(&mut self, x: LocalId, t: &Ty) -> Result<StmtId> {
-        let decl_drop = match t {
-            Ty::Named { name, args, .. } => self
-                .cx
-                .p
-                .structs
-                .iter()
-                .find(|d| d.name == *name)
-                .map(|d| &d.drop)
-                .or_else(|| {
-                    self.cx
-                        .p
-                        .enums
-                        .iter()
-                        .find(|d| d.name == *name)
-                        .map(|d| &d.drop)
-                })
-                .and_then(|d| d.clone())
-                .map(|f| (f, args.clone())),
-            _ => None,
-        };
-        if let Some((f, args)) = decl_drop {
+        if let (Some(f), Ty::Named { args, .. }) = (self.cx.drop_fn(t), t) {
             let sig = self
-                .read_sig(&f)
+                .read_sig(f)
                 .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
             let mut out = vec![];
-            for u in &args {
+            for u in args {
                 let r = self.record(u)?;
                 out.push(Arg::Value(r));
             }
             // The drop takes the type's own parameters with its bounds
             // (`core.check.drop-def`), whose tables the glue loaded.
-            let subst = bind(&sig.type_params, &args)?;
-            for (p, u) in sig.type_params.iter().zip(&args) {
+            let subst = bind(&sig.type_params, args)?;
+            for (p, u) in sig.type_params.iter().zip(args) {
                 for b in bound_refs(self.cx, p) {
-                    let b = bound_at_in(self.cx, &b, &subst, &self.scope);
+                    // the arguments are parameters, whose associated types
+                    // the scope's bounds fix
+                    let b = bound_at(self.cx, &b, &[], &subst, &vec![], &self.scope);
                     let Ty::Param { name } = u else {
                         unreachable!("an open constructor");
                     };
@@ -1873,7 +2283,7 @@ impl Fx<'_, '_> {
                 }
             }
             out.push(Arg::Value(Operand::Read(Place::local(x))));
-            let g = self.shared_callee(&f);
+            let g = self.shared_callee(f);
             let u = self.temp(RTy::unit());
             return Ok(self.emit(Stmt::Assign(Place::local(u), Value::Call(g, out))));
         }
@@ -1883,7 +2293,7 @@ impl Fx<'_, '_> {
             for (u, at) in ts.iter().zip(offs) {
                 let Some(at) = at else { continue };
                 let skip = if fx.is_dyn(u) {
-                    fx.cx.classes().plain(u)
+                    fx.cx.plain(u)
                 } else {
                     !fx.cleanup(u)?
                 };
@@ -1918,22 +2328,7 @@ impl Fx<'_, '_> {
             Ty::Named { .. } => {
                 let variants = self.cx.enum_variants(t)?;
                 let start = self.stmts.len();
-                let tag_ptr = self.offset(
-                    x,
-                    self.cx.usize_const(0),
-                    RTy::Int {
-                        bits: 32,
-                        signed: false,
-                    },
-                );
-                let tag = self.temp(RTy::Int {
-                    bits: 32,
-                    signed: false,
-                });
-                self.emit(Stmt::Assign(
-                    Place::local(tag),
-                    Value::Use(Operand::Read(Place::local(tag_ptr).deref())),
-                ));
+                let tag = self.dyn_tag(x, &layout);
                 let mut head = vec![];
                 self.flush(start, &mut head);
                 let mut arms = vec![];
@@ -2026,8 +2421,11 @@ impl Fx<'_, '_> {
 pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let sig = &shared_sig(cx, cx.signature(&inst.name))?;
     let s = bind(&sig.type_params, &inst.types)?;
-    let closed = close_sig(cx, sig, &s);
+    let evs = c::kernel::evidence_for(&sig.type_params, &inst.evidence);
+    let closed = close_sig(cx, sig, &s, &evs);
     let mut fx = Fx::new(cx, s.clone());
+    fx.params = sig.type_params.clone();
+    fx.evs = evs.clone();
     let mut params = vec![];
     for (x, (mode, t)) in &closed.params {
         fx.param(x, *mode, t, &mut params)?;
@@ -2041,8 +2439,13 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         args.push(Arg::Value(r));
     }
     for (p, t) in sig.type_params.iter().zip(&inst.types) {
+        let mine = c::kernel::lookup(&evs, p.name.as_str())
+            .cloned()
+            .unwrap_or_default();
         for b in &bound_refs(cx, p) {
-            let a = fx.table_address(&bound_at(cx, b, &s), t);
+            let e = cx.brought_ev(p, &mine, b);
+            let b = bound_at(cx, b, &sig.type_params, &s, &evs, &[]);
+            let a = fx.table_address(&b, t, e);
             args.push(Arg::Value(a));
         }
     }
@@ -2111,19 +2514,7 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                     Yielded::Dyn(_) => unreachable!("an adapter's types are concrete"),
                 }
             }
-            match ptrs.as_slice() {
-                [one] => Operand::Read(Place::local(*one)),
-                _ => {
-                    let sid = fx.type_id(result_rt.clone()).0;
-                    let tmp = fx.temp(result_rt.clone());
-                    let ops = ptrs
-                        .iter()
-                        .map(|p| Operand::Read(Place::local(*p)))
-                        .collect();
-                    fx.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
-                    Operand::Read(Place::local(tmp))
-                }
-            }
+            fx.yield_pointers(&ptrs)
         }
         (FnResult::Places { .. }, FnResult::Owned { .. }) => {
             unreachable!("closing keeps a result's form")
@@ -2201,16 +2592,7 @@ pub(crate) fn lower_thunk(
     // Tables have a fixed shape even for receivers that cannot call a
     // particular default. Do not instantiate its body (or its dictionaries)
     // when a closed receiver requirement has no implementation.
-    let decl = trait_decl(cx, r#trait)?;
-    if let Some(g) = c::kernel::lookup(&decl.defaults, member)
-        && let Some(default) = cx.signature(g)
-        && let Some(receiver) = default.type_params.first()
-        && receiver.bounds.iter().skip(1).any(|b| {
-            let b = bound_at(cx, b, &s);
-            !b.args.iter().any(mentions_param)
-                && cx.impl_at(&inst.types[0], &b.r#trait, &b.args).is_none()
-        })
-    {
+    let Some(evidence) = thunk_evidence(cx, inst, r#trait, member, &s)? else {
         let RTy::FnPtr(inputs, output) = thunk_abi(cx, sig)? else {
             unreachable!()
         };
@@ -2228,12 +2610,11 @@ pub(crate) fn lower_thunk(
         let body = fx.emit(Stmt::Abort);
         let name = format!("{}<thunk>", instance_name(inst));
         return Ok(fx.finish(name, crate::Linkage::Internal, params, result, Some(body)));
-    }
+    };
     if !sig.type_params.is_empty() {
-        return lower_generic_thunk(cx, inst, r#trait, m, sig);
+        return lower_generic_thunk(cx, inst, r#trait, m, sig, evidence);
     }
-    let mut fx = Fx::new(cx, s.clone());
-    let closed = close_sig(cx, sig, &s);
+    let (mut fx, closed) = thunk_fx(cx, inst, r#trait, sig, &s)?;
     let target = c::Target {
         callee: Callee::Member {
             r#trait: r#trait.to_string(),
@@ -2243,8 +2624,9 @@ pub(crate) fn lower_thunk(
         },
         types: vec![],
         indices: vec![],
+        evidence,
     };
-    let Some((g, types, impl_sig)) = fx.target(&target)? else {
+    let Some((g, types, evs, impl_sig)) = fx.target(&target)? else {
         return Err(unsupported(
             "a runtime member implemented by a logical function",
         ));
@@ -2298,7 +2680,7 @@ pub(crate) fn lower_thunk(
             let ins: Vec<Ty> = impl_sig.params.iter().map(|q| q.1.1.clone()).collect();
             fx.intrinsic(i, &ins, &impl_sig.ret, args)?
         }
-        None => Value::Call(fx.callee(&g, types)?, args),
+        None => Value::Call(fx.callee(&g, types, evs)?, args),
     };
     let ret_rt = result_rty(cx, &closed.ret)?;
     let result = if mentions_param(ret) {
@@ -2328,6 +2710,67 @@ pub(crate) fn lower_thunk(
 
 /// The types a trait's `Self` and parameters take at a member table's or a
 /// member call's receiver and arguments, `ts` (receiver first).
+/// The function lowering a thunk of `trait` at the instance's receiver and
+/// arguments, `s`: over the trait's leading parameters, each with the
+/// table's evidence (Erase.lean `lowerThunk`), and the member's signature
+/// closed there.
+fn thunk_fx<'a, 'p>(
+    cx: &'a Cx<'p>,
+    inst: &Instance,
+    r#trait: &str,
+    sig: &c::FnSig,
+    s: &Subst,
+) -> Result<(Fx<'a, 'p>, c::FnSig)> {
+    let lead = c::kernel::lead_at(trait_decl(cx, r#trait)?, vec![]);
+    let evs = c::kernel::evidence_for(&lead, &inst.evidence);
+    let mut fx = Fx::new(cx, s.clone());
+    let closed = close_sig_ev_over(cx, sig, &lead, s, &evs, &[]);
+    fx.params = lead;
+    fx.evs = evs;
+    Ok((fx, closed))
+}
+
+/// The evidence a member table's entry calls `member` with, for the
+/// enclosing parameters: the table's own, the receiver's, then what the
+/// member's default asks beyond the trait (`Kernel.memberBounds`). A table
+/// is of a closed type and only its caller knows that the receiver meets
+/// more, so what it meets it by is searched for here; `None` where nothing
+/// meets a requirement, and then nothing can call the entry.
+fn thunk_evidence(
+    cx: &Cx<'_>,
+    inst: &Instance,
+    r#trait: &str,
+    member: &str,
+    s: &Subst,
+) -> Result<Option<Vec<c::Ev>>> {
+    let decl = trait_decl(cx, r#trait)?;
+    let mut out = inst.evidence.clone();
+    let lead = c::kernel::lead_at(decl, vec![]);
+    let evs = c::kernel::evidence_for(&lead, &out);
+    let Some(default) = c::kernel::lookup(&decl.defaults, member).and_then(|g| cx.signature(g))
+    else {
+        return Ok(Some(out));
+    };
+    let asked = default.type_params.iter().zip(&inst.types);
+    let beyond = asked.flat_map(|(q, u)| q.bounds.iter().map(move |b| (u, b)));
+    for (u, b) in beyond.skip(out.len()) {
+        let b = bound_at(cx, b, &lead, s, &evs, &[]);
+        match cx
+            .impls()
+            .search_evidence(&mut c::kernel::TypesOnly, u, &b.r#trait, &b.args)
+        {
+            Some(e) => out.push(e),
+            None if b.args.iter().any(mentions_param) => {
+                return Err(unsupported(
+                    "a default whose receiver's bound names its own type parameter",
+                ));
+            }
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(out))
+}
+
 fn trait_subst(cx: &Cx<'_>, r#trait: &str, ts: &[Ty]) -> Result<Subst> {
     let decl = trait_decl(cx, r#trait)?;
     if ts.len() != 1 + decl.params.len() {
@@ -2349,9 +2792,10 @@ fn lower_generic_thunk(
     r#trait: &str,
     m: &str,
     sig: &c::FnSig,
+    evidence: Vec<c::Ev>,
 ) -> Result<Lowered> {
     let s = trait_subst(cx, r#trait, &inst.types)?;
-    let mut fx = Fx::new(cx, s.clone());
+    let (mut fx, _) = thunk_fx(cx, inst, r#trait, sig, &s)?;
     let own: Vec<Ty> = sig
         .type_params
         .iter()
@@ -2359,6 +2803,8 @@ fn lower_generic_thunk(
             name: p.name.clone(),
         })
         .collect();
+    // the member's own type parameters meet their bounds by those bounds
+    let own_ev = sig.type_params.iter().flat_map(c::kernel::bound_evs);
     // The table uses the member ABI. An override can spell a projected
     // argument or result concretely, so adapt its actual representation.
     let target = c::Target {
@@ -2370,8 +2816,9 @@ fn lower_generic_thunk(
         },
         types: own,
         indices: vec![],
+        evidence: evidence.into_iter().chain(own_ev).collect(),
     };
-    let Some((g, types, closed)) = fx.target(&target)? else {
+    let Some((g, types, evidence, closed)) = fx.target(&target)? else {
         return Err(unsupported(
             "a runtime member implemented by a logical function",
         ));
@@ -2380,6 +2827,7 @@ fn lower_generic_thunk(
         callee: Callee::Fn { g },
         types,
         indices: vec![],
+        evidence,
     };
     let mut params = vec![];
     let mut records = FxMap::default();
@@ -2406,7 +2854,7 @@ fn lower_generic_thunk(
             });
             tables.push(TableSlot {
                 param: p.name.clone(),
-                bound: bound_at(cx, &b, &s),
+                bound: bound_at(cx, &b, &fx.params, &s, &fx.evs, &[]),
                 local: l,
             });
         }
@@ -2468,6 +2916,7 @@ fn lower_generic_thunk(
         prologue: vec![],
         prologue_ids: HashSet::new(),
         layouts: vec![],
+        pointers: vec![],
         result: result.clone(),
     });
     fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
@@ -2550,9 +2999,10 @@ fn record_drop_abi() -> RTy {
     )
 }
 
-/// The name of the shared glue of the constructor of the struct, enum or
-/// tuple type `t`, and the type with each argument a type parameter: the
-/// constructor's own for a struct or an enum, `T0`, `T1`, .. for a tuple.
+fn is_const(t: &Ty) -> bool {
+    matches!(t, Ty::Const { .. })
+}
+
 /// The type parameters `t`'s declaration gives its arguments, with their
 /// bounds: a struct's or an enum's; none for a tuple.
 fn decl_params<'a>(cx: &Cx<'a>, t: &Ty) -> &'a [c::TyParam] {
@@ -2566,26 +3016,39 @@ fn decl_params<'a>(cx: &Cx<'a>, t: &Ty) -> &'a [c::TyParam] {
     }
 }
 
+/// The name of the shared glue of the constructor of the struct, enum or
+/// tuple type `t`, and the type with each argument a type parameter: the
+/// constructor's own for a struct or an enum, `T0`, `T1`, .. for a tuple. A
+/// const argument stays as it is, and is part of the name: a shared body is
+/// not given one.
 fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
     match t {
-        Ty::Named { name, .. } => {
-            let params: Vec<String> =
-                match (cx.structs.get(name.as_str()), cx.enums.get(name.as_str())) {
-                    (Some(d), _) => d.type_params.iter().map(|q| q.name.clone()).collect(),
-                    (None, Some(d)) => d.type_params.iter().map(|q| q.name.clone()).collect(),
-                    (None, None) => {
-                        return Err(unsupported("a named type that is not a struct or an enum"));
-                    }
-                };
-            let open = Ty::Named {
-                name: name.clone(),
-                args: params.into_iter().map(|name| Ty::Param { name }).collect(),
-                indices: vec![],
+        Ty::Named { name, args, .. } => {
+            if !cx.structs.contains_key(name.as_str()) && !cx.enums.contains_key(name.as_str()) {
+                return Err(unsupported("a named type that is not a struct or an enum"));
+            }
+            let mut consts = vec![];
+            let mut open = vec![];
+            for (p, u) in decl_params(cx, t).iter().zip(args) {
+                if let Ty::Const { arg } = u {
+                    consts.push(number(arg)?);
+                }
+                open.push(if is_const(u) { u.clone() } else { p.arg() });
+            }
+            let shown: Vec<String> = consts.iter().map(u64::to_string).collect();
+            let of = match shown.is_empty() {
+                true => name.clone(),
+                false => format!("{name}<{}>", shown.join(", ")),
             };
             Ok((
-                format!("{}<{name}>", super::super::SHARED_GLUE),
-                open,
-                InstanceKey::SharedNamedGlue(name.clone()),
+                format!("{}<{of}>", super::super::SHARED_GLUE),
+                Ty::Named {
+                    name: name.clone(),
+                    args: open,
+                    indices: vec![],
+                    evidence: Default::default(),
+                },
+                InstanceKey::SharedNamedGlue(name.clone(), consts),
             ))
         }
         Ty::Tuple { elems, .. } => {
@@ -2618,6 +3081,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     let names: Vec<String> = match t {
         Ty::Named { args, .. } | Ty::Tuple { elems: args, .. } => args
             .iter()
+            .filter(|a| !is_const(a))
             .map(|a| match a {
                 Ty::Param { name } => name.clone(),
                 _ => unreachable!("an open constructor"),
@@ -2647,6 +3111,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         prologue: vec![],
         prologue_ids: HashSet::new(),
         layouts: vec![],
+        pointers: vec![],
         result: RTy::unit(),
     });
     fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
@@ -2669,7 +3134,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
             Value::Use(Operand::Read(
                 Place::local(rp)
                     .deref()
-                    .field(3)
+                    .field(4)
                     .element(Index::Literal(i as u64)),
             )),
         ));
@@ -2684,7 +3149,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         let at = fx.entry_read(
             Place::local(rp)
                 .deref()
-                .field(3)
+                .field(4)
                 .element(Index::Literal((n + j) as u64)),
             byte_ptr(),
         );
@@ -2726,8 +3191,10 @@ struct Called<'p> {
     types: Vec<Ty>,
     /// The type parameters whose bounds the call needs met.
     params: std::borrow::Cow<'p, [c::TyParam]>,
-    /// The substitution those bounds are read under.
+    /// The substitution those bounds are read under, and the evidence for
+    /// them.
     subst: Subst,
+    evs: super::super::ty::EvSubst,
 }
 
 fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
@@ -2739,8 +3206,9 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
             Some(Called {
                 g: Some(g.clone()),
                 types,
-                params: type_params(sig),
                 subst,
+                evs: c::kernel::evidence_for(&sig.type_params, &f.evidence),
+                params: type_params(sig),
             })
         }
         Callee::Member {
@@ -2760,19 +3228,117 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
                     types,
                     params: std::borrow::Cow::Borrowed(&msig.type_params),
                     subst,
+                    evs: c::kernel::evidence_for(
+                        &msig.type_params,
+                        f.own_evidence(&msig.type_params),
+                    ),
                 })
             } else {
-                let (g, types) = member_fn(cx, r#trait, &args, m, types).ok()?;
-                let sig = cx.signature(&g)?;
+                let (g, types, evidence) =
+                    member_fn(cx, r#trait, &args, m, types, f.evidence.clone()).ok()?;
+                let sig = cx.signature(g.as_str())?;
                 let subst = bind(&sig.type_params, &types).ok()?;
                 Some(Called {
                     g: Some(g),
                     types,
-                    params: type_params(sig),
                     subst,
+                    evs: c::kernel::evidence_for(&sig.type_params, &evidence),
+                    params: type_params(sig),
                 })
             }
         }
+    }
+}
+
+/// Whether the body lends a tuple of places (`values.place.tuple`) whose
+/// type depends on a type parameter. The parts lie apart, and the shared ABI
+/// passes a dynamic parameter as the one address where its value starts.
+fn lends_dynamic_parts(cx: &Cx<'_>, body: &c::Stmt) -> bool {
+    let mut found = false;
+    c::erase::statements(body, |s, _| {
+        let args = match s {
+            c::Stmt::HoldCall { args, .. }
+            | c::Stmt::Assign {
+                r: c::RVal::Call { args, .. } | c::RVal::CallPtr { args, .. },
+                ..
+            } => args,
+            _ => return,
+        };
+        let mut parts = args
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| {
+                matches!(
+                    a,
+                    CArg::Shrs { .. } | CArg::Muts { .. } | CArg::Group { .. }
+                )
+            })
+            .map(|(i, _)| i)
+            .peekable();
+        if found || parts.peek().is_none() {
+            return;
+        }
+        let Some(target) = c::erase::target(s) else {
+            // a pointer's own type is not looked up here
+            found = true;
+            return;
+        };
+        let Some(called) = called(cx, target) else {
+            return;
+        };
+        let params = match (&called.g, &target.callee) {
+            (Some(g), _) => cx.signature(g).map(|sig| sig.params.clone()),
+            (None, Callee::Member { r#trait, m, .. }) => runtime_members(cx, r#trait)
+                .ok()
+                .and_then(|members| members.into_iter().find(|(n, _)| n == m))
+                .map(|(_, sig)| sig.params.clone()),
+            (None, Callee::Fn { .. }) => None,
+        };
+        let Some(params) = params else { return };
+        found = parts.any(|i| {
+            params
+                .get(i)
+                .is_some_and(|(_, (_, t))| mentions_param(&cx.close(t, &called.subst)))
+        });
+    });
+    found
+}
+
+/// The calls of `Drop` functions that ending a value of type `t` makes in a
+/// shared body: of its type's own, or else of those of its parts
+/// (`Erase.dropTargets`). A value whose type mentions no type parameter is
+/// ended by its own concrete glue, which imposes nothing.
+fn drop_targets(cx: &Cx<'_>, t: &Ty, out: &mut Vec<c::Target>) {
+    if !mentions_param(t) {
+        return;
+    }
+    let t = cx.close(t, &vec![]);
+    if cx.plain(&t) {
+        return;
+    }
+    let mut parts = |ts: &[Ty]| ts.iter().for_each(|u| drop_targets(cx, u, out));
+    match &t {
+        Ty::Named { args, evidence, .. } => {
+            if let Some(f) = cx.drop_fn(&t) {
+                out.push(c::Target {
+                    callee: Callee::Fn { g: f.into() },
+                    types: args.clone(),
+                    indices: vec![],
+                    evidence: evidence.0.clone(),
+                });
+                return;
+            }
+            for (_, u) in cx.struct_fields(&t).unwrap_or_default() {
+                parts(&[u]);
+            }
+            for (_, us) in cx.enum_variants(&t).unwrap_or_default() {
+                parts(&us);
+            }
+        }
+        Ty::Array { elem, .. } => parts(std::slice::from_ref(elem)),
+        Ty::Any { body, .. } => parts(std::slice::from_ref(body)),
+        Ty::Tuple { elems, .. } => parts(elems),
+        _ => {}
     }
 }
 
@@ -2790,40 +3356,77 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {
         return None;
     }
+    // The shared table ABI only has entries for owned results. Even
+    // forwarding a table needs a representable entry for every accessor.
+    if sig.type_params.iter().any(|p| {
+        bound_tables(cx, p).iter().any(|family| {
+            runtime_members(cx, family).is_ok_and(|members| {
+                members
+                    .iter()
+                    .any(|(_, member)| matches!(member.ret, FnResult::Places { .. }))
+            })
+        })
+    }) {
+        return Some(Requirement::Concrete);
+    }
     // A slice carries an element address and a length. The shared
     // ABI for a dynamic parameter carries just a byte address, and
     // cannot project a slice with a dynamic element stride. Propagate
-    // this constraint to callers that forward an unresolved element.
-    if sig
-        .params
-        .iter()
-        .any(|(_, (_, ty))| matches!(ty, Ty::Slice { elem } if mentions_param(elem)))
+    // this constraint through aggregates too. For example, a handle
+    // containing a slice still carries the descriptor by value.
+    if sig.params.iter().any(|(_, (_, ty))| {
+        super::super::ty::any_component(
+            ty,
+            &|part| matches!(part, Ty::Slice { elem } if mentions_param(elem)),
+        )
+    }) {
+        return Some(Requirement::Concrete);
+    }
+    // A shared adapter expects pointers, not descriptors by value.
+    if let FnResult::Places { components } = &sig.ret
+        && components
+            .iter()
+            .any(|(_, t)| cx.descriptor(t).unwrap_or(true))
     {
         return Some(Requirement::Concrete);
     }
-    // Closed witnesses must have static tables in all profiles. Until
-    // partial specialization is available, specialize the entire instance.
-    if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
+    // Closed witnesses must have static tables in all profiles, and a
+    // shared body is not given a const parameter's number. Until partial
+    // specialization is available, specialize the entire instance.
+    if (sig.type_params.iter()).any(|p| p.r#const || sig.closed.contains(&p.name)) {
         return Some(Requirement::Concrete);
     }
     let Some(body) = cx.body(name) else {
         // An external declaration has no body to share.
         return Some(Requirement::Concrete);
     };
-    use proverb_core::generics::chapter13::{InstanceUse, instance_uses};
-    let mut targets = vec![];
+    use proverb_core::generics::instances::{InstanceUse, instance_uses};
+    let mut targets: Vec<std::borrow::Cow<'_, c::Target>> = vec![];
     let mut concrete = false;
     instance_uses(&body, |request, _| match request {
-        InstanceUse::Call(target) => targets.push(target),
+        InstanceUse::Call(target) => targets.push(std::borrow::Cow::Borrowed(target)),
         // A function pointer carries no type records. Its address must
         // name the adapter for the actual type arguments at this site.
         InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
+        InstanceUse::TraitValue(..) => {}
     });
-    if concrete {
+    // No program is built with a value of a type that asks for no alignment.
+    // A shared body need not lay out what it points to.
+    body.written_types(&mut |t| concrete |= cx.is_misaligned(t));
+    if concrete
+        || sig.signature_types().any(|t| cx.is_misaligned(t))
+        || lends_dynamic_parts(cx, &body)
+    {
         return Some(Requirement::Concrete);
     }
+    let mut ended = vec![];
+    for t in sig.signature_types() {
+        drop_targets(cx, t, &mut ended);
+    }
+    body.written_types(&mut |t| drop_targets(cx, t, &mut ended));
+    targets.extend(ended.into_iter().map(std::borrow::Cow::Owned));
     let mut calls = vec![];
-    for target in targets {
+    for target in &targets {
         // A shared body has tables for its type parameters' bounds only, not
         // for the bounds an associated type of one declares: a member call
         // at such a receiver needs the instance's concrete type.
@@ -2839,6 +3442,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             types,
             params,
             subst,
+            evs,
         }) = called(cx, target)
         else {
             continue;
@@ -2853,7 +3457,11 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         if params.iter().zip(&types).any(|(p, u)| {
             !matches!(u, Ty::Param { .. })
                 && bound_refs(cx, p).iter().any(|b| {
-                    mentions_param(u) || bound_at(cx, b, &subst).args.iter().any(mentions_param)
+                    mentions_param(u)
+                        || bound_at(cx, b, &params, &subst, &evs, &[])
+                            .args
+                            .iter()
+                            .any(mentions_param)
                 })
         }) {
             return Some(Requirement::Concrete);

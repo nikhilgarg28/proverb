@@ -1,0 +1,19 @@
+// `std::proof` re-exports `foundation::proof`, whose lemmas are proved by
+// strategies too (RFC 0085 `mod.foundation.basics`).
+
+pub use foundation::proof::{
+    Term,
+    Symbol,
+    Name,
+    Equation,
+    Proof,
+    Fact,
+    Goal,
+    check,
+    compute,
+    linear,
+    search,
+    same,
+    or_else,
+    find,
+};

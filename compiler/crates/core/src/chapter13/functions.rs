@@ -17,6 +17,7 @@ pub(super) struct Function<'p> {
 /// Rows are in signature order. Body order is independent and determines
 /// the first diagnostic. Secondary indexes contain only row numbers.
 /// A read-only view of a program. Building the view does not validate it.
+#[derive(Default)]
 pub struct Functions<'p> {
     names: FxMap<&'p str, usize>,
     rows: Vec<Function<'p>>,
@@ -133,9 +134,14 @@ impl<'p> Functions<'p> {
 
     /// Preserve the model's order of trait value constants.
     pub(super) fn bodies(&self) -> impl Iterator<Item = &'p Stmt> + '_ {
+        self.named_bodies().map(|(_, body)| body)
+    }
+
+    /// Each body with its function's name, in the order of [`Self::bodies`].
+    pub(super) fn named_bodies(&self) -> impl Iterator<Item = (&'p str, &'p Stmt)> + '_ {
         self.ordinary_bodies()
             .chain(self.inline_bodies())
-            .filter_map(|r| Some(r.body?.1))
+            .filter_map(|r| Some((r.name, r.body?.1)))
     }
 
     /// The diagnostic order starts with inline bodies.

@@ -1,0 +1,18 @@
+//~ question: Is a decider rejected when it reaches `classical!` through another fn?
+//~ spec: logic.decide.computes
+//~ rfc: 0113
+
+use std::proof::Goal;
+
+logic fn holds(p: Prop) -> bool { classical!(p) }
+
+#[decidable(is_low_ok)] //~ error[P0325]: `is_low` does not compute: it calls `holds`, which uses `classical!`
+logic fn low(n: Nat) -> Prop { n < 3 }
+
+logic fn is_low(n: Nat) -> bool { holds(n < 3) }
+
+logic fn is_low_ok(n: Nat) -> @(is_low(n) === true <==> low(n)) {
+    prove!(_) by |g: Goal| g.open(names!(is_low, holds, low)).check()
+}
+
+fn main() {}

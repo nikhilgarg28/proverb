@@ -2,7 +2,7 @@
 
 Repository/schema/syntax/expectation checks always run on the proposal tree.
 Only implementation regressions use the base corpus, in a separate worktree,
-when every changed path is design, documentation, or CI tooling. Any compiler,
+when every changed path is design, documentation, a spike, or CI tooling. Any compiler,
 Lean, standard-library or core-fixture change keeps the full proposal corpus.
 """
 import argparse
@@ -13,7 +13,8 @@ import subprocess
 
 CORPORA = ('litmus', 'litmus-packages', 'diagnostics')
 DESIGN = ('spec/', 'design/', 'litmus/', 'litmus-packages/')
-ALLOWED = DESIGN + ('issues/', 'diagnostics/', 'examples/', '.github/')
+# Nothing outside `spikes/` depends on one (AGENTS.md).
+ALLOWED = DESIGN + ('issues/', 'diagnostics/', 'examples/', 'spikes/', '.github/')
 DOCUMENTS = {'AGENTS.md', 'README.md', 'CHANGELOG.md', 'QUESTIONS.md'}
 
 

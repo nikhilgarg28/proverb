@@ -129,8 +129,8 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
             {
                 return Err(format!("type {i}: invalid or noncanonical integer type"));
             }
-            Type::Array(_, n) if *n > u64::from(u32::MAX) => {
-                return Err(format!("type {i}: array length exceeds u32"));
+            Type::Array(_, n) if p.pointer_bits() == 32 && u32::try_from(*n).is_err() => {
+                return Err(format!("type {i}: array length exceeds usize"));
             }
             Type::Array(t, _) | Type::Slice(t) if t.0 >= i => {
                 return Err(format!("type {i}: element must precede its container type"));
@@ -160,6 +160,9 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
     for (s, d) in p.structs.iter().enumerate() {
         if !types.contains_key(&Type::Struct(s)) {
             return Err(format!("{}: missing struct type", d.name));
+        }
+        if d.align.is_some_and(|n| !n.is_power_of_two()) {
+            return Err(format!("{}: alignment is not a power of two", d.name));
         }
         for f in &d.fields {
             valid_ty(f.ty)?;
@@ -224,6 +227,13 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
         }
     }
     Ok(types)
+}
+
+fn differs(s: &Static) -> String {
+    format!(
+        "{}: static initializer length differs from its type",
+        s.name
+    )
 }
 
 fn verify_program(
@@ -329,21 +339,18 @@ fn verify_program(
             }
             continue;
         }
-        // A static holds closed constants: one scalar, the elements of an
-        // array, or the fields of a struct, each a constant or a function
-        // address (a member table of a shared generic body).
+        // A static holds closed constants: each scalar in it is a constant
+        // or a function address (a member table of a shared generic body).
         if s.init.iter().any(|o| matches!(o, Operand::Read(_))) {
             return Err(format!(
                 "{}: static initializer is not a closed constant",
                 s.name
             ));
         }
-        match p.types[s.ty.0] {
-            Type::Array(t, n) => constants.initializer(s, std::iter::repeat_n(t, n as usize))?,
-            Type::Struct(i) => {
-                constants.initializer(s, p.structs[i].fields.iter().map(|f| f.ty))?
-            }
-            _ => constants.initializer(s, std::iter::once(s.ty))?,
+        let mut rest = (s.init.iter(), s.variants.iter());
+        constants.initializer(s, s.ty, &mut rest)?;
+        if rest.0.next().is_some() || rest.1.next().is_some() {
+            return Err(differs(s));
         }
     }
     // Keep the original diagnostic order. The cold path needs no index list.
@@ -504,6 +511,12 @@ impl Verify<'_> {
                 }
                 self.ty(self.p.usize_type())
             }
+            Operand::IsPointer(t) => {
+                if t.0 >= self.p.types.len() {
+                    return Err(format!("unknown type {}", t.0));
+                }
+                self.ty(Type::Bool)
+            }
         }
     }
     /// `usize` of the program's target: sizes, alignments, byte counts
@@ -528,14 +541,39 @@ impl Verify<'_> {
             ))
         }
     }
-    fn initializer(&self, s: &Static, parts: impl ExactSizeIterator<Item = TypeId>) -> Result<()> {
-        if s.init.len() != parts.len() {
-            return Err(format!(
-                "{}: static initializer length differs from its type",
-                s.name
-            ));
+    /// Check the part of the static `s` of type `t` against the scalars and
+    /// the variants that are left.
+    fn initializer(
+        &self,
+        s: &Static,
+        t: TypeId,
+        rest: &mut (std::slice::Iter<'_, Operand>, std::slice::Iter<'_, usize>),
+    ) -> Result<()> {
+        match self.p.types[t.0] {
+            Type::Array(t, n) => {
+                for _ in 0..n {
+                    self.initializer(s, t, rest)?;
+                }
+            }
+            Type::Struct(i) => {
+                for f in &self.p.structs[i].fields {
+                    self.initializer(s, f.ty, rest)?;
+                }
+            }
+            Type::Enum(i) => {
+                let v = *rest.1.next().ok_or_else(|| differs(s))?;
+                let v = (self.p.enums[i].variants.get(v))
+                    .ok_or_else(|| format!("{}: static initializer has no such variant", s.name))?;
+                for t in &v.fields {
+                    self.initializer(s, *t, rest)?;
+                }
+            }
+            _ => {
+                let o = rest.0.next().ok_or_else(|| differs(s))?;
+                self.expect(self.operand(o)?, t)?;
+            }
         }
-        self.operands(&s.init, parts)
+        Ok(())
     }
     fn operands(&self, values: &[Operand], types: impl IntoIterator<Item = TypeId>) -> Result<()> {
         let mut types = types.into_iter();
@@ -770,11 +808,23 @@ impl Verify<'_> {
                 }
                 Ok(*to)
             }
-            Value::Slot(size, align) => {
+            Value::IsNull(o) => {
+                self.pointer(o)?;
+                self.ty(Type::Bool)
+            }
+            Value::Slot(size, align) | Value::TryAlloc(size, align) => {
                 self.expect(self.operand(size)?, self.word()?)?;
                 self.expect(self.operand(align)?, self.word()?)?;
                 if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
-                    return Err("a slot assigned to a non-pointer".into());
+                    return Err("storage assigned to a non-pointer".into());
+                }
+                Ok(expected)
+            }
+            Value::EmptyPtr | Value::NullPtr => {
+                if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
+                    return Err(
+                        "an empty or null pointer requires an object pointer destination".into(),
+                    );
                 }
                 Ok(expected)
             }
@@ -818,10 +868,13 @@ impl Verify<'_> {
         Ok(())
     }
     fn writable(&self, p: &Place) -> Result<()> {
-        if matches!(p.root, Root::Static(_)) && !p.path.contains(&Proj::Deref) {
-            Err("static storage is read-only".into())
-        } else {
-            Ok(())
+        match p.root {
+            Root::Static(i)
+                if !p.path.contains(&Proj::Deref) && !self.p.writes_static(&self.p.statics[i]) =>
+            {
+                Err("static storage is read-only".into())
+            }
+            _ => Ok(()),
         }
     }
     fn body(&self) -> Result<()> {
@@ -951,6 +1004,9 @@ impl Verify<'_> {
                     }
                     Stmt::Assert(o) => self.expect(self.operand(o)?, self.ty(Type::Bool)?)?,
                     Stmt::Store(l, o) => self.expect(self.operand(o)?, self.pointee(*l)?)?,
+                    Stmt::Free(o) => {
+                        self.pointer(o)?;
+                    }
                     Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.word()?)?,
                     Stmt::CopyBytes(dst, src, n) | Stmt::MoveBytes(dst, src, n) => {
                         self.pointer(dst)?;

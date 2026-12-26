@@ -1,0 +1,35 @@
+//~ question: Is an implementation written by hand closed to evaluation, like any logic fn?
+//~ spec: logic.decide.known
+//~ rfc: 0113
+use std::proof::Goal;
+use std::logical::DecidableEq;
+
+#[derive(Logical, Copy)]
+pub enum Color { Red, Green }
+
+impl DecidableEq for Color {
+    logic fn same(a: Color, b: Color) -> bool {
+        match a {
+            Color::Red => match b { Color::Red => true, Color::Green => false },
+            Color::Green => match b { Color::Red => false, Color::Green => true },
+        }
+    }
+    logic fn decides(a: Color, b: Color) -> @(Color::same(a, b) === true <==> a === b) {
+        match a {
+            Color::Red => match b {
+                Color::Red => prove!(_) by |g: Goal| g.open(names!(Color::same)).check(),
+                Color::Green => prove!(_) by |g: Goal| g.open(names!(Color::same)).check(),
+            },
+            Color::Green => match b {
+                Color::Red => prove!(_) by |g: Goal| g.open(names!(Color::same)).check(),
+                Color::Green => prove!(_) by |g: Goal| g.open(names!(Color::same)).check(),
+            },
+        }
+    }
+}
+
+logic fn known() -> @(decide!(Color::Red === Color::Green) === false) {
+    prove!(decide!(Color::Red === Color::Green) === false) by compute //~ error[P0312]: cannot prove
+}
+
+fn main() {}

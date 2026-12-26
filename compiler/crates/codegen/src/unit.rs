@@ -213,6 +213,7 @@ pub struct ImageDataKey {
 pub struct ImageDefinition {
     layout: native_layout::Layout,
     words: Vec<ImageWord>,
+    variants: Vec<usize>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -220,6 +221,7 @@ enum ImageWord {
     Function([u8; 32]),
     Size(u32),
     Align(u32),
+    IsPointer(bool),
     Literal(Operand),
 }
 
@@ -239,9 +241,11 @@ impl ImageData {
                     }
                     Operand::SizeOf(t) => ImageWord::Size(layout(*t).size),
                     Operand::AlignOf(t) => ImageWord::Align(layout(*t).align),
+                    Operand::IsPointer(t) => ImageWord::IsPointer(self.program().is_pointer(*t)),
                     other => ImageWord::Literal(other.clone()),
                 })
                 .collect(),
+            variants: self.item().variants.clone(),
         }
     }
 
@@ -281,10 +285,17 @@ fn selected_data(
     // function addresses recursively, even through other tables.
     for id in input.emitted_statics() {
         let data = &p.statics[id];
+        // An image holds constants only: a program that writes a static is
+        // compiled as a whole.
+        if p.writes_static(data) {
+            return None;
+        }
         eligible_type(data.ty, p, &mut layouts)?;
         for word in &data.init {
             match word {
-                Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, &mut layouts)?,
+                Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                    eligible_type(*t, p, &mut layouts)?
+                }
                 Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
                 o if literal(o) => {}
                 _ => return None,
@@ -689,7 +700,9 @@ fn eligible_body(
     // Materializing a callback signature or a literal type can wait.
     let mut operand = |o: &Operand| {
         match o {
-            Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, layouts)?,
+            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                eligible_type(*t, p, layouts)?
+            }
             Operand::Function(id) => p.functions[*id].linkage.is_internal().then_some(())?,
             Operand::Read(_) => {}
             _ => literal(o).then_some(())?,
@@ -730,6 +743,7 @@ fn eligible_body(
                     // need not appear in any signature or local.
                     Value::Convert(_, o, to) if scalar(&p.types[to.0]) => operand(o)?,
                     Value::Address(_) | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
+                    Value::EmptyPtr | Value::NullPtr => {}
                     Value::SlotMark => uses_slots = true,
                     Value::Slot(size, align) => {
                         uses_slots = true;
@@ -748,6 +762,8 @@ fn eligible_body(
                     _ => return None,
                 }
             }
+            // System calls require the AOT runtime.
+            Stmt::Free(_) => return None,
             Stmt::SlotRelease(o) => {
                 uses_slots = true;
                 operand(o)?;
@@ -800,6 +816,7 @@ fn implicit(o: &Operand) -> Option<Implicit> {
         | Operand::U32(_)
         | Operand::Char(_)
         | Operand::Bool(_)
+        | Operand::IsPointer(_)
         | Operand::Unit => None,
     }
 }
@@ -1041,6 +1058,7 @@ impl Localize<'_> {
             name: source.name.clone(),
             ty: self.ty(source.ty)?,
             init: vec![],
+            variants: vec![],
         };
         let index = self.output.statics.len();
         if let Some(&key) = self.source.generated_data.get(&id) {
@@ -1749,6 +1767,7 @@ mod tests {
             name: name.to_string(),
             ty: TypeId(0),
             init: vec![Operand::U32(value)],
+            variants: vec![],
         };
         let mut statics = vec![data("left", 20), data("right", value)];
         if shift {
@@ -1992,6 +2011,8 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                align: None,
+                shared_writes: false,
                 fields: (0..entries)
                     .map(|i| Field {
                         name: format!("get{i}"),
@@ -2003,6 +2024,7 @@ mod tests {
                 name: "ops".into(),
                 ty,
                 init: vec![address; entries],
+                variants: vec![],
             });
             Operand::Read(Place::static_(0).field(entries - 1))
         } else {
@@ -2192,6 +2214,8 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                align: None,
+                shared_writes: false,
                 fields,
             });
             // Start at the pointer so localization must reuse the nominal

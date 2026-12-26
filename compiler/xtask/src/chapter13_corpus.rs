@@ -152,6 +152,7 @@ impl Model {
 /// checked, and a line for each disagreement.
 pub fn check_rejects(corpus: &Path) -> Result<(usize, Vec<String>), String> {
     use proverb_core::chapter13::{Fixture, Program, check, terms};
+    use proverb_core::generics::instances::{self, Rejected};
     use proverb_store::terms::Store;
     use std::sync::Arc;
 
@@ -180,7 +181,9 @@ pub fn check_rejects(corpus: &Path) -> Result<(usize, Vec<String>), String> {
         let name = f.name.clone();
         let want = f.error.clone();
         let program = f.whole(&mut st, &prelude);
-        let got = check::check_program(&mut st, &program).err();
+        let got = check::check_program(&mut st, &program)
+            .err()
+            .or_else(|| instances::check(&program).map(Rejected::error));
         if want.is_none() || got != want {
             disagreements.push(format!("{name}: model {want:?}, compiler {got:?}"));
         }
@@ -190,7 +193,7 @@ pub fn check_rejects(corpus: &Path) -> Result<(usize, Vec<String>), String> {
 
 /// Parse JSON with no nesting limit: a program's statements nest, one
 /// inside the next, as deep as the program is long.
-fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+pub fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
     let mut de = serde_json::Deserializer::from_str(text);
     de.disable_recursion_limit();
     let value = T::deserialize(&mut de)?;

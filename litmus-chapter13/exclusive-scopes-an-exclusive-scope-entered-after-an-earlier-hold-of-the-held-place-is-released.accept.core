@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -72,7 +72,8 @@ fn main(x: &mut bool) -> (result: val bool) {
     hold held = &mut x;
     hold inner = &mut held;
     release inner;
-    enter tag := begin(&held) -> (key) pin tag.1;
+    enter tag := begin(&held) -> (key);
+    unpack tag;
     var out: bool;
     out := begin_exit<; key>(&mut held, move tag.1);
     release held;

@@ -1,0 +1,13 @@
+{
+  "question": "Is a lemma by recursion on a self-reference part of a matched proof structural?",
+  "spec": [
+    "logic.prop.match.parts",
+    "logic.fn.total.prop",
+    "logic.fn.total"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::proof::Goal;\n\nprop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { middle === from + 1 && Reachable(middle, to) }\n}\n\nlogic fn trans(a: Nat, b: Nat, c: Nat, ab: @Reachable(a, b), bc: @Reachable(b, c)) -> @Reachable(a, c) {\n    match ab {\n        Reachable::Same @ eq => prove!(_) by |g: Goal| g.substitute().check(),\n        Reachable::Via(m) @ (s, rest) => Reachable::Via(m) @ (s, trans(m, b, c, rest, bc)),\n    }\n}\n\nfn main() {}\n"
+  }
+}

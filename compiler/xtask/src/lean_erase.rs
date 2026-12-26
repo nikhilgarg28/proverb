@@ -125,6 +125,7 @@ impl Canon<'_> {
             Operand::Unit => json!("unit"),
             Operand::SizeOf(t) => tagged("sizeOf", self.ty(t)),
             Operand::AlignOf(t) => tagged("alignOf", self.ty(t)),
+            Operand::IsPointer(t) => tagged("isPointer", self.ty(t)),
         })
     }
 
@@ -201,6 +202,8 @@ impl Canon<'_> {
             Value::Offset(a, b) => tagged("offset", json!([self.operand(a)?, self.operand(b)?])),
             Value::Slot(a, b) => tagged("slot", json!([self.operand(a)?, self.operand(b)?])),
             Value::SlotMark => json!("slotMark"),
+            Value::IsNull(o) => tagged("isNull", self.operand(o)?),
+            Value::NullPtr => json!("nullPtr"),
             Value::PointerCast(o, t) => {
                 tagged("pointerCast", json!([self.operand(o)?, self.ty(*t)]))
             }
@@ -271,7 +274,14 @@ impl Canon<'_> {
             .p
             .statics
             .iter()
-            .map(|s| Ok(json!([s.name, self.ty(s.ty), self.operands(&s.init)?])))
+            .map(|s| {
+                Ok(json!([
+                    s.name,
+                    self.ty(s.ty),
+                    self.operands(&s.init)?,
+                    s.variants
+                ]))
+            })
             .collect::<Result<Vec<J>, String>>()?;
         let structs: BTreeMap<&str, J> = self
             .p
@@ -331,11 +341,24 @@ impl Canon<'_> {
             .map(|e| e.name.as_str())
             .collect();
         untagged.sort_unstable();
+        // the declared alignments, by the name of the struct
+        let mut aligned: Vec<(&str, u64)> = (self.p.structs.iter())
+            .filter_map(|s| Some((s.name.as_str(), s.align?)))
+            .collect();
+        aligned.sort_unstable();
+        // the structs whose bytes change behind a `&`, by name
+        let mut shared: Vec<&str> = (self.p.structs.iter())
+            .filter(|s| s.shared_writes)
+            .map(|s| s.name.as_str())
+            .collect();
+        shared.sort_unstable();
         Ok(json!({
             "statics": statics,
             "structs": structs.into_values().collect::<Vec<_>>(),
             "enums": enums.into_values().collect::<Vec<_>>(),
             "untagged": untagged,
+            "aligned": aligned,
+            "shared": shared,
             "functions": functions.into_values().collect::<Vec<_>>(),
         }))
     }
@@ -368,11 +391,25 @@ fn mode(m: proverb_erase::Mode) -> &'static str {
 fn canonical(
     checked: &proverb_erase::chapter13::Checked13<'_>,
     policy: Specialization,
-) -> Result<(J, Program), String> {
+) -> Result<(J, Program), Unbuilt> {
     use proverb_erase::chapter13::erase_with;
-    let located = |e: proverb_erase::Error| format!("{e} at {:?}", e.path);
-    let ir = erase_with(checked, proverb_target::Target::LITTLE_64, policy, 1).map_err(located)?;
-    Ok((Canon { p: &ir }.program()?, ir))
+    let ir = erase_with(checked, checked.target(), policy, 1).map_err(|e| Unbuilt {
+        why: format!("{e} at {:?}", e.path),
+        by_rule: e.refusal().is_some(),
+    })?;
+    let tree = Canon { p: &ir }.program().map_err(|why| Unbuilt {
+        why,
+        by_rule: false,
+    })?;
+    Ok((tree, ir))
+}
+
+/// Why the compiler does not erase a program: a rule of the language says
+/// so, or the compiler is at its limits.
+#[derive(Debug)]
+struct Unbuilt {
+    why: String,
+    by_rule: bool,
 }
 
 /// The statement count under which the comparisons' threshold policy
@@ -441,10 +478,11 @@ enum Comparison {
     Different,
 }
 
-fn compare_policy(want: &Result<&J, String>, got: &Result<J, String>) -> Comparison {
+fn compare_policy(want: &Result<&J, String>, got: &Result<J, Unbuilt>) -> Comparison {
     match (want, got) {
         (Ok(w), Ok(g)) if *w == g => Comparison::Equal,
-        (Err(w), Err(g)) if w == g => Comparison::Blocked,
+        (Err(w), Err(g)) if *w == g.why && g.by_rule => Comparison::Equal,
+        (Err(w), Err(g)) if *w == g.why => Comparison::Blocked,
         _ => Comparison::Different,
     }
 }
@@ -555,16 +593,21 @@ fn compare_rows(
                 Comparison::Equal => continue,
                 Comparison::Blocked => {
                     blocked += 1;
-                    eprintln!("{name}{what}: both erasers refused: {}", got.unwrap_err());
+                    eprintln!(
+                        "{name}{what}: both erasers refused: {}",
+                        got.unwrap_err().why
+                    );
                     continue;
                 }
                 Comparison::Different => bad += 1,
             }
             match (&want, &got) {
                 (Ok(_), Ok(_)) => eprintln!("{name}{what}: the erased programs differ"),
-                (Ok(_), Err(g)) => eprintln!("{name}{what}: Lean erases it, the compiler: {g}"),
+                (Ok(_), Err(g)) => {
+                    eprintln!("{name}{what}: Lean erases it, the compiler: {}", g.why)
+                }
                 (Err(w), Ok(_)) => eprintln!("{name}{what}: the compiler erases it, Lean: {w}"),
-                (Err(w), Err(g)) => eprintln!("{name}{what}: Lean: {w}; the compiler: {g}"),
+                (Err(w), Err(g)) => eprintln!("{name}{what}: Lean: {w}; the compiler: {}", g.why),
             }
             if verbose {
                 if let Ok(w) = &want {
@@ -605,7 +648,7 @@ mod tests {
             serde_json::to_vec(&empty).unwrap(),
         )
         .unwrap();
-        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[]});
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "aligned":[], "shared":[]});
         let answer =
             |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
         for name in ["first", "second"] {
@@ -634,15 +677,18 @@ mod tests {
     }
 
     #[test]
-    fn matching_refusals_are_never_successes() {
-        let refusal = "unsupported at [1]".to_owned();
-        let want = Err(refusal.clone());
-        assert_eq!(compare_policy(&want, &Err(refusal)), Comparison::Blocked);
-        assert_eq!(
-            compare_policy(&want, &Err("unsupported at [2]".into())),
-            Comparison::Different
-        );
-        assert_eq!(compare_policy(&want, &Ok(json!({}))), Comparison::Different);
+    fn matching_refusals_succeed_only_by_a_rule() {
+        let at = |n: u32, by_rule: bool| Unbuilt {
+            why: format!("not built at [{n}]"),
+            by_rule,
+        };
+        let want = Err(at(1, false).why);
+        let compare = |got| compare_policy(&want, &got);
+        assert_eq!(compare(Err(at(1, false))), Comparison::Blocked);
+        assert_eq!(compare(Err(at(1, true))), Comparison::Equal);
+        assert_eq!(compare(Err(at(2, false))), Comparison::Different);
+        assert_eq!(compare(Err(at(2, true))), Comparison::Different);
+        assert_eq!(compare(Ok(json!({}))), Comparison::Different);
     }
 
     #[test]

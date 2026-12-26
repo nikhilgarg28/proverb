@@ -20,7 +20,8 @@ pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Patt
         Ty::Bool => ("bool".into(), vec![]),
         Ty::Unit => ("unit".into(), vec![]),
         Ty::Ptr(u) => ("ptr".into(), vec![u]),
-        Ty::Array(u, n) => (format!("array:{n}"), vec![u]),
+        Ty::Array(u, n) => ("array".into(), vec![u, n]),
+        Ty::Number(n) => (format!("number:{n}"), vec![]),
         Ty::Slice(u) => ("slice".into(), vec![u]),
         Ty::FnPtr(ps, r) => (
             format!("fn:{:?}", ps.iter().map(|(m, _)| m).collect::<Vec<_>>()),
@@ -129,7 +130,9 @@ impl Match {
             (Ty::Ptr(t), Ty::Ptr(u)) | (Ty::Slice(t), Ty::Slice(u)) => {
                 self.ty(t, u, types, logical)
             }
-            (Ty::Array(t, n), Ty::Array(u, m)) => n == m && self.ty(t, u, types, logical),
+            (Ty::Array(t, n), Ty::Array(u, m)) => {
+                self.ty(t, u, types, logical) && self.ty(n, m, types, logical)
+            }
             (Ty::FnPtr(ps, r), Ty::FnPtr(qs, s)) => {
                 ps.len() == qs.len()
                     && self.ty(r, s, types, logical)

@@ -3,9 +3,30 @@
 use crate::items::{ImplId, ImplSig, Sigs};
 use crate::ty::{Kind, List, Std, Store, Ty};
 
+/// Whether an equality written on projection `written` fixes the type `t`:
+/// when `t` is that projection, or the same member at index arguments the
+/// equality does not write. `S: Scope<Inside = u32>` fixes `S::Inside` at
+/// every key (`gen.assoc`).
+pub(crate) fn equality_fixes(store: &impl Store, written: Ty, t: Ty) -> bool {
+    if written == t {
+        return true;
+    }
+    match (store.kind(written), store.kind(t)) {
+        (Kind::Associated(i, m, x, none), Kind::Associated(j, n, y, _)) => {
+            i == j
+                && m == n
+                && store.len(none) == 0
+                && store.len(x) == store.len(y)
+                && (0..store.len(x)).all(|k| store.at(x, k) == store.at(y, k))
+        }
+        _ => false,
+    }
+}
+
 /// Resolve only by the complete head. The implementation being checked
-/// and a required supertrait with identical binders share a parameter
-/// space. No other generic head can be used without a substitution.
+/// may be generic in its own parameter space. A sibling implementing a
+/// supertrait with the same head can use the same parameter positions.
+/// Never infer a substitution from the names of generic parameters.
 fn exact<'a>(
     sigs: &'a Sigs,
     own: Option<ImplId>,
@@ -16,15 +37,34 @@ fn exact<'a>(
     let impls = sigs.impls.unrecorded();
     let mut matches = sigs.impls_of_trait.get(&id)?.iter().filter_map(|&i| {
         let imp = &impls[i.0 as usize];
-        if imp.self_ty != receiver || imp.interface_args.as_deref() != Some(arguments) {
-            return None;
-        }
-        (imp.generics.is_empty()
-            || own == Some(i)
-            || (arguments.is_empty()
-                && own.is_some_and(|current| {
-                    exact_supertrait(sigs, &impls[current.0 as usize], id, imp)
-                })))
+        let same_head = || {
+            let Some(owner) = own.map(|id| &impls[id.0 as usize]) else {
+                return false;
+            };
+            // Only direct supertraits, with the same arguments and no
+            // additional obligations, are eligible for identity substitution.
+            owner.self_ty == receiver
+                && owner.interface_args == imp.interface_args
+                && owner.generics.len() == imp.generics.len()
+                && imp.bounds.is_empty()
+                && imp.equalities.is_empty()
+                && imp.generics.iter().zip(&owner.generics).all(|(p, q)| {
+                    matches!(p.kind, crate::items::GenericKind::Type | crate::items::GenericKind::Const) && q.kind == p.kind
+                        && p.maybe_linear == q.maybe_linear && p.copy == q.copy
+                        && p.logical == q.logical && !p.closed && (p.bound_nodes.is_empty() || (p.maybe_linear && p.bound_nodes.len() == 1))
+                })
+                && owner.application().and_then(|a| sigs.traits.get(&a.interface))
+                    .is_some_and(|tr| tr.bounds.iter().any(|b| {
+                        b.interface == id
+                            && matches!(sigs.interner.global_kind(b.receiver), Kind::Param(0))
+                            && b.arguments.len() == arguments.len()
+                            && b.arguments.iter().enumerate().all(|(k, &arg)|
+                                matches!(sigs.interner.global_kind(arg), Kind::Param(i) if i as usize == k + 1))
+                    }))
+        };
+        (imp.self_ty == receiver
+            && imp.interface_args.as_deref() == Some(arguments)
+            && (imp.generics.is_empty() || own == Some(i) || same_head() || (arguments.is_empty() && own.is_some_and(|current| exact_supertrait(sigs, &impls[current.0 as usize], id, imp)))))
         .then_some(imp)
     });
     let found = matches.next()?;
@@ -96,7 +136,7 @@ pub(crate) fn call_output(
     evidence: &[crate::check::CallImpl],
     contract: bool,
 ) -> Ty {
-    let Kind::Associated(id, member, parts) = store.kind(t) else {
+    let Kind::Associated(id, member, parts, _) = store.kind(t) else {
         return t;
     };
     let Some(tr) = sigs.traits.get(&id) else {
@@ -149,7 +189,8 @@ pub(crate) fn model_projection(sigs: &Sigs, store: &mut impl Store, t: Ty) -> Op
     let model = sigs.model_trait?;
     let member = sigs.traits.get(&model)?.associated.first()?.token;
     let args = store.mk_list(&[t]);
-    Some(store.mk(Kind::Associated(model, member, args)))
+    let none = store.mk_list(&[]);
+    Some(store.mk(Kind::Associated(model, member, args, none)))
 }
 
 /// Reduce projections with a single non-generic implementation, a
@@ -182,11 +223,15 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
         store.mk_list(&ts)
     }
     match store.kind(t) {
-        Kind::Associated(id, member, l) => {
+        Kind::Associated(id, member, l, indices) => {
             let l = each(sigs, store, own, l, depth);
+            let indices = each(sigs, store, own, indices, depth);
             let parts: Vec<Ty> = (0..store.len(l)).map(|i| store.at(l, i)).collect();
+            let at: Vec<Ty> = (0..store.len(indices))
+                .map(|i| store.at(indices, i))
+                .collect();
             let Some((&receiver, arguments)) = parts.split_first() else {
-                return store.mk(Kind::Associated(id, member, l));
+                return store.mk(Kind::Associated(id, member, l, indices));
             };
             let value = exact(sigs, own, id, receiver, arguments).and_then(|imp| {
                 let a = sigs
@@ -195,7 +240,7 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
                     .associated
                     .iter()
                     .find(|a| a.token == member)?;
-                imp.associated_value(&a.name)
+                imp.associated_value_at(store, &a.name, &at)
             });
             let value = value.or_else(|| {
                 if Some(id) != sigs.model_trait || !arguments.is_empty() {
@@ -209,7 +254,7 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
             });
             match value {
                 Some(v) => walk(sigs, store, own, v, depth + 1),
-                None => store.mk(Kind::Associated(id, member, l)),
+                None => store.mk(Kind::Associated(id, member, l, indices)),
             }
         }
         Kind::Tuple(l) => {
@@ -241,6 +286,7 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
         }
         Kind::Array(e, n) => {
             let e = walk(sigs, store, own, e, depth + 1);
+            let n = walk(sigs, store, own, n, depth + 1);
             store.mk(Kind::Array(e, n))
         }
         Kind::Slice(e) => {
@@ -307,7 +353,7 @@ fn declared_model(
         if store.kind(store.at(head, i)) != Kind::Param(i as u32)
             || formal.kind != actual.kind
             || formal.opaque_index != actual.opaque_index
-            || (formal.opaque_index.is_none() && formal.kind != crate::items::GenericKind::Type)
+            || (formal.opaque_index.is_none() && formal.kind == crate::items::GenericKind::Logical)
             || (formal.copy && !actual.copy)
             || (formal.logical && !actual.logical)
             || (!formal.maybe_linear && actual.maybe_linear)
@@ -331,8 +377,8 @@ fn declared_model(
 
 /// The structural model of a type that no `Model` implementation replaces
 /// (`types.logical.model.structural`): `Nat` for an unsigned integer and a
-/// `char`, `Int` for a signed integer, the type itself for `bool` and a
-/// logical type, part by part for a tuple, and std's `List` of the
+/// `char`, `Int` for a signed integer, the type itself for `bool`, a raw
+/// pointer and a logical type, part by part for a tuple, and std's `List` of the
 /// elements' models for an array or a slice. `None` where it is not known
 /// here: a parameter, a projection, and a runtime struct or enum, whose
 /// model stays the projection `<S<A..> as Model>::M` over its runtime
@@ -370,7 +416,16 @@ fn structural_model(
             Some(store.mk(Kind::Adt(list, l)))
         }
         Kind::Adt(id, _) if sigs.adts.get(&id).is_some_and(|a| a.logical) => Some(t),
+        // A nominal structural model is already logical (RFC 0044 T6).
+        // Do not collapse an arbitrary projection or a replacement model.
+        Kind::Associated(_, m, ..)
+            if m == member && structural_source(sigs, store, t).is_some() =>
+        {
+            Some(t)
+        }
         k if k.logical() => Some(t),
+        // a raw pointer is read as itself: its address and its location
+        Kind::Std(Std::Ptr, _) => Some(t),
         _ => None,
     }
 }
@@ -387,13 +442,31 @@ fn model_of(
 ) -> Option<Ty> {
     let model = sigs.model_trait?;
     let args = store.mk_list(&[t]);
-    let projection = store.mk(Kind::Associated(model, member, args));
+    let none = store.mk_list(&[]);
+    let projection = store.mk(Kind::Associated(model, member, args, none));
     if replaced_model(sigs, store, t) {
         return Some(walk(sigs, store, own, projection, depth + 1));
     }
     // a part whose model is not known here, as a parameter's, is its
     // projection: `Option<T>`'s model is `Option<<T as Model>::M>`
     Some(structural_model(sigs, store, own, depth, member, t).unwrap_or(projection))
+}
+
+/// The runtime carrier of a nominal structural model (RFC 0044 T6).
+/// Its parameters determine the model and can be recovered from it.
+/// A user-supplied replacement is an ordinary, opaque projection.
+pub(crate) fn structural_source(sigs: &Sigs, store: &impl Store, t: Ty) -> Option<Ty> {
+    let Kind::Associated(tr, _, args, _) = store.kind(t) else {
+        return None;
+    };
+    if Some(tr) != sigs.model_trait || store.len(args) != 1 {
+        return None;
+    }
+    let carrier = store.at(args, 0);
+    let Kind::Adt(id, _) = store.kind(carrier) else {
+        return None;
+    };
+    (!sigs.adts.get(&id)?.logical && !replaced_model(sigs, store, carrier)).then_some(carrier)
 }
 
 /// Whether some implementation of `Model` is written for the type's head:

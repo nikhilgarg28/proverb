@@ -14,9 +14,6 @@ impl Corp for Liar {
     { _ } //~ error[P0312]: cannot prove
     logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
     { _ }
-    logic fn books_drop(m: Snap<Mem<Self>>, x: Owned, y: Owned)
-        -> @(Self::books(m, Owned::join(x, y)) ==> Self::books(m, x))
-    { _ }
     logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
         -> @(Self::books(m, x) && m.fresh(a, n, al)
              ==> Self::books(m.birth(a, n, al), Owned::join(x, Self::born(a, n, al))))
@@ -26,6 +23,14 @@ impl Corp for Liar {
     { _ }
     logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
         -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> m.live(a))
+    { _ }
+    logic fn owns(x: Owned, l: Loc) -> Prop { false }
+    logic fn owns_empty(l: Loc) -> @(!Self::owns(Owned::empty(), l)) { _ }
+    logic fn owns_join(x: Owned, y: Owned, l: Loc, v: @(Owned::valid(Owned::join(x, y))))
+        -> @(Self::owns(Owned::join(x, y), l) <==> (Self::owns(x, l) || Self::owns(y, l)))
+    { _ }
+    logic fn owns_stored(m: Snap<Mem<Self>>, x: Owned, l: Loc)
+        -> @(Self::books(m, x) && m.has_linear(l) ==> Self::owns(x, l))
     { _ }
 }
 

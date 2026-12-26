@@ -1,6 +1,8 @@
 //~ question: Does logical equivalence call the selected relation, and is it rejected when `Flag::equiv(a,b)` is written as `a === b`?
 //~ spec: logic.eq.equiv
 
+use std::proof::Goal;
+
 
         use std::logical::PartialEquiv;
         #[derive(Logical, Copy)]
@@ -8,12 +10,10 @@
         impl PartialEquiv for Flag {
             logic fn equiv(a: Self, b: Self) -> Prop { 0 === 0 }
             logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-                rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
-                _
+                prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
             }
             logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-                rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
-                _
+                prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
             }
         }
         logic fn same(a: Flag, b: Flag, h: @(a == b)) -> @(a === b) { h } //~ error[P0312]: a proof in this definition does not prove the proposition it is passed for

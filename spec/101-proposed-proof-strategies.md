@@ -1,9 +1,9 @@
 # 101. Proposed: proof strategies (RFC 0101)
 
-**Every rule in this chapter is proposed by
-[RFC 0101](../design/rfcs/0101-proof-strategies.md). None is accepted or
-implemented.** If it is accepted, these rules join chapter 5 after `logic.prove`,
-and the amendments at the end are made. They follow the options that the owner
+**Every rule in this chapter is from
+[RFC 0101](../design/rfcs/0101-proof-strategies.md), which the owner accepted on
+2026-12-23. None is implemented yet.** When they are, these rules join chapter 5
+after `logic.prove`, and the amendments at the end are made. They follow the options that the owner
 chose on [proof-strategies](../issues/proof-strategies.md).
 
 ## Asking for a strategy
@@ -24,8 +24,9 @@ parameter is written `g: Goal`. This holds wherever a proof follows `by`: after
 (`logic.rewrite.by`). In the last two a closure is in parentheses, since a
 postfix expression stands there.
 
-`check`, `compute` and `linear` are strategies of `std::proof` that the compiler
-runs (`logic.strategy.steps`), and the prelude has their names. Like any prelude
+`check`, `compute`, `linear` and `search` are strategies of `std::proof` that the
+compiler runs (`logic.strategy.steps`), and the prelude has their names.
+`by search` is `by |g: Goal| g.search(names!())`: it uses no definition or lemma. Like any prelude
 name, they give way to a declaration of the module, a parameter or a local with
 the same name.
 
@@ -178,8 +179,9 @@ occurrence of the equation's left side.
 they are its **built-in steps**. `check`, `compute`, `linear`, `search`, `open`,
 `simplify`, `learn` and `substitute` are built in, and so are the parts that
 match, rewrite or decide: `swap`, `equation`, `decided`, `with` and `specialize`. A
-step that takes a strategy has a body. `check`, `compute` and `linear` are also
-fns, as in `linear(g)`, so that each can follow `by`.
+step that takes a strategy has a body. `check`, `compute`, `linear` and
+`search` are also fns, as in `linear(g)`, so that each can follow `by`;
+`search(g)` is `g.search(names!())`.
 
 A built-in step is a logic fn without a body, so nothing can be proved about what
 it returns. It is not trusted (`mod.std.trusted`). It has no contract, and its
@@ -283,7 +285,7 @@ bodies of std and opens none (`logic.strategy.crate`)."
 gains "; a declaration that runs a strategy also depends on the bodies the run
 read (`logic.strategy.crate`)".
 
-`mod.prelude`: the table gains the row "`check`, `compute`, `linear` | `std::proof`".
+`mod.prelude`: the table gains the row "`check`, `compute`, `linear`, `search` | `std::proof`".
 
 `logic.hole` gains: "A hole asks for the strategy `check`
 (`logic.prove.strategy`)."

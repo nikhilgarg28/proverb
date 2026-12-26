@@ -5,5 +5,5 @@
 - **Rules or area:** `corp.adopt`, `env.birth`
 - **Source:** project thread "Remove Core's path matching for heap laws"
 - **Serves:** issues/allocators-feed-the-heap.md
-- **Recorded in:** RFC 0090 (proposed)
+- **Recorded in:** RFC 0090
 - **Audit:** —

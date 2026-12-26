@@ -14,8 +14,12 @@
 //! written, and a list's items before the list. A shape's named part is a
 //! node of its name and its shape.
 
+use super::snaps::SnapDecl;
 use super::{ShapeTree as Shape, TmTree as Tm};
-use proverb_store::terms::{Id, List, Node, Store, Sym, numeral, tag};
+use crate::layered::LayeredVec;
+use crate::shared::{Shared, Tree};
+use proverb_store::terms::{Id, Info, List, Node, Store, Sym, numeral, tag};
+use std::sync::Arc;
 
 /// A Core term: the id of its node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -132,7 +136,7 @@ pub enum ShapeView {
     Scalar { r#type: TmId },
     Proof { prop: TmId },
     Record { name: Sym, fields: Parts },
-    Enum { name: Sym, variants: Parts },
+    Named { name: Sym, args: Tms },
 }
 
 fn node(tag: u32, ops: [u32; 3]) -> Node {
@@ -284,7 +288,10 @@ impl Terms for Store {
             ShapeView::Scalar { r#type } => node(tag::SHAPE_SCALAR, [r#type.0.0, 0, 0]),
             ShapeView::Proof { prop } => node(tag::SHAPE_PROOF, [prop.0.0, 0, 0]),
             ShapeView::Record { name, fields } => node(tag::SHAPE_RECORD, [name.0, fields.0.0, 0]),
-            ShapeView::Enum { name, variants } => node(tag::SHAPE_ENUM, [name.0, variants.0.0, 0]),
+            ShapeView::Named { name, args } => {
+                let args = self.whole(args);
+                node(tag::SHAPE_NAMED, [name.0, args.0, 0])
+            }
         };
         ShapeId(self.mk_node(n))
     }
@@ -301,9 +308,12 @@ impl Terms for Store {
                 name: Sym(a),
                 fields: Parts(List(b)),
             },
-            tag::SHAPE_ENUM => ShapeView::Enum {
+            tag::SHAPE_NAMED => ShapeView::Named {
                 name: Sym(a),
-                variants: Parts(List(b)),
+                args: Tms {
+                    list: List(b),
+                    skip: 0,
+                },
             },
             t => unreachable!("a shape id names a shape, not a node of tag {t}"),
         }
@@ -448,11 +458,10 @@ pub mod mk {
         let fields = st.parts(&items);
         st.shape(ShapeView::Record { name, fields })
     }
-    pub fn enum_shape(st: &mut Store, name: &str, variants: &[(String, ShapeId)]) -> ShapeId {
+    pub fn named_shape(st: &mut Store, name: &str, args: &[TmId]) -> ShapeId {
         let name = st.sym(name);
-        let items: Vec<(Sym, ShapeId)> = variants.iter().map(|(f, s)| (st.sym(f), *s)).collect();
-        let variants = st.parts(&items);
-        st.shape(ShapeView::Enum { name, variants })
+        let args = st.tms(args);
+        st.shape(ShapeView::Named { name, args })
     }
 
     /// The name of variable `t`, if it is one.
@@ -617,10 +626,10 @@ pub fn intern_shape(s: &mut Store, sh: &Shape) -> Result<ShapeId, String> {
             let fields = intern_parts(s, fields)?;
             s.shape(ShapeView::Record { name, fields })
         }
-        Shape::Enum { name, variants } => {
+        Shape::Named { name, args } => {
             let name = s.sym(name);
-            let variants = intern_parts(s, variants)?;
-            s.shape(ShapeView::Enum { name, variants })
+            let args = intern_all(s, args)?;
+            s.shape(ShapeView::Named { name, args })
         }
     })
 }
@@ -724,9 +733,11 @@ pub fn unfold_shape(s: &Store, sh: ShapeId) -> Shape {
             name: s.name(name).to_owned(),
             fields: parts(fields),
         },
-        ShapeView::Enum { name, variants } => Shape::Enum {
+        ShapeView::Named { name, args } => Shape::Named {
             name: s.name(name).to_owned(),
-            variants: parts(variants),
+            args: (s.tms_items(args).into_iter())
+                .map(|a| unfold(s, a))
+                .collect(),
         },
     }
 }
@@ -752,9 +763,61 @@ pub fn subst(st: &mut Store, t: TmId, s: &[(Sym, TmId)]) -> TmId {
     ))
 }
 
+/// The hole that `t` is, alone or applied to its request (`Tm::hole`).
+pub fn hole(st: &Store, mut t: TmId) -> Option<u32> {
+    if !st.info(t.0).has_hole() {
+        return None;
+    }
+    loop {
+        t = match st.tm_view(t) {
+            View::Hole { id } => return Some(id),
+            View::App { f, .. } => f,
+            _ => return None,
+        };
+    }
+}
+
+/// `t` with each component `x.f` of a variable that `s` gives a record read
+/// as that record's component. The elaborator writes types with it, which
+/// are compared as written; a judgment never uses it.
+pub fn read_parts(st: &mut Store, t: TmId, s: &[(Sym, TmId)]) -> TmId {
+    fn component(st: &Store, s: &[(Sym, TmId)], n: &Node) -> Option<TmId> {
+        if n.tag != tag::FIELD {
+            return None;
+        }
+        let base = match st.tm_view(TmId(Id(n.ops[0]))) {
+            View::Var { x } => s.iter().find(|(y, _)| *y == x)?.1,
+            View::Field { .. } => component(st, s, &st.node(Id(n.ops[0])))?,
+            _ => return None,
+        };
+        let View::Record { s, values } = st.tm_view(base) else {
+            return None;
+        };
+        let ShapeView::Record { fields, .. } = st.shape_view(s) else {
+            return None;
+        };
+        (st.parts_items(fields).iter())
+            .zip(st.tms_items(values))
+            .find(|((name, _), _)| *name == Sym(n.ops[1]))
+            .map(|(_, t)| t)
+    }
+    if s.is_empty() {
+        return t;
+    }
+    let mut memo = Default::default();
+    TmId(st.rewrite(
+        t.0,
+        &|i| !i.has_var(),
+        &mut |st, n| component(st, s, &n).map(|t| t.0),
+        &mut memo,
+    ))
+}
+
 /// `t` with each `hole i` and `now i x` whose `i` has an entry in `fs`
-/// replaced by its term (`Tm::fill`, `elab.hole`).
-pub fn fill(st: &mut Store, t: TmId, fs: &[(u32, TmId)]) -> TmId {
+/// replaced by its term, a hole with its request (`Tm::fill`,
+/// `elab.hole`). A field of a current value `fs` gives as a tuple, or as a
+/// struct whose snapshot type is among `snaps`, is that component.
+pub fn fill(st: &mut Store, t: TmId, snaps: &LayeredVec<SnapDecl>, fs: &[(u32, TmId)]) -> TmId {
     if fs.is_empty() {
         return t;
     }
@@ -771,36 +834,43 @@ pub fn fill(st: &mut Store, t: TmId, fs: &[(u32, TmId)]) -> TmId {
                 && let View::Now { id, .. } = st.tm_view(TmId(Id(n.ops[0])))
                 && let Some((_, value)) = fs.iter().find(|(i, _)| *i == id)
                 && let View::Record { s, values } = st.tm_view(*value)
-                && let ShapeView::Record { fields, .. } = st.shape_view(s)
+                && let Some(i) = super::snaps::field_index(snaps, st, s, Sym(n.ops[1]))
             {
-                return st
-                    .parts_items(fields)
-                    .iter()
-                    .zip(st.tms_items(values))
-                    .find(|((name, _), _)| *name == Sym(n.ops[1]))
-                    .map(|(_, t)| t.0);
+                return st.tms_items(values).get(i).map(|t| t.0);
             }
-            (n.tag == tag::HOLE || n.tag == tag::NOW)
-                .then(|| fs.iter().find(|(i, _)| *i == n.ops[0]).map(|(_, v)| v.0))
-                .flatten()
+            let id = match n.tag {
+                tag::HOLE | tag::NOW => n.ops[0],
+                tag::APP => hole(st, TmId(Id(n.ops[0])))?,
+                _ => return None,
+            };
+            fs.iter().find(|(i, _)| *i == id).map(|(_, v)| v.0)
         },
         &mut memo,
     ))
 }
 
 /// The holes (`None`) and captures (`Some(x)`) of `t`, by id, in order,
-/// as often as each occurs in the term unfolded to a tree (`Tm::holes`).
+/// as often as each occurs in the term unfolded to a tree, without the
+/// holes of a request (`Tm::holes`).
 pub fn holes(st: &Store, t: TmId) -> Vec<(u32, Option<Sym>)> {
-    let mut out = vec![];
-    st.visit(
-        t.0,
-        &|i| !i.has_hole() && !i.has_now(),
-        &mut |_, n| match n.tag {
+    fn walk(st: &Store, t: Id, request: bool, out: &mut Vec<(u32, Option<Sym>)>) {
+        let info = st.info(t);
+        if !info.has_now() && (request || !info.has_hole()) {
+            return;
+        }
+        let n = st.node(t);
+        match n.tag {
             tag::HOLE => out.push((n.ops[0], None)),
             tag::NOW => out.push((n.ops[0], Some(Sym(n.ops[1])))),
-            _ => {}
-        },
-    );
+            tag::APP if !request && hole(st, TmId(t)).is_some() => {
+                walk(st, Id(n.ops[0]), false, out);
+                walk(st, Id(n.ops[1]), true, out);
+            }
+            _ => st.children(t, &mut |c| walk(st, c, request, out)),
+        }
+    }
+    let mut out = vec![];
+    walk(st, t.0, false, &mut out);
     out
 }
 
@@ -826,6 +896,24 @@ fn any_var_in(
     let mut found = false;
     st.children(id, &mut |c| found = found || any_var_in(st, c, p, seen));
     found
+}
+
+/// Each variable of `t`, once per occurrence, left to right, and the
+/// number of constants it writes, each occurrence counted (`KTm.vars`,
+/// `KTm.constCount`). Unlike [`any_var`], a part the term shares is walked
+/// each time it occurs.
+pub fn name_occurrences(st: &Store, t: TmId, out: &mut Vec<String>) -> usize {
+    fn go(st: &Store, id: Id, out: &mut Vec<String>, consts: &mut usize) {
+        let n = st.node(id);
+        match n.tag {
+            tag::VAR => out.push(st.name(Sym(n.ops[0])).to_string()),
+            tag::CONSTANT => *consts += 1,
+            _ => st.children(id, &mut |c| go(st, c, out, consts)),
+        }
+    }
+    let mut consts = 0;
+    go(st, t.0, out, &mut consts);
+    consts
 }
 
 /// `t` rebuilt from its parts, each part `p` replaced by `f(st, p,
@@ -927,48 +1015,16 @@ pub fn map_children<E>(
 }
 
 /// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
-/// by `f(i - d, d)`. A part with no index free there is kept as it is.
+/// by `f(i - d, d)`. A part with no index free there is kept as it is. A
+/// part `t` shares is rewritten once for each depth it occurs at, so what
+/// `f` gives must depend on its arguments only.
 pub fn map_free(
     st: &mut Store,
     t: TmId,
     d: u32,
     f: &mut dyn FnMut(&mut Store, u32, u32) -> TmId,
 ) -> TmId {
-    if st.info(t.0).loose() <= d {
-        return t;
-    }
-    if let View::Bound { i } = st.tm_view(t) {
-        return f(st, i - d, d);
-    }
-    let r: Result<TmId, std::convert::Infallible> = map_children(st, t, &mut |st, c, under| {
-        Ok(map_free(st, c, d + u32::from(under), f))
-    });
-    let Ok(t) = r;
-    // the shape a term carries: its types may mention the binders too
-    let v = st.tm_view(t);
-    let w = match v {
-        View::ShapeTy { s } => View::ShapeTy {
-            s: map_free_shape(st, s, d, f),
-        },
-        View::Record { s, values } => View::Record {
-            s: map_free_shape(st, s, d, f),
-            values,
-        },
-        View::Variant { s, v, values } => View::Variant {
-            s: map_free_shape(st, s, d, f),
-            v,
-            values,
-        },
-        View::Cases { s, t, r, u, arms } => View::Cases {
-            u,
-            s: map_free_shape(st, s, d, f),
-            t,
-            r,
-            arms,
-        },
-        _ => return t,
-    };
-    if w == v { t } else { st.tm(w) }
+    TmId(map_free_in(st, t.0, d, f, &mut Default::default()))
 }
 
 /// [`map_free`] in a shape: a record's field is under a binder for each
@@ -979,41 +1035,31 @@ pub fn map_free_shape(
     d: u32,
     f: &mut dyn FnMut(&mut Store, u32, u32) -> TmId,
 ) -> ShapeId {
-    if st.info(s.0).loose() <= d {
-        return s;
+    ShapeId(map_free_in(st, s.0, d, f, &mut Default::default()))
+}
+
+fn map_free_in(
+    st: &mut Store,
+    id: Id,
+    d: u32,
+    f: &mut dyn FnMut(&mut Store, u32, u32) -> TmId,
+    memo: &mut proverb_store::fx::FxMap<(Id, u32), Id>,
+) -> Id {
+    if st.info(id).loose() <= d {
+        return id;
     }
-    let v = match st.shape_view(s) {
-        ShapeView::Scalar { r#type } => ShapeView::Scalar {
-            r#type: map_free(st, r#type, d, f),
-        },
-        ShapeView::Proof { prop } => ShapeView::Proof {
-            prop: map_free(st, prop, d, f),
-        },
-        ShapeView::Record { name, fields } => {
-            let items: Vec<_> = st
-                .parts_items(fields)
-                .into_iter()
-                .enumerate()
-                .map(|(j, (n, x))| (n, map_free_shape(st, x, d + j as u32, f)))
-                .collect();
-            ShapeView::Record {
-                name,
-                fields: st.parts(&items),
-            }
-        }
-        ShapeView::Enum { name, variants } => {
-            let items: Vec<_> = st
-                .parts_items(variants)
-                .into_iter()
-                .map(|(n, x)| (n, map_free_shape(st, x, d, f)))
-                .collect();
-            ShapeView::Enum {
-                name,
-                variants: st.parts(&items),
-            }
-        }
-    };
-    st.shape(v)
+    let n = st.node(id);
+    if n.tag == tag::BOUND {
+        return f(st, n.ops[0] - d, d).0;
+    }
+    if let Some(&r) = memo.get(&(id, d)) {
+        return r;
+    }
+    let r = st.map_children(id, &mut |st, c, under| {
+        map_free_in(st, c, d + under, f, memo)
+    });
+    memo.insert((id, d), r);
+    r
 }
 
 /// The shape `s`, found under `by` binders, outside them: none where it
@@ -1040,12 +1086,17 @@ pub fn shift_shape(st: &mut Store, s: ShapeId, by: u32) -> ShapeId {
     map_free_shape(st, s, 0, &mut |st, j, d| mk::bound(st, j + by + d))
 }
 
-/// `t` moved under `by` more binders.
-pub fn shift(st: &mut Store, t: TmId, by: u32) -> TmId {
+/// `t`, `d` binders in, moved under `by` more binders outside those.
+pub fn shift_at(st: &mut Store, t: TmId, by: u32, d: u32) -> TmId {
     if by == 0 {
         return t;
     }
-    map_free(st, t, 0, &mut |st, j, d| mk::bound(st, j + by + d))
+    map_free(st, t, d, &mut |st, j, d| mk::bound(st, j + by + d))
+}
+
+/// `t` moved under `by` more binders.
+pub fn shift(st: &mut Store, t: TmId, by: u32) -> TmId {
+    shift_at(st, t, by, 0)
 }
 
 /// `t`, found under `by` binders, outside them: none where it names one
@@ -1073,117 +1124,179 @@ pub fn instantiate(st: &mut Store, t: TmId, v: TmId) -> TmId {
 /// the bound variable that many binders out: a record's field read as the
 /// bound variable of a field before it (`types.logical.snapshot`).
 pub fn bind_names(st: &mut Store, t: TmId, names: &[(Sym, u32)], d: u32) -> TmId {
-    if names.is_empty() || !st.info(t.0).has_var() {
-        return t;
-    }
-    match st.tm_view(t) {
-        View::Var { x } => match names.iter().find(|(y, _)| *y == x) {
-            Some((_, k)) => mk::bound(st, k + d),
-            None => t,
-        },
-        View::ShapeTy { s } => {
-            let s = bind_names_shape(st, s, names, d);
-            st.tm(View::ShapeTy { s })
-        }
-        _ => {
-            let r: Result<TmId, std::convert::Infallible> =
-                map_children(st, t, &mut |st, c, under| {
-                    Ok(bind_names(st, c, names, d + u32::from(under)))
-                });
-            match r {
-                Ok(t) => t,
-            }
-        }
-    }
+    TmId(bind_names_in(st, t.0, names, d, &mut Default::default()))
 }
 
 /// [`bind_names`] in a shape: a record's field is under a binder for each
 /// field before it.
 pub fn bind_names_shape(st: &mut Store, s: ShapeId, names: &[(Sym, u32)], d: u32) -> ShapeId {
-    if names.is_empty() || !st.info(s.0).has_var() {
+    ShapeId(bind_names_in(st, s.0, names, d, &mut Default::default()))
+}
+
+fn bind_names_in(
+    st: &mut Store,
+    id: Id,
+    names: &[(Sym, u32)],
+    d: u32,
+    memo: &mut proverb_store::fx::FxMap<(Id, u32), Id>,
+) -> Id {
+    if names.is_empty() || !st.info(id).has_var() {
+        return id;
+    }
+    let n = st.node(id);
+    if n.tag == tag::VAR {
+        return match names.iter().find(|(y, _)| y.0 == n.ops[0]) {
+            Some((_, k)) => mk::bound(st, k + d).0,
+            None => id,
+        };
+    }
+    if let Some(&r) = memo.get(&(id, d)) {
+        return r;
+    }
+    let r = st.map_children(id, &mut |st, c, under| {
+        bind_names_in(st, c, names, d + under, memo)
+    });
+    memo.insert((id, d), r);
+    r
+}
+
+/// The shape `s` with each variable that `names` lists replaced by its term,
+/// moved under the binders the variable is under.
+pub fn inst_names_shape(st: &mut Store, s: ShapeId, names: &[(Sym, TmId)]) -> ShapeId {
+    fn at(
+        st: &mut Store,
+        id: Id,
+        names: &[(Sym, TmId)],
+        d: u32,
+        memo: &mut proverb_store::fx::FxMap<(Id, u32), Id>,
+    ) -> Id {
+        if !st.info(id).has_var() {
+            return id;
+        }
+        let n = st.node(id);
+        if n.tag == tag::VAR {
+            return match names.iter().find(|(y, _)| y.0 == n.ops[0]) {
+                Some((_, t)) => shift(st, *t, d).0,
+                None => id,
+            };
+        }
+        if let Some(&r) = memo.get(&(id, d)) {
+            return r;
+        }
+        let r = st.map_children(id, &mut |st, c, under| at(st, c, names, d + under, memo));
+        memo.insert((id, d), r);
+        r
+    }
+    if names.is_empty() {
         return s;
     }
-    match st.shape_view(s) {
-        ShapeView::Scalar { r#type } => {
-            let r#type = bind_names(st, r#type, names, d);
-            st.shape(ShapeView::Scalar { r#type })
-        }
-        ShapeView::Proof { prop } => {
-            let prop = bind_names(st, prop, names, d);
-            st.shape(ShapeView::Proof { prop })
-        }
-        ShapeView::Record { name, fields } => {
-            let parts = st.parts_items(fields);
-            let items: Vec<_> = parts
-                .into_iter()
-                .enumerate()
-                .map(|(j, (f, x))| (f, bind_names_shape(st, x, names, d + j as u32)))
-                .collect();
-            let fields = st.parts(&items);
-            st.shape(ShapeView::Record { name, fields })
-        }
-        ShapeView::Enum { name, variants } => {
-            let parts = st.parts_items(variants);
-            let items: Vec<_> = parts
-                .into_iter()
-                .map(|(v, x)| (v, bind_names_shape(st, x, names, d)))
-                .collect();
-            let variants = st.parts(&items);
-            st.shape(ShapeView::Enum { name, variants })
-        }
-    }
+    ShapeId(at(st, s.0, names, 0, &mut Default::default()))
 }
 
 /// Whether `t`, `d` binders in, mentions one of the `n` bound variables
 /// nearest outside it.
 pub fn bound_below(st: &Store, t: TmId, n: u32, d: u32) -> bool {
-    bound_below_in(st, t.0, n, d)
+    bound_below_in(st, t.0, n, d, &mut Default::default())
 }
 
 /// [`bound_below`] in a shape: a record's field is under a binder for each
 /// field before it.
 pub fn shape_bound_below(st: &Store, s: ShapeId, n: u32, d: u32) -> bool {
-    bound_below_in(st, s.0, n, d)
+    bound_below_in(st, s.0, n, d, &mut Default::default())
 }
 
-fn bound_below_in(st: &Store, id: Id, n: u32, d: u32) -> bool {
+/// `seen` holds the parts already known to mention none, by their depth.
+fn bound_below_in(
+    st: &Store,
+    id: Id,
+    n: u32,
+    d: u32,
+    seen: &mut proverb_store::fx::FxMap<(Id, u32), ()>,
+) -> bool {
     if n == 0 || st.info(id).loose() <= d {
         return false;
     }
     let node = st.node(id);
-    let [a, b, c] = node.ops;
-    match node.tag {
-        tag::BOUND => d <= a && a < d + n,
-        tag::LAM | tag::PI => {
-            bound_below_in(st, Id(a), n, d) || bound_below_in(st, Id(b), n, d + 1)
-        }
-        tag::LET_E => {
-            bound_below_in(st, Id(a), n, d)
-                || bound_below_in(st, Id(b), n, d)
-                || bound_below_in(st, Id(c), n, d + 1)
-        }
-        tag::SHAPE_RECORD => st
-            .items(List(b))
-            .into_iter()
-            .enumerate()
-            .any(|(j, x)| bound_below_in(st, Id(x), n, d + j as u32)),
-        _ => {
-            let mut found = false;
-            st.children(id, &mut |x| found = found || bound_below_in(st, x, n, d));
-            found
-        }
+    if node.tag == tag::BOUND {
+        return d <= node.ops[0] && node.ops[0] < d + n;
     }
+    if seen.insert((id, d), ()).is_some() {
+        return false;
+    }
+    let mut found = false;
+    st.children_under(id, &mut |c, under| {
+        found = found || bound_below_in(st, c, n, d + under, seen);
+    });
+    found
 }
 
-/// The names of the constants `t` mentions.
-pub fn constants(st: &Store, t: TmId) -> std::collections::BTreeSet<String> {
-    let mut out = std::collections::BTreeSet::new();
-    st.visit(t.0, &|_| false, &mut |_, n| {
-        if n.tag == tag::CONSTANT {
-            out.insert(st.name(Sym(n.ops[0])).to_string());
+/// Whether `found` holds of a node of `t`. Each stored node is read once,
+/// however often the term repeats it. Stops at the first, and leaves out a
+/// node whose [`Info`] `skip` accepts with everything in it.
+fn any_node(
+    st: &Store,
+    t: Id,
+    skip: &dyn Fn(Info) -> bool,
+    found: &mut dyn FnMut(Node) -> bool,
+) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![t];
+    while let Some(id) = todo.pop() {
+        if skip(st.info(id)) || !seen.insert(id) {
+            continue;
         }
+        if found(st.node(id)) {
+            return true;
+        }
+        st.children(id, &mut |c| todo.push(c));
+    }
+    false
+}
+
+/// The structs and enums whose snapshot types the term or shape `t` writes.
+pub fn named_shapes(st: &Store, t: Id) -> std::collections::BTreeSet<Sym> {
+    let mut out = std::collections::BTreeSet::new();
+    any_node(st, t, &|_| false, &mut |n| {
+        if n.tag == tag::SHAPE_NAMED {
+            out.insert(Sym(n.ops[0]));
+        }
+        false
     });
     out
+}
+
+/// Adds the names of the variables that the term or shape `t` mentions.
+pub fn variables(st: &Store, t: Id, out: &mut std::collections::BTreeSet<String>) {
+    any_node(st, t, &|i| !i.has_var(), &mut |n| {
+        if n.tag == tag::VAR {
+            out.insert(st.name(Sym(n.ops[0])).to_string());
+        }
+        false
+    });
+}
+
+/// The constant that the node `n` is, or the struct, enum or union whose
+/// snapshot type it is.
+fn named(n: Node) -> Option<Sym> {
+    matches!(n.tag, tag::CONSTANT | tag::SHAPE_NAMED).then_some(Sym(n.ops[0]))
+}
+
+/// The names of the constants the term `t` mentions, a snapshot type by its
+/// struct, enum or union.
+pub fn constants(st: &Store, t: Id) -> std::collections::BTreeSet<&str> {
+    let mut out = std::collections::BTreeSet::new();
+    any_node(st, t, &|_| false, &mut |n| {
+        out.extend(named(n).map(|s| st.name(s)));
+        false
+    });
+    out
+}
+
+/// Whether `name` is one of the [`constants`] of `t`.
+pub fn names_constant(st: &Store, t: TmId, name: &str) -> bool {
+    any_node(st, t.0, &|_| false, &mut |n| {
+        named(n).is_some_and(|s| st.name(s) == name)
+    })
 }
 
 // Reading and writing programs as JSON trees.
@@ -1199,6 +1312,9 @@ thread_local! {
     static SERDE_STORE: std::cell::RefCell<Option<Store>> = const { std::cell::RefCell::new(None) };
     /// Set inside [`with_ids`].
     static SERDE_IDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The sealed store being read from, inside [`with_stored`].
+    static SERDE_STORED: std::cell::RefCell<Option<Arc<Store>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Runs `f` with `st` lent as [`with_store`] does, but a term or shape id
@@ -1207,7 +1323,15 @@ thread_local! {
 /// store (a library's file), in a format that is not self-describing. An
 /// id read back must name a node of its sort in `st`.
 pub fn with_ids<R>(st: &mut Store, f: impl FnOnce() -> R) -> R {
-    lend(st, true, f)
+    lend(st, true, None, f)
+}
+
+/// Runs `f`, which reads what [`with_ids`] wrote with a store that is now
+/// `st`: a shared term read keeps its place in `st`, and is made a tree
+/// only when one is asked for ([`Shared`]).
+pub fn with_stored<R>(st: &Arc<Store>, f: impl FnOnce() -> R) -> R {
+    let mut over = Store::over_sealed(st.clone());
+    lend(&mut over, true, Some(st.clone()), f)
 }
 
 /// Whether ids are read and written as numbers ([`with_ids`]).
@@ -1237,9 +1361,21 @@ pub fn omit_none<T>(v: &Option<T>) -> bool {
     v.is_none() && !as_ids()
 }
 
+/// Whether scalars aligned to their size may go unsaid when written, as
+/// [`omit_false`].
+pub fn omit_natural(a: &proverb_target::ScalarAlign) -> bool {
+    *a == proverb_target::ScalarAlign::NATURAL && !as_ids()
+}
+
 /// Whether an empty list may be left out when written, as [`omit_false`].
 pub fn omit_empty<T>(v: &[T]) -> bool {
     v.is_empty() && !as_ids()
+}
+
+/// Whether what follows from a program's declarations is left out when
+/// written, as [`omit_false`].
+pub fn omit_derived<T>(_: &T) -> bool {
+    !as_ids()
 }
 
 /// The id numbered `n` in the lent store, if it names a node of `sort`.
@@ -1258,27 +1394,35 @@ fn stored_id(n: u32, sort: proverb_store::terms::Sort) -> Result<Id, String> {
 /// deserializes (interned in `st`). The store moves in for the call and
 /// back out after, also when `f` panics.
 pub fn with_store<R>(st: &mut Store, f: impl FnOnce() -> R) -> R {
-    lend(st, false, f)
+    lend(st, false, None, f)
 }
 
 // The encoding belongs to the lent store. In particular, a portable tree
 // written while encoding a library must never inherit its numeric ID mode.
-fn lend<R>(st: &mut Store, numeric: bool, f: impl FnOnce() -> R) -> R {
+fn lend<R>(st: &mut Store, numeric: bool, stored: Option<Arc<Store>>, f: impl FnOnce() -> R) -> R {
     struct Restore<'a> {
         st: &'a mut Store,
         outer: Option<Store>,
         numeric: bool,
+        stored: Option<Arc<Store>>,
     }
     impl Drop for Restore<'_> {
         fn drop(&mut self) {
             SERDE_IDS.with(|c| c.set(self.numeric));
+            SERDE_STORED.with(|c| c.replace(self.stored.take()));
             let lent = SERDE_STORE.with(|c| c.replace(self.outer.take()));
             *self.st = lent.expect("the lent store is back");
         }
     }
     let outer = SERDE_STORE.with(|c| c.replace(Some(std::mem::take(st))));
     let numeric = SERDE_IDS.with(|c| c.replace(numeric));
-    let _restore = Restore { st, outer, numeric };
+    let stored = SERDE_STORED.with(|c| c.replace(stored));
+    let _restore = Restore {
+        st,
+        outer,
+        numeric,
+        stored,
+    };
     f()
 }
 
@@ -1309,6 +1453,37 @@ impl<'de> serde::Deserialize<'de> for TmId {
         }
         let t = Tm::deserialize(de)?;
         lent(|st| intern(st, &t)).map_err(serde::de::Error::custom)
+    }
+}
+
+// A shared term is written as a term id is: as its tree, or as its id in
+// the lent store.
+impl<T: Tree + serde::Serialize> serde::Serialize for Shared<T> {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        if as_ids() {
+            let id = lent(|st| self.intern(st));
+            return ser.serialize_u32(id.map_err(serde::ser::Error::custom)?.0);
+        }
+        (**self).serialize(ser)
+    }
+}
+
+impl<'de, T: Tree + serde::Deserialize<'de>> serde::Deserialize<'de> for Shared<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Shared<T>, D::Error> {
+        if !as_ids() {
+            return T::deserialize(de).map(Shared::from);
+        }
+        let n = u32::deserialize(de)?;
+        let id =
+            stored_id(n, proverb_store::terms::Sort::Term).map_err(serde::de::Error::custom)?;
+        let stored = SERDE_STORED.with(|c| c.borrow().clone());
+        let term = match stored {
+            Some(st) => Shared::stored(st, id),
+            None => lent(|st| T::is_in(st, id).then(|| T::unfold(st, id).into())),
+        };
+        term.ok_or_else(|| {
+            serde::de::Error::custom(format!("{n} is the id of a term of another kind"))
+        })
     }
 }
 
@@ -1382,19 +1557,19 @@ mod tests {
         let pair = mk::record(st, shape, &[a, b]);
         let now = mk::now(st, 0, "p");
         let read = mk::field(st, now, "b");
-        assert_eq!(fill(st, read, &[(0, pair)]), b);
-        assert_eq!(fill(st, read, &[(1, pair)]), read);
+        let none = &LayeredVec::new();
+        assert_eq!(fill(st, read, none, &[(0, pair)]), b);
+        assert_eq!(fill(st, read, none, &[(1, pair)]), read);
         let written = mk::field(st, pair, "b");
-        assert_eq!(fill(st, written, &[(0, pair)]), written);
+        assert_eq!(fill(st, written, none, &[(0, pair)]), written);
         let missing = mk::field(st, now, "missing");
         assert_eq!(
-            fill(st, missing, &[(0, pair)]),
+            fill(st, missing, none, &[(0, pair)]),
             mk::field(st, pair, "missing")
         );
     }
 
-    /// Every term of the exported chapter 13 corpus.
-    pub(crate) fn corpus_terms() -> Vec<Tm> {
+    pub(super) fn corpus_terms() -> Vec<Tm> {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../litmus-chapter13");
         let mut out = vec![];
         let mut paths: Vec<_> = std::fs::read_dir(dir)
@@ -1480,11 +1655,42 @@ mod tests {
             assert_eq!(have, want);
             let fs = vec![(1, seven.clone()), (2, seven.clone())];
             let fids = vec![(1, seven_id), (2, seven_id)];
-            let got = fill(&mut st, hid, &fids);
+            let got = fill(&mut st, hid, &LayeredVec::new(), &fids);
             assert_eq!(unfold(&st, got), h.fill(&fs));
             checked += 1;
         }
         assert!(checked > 1000);
+    }
+
+    /// A hole keeps its request under a new number, while filling it takes
+    /// the request away.
+    #[test]
+    fn a_renumbered_hole_keeps_its_request() {
+        let app = |f: Tm, a: Tm| Tm::App {
+            f: Box::new(f),
+            a: Box::new(a),
+        };
+        let hole = |id| Tm::Hole { id };
+        let step = || Tm::Const {
+            name: "step".into(),
+            levels: vec![],
+        };
+        // hole 1 asked of `step`, whose own proof is hole 2, beside hole 3
+        let asked = |outer, inner| app(hole(outer), app(step(), hole(inner)));
+        let t = app(app(step(), asked(1, 2)), hole(3));
+        let ids = [(1, 11), (2, 12)];
+        assert_eq!(t.renumber(&ids), app(app(step(), asked(11, 12)), hole(3)));
+        // a hole that keeps its number still has its request read
+        assert_eq!(
+            t.renumber(&[(2, 12)]),
+            app(app(step(), asked(1, 12)), hole(3))
+        );
+        assert_eq!(
+            t.fill(&[(1, hole(11))]),
+            app(app(step(), hole(11)), hole(3))
+        );
+        let now = |id| Tm::Now { id, x: "x".into() };
+        assert_eq!(now(1).renumber(&ids), now(11));
     }
 
     #[test]

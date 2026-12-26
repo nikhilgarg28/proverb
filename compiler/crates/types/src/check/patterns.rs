@@ -5,19 +5,11 @@
 use super::usefulness::{self as u, Ctor, Int, Pat, Shape, Shapes, Usefulness, Witness};
 use super::{Fcx, and_list, is_pattern};
 use crate::codes;
-use crate::items::{AdtKind, Mode, Reader};
+use crate::constants::ConstValue;
+use crate::items::{AdtKind, Mode};
 use crate::ty::{IntTy, Kind, Store, Ty};
-use proverb_resolve::{Def, ItemId, ItemKind, LocalKind};
+use proverb_resolve::{Def, ItemId, LocalKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
-
-/// The values of a constant a pattern names, when its initializer is a
-/// literal or names another such constant.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ConstValue {
-    Int(i128),
-    Char(char),
-    Bool(bool),
-}
 
 /// What a pattern became: its reading, and whether it names a constant
 /// whose value is not known here. Such a pattern covers nothing, and is
@@ -129,7 +121,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Any(_, body) => Shape::Single(vec![body]),
             Kind::Array(elem, len) => Shape::Slice {
                 elem,
-                len: len.map(|n| n as usize),
+                len: self.kind(len).number().map(|n| n as usize),
             },
             Kind::Slice(elem) => Shape::Slice { elem, len: None },
             Kind::Adt(id, l) => {
@@ -173,10 +165,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The value of a constant, when its initializer is a literal or names
-    /// another such constant.
+    /// The value of a constant, when it is known here.
     pub(crate) fn const_value(&self, id: ItemId) -> Option<ConstValue> {
-        const_value(&self.cx.reader, id)
+        crate::constants::const_value(&self.cx.reader, self.cx.sigs, id).ok()
     }
 
     /// A single value of type `ty` as a constructor.
@@ -201,24 +192,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn literal_value(&self, p: Node<'_>) -> Option<ConstValue> {
         let negative = p.child(K::Minus).is_some();
         let tok = p.children().find(|c| c.kind() != K::Minus)?;
-        let text = tok.text(self.text);
-        match tok.kind() {
-            K::Int => {
-                let (v, _) = super::int_value(text)?;
-                let v = i128::try_from(v).ok()?;
-                Some(ConstValue::Int(if negative { -v } else { v }))
-            }
-            K::Char => proverb_syntax::lex::char_value(text).map(|c| {
-                if text.starts_with('b') {
-                    ConstValue::Int(c as i128)
-                } else {
-                    ConstValue::Char(c)
-                }
-            }),
-            K::True => Some(ConstValue::Bool(true)),
-            K::False => Some(ConstValue::Bool(false)),
-            _ => None,
-        }
+        crate::constants::scalar(tok, self.text, negative)
     }
 
     /// The value of a range end or a single name matched against: `None`
@@ -500,7 +474,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .collect();
         let len = parts.len();
         // a pattern of the wrong length for its array has been reported
-        if let Kind::Array(_, Some(n)) = self.kind(ty)
+        if let Kind::Array(_, n) = self.kind(ty)
+            && let Some(n) = self.kind(n).number()
             && (len as u64 > n || (rest.is_none() && len as u64 != n))
         {
             *opaque = true;
@@ -563,6 +538,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Kind::Adt(id, _), c) => {
                 let adt = &self.cx.sigs.adts[&id];
                 let (name, tuple, field_names) = match c {
+                    Ctor::Variant(i) if adt.variants[*i].unlisted => return "_".into(),
                     Ctor::Variant(i) => (adt.variants[*i].name.clone(), true, Vec::new()),
                     _ => (
                         adt.name.clone(),
@@ -622,9 +598,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// a value the ones before it do not.
     pub(super) fn check_arms(&mut self, n: Node<'r>, sty: Ty, arms: &[Node<'r>]) {
         match self.kind(sty) {
-            // which arms a proof has is its proposition's, and the
-            // proposition is outside its type (`logic.prop.match.proof`)
-            Kind::Proof | Kind::Unknown | Kind::Error | Kind::Var(_) | Kind::Param(_) => return,
+            Kind::Proof => return self.check_proof_arms(n, arms),
+            Kind::Unknown | Kind::Error | Kind::Var(_) | Kind::Param(_) => return,
             _ => {}
         }
         let mut rows: Vec<Pat> = Vec::new();
@@ -662,6 +637,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "values no arm matches".to_string()
             },
         );
+        if let Kind::Adt(id, _) = self.kind(sty)
+            && let adt = &self.cx.sigs.adts[&id]
+            && adt.variants.iter().any(|v| v.unlisted)
+        {
+            d = d.note(format!(
+                "`{}` has other forms, which have no name: only `_` or a binding matches them",
+                adt.name
+            ));
+        }
         if missing.iter().any(|m| m.contains('_'))
             && matches!(self.kind(sty), Kind::Int(IntTy::Usize | IntTy::Isize))
         {
@@ -729,7 +713,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn unreachable(&mut self, p: Node<'r>, what: &str) {
+    pub(super) fn unreachable(&mut self, p: Node<'r>, what: &str) {
         self.report(
             Diagnostic::new(
                 codes::UNREACHABLE,
@@ -781,6 +765,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `let p = e;`, a `for` pattern, a parameter: `p` matches every value
     /// (`ops.pat.refutable`).
     pub(super) fn require_irrefutable(&mut self, p: Node<'r>, ty: Ty, what: &str) {
+        if self.kind(ty) == Kind::Proof {
+            return self.only_arm(p);
+        }
         let Some(missing) = self.unmatched(p, ty) else {
             return;
         };
@@ -1119,7 +1106,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::SlicePat => {
                 let (elem, len) = match self.kind(ty) {
-                    Kind::Array(e, n) => (e, n),
+                    Kind::Array(e, n) => (e, self.kind(n).number()),
                     _ => return None,
                 };
                 for s in &subs {
@@ -1176,73 +1163,4 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         None
     }
-}
-
-/// The value of a constant, when its initializer is a literal or names
-/// another such constant.
-pub(crate) fn const_value(reader: &Reader<'_>, id: ItemId) -> Option<ConstValue> {
-    if reader.resolved().world.item(id).kind != ItemKind::Const {
-        return None;
-    }
-    literal_initializer(reader, id)
-}
-
-/// The first item can also be an immutable static. Subsequent hops
-/// must be constants. A static read always refers to storage.
-pub(crate) fn literal_initializer(reader: &Reader<'_>, mut id: ItemId) -> Option<ConstValue> {
-    for depth in 0..64 {
-        let world = &reader.resolved().world;
-        let item = world.item(id);
-        if item.kind != ItemKind::Const
-            && !(depth == 0
-                && item.kind == ItemKind::Static
-                && reader.node(item.file, item.node).child(K::Mut).is_none())
-        {
-            return None;
-        }
-        let tree = reader.tree(item.file);
-        let text = reader.text(item.file);
-        let decl = tree.node(item.node);
-        let init = decl
-            .children()
-            .skip_while(|c| c.kind() != K::Eq)
-            .find(|c| !c.is_token())?;
-        let (negative, lit) = match init.kind() {
-            K::PrefixExpr if init.child(K::Minus).is_some() => {
-                (true, init.children().find(|c| c.kind() == K::Lit)?)
-            }
-            K::Lit => (false, init),
-            K::PathExpr => {
-                let seg = init.children().filter(|c| c.kind() == K::PathSeg).last()?;
-                let tok = seg.children().find(|c| c.kind() == K::Ident)?;
-                match reader.def(item.file, tok.index())? {
-                    Def::Item(next) => {
-                        id = next;
-                        continue;
-                    }
-                    _ => return None,
-                }
-            }
-            _ => return None,
-        };
-        let tok = lit.children().next()?;
-        return match tok.kind() {
-            K::Int => {
-                let (v, _) = crate::check::int_value(tok.text(text))?;
-                let v = i128::try_from(v).ok()?;
-                Some(ConstValue::Int(if negative { -v } else { v }))
-            }
-            K::Char if !negative => proverb_syntax::lex::char_value(tok.text(text)).map(|c| {
-                if tok.text(text).starts_with('b') {
-                    ConstValue::Int(c as i128)
-                } else {
-                    ConstValue::Char(c)
-                }
-            }),
-            K::True if !negative => Some(ConstValue::Bool(true)),
-            K::False if !negative => Some(ConstValue::Bool(false)),
-            _ => None,
-        };
-    }
-    None
 }

@@ -1,6 +1,6 @@
 //! Fixed and generated comparison requests. These construct candidate terms;
 //! they confer no authority on the kernel's environment.
-use super::{Ctor, Definition, Inductive, Request, Term, prelude};
+use super::{CheckedLogicEnv, Ctor, Definition, Inductive, Request, Term, prelude};
 fn c(n: &str) -> Term {
     cu(n, vec![])
 }
@@ -348,8 +348,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             inductives: vec![],
             definitions: vec![Definition {
                 name: "id".into(),
-                r#type: id_ty.clone(),
-                value: id,
+                r#type: id_ty.clone().into(),
+                value: id.into(),
                 opaque_body: false,
             }],
             ..r(apps(c("id"), [c("True"), c("True.intro")]), c("True"))
@@ -366,8 +366,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
                 inductives: vec![],
                 definitions: vec![Definition {
                     name: "lie".into(),
-                    r#type: c("False"),
-                    value,
+                    r#type: c("False").into(),
+                    value: value.into(),
                     opaque_body: false,
                 }],
                 ..r(c("True.intro"), c("True"))
@@ -386,8 +386,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
                 inductives: vec![],
                 definitions: vec![Definition {
                     name: "number".into(),
-                    r#type: c("Nat"),
-                    value: n(42),
+                    r#type: c("Nat").into(),
+                    value: n(42).into(),
                     opaque_body: opaque,
                 }],
                 ..r(refl(c("Nat"), c("number")), eq(c("Nat"), n(42), n(42)))
@@ -602,6 +602,89 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             true,
         );
     }
+    // `t * j` and `u * k` are the same value exactly when `t` is `u` and `j`
+    // is `k`, unless both are numerals (or `j` and `k` are zero).
+    let factors = [
+        ("x", b(0)),
+        ("y", b(1)),
+        ("x + 1", a(c("Nat.succ"), b(0))),
+        ("y + 1", a(c("Nat.succ"), b(1))),
+        ("x + 2", apps(c("Nat.add"), [b(0), n(2)])),
+        ("x * 2", apps(c("Nat.mul"), [b(0), n(2)])),
+        ("3", n(3)),
+        ("6", n(6)),
+    ];
+    for (i, (left, t)) in factors.iter().enumerate() {
+        for (j, (right, u)) in factors.iter().enumerate() {
+            for (m, l) in [(0u32, 0u32), (2, 2), (1, 2), (3, 2), (0, 2)] {
+                let same = match (*left, *right) {
+                    ("3", "6") => 3 * m == 6 * l,
+                    ("6", "3") => 6 * m == 3 * l,
+                    _ => i == j && m == l || m == 0 && l == 0,
+                };
+                let lhs = apps(c("Nat.mul"), [t.clone(), n(m)]);
+                let rhs = apps(c("Nat.mul"), [u.clone(), n(l)]);
+                add(
+                    &format!("{left} times {m} against {right} times {l}"),
+                    r(
+                        lam(c("Nat"), lam(c("Nat"), refl(c("Nat"), rhs.clone()))),
+                        pi(c("Nat"), pi(c("Nat"), eq(c("Nat"), lhs, rhs))),
+                    ),
+                    same,
+                );
+            }
+        }
+    }
+    // A second operand with units over an open value gives them up at once.
+    // `t * (v + m)` and `u * (w + l)` are the same value only when their
+    // operands are; a numeral `t` also takes the units out as `t * v + t * m`.
+    let sum = |t: Term, u: Term| apps(c("Nat.add"), [t, u]);
+    let open = [
+        ("x + 1", sum(b(0), n(1))),
+        ("x + 3", sum(b(0), n(3))),
+        ("y + 3", sum(b(1), n(3))),
+    ];
+    let mut wide = vec![];
+    for (left, t) in &factors {
+        for (right, k) in &open {
+            let product = apps(c("Nat.mul"), [t.clone(), k.clone()]);
+            wide.push((format!("{left} times {right}"), product));
+        }
+        for (what, units, same) in [("its", 0, true), ("too many", 1, false)] {
+            let split = |f: &str, m| sum(apps(c(f), [t.clone(), b(1)]), m);
+            let whole = |f: &str| apps(c(f), [t.clone(), sum(b(1), n(3))]);
+            let count: Option<u32> = left.parse().ok();
+            let product = split("Nat.mul", n(3 * count.unwrap_or(1) + units));
+            for (f, rhs, same) in [
+                ("Nat.add", split("Nat.add", n(3 + units)), same),
+                ("Nat.mul", product, same && count.is_some()),
+            ] {
+                add(
+                    &format!("{left} {f} y + 3 against {what} units"),
+                    r(
+                        lam(c("Nat"), lam(c("Nat"), refl(c("Nat"), rhs.clone()))),
+                        pi(c("Nat"), pi(c("Nat"), eq(c("Nat"), whole(f), rhs))),
+                    ),
+                    same,
+                );
+            }
+        }
+    }
+    for (i, (left, lhs)) in wide.iter().enumerate() {
+        for (j, (right, rhs)) in wide.iter().enumerate() {
+            add(
+                &format!("{left} against {right}"),
+                r(
+                    lam(c("Nat"), lam(c("Nat"), refl(c("Nat"), rhs.clone()))),
+                    pi(
+                        c("Nat"),
+                        pi(c("Nat"), eq(c("Nat"), lhs.clone(), rhs.clone())),
+                    ),
+                ),
+                i == j,
+            );
+        }
+    }
     let recurse = |value| {
         apps(
             cu("Nat.rec", vec![1]),
@@ -702,8 +785,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     );
     let one = Definition {
         name: "one".into(),
-        r#type: c("Nat"),
-        value: n(1),
+        r#type: c("Nat").into(),
+        value: n(1).into(),
         opaque_body: false,
     };
     add(
@@ -721,8 +804,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             inductives: vec![],
             definitions: vec![Definition {
                 name: "Nat".into(),
-                r#type: s(1),
-                value: c("Bool"),
+                r#type: s(1).into(),
+                value: c("Bool").into(),
                 opaque_body: false,
             }],
             ..r(n(0), c("Nat"))
@@ -736,14 +819,14 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             definitions: vec![
                 Definition {
                     name: "left".into(),
-                    r#type: c("False"),
-                    value: c("right"),
+                    r#type: c("False").into(),
+                    value: c("right").into(),
                     opaque_body: false,
                 },
                 Definition {
                     name: "right".into(),
-                    r#type: c("False"),
-                    value: c("left"),
+                    r#type: c("False").into(),
+                    value: c("left").into(),
                     opaque_body: false,
                 },
             ],
@@ -767,8 +850,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     );
     let definition = Definition {
         name: "bundle".into(),
-        r#type: pair_ty.clone(),
-        value: pair,
+        r#type: pair_ty.clone().into(),
+        value: pair.into(),
         opaque_body: true,
     };
     add(
@@ -895,8 +978,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "source_identity".into(),
-                r#type: pi(c("Nat"), c("Nat")),
-                value: lam(c("Nat"), b(0)),
+                r#type: pi(c("Nat"), c("Nat")).into(),
+                value: lam(c("Nat"), b(0)).into(),
                 opaque_body: false,
             },
             1,
@@ -904,8 +987,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "source_law".into(),
-                r#type: pi(c("Nat"), eq(c("Nat"), a(c("source_identity"), b(0)), b(0))),
-                value: lam(c("Nat"), refl(c("Nat"), b(0))),
+                r#type: pi(c("Nat"), eq(c("Nat"), a(c("source_identity"), b(0)), b(0))).into(),
+                value: lam(c("Nat"), refl(c("Nat"), b(0))).into(),
                 opaque_body: false,
             },
             0,
@@ -937,7 +1020,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         false,
     );
     let mut invalid = fields.clone();
-    invalid[1].0.value = lam(c("Nat"), c("True.intro"));
+    invalid[1].0.value = lam(c("Nat"), c("True.intro")).into();
     add(
         "unused false law cannot enter sealed file",
         Request {
@@ -959,7 +1042,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         false,
     );
     let mut circular = fields.clone();
-    circular[0].0.value = c("source_identity");
+    circular[0].0.value = c("source_identity").into();
     add(
         "sealed file cannot assume its unfinished witness",
         Request {
@@ -978,8 +1061,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         let mut partitioned = vec![(
             Definition {
                 name: "unrelated".into(),
-                r#type: c("True"),
-                value: c("True.intro"),
+                r#type: c("True").into(),
+                value: c("True.intro").into(),
                 opaque_body: false,
             },
             0,
@@ -999,8 +1082,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     value_dependency.push((
         Definition {
             name: "alias".into(),
-            r#type: pi(c("Nat"), c("Nat")),
-            value: c("source_identity"),
+            r#type: pi(c("Nat"), c("Nat")).into(),
+            value: c("source_identity").into(),
             opaque_body: false,
         },
         1,
@@ -1008,8 +1091,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     value_dependency.push((
         Definition {
             name: "alias_law".into(),
-            r#type: pi(c("Nat"), eq(c("Nat"), a(c("alias"), b(0)), b(0))),
-            value: lam(c("Nat"), refl(c("Nat"), b(0))),
+            r#type: pi(c("Nat"), eq(c("Nat"), a(c("alias"), b(0)), b(0))).into(),
+            value: lam(c("Nat"), refl(c("Nat"), b(0))).into(),
             opaque_body: false,
         },
         0,
@@ -1046,8 +1129,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             (
                 Definition {
                     name: "first_opaque".into(),
-                    r#type: c("Nat"),
-                    value: n(7),
+                    r#type: c("Nat").into(),
+                    value: n(7).into(),
                     opaque_body: true,
                 },
                 1,
@@ -1055,8 +1138,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             (
                 Definition {
                     name: "middle_opaque".into(),
-                    r#type: c("Nat"),
-                    value: if cycle { c("first_opaque") } else { n(8) },
+                    r#type: c("Nat").into(),
+                    value: if cycle { c("first_opaque") } else { n(8) }.into(),
                     opaque_body: true,
                 },
                 1,
@@ -1064,12 +1147,13 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             (
                 Definition {
                     name: "last_dependent".into(),
-                    r#type: eq(c("Nat"), c("first_opaque"), c("first_opaque")),
+                    r#type: eq(c("Nat"), c("first_opaque"), c("first_opaque")).into(),
                     value: Term::LetE {
                         r#type: Box::new(c("Nat")),
                         value: Box::new(c("middle_opaque")),
                         body: Box::new(refl(c("Nat"), c("first_opaque"))),
-                    },
+                    }
+                    .into(),
                     opaque_body: true,
                 },
                 0,
@@ -1103,7 +1187,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             false,
         );
         let mut forged = component_fields;
-        forged[2].0.value = n(0);
+        forged[2].0.value = n(0).into();
         add(
             &format!("opaque {label} checks unused dependent proof"),
             Request {
@@ -1118,8 +1202,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "LocalType".into(),
-                r#type: s(1),
-                value: c("Nat"),
+                r#type: s(1).into(),
+                value: c("Nat").into(),
                 opaque_body: false,
             },
             2,
@@ -1127,8 +1211,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "opaque_element".into(),
-                r#type: c("LocalType"),
-                value: n(42),
+                r#type: c("LocalType").into(),
+                value: n(42).into(),
                 opaque_body: true,
             },
             1,
@@ -1136,8 +1220,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "converted_element".into(),
-                r#type: c("Nat"),
-                value: c("opaque_element"),
+                r#type: c("Nat").into(),
+                value: c("opaque_element").into(),
                 opaque_body: true,
             },
             1,
@@ -1165,8 +1249,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "Carrier".into(),
-                r#type: Term::Sort { level: 1 },
-                value: c("Nat"),
+                r#type: Term::Sort { level: 1 }.into(),
+                value: c("Nat").into(),
                 opaque_body: false,
             },
             2,
@@ -1174,8 +1258,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "element".into(),
-                r#type: c("Carrier"),
-                value: n(42),
+                r#type: c("Carrier").into(),
+                value: n(42).into(),
                 opaque_body: false,
             },
             1,
@@ -1183,8 +1267,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "witness".into(),
-                r#type: eq(c("Carrier"), c("element"), c("element")),
-                value: refl(c("Carrier"), c("element")),
+                r#type: eq(c("Carrier"), c("element"), c("element")).into(),
+                value: refl(c("Carrier"), c("element")).into(),
                 opaque_body: false,
             },
             0,
@@ -1192,8 +1276,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "last_law".into(),
-                r#type: eq(c("Carrier"), c("element"), c("element")),
-                value: c("witness"),
+                r#type: eq(c("Carrier"), c("element"), c("element")).into(),
+                value: c("witness").into(),
                 opaque_body: false,
             },
             0,
@@ -1219,7 +1303,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         false,
     );
     let mut bad_chain = dependent_fields;
-    bad_chain[3].0.value = n(42);
+    bad_chain[3].0.value = n(42).into();
     add(
         "shared suffixes still check the final proof field",
         Request {
@@ -1238,6 +1322,114 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     for bad in ["", "-1", "2x"] {
         add("malformed natural", r(n(bad), c("Nat")), false);
     }
+    // `Prop.classical` (`logic.classical`): its law decides every
+    // proposition, and nothing else is known of it.
+    let of = |p: Term| a(c("Prop.classical"), p);
+    let holds = |p: Term, value: &str| eq(c("Bool"), of(p), c(value));
+    let not = |p: Term| pi(p, c("False"));
+    // `False` from `false = true`
+    let absurd = |h: Term| {
+        let by_value = apps(
+            cu("Bool.rec", vec![1]),
+            [lam(c("Bool"), s(0)), c("True"), c("False"), b(1)],
+        );
+        let motive = lam(
+            c("Bool"),
+            lam(eq(c("Bool"), c("Bool.false"), b(0)), by_value),
+        );
+        apps(
+            cu("Eq.rec", vec![0, 1]),
+            [
+                c("Bool"),
+                c("Bool.false"),
+                motive,
+                c("True.intro"),
+                c("Bool.true"),
+                h,
+            ],
+        )
+    };
+    // the half `side` of the law at the proposition `p`
+    let half = |side: &str, p: u32| {
+        let sound = pi(holds(b(p), "Bool.true"), b(p + 1));
+        let complete = pi(b(p), holds(b(p + 1), "Bool.true"));
+        apps(c(side), [sound, complete, a(c("Prop.classical.law"), b(p))])
+    };
+    let either = |p: u32| apps(c("Or"), [b(p), not(b(p))]);
+    let middle = {
+        let yes = apps(c("Or.inl"), [b(1), not(b(1)), a(half("And.left", 1), b(0))]);
+        // under `p`, `h : classical p = false` and `x : p`
+        let moved = apps(
+            cu("Eq.rec", vec![0, 1]),
+            [
+                c("Bool"),
+                of(b(2)),
+                lam(
+                    c("Bool"),
+                    lam(
+                        eq(c("Bool"), of(b(3)), b(0)),
+                        eq(c("Bool"), b(1), c("Bool.true")),
+                    ),
+                ),
+                a(half("And.right", 2), b(0)),
+                c("Bool.false"),
+                b(1),
+            ],
+        );
+        let no = apps(c("Or.inr"), [b(1), not(b(1)), lam(b(1), absurd(moved))]);
+        let motive = lam(c("Bool"), pi(eq(c("Bool"), of(b(1)), b(0)), either(2)));
+        lam(
+            s(0),
+            apps(
+                cu("Bool.rec", vec![0]),
+                [
+                    motive,
+                    lam(holds(b(0), "Bool.false"), no),
+                    lam(holds(b(0), "Bool.true"), yes),
+                    of(b(0)),
+                    refl(c("Bool"), of(b(0))),
+                ],
+            ),
+        )
+    };
+    add(
+        "the classical law gives excluded middle",
+        r(middle, pi(s(0), either(0))),
+        true,
+    );
+    for value in ["Bool.true", "Bool.false"] {
+        add(
+            &format!("classical of True has no value, {value}"),
+            r(refl(c("Bool"), c(value)), holds(c("True"), value)),
+            false,
+        );
+    }
+    add(
+        "classical takes a proposition up to conversion",
+        r(
+            lam(s(0), refl(c("Bool"), of(b(0)))),
+            pi(s(0), eq(c("Bool"), of(b(0)), of(a(lam(s(0), b(0)), b(0))))),
+        ),
+        true,
+    );
+    add(
+        "classical of two propositions may differ",
+        r(
+            lam(s(0), lam(s(0), refl(c("Bool"), of(b(1))))),
+            pi(s(0), pi(s(0), eq(c("Bool"), of(b(1)), of(b(0))))),
+        ),
+        false,
+    );
+    add(
+        "the classical law does not prove its proposition",
+        r(lam(s(0), half("And.left", 0)), pi(s(0), b(0))),
+        false,
+    );
+    add(
+        "classical takes a proposition, not a bool",
+        r(of(c("Bool.true")), c("Bool")),
+        false,
+    );
     for primitive in [
         "Nat",
         "Nat.zero",
@@ -1280,6 +1472,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "PSigma.mk",
         "PSigma.fst",
         "PSigma.snd",
+        "Prop.classical",
+        "Prop.classical.law",
     ] {
         let levels = vec![1; prelude::arity(primitive).unwrap()];
         add(
@@ -1373,8 +1567,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         let offset = (i % 17 + 1) as u64;
         let definition = Definition {
             name: "next".into(),
-            r#type: pi(c("Nat"), c("Nat")),
-            value: lam(c("Nat"), apps(c("Nat.add"), [b(0), n(offset)])),
+            r#type: pi(c("Nat"), c("Nat")).into(),
+            value: lam(c("Nat"), apps(c("Nat.add"), [b(0), n(offset)])).into(),
             opaque_body: true,
         };
         let mut definitions = super::unfold::definition(&definition, 1, 1, 1).unwrap();
@@ -1391,10 +1585,12 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             }
             2 => term = refl(c("Nat"), n(argument + offset)),
             3 => {
-                let Term::LetE { value, .. } = &mut definitions[0].value else {
+                let mut changed = Term::clone(&definitions[0].value);
+                let Term::LetE { value, .. } = &mut changed else {
                     unreachable!()
                 };
                 **value = lam(c("Nat"), n(0));
+                definitions[0].value = changed.into();
             }
             _ => {}
         }
@@ -1411,6 +1607,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ));
     }
     out.extend(inductive_requests());
+    out.extend(proposition_requests());
     out
 }
 
@@ -1420,17 +1617,18 @@ pub fn list_inductive() -> Inductive {
     Inductive {
         name: "List".into(),
         params: 1,
-        r#type: pi(s(1), s(1)),
+        r#type: pi(s(1), s(1)).into(),
         ctors: vec![
             Ctor {
                 name: "List.nil".into(),
-                r#type: pi(s(1), list(b(0))),
+                r#type: pi(s(1), list(b(0))).into(),
             },
             Ctor {
                 name: "List.cons".into(),
-                r#type: pi(s(1), pi(b(0), pi(list(b(1)), list(b(2))))),
+                r#type: pi(s(1), pi(b(0), pi(list(b(1)), list(b(2))))).into(),
             },
         ],
+        after: None,
     }
 }
 
@@ -1444,17 +1642,18 @@ fn tree_inductive() -> Inductive {
     Inductive {
         name: "Tree".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: vec![
             Ctor {
                 name: "Tree.leaf".into(),
-                r#type: c("Tree"),
+                r#type: c("Tree").into(),
             },
             Ctor {
                 name: "Tree.node".into(),
-                r#type: pi(pi(c("Nat"), c("Tree")), c("Tree")),
+                r#type: pi(pi(c("Nat"), c("Tree")), c("Tree")).into(),
             },
         ],
+        after: None,
     }
 }
 
@@ -1477,13 +1676,14 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     let duplicate = Inductive {
         name: "D".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: ["Bool", "True"]
             .map(|domain| Ctor {
                 name: "D.mk".into(),
-                r#type: pi(c(domain), c("D")),
+                r#type: pi(c(domain), c("D")).into(),
             })
             .to_vec(),
+        after: None,
     };
     add(
         "reject duplicate constructors before checking an unrelated proof",
@@ -1575,11 +1775,12 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     let pair = Inductive {
         name: "Pair".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: vec![Ctor {
             name: "Pair.mk".into(),
-            r#type: pi(c("Nat"), pi(c("Nat"), c("Pair"))),
+            r#type: pi(c("Nat"), pi(c("Nat"), c("Pair"))).into(),
         }],
+        after: None,
     };
     let first = |p: Term| {
         apps(
@@ -1662,17 +1863,18 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     let bad = |name: &str, field: Term| Inductive {
         name: "Bad".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: vec![
             Ctor {
                 name: "Bad.none".into(),
-                r#type: c("Bad"),
+                r#type: c("Bad").into(),
             },
             Ctor {
                 name: name.into(),
-                r#type: pi(field, c("Bad")),
+                r#type: pi(field, c("Bad")).into(),
             },
         ],
+        after: None,
     };
     add(
         "a field is not negative in the type",
@@ -1695,17 +1897,18 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     let rose = Inductive {
         name: "Rose".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: vec![
             Ctor {
                 name: "Rose.leaf".into(),
-                r#type: c("Rose"),
+                r#type: c("Rose").into(),
             },
             Ctor {
                 name: "Rose.node".into(),
-                r#type: pi(l(c("Rose")), c("Rose")),
+                r#type: pi(l(c("Rose")), c("Rose")).into(),
             },
         ],
+        after: None,
     };
     let roses = |xs: Vec<Term>| {
         xs.into_iter()
@@ -1793,20 +1996,22 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     let pred = Inductive {
         name: "Pred".into(),
         params: 1,
-        r#type: pi(s(1), s(1)),
+        r#type: pi(s(1), s(1)).into(),
         ctors: vec![Ctor {
             name: "Pred.mk".into(),
-            r#type: pi(s(1), pi(pi(b(0), c("Nat")), a_(c("Pred"), b(1)))),
+            r#type: pi(s(1), pi(pi(b(0), c("Nat")), a_(c("Pred"), b(1)))).into(),
         }],
+        after: None,
     };
     let worse = Inductive {
         name: "Worse".into(),
         params: 0,
-        r#type: s(1),
+        r#type: s(1).into(),
         ctors: vec![Ctor {
             name: "Worse.w".into(),
-            r#type: pi(a_(c("Pred"), c("Worse")), c("Worse")),
+            r#type: pi(a_(c("Pred"), c("Worse")), c("Worse")).into(),
         }],
+        after: None,
     };
     add(
         "a nested occurrence is positive in the other type's fields",
@@ -1819,6 +2024,327 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         false,
     );
     out
+}
+
+/// Declared propositions (RFC 0070), as source writes them:
+///
+/// ```text
+/// prop Reachable(from: Nat, to: Nat) {
+///     Same => { from === to }
+///     Via(middle: Nat) => { step(from, middle) && Reachable(middle, to) }
+/// }
+/// ```
+///
+/// `step(a, b)` is a definition, `b === a + 1`, so the proposition is
+/// admitted after it.
+fn reachable() -> (Definition, Inductive) {
+    let relation = || pi(c("Nat"), pi(c("Nat"), s(0)));
+    let eq = |a: Term, b: Term| apps(cu("Eq", vec![1]), [c("Nat"), a, b]);
+    let at = |a: Term, b: Term| apps(c("Reachable"), [a, b]);
+    let step = Definition {
+        name: "step".into(),
+        r#type: relation().into(),
+        value: lam(c("Nat"), lam(c("Nat"), eq(b(0), a(c("Nat.succ"), b(1))))).into(),
+        opaque_body: false,
+    };
+    let ends = |body: Term| pi(c("Nat"), pi(c("Nat"), body));
+    let reachable = Inductive {
+        name: "Reachable".into(),
+        params: 0,
+        r#type: relation().into(),
+        ctors: vec![
+            Ctor {
+                name: "Reachable.Same".into(),
+                r#type: ends(pi(eq(b(1), b(0)), at(b(2), b(1)))).into(),
+            },
+            Ctor {
+                name: "Reachable.Via".into(),
+                r#type: ends(pi(
+                    c("Nat"),
+                    pi(
+                        apps(c("step"), [b(2), b(0)]),
+                        pi(at(b(1), b(2)), at(b(4), b(3))),
+                    ),
+                ))
+                .into(),
+            },
+        ],
+        after: Some("step".into()),
+    };
+    (step, reachable)
+}
+
+/// Declared propositions admitted by a request (RFC 0070).
+fn proposition_requests() -> Vec<(String, Request, bool)> {
+    let mut out = vec![];
+    let mut add = |name: &str, req: Request, accept: bool| out.push((name.into(), req, accept));
+    let (step, reachable) = reachable();
+    let with_step = |i: Inductive, term: Term, r#type: Term| Request {
+        definitions: vec![step.clone()],
+        ..with(vec![i], term, r#type)
+    };
+    let at = |a: Term, b: Term| apps(c("Reachable"), [a, b]);
+    let refl = |a: Term| apps(cu("Eq.refl", vec![1]), [c("Nat"), a]);
+    let same = |a: u64| apps(c("Reachable.Same"), [n(a), n(a), refl(n(a))]);
+    add(
+        "a step of a recursive proposition",
+        with_step(
+            reachable.clone(),
+            apps(c("Reachable.Via"), [n(0), n(1), n(1), refl(n(1)), same(1)]),
+            at(n(0), n(1)),
+        ),
+        true,
+    );
+    add(
+        "a proposition uses only definitions before it",
+        with_step(
+            Inductive {
+                after: None,
+                ..reachable.clone()
+            },
+            c("Nat"),
+            s(1),
+        ),
+        false,
+    );
+    add(
+        "a proposition follows a definition that is declared",
+        with_step(
+            Inductive {
+                after: Some("stride".into()),
+                ..reachable.clone()
+            },
+            c("Nat"),
+            s(1),
+        ),
+        false,
+    );
+    add(
+        "a parameter does not change in a self-reference",
+        with_step(
+            Inductive {
+                params: 2,
+                ..reachable
+            },
+            c("Nat"),
+            s(1),
+        ),
+        false,
+    );
+    // Lean would let this one, whose one arm holds only a proof, be taken
+    // apart into any type; here no proposition is.
+    let known = Inductive {
+        name: "Known".into(),
+        params: 1,
+        r#type: pi(s(0), s(0)).into(),
+        ctors: vec![Ctor {
+            name: "Known.Yes".into(),
+            r#type: pi(s(0), pi(b(0), a(c("Known"), b(1)))).into(),
+        }],
+        after: None,
+    };
+    let from_known = |levels: Vec<u32>, to: Term, value: Term, sort: Term| {
+        with(
+            vec![known.clone()],
+            lam(
+                a(c("Known"), c("True")),
+                apps(
+                    cu("Known.rec", levels),
+                    [
+                        c("True"),
+                        lam(a(c("Known"), c("True")), to.clone()),
+                        lam(c("True"), value),
+                        b(0),
+                    ],
+                ),
+            ),
+            pi(a(c("Known"), c("True")), sort),
+        )
+    };
+    add(
+        "a proof of a proposition proves another",
+        from_known(vec![], c("True"), b(0), c("True")),
+        true,
+    );
+    add(
+        "a proof of a proposition computes no value",
+        from_known(vec![], c("Nat"), n(0), c("Nat")),
+        false,
+    );
+    add(
+        "a proposition's recursor has no universe parameter",
+        from_known(vec![1], c("Nat"), n(0), c("Nat")),
+        false,
+    );
+    let arm = |name: &str, r#type: Term, arm: Term| Inductive {
+        name: name.into(),
+        params: 1,
+        r#type: r#type.into(),
+        ctors: vec![Ctor {
+            name: format!("{name}.Arm"),
+            r#type: arm.into(),
+        }],
+        after: None,
+    };
+    let bad = |field: Term| {
+        with(
+            vec![arm(
+                "Bad",
+                pi(c("Nat"), s(0)),
+                pi(c("Nat"), pi(field, a(c("Bad"), b(1)))),
+            )],
+            c("Nat"),
+            s(1),
+        )
+    };
+    add(
+        "a proposition is not left of an implication in its own arm",
+        bad(pi(a(c("Bad"), b(0)), c("False"))),
+        false,
+    );
+    add(
+        "a proposition is not nested in another in its own arm",
+        bad(apps(c("Or"), [c("True"), a(c("Bad"), b(0))])),
+        false,
+    );
+    add(
+        "a logical type is not nested in a proposition",
+        with(
+            vec![
+                arm("Has", pi(s(1), s(0)), pi(s(1), pi(b(0), a(c("Has"), b(1))))),
+                Inductive {
+                    name: "Loop".into(),
+                    params: 0,
+                    r#type: s(1).into(),
+                    ctors: vec![Ctor {
+                        name: "Loop.mk".into(),
+                        r#type: pi(a(c("Has"), c("Loop")), c("Loop")).into(),
+                    }],
+                    after: None,
+                },
+            ],
+            c("Nat"),
+            s(1),
+        ),
+        false,
+    );
+    add(
+        "a logical type has no index",
+        with(
+            vec![Inductive {
+                name: "Vect".into(),
+                params: 0,
+                r#type: pi(c("Nat"), s(1)).into(),
+                ctors: vec![Ctor {
+                    name: "Vect.nil".into(),
+                    r#type: a(c("Vect"), n(0)).into(),
+                }],
+                after: None,
+            }],
+            c("Nat"),
+            s(1),
+        ),
+        false,
+    );
+    out
+}
+
+/// Small random declared propositions, each with the type the Rust kernel
+/// gives its recursor, or an unrelated judgement when it is not admitted:
+/// Lean must agree on both. Each arm has fields that are a `Nat`, an
+/// equality, or a self-reference, alone, under a `forall`, or somewhere it
+/// may not be.
+pub fn arbitrary_propositions(count: usize) -> Vec<(String, Request)> {
+    let mut seed = 0x0070_a5137cfcu64;
+    let mut below = move |n: u64| {
+        seed = seed
+            .wrapping_mul(2862933555777941757)
+            .wrapping_add(3037000493);
+        (seed >> 33) % n
+    };
+    (0..count)
+        .map(|k| {
+            let params = below(3) as u32;
+            let arity = params + below(3) as u32;
+            let mut ctors = vec![];
+            for j in 0..below(3) {
+                // the types of the binders so far: a constructor takes the
+                // parameters, and sometimes its own index variables
+                let own = if below(4) == 0 { params } else { arity };
+                let mut nats: Vec<bool> = vec![true; own as usize];
+                let mut fields = vec![c("Nat"); own as usize];
+                // the proposition, `under` binders below `nats`
+                let reference =
+                    |nats: &[bool], under: u32, keep: bool, below: &mut dyn FnMut(u64) -> u64| {
+                        let depth = nats.len() as u32 + under;
+                        let value = |below: &mut dyn FnMut(u64) -> u64| {
+                            let x = below(nats.len() as u64 + 1) as usize;
+                            if x < nats.len() && nats[x] {
+                                b(depth - 1 - x as u32)
+                            } else {
+                                n(below(3))
+                            }
+                        };
+                        let args: Vec<Term> = (0..arity)
+                            .map(|p| {
+                                if p < params && (keep || below(12) != 0) {
+                                    b(depth - 1 - p)
+                                } else {
+                                    value(below)
+                                }
+                            })
+                            .collect();
+                        apps(c("P"), args)
+                    };
+                for _ in 0..below(4) {
+                    let depth = nats.len() as u32;
+                    let (field, is_nat) = match below(8) {
+                        0 | 1 => (c("Nat"), true),
+                        2 if depth > 0 => (
+                            apps(cu("Eq", vec![1]), [c("Nat"), b(0), b(depth - 1)]),
+                            false,
+                        ),
+                        3 | 4 => (reference(&nats, 0, false, &mut below), false),
+                        5 => (pi(c("Nat"), reference(&nats, 1, false, &mut below)), false),
+                        6 if below(3) == 0 => {
+                            let p = reference(&nats, 0, true, &mut below);
+                            (pi(p, c("False")), false)
+                        }
+                        7 if below(3) == 0 => {
+                            let p = reference(&nats, 0, true, &mut below);
+                            (apps(c("Or"), [c("True"), p]), false)
+                        }
+                        _ => (c("True"), false),
+                    };
+                    fields.push(field);
+                    nats.push(is_nat);
+                }
+                let result = reference(&nats, 0, true, &mut below);
+                ctors.push(Ctor {
+                    name: format!("P.c{j}"),
+                    r#type: fields
+                        .into_iter()
+                        .rev()
+                        .fold(result, |t, d| pi(d, t))
+                        .into(),
+                });
+            }
+            let p = Inductive {
+                name: "P".into(),
+                params,
+                r#type: (0..arity).fold(s(0), |t, _| pi(c("Nat"), t)).into(),
+                ctors,
+                after: None,
+            };
+            let request = CheckedLogicEnv::with_inductives(std::slice::from_ref(&p), vec![])
+                .and_then(|mut env| env.infer(c("P.rec")))
+                .map(|recursor| recursor.request());
+            (
+                format!("arbitrary proposition {k}"),
+                request.unwrap_or_else(|_| with(vec![p], c("Nat"), s(1))),
+            )
+        })
+        .collect()
 }
 
 /// Arbitrary small dependent syntax, compared without a guessed expected

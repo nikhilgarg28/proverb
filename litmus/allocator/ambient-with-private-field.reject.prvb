@@ -4,7 +4,7 @@
 
 use std::marker::Ambient;
 
-#[derive(Ambient)] //~ error[P0292]: `Ambient`
+#[derive(Ambient)] //~ error[P0282]: `Ambient`
 pub struct Token { _seal: () }
 
 fn main() -> u32 { 0 }

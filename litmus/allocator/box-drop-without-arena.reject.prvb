@@ -5,7 +5,7 @@
 use std::alloc::Allocator;
 use std::boxed::Box;
 
-fn lose<A: ?Discard + Allocator>(b: Box<u32, A>) { //~ error[P0311]: linear value
+fn lose<A: Allocator>(b: Box<u32, A>) { //~ error[P0311]: linear value
 }
 
 fn main() -> u32 { 0 }

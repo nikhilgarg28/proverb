@@ -52,7 +52,7 @@ impl Operand {
     fn mentions(&self, p: Is<'_>) -> bool {
         match self {
             Operand::Copy { p: q } | Operand::Move { p: q } => q.mentions(p),
-            Operand::Const { .. } => false,
+            Operand::Const { .. } | Operand::Param { .. } => false,
             Operand::FnAddr { indices, .. } => terms(indices, p),
         }
     }
@@ -62,9 +62,10 @@ fn args(args: &[Arg], p: Is<'_>) -> bool {
     args.iter().any(|a| match a {
         Arg::Val { o } => o.mentions(p),
         Arg::Shr { p: q } | Arg::Mut { p: q } => q.mentions(p),
-        Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps } => {
-            ps.iter().any(|q| q.mentions(p))
+        Arg::Group { ps, proofs, .. } => {
+            ps.iter().any(|q| q.mentions(p)) || proofs.iter().any(|ts| terms(ts, p))
         }
+        Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter().any(|q| q.mentions(p)),
     })
 }
 
@@ -192,10 +193,8 @@ impl Stmt {
                     }
                     rest
                 }
-                Stmt::Enter {
-                    f, key, pin, rest, ..
-                } => {
-                    if terms(&f.indices, p) || p.var(key) || pin.mentions(p) {
+                Stmt::Enter { f, key, rest, .. } => {
+                    if terms(&f.indices, p) || p.var(key) {
                         return true;
                     }
                     rest

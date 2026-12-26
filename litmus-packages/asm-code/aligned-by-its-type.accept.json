@@ -1,0 +1,14 @@
+{
+  "question": "On x86-64, does a field of a struct with `align(16)` meet a contract that asks for an aligned buffer?",
+  "spec": [
+    "asm.mem.address",
+    "core.place.ptr.param"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[repr(C, align(16))]\nstruct Buffer { bytes: [u8; 16] }\nfn low(xs: &[u8])\n    needs(@(xs.len() === 16), @(xs.ptr().addr() % 16 === 0))\n{}\nfn f(b: &Buffer) { low(&b.bytes[0..16]); }\n"
+  }
+}

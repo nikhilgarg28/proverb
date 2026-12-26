@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.BoolLemmas
 import Proverb.CoreSpec.NatLemmas
 import Proverb.CoreSpec.LinLemmas
 
@@ -153,36 +154,6 @@ def tmod : ProofKernel.Definition :=
 def pow2 : ProofKernel.Definition :=
   defn "pow2" (.pi "_" nat nat) <|
     .lam "n" nat (casesNat nat (.v "n") (.nat 1) "k" (ap (.c "Nat.mul") [.nat 2, .v "acc"]) "acc")
-
-/-! ### Layout (RFC 0082 `mach.value`, D167)
-
-A type's layout is opaque to proofs: `Layout.of A` is a definition whose
-body the kernel does not unfold, a pair `(k, m)` of naturals, and
-`Layout.align A` is `2^k` and `Layout.size A` is `m * 2^k`. So the facts a
-proof may use, that the alignment is a power of two and divides the size,
-hold by construction, and nothing else is known. `A` is a snapshot type;
-runtime types with the same snapshot type have the same layout (usize and
-u64 on a 64-bit target), so the query at either is the query at both. The
-body is `(0, 0)`: a definition, not an axiom. -/
-
-def layoutTy : N := ap (.c "PSigma" [1, 1]) [nat, .lam "_" nat nat]
-
-def layoutOf : ProofKernel.Definition :=
-  { name := "Layout.of"
-    type := (N.pi "A" (.sort 1) layoutTy).close []
-    value := (N.lam "A" (.sort 1) (ap (.c "PSigma.mk" [1, 1]) [nat, .lam "_" nat nat, .nat 0, .nat 0])).close []
-    opaqueBody := true }
-
-def layoutPart (part : String) (A : N) : N :=
-  ap (.c part [1, 1]) [nat, .lam "_" nat nat, .app (.c "Layout.of") A]
-
-def layoutAlign : ProofKernel.Definition :=
-  defn "Layout.align" (.pi "A" (.sort 1) nat) <|
-    .lam "A" (.sort 1) (.app (.c "pow2") (layoutPart "PSigma.fst" (.v "A")))
-
-def layoutSize : ProofKernel.Definition :=
-  defn "Layout.size" (.pi "A" (.sort 1) nat) <|
-    .lam "A" (.sort 1) (ap (.c "Nat.mul") [layoutPart "PSigma.snd" (.v "A"), .app (.c "Layout.align") (.v "A")])
 
 /-- An `Int` known not to be negative as a `Nat` (std `to_nat`, language
 item `int.to_nat`): the proof of `0 <= i` is taken, not used, as the
@@ -511,6 +482,24 @@ def refute (d : String) (T : N) (P : N → N → N) : ProofKernel.Definition :=
         [bool, dab, .lam "x" bool (.lam "_" (eqT bool dab (.v "x")) (isTrue (.v "x"))),
          ap (.c (d ++ ".complete")) [.v "a", .v "b", .v "h"], no, .v "f"]
 
+/-- What a value of `Prop.classical` says of its proposition, from the two
+halves of its law (`logic.classical`), in the form every decider has:
+`.sound` and `.complete` are the halves, and `.refute` follows. -/
+def classicalLemmas : List ProofKernel.Definition :=
+  let p : N := .v "p"
+  let value := .app (.c "Prop.classical") p
+  let half (side : String) := ap (.c side)
+    [.pi "_" (isTrue value) p, .pi "_" p (isTrue value), .app (.c "Prop.classical.law") p]
+  let lemma (name : String) (premise result : N) (proof : N) :=
+    defn ("Prop.classical." ++ name) (.pi "p" prop (.pi "_" premise result))
+      (.lam "p" prop (.lam "h" premise proof))
+  [lemma "sound" (isTrue value) p (.app (half "And.left") (.v "h")),
+   lemma "complete" p (isTrue value) (.app (half "And.right") (.v "h")),
+   lemma "refute" (eqT bool value no) (notT p) <| .lam "x" p <|
+     falseNeTrue <| ap (.c "Eq.rec" [0, 1])
+       [bool, value, .lam "b" bool (.lam "_" (eqT bool value (.v "b")) (isTrue (.v "b"))),
+        .app (half "And.right") (.v "x"), no, .v "h"]]
+
 /-- `False` from `h : true = false`. -/
 def trueNeFalse (h : N) : N :=
   ap (.c "Eq.rec" [0, 1])
@@ -673,6 +662,291 @@ def ofBits : ProofKernel.Definition :=
         (negSucc (ap (.c "Nat.sub") [.app (.c "Nat.pred") (ap (.c "Nat.add") [.v "h", .v "h"]), .v "r"]))
         (ofNat (.v "r"))
 
+/-! ### Layout (RFC 0082 `mach.value`, D167, layout-bound-by-target)
+
+A type's layout `Layout max` is whether a value is one pointer and nothing
+else, and a pair `(k, m)` of naturals, its alignment `2^k` and its size
+`m * 2^k`, with a proof that the size is at most `max` and the alignment at
+most `max + 1`. An enum of one pointer or nothing stores no tag
+(`Layout.either`), so the size of a type alone does not give the size of an
+enum around it. `max` is the target's largest size of a
+value, `isize::MAX` (`2^(W-1) - 1` at pointer width `W`), as Rust bounds a
+type's size, so that `size_of` and `align_of` have their results by
+definition (`Kernel.primValue`).
+
+A concrete type's layout is computed from its parts' by the definitions
+below (`Kernel.layoutTerm`), by the rule the backends place values with
+(`Proverb.CoreSpec.Layout`). A type parameter's is a variable of its own: a
+proof about it knows that the alignment is a power of two and divides the
+size, and that both fit the target. Where the computed size is over `max`
+the layout is the empty one: the backends refuse such a type. -/
+
+/-- `a <= b`, as `Nat.le`. -/
+def nle (a b : N) : N := ap (.c "Nat.le") [a, b]
+def nadd (a b : N) : N := ap (.c "Nat.add") [a, b]
+def nmul (a b : N) : N := ap (.c "Nat.mul") [a, b]
+def npow (k : N) : N := .app (.c "pow2") k
+
+/-- What a layout `(k, m)` meets at `max`: its size and its alignment fit. -/
+def layoutFits (max k m : N) : N :=
+  ap (.c "And") [nle (nmul m (npow k)) max, nle (npow k) (succ max)]
+
+/-- `fun m => layoutFits max k m`. -/
+def layoutMid (max k : N) : N := .lam "m" nat (layoutFits max k (.v "m"))
+
+/-- `fun k => Σ' m, layoutFits max k m`, under the binder `max`. -/
+def layoutInner (max : N) : N :=
+  .lam "k" nat (ap (.c "PSigma" [1, 0]) [nat, layoutMid max (.v "k")])
+
+/-- `fun _ => Σ' k, Σ' m, layoutFits max k m`: the size and the alignment,
+whether the value is a pointer or not. -/
+def layoutExtent (max : N) : N :=
+  .lam "_" bool (ap (.c "PSigma" [1, 1]) [nat, layoutInner max])
+
+/-- `Layout max`. -/
+def layoutTy (max : N) : N := .app (.c "Layout") max
+
+/-- The layout of the extent `e`, one pointer where `pointer`. -/
+def layoutAs (max pointer e : N) : N :=
+  ap (.c "PSigma.mk" [1, 1]) [bool, layoutExtent max, pointer, e]
+
+/-- `(k, m)` with the proof `h` that it fits. -/
+def layoutMk (max k m h : N) : N :=
+  layoutAs max no (ap (.c "PSigma.mk" [1, 1]) [nat, layoutInner max, k,
+    ap (.c "PSigma.mk" [1, 0]) [nat, layoutMid max k, m, h]])
+
+def layoutFamily : ProofKernel.Definition :=
+  defn "Layout" (.pi "max" nat (.sort 1)) <|
+    .lam "max" nat (ap (.c "PSigma" [1, 1]) [bool, layoutExtent (.v "max")])
+
+/-- `f max l` for a layout `l`. -/
+def ofLayout (name : String) (R body : N) : ProofKernel.Definition :=
+  defn name (.pi "max" nat (.pi "l" (layoutTy (.v "max")) R)) <|
+    .lam "max" nat (.lam "l" (layoutTy (.v "max")) body)
+
+/-- Whether a value of the layout is one pointer. -/
+def layoutIsPointer : ProofKernel.Definition :=
+  ofLayout "Layout.is_pointer" bool (ap (.c "PSigma.fst" [1, 1]) [bool, layoutExtent (.v "max"), .v "l"])
+
+def isPointerOf (max l : N) : N := ap (.c "Layout.is_pointer") [max, l]
+def extentOf (max l : N) : N := ap (.c "PSigma.snd" [1, 1]) [bool, layoutExtent max, l]
+
+/-- The exponent `k` of a layout's alignment `2^k`. -/
+def layoutLog : ProofKernel.Definition :=
+  let max : N := .v "max"
+  ofLayout "Layout.log" nat (ap (.c "PSigma.fst" [1, 1]) [nat, layoutInner max, extentOf max (.v "l")])
+
+def logOf (max l : N) : N := ap (.c "Layout.log") [max, l]
+def restOf (max l : N) : N := ap (.c "PSigma.snd" [1, 1]) [nat, layoutInner max, extentOf max l]
+
+/-- The count `m` of a layout's size `m * 2^k`. -/
+def layoutCount : ProofKernel.Definition :=
+  let max : N := .v "max"
+  ofLayout "Layout.count" nat (ap (.c "PSigma.fst" [1, 0]) [nat, layoutMid max (logOf max (.v "l")), restOf max (.v "l")])
+
+/-- `Layout.align max l` is `pow2 (Layout.log max l)` by definition, so that
+a proof can state that the alignment is a power of two. -/
+def layoutAlign : ProofKernel.Definition :=
+  ofLayout "Layout.align" nat (npow (logOf (.v "max") (.v "l")))
+
+/-- `Layout.size max l` is `Layout.count max l * Layout.align max l` by
+definition, so that a proof can state that the alignment divides the
+size. -/
+def layoutSize : ProofKernel.Definition :=
+  ofLayout "Layout.size" nat
+    (nmul (ap (.c "Layout.count") [.v "max", .v "l"]) (ap (.c "Layout.align") [.v "max", .v "l"]))
+
+/-- `Layout.size max l <= max` and `Layout.align max l <= max + 1`. -/
+def layoutFitsProof : ProofKernel.Definition :=
+  let max : N := .v "max"
+  let l : N := .v "l"
+  ofLayout "Layout.fits"
+    (ap (.c "And") [nle (ap (.c "Layout.size") [max, l]) max, nle (ap (.c "Layout.align") [max, l]) (succ max)])
+    (ap (.c "PSigma.snd" [1, 0]) [nat, layoutMid max (logOf max l), restOf max l])
+
+/-- The layout of a type without bytes, `(0, 0)`: its size `0 * 1` is at
+most `max`, and its alignment 1 at most `max + 1`. -/
+def layoutZero : ProofKernel.Definition :=
+  let max : N := .v "max"
+  defn "Layout.zero" (.pi "max" nat (layoutTy max)) <|
+    .lam "max" nat <| layoutMk max (.nat 0) (.nat 0)
+      (ap (.c "And.intro")
+        [nle (nmul (.nat 0) (npow (.nat 0))) max, nle (npow (.nat 0)) (succ max),
+         .app (.c "Nat.zero_le") max,
+         ap (.c "Nat.succ_le_succ") [.c "Nat.zero", max, .app (.c "Nat.zero_le") max]])
+
+/-- `(k, m)` where it fits, else the empty layout. -/
+def layoutMake : ProofKernel.Definition :=
+  let (max, k, m) : N × N × N := (.v "max", .v "k", .v "m")
+  let (size, align, top) := (nmul m (npow k), npow k, succ max)
+  let zero : N := .app (.c "Layout.zero") max
+  -- `if h : Nat.ble a b = true then yes h else zero`
+  let given (a b : N) (h : String) (y : N) : N :=
+    let test := ap (.c "Nat.ble") [a, b]
+    .app (ap (.c "Bool.rec" [1]) [.lam "b" bool (.pi "_" (eqT bool test (.v "b")) (layoutTy max)),
+        .lam "_" (eqT bool test no) zero, .lam h (isTrue test) y, test])
+      (reflT bool test)
+  let sound (a b h : N) := ap (.c "Nat.ble.sound") [a, b, h]
+  defn "Layout.make" (.pi "max" nat (.pi "k" nat (.pi "m" nat (layoutTy max)))) <|
+    .lam "max" nat <| .lam "k" nat <| .lam "m" nat <|
+      given size max "h1" <| given align top "h2" <|
+        layoutMk max k m (ap (.c "And.intro")
+          [nle size max, nle align top, sound size max (.v "h1"), sound align top (.v "h2")])
+
+/-- A value as large as it is aligned, `2^k`. -/
+def layoutScalar : ProofKernel.Definition :=
+  defn "Layout.scalar" (.pi "max" nat (.pi "k" nat (layoutTy (.v "max")))) <|
+    .lam "max" nat <| .lam "k" nat <| ap (.c "Layout.make") [.v "max", .v "k", .nat 1]
+
+/-- The layout `l`, of one pointer where `pointer`. -/
+def layoutMarked : ProofKernel.Definition :=
+  let max : N := .v "max"
+  defn "Layout.marked" (.pi "max" nat (.pi "pointer" bool (.pi "l" (layoutTy max) (layoutTy max)))) <|
+    .lam "max" nat <| .lam "pointer" bool <| .lam "l" (layoutTy max) <|
+      layoutAs max (.v "pointer") (extentOf max (.v "l"))
+
+def marked (max pointer l : N) : N := ap (.c "Layout.marked") [max, pointer, l]
+
+/-- One pointer, of `2^k` bytes. -/
+def layoutPointer : ProofKernel.Definition :=
+  defn "Layout.pointer" (.pi "max" nat (.pi "k" nat (layoutTy (.v "max")))) <|
+    .lam "max" nat <| .lam "k" nat <|
+      marked (.v "max") yes (ap (.c "Layout.scalar") [.v "max", .v "k"])
+
+/-- `n` elements of the layout `l`: `n` times its size, aligned as it, or to
+1 where the size is 0. -/
+def layoutArray : ProofKernel.Definition :=
+  let (max, l) : N × N := (.v "max", .v "l")
+  let count := nmul (.v "n") (ap (.c "Layout.count") [max, l])
+  defn "Layout.array" (.pi "max" nat (.pi "l" (layoutTy max) (.pi "n" nat (layoutTy max)))) <|
+    .lam "max" nat <| .lam "l" (layoutTy max) <| .lam "n" nat <|
+      casesNat (layoutTy max) count (.app (.c "Layout.zero") max) "p"
+        (ap (.c "Layout.make") [max, logOf max l, succ (.v "p")])
+
+/-- Parts being placed, `(bytes, k, pointer)`: the bytes used so far, the
+exponent of the largest alignment, and whether the parts so far are one
+pointer and nothing else. -/
+def partsTy : N := .c "Layout.Parts"
+def partsInner : N := .lam "_" nat bool
+def partsFamily : N := .lam "_" nat (ap (.c "PSigma" [1, 1]) [nat, partsInner])
+def partsMk (bytes k pointer : N) : N :=
+  ap (.c "PSigma.mk" [1, 1]) [nat, partsFamily, bytes, ap (.c "PSigma.mk" [1, 1]) [nat, partsInner, k, pointer]]
+def partsBytes (p : N) : N := ap (.c "PSigma.fst" [1, 1]) [nat, partsFamily, p]
+def partsRest (p : N) : N := ap (.c "PSigma.snd" [1, 1]) [nat, partsFamily, p]
+def partsLog (p : N) : N := ap (.c "PSigma.fst" [1, 1]) [nat, partsInner, partsRest p]
+def partsPointer (p : N) : N := ap (.c "PSigma.snd" [1, 1]) [nat, partsInner, partsRest p]
+
+def layoutParts : ProofKernel.Definition :=
+  defn "Layout.Parts" (.sort 1) (ap (.c "PSigma" [1, 1]) [nat, partsFamily])
+
+/-- How many times `2^k` covers `n` bytes. -/
+def units (n k : N) : N := ap (.c "Nat.div") [ap (.c "Nat.sub") [nadd n (npow k), .nat 1], npow k]
+def larger (a b : N) : N := casesBool nat (ap (.c "Nat.ble") [a, b]) a b
+
+/-- Parts that use `bytes` so far, `2^k` their largest alignment, one
+pointer where `pointer`. -/
+def layoutPlaced : ProofKernel.Definition :=
+  defn "Layout.placed" (.pi "bytes" nat (.pi "k" nat (.pi "pointer" bool partsTy))) <|
+    .lam "bytes" nat <| .lam "k" nat <| .lam "pointer" bool <|
+      partsMk (.v "bytes") (.v "k") (.v "pointer")
+
+def countOf (max l : N) : N := ap (.c "Layout.count") [max, l]
+
+/-- `yes` where the size of the layout `l` is not 0, else `none`. -/
+def ifBytes (R max l none yes : N) : N := casesNat R (countOf max l) none "_" yes
+
+/-- `p`, then a part of the layout `l`, by `place`; `pointer` says whether
+they are one pointer. -/
+def withPart (name : String) (place : N → N → N → N) (pointer : N → N → N → N) : ProofKernel.Definition :=
+  let (max, p, l) : N × N × N := (.v "max", .v "p", .v "l")
+  defn name (.pi "max" nat (.pi "p" partsTy (.pi "l" (layoutTy max) partsTy))) <|
+    .lam "max" nat <| .lam "p" partsTy <| .lam "l" (layoutTy max) <|
+      partsMk (place (partsBytes p) (logOf max l) (ap (.c "Layout.size") [max, l]))
+        (larger (partsLog p) (logOf max l)) (pointer max p l)
+
+/-- The next field: at the next multiple of its alignment. The fields are
+one pointer where one of them is and no other has bytes. -/
+def layoutField : ProofKernel.Definition :=
+  withPart "Layout.field" (fun bytes k size => nadd (nmul (units bytes k) (npow k)) size)
+    fun max p l => ifBytes bool max l (partsPointer p)
+      (casesNat bool (partsBytes p) (isPointerOf max l) "_" no)
+
+/-- One more variant: in the same bytes. -/
+def layoutVariant : ProofKernel.Definition :=
+  withPart "Layout.variant" (fun bytes _ size => larger bytes size) fun _ _ _ => no
+
+/-- The layout of the parts `p`, by `whole`. -/
+def ofParts (name : String) (whole : N → N → N → N → N) : ProofKernel.Definition :=
+  let (max, p) : N × N := (.v "max", .v "p")
+  defn name (.pi "max" nat (.pi "p" partsTy (layoutTy max))) <|
+    .lam "max" nat <| .lam "p" partsTy (whole max (partsBytes p) (partsLog p) (partsPointer p))
+
+/-- A struct of the fields, a tuple, or a union of the variants: the bytes
+rounded up to the largest alignment. -/
+def layoutWhole : ProofKernel.Definition :=
+  ofParts "Layout.whole" fun max bytes k pointer =>
+    marked max pointer (ap (.c "Layout.make") [max, k, units bytes k])
+
+/-- An enum of the variants: a `u32` tag, then where some variant has bytes
+the variants' at the next multiple of their alignment, rounded up to the
+largest. -/
+def layoutTagged : ProofKernel.Definition :=
+  ofParts "Layout.tagged" fun max bytes k _ =>
+    let align := larger (.nat 2) k
+    casesNat (layoutTy max) bytes (ap (.c "Layout.scalar") [max, .nat 2]) "b"
+      (ap (.c "Layout.make") [max, align,
+        units (nadd (nmul (units (.nat 4) k) (npow k)) (succ (.v "b"))) align])
+
+/-- An enum of two variants, of the layouts `a` and `b`: the pointer alone
+where one variant is a pointer and the other has no bytes, which is stored
+as null, else as `Layout.tagged`. The enum is not a pointer itself: its null
+is taken. -/
+def layoutEither : ProofKernel.Definition :=
+  let (max, a, b) : N × N × N := (.v "max", .v "a", .v "b")
+  let R := layoutTy max
+  let variant (p l : N) : N := ap (.c "Layout.variant") [max, p, l]
+  let tagged : N := ap (.c "Layout.tagged") [max, variant (variant (ap (.c "Layout.placed") [.nat 0, .nat 0, no]) a) b]
+  let nullable (l : N) : N := casesBool R (isPointerOf max l) tagged (marked max no l)
+  defn "Layout.either" (.pi "max" nat (.pi "a" R (.pi "b" R R))) <|
+    .lam "max" nat <| .lam "a" R <| .lam "b" R <|
+      ifBytes R max b (nullable a)
+        (casesBool R (isPointerOf max b) tagged (ifBytes R max a (marked max no b) tagged))
+
+/-- The exponent `k` of a power of two `n = 2^k` up to `2^28`, the largest
+alignment a program can ask for; 0 of any other number. -/
+def layoutExponent : ProofKernel.Definition :=
+  defn "Layout.exponent" (.pi "n" nat nat) <|
+    .lam "n" nat <| casesNat nat (.nat 28) (.nat 0) "k"
+      (casesBool nat (ap (.c "Nat.beq") [.v "n", npow (succ (.v "k"))]) (.v "less") (succ (.v "k"))) "less"
+
+/-- The layout `l` of a struct declared with the alignment `n`
+(`layout.repr.align`): aligned to `n` where it would be to less, its bytes
+rounded up to a multiple of that. One without bytes is as it was. -/
+def layoutAligned : ProofKernel.Definition :=
+  let (max, l) : N × N := (.v "max", .v "l")
+  let k := ap (.c "Layout.exponent") [.v "n"]
+  defn "Layout.aligned" (.pi "max" nat (.pi "n" nat (.pi "l" (layoutTy max) (layoutTy max)))) <|
+    .lam "max" nat <| .lam "n" nat <| .lam "l" (layoutTy max) <|
+      ifBytes (layoutTy max) max l l <|
+        casesBool (layoutTy max) (ap (.c "Nat.ble") [k, logOf max l])
+          (ap (.c "Layout.make") [max, k, units (ap (.c "Layout.size") [max, l]) k]) l
+
+/-- The layout of a trait value: its payload, of the layout `l`, and the
+member tables of its bounds, whose key is `K` (`Kernel.layoutTerm`).
+Nothing is known of it but that the two determine it. Its value is the
+empty layout, a definition and not an axiom, whose body the kernel does
+not unfold. -/
+def layoutPackage : ProofKernel.Definition :=
+  let max : N := .v "max"
+  { defn "Layout.package" (.pi "max" nat (.pi "K" (.c "TypeId") (.pi "l" (layoutTy max) (layoutTy max))))
+      (.lam "max" nat (.lam "K" (.c "TypeId") (.lam "l" (layoutTy max) (.app (.c "Layout.zero") max)))) with
+    opaqueBody := true }
+
+def layoutDefinitions : List ProofKernel.Definition :=
+  [layoutFamily, layoutIsPointer, layoutLog, layoutCount, layoutAlign, layoutSize, layoutFitsProof, layoutZero,
+   layoutMake, layoutScalar, layoutMarked, layoutPointer, layoutArray, layoutParts, layoutPlaced, layoutField,
+   layoutVariant, layoutWhole, layoutTagged, layoutEither, layoutExponent, layoutAligned, layoutPackage]
+
 /-- The range of an integer type (`Kernel.fitsName`): `v <= 2^W - 1`, or
 for a signed type its magnitude (`n` of `ofNat n` and `negSucc n`) at most
 `2^(W-1) - 1`. Snapshot types name it rather than restate it. -/
@@ -688,17 +962,19 @@ def fitsAll : List ProofKernel.Definition :=
 
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, countOnes, bitLength, trailingZeros, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, layoutOf, layoutAlign, layoutSize, toNat, shl, shr,
+  fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, countOnes, bitLength, trailingZeros, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
    intLand, intLor, intXor, intLnot, intShl, intShr, intFdivNat, toBits,
    boolNot, boolAnd, boolOr, boolXor, intBeq, intOrder false, intOrder true,
-   beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
+   beqSound, zeroLe, succLeSucc, bleSound] ++ layoutDefinitions ++
+  [intBeqSound, intOrderSound false, intOrderSound true,
    natRefl "Nat.beq", natRefl "Nat.ble", beqComplete, bleStep, bleComplete, intBeqComplete,
    intOrderComplete false, intOrderComplete true,
    refute "Nat.beq" nat (eqT nat), refute "Nat.ble" nat natLe, refute "Int.beq" int (eqT int),
    refute "Int.ble" int (fun a b => ap (.c "Int.le") [a, b]),
    refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false,
    eqNe true, eqNe false, ofBits] ++
-   Exported.merge NatLemmas.definitions LinLemmas.definitions
+  classicalLemmas ++
+   Exported.merge BoolLemmas.definitions (Exported.merge NatLemmas.definitions LinLemmas.definitions)
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

@@ -1,0 +1,10 @@
+`At<u8, 100>` cannot be built: its alignment 100 is not a power of two of at most 2^28	const parameters, a pointer in a struct to one aligned to no alignment
+holds: `At<u8, 0>` cannot be built: its alignment 0 is not a power of two of at most 2^28	const parameters, a borrowed struct aligned to no alignment
+holds: `At<u8, 100>` cannot be built: its alignment 100 is not a power of two of at most 2^28	const parameters, a pointer to a struct aligned to no alignment
+holds: `At<u8, 100>` cannot be built: its alignment 100 is not a power of two of at most 2^28	const parameters, a struct aligned to no alignment
+main: `At<u8, 0>` cannot be built: its alignment 0 is not a power of two of at most 2^28	declared alignment, the alignment of a byte aligned to 0
+main: `At<u8, 0>` cannot be built: its alignment 0 is not a power of two of at most 2^28	declared alignment, the size of a byte aligned to 0
+main: `At<u8, 3>` cannot be built: its alignment 3 is not a power of two of at most 2^28	declared alignment, the alignment of a byte aligned to 3
+main: `At<u8, 3>` cannot be built: its alignment 3 is not a power of two of at most 2^28	declared alignment, the size of a byte aligned to 3
+main: `At<u8, 536870912>` cannot be built: its alignment 536870912 is not a power of two of at most 2^28	declared alignment, the alignment of a byte aligned to more than there is
+main: `At<u8, 536870912>` cannot be built: its alignment 536870912 is not a power of two of at most 2^28	declared alignment, the size of a byte aligned to more than there is

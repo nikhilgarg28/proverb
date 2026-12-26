@@ -62,6 +62,9 @@ pub(crate) struct P<'a> {
     /// `by` gave (`ops.by.where`)
     pub(crate) outer_by: bool,
     pub(crate) explicit_modules: bool,
+    /// `pub use` is a re-export: in a manifest crate, and in the standard
+    /// crates loaded without one (RFC 0085 `mod.foundation.basics`)
+    pub(crate) reexports: bool,
     pub(crate) direct_captures: bool,
     /// whether the path type about to be read is the trait of a bound,
     /// whose type arguments may fix its associated types (`N = U`)
@@ -159,6 +162,7 @@ impl<'a> P<'a> {
             no_cast: false,
             outer_by: false,
             explicit_modules: false,
+            reexports: false,
             direct_captures: false,
             bound_args: false,
             link: false,

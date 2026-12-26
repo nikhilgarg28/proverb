@@ -55,6 +55,19 @@ pub(crate) fn unsupported(what: &str) -> Error {
     }
 }
 
+/// The error of a program with a run-time type `t`, declared aligned to a
+/// number `n` that is no alignment (`layout.repr.align`).
+fn misaligned(t: &ty::RTy, n: u64) -> Error {
+    Error {
+        kind: ErrorKind::Refused,
+        function: None,
+        message: format!(
+            "`{t}` cannot be built: its alignment {n} is not a power of two of at most 2^28"
+        ),
+        path: vec![],
+    }
+}
+
 fn rejected(e: c::error::CoreError) -> Error {
     Error {
         kind: ErrorKind::Rejected,
@@ -141,6 +154,20 @@ impl<'p> Checked13<'p> {
         self.program
     }
 
+    /// The target the program was checked for, little-endian and with the
+    /// pointer-sized C model, which Core does not state.
+    pub fn target(&self) -> proverb_target::Target {
+        use proverb_target::{Endian, PointerWidth, Target};
+        let width = match self.program.pointer_width {
+            Some(32) => PointerWidth::W32,
+            _ => PointerWidth::W64,
+        };
+        Target {
+            scalar_align: self.program.scalar_align,
+            ..Target::new(width, Endian::Little)
+        }
+    }
+
     /// The store the program's terms are in.
     pub fn store(&self) -> &'p proverb_store::terms::Store {
         self.st
@@ -164,7 +191,9 @@ pub(crate) struct Cx<'p> {
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
     pub(crate) static_ids: FxMap<&'p str, usize>,
     /// Concrete ABI requirements and their dynamic callers.
-    pub(crate) constraints: body::Constraints,
+    constraints: Sharing,
+    /// [`Cx::may_misalign`], once it is asked for.
+    may_misalign: std::sync::OnceLock<std::collections::HashSet<&'p str>>,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -177,13 +206,51 @@ pub(crate) struct RuntimeStatic<'p> {
     pub(crate) storage: ty::RTy,
 }
 
+// Retained revisions need reverse edges for future invalidation. A
+// projection is immutable and can discover the same fixed point one
+// reachable component at a time. Its graph is never used for replay.
+enum Sharing {
+    Complete(body::Constraints),
+    Projected(std::sync::Mutex<body::Constraints>),
+}
+impl Sharing {
+    fn into_complete(self) -> body::Constraints {
+        match self {
+            Self::Complete(graph) => graph,
+            Self::Projected(_) => unreachable!("a projected graph cannot be published"),
+        }
+    }
+}
+
 impl<'p> Cx<'p> {
+    fn forced(&self, name: &str) -> bool {
+        match &self.constraints {
+            Sharing::Complete(graph) => graph.contains(name),
+            Sharing::Projected(graph) => graph
+                .lock()
+                .expect("sharing constraints")
+                .demand(self, name),
+        }
+    }
+
     /// A function's signature: declared, or the built-in tuple scope's
     /// (`Kernel.Program.sigOf`).
     pub(crate) fn signature(&self, name: &str) -> Option<std::borrow::Cow<'p, c::FnSig>> {
         match self.fn_id(name) {
             Some(i) => self.runtime_signature(i).map(std::borrow::Cow::Borrowed),
-            None => tuple_scope_fn(self.p, name).map(|(s, _)| std::borrow::Cow::Owned(s)),
+            None => self
+                .tuple_scope_fn(name)
+                .map(|(s, _)| std::borrow::Cow::Owned(s)),
+        }
+    }
+
+    /// The implementation evidence names: declared, or the built-in one for
+    /// tuples of scopes (`Kernel.Program.implNamed`).
+    pub(crate) fn impl_named(&self, name: &str) -> Option<std::borrow::Cow<'p, c::Impl>> {
+        use std::borrow::Cow;
+        match self.p.impls.iter().find(|i| i.name == name) {
+            Some(i) => Some(Cow::Borrowed(i)),
+            None => c::kernel::tuple_scope_impl(self.p, name, None).map(Cow::Owned),
         }
     }
 
@@ -197,7 +264,9 @@ impl<'p> Cx<'p> {
     pub(crate) fn body(&self, name: &str) -> Option<std::borrow::Cow<'p, c::Stmt>> {
         match self.fn_id(name) {
             Some(_) => self.declared_body(name).map(std::borrow::Cow::Borrowed),
-            None => tuple_scope_fn(self.p, name).map(|(_, b)| std::borrow::Cow::Owned(b)),
+            None => self
+                .tuple_scope_fn(name)
+                .map(|(_, b)| std::borrow::Cow::Owned(b)),
         }
     }
 
@@ -222,6 +291,23 @@ impl<'p> Cx<'p> {
         }
     }
 
+    /// The number that a struct type is declared aligned to
+    /// (`Kernel.Program.alignNumber`).
+    fn align_number(&self, t: &c::Ty) -> Option<u64> {
+        let c::Ty::Named { name, args, .. } = t else {
+            return None;
+        };
+        let d = self.structs.get(name.as_str())?;
+        d.align.as_ref()?;
+        d.align_number(&ty::bind(&d.type_params, args).ok()?)
+    }
+
+    /// The alignment in bytes that a struct type is declared with
+    /// (`layout.repr.align`, `Kernel.Program.declaredAlign`).
+    pub(crate) fn declared_align(&self, t: &c::Ty) -> Option<u64> {
+        self.align_number(t).and_then(proverb_target::alignment)
+    }
+
     fn new(
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
@@ -238,18 +324,19 @@ impl<'p> Cx<'p> {
             functions: functions::Functions::new(p, prior),
             statics: vec![],
             static_ids: FxMap::default(),
-            constraints: Default::default(),
+            constraints: Sharing::Complete(Default::default()),
+            may_misalign: Default::default(),
         };
         for decl in &p.statics {
-            let storage = match &decl.init {
-                c::Const::Str { value } => ty::RTy::Array(
+            let storage = match decl.init.text() {
+                Some(value) => ty::RTy::Array(
                     Box::new(ty::RTy::Int {
                         bits: 8,
                         signed: false,
                     }),
                     value.len() as u64,
                 ),
-                _ => cx.rty(&decl.ty)?,
+                None => cx.rty(&decl.ty)?,
             };
             if storage.is_runtime() {
                 cx.static_ids.insert(decl.name.as_str(), cx.statics.len());
@@ -260,149 +347,141 @@ impl<'p> Cx<'p> {
     }
 }
 
-/// The name of the function that runs the member `m` (`enter` or `exit`)
-/// of the built-in implementation of `Scope` for tuples of `n` scopes
-/// (`gen.scope.tuple`, `Kernel.tupleScopeName`).
-pub(crate) fn tuple_scope_name(n: usize, m: &str) -> String {
-    format!("scope.tuple.{n}.{m}")
-}
-
-/// The function [`tuple_scope_name`] names, generic over the `n` component
-/// types, each bounded by `Scope`: its signature is the trait's member at
-/// the tuple, and its body calls the member of each component on its
-/// component place, `enter` in order and `exit` in reverse
-/// (`core.check.enter.tuple`, `Kernel.Program.tupleScopeFn`). The checker
-/// checks the tuple's `enter` and `exit` where they are called, so only
-/// erasure reads it, which ignores every index: the components' types are
-/// written without theirs.
-pub(crate) fn tuple_scope_fn(p: &c::Program, g: &str) -> Option<(c::FnSig, c::Stmt)> {
-    use c::{Arg, Callee, Operand, Place, RVal, Stmt, Target, Ty};
-    let i = p.scope_trait.as_deref()?;
-    let ["scope", "tuple", n, m] = g.split('.').collect::<Vec<_>>()[..] else {
-        return None;
-    };
-    let n: usize = n.parse().ok()?;
-    if n < 2 || (m != "enter" && m != "exit") {
-        return None;
-    }
-    let t = p.traits.iter().find(|t| t.name == i)?;
-    let msig = c::kernel::lookup(&t.members, m)?;
-    let names: Vec<String> = (0..n).map(|j| format!("A{j}")).collect();
-    let tuple = Ty::tuple(
-        names
+impl Cx<'_> {
+    /// The function [`c::kernel::tuple_scope_name`] names, generic over the
+    /// component types, each bounded by `Scope`: its signature is the
+    /// trait's member at the tuple, and its body calls the member of each
+    /// component on its component place, `enter` in order and `exit` in
+    /// reverse (`core.check.enter.tuple`, `Kernel.Program.tupleScopeFn`).
+    /// The checker checks the tuple's `enter` and `exit` where they are
+    /// called, so only erasure reads it, which ignores every index: the
+    /// components' types are written without theirs.
+    pub(crate) fn tuple_scope_fn(&self, g: &str) -> Option<(c::FnSig, c::Stmt)> {
+        use c::{Arg, Callee, Operand, Place, RVal, Stmt, Target, Ty};
+        let (of, m) = g.rsplit_once('.')?;
+        let i = c::kernel::tuple_scope_impl(self.p, of, None)?;
+        c::kernel::lookup(&i.members, m)?;
+        let t = self.p.traits.iter().find(|t| t.name == i.r#trait)?;
+        let msig = c::kernel::lookup(&t.members, m)?;
+        let parts: Vec<Ty> = i
+            .type_params
             .iter()
-            .map(|a| Ty::Param { name: a.clone() })
-            .collect(),
-    );
-    let enter = m == "enter";
-    // the component of `Inside` at each part, its index erased
-    let part_ty = |j: usize| {
-        if enter {
-            Ty::Assoc {
-                r#trait: i.to_string(),
-                name: "Inside".to_string(),
-                args: vec![Ty::Param {
-                    name: names[j].clone(),
-                }],
-                indices: vec![],
-            }
-        } else {
-            Ty::tuple(vec![])
-        }
-    };
-    let me = [("Self".to_string(), tuple)];
-    let mut sig = msig.clone();
-    sig.type_params = names
-        .iter()
-        .map(|a| c::TyParam {
-            name: a.clone(),
-            bounds: vec![c::Bound::new(i)],
-            maybe_linear: false,
-            copy: false,
-            phantom: false,
-        })
-        .collect();
-    sig.params = sig
-        .params
-        .iter()
-        .map(|(x, (md, u))| (x.clone(), (*md, u.subst_types(&me))))
-        .collect();
-    let r = Ty::tuple((0..n).map(part_ty).collect());
-    sig.ret = c::FnResult::Owned {
-        ty: if enter { r.clone() } else { Ty::tuple(vec![]) },
-    };
-    let this = sig.params.first()?.0.clone();
-    let out = |j: usize| format!("part{j}");
-    let done = if enter {
-        Stmt::Var {
-            x: "result".to_string(),
-            ty: r,
+            .map(|q| Ty::Param {
+                name: q.name.clone(),
+            })
+            .collect();
+        // each component meets the trait by its parameter's one bound
+        let met = |u: &Ty| c::Ev::Bound {
+            recv: u.clone(),
+            k: 0,
+            via: vec![],
+        };
+        let me = c::Ev::Impl {
+            name: i.name.clone(),
+            types: parts.clone(),
+            indices: vec![],
+            reqs: parts.iter().map(met).collect(),
+        };
+        let mut sig = body::close_sig_ev_over(
+            self,
+            msig,
+            &c::kernel::lead_at(t, vec![]),
+            &vec![("Self".to_string(), i.ty.clone())],
+            &vec![("Self".to_string(), vec![me])],
+            &i.type_params,
+        );
+        sig.type_params = i.type_params.clone();
+        let n = parts.len();
+        // a component's associated type, its index erased
+        let of = |name: &str, j: usize| Ty::Assoc {
+            r#trait: i.r#trait.clone(),
+            name: name.to_string(),
+            args: vec![parts[j].clone()],
+            indices: vec![],
+            evidence: c::Evidence(vec![met(&parts[j])]),
+        };
+        let this = sig.params.first()?.0.clone();
+        let loc = |x: &str| Place::Loc { x: x.to_string() };
+        let field = |p: Place, f: &str| Place::Field {
+            p: Box::new(p),
+            f: f.to_string(),
+        };
+        // `x: ty := r; rest`
+        let bind = |x: &str, ty: Ty, r: RVal, rest: Stmt| Stmt::Var {
+            x: x.to_string(),
+            ty,
             rest: Box::new(Stmt::Assign {
-                p: Place::Loc {
-                    x: "result".to_string(),
-                },
-                r: RVal::Tuple {
-                    elems: (0..n)
-                        .map(|j| Operand::Move {
-                            p: Place::Loc { x: out(j) },
-                        })
-                        .collect(),
-                    ty: None,
-                    logical: vec![],
-                },
-                rest: Box::new(Stmt::Ret {
-                    o: Operand::Move {
-                        p: Place::Loc {
-                            x: "result".to_string(),
-                        },
-                    },
-                    gives: vec![],
-                }),
+                p: loc(x),
+                r,
+                rest: Box::new(rest),
             }),
-        }
-    } else {
-        Stmt::Ret {
-            o: Operand::Const { c: c::Const::Unit },
-            gives: vec![],
-        }
-    };
-    let order: Vec<usize> = if enter {
-        (0..n).collect()
-    } else {
-        (0..n).rev().collect()
-    };
-    let body = order.into_iter().rev().fold(done, |rest, j| Stmt::Var {
-        x: out(j),
-        ty: part_ty(j),
-        rest: Box::new(Stmt::Assign {
-            p: Place::Loc { x: out(j) },
-            r: RVal::Call {
-                f: Target {
-                    callee: Callee::Member {
-                        r#trait: i.to_string(),
-                        args: vec![Ty::Param {
-                            name: names[j].clone(),
-                        }],
-                        m: m.to_string(),
-                        indices: vec![],
-                    },
-                    types: vec![],
+        };
+        let tuple_of = |parts: Vec<Place>| RVal::Tuple {
+            elems: (parts.into_iter()).map(|p| Operand::Move { p }).collect(),
+            ty: None,
+            logical: vec![],
+        };
+        // the member of component `j`, on its place
+        let call = |j: usize, held: Option<Place>| RVal::Call {
+            f: Target {
+                callee: Callee::Member {
+                    r#trait: i.r#trait.clone(),
+                    args: vec![parts[j].clone()],
+                    m: m.to_string(),
                     indices: vec![],
                 },
-                args: vec![Arg::Shr {
-                    p: Place::Field {
-                        p: Box::new(Place::Loc { x: this.clone() }),
-                        f: j.to_string(),
-                    },
-                }],
-                largs: vec![],
-                binds: vec![],
-                apart: vec![],
+                types: vec![],
+                indices: vec![],
+                evidence: vec![met(&parts[j])],
             },
-            rest: Box::new(rest),
-        }),
-    });
-    Some((sig, body))
+            args: std::iter::once(Arg::Shr {
+                p: field(loc(&this), &j.to_string()),
+            })
+            .chain(held.map(|p| Arg::Val {
+                o: Operand::Move { p },
+            }))
+            .collect(),
+            largs: vec![],
+            binds: vec![],
+            apart: vec![],
+        };
+        let out = |j: usize| format!("part{j}");
+        let body = if m == "enter" {
+            // each component yields what is inside it and what is held; the
+            // tuple yields the tuple of the first and that of the second
+            let all = |name: &str| Ty::tuple((0..n).map(|j| of(name, j)).collect());
+            let each = |f: &str| tuple_of((0..n).map(|j| field(loc(&out(j)), f)).collect());
+            let r = Ty::tuple(vec![all("Inside"), all("Held")]);
+            sig.ret = c::FnResult::Owned { ty: r.clone() };
+            let done = Stmt::Ret {
+                o: Operand::Move { p: loc("result") },
+                gives: vec![],
+            };
+            let result = tuple_of(vec![loc("inside"), loc("held")]);
+            let done = bind("result", r, result, done);
+            let done = bind("held", all("Held"), each("1"), done);
+            let done = bind("inside", all("Inside"), each("0"), done);
+            (0..n).rev().fold(done, |rest, j| {
+                let ty = Ty::tuple(vec![of("Inside", j), of("Held", j)]);
+                bind(&out(j), ty, call(j, None), rest)
+            })
+        } else {
+            // each component is passed its own part of what is held, the
+            // last one first
+            let [_, (held, _)] = sig.params.as_slice() else {
+                return None;
+            };
+            let done = Stmt::Ret {
+                o: Operand::Const { c: c::Const::Unit },
+                gives: vec![],
+            };
+            (0..n).fold(done, |rest, j| {
+                let held = field(loc(held), &j.to_string());
+                bind(&out(j), Ty::tuple(vec![]), call(j, Some(held)), rest)
+            })
+        };
+        Some((sig, body))
+    }
 }
 
 /// A runtime function at closed type arguments.
@@ -411,6 +490,10 @@ pub(crate) struct Instance {
     pub(crate) name: String,
     pub(crate) types: Vec<c::Ty>,
     pub(crate) key: InstanceKey,
+    /// The evidence for each bound of its type parameters at `types`
+    /// (`core.check.evidence`): by it a member call picks its function and
+    /// a projection its type. Not part of the key: evidence is canonical.
+    pub(crate) evidence: Vec<c::Ev>,
 }
 
 /// A runtime symbol, independent of display syntax, discovery order,
@@ -435,7 +518,8 @@ pub enum InstanceKey {
     Glue(RuntimeType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<RuntimeType>),
-    SharedNamedGlue(String),
+    /// A struct or enum and its const arguments.
+    SharedNamedGlue(String, Vec<u64>),
     SharedTupleGlue(usize),
 }
 
@@ -535,7 +619,7 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     let mut out: Vec<c::Bound> = vec![];
     for b in &p.bounds {
         for j in impls.closure_types(&me, b) {
-            let j = bound_at(cx, &j, &vec![]);
+            let j = own_bound(cx, &j, &[]);
             if !out
                 .iter()
                 .any(|o| o.r#trait == j.r#trait && o.args == j.args)
@@ -547,30 +631,39 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     out
 }
 
-/// The bound `b` with the type parameters of `s` replaced in its arguments,
-/// each normalized as [`Cx::close`] does.
-pub(crate) fn bound_at(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst) -> c::Bound {
-    bound_at_in(cx, b, s, &[])
-}
-
-/// Resolve associated arguments fixed by the caller's bounds before
-/// selecting a dictionary, just as for value types under close_in.
-fn bound_at_in(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst, scope: &[c::TyParam]) -> c::Bound {
+/// The bound `b` with the type parameters `params` replaced as `s` says, by
+/// the evidence `evs` for their bounds, in its arguments: each closed as a
+/// value type is ([`Cx::close_ev`]), so an associated type among them is the
+/// one that evidence gives, or that a bound of `scope` fixes.
+pub(crate) fn bound_at(
+    cx: &Cx<'_>,
+    b: &c::Bound,
+    params: &[c::TyParam],
+    s: &ty::Subst,
+    evs: &ty::EvSubst,
+    scope: &[c::TyParam],
+) -> c::Bound {
+    let close = |t| cx.close_ev(t, s, evs, params, scope);
     c::Bound {
         r#trait: b.r#trait.clone(),
-        args: b.args.iter().map(|t| cx.close_in(t, s, scope)).collect(),
+        args: b.args.iter().map(close).collect(),
         indices: b.indices.clone(),
         bindings: b
             .bindings
             .iter()
-            .map(|(n, t)| (n.clone(), cx.close_in(t, s, scope)))
+            .map(|(n, t)| (n.clone(), close(t)))
             .collect(),
     }
 }
 
+/// The bound `b` of a declaration, over that declaration's own parameters.
+pub(crate) fn own_bound(cx: &Cx<'_>, b: &c::Bound, scope: &[c::TyParam]) -> c::Bound {
+    bound_at(cx, b, &[], &vec![], &vec![], scope)
+}
+
 /// The runtime members of a trait, in declaration order: the first entries
-/// of its member table. A size and an alignment per associated type follow
-/// them.
+/// of its member table. The words of a type record follow them for each
+/// associated type.
 pub(crate) fn runtime_members<'p>(
     cx: &Cx<'p>,
     r#trait: &str,
@@ -593,7 +686,7 @@ pub enum Compile {
 
 /// Which instances of generic functions are specialized and which go
 /// through their function's shared body (issues/witness-table-dictionaries.md,
-/// P1). The choice is made per generic function from the program alone, so
+/// P1). The choice is made from the program and the type arguments alone, so
 /// it is the same on every thread and for every thread count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Specialization {
@@ -608,11 +701,14 @@ pub enum Specialization {
 }
 
 impl Specialization {
-    /// How an instance of the generic function `name` is compiled.
+    /// How an instance of a generic function is compiled.
     /// A function forced by [`Cx::constraints`] is compiled once per argument whatever
-    /// the policy.
-    pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
-        if cx.constraints.contains(name) {
+    /// the policy. So is an instance at a slice, text, or a struct around
+    /// one: a shared body holds a place of its parameter's type as one
+    /// address, and such a place is an address and a length.
+    pub(crate) fn compile(self, cx: &Cx<'_>, inst: &Instance) -> Compile {
+        let name = inst.name.as_str();
+        if cx.forced(name) || inst.types.iter().any(|t| cx.descriptor(t).unwrap_or(true)) {
             return Compile::Specialized;
         }
         match self {

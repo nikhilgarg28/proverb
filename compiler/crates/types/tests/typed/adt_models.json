@@ -3,7 +3,7 @@
   "paths": [
     "adt_models::Shape"
   ],
-  "file": 26,
+  "file": 65,
   "module": "adt_models",
   "node": 1,
   "tys": [
@@ -44,7 +44,7 @@
   "paths": [
     "adt_models::P"
   ],
-  "file": 26,
+  "file": 65,
   "module": "adt_models",
   "node": 18,
   "tys": [
@@ -85,13 +85,13 @@
   "path": 0,
   "paths": [
     "adt_models::some",
-    "std::option::Option",
-    "std::logical::PartialEquiv::equiv",
-    "std::logical::Model",
-    "std::option::impl#468447a91cbe37ae65d2c5035eefbe514419cbca7fbabcae323eb95a3b570270",
-    "std::prim::impl#5a05abccdee4599744801cfce3f8bd9d81b7e85dcef075d05d6bd76b2b94fd4a"
+    "foundation::option::Option",
+    "foundation::logical::PartialEquiv::equiv",
+    "foundation::logical::Model",
+    "foundation::option::impl#5707b45481c5c0739fb6079955af2313ed94f4f777bf4b1d8dab999e1bf12338",
+    "foundation::cmp_int::impl#0464d455f72cf4b6e4ca41409d32876722f83662c31675283a6f6c6c191aa5c3"
   ],
-  "file": 26,
+  "file": 65,
   "module": "adt_models",
   "node": 37,
   "tys": [
@@ -292,16 +292,32 @@
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "bound": [
+            {
+              "trait": 3,
+              "args": []
+            },
+            1
+          ]
+        }
+      ]
+    ]
+  ]
 }
 {
   "path": 0,
   "paths": [
     "adt_models::dot",
     "adt_models::Shape",
-    "std::logical::Model"
+    "foundation::logical::Model"
   ],
-  "file": 26,
+  "file": 65,
   "module": "adt_models",
   "node": 101,
   "tys": [
@@ -434,9 +450,9 @@
   "paths": [
     "adt_models::line",
     "adt_models::Shape",
-    "std::logical::Model"
+    "foundation::logical::Model"
   ],
-  "file": 26,
+  "file": 65,
   "module": "adt_models",
   "node": 145,
   "tys": [
@@ -605,9 +621,9 @@
   "paths": [
     "adt_models::point",
     "adt_models::P",
-    "std::logical::Model"
+    "foundation::logical::Model"
   ],
-  "file": 26,
+  "file": 65,
   "module": "adt_models",
   "node": 204,
   "tys": [
@@ -769,9 +785,9 @@
   "paths": [
     "adt_models::short",
     "adt_models::P",
-    "std::logical::Model"
+    "foundation::logical::Model"
   ],
-  "file": 26,
+  "file": 65,
   "module": "adt_models",
   "node": 259,
   "tys": [

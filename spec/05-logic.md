@@ -71,7 +71,8 @@ Every recursive call of a logic fn is on a structurally smaller part of a
 parameter, exposed by a `match`, or it decreases a measure declared with
 `#[decreases(e)]`, where `e` is a `Nat` or an `Int`. At each recursive call
 the measure must be smaller, and for an `Int` non-negative; both are proof
-obligations. There is no mutual recursion for now.
+obligations. There is no mutual recursion for now. Recursion on a proof of a
+declared proposition is [logic.fn.total.prop](70-proposed-inductive-propositions.md).
 
 r[logic.fn.opaque]
 A source logic fn is opaque at calls, including in its declaring module.
@@ -106,7 +107,8 @@ other, and they may be duplicated freely.
 r[logic.prop.forms]
 Propositions are built from `===`, `!==`, the comparisons, `&&`, `||`, `!`,
 `==>`, `<==>`, `forall |x: T| P`, `exists |x: T| P`, calls of logic fns
-returning `Prop`, and inductively declared `prop`s.
+returning `Prop`, and inductively declared `prop`s. `||` is the proposition
+`Or` ([logic.prop.or](70-proposed-inductive-propositions.md)).
 
 r[logic.prop.forall]
 A proof of `forall |x: T| P ==> Q` is a closure `|x, h| ..`, and it is used
@@ -141,7 +143,8 @@ r[logic.prop.build]
 `Name::Arm(witnesses) @ proof` proves `Name(arguments)`: it takes the
 witnesses, and after `@` a proof of the arm's condition for them. The `@`
 part is always written. The parameters are inferred from the proposition
-expected.
+expected. With two or more proofs after `@`, they prove the arm's parts
+([logic.prop.build.parts](70-proposed-inductive-propositions.md)).
 
 ```
 let p: @Among(5, s) = Among::At(0) @ _;
@@ -150,8 +153,9 @@ let r = Reachable::Via(m) @ (step, rest);
 
 r[logic.prop.match]
 A `match` on a proof of a declared proposition covers every arm. Each arm
-binds its witnesses and a proof of its condition. A declaration with one
-arm may be taken apart with `let`.
+binds its witnesses and a proof of its condition or, with a pattern with
+parts, a proof of each part ([logic.prop.match.parts](70-proposed-inductive-propositions.md)).
+A declaration with one arm may be taken apart with `let`.
 
 ```
 logic fn nonempty(x: Int, s: Seq<Int>, found: @Among(x, s)) -> @(s.len() > 0) {
@@ -164,13 +168,32 @@ r[logic.prop.match.proof]
 A match on a proof produces a proof. A witness is available inside the
 match and does not leave it as a value: it cannot be the result of a logic
 fn that is not a proof, be bound for use after the match, or appear in a
-type outside it. The one exception is the empty match on a proof of
-`False`, which is `unreachable` ([logic.unreachable](#holes)).
+type outside it. A match on a proof that produces a value, whether or not
+it is a witness, is P0232. The one exception is the empty match on a proof
+of `False`, or of a declared proposition with no arms, which is
+`unreachable` ([logic.unreachable](#holes)).
 
 Any two proofs of one proposition are the same proof, so a proof does not
 record which witness it was built with. `Among::At(0) @ _` and
 `Among::At(1) @ _` are one proof of `Among(5, [5, 5])`; a function that
 returned "the" index would have to return both.
+
+r[logic.prop.match.let]
+Where the declaration has one arm and that arm has no witnesses, a `let` that
+takes a proof apart binds only proofs. It may stand wherever a `let` may, also
+in a function that runs, and the code after it may produce any value: each
+part is a fact there, as in the arm of a match, and each name is bound to the
+proof of its part. If the arm has witnesses, the code after the `let` is the arm of a
+match, so it produces a proof (`logic.prop.match.proof`).
+
+```
+prop Within(n: Nat, low: Nat, high: Nat) { Is => { low <= n && n < high } }
+
+fn read(xs: &[u32], i: usize, h: @Within(i, 0, xs.len())) -> u32 {
+    let Within::Is @ (_, below) = h;    // below: @(i < xs.len())
+    xs[i]
+}
+```
 
 r[logic.prop.witness]
 When a caller needs a witness as a value, the value is returned as a value:
@@ -183,8 +206,9 @@ fn find(xs: &[u32], key: u32) -> (found: bool, i: Nat)
 ```
 
 r[logic.prop.exists]
-`exists |x: T| P` is the library proposition `Exists` with one arm,
-`Witness(x: T) => { P }`. It is built and matched like any other.
+`exists |x: T| P` is `Exists<T>(|x: T| P)`, for the library proposition
+`prop Exists<T: Logical>(p: T -> Prop) { Witness(x: T) => { p(x) } }`. It is
+built and matched like any other.
 
 r[logic.choice]
 The logic admits the choice principle. It is exposed as a library function
@@ -337,9 +361,32 @@ lengths ([logic.hole.length](#holes)).
 r[logic.hole.fact]
 A fact is known when it follows from the facts in scope by their logical
 form: a part of a `&&` fact; a side of a `||` goal; the conclusion of a
-`==>` fact whose premise is known; and a goal that holds in each case of a
+`==>` fact whose premise is known; the negation of its premise where its
+conclusion is denied; and a goal that holds in each case of a
 `||` fact, or in each value of a `bool` atom that a fact mentions, each
 case with the facts it decides (a `bool` equation and a `||` goal included).
+Whether a premise is known, or a conclusion denied, is read by its form:
+
+| Proposition | Is known where | Is denied where |
+|---|---|---|
+| any `p` | `p` is a fact | `!p` is a fact |
+| `p && q` | `p` and `q` are known | `p` or `q` is denied |
+| `p \|\| q` | `p` or `q` is known | `p` and `q` are denied |
+| `p ==> q` | `p` is denied, or `q` is known | `p` is known and `q` is denied |
+| `!p` | `p` is denied | `p` is known |
+| `x === y` | `y === x` is a fact | `y !== x` is a fact |
+| `decide!(p) === true` | `p` is known | `p` is denied |
+| `b === false`, for a `bool` | `b === true` is denied | `b === true` is known |
+| a comparison, as `x < 7` | the negation of its opposite is a fact, as `!(x >= 7)` | its opposite is a fact, as `x >= 7` |
+
+A fact that is a negation gives facts in the same way: `!(p || q)` gives `!p`
+and `!q`; `!(p && q)` gives `!q` where `p` is known, and `!p` where `q` is;
+`!(p ==> q)` gives `p` and `!q`; and `!!p` gives `p`. The last two give `p`
+only where `p` is an equation or a comparison of numbers, or says that a
+`bool` is `true` or `false`. This is repeated with the facts it gives until
+there is nothing new. Nothing else denies a proposition, arithmetic
+included: with `p ==> x < 7` and `x >= 9`, `!p` is a fact only once `x >= 7`
+is stated.
 When a constructor is already known by sameness or by the current arm
 of an explicit match, a fact that matches on that value may be read at
 the determined arm. A single sameness fact relating a returned model
@@ -357,6 +404,11 @@ equation of their models, `T`'s model function applied to `x` and to `y`:
 from `snap!(a) === snap!(b)`, `a === b` is known. The equation is a fact in
 scope or is read out of one as above. Search does not go the other way: an
 equation of models does not make one of snapshots known, for any `T`.
+An equation `x === y` between two values of one struct also gives
+`x.f === y.f`, for each field `f` that the goal or a fact in scope reads of
+`x`, of `y`, or of a value that such equations link to them. A field that
+nothing reads gives no fact, and neither does one whose type depends on
+another field.
 
 ```proverb
 logic fn either(p: bool, q: bool, r: bool,
@@ -365,6 +417,13 @@ logic fn either(p: bool, q: bool, r: bool,
 logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
 
 fn same<T>(a: &T, b: &T, h: @(snap!(a) === snap!(b))) { prove!(a === b); }
+
+struct Point { x: u32, y: u32 }
+fn field(p: &Point, q: &Point, h: @(p === q)) { prove!(p.x === q.x); }
+
+fn denied(x: u32, y: u32, h: @(y > 3 ==> x < 7)) {
+    if x >= 7 { prove!(y <= 3); }
+}
 ```
 
 r[logic.hole.length]
@@ -418,8 +477,8 @@ whose divisor `m` is a positive numeral, or such a power, has the facts
 `a % m < m` and `a === (a / m) * m + a % m` (the prelude's `Nat.mod_lt` and
 `Nat.div_mod_eq`), so a right shift by a constant count gives
 `r * 2^n <= x < (r + 1) * 2^n` (`ops.result-facts`). No other call is
-computed. At most 32 facts and
-32 atoms are considered; a problem past either limit is not proved.
+computed. At most 64 facts and
+64 atoms are considered; a problem past either limit is not proved.
 
 r[logic.hole.linear.split]
 Two forms split a problem into cases, each of which must be refuted: a fact

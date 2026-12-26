@@ -76,6 +76,17 @@ const FORMS: &[Form] = &[
         kind: DecideExpr,
         arguments: exprs(1, 1, "the decided proposition"),
     },
+    // the names are counted where they are resolved (`logic.strategy.names`)
+    Form {
+        name: "names",
+        kind: NamesExpr,
+        arguments: exprs(0, usize::MAX, "paths to logic fns"),
+    },
+    Form {
+        name: "classical",
+        kind: ClassicalExpr,
+        arguments: exprs(1, 1, "the proposition to split on"),
+    },
     Form {
         name: "cfg",
         kind: CfgExpr,

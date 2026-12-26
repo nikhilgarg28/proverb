@@ -18,6 +18,8 @@ pub const BORROW_AS_VALUE: Code = Code(211);
 pub const OUTSIDE_LOOP: Code = Code(212);
 pub const LOGICAL_IN_RUNTIME: Code = Code(213);
 pub const NOT_EXHAUSTIVE: Code = Code(214);
+pub const WITNESS_ESCAPES: Code = Code(232);
+pub const PROOF_PARTS: Code = Code(293);
 pub const COPY_FIELD: Code = Code(215);
 pub const LINEAR_FIELD: Code = Code(216);
 pub const MODE_IN_TYPE: Code = Code(217);
@@ -42,6 +44,8 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
+/// a `static` assigned or borrowed by `&mut` (`static.read`)
+pub const STATIC_WRITTEN: Code = Code(228);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
@@ -51,6 +55,9 @@ pub const UNTRUSTED_FOREIGN: Code = Code(231);
 pub const NO_PROOF_SLOT: Code = Code(323);
 /// a proof term about an operand with no name in logic (`ops.by.operands`)
 pub const UNNAMED_OPERAND: Code = Code(324);
+/// `names!` outside the strategy after `by`, or with too many names
+/// (`logic.strategy.names`)
+pub const NAMES_PLACE: Code = Code(327);
 pub const DERIVE_ARGUMENT: Code = Code(240);
 pub const UNREACHABLE: Code = Code(241);
 pub const EMPTY_RANGE: Code = Code(242);
@@ -64,6 +71,9 @@ pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
 /// (`types.logical.recursive`, RFC 0031)
 pub const RECURSIVE_LOGICAL: Code = Code(239);
 pub const INFINITE_SIZE: Code = Code(248);
+/// `gen.recursion`: a declared type that uses itself at ever larger types;
+/// elaboration reports the calls that do
+pub const GROWING_RECURSION: Code = Code(237);
 pub const UNFOLD_NOT_OPENABLE: Code = Code(249);
 pub const UNFOLD_ACCESS: Code = Code(250);
 /// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
@@ -79,6 +89,14 @@ pub const SPEC_INCOMPLETE: Code = Code(253);
 pub const TRAIT_VALUE_TYPE: Code = Code(254);
 /// `ops.reachable`: a statement after one that cannot finish
 pub const UNREACHABLE_STATEMENT: Code = Code(255);
+/// RFC 0052 `types.class.literal`: `Literal` derived for a type with a part
+/// that cannot be written out
+pub const LITERAL_FIELD: Code = Code(260);
+/// RFC 0052 `const.item`, `static.class`: a constant or a static of a type
+/// that is not `Literal`
+pub const NOT_LITERAL: Code = Code(262);
+/// `const.expr`: an initializer that is not a constant expression
+pub const NOT_CONSTANT: Code = Code(330);
 /// RFC 0080 `types.class.phantom`: `Phantom` derived for a type with a
 /// runtime part
 pub const PHANTOM_FIELD: Code = Code(264);
@@ -98,9 +116,24 @@ pub const HOLE_NOT_PROOF: Code = Code(270);
 /// RFC 0088 `logic.call.infer`: a logic call's parameter that nothing
 /// determines, in a logic body
 pub const UNDETERMINED_PARAMETER: Code = Code(281);
+/// `gen.infer.known`: a type that nothing in the function fixes
+pub const UNDETERMINED_TYPE: Code = Code(334);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
+/// RFC 0090 `fn.contract.ambient`: the caller cannot construct this entry.
+pub const INVALID_AMBIENT: Code = Code(282);
+/// a search for an implementation through associated types goes on too long
+pub const ENDLESS_SEARCH: Code = Code(288);
+/// RFC 0082 `env.birth`, RFC 0090 `env.fresh`: a trusted declaration that
+/// gives or changes another module's permission, or takes a block without
+/// naming its allocator
+pub const FOREIGN_PERMISSION: Code = Code(290);
+pub const COMPUTED_CONST_ARGUMENT: Code = Code(294);
+pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
+/// A `repr` that does not fit its declaration (`layout.repr.align`), also
+/// reported where the attribute is read.
+pub const REPR: Code = proverb_syntax::codes::REPR;
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
@@ -113,7 +146,7 @@ pub const BINDING_NAMED_AS_VARIANT: Code = Code::warning(5);
 
 /// Only the Chapter 13 path emits these. Its diagnostic examples run
 /// in xtask and the CLI suite, outside the default pipeline UI tests.
-pub const CHAPTER13_ONLY: &[Code] = &[STATIC_LINEAR];
+pub const CHAPTER13_ONLY: &[Code] = &[STATIC_LINEAR, NOT_LITERAL, NOT_CONSTANT];
 
 /// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[
@@ -148,10 +181,12 @@ pub const ALL: &[Code] = &[
     NO_ENTRY,
     GENERIC_REQUIREMENT,
     FN_POINTER,
+    STATIC_WRITTEN,
     RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,
+    NAMES_PLACE,
     DERIVE_ARGUMENT,
     UNREACHABLE,
     EMPTY_RANGE,
@@ -162,6 +197,7 @@ pub const ALL: &[Code] = &[
     TRAIT_REQUIRES_ITSELF,
     RECURSIVE_LOGICAL,
     INFINITE_SIZE,
+    GROWING_RECURSION,
     UNFOLD_NOT_OPENABLE,
     UNFOLD_ACCESS,
     SPEC_RESTATE,
@@ -173,12 +209,22 @@ pub const ALL: &[Code] = &[
     TRAIT_VALUE_TYPE,
     UNREACHABLE_STATEMENT,
     PHANTOM_FIELD,
+    LITERAL_FIELD,
     NOT_ERASABLE,
     NOT_FUNGIBLE,
     LOGIC_REFERENCE,
     TUPLE_NAMES_CHANGEABLE,
     HOLE_NOT_PROOF,
     UNDETERMINED_PARAMETER,
+    UNDETERMINED_TYPE,
     DROP_HEAD,
+    INVALID_AMBIENT,
+    ENDLESS_SEARCH,
     TRY_CARRIER,
+    FOREIGN_PERMISSION,
+    COMPUTED_CONST_ARGUMENT,
+    CONST_ARGUMENT_IN_HEAD,
+    REPR,
+    WITNESS_ESCAPES,
+    PROOF_PARTS,
 ];

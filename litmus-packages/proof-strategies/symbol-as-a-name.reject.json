@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "expected `Name`"
+    "contains": "expected `Name`, found `Symbol`"
   }
 }

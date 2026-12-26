@@ -30,16 +30,19 @@ inductive Mode where
   | mut
   deriving Repr, DecidableEq, Inhabited
 
-/-- The length of an array type: a literal or a const parameter
-(`core.syntax.types`). -/
+/-- A const argument (`core.syntax.const`), which is also what the length of
+an array type is: a number, or a const parameter by its name. Every const
+parameter is a `usize`. -/
 inductive Len where
   | lit (n : Nat)
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited
 
+mutual
 /-- Runtime types (`core.syntax.types`). A struct, enum or union is applied
-to types and to logical indices, which are terms. `logical` is a logical
-type in a field or parameter position. -/
+to types and const arguments, in the order of its parameters, and to
+logical indices, which are terms. `logical` is a logical type in a field or
+parameter position. -/
 inductive CTy (Tm LT : Type) where
   /-- `size` marks `usize`/`isize`: the target's width, a type of its own
   (source identities are retained, `core.syntax.types`). -/
@@ -57,14 +60,24 @@ inductive CTy (Tm LT : Type) where
   types are propositions, ascending, as a struct's `proofs`
   (`types.tuple.dependent`). -/
   | tuple (elems : List (CTy Tm LT)) (proofs : List Nat := [])
-  | named (name : String) (args : List (CTy Tm LT)) (indices : List Tm)
+  /-- A struct, enum or union applied to types and indices, with the
+  evidence of the declaration's bounds at those types, bound by bound
+  (`core.check.evidence`, RFC 0089). -/
+  | named (name : String) (args : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT))
   /-- `fn(M T, ..) -> T`; the modes and the types are lists of one length. -/
   | fnPtr (modes : List Mode) (params : List (CTy Tm LT)) (ret : CTy Tm LT)
   | externFn (params : List (CTy Tm LT)) (ret : CTy Tm LT)
-  /-- `I::N<T, U..; u..; t..>`, with the receiver first (`core.ty.assoc`). -/
-  | assoc (trait name : String) (args : List (CTy Tm LT)) (indices : List Tm)
+  /-- `I::N<T, U..; u..; t..>`, with the receiver first (`core.ty.assoc`),
+  and at a receiver that is not a type parameter or an associated type of
+  one, the receiver's evidence for the trait, `<X as I>::N[e]`, by which
+  it normalizes (`core.check.evidence`, RFC 0089). -/
+  | assoc (trait name : String) (args : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT))
   | never
   | param (name : String)
+  /-- A const argument among the arguments of a declaration
+  (`core.syntax.const`). It is the type of nothing: it stands only where the
+  declaration has a const parameter. -/
+  | const (arg : Len)
   | logical (ty : LT)
   /-- `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`). One
   type binder per entry of `binders`: its bound set, each bound a trait and
@@ -75,7 +88,23 @@ inductive CTy (Tm LT : Type) where
   variable `anyLogical d j` (`d = 0` for the innermost). -/
   | any (binders : List (List (String × List (CTy Tm LT)) × Bool)) (logicals : List LT)
       (body : CTy Tm LT)
-  deriving Inhabited
+
+/-- Evidence that a requirement `X: I<B..; t..>` holds
+(`core.check.evidence`): an implementation by name, at its type parameters'
+types and its logical indices, with the evidence of its requirements (each
+bound of each of its type parameters, in declaration order); or a bound in
+scope, `k`-th of those its receiver has (a type parameter, or an associated
+type of one), followed along `via`, each step the position of a supertrait
+in the trait's list. Elaboration writes it; Core checks it and selects
+nothing. -/
+inductive Ev (Tm LT : Type) where
+  | impl (name : String) (types : List (CTy Tm LT)) (indices : List Tm) (reqs : List (Ev Tm LT))
+  | bound (recv : CTy Tm LT) (k : Nat) (via : List Nat)
+end
+
+instance {Tm LT : Type} : Inhabited (CTy Tm LT) := ⟨.never⟩
+instance {Tm LT : Type} : Inhabited (Ev Tm LT) := ⟨.bound .never 0 []⟩
+
 
 /-- The name by which a trait value type's body writes its type binder `i`,
 `d` trait value types out (`core.any.type`). No source name has this form. -/
@@ -131,6 +160,23 @@ inductive Const where
   | str (value : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- What a static starts with: a constant expression, evaluated
+(`const.expr`). It holds data only, and its type gives the types of its
+parts. -/
+inductive Datum where
+  | const (c : Const)
+  /-- A tuple's components or a struct's fields, in the type's order. -/
+  | fields (xs : List Datum)
+  /-- A variant of an enum or a union, with its payload. -/
+  | variant (v : String) (xs : List Datum)
+  | array (xs : List Datum)
+  /-- An array of one value at every index. -/
+  | repeated (x : Datum)
+  /-- Data written in the module `m`, as a constant of that module is: it
+  builds the sealed structs of `m` (`core.check.sealed`). -/
+  | within (m : String) (x : Datum)
+  deriving Repr, Inhabited
+
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
 the place's content in the join's body. Where every arrival leaves the
 place one value, `x -> v := t` defines the variable as that value, and each
@@ -159,30 +205,43 @@ inductive Place (Tm LT : Type) where
   | payload (p : Place Tm LT) (variant : String)
   /-- `p@any`, the payload of an open trait value place (`core.any.open`). -/
   | anyPayload (p : Place Tm LT)
-/-- `o ::= copy p | move p | c | fn g<T..; t..>`. -/
+/-- `o ::= copy p | move p | c | n | fn g<T..; t..>`. -/
 inductive Operand (Tm LT : Type) where
   | copy (p : Place Tm LT)
   | move (p : Place Tm LT)
   | const (c : Const)
-  | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm)
+  /-- The value of a const parameter, a `usize` (`core.syntax.const`). -/
+  | param (n : String)
+  | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
 end
 
+/-- The parts of a shared tuple of places: a place, or a tuple of parts with
+a term for each proof component of its type, in order
+(`core.check.place-tuple.proofs`). -/
+inductive Grouped (Tm α : Type) where
+  | leaf (a : α)
+  | node (parts : List (Grouped Tm α)) (proofs : List Tm)
+
 /-- Shape of a shared tuple of places, in postfix order. Zero takes the
-next place. A positive arity joins that many preceding children, in order.
+next place. A positive arity joins that many preceding children, in order,
+and takes the next of `proofs`, which leaves out the empty lists at its end.
 Every leaf must be consumed and there must be exactly one result. -/
-def groupPlaces {α : Type} (join : List α → α) (shape : List Nat) (leaves : List α) : Option α := do
+def groupPlaces {Tm α : Type} (shape : List Nat) (proofs : List (List Tm)) (leaves : List α) :
+    Option (Grouped Tm α) := do
   let mut pending := leaves
-  let mut stack : List α := []
+  let mut terms := proofs
+  let mut stack : List (Grouped Tm α) := []
   for n in shape do
     if n == 0 then
       let a :: rest := pending | return ← none
       pending := rest
-      stack := a :: stack
+      stack := .leaf a :: stack
     else
       if n > stack.length then return ← none
-      stack := join (stack.take n).reverse :: stack.drop n
+      stack := .node (stack.take n).reverse (terms.headD []) :: stack.drop n
+      terms := terms.drop 1
   let [a] := stack | none
-  guard (pending.isEmpty && shape.getLast? != some 0)
+  guard (pending.isEmpty && terms.isEmpty && shape.getLast? != some 0)
   return a
 
 /-- `arg ::= o | &p | &mut p`. -/
@@ -193,7 +252,9 @@ inductive Arg (Tm LT : Type) where
   /-- `&(p, ..)`: a tuple of places lent by `&` (`core.check.place-tuple`,
   RFC 0024). -/
   | shrs (ps : List (Place Tm LT))
-  | group (ps : List (Place Tm LT)) (shape : List Nat)
+  /-- `&((p, ..; t..), ..; t..)`: nested tuples of places, and tuples of
+  places that carry proofs (`groupPlaces`). -/
+  | group (ps : List (Place Tm LT)) (shape : List Nat) (proofs : List (List Tm) := [])
   /-- `&mut (p, ..)` -/
   | muts (ps : List (Place Tm LT))
 
@@ -216,6 +277,10 @@ structure Target (Tm LT : Type) where
   callee : Callee Tm LT
   types : List (CTy Tm LT) := []
   indices : List Tm := []
+  /-- The evidence for each bound of the callee's type parameters at
+  `types`, in declaration order, after, for a trait member, the receiver's
+  `Self: I` (`core.check.call`, `core.check.evidence`). -/
+  evidence : List (Ev Tm LT) := []
 
 /-- `r` of `core.syntax.statements`, without the closure. -/
 inductive RVal (Tm LT : Type) where
@@ -238,15 +303,18 @@ inductive RVal (Tm LT : Type) where
   /-- `[o, ..]`, with the element type, which an empty array does not show. -/
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
   /-- `[o; n]` -/
-  | repeated (o : Operand Tm LT) (n : Nat)
+  | repeated (o : Operand Tm LT) (n : Len)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
   (`core.check.replace`). -/
   | replace (p : Place Tm LT) (o : Operand Tm LT)
-  /-- `Any<|..| T>[C..; t..](o)`: a trait value of type `ty` with its type
-  witnesses `C..` and logical witnesses `t..` (`core.any.construct`). -/
-  | anyMk (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm) (o : Operand Tm LT)
+  /-- `Any<|..| T>[C..; t..; e..](o)`: a trait value of type `ty` with its
+  type witnesses `C..`, logical witnesses `t..` and the evidence `e..` that
+  each type witness meets each bound of its binder, binder by binder
+  (`core.any.construct`, `core.check.evidence`). -/
+  | anyMk (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm) (evidence : List (Ev Tm LT))
+      (o : Operand Tm LT)
   /-- `o by (t..)` at `ty` (`logic.transport`): `o`, moved, at a type that is
   `o`'s but for its logical indices; each index that differs is equal by
   one of the proofs, in order. -/
@@ -321,10 +389,9 @@ inductive Stmt (Tm LT : Type) where
       (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
-  /-- `enter v := f(&x) -> (key, facts..) pin q; s`: the place `q` of the
-  result (`v` or one of its fields) stays held by `&` until the exit call
-  moves it (`core.check.enter.pinned`, RFC 0080 D8). -/
-  | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (pin : Place Tm LT) (facts : List String) (rest : Stmt Tm LT)
+  /-- `enter v := f(&x) -> (key, facts..); s`: enters the scope the hold `x`
+  holds (`core.check.enter`). -/
+  | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (facts : List String) (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter
 (`core.syntax.functions`). Permissions are ordinary parameters (RFC 0080). -/
@@ -345,9 +412,13 @@ structure Bound (Tm LT : Type) where
 
 instance {Tm LT : Type} : Coe String (Bound Tm LT) := ⟨fun trait => { trait }⟩
 
-/-- A type parameter with the traits that bound it. -/
+/-- A type parameter with the traits that bound it, or a const parameter
+(`core.syntax.const`). -/
 structure TyParam (Tm LT : Type) where
   name : String
+  /-- `const name: usize`, whose argument is a number. It has no bounds and
+  none of the marks below. -/
+  const : Bool := false
   bounds : List (Bound Tm LT) := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
@@ -357,6 +428,21 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
+
+/-- The parameter as an argument: what its declaration is applied to at its
+own parameters. -/
+def TyParam.arg {Tm LT : Type} (q : TyParam Tm LT) : CTy Tm LT :=
+  if q.const then .const (.param q.name) else .param q.name
+
+/-- The argument is a const one. -/
+def CTy.isConst {Tm LT : Type} : CTy Tm LT → Bool
+  | .const _ => true
+  | _ => false
+
+/-- Each argument is of its parameter's kind: a const one for a const
+parameter, a type for any other (`core.check.const`). -/
+def kindsMatch {Tm LT : Type} (ps : List (TyParam Tm LT)) (args : List (CTy Tm LT)) : Bool :=
+  (ps.zip args).all fun e => e.1.const == e.2.isConst
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is
@@ -406,17 +492,42 @@ the type argument `T`. Counts are of `T`s.
 - `move<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)`, ranges may overlap;
 - `write_bytes<T>(dst: Ptr<T>, b: u8, n: usize)` sets every byte of `n`
   `T`s to `b`;
-- `via<T, P>(p: Ptr<T>, c: &P) -> &T` and `via_mut<T, P>(p: Ptr<T>,
-  c: &mut P) -> &mut T` yield the place at `p` (`place.via`).
+- `via<T>(p: Ptr<T>, c: &C) -> &T` and `via_mut<T>(p: Ptr<T>, c: &mut C)
+  -> &mut T` yield the place at `p` (`ptr.borrow`), for a claim `C` with no
+  run-time part.
 
 The core checks the runtime shape only; the contract is `foundation`'s
 declaration's, which the Lean machine model justifies. -/
 inductive MemOp where
-  | load | take | store | copy | move | writeBytes | via | viaMut
+  | load | take | store | copy | move | writeBytes | via | viaMut | offset | ptrCast
+  /-- A fresh block of no bytes, and a fresh block from the system and
+  back. The block's claim is a sealed token; giving it to a Corp and
+  taking it back have no run-time part, so they are not operations. -/
+  | freshEmpty | reserveSystem | returnSystem
+  /-- The bytes of a mem block, and back (`mem.block`). Both take
+  the block by `&mut`: entering gives the address of that place, whose bytes
+  are uninitialized from then on, and leaving has no run-time part. -/
+  | enterInline | leaveInline
+  /-- The bytes of a mem block that a claim gives the right to, and back
+  (`mem.block.raw`): the block's pointer for its first byte's, and the other
+  way round. Neither has a run-time effect. -/
+  | inlineBytes | inlineBlock
+  /-- The storage of a `static mut` (`static.mut.handle`), whose place each
+  takes by `&`. `staticMark<T>` marks the storage as held and tells whether
+  it was free; `staticStorage<T>` gives its address; `staticUnmark<T>` marks
+  it free again. A static's value does not say what its storage holds, so a
+  write to it through its address contradicts no borrow. -/
+  | staticMark | staticStorage | staticUnmark
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf
   deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- The operation hands out the bytes of a mem block, so that a program is
+not built if it does so to a block that has none (`mem.block.uninit`). -/
+def MemOp.lendsBytes : MemOp → Bool
+  | .enterInline | .inlineBytes => true
+  | _ => false
 
 /-- The primitive operation a bodyless function is (`core.check.prim`).
 Elaboration sets it from the standard library item's language attribute,
@@ -490,6 +601,17 @@ structure FnSig (Tm LT : Type) where
 
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x
+
+/-- What the type of a struct's field calls an earlier field `f`, or a
+component of a tuple an earlier one, outside the struct
+(`core.syntax.decls`): no program binds a name spelled so
+(`core.syntax.functions`), and an argument put in for a parameter of the
+struct is never taken for a field. -/
+def fieldName (f : String) : String := "field " ++ f
+
+/-- A name kept for what `finalName` and `fieldName` name. -/
+def reservedName (x : String) : Bool :=
+  x.startsWith (finalName "") || x.startsWith (fieldName "")
 
 /-- A call of an erased function, whose runtime result is `()`: the call
 assigns a local of type `()`, which then ends (RFC 0023; the core's one

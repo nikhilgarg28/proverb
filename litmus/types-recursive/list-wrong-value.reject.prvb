@@ -1,0 +1,14 @@
+//~ question: Is a false fact about a field of a struct that holds itself rejected?
+//~ spec: types.snapshot.recursive
+//~ rfc: 0108
+
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Node { value: u32, next: Option<Box<Node, Malloc>> }
+
+fn one(x: u32) -> (n: Node) gives(@(n.value === 7u32)) {
+    Node { value: x, next: None } //~ error[P0312]: cannot prove
+}
+
+fn main() {}

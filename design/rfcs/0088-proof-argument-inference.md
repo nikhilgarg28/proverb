@@ -64,8 +64,8 @@ examples were run against the RFC 0084 build branch
   stay P0312, now for the agreement hole.
 
 The examples added after the second review (`written-form-only` in its new
-form, `written-after-rewrite`, `expected-type-*`, `nested-call`,
-`bound-variable*`) have not been run.
+form, `expected-type-*`, `nested-call`, `bound-variable*`) have not been
+run.
 
 ## Motivation
 
@@ -296,7 +296,7 @@ were matched without mentioning it at a matching place.
 | Rule | Examples |
 |---|---|
 | `logic.call.infer` | `litmus/logic-call-infer/helper-type-from-proof.accept.prvb`, `litmus/logic-call-infer/lemma-values-from-proofs.accept.prvb`, `litmus/logic-call-infer/written-argument-wins.accept.prvb`, `litmus/logic-call-infer/partly-written.accept.prvb`, `litmus/logic-call-infer/expected-type-written.accept.prvb`, `litmus/logic-call-infer/expected-type-unused.reject.prvb` |
-| `logic.call.infer.proposition` | `litmus/logic-call-infer/call-in-proposition.accept.prvb`, `litmus/logic-call-infer/nested-call.accept.prvb`, `litmus/logic-call-infer/bound-variable-outside.accept.prvb`, `litmus/logic-call-infer/written-after-rewrite.accept.prvb`, `litmus/logic-call-infer/written-form-only.reject.prvb`, `litmus/logic-call-infer/hole-argument-finds-nothing.reject.prvb`, `litmus/logic-call-infer/bound-variable.reject.prvb` |
+| `logic.call.infer.proposition` | `litmus/logic-call-infer/call-in-proposition.accept.prvb`, `litmus/logic-call-infer/nested-call.accept.prvb`, `litmus/logic-call-infer/bound-variable-outside.accept.prvb`, `litmus/logic-call-infer/written-form-only.reject.prvb`, `litmus/logic-call-infer/hole-argument-finds-nothing.reject.prvb`, `litmus/logic-call-infer/bound-variable.reject.prvb` |
 | `logic.call.infer.agree` | `litmus/logic-call-infer/agreeing-by-fact.accept.prvb`, `litmus/logic-call-infer/disagreeing-proofs.reject.prvb`, `litmus/logic-call-infer/written-and-found-differ.reject.prvb` |
 | `logic.eq.use` | `litmus/logic-call-infer/agreeing-by-fact.accept.prvb`, `litmus/logic-call-infer/nested-call.accept.prvb`, `litmus/logic-call-infer/disagreeing-proofs.reject.prvb` |
 

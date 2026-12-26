@@ -19,9 +19,11 @@ fn read(st: &mut Store, value: Value) -> c::Program {
 fn rejected(value: Value, reason: &str) {
     let mut st = c::new_store();
     let p = read(&mut st, value).after(c::prelude());
-    let error = c::check::check_program(&mut st, &p)
-        .unwrap_err()
-        .to_string();
+    refused(&mut st, &p, reason);
+}
+
+fn refused(st: &mut Store, p: &c::Program, reason: &str) {
+    let error = c::check::check_program(st, p).unwrap_err().to_string();
     assert!(error.contains(reason), "{error}");
 }
 
@@ -53,7 +55,7 @@ fn inline_and_ordinary_functions_share_lookup_but_not_body_slots() {
     let kernel = c::kernel::Kernel::new(&mut st, &program);
     for (name, erased) in [("worker", true), ("main", false)] {
         let sig = kernel
-            .sig(&mut st, &c::Callee::Fn { g: name.into() })
+            .sig(&mut st, &c::Callee::Fn { g: name.into() }, &[])
             .unwrap();
         assert_eq!(sig.erased, erased, "{name}");
     }
@@ -156,12 +158,12 @@ fn slice_length_and_its_proof_use_the_checked_target() {
             let body = p["bodies"].as_array_mut().unwrap().last_mut().unwrap();
             assert_eq!(body[0], "main");
             body[1]["var"]["ty"]["int"]["width"] = json!(width);
+            let mut st = c::new_store();
+            let p = read(&mut st, p).complete_after(&mut st, c::prelude());
             if target == width {
-                let mut st = c::new_store();
-                let p = read(&mut st, p).after(c::prelude());
                 c::check::check_program(&mut st, &p).unwrap();
             } else {
-                rejected(p, "core.check.assign");
+                refused(&mut st, &p, "core.check.assign");
             }
         }
     }
@@ -176,7 +178,7 @@ fn cached_library_requires_its_declarations_and_store() {
     let mut fixture: Value = serde_json::from_str(include_str!(
         "../../../../litmus-chapter13/sequence-contents-a-slice-s-len-is-its-list-s-length.accept.json"
     )).unwrap();
-    let mut base = read(&mut st, fixture["program"].take()).after(c::prelude());
+    let mut base = read(&mut st, fixture["program"].take()).complete_after(&mut st, c::prelude());
     c::check::check_program(&mut st, &base).unwrap();
     base.freeze();
     let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
@@ -199,6 +201,7 @@ fn cached_library_requires_its_declarations_and_store() {
     // library functions. It still has to name an actual trait.
     let mut client = p;
     client.impls.push(c::Impl {
+        name: "client_impl".into(),
         r#trait: "UnknownTrait".into(),
         ty: c::Ty::Bool,
         members: vec![("run".into(), "main".into())],
@@ -208,6 +211,9 @@ fn cached_library_requires_its_declarations_and_store() {
         args: vec![],
         trait_indices: vec![],
         assoc_tys: vec![],
+        supers: vec![],
+        assoc_evidence: vec![],
+        member_evidence: vec![],
         assoc_binders: vec![],
     });
     let err = c::check::check_program_over(&mut st, &client, None, &library).unwrap_err();
@@ -445,20 +451,20 @@ fn a_changed_initializer_requires_declaration_validation_before_publication() {
     p["erasedFns"] = json!([]);
     p["fns"] = json!([]);
     for init in [
-        json!({"bool":{"value":true}}),
-        json!("unit"),
-        json!({"bool":{"value":false}}),
+        json!({"const":{"c":{"bool":{"value":true}}}}),
+        json!({"const":{"c":"unit"}}),
+        json!({"const":{"c":{"bool":{"value":false}}}}),
     ] {
         p["statics"] = json!([
-            {"name":"unchanged", "ty":"bool", "init":{"bool":{"value":true}}},
+            {"name":"unchanged", "ty":"bool", "init":{"const":{"c":{"bool":{"value":true}}}}},
             {"name":"flag", "ty":"bool", "init":init}
         ]);
         let current = read(&mut st, p.clone()).after(c::prelude());
         let cold = c::check::check_program(&mut st, &current);
-        assert_eq!(cold.is_err(), init == "unit");
+        assert_eq!(cold.is_err(), init["const"]["c"] == "unit");
         let result = live.check(&mut st, &current, 2);
         assert_eq!(result.map(|_| ()), cold);
-        if init == "unit" {
+        if init["const"]["c"] == "unit" {
             continue;
         }
         if let Some(delta) = live.changes() {
@@ -560,7 +566,12 @@ fn live_search_can_read_a_static_that_the_body_does_not_name() {
             goal: &c::LogicalTy,
         ) -> Option<c::Tm> {
             let d = context.static_decl("enabled")?;
-            if matches!(d.init, c::Const::Bool { value: true }) {
+            if matches!(
+                d.init,
+                c::Datum::Const {
+                    c: c::Const::Bool { value: true }
+                }
+            ) {
                 Intro.solve(context, st, l, goal)
             } else {
                 None
@@ -588,8 +599,8 @@ fn live_search_can_read_a_static_that_the_body_does_not_name() {
         (false, false, 2, 0),
     ] {
         p["statics"] = json!([
-            {"name":"enabled","ty":"bool","init":{"bool":{"value":enabled}}},
-            {"name":"other","ty":"bool","init":{"bool":{"value":unrelated}}}
+            {"name":"enabled","ty":"bool","init":{"const":{"c":{"bool":{"value":enabled}}}}},
+            {"name":"other","ty":"bool","init":{"const":{"c":{"bool":{"value":unrelated}}}}}
         ]);
         let mut current = read(&mut st, p.clone()).after(c::prelude());
         let mut control = current.clone();
@@ -616,7 +627,7 @@ fn signature_reads_through_scoped_search_invalidate_unchanged_bodies() {
             goal: &c::LogicalTy,
         ) -> Option<c::Tm> {
             let scoped = context.kernel.scoped(vec![]);
-            let sig = scoped.sig(st, &c::Callee::Fn { g: "switch".into() })?;
+            let sig = scoped.sig(st, &c::Callee::Fn { g: "switch".into() }, &[])?;
             if sig.gives.is_empty() {
                 Intro.solve(context, st, l, goal)
             } else {
@@ -650,6 +661,69 @@ fn signature_reads_through_scoped_search_invalidate_unchanged_bodies() {
         assert_eq!(fresh.is_ok(), enabled, "{fresh:?}");
         let actual = live.check_and_fill(&mut st, &mut current, threads);
         if enabled {
+            assert_eq!(actual.as_ref().copied(), Ok(reuse));
+        }
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}
+
+/// `logic.strategy.crate`: a declaration that runs a strategy is checked
+/// again when a body that the run read changes, and only then.
+#[test]
+fn an_edit_of_a_body_that_a_strategy_ran_checks_its_readers_again() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    struct Runs;
+    impl c::check::Search for Runs {
+        fn solve(
+            &self,
+            context: c::check::SearchContext<'_, '_>,
+            st: &mut Store,
+            l: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let scoped = context.kernel.scoped(vec![]);
+            let body = scoped.body_of(st, "strategy")?;
+            if lower_closed(&constant("Bool.true", &[])).unwrap() == body {
+                Intro.solve(context, st, l, goal)
+            } else {
+                None
+            }
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = two_bool_functions();
+    p["fns"][0][1]["gives"] =
+        json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    p["bodies"][0][1]["ret"]["gives"] = json!([{"term":{"t":{"hole":{"id":0}}}}]);
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let truth = |b: bool| term(if b { "Bool.true" } else { "Bool.false" });
+    let mut live = c::check::FillingSession::new(Runs, None);
+    for (finds, other, threads, reuse) in [
+        (true, false, 2, 0),
+        (true, true, 1, 2),
+        (true, true, 1, 2),
+        (false, true, 1, 0),
+        (true, false, 2, 2),
+        (false, false, 2, 0),
+    ] {
+        let mut current = read(&mut st, p.clone());
+        for (name, value) in [("strategy", finds), ("other", other)] {
+            current.definitions.push(Definition {
+                name: name.into(),
+                r#type: term("Bool"),
+                value: truth(value),
+                opaque_body: true,
+            });
+        }
+        let mut current = current.after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Runs, None, 1);
+        assert_eq!(fresh.is_ok(), finds, "{fresh:?}");
+        let actual = live.check_and_fill(&mut st, &mut current, threads);
+        if finds {
             assert_eq!(actual.as_ref().copied(), Ok(reuse));
         }
         assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
@@ -850,7 +924,7 @@ fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
         (json!("client"), false),
     ] {
         p["fns"][main][1]["module"] = caller;
-        let full = read(&mut st, p.clone()).after(c::prelude());
+        let full = read(&mut st, p.clone()).complete_after(&mut st, c::prelude());
         let result = live.check(&mut st, &full, 2);
         if accepted {
             result.unwrap();
@@ -860,7 +934,7 @@ fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
         }
     }
     p["structs"][tok]["sealed"] = Value::Null;
-    let full = read(&mut st, p).after(c::prelude());
+    let full = read(&mut st, p).complete_after(&mut st, c::prelude());
     live.check(&mut st, &full, 1).unwrap();
     let kernel = c::kernel::Kernel::new(&mut st, &full);
     assert!(!kernel.destructible(&c::Ty::Bool, None));
@@ -928,4 +1002,74 @@ fn logic_left_by_elaboration_never_changes_the_verdict() {
     assert_eq!(check(&mut st, &p, Some(logic)), Err(expected.clone()));
     let logic = left(&mut c::new_store(), &program(None), c::prelude());
     assert_eq!(check(&mut st, &p, Some(logic)), Err(expected));
+}
+
+/// A logical type admitted after a definition is reused only while that
+/// definition stands (`core.syntax.decls`): neither an edit in a session
+/// nor the logic elaboration leaves keeps a type whose constructor no
+/// longer has a type.
+#[test]
+fn an_edit_before_a_logical_type_admits_the_type_again() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::{Ctor, Definition, Inductive, Term};
+
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let define = |name: &str, r#type, value| Definition {
+        name: name.into(),
+        r#type,
+        value: term(value),
+        opaque_body: false,
+    };
+    let sort = Term::Sort { level: 1 };
+    let carrier = define("carrier", sort.clone().into(), "Bool");
+    let no_type = define("carrier", term("Bool"), "Bool.true");
+    let last = define("last", term("Bool"), "Bool.true");
+    let other = define("last", term("Bool"), "Bool.false");
+    let before = c::prelude().definitions.len() + 1;
+    let program = |defs: [&Definition; 2]| {
+        let mut p = local.clone();
+        p.definitions.extend(defs.into_iter().cloned());
+        // `struct Holder { x: carrier }`
+        let named = |name: &str| Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        };
+        p.inductives.push(Inductive {
+            after: Some("carrier".into()),
+            name: "Holder".into(),
+            params: 0,
+            r#type: sort.clone().into(),
+            ctors: vec![Ctor {
+                name: "Holder.mk".into(),
+                r#type: Term::Pi {
+                    domain: Box::new(named("carrier")),
+                    body: Box::new(named("Holder")),
+                }
+                .into(),
+            }],
+        });
+        p.after(c::prelude())
+    };
+    let good = program([&carrier, &last]);
+    let bad = program([&no_type, &last]);
+    let expected = c::check::check_program(&mut st, &bad).unwrap_err();
+
+    let mut session = c::check::Session::default();
+    session.check(&mut st, &good, 2).unwrap();
+    // an edit after the type reuses what is before it
+    session
+        .check(&mut st, &program([&carrier, &other]), 2)
+        .unwrap();
+    assert_eq!(session.definition_reuse(), (before, 1));
+    assert_eq!(session.check(&mut st, &bad, 2).unwrap_err(), expected);
+
+    let logic = c::kernel::Admission::new_after(&mut st, &good, c::prelude()).logic();
+    let mut check = |p: &c::Program| {
+        c::check::check_and_fill_library(&mut st, &mut p.clone(), &Intro, 1, Some(logic.fork()))
+            .map(|_| ())
+    };
+    assert_eq!(check(&bad).unwrap_err(), expected);
+    check(&good).unwrap();
 }

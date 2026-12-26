@@ -124,15 +124,18 @@ impl Tree {
 impl<'t> Node<'t> {
     /// Where this element is in its tree's array. With `Tree::node` it is
     /// a way to keep hold of an element without borrowing the tree.
+    #[inline]
     pub fn index(self) -> u32 {
         self.index
     }
 
     /// The index of the element after this one and everything inside it.
+    #[inline]
     pub fn end_index(self) -> u32 {
         self.elem().next
     }
 
+    #[inline]
     fn elem(self) -> &'t Elem {
         &self.tree.elems[self.index as usize]
     }
@@ -156,10 +159,12 @@ impl<'t> Node<'t> {
         }
     }
 
+    #[inline]
     pub fn kind(self) -> Kind {
         self.elem().kind
     }
 
+    #[inline]
     pub fn span(self) -> Span {
         Span::new(self.elem().start, self.elem().end)
     }
@@ -184,6 +189,29 @@ impl<'t> Node<'t> {
             .find(|c| c.kind().is_type_node())
             .map(Self::unparenthesized_type)
             .filter(|c| c.kind() == Kind::ProofType)
+    }
+
+    /// Whether a parameter's bound can only be a type, never a trait:
+    /// `<S as Scope>::Key`, or a tuple type such as `()`. The parameter is
+    /// a logical value of that type (`types.param.logical`).
+    pub fn is_type_bound(self) -> bool {
+        self.children().any(|c| {
+            c.kind() == Kind::QualifiedType
+                || c.kind() == Kind::TupleType && c.unparenthesized_type().kind() != Kind::PathType
+        })
+    }
+
+    /// The type a parameter's bound names where the parameter is a logical
+    /// value: `k: Lifetime`, `k: <S as Scope>::Key`, `k: ()`.
+    pub fn bound_type(self) -> Option<Node<'t>> {
+        self.children()
+            .find(|c| {
+                matches!(
+                    c.kind(),
+                    Kind::PathType | Kind::QualifiedType | Kind::TupleType
+                )
+            })
+            .map(Node::unparenthesized_type)
     }
 
     /// The type a parenthesized type `(T)` stands for: a tuple type with
@@ -221,7 +249,16 @@ impl<'t> Node<'t> {
         })
     }
 
+    /// The node directly around this one.
+    pub fn parent(self) -> Option<Node<'t>> {
+        (0..self.index)
+            .rev()
+            .map(|i| self.tree.node(i))
+            .find(|n| n.end_index() > self.index)
+    }
+
     /// The nodes and tokens directly inside this node.
+    #[inline]
     pub fn children(self) -> impl Iterator<Item = Node<'t>> {
         let end = self.elem().next;
         let mut at = self.index + 1;
@@ -239,6 +276,7 @@ impl<'t> Node<'t> {
     }
 
     /// The first child of a kind.
+    #[inline]
     pub fn child(self, kind: Kind) -> Option<Node<'t>> {
         self.children().find(|c| c.kind() == kind)
     }

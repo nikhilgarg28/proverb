@@ -111,3 +111,11 @@ later pages come from the heap on demand, with stack and static memory
 worked out, and for it to be built as a stress test. The RFC now covers
 stack blocks, static blocks and the arena (`mem.stack-block`,
 `static.mut.block`, `mem.alloc.arena`).
+
+### 2026-12-25, conversation with the owner
+Asked why a static's bytes need a type of their own when `static mut` and
+`MemBlock` exist, and approved the answer that they do not. `StaticBlock` and
+its rule `static.mut.block` leave the RFC and the build. A static page is
+`static mut POOL: MemBlock<N, ALIGN>`, and RFC 0128 will state `static mut`
+for every type: `acquire` gives the permission as a value, `release` takes it
+by name, and a logical parameter with a proof says which static it belongs to.

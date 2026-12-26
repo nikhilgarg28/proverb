@@ -8,7 +8,9 @@ use super::TmTree as Tm;
 use super::kernel::{int_parts, kapps, kc, knat, numeral_le};
 use super::terms::{TmId, intern};
 use crate::proof_kernel::Term;
+use crate::shared::SharedTerm;
 use proverb_store::terms::Store;
+use std::collections::BTreeSet;
 
 /// The tree in the store.
 pub fn id(st: &mut Store, t: &Tm) -> TmId {
@@ -173,6 +175,30 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
     ))
 }
 
+/// The proof that the literal const argument `n` fits a `usize` of `width`
+/// bits (`Kernel.constVarTerms`).
+pub fn const_fits(width: u32, n: u64) -> Tm {
+    let max = super::kernel::usize_max(width);
+    embed(&numeral_le(u128::from(n), max))
+}
+
+/// The proposition that the number `n` fits a `usize` of `width` bits.
+pub fn fits_usize(width: u32, n: Tm) -> Tm {
+    app(c(&super::kernel::fits_name(width, false), &[]), n)
+}
+
+/// The `usize` of `width` bits whose model is the number `n`, by the proof
+/// that it fits (`Kernel.constArg`).
+pub fn usize_snap(width: u32, n: Tm, fits: Tm) -> Tm {
+    match int_parts(width, false) {
+        Ok((domain, range)) => apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), n, fits],
+        ),
+        Err(e) => Tm::Unrepresented { what: e },
+    }
+}
+
 /// The model of an integer operand `x` (`ops.by.prop`): the value of its
 /// snapshot, a `Nat` when unsigned and an `Int` when signed.
 pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
@@ -185,6 +211,36 @@ pub fn int_model_of(width: u32, signed: bool, t: Tm) -> Tm {
         Ok((domain, range)) => apps(c("PSigma.fst", &[1, 0]), [embed(&domain), embed(&range), t]),
         Err(e) => Tm::Unrepresented { what: e },
     }
+}
+
+/// [`super::kernel::covers`], of terms as trees.
+pub fn covers(lo: &Tm, hi: &Tm, n: &Tm) -> bool {
+    /// The function and its arguments.
+    fn head(mut t: &Tm) -> (&Tm, Vec<&Tm>) {
+        let mut args = vec![];
+        while let Tm::App { f, a } = t {
+            args.push(&**a);
+            t = f;
+        }
+        args.reverse();
+        (t, args)
+    }
+    fn is(t: &Tm, x: &str) -> bool {
+        matches!(t, Tm::Const { name, .. } if &**name == x)
+    }
+    fn numeral(t: &Tm) -> &Tm {
+        if let (fst, args) = head(t)
+            && let [_, _, pair] = args[..]
+            && is(fst, "PSigma.fst")
+            && let (mk, args) = head(pair)
+            && let [_, _, n, _] = args[..]
+            && is(mk, "PSigma.mk")
+        {
+            return n;
+        }
+        t
+    }
+    *numeral(lo) == nat(0) && numeral(hi) == numeral(n)
 }
 
 /// The numeral `2^n`, for `n <= 128`.
@@ -290,7 +346,8 @@ pub fn positional(name: &str, shapes: Vec<super::ShapeTree>) -> super::ShapeTree
 }
 
 // Array and slice contents (RFC 0031), as [`super::kernel::list_ty`] ..
-// make them in the store.
+// make them in the store. An element type names the binders outside it
+// here, by name and not by index, so it reads the same under these binders.
 
 /// `List E`.
 pub fn list_ty(e: Tm) -> Tm {
@@ -318,10 +375,44 @@ pub fn array_ty(e: Tm, n: Tm) -> Tm {
     )
 }
 
+/// The snapshot of the array of the elements `xs`, of snapshot type `E`
+/// (`Kernel.array`).
+pub fn array_of(e: Tm, xs: Vec<Tm>) -> Tm {
+    let n = nat(xs.len() as u128);
+    let nil = app(c("List.Nil", &[]), e.clone());
+    let list = xs.into_iter().rev().fold(nil, |rest, x| {
+        apps(c("List.Cons", &[]), [e.clone(), x, rest])
+    });
+    let length = apps(c("Eq.refl", &[1]), [c("Nat", &[]), n.clone()]);
+    array_mk(e, n, list, length)
+}
+
+/// The snapshot of `[x; n]` (`Kernel.repeated`).
+pub fn array_repeated(e: Tm, n: Tm, x: Tm) -> Tm {
+    let of = |f| apps(c(f, &[]), [e.clone(), n.clone(), x.clone()]);
+    let (list, length) = (of("List.replicate"), of("List.length_replicate"));
+    array_mk(e, n, list, length)
+}
+
+fn array_mk(e: Tm, n: Tm, list: Tm, length: Tm) -> Tm {
+    apps(
+        c("PSigma.mk", &[1, 0]),
+        [list_ty(e.clone()), array_range(e, n), list, length],
+    )
+}
+
 /// The list of an array's snapshot `x`.
 pub fn array_list(e: Tm, n: Tm, x: Tm) -> Tm {
     apps(
         c("PSigma.fst", &[1, 0]),
+        [list_ty(e.clone()), array_range(e, n), x],
+    )
+}
+
+/// The proof an array's snapshot `x` holds: its list has `n` elements.
+pub fn array_length(e: Tm, n: Tm, x: Tm) -> Tm {
+    apps(
+        c("PSigma.snd", &[1, 0]),
         [list_ty(e.clone()), array_range(e, n), x],
     )
 }
@@ -341,8 +432,44 @@ pub fn slice_ty(width: u32, e: Tm) -> Tm {
     )
 }
 
-/// The list of a slice's snapshot `x`.
+/// The snapshot of the range `0..hi` covering the array with snapshot `x`
+/// (`Kernel::range`): the array's list, whose length `n` fits `usize`, as
+/// the snapshot `hi` of `n` does.
+pub fn whole_range(width: u32, e: Tm, n: Tm, x: Tm, hi: Tm) -> Tm {
+    let (domain, range) = match int_parts(width, false) {
+        Ok(p) => p,
+        Err(e) => return Tm::Unrepresented { what: e },
+    };
+    let snd = || c("PSigma.snd", &[1, 0]);
+    let xs = array_list(e.clone(), n.clone(), x.clone());
+    let len = list_len(e.clone(), xs.clone());
+    let had = apps(
+        snd(),
+        [list_ty(e.clone()), array_range(e.clone(), n.clone()), x],
+    );
+    let fits = apps(snd(), [embed(&domain), embed(&range), hi]);
+    let le = apps(c("Nat.le_of_eq'", &[]), [len.clone(), n.clone(), had]);
+    let h = apps(
+        c("Nat.le_trans", &[]),
+        [len, n, nat(u128::MAX >> (128 - width)), le, fits],
+    );
+    apps(
+        c("PSigma.mk", &[1, 0]),
+        [list_ty(e.clone()), slice_range(width, e), xs, h],
+    )
+}
+
+/// The list of a slice's snapshot `x`: of a pair as written, its first
+/// part.
 pub fn slice_list(width: u32, e: Tm, x: Tm) -> Tm {
+    if let Tm::App { f, .. } = &x
+        && let Tm::App { f, a: xs } = &**f
+        && let Tm::App { f, .. } = &**f
+        && let Tm::App { f, .. } = &**f
+        && matches!(&**f, Tm::Const { name, .. } if &**name == "PSigma.mk")
+    {
+        return (**xs).clone();
+    }
     apps(
         c("PSigma.fst", &[1, 0]),
         [list_ty(e.clone()), slice_range(width, e), x],
@@ -520,14 +647,96 @@ impl Tm {
         }
     }
 
-    /// Replace each `hole i` and `now i x` whose `i` has an entry in `fs`
-    /// (`elab.hole`).
-    pub fn fill(&self, fs: &[(u32, Tm)]) -> Tm {
-        let b = |t: &Tm| Box::new(t.fill(fs));
-        let find = |i: &u32| fs.iter().find(|e| e.0 == *i).map(|e| e.1.clone());
+    /// The names of the constants the term uses.
+    pub fn constants(&self) -> BTreeSet<&str> {
+        let mut names = BTreeSet::new();
+        self.any_const(&mut |name| {
+            names.insert(name);
+            false
+        });
+        names
+    }
+
+    /// The hole that `self` is, alone or applied to its request: what the
+    /// search is asked to find a proof with (`logic.prove.strategy`).
+    pub fn hole(&self) -> Option<u32> {
         match self {
-            Tm::Hole { id } | Tm::Now { id, .. } => find(id).unwrap_or_else(|| self.clone()),
-            Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
+            Tm::Hole { id } => Some(*id),
+            Tm::App { f, .. } => f.hole(),
+            _ => None,
+        }
+    }
+
+    /// Whether `found` holds of a constant the term names, at any depth,
+    /// the types its shapes are made of included. A snapshot type is named
+    /// by its struct, enum or union. Stops at the first.
+    pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
+        match self {
+            Tm::Const { name, .. } => found(name),
+            Tm::App { f, a } => f.any_const(found) || a.any_const(found),
+            Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
+                domain.any_const(found) || body.any_const(found)
+            }
+            Tm::LetE { ty, value, body } => {
+                ty.any_const(found) || value.any_const(found) || body.any_const(found)
+            }
+            Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.any_const(found),
+            Tm::SetField { t, v, .. } => t.any_const(found) || v.any_const(found),
+            Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
+                s.any_const(found) || values.iter().any(|v| v.any_const(found))
+            }
+            Tm::ShapeTy { s } => s.any_const(found),
+            Tm::Cases { s, t, r, arms, .. } => {
+                s.any_const(found)
+                    || t.any_const(found)
+                    || r.any_const(found)
+                    || arms.iter().any(|a| a.any_const(found))
+            }
+            Tm::Model { t, r } => t.any_const(found) || r.any_const(found),
+            Tm::Var { .. }
+            | Tm::Bound { .. }
+            | Tm::Sort { .. }
+            | Tm::Nat { .. }
+            | Tm::Unrepresented { .. }
+            | Tm::Hole { .. }
+            | Tm::Now { .. } => false,
+        }
+    }
+
+    /// Replace each `hole i` and `now i x` whose `i` has an entry in `fs`
+    /// (`elab.hole`). A hole goes with its request ([`Self::hole`]).
+    pub fn fill(&self, fs: &[(u32, Tm)]) -> Tm {
+        self.put(&|_, id| fs.iter().find(|e| e.0 == id).map(|e| e.1.clone()))
+    }
+
+    /// Give each `hole i` and `now i x` whose `i` has an entry in `ids`
+    /// the number there. A hole keeps its request, whose own holes are
+    /// numbered again too.
+    pub fn renumber(&self, ids: &[(u32, u32)]) -> Tm {
+        fn at(t: &Tm, id: u32, ids: &[(u32, u32)]) -> Tm {
+            match t {
+                Tm::App { f, a } => Tm::App {
+                    f: Box::new(at(f, id, ids)),
+                    a: Box::new(a.renumber(ids)),
+                },
+                Tm::Now { x, .. } => Tm::Now { id, x: x.clone() },
+                _ => Tm::Hole { id },
+            }
+        }
+        self.put(&|t, id| {
+            let (_, new) = ids.iter().find(|e| e.0 == id)?;
+            Some(at(t, *new, ids))
+        })
+    }
+
+    /// What `f` gives for each hole, with its request, and each current
+    /// value, by id. `None` leaves it, and looks through its request.
+    fn put(&self, f: &dyn Fn(&Tm, u32) -> Option<Tm>) -> Tm {
+        let b = |t: &Tm| Box::new(t.put(f));
+        match self {
+            Tm::Hole { id } | Tm::Now { id, .. } => f(self, *id).unwrap_or_else(|| self.clone()),
+            Tm::App { .. } if let Some(t) = self.hole().and_then(|id| f(self, id)) => t,
+            Tm::App { f: g, a } => Tm::App { f: b(g), a: b(a) },
             Tm::Lam { domain, body } => Tm::Lam {
                 domain: b(domain),
                 body: b(body),
@@ -541,35 +750,35 @@ impl Tm {
                 value: b(value),
                 body: b(body),
             },
-            Tm::Field { t, f } => Tm::Field {
+            Tm::Field { t, f: field } => Tm::Field {
                 t: b(t),
-                f: f.clone(),
+                f: field.clone(),
             },
-            Tm::SetField { t, f, v } => Tm::SetField {
+            Tm::SetField { t, f: field, v } => Tm::SetField {
                 t: b(t),
-                f: f.clone(),
+                f: field.clone(),
                 v: b(v),
             },
             Tm::Record { s, values } => Tm::Record {
-                s: s.fill(fs),
-                values: values.iter().map(|v| v.fill(fs)).collect(),
+                s: s.put(f),
+                values: values.iter().map(|v| v.put(f)).collect(),
             },
             Tm::Variant { s, v, values } => Tm::Variant {
-                s: s.fill(fs),
+                s: s.put(f),
                 v: v.clone(),
-                values: values.iter().map(|v| v.fill(fs)).collect(),
+                values: values.iter().map(|v| v.put(f)).collect(),
             },
             Tm::IsBool { t, value } => Tm::IsBool {
                 t: b(t),
                 value: *value,
             },
-            Tm::ShapeTy { s } => Tm::ShapeTy { s: s.fill(fs) },
+            Tm::ShapeTy { s } => Tm::ShapeTy { s: s.put(f) },
             Tm::Cases { s, t, r, u, arms } => Tm::Cases {
-                s: s.fill(fs),
+                s: s.put(f),
                 t: b(t),
                 r: b(r),
                 u: *u,
-                arms: arms.iter().map(|a| a.fill(fs)).collect(),
+                arms: arms.iter().map(|a| a.put(f)).collect(),
             },
             Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
             _ => self.clone(),
@@ -577,7 +786,8 @@ impl Tm {
     }
 
     /// The holes (`None`) and current values (`Some(x)`) of the term, by
-    /// id, in order.
+    /// id, in order. A hole in the request of another is the search's to
+    /// fill, and is not listed ([`Self::hole`]).
     pub fn holes(&self) -> Vec<(u32, Option<String>)> {
         let mut out = vec![];
         self.holes_into(&mut out);
@@ -588,6 +798,11 @@ impl Tm {
         match self {
             Tm::Hole { id } => out.push((*id, None)),
             Tm::Now { id, x } => out.push((*id, Some(x.clone()))),
+            Tm::App { f, a } if self.hole().is_some() => {
+                f.holes_into(out);
+                let request = a.holes().into_iter();
+                out.extend(request.filter(|(_, x)| x.is_some()));
+            }
             Tm::App { f, a } => {
                 f.holes_into(out);
                 a.holes_into(out);
@@ -627,27 +842,35 @@ impl Tm {
 }
 
 impl Shape {
-    pub fn fill(&self, fs: &[(u32, Tm)]) -> Shape {
+    /// [`Tm::any_const`] of the types and propositions the shape is made
+    /// of, and of the structs, enums and unions whose snapshot types it
+    /// names. The names of its fields are not constants.
+    pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
+        match self {
+            Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_const(found),
+            Shape::Record { fields, .. } => fields.iter().any(|(_, x)| x.any_const(found)),
+            Shape::Named { name, args } => found(name) || args.iter().any(|a| a.any_const(found)),
+        }
+    }
+
+    fn put(&self, f: &dyn Fn(&Tm, u32) -> Option<Tm>) -> Shape {
         match self {
             Shape::Scalar { r#type } => Shape::Scalar {
-                r#type: Box::new(r#type.fill(fs)),
+                r#type: Box::new(r#type.put(f)),
             },
             Shape::Proof { prop } => Shape::Proof {
-                prop: Box::new(prop.fill(fs)),
+                prop: Box::new(prop.put(f)),
             },
             Shape::Record { name, fields } => Shape::Record {
                 name: name.clone(),
                 fields: fields
                     .iter()
-                    .map(|(f, x)| (f.clone(), x.fill(fs)))
+                    .map(|(name, x)| (name.clone(), x.put(f)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(f, x)| (f.clone(), x.fill(fs)))
-                    .collect(),
+                args: args.iter().map(|a| a.put(f)).collect(),
             },
         }
     }
@@ -655,10 +878,8 @@ impl Shape {
     fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.holes_into(out),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
+            Shape::Record { fields, .. } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
+            Shape::Named { args, .. } => args.iter().for_each(|a| a.holes_into(out)),
         }
     }
 }
@@ -679,12 +900,9 @@ impl Shape {
                     .map(|(f, x)| (f.clone(), x.subst(s)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(f, x)| (f.clone(), x.subst(s)))
-                    .collect(),
+                args: args.iter().map(|a| a.subst(s)).collect(),
             },
         }
     }
@@ -707,12 +925,9 @@ impl Shape {
                     .map(|(j, (f, x))| (f.clone(), x.bind_names(names, d + j as u32)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(v, x)| (v.clone(), x.bind_names(names, d)))
-                    .collect(),
+                args: args.iter().map(|a| a.bind_names(names, d)).collect(),
             },
         }
     }
@@ -720,10 +935,8 @@ impl Shape {
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_var(p),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().any(|(_, x)| x.any_var(p)),
+            Shape::Record { fields, .. } => fields.iter().any(|(_, x)| x.any_var(p)),
+            Shape::Named { args, .. } => args.iter().any(|a| a.any_var(p)),
         }
     }
 }
@@ -747,12 +960,37 @@ pub fn shape_tree(st: &Store, s: super::terms::ShapeId) -> Shape {
 /// ([`super::kernel::lower_under`]), for a tree built outside a program's
 /// store: it is put in a store of its own for the lowering.
 pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
-    let mut st = super::new_store();
+    let mut st = Store::new();
     let t = intern(&mut st, t)?;
-    super::kernel::lower_under(&st, names, t)
+    super::kernel::lower_under(&mut st, names, t)
 }
 
-/// [`lower_under`] with no binder in scope.
-pub fn lower_closed(t: &Tm) -> Result<Term, String> {
-    lower_under(&[], t)
+/// The kernel term of the closed tree `t`, as [`lower_under`] reads it.
+pub fn lower_closed(t: &Tm) -> Result<SharedTerm, String> {
+    let mut st = Store::new();
+    let t = intern(&mut st, t)?;
+    super::kernel::lower_closed(&mut st, t)
+}
+
+/// [`lower_under`] in a program that declares `types`
+/// ([`super::kernel::lower_closed_at`]), whose ids are `st`'s.
+pub fn lower_under_at(
+    st: &mut Store,
+    types: super::lower::TypeDecls<'_>,
+    names: &[String],
+    t: &Tm,
+) -> Result<Term, String> {
+    let t = intern(st, t)?;
+    super::kernel::lower_under_at(st, types, names, t)
+}
+
+/// [`lower_closed`] in a program that declares `types`
+/// ([`super::kernel::lower_closed_at`]), whose ids are `st`'s.
+pub fn lower_closed_at(
+    st: &mut Store,
+    types: super::lower::TypeDecls<'_>,
+    t: &Tm,
+) -> Result<SharedTerm, String> {
+    let t = intern(st, t)?;
+    super::kernel::lower_closed_at(st, types, t)
 }

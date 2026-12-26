@@ -1,0 +1,13 @@
+{
+  "question": "Is a side of a decided `||` ruled out as that of any fact, also where it is one part of a fact?",
+  "spec": [
+    "logic.hole.ruled-out",
+    "logic.hole.fact"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn decided(x: Nat, h: @(decide!(x < 3 || x > 10) === true), n: @(!(x < 3))) -> @(x > 10) { _ }\nlogic fn part(p: Prop, q: Prop, r: Prop, h: @((p || q) && r), n: @(!p)) -> @(q) { _ }\n"
+  }
+}

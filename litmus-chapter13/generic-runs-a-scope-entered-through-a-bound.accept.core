@@ -20,10 +20,11 @@ struct VHold<T: Val> { v: T }
 enum GOpt<T> { None, Some(T) }
 
 trait Scope {
-    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    interface := fun _: Sort 1 => fun _: Sort 1 => fun _: Sort 1 => Bool;
     type Inside;
-    fn enter(x: &Self) -> (result: val (Scope::Inside<Self>, Pin); k: Nat);
-    fn exit<; k: Nat>(x: &Self, p: Pin) -> (result: val bool);
+    type Held;
+    fn enter(x: &Self) -> (result: val (Scope::Inside<Self>, Scope::Held<Self>); k: Nat);
+    fn exit<; k: Nat>(x: &Self, p: Scope::Held<Self>) -> (result: val ());
 }
 
 trait Val {
@@ -51,6 +52,7 @@ trait Mix<R> {
 impl Scope for u8 {
     witness := Bool.true;
     type Inside = u32;
+    type Held = Pin;
     enter = u8_enter;
     exit = u8_exit;
 }
@@ -103,14 +105,15 @@ fn u8_enter(x: &u8) -> (result: val (u32, Pin); k: Nat) {
     return (move r; 0)
 }
 
-fn u8_exit<; k: Nat>(x: &u8, p: Pin) -> (result: val bool) {
-    return (true)
+fn u8_exit<; k: Nat>(x: &u8, p: Pin) -> (result: val ()) {
+    return (())
 }
 
 fn within<T: Scope>(x: &T, n: u32) -> (result: val u32) {
     hold held = &x;
-    enter in := Scope<T>::enter(&held) -> (key) pin in.1;
-    var out: bool;
+    enter in := Scope<T>::enter(&held) -> (key);
+    unpack in;
+    var out: ();
     out := Scope<T>::exit<; key>(&held, move in.1);
     var u: ();
     u := drop<Scope::Inside<T>>(move in.0);

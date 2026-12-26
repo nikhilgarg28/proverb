@@ -72,9 +72,7 @@ fn shape(s: &mut Shape, depth: u32, index: &dyn Fn(&Tm) -> Option<u32>) -> Optio
             .iter_mut()
             .enumerate()
             .try_for_each(|(j, (_, s))| shape(s, depth + j as u32, index)),
-        Shape::Enum { variants, .. } => variants
-            .iter_mut()
-            .try_for_each(|(_, s)| shape(s, depth, index)),
+        Shape::Named { args, .. } => args.iter_mut().try_for_each(|t| rewrite(t, depth, index)),
     }
 }
 
@@ -89,25 +87,6 @@ pub(super) fn under(t: Tm, names: &[String]) -> Option<Tm> {
         Tm::Var { x } => names.iter().rev().position(|n| x == n).map(|i| i as u32),
         _ => None,
     })
-}
-
-/// Wrap a proof in its local definitions without rewalking the body.
-pub(super) fn lets(body: Tm, defs: Vec<(String, Tm, Tm)>) -> Option<Tm> {
-    if defs.is_empty() {
-        return Some(body);
-    }
-    let (mut names, values): (Vec<_>, Vec<_>) =
-        defs.into_iter().map(|(x, t, v)| (x, (t, v))).unzip();
-    let mut out = under(body, &names)?;
-    for (ty, value) in values.into_iter().rev() {
-        names.pop();
-        out = Tm::LetE {
-            ty: Box::new(under(ty, &names)?),
-            value: Box::new(under(value, &names)?),
-            body: Box::new(out),
-        };
-    }
-    Some(out)
 }
 
 /// Inspect a proof without copying it. Returning true skips a matched
@@ -165,50 +144,15 @@ fn visit_shape(s: &Shape, k: u32, go: &mut dyn FnMut(&Tm, u32) -> Option<()>) ->
             .iter()
             .enumerate()
             .try_for_each(|(j, (_, s))| visit_shape(s, k + j as u32, go)),
-        Shape::Enum { variants, .. } => {
-            variants.iter().try_for_each(|(_, s)| visit_shape(s, k, go))
-        }
+        Shape::Named { args, .. } => args.iter().try_for_each(|t| go(t, k)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::from_typed::search::{abstract_term, occurs};
-    use proverb_core::chapter13::tree::{app, bound, lam, nat, pi, var};
-
-    fn let_e(ty: Tm, value: Tm, body: Tm) -> Tm {
-        Tm::LetE {
-            ty: Box::new(ty),
-            value: Box::new(value),
-            body: Box::new(body),
-        }
-    }
-
-    #[test]
-    fn later_definitions_see_only_their_predecessors() {
-        let body = lam(
-            var("b"),
-            pi(var("a"), app(var("a"), app(var("b"), bound(0)))),
-        );
-        let defs = vec![
-            ("a".into(), var("outer"), nat(1)),
-            ("b".into(), app(var("F"), var("a")), lam(var("a"), var("a"))),
-        ];
-        let expected = let_e(
-            var("outer"),
-            nat(1),
-            let_e(
-                app(var("F"), bound(0)),
-                lam(bound(0), bound(1)),
-                lam(
-                    bound(0),
-                    pi(bound(2), app(bound(3), app(bound(2), bound(0)))),
-                ),
-            ),
-        );
-        assert_eq!(lets(body, defs), Some(expected));
-    }
+    use crate::from_typed::trees::{abstract_term, occurs};
+    use proverb_core::chapter13::tree::{app, bound, lam, nat, var};
 
     #[test]
     fn dependent_tuple_proofs_participate_in_occurrence_and_binding() {
@@ -231,23 +175,12 @@ mod tests {
     }
 
     #[test]
-    fn cases_include_payload_shapes_and_arm_binders() {
+    fn cases_include_their_shape_and_arm_binders() {
         let term = |ty, argument, result, arm| Tm::Cases {
             u: 1,
-            s: Shape::Enum {
+            s: Shape::Named {
                 name: "E".into(),
-                variants: vec![(
-                    "A".into(),
-                    Shape::Record {
-                        name: "A".into(),
-                        fields: vec![(
-                            "field".into(),
-                            Shape::Scalar {
-                                r#type: Box::new(ty),
-                            },
-                        )],
-                    },
-                )],
+                args: vec![ty],
             },
             t: Box::new(argument),
             r: Box::new(result),
