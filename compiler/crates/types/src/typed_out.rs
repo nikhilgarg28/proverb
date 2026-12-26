@@ -2442,9 +2442,6 @@ impl<'a> Emit<'a> {
         entry: Node<'a>,
         f: &'a FnSig,
     ) -> R<(t::LocalId, t::Mode, t::TyId)> {
-        if entry.child(K::If).is_some() {
-            return unsupported(entry, "a conditional entry");
-        }
         let Some(written) = entry
             .children()
             .find(|c| crate::items::is_type_node(c.kind()))
@@ -3143,8 +3140,6 @@ impl<'a> Emit<'a> {
                 && entry.proof
             {
                 out.push(t::Entry::Given(Box::new(self.expr(given)?)));
-            } else if entry.conditional {
-                return unsupported(n, "a call of a function with a conditional entry");
             } else if entry.proof {
                 out.push(t::Entry::Hole);
             } else {

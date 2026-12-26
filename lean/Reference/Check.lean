@@ -912,7 +912,7 @@ def unsaidContract (w : World) (s : FnSig) : Bool :=
   let needs := contractItems f s.node "Needs"
   let named := s.params.map (·.decl) ++ needs.filterMap (f.child · "Ident")
   (needs ++ contractItems f s.node "Gives").any fun e =>
-    f.has e "If" || (List.range (f.elems[e]!.next - e)).any fun i =>
+    (List.range (f.elems[e]!.next - e)).any fun i =>
       match w.files[s.file]!.names[e + i]? with
       | some (.loc d _) => named.contains d
       | _ => false
@@ -930,7 +930,7 @@ def contractInput (n : Nat) (s : FnSig) (sc : TyScope) (i : Nat) : B Bool := do
   let some slots := contractSlots f df wrapper entries | return false
   for (entry, slot) in entries.toList.zip slots.toList do
     let some g := slot | continue
-    if f.kind g == "Hole" || (proofAnnotation df entry).isSome || df.has entry "If" then continue
+    if f.kind g == "Hole" || (proofAnnotation df entry).isSome then continue
     let some written := (df.child entry "RefType").orElse (fun _ => df.child entry "PathType") | continue
     if occurs i (modeTy cx.w sc written).2 then return true
   return false
@@ -4669,7 +4669,7 @@ partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
     -- lookup
     let path := written.bind fun t => if df.kind t == "RefType" then (df.nodes t)[0]? else none
     let path := (path.orElse fun _ => df.child entry "PathType").filter (df.kind · == "PathType")
-    if path.isSome && !(proofAnnotation df entry).isSome && !df.has entry "If" then
+    if path.isSome && !(proofAnnotation df entry).isSome then
       if f.kind g == "Hole" then continue
       let annotation := (df.child entry "RefType").getD path.get!
       let vs := (((← get).requirements.reverse.find? (·.1 == call)).map (·.2.2)).getD #[]
@@ -6880,9 +6880,8 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         if (proofAnnotation f item).isSome then
           modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
           continue
-        -- A named unconditional entry binds its declared type and mode
+        -- A named entry binds its declared type and mode
         -- even if the type is ill-formed. No particular std item is required.
-        if f.has item "If" then continue
         let some written := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
         let (mode, ty) := modeTy w sc written
         let l : Local := { ty, mode, mutable := f.has item "Mut" || mode == .mut, origin := .exempt }
@@ -8447,7 +8446,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       for kind in ["Needs", "Gives"] do
         let some clause := f.child s.node kind | continue
         for item in f.nodes clause do
-          if f.kind item != "ContractItem" || f.has item "If" || (proofAnnotation f item).isSome then continue
+          if f.kind item != "ContractItem" || (proofAnnotation f item).isSome then continue
           let some ty := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
           let receiver := (modeTy w sc ty).2
           if !Founded.contractEvidence w tb sc s key receiver then
@@ -8477,7 +8476,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       -- each permission entry's annotation in `needs` and `gives`
       (#["Needs", "Gives"].flatMap fun clause => ((f.child s.node clause).map fun c =>
         (f.nodes c).filterMap fun entry =>
-          if (proofAnnotation f entry).isSome || (f.child entry "If").isSome then none
+          if (proofAnnotation f entry).isSome then none
           else (f.child entry "RefType").orElse fun _ => f.child entry "PathType").getD #[])
     let mut visited := []
     let mut invalid := false
