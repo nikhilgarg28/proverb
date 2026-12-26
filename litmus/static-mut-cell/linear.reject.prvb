@@ -1,0 +1,8 @@
+//~ question: May a static mut hold a linear value, if it starts without one?
+//~ spec: static.mut.init, static.class
+//~ rfc: 0128
+
+#[derive(!Discard)]
+struct Ticket {}
+
+static mut KEPT: Option<Ticket> = None; //~ error[P0227]: a ticket left in it is never consumed

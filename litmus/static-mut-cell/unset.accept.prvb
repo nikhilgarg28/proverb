@@ -1,0 +1,23 @@
+//~ question: Can a static mut of a type with no constant value start as `None`, and be filled later?
+//~ spec: static.mut.init, static.mut.cell
+//~ rfc: 0128
+
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+struct Range { from: u32, to: u32, order: @(from <= to) }
+
+static mut WINDOW: Option<Range> = None;
+
+fn main() -> u32 needs(Globals, Abort) {
+    let Some(mut cell) = WINDOW.acquire() else { abort() };
+    cell.get_mut() = Some(Range { from: 0, to: 42, order: _ });
+    let to = match &cell.get() {
+        Some(r) => r.to,
+        None => 0,
+    };
+    WINDOW.release(cell);
+    to
+}
+
+//~ run: main() => 42

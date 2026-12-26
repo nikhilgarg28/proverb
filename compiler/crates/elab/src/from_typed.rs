@@ -122,6 +122,9 @@ pub struct StructFields {
     /// it names each (`types.logical.opaque`).
     #[serde(default)]
     indices: usize,
+    /// The module that alone builds it (`core.check.sealed`).
+    #[serde(default)]
+    sealed: Option<String>,
     pub fields: Vec<(String, bool)>,
 }
 
@@ -1463,7 +1466,9 @@ impl Env {
                 _ => {}
             }
             match &d.kind {
-                t::DeclKind::Static { ty, init, .. } => statics.push((path, d, *ty, init)),
+                t::DeclKind::Static { ty, mutable, init } => {
+                    statics.push((path, d, *ty, *mutable, init))
+                }
                 t::DeclKind::Fn(f) => {
                     if !f.needs.is_empty()
                         || !f.gives.is_empty()
@@ -1817,6 +1822,7 @@ impl Env {
                             ambient: s.ambient,
                             value_indices: s.indices.iter().filter(|i| !i.opaque).count(),
                             indices: s.indices.len(),
+                            sealed: s.sealed.clone(),
                             fields,
                         },
                     );
@@ -2179,9 +2185,13 @@ impl Env {
                 env.result_tuples.insert(path.to_string(), r);
             }
         }
-        for (path, d, ty, init) in statics {
+        for (path, d, ty, mutable, init) in statics {
             let tys = Types::new(&env, d);
-            let value = tys.static_value(ty, init);
+            let value = if mutable {
+                tys.static_mut_value(d.node, ty, path)
+            } else {
+                tys.static_value(init).ok()
+            };
             if let Ok(ty) = tys.ty(st, d.node, ty) {
                 let indices = match &ty {
                     c::Ty::Named { indices, .. } => {
@@ -3170,21 +3180,12 @@ fn elaborate_with_reads(
             }
             Ok(Elaborated::Definitions(vec![definition], pending))
         }
-        t::DeclKind::Static {
-            ty,
-            mutable: false,
-            init,
-        } => {
-            let t::ExprKind::Lit(lit) = &init.kind else {
-                return unsupported(init.node, "this static initializer");
-            };
-            Ok(Elaborated::Static(c::StaticDecl {
-                name,
-                ty: tys.ty(st, d.node, *ty)?,
-                mutable: false,
-                init: tys.literal(st, init, lit)?,
-            }))
-        }
+        t::DeclKind::Static { ty, mutable, init } => Ok(Elaborated::Static(c::StaticDecl {
+            name,
+            ty: tys.ty(st, d.node, *ty)?,
+            mutable: *mutable,
+            init: tys.datum(st, init)?,
+        })),
         // a logical type bound to a prelude inductive by language item
         // (`List`, the twin of array and slice contents, RFC 0031; `Asset`):
         // its declaration as written, for Core to check
@@ -4528,7 +4529,8 @@ fn assoc_families(
 }
 
 /// Where the statements of one elaborated function come from: its file,
-/// its declaration's node, and the source node of each statement.
+/// its declaration's node, and the source node of each statement. A static has
+/// one too, without statements.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnOrigins {
     /// The originating source declaration, where an identity index exists.
@@ -4920,7 +4922,7 @@ pub(crate) fn elaborate_program_over(
                         name,
                         ty: c::Ty::Str,
                         mutable: false,
-                        init: c::Const::Str { value },
+                        init: c::Datum::str(value),
                     });
                 }
                 let contract = adapter.map(|pair| {
@@ -4954,7 +4956,21 @@ pub(crate) fn elaborate_program_over(
                 }
                 p.fns.push((name, sig));
             }
-            Elaborated::Static(s) => p.statics.push(s),
+            Elaborated::Static(s) => {
+                origins.push(FnOrigins {
+                    identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
+                    name: s.name.clone(),
+                    file: d.file,
+                    decl: d.node,
+                    origins: Origins::default(),
+                    proof_result: None,
+                    proof_sites: None,
+                    logical_bindings: vec![],
+                    contract: None,
+                    unwritten: vec![],
+                });
+                p.statics.push(s)
+            }
             Elaborated::Struct(s) => {
                 if let Some(special) = env.semantic_record(&s) {
                     p.structs.push(special);
@@ -5440,6 +5456,10 @@ fn fill_definitions(
     // the base's definitions are checked (the prelude, or a library
     // checked when it was built, whose proofs it does not keep)
     let mut k = c::kernel::Admission::new_waiting(st, &search, base, late);
+    for key in c::any::static_keys(p) {
+        k.admit_definition_located(st, key)
+            .map_err(|error| sources.not_admitted("a static's key", error, None))?;
+    }
     // Already elaborated definitions take priority over open proofs.
     // Each admission can publish more than one name (e.g. equations).
     let ready = mem::take(p.definitions.make_mut());
@@ -6887,7 +6907,7 @@ fn intrinsic_sig(
         closed: vec![],
         module: None,
     };
-    c::check::intrinsic_ok(i, &sig, &mut |_| false).then_some((name, sig))
+    c::check::intrinsic_ok(i, &sig, &mut |_| false, None).then_some((name, sig))
 }
 
 /// The Core name of a function's `i`th local, as [`local_names`] names it,
@@ -7332,6 +7352,58 @@ impl<'a> Types<'a> {
 }
 
 impl Types<'_> {
+    /// What a static starts with: the constant expression `e`, evaluated
+    /// (`const.expr`).
+    fn datum(&self, st: &mut Store, e: &t::Expr) -> R<c::Datum> {
+        use t::ExprKind as K;
+        let all = |st: &mut Store, es: &[t::Expr]| {
+            es.iter().map(|e| self.datum(st, e)).collect::<R<Vec<_>>>()
+        };
+        Ok(match &e.kind {
+            K::Lit(lit) => c::Datum::Const {
+                c: self.literal(st, e, lit)?,
+            },
+            K::Tuple(es) if es.is_empty() => c::Datum::Const { c: c::Const::Unit },
+            K::Tuple(es) => c::Datum::Fields { xs: all(st, es)? },
+            K::Struct { fields, base: None } => {
+                let declared = match self.ty(st, e.node, e.ty)? {
+                    c::Ty::Named { name, .. } => self.env.structs.get(&name),
+                    _ => None,
+                };
+                let Some(declared) = declared else {
+                    return unsupported(e.node, "a struct of this type");
+                };
+                let xs = declared
+                    .fields
+                    .iter()
+                    .map(|(f, _)| match fields.iter().find(|(g, _)| g == f) {
+                        Some((_, x)) => self.datum(st, x),
+                        None => unsupported(e.node, "a struct with a field left out"),
+                    })
+                    .collect::<R<_>>()?;
+                let data = c::Datum::Fields { xs };
+                // the constant that builds a sealed struct is of its module:
+                // type checking has seen that its fields are visible there
+                match &declared.sealed {
+                    Some(m) => c::Datum::Within {
+                        m: m.clone(),
+                        x: Box::new(data),
+                    },
+                    None => data,
+                }
+            }
+            K::Variant { variant, fields } => c::Datum::Variant {
+                v: variant.clone(),
+                xs: all(st, fields)?,
+            },
+            K::Array(es) => c::Datum::Array { xs: all(st, es)? },
+            K::Repeat { value, .. } => c::Datum::Repeated {
+                x: Box::new(self.datum(st, value)?),
+            },
+            _ => return unsupported(e.node, "this static initializer"),
+        })
+    }
+
     fn literal(&self, st: &mut Store, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
         Ok(match lit {
             t::Lit::Int(digits) => {
@@ -8655,8 +8727,13 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.return_system" => c::MemOp::ReturnSystem,
         "mem.enter_inline" => c::MemOp::EnterInline,
         "mem.leave_inline" => c::MemOp::LeaveInline,
-        "mem.via" => c::MemOp::Via,
-        "mem.via_mut" => c::MemOp::ViaMut,
+        "mem.inline_bytes" => c::MemOp::InlineBytes,
+        "mem.inline_block" => c::MemOp::InlineBlock,
+        "mem.static_mark" => c::MemOp::StaticMark,
+        "mem.static_storage" => c::MemOp::StaticStorage,
+        "mem.static_unmark" => c::MemOp::StaticUnmark,
+        "mem.via" | "mem.static_read" => c::MemOp::Via,
+        "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,
         "mem.take" => c::MemOp::Take,
         "mem.store" => c::MemOp::Store,
