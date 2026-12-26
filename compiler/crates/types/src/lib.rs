@@ -2484,12 +2484,15 @@ impl<'a> Copies<'a> {
     fn at(&self, open: &Open, t: Ty) -> Option<bool> {
         // goes on past a part that is not known, to note what the rest needs
         let every = |ts: &[Ty]| {
-            let parts = ts.iter().map(|t| self.at(open, *t));
-            parts.fold(Some(true), |all, c| match (all, c) {
-                (Some(false), _) | (_, Some(false)) => Some(false),
-                (Some(true), c) => c,
-                (None, _) => None,
-            })
+            let mut all = Some(true);
+            for t in ts {
+                match self.at(open, *t) {
+                    Some(true) => {}
+                    Some(false) => return Some(false),
+                    None => all = None,
+                }
+            }
+            all
         };
         match self.i.kind(t) {
             Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
