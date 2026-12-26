@@ -4028,6 +4028,19 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     pub fn check_stmt(&mut self, sig: &FnSig, j: Joins<'_>, s: State, st: &Stmt) -> Chk<()> {
         let (mut s, mut st, mut n) = (s, st, 0u32);
         loop {
+            if self.k.program.has_marks {
+                let mut ok = true;
+                super::consts::written_here(st, &mut |w| {
+                    if let super::consts::Written::Ty(t) = w {
+                        ok = ok && self.k.type_levels_in(self.st, t, &s.logic);
+                    }
+                });
+                need!(
+                    ok,
+                    Rule::LevelCheck,
+                    "an argument of a type has the wrong level"
+                );
+            }
             match self.step(sig, j, s, st) {
                 Ok(Some((s1, rest))) => (s, st, n) = (s1, rest, n + 1),
                 Ok(None) => return Ok(()),
@@ -5232,24 +5245,11 @@ fn check_pass<'k>(
     body: &Stmt,
     search: Option<&'k dyn Search>,
 ) -> Chk<BodyResult> {
-    if k.program.has_marks {
-        let mut ok = true;
-        super::consts::written(body, &mut |w| {
-            if let super::consts::Written::Ty(t) = w {
-                ok = ok && k.type_levels_ok(st, t);
-            }
-        });
-        need!(
-            ok,
-            Rule::LevelCheck,
-            "an argument of a type has the wrong level"
-        );
-    }
+    let entry = entry_state(k, st, sig);
     if sig.erased {
         erase::erased_sig(k, st, sig)?;
         erase::erased_body(k, st, body)?;
     }
-    let entry = entry_state(k, st, sig);
     let logic = entry.logic.clone();
     let mut c = Checker::new(k, st);
     c.module = sig.module.clone();
@@ -5442,11 +5442,12 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 Rule::Level,
                 "a member cannot introduce a level parameter"
             );
-            k.declaration_levels(
+            signature_levels(
+                k,
                 st,
                 m,
                 &[lead.as_slice(), sig.type_params.as_slice()].concat(),
-                sig.signature_types(),
+                sig,
             )?;
         }
     }
@@ -8579,6 +8580,40 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     Ok(())
 }
 
+/// A dependent type argument in a signature can refer to the preceding
+/// parameters. In particular its proof fields are checked in that scope.
+fn signature_levels(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    name: &str,
+    params: &[TyParam],
+    sig: &FnSig,
+) -> Chk<()> {
+    if !k.program.has_marks {
+        return Ok(());
+    }
+    k.declaration_levels(st, name, params, [])?;
+    let under = k.scoped(params.to_vec());
+    let mut l = sig.generic.clone();
+    for (i, t) in sig.signature_types().enumerate() {
+        if i == sig.params.len() {
+            l.extend(sig.needs.iter().map(|q| (q.name.clone(), q.ty.clone())));
+            l.extend(sig.gives.iter().take(sig.results).cloned());
+        }
+        if !under.type_levels_in(st, t, &l) {
+            return Err(CoreError::new(
+                Rule::LevelCheck,
+                "an argument of a type has the wrong level",
+            )
+            .in_decl(name));
+        }
+        if let Some((x, _)) = sig.params.get(i) {
+            l.push((x.clone(), under.snap(st, t)));
+        }
+    }
+    Ok(())
+}
+
 /// A represented tuple's snapshot binds each component at the universe
 /// selected by its proof position. Check that telescope even for an unused
 /// parameter or a function without a body. Only preceding binders are in scope.
@@ -8650,7 +8685,7 @@ fn declaration_checks(
             k.declaration_levels(st, &d.name, &[], [&d.ty])?;
         }
         for (name, sig) in k.functions().admission_signatures() {
-            k.declaration_levels(st, name, &sig.type_params, sig.signature_types())?;
+            signature_levels(&k, st, name, &sig.type_params, sig)?;
         }
     }
     bound_ok(p)?;
@@ -9304,8 +9339,7 @@ impl Session {
             let row: Declared<'_> = (name, sig, body.is_some());
             names::function(name, sig).ok()?;
             consts.signature(name, sig).ok()?;
-            k.declaration_levels(st, name, &sig.type_params, sig.signature_types())
-                .ok()?;
+            signature_levels(&k, st, name, &sig.type_params, sig).ok()?;
             binds_once(&[], sig).ok()?;
             params_ok(name, &sig.type_params).ok()?;
             proved += usize::from(primitive_ok(&k, st, row, false).ok()?);

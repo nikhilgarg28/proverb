@@ -4045,8 +4045,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
     let mut expected = source;
     expected.name = "$semantic.lib::Holding".into();
     expected.model = Some(model(st, "$semantic.lib::Holding.model"));
-    expected.type_params[0].bounds[0].r#trait = "$semantic.Charter".into();
-    expected.type_params[1].bounds[0].r#trait = "$semantic.lib::Corp".into();
+    expected.type_params[0].any_level = true;
     assert_eq!(derived, expected);
 }
 
@@ -4102,10 +4101,10 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     let mut p = c::Program::default();
     p.impls.push(imp(
         issuer.clone(),
-        "$semantic.lib::Corp",
+        "lib::Corp",
         vec![("Stake".into(), stake.clone())],
     ));
-    let charter = imp(stake.clone(), "$semantic.Charter", vec![]);
+    let charter = imp(stake.clone(), "Charter", vec![]);
     let mut sig = drop_sig();
     sig.intrinsic = Some(c::Intrinsic::Mem {
         op: c::MemOp::Store,
@@ -4193,8 +4192,8 @@ fn specialized_projection_selects_only_the_matching_issuer_interface() {
     let tys = Types::new(&env, &d);
     for (ctor, matches) in [
         ("Corp.interface.mk", true),
-        ("$semantic.Corp.interface.mk", true),
-        ("$semantic.Other.interface.mk", false),
+        ("Other.Corp.interface.mk", false),
+        ("Other.interface.mk", false),
     ] {
         let receiver = apps(c(ctor, &[]), [var("Stake"), var("books"), var("born")]);
         let mut term = apps(

@@ -23,6 +23,15 @@ impl Kernel<'_> {
     }
 
     pub(super) fn type_levels_ok(&self, st: &mut Store, t: &Ty) -> bool {
+        self.type_levels_in(st, t, &[])
+    }
+
+    pub(super) fn type_levels_in(
+        &self,
+        st: &mut Store,
+        t: &Ty,
+        l: &[(String, super::LogicalTy)],
+    ) -> bool {
         let p = self.program;
         match t {
             Ty::Named {
@@ -34,9 +43,9 @@ impl Kernel<'_> {
                 let params = declared(&p.structs, name)
                     .map(|d| &d.type_params)
                     .or_else(|| declared(&p.enums, name).map(|d| &d.type_params));
-                params.is_none_or(|ps| self.levels_ok(st, &[], ps, args))
+                params.is_none_or(|ps| self.levels_ok(st, l, ps, args))
                     && evidence.0.iter().all(|e| self.evidence_levels_ok(st, e))
-                    && args.iter().all(|a| self.type_levels_ok(st, a))
+                    && args.iter().all(|a| self.type_levels_in(st, a, l))
             }
             Ty::Assoc {
                 r#trait,
@@ -46,23 +55,23 @@ impl Kernel<'_> {
             } => {
                 declared(&p.traits, r#trait).is_none_or(|t| {
                     let ps = lead(st, t);
-                    self.levels_ok(st, &[], &ps, args)
+                    self.levels_ok(st, l, &ps, args)
                 }) && evidence.0.iter().all(|e| self.evidence_levels_ok(st, e))
-                    && args.iter().all(|a| self.type_levels_ok(st, a))
+                    && args.iter().all(|a| self.type_levels_in(st, a, l))
             }
             Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-                self.type_levels_ok(st, t)
+                self.type_levels_in(st, t, l)
             }
-            Ty::Tuple { elems, .. } => elems.iter().all(|a| self.type_levels_ok(st, a)),
+            Ty::Tuple { elems, .. } => elems.iter().all(|a| self.type_levels_in(st, a, l)),
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => params
                 .iter()
                 .chain([&**ret])
-                .all(|a| self.type_levels_ok(st, a)),
+                .all(|a| self.type_levels_in(st, a, l)),
             Ty::Any { binders, body, .. } => {
                 binders.iter().all(|b| {
                     b.0.iter()
-                        .all(|e| e.1.iter().all(|a| self.type_levels_ok(st, a)))
-                }) && self.type_levels_ok(st, body)
+                        .all(|e| e.1.iter().all(|a| self.type_levels_in(st, a, l)))
+                }) && self.type_levels_in(st, body, l)
             }
             _ => true,
         }

@@ -2235,7 +2235,7 @@ def Program.typeLevel (P : Program) : KTm → ProofKernel.Univ
   | _ => 1
 
 def Program.interfaceAt (P : Program) (t : TraitDecl) (self : KTm) (args assocs dicts : List KTm) : KTm :=
-  if !P.hasMarks then t.dictTy self args assocs dicts else
+  if t.markedParams.isEmpty && t.markedAssocs.isEmpty then t.dictTy self args assocs dicts else
   let params := (("Self" :: t.params).zip (self :: args)).filter (fun (n,_) => t.markedParams.contains n)
   let associated := (t.assocs.zip assocs).filter (fun (n,_) => t.markedAssocs.contains n)
   let levels := (params ++ associated).map (fun (_,x) => P.typeLevel x)
@@ -3989,6 +3989,16 @@ def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : 
     let (names, types) := telescope P.types L
     for (q, T) in ps.zip ts do
       if q.const then continue
+      if let .param n := T then
+        let some a := P.scope.find? (·.name == n) | return false
+        if a.const || (a.anyLevel && !q.anyLevel) then return false
+        continue
+      -- A nested projection has no binder of its own. The associated
+      -- type's declaration bounds its images when the bound is in scope.
+      if let .assoc n a (receiver@(.assoc ..) :: args) _ _ := normTy P T then
+        if let some tr := P.traits.find? (·.name == n) then
+          if tr.assocs.contains a && !tr.markedAssocs.contains a &&
+              implementsTy P receiver n args then continue
       for A in [image P T, modelImage P T] do
         let .ok a := lower P.types L names [] A | return false
         let .ok (.sort u) := inferUnder P types a | return false
@@ -4943,6 +4953,50 @@ def decls (P : Program) : Decls KTm KTy where
   phantom T := isPhantom P T = true
   norm := normTy P
 
+def targetTys (f : Target KTm KTy) : List Ty :=
+  f.types ++ match f.callee with
+    | .member _ args _ _ => args
+    | .fn _ => []
+
+/-- The types an operand writes: a function's type arguments. -/
+def operandTys : Operand KTm KTy → List Ty
+  | .fnAddr _ ts _ => ts
+  | _ => []
+
+def argsTys (args : List (Arg KTm KTy)) : List Ty :=
+  args.flatMap fun | .val o => operandTys o | _ => []
+
+def rvalTys : RVal KTm KTy → List Ty
+  | .use o | .replace _ o => operandTys o
+  | .call f args .. => targetTys f ++ argsTys args
+  | .callPtr o args => operandTys o ++ argsTys args
+  | .struct T fs _ => T :: fs.flatMap (operandTys ·.2)
+  | .variant T _ os _ | .array T os => T :: os.flatMap operandTys
+  | .tuple os T _ => T.toList ++ os.flatMap operandTys
+  | .repeated o n => .const n :: operandTys o
+  | .anyMk T Cs _ _ o => T :: Cs ++ operandTys o
+  | .transport o T _ => T :: operandTys o
+  | .term _ | .len _ => []
+
+/-- Applications inside declarations and written types, including an
+argument that never occurs in the fields of the resulting type. -/
+partial def typeLevelsOk (P : Program) (L : List (String × KTy)) : Ty → Bool
+  | .named n ts _ es =>
+    let params := ((P.structs.find? (·.name == n)).map (·.typeParams)) <|>
+      ((P.enums.find? (·.name == n)).map (·.typeParams))
+    params.all (fun ps => levelsOk P L ps ts) && es.all (evidenceLevelsOk P) &&
+      ts.all (typeLevelsOk P L)
+  | .assoc n _ ts _ es =>
+    (P.traits.find? (·.name == n)).all (fun t => levelsOk P L t.lead ts) &&
+      es.all (evidenceLevelsOk P) && ts.all (typeLevelsOk P L)
+  | .ptr t | .slice t | .array t _ => typeLevelsOk P L t
+  | .tuple ts .. => ts.all (typeLevelsOk P L)
+  | .fnPtr _ ts r | .externFn ts r => (r :: ts).all (typeLevelsOk P L)
+  | .any bs _ body =>
+    (bs.all fun b => b.1.all fun e => e.2.all (typeLevelsOk P L)) && typeLevelsOk P L body
+  | _ => true
+
+
 def oracle (P : Program) : Oracle KTm KTy where
   proofType L
     | .ty A => accepted (check P L A (.ty (.sort 0)))
@@ -4952,6 +5006,14 @@ def oracle (P : Program) : Oracle KTm KTy where
   same L a b := accepted (sameIn P L a b)
   convTy L _ T U := convTyIn P L T U
   levelsOk := levelsOk P
+  writtenLevelsOk L stmt :=
+    !P.hasMarks || (match stmt with
+      | .var _ t _ | .openAny _ t .. => [t]
+      | .assign _ r _ => rvalTys r
+      | .holdCall _ f args .. => targetTys f ++ argsTys args
+      | .enter _ f .. => targetTys f
+      | .ret o _ => operandTys o
+      | _ => []).all (typeLevelsOk P L)
   memberBounds := memberBounds P
   implements T b := meets P T b
   proves e T b := evidenceLevelsOk P e && checkEvidence P e T b
@@ -5544,31 +5606,6 @@ def proofPositionsOk (ts : List Ty) (ps : List Nat) : Bool := Id.run do
     next := i + 1
   return true
 
-def targetTys (f : Target KTm KTy) : List Ty :=
-  f.types ++ match f.callee with
-    | .member _ args _ _ => args
-    | .fn _ => []
-
-/-- The types an operand writes: a function's type arguments. -/
-def operandTys : Operand KTm KTy → List Ty
-  | .fnAddr _ ts _ => ts
-  | _ => []
-
-def argsTys (args : List (Arg KTm KTy)) : List Ty :=
-  args.flatMap fun | .val o => operandTys o | _ => []
-
-def rvalTys : RVal KTm KTy → List Ty
-  | .use o | .replace _ o => operandTys o
-  | .call f args .. => targetTys f ++ argsTys args
-  | .callPtr o args => operandTys o ++ argsTys args
-  | .struct T fs _ => T :: fs.flatMap (operandTys ·.2)
-  | .variant T _ os _ | .array T os => T :: os.flatMap operandTys
-  | .tuple os T _ => T.toList ++ os.flatMap operandTys
-  | .repeated o n => .const n :: operandTys o
-  | .anyMk T Cs _ _ o => T :: Cs ++ operandTys o
-  | .transport o T _ => T :: operandTys o
-  | .term _ | .len _ => []
-
 /-- The types a body writes. -/
 partial def stmtTys : Stmt KTm KTy → List Ty
   | .var _ T s => T :: stmtTys s
@@ -5697,35 +5734,26 @@ where
     | .const n => lenOk P scope n
     | T => constArgsOk P scope T
 
-/-- Applications inside declarations and written types, including an
-argument that never occurs in the fields of the resulting type. -/
-partial def typeLevelsOk (P : Program) : Ty → Bool
-  | .named n ts _ es =>
-    let params := ((P.structs.find? (·.name == n)).map (·.typeParams)) <|>
-      ((P.enums.find? (·.name == n)).map (·.typeParams))
-    params.all (fun ps => levelsOk P [] ps ts) && es.all (evidenceLevelsOk P) &&
-      ts.all (typeLevelsOk P)
-  | .assoc n _ ts _ es =>
-    (P.traits.find? (·.name == n)).all (fun t => levelsOk P [] t.lead ts) &&
-      es.all (evidenceLevelsOk P) && ts.all (typeLevelsOk P)
-  | .ptr t | .slice t | .array t _ => typeLevelsOk P t
-  | .tuple ts .. => ts.all (typeLevelsOk P)
-  | .fnPtr _ ts r | .externFn ts r => (r :: ts).all (typeLevelsOk P)
-  | .any bs _ body =>
-    (bs.all fun b => b.1.all fun e => e.2.all (typeLevelsOk P)) && typeLevelsOk P body
-  | _ => true
-
 /-- `constArgsOk` for every type the program writes. A const parameter has
 no bounds and no marks, and a trait's member takes none. -/
 def Program.constsOk (P : Program) : Chk Unit := do
-  let ok (decl : String) (scope : List TyParam) (tys : List Ty) (args : List Ty := []) : Chk Unit := do
+  let ok (decl : String) (scope : List TyParam) (tys : List Ty) (args : List Ty := [])
+      (signature : Option (FnSig KTm KTy) := none) (inBody := false) : Chk Unit := do
     let bad (detail : String) : Chk Unit := throw { decl, rule := "core.check.const", detail }
     if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.copy || q.phantom || q.anyLevel) then
       bad "a const parameter with a bound or a mark"
     let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
     if P.hasMarks then
       let under := { P with scope }
-      unless (bounds ++ tys ++ args).all (typeLevelsOk under) do
+      let fits := match signature with
+        | none => tys.all (typeLevelsOk under [])
+        | some sig =>
+          let L := (CoreSpec.entryState (logic under) sig).logic
+          tys.zipIdx.all fun (t,i) =>
+            let ctx := if i < sig.params.length then L.take (sig.generic.length + i)
+                       else L ++ sig.gives.take sig.results
+            typeLevelsOk under ctx t
+      unless fits && (bounds ++ if inBody then [] else args).all (typeLevelsOk under []) do
         throw { decl, rule := "core.level.check", detail := "an argument of a type has the wrong level" }
       for q in scope do
         for b in q.bounds do
@@ -5743,7 +5771,7 @@ def Program.constsOk (P : Program) : Chk Unit := do
   for t in P.traits do
     ok t.name t.lead []
     for (m, sig) in t.members do
-      ok s!"{t.name}::{m}" (t.lead ++ sig.typeParams) (sigTys sig)
+      ok s!"{t.name}::{m}" (t.lead ++ sig.typeParams) (sigTys sig) [] (some sig)
       -- a member table has one entry for a member, whatever its arguments
       if sig.typeParams.any (·.anyLevel) then
         throw { decl := m, rule := "core.level", detail := "a member cannot introduce a level parameter" }
@@ -5751,11 +5779,11 @@ def Program.constsOk (P : Program) : Chk Unit := do
         throw { decl := s!"{t.name}::{m}", rule := "core.check.const", detail := "a trait's member with a const parameter" }
   for i in P.impls do
     ok ((i.members.head?.map (·.2)).getD i.trait) i.typeParams (i.ty :: i.args ++ i.assocTys.map (·.2))
-  for (name, sig) in P.sigs do ok name sig.typeParams (sigTys sig)
+  for (name, sig) in P.sigs do ok name sig.typeParams (sigTys sig) [] (some sig)
   let bodies := P.bodies ++ P.erasedFns.filterMap fun (name, _, body) => body.map (name, ·)
   for (name, body) in bodies do
     let scope := ((P.sigs.lookup name).map (·.typeParams)).getD []
-    ok name scope [] (stmtTys body)
+    ok name scope [] (stmtTys body) (inBody := true)
 
 /-- Whether `d` declares the kernel's own disjunction `Or`, its two
 constructors by position: each arm's name is the source's

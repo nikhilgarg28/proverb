@@ -23,8 +23,6 @@ pub(super) struct Rows {
     pub restated: Option<Restated>,
     pub inductives: Vec<Inductive>,
     pub bound: Vec<(String, c::BoundDecl)>,
-    /// the traits that can have an instance at a large carrier beside them
-    pub candidates: Vec<c::TraitDecl>,
     /// Whether it and the rest of its program make such instances together:
     /// those are rows of no declaration ([`semantic_memory`]).
     pub shared: bool,
@@ -156,9 +154,6 @@ impl Rows {
             }
             Elaborated::Enum(e) => rows.enums.push(e),
             Elaborated::Trait(t, interface, deciders) => {
-                if env.semantic_traits.contains(path) {
-                    rows.candidates.push(t.clone());
-                }
                 rows.r#trait = Some(t);
                 rows.inductives.extend(interface);
                 rows.definitions.extend(deciders);
@@ -171,20 +166,14 @@ impl Rows {
             Elaborated::Inductive(i) => rows.inductives.push(i),
             Elaborated::Prop(prop) => rows.unfilled.proposition = Some(*prop),
             Elaborated::Bound(b) => {
-                if d.lang.as_deref() == Some("charter") {
-                    rows.candidates
-                        .extend(b.iter().filter_map(|(_, bound)| match bound {
-                            c::BoundDecl::Trait { d } => Some((**d).clone()),
-                            _ => None,
-                        }));
-                }
                 rows.bound = b;
             }
             Elaborated::Nothing => {}
         }
-        rows.shared = !rows.candidates.is_empty()
-            || env.semantic_access.contains(path)
-            || (rows.r#impl.as_ref()).is_some_and(|(_, i)| i.r#trait.starts_with("$semantic."));
+        rows.shared = env.semantic_access.contains(path)
+            || rows.r#impl.as_ref().is_some_and(|(_, i)| {
+                i.r#trait == "Charter" || env.memory_interface() == Some(&i.r#trait)
+            });
         Ok(rows)
     }
 }

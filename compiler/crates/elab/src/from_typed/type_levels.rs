@@ -13,6 +13,9 @@ pub struct Signature {
     /// declaration order. Separate from the source marks: functions with
     /// dictionaries or contracts still use the older calling convention.
     pub function_slots: Vec<usize>,
+    /// Names of the type binders at function_slots, including the
+    /// associated types brought into scope by trait bounds.
+    pub level_binders: Vec<String>,
     pub assocs: BTreeSet<String>,
     pub fields: BTreeSet<usize>,
     pub record: bool,
@@ -238,7 +241,8 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
     // on the signature alone, even for a mutually recursive group.
     fn parametric(d: &t::TypedDecl, ty: t::TyId) -> bool {
         match d.ty(ty) {
-            Ty::Param(_) => true,
+            Ty::Param(_) | Ty::Prop => true,
+            Ty::Proof(p) if matches!(d.term(*p).kind, t::ExprKind::Apply { .. }) => true,
             Ty::Proof(p) => matches!(&d.term(*p).kind, t::ExprKind::LogicOp {
                 op: t::LogicOp::StrictEq, args
             } if args.iter().all(|a| matches!(d.ty(a.ty), Ty::Param(_)))),
@@ -274,6 +278,11 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
             .iter()
             .enumerate()
             .filter_map(|(i, (_, m))| m.then_some(i))
+            .collect();
+        sig.level_binders = sig
+            .function_slots
+            .iter()
+            .map(|&i| sig.params[i].0.clone())
             .collect();
     }
 }
@@ -712,4 +721,76 @@ pub(super) fn check(table: &Table, d: &t::TypedDecl) -> super::R<()> {
             help: help.into(),
         }),
     })
+}
+
+/// Dictionary order and open associated types are known once interfaces
+/// have been built. Number levels by the type binders in the telescope,
+/// skipping the witnesses and the outputs fixed by the caller.
+pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::TypedDecl>]) {
+    use super::{Types, c};
+    for d in decls {
+        let d = d.borrow();
+        let D::LogicFn(f) = &d.kind else { continue };
+        let path = d.path_of(d.path);
+        if d.lang.is_some()
+            || env.members.contains_key(path)
+            || env.runtime_params.contains_key(path)
+            || f.type_params.iter().all(|p| p.bounds.is_empty())
+            || !f.generic.is_empty()
+            || !f.wheres.is_empty()
+            || !f.needs.is_empty()
+            || !f.gives.is_empty()
+            || !matches!(d.ty(f.ret), Ty::Proof(_))
+            || f.params
+                .iter()
+                .any(|p| !matches!(d.ty(p.ty), Ty::Param(_) | Ty::Assoc { .. } | Ty::Proof(_)))
+        {
+            continue;
+        }
+        let Some(sig) = env.type_levels.get(path) else {
+            continue;
+        };
+        let mut marked: BTreeSet<_> = sig
+            .params
+            .iter()
+            .filter(|(_, m)| *m)
+            .map(|(n, _)| n.clone())
+            .collect();
+        for q in &f.type_params {
+            for (j, b) in q.bounds.iter().enumerate() {
+                let tr = d.path_of(b.r#trait);
+                let index = q.bounds[..j]
+                    .iter()
+                    .filter(|a| a.r#trait == b.r#trait)
+                    .count();
+                if let Some(t) = env.type_levels.get(tr) {
+                    for n in &t.assocs {
+                        if !b.bindings.iter().any(|(a, _)| a == n) {
+                            marked.insert(c::kernel::assoc_name(
+                                &q.name,
+                                &c::kernel::slot_trait(tr, index),
+                                n,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if marked.is_empty() {
+            continue;
+        }
+        let Ok(vars) = Types::new(env, d).generic_binders(d.node, &f.type_params) else {
+            continue;
+        };
+        let Some(sig) = env.type_levels.get_mut(path) else {
+            continue;
+        };
+        (sig.function_slots, sig.level_binders) = vars
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, (n, t))| {
+                (marked.contains(&n) && matches!(t, c::TmTree::Sort { .. })).then_some((i, n))
+            })
+            .unzip();
+    }
 }

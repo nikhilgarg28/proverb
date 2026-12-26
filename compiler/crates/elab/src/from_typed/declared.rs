@@ -528,7 +528,16 @@ pub(super) fn equality(
         name: equality_name(path),
         binders: vec![
             (ty, Tm::Sort { u: 1.into() }),
-            (w, app(c(&interface.name, &[]), var(ty))),
+            (
+                w,
+                app(
+                    c(
+                        &interface.name,
+                        &vec![1; env.adt_slots(&interface.name).len()],
+                    ),
+                    var(ty),
+                ),
+            ),
             (a, var(ty)),
             (b, var(ty)),
         ],

@@ -59,6 +59,7 @@ deriving instance BEq for Hold
 `Decls`). -/
 structure Oracle (Tm LT : Type) where
   /-- Both images of each argument fit its parameter (core.level.check). -/
+  writtenLevelsOk : List (String × LT) → Stmt Tm LT → Bool
   levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Bool
   memberBounds : Target Tm LT → Bool
   /-- Whether an instantiated logical component is a proof. -/
@@ -1635,10 +1636,12 @@ def inChild (i : Nat) (m : M Tm LT Unit) : M Tm LT Unit := tryCatch m fun e => t
 /-- `Checks`. -/
 def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm LT → M Tm LT Unit
   | .var x T s => do
+    need (O.writtenLevelsOk S.logic (.var x T s)) (err "core.level.check" "an argument of a type has the wrong level")
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
     need (!T.unsized) (err "core.ctx.unsized" "a local of an unsized type")
     inRest <| checkStmt sig J (S.addLocal x { ty := T, content := .moved }) s
   | .assign p r s => do
+    need (O.writtenLevelsOk S.logic (.assign p r s)) (err "core.level.check" "an argument of a type has the wrong level")
     let (rp, T, c) ← place K D O S p
     let .moved := c | throw (err "core.check.assign" "the place is not moved-out")
     need (canWrite K S rp) (err "core.check.hold" "the place assigned is held, or is not exclusive")
@@ -1738,6 +1741,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let S1 ← writes K D O S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts)))
       inRest <| checkStmt sig J S1 s
   | .openAny p T names lnames body => do
+    need (O.writtenLevelsOk S.logic (.openAny p T names lnames body)) (err "core.level.check" "an argument of a type has the wrong level")
     let (rp, T', c) ← place K D O S p
     let .whole t := c | throw (err "core.any.open" "the place is not whole")
     need (O.convTy S.logic [] T' T) (err "core.any.open" "the place is not of the type the open writes")
@@ -1886,6 +1890,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some js := J.lookup (l ++ ".exit") | throw (err "core.check.loop" s!"no loop {l}")
     arrives K D O S (l ++ ".exit") js as
   | .ret o gs => do
+    need (O.writtenLevelsOk S.logic (.ret o gs)) (err "core.level.check" "an argument of a type has the wrong level")
     let .owned R := sig.ret | throw (err "core.check.return" "an accessor returns places")
     let (T, t, S1) ← operand K D O S o
     -- the logical results come first, and the result's type names them
@@ -1955,6 +1960,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         locals := S.locals ++ [(x, { ty := T, access := .lent ex, content := .whole t })]
         holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s
   | .holdCall x f as ls ys us s => do
+    need (O.writtenLevelsOk S.logic (.holdCall x f as ls ys us s)) (err "core.level.check" "an argument of a type has the wrong level")
     let (fs, σ, S2, ws, used) ← passes K D O S f as ls us
     need (!D.scopeEnter f.callee && !D.scopeExit f.callee) (err "core.check.enter" "a scope function is not called as an accessor")
     let .places cs := fs.ret | throw (err "core.check.accessor" "the function does not yield places")
@@ -1977,6 +1983,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let S1 ← releases K D O S x zs
     inRest <| checkStmt sig J S1 s
   | .enter v f x key facts s => do
+    need (O.writtenLevelsOk S.logic (.enter v f x key facts s)) (err "core.level.check" "an argument of a type has the wrong level")
     let some fs := D.sig f.callee f.evidence | throw (err "core.check.enter" "no such function")
     need (D.scopeEnter f.callee) (err "core.check.enter" "the function does not implement Scope::enter")
     need (fs.results == 1) (err "core.check.enter" "enter returns one logical key")

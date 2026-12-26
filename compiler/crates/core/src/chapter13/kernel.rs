@@ -6699,11 +6699,39 @@ impl<'p> Kernel<'p> {
         if !self.program.has_marks {
             return true;
         }
+        // Both images of a parameter have the levels given by its
+        // declaration. This also covers a trait's own receiver, before
+        // all of its supertrait dictionaries have been constructed.
+        if let Ty::Param { name } = t {
+            return self
+                .scope
+                .iter()
+                .find(|q| &q.name == name)
+                .is_some_and(|q| !q.r#const && (marked || !q.any_level));
+        }
+        // A nested projection can be abstract without a variable of its
+        // own in the telescope. Its declaration bounds both images.
+        if matches!(t, Ty::Assoc { .. })
+            && let Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } = self.norm_ty(st, t)
+            && let Some(receiver @ Ty::Assoc { .. }) = args.first()
+            && self.implements(st, receiver, &r#trait, &args[1..])
+            && let Some(tr) = declared(&self.program.traits, &r#trait)
+            && tr.assocs.contains(&name)
+            && !tr.marked_assocs.contains(&name)
+        {
+            return true;
+        }
         let snap = self.image(st, t);
         let model = self.model_image(st, t);
-        [snap, model]
+        let ok = [snap, model]
             .iter()
-            .all(|a| self.sort_of(st, l, a).is_some_and(|u| marked || u <= 1))
+            .all(|a| self.sort_of(st, l, a).is_some_and(|u| marked || u <= 1));
+        ok
     }
 
     // An interface abstracts the model variables, in receiver, argument
@@ -6716,7 +6744,7 @@ impl<'p> Kernel<'p> {
         models: &[Tm],
         l: &[(String, LogicalTy)],
     ) -> Option<Tm> {
-        if !self.program.has_marks {
+        if t.marked_params.is_empty() && t.marked_assocs.is_empty() {
             return Some(t.interface);
         }
         let marked = std::iter::once("Self")
@@ -6823,9 +6851,7 @@ impl<'p> Kernel<'p> {
             }
         }
         for (name, t, models, supers) in dicts {
-            let interface = if self.program.has_marks
-                && (!t.marked_params.is_empty() || !t.marked_assocs.is_empty())
-            {
+            let interface = if !t.marked_params.is_empty() || !t.marked_assocs.is_empty() {
                 // All type variables precede dictionaries. Infer the levels
                 // under that prefix rather than asking for this same scope.
                 let prefix = self.scoped(self.scope.clone());

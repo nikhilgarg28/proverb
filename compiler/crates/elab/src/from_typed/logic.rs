@@ -1109,7 +1109,13 @@ impl Types<'_> {
                 continue;
             };
             let (args, _) = self.bound_witness(node, &w.bound, w.ty, None)?;
-            open.push((var, t_::apps(t_::c(&iface.name, &[]), args)));
+            open.push((
+                var,
+                t_::apps(
+                    self.env.adt_const(&iface.name, &iface.name, &args, None),
+                    args,
+                ),
+            ));
         }
         // each after those its type names: its supertraits' witnesses
         let mut out: Vec<(String, c::TmTree)> = vec![];
@@ -3504,8 +3510,14 @@ impl Types<'_> {
                         inst.push((x, field(j)));
                     }
                 }
-                let ty = super::holes::subst_under(written, &inst);
-                Ok((field(at), Some(ty)))
+                let mut ty = super::holes::subst_under(written, &inst);
+                let mut value = field(at);
+                let vars = self.level_binders();
+                if !vars.is_empty() {
+                    self.env.field_levels(&mut value, &vars);
+                    self.env.field_levels(&mut ty, &vars);
+                }
+                Ok((value, Some(ty)))
             }
             _ => unsupported(node, "a logical member met by a built-in implementation"),
         }
@@ -4177,7 +4189,8 @@ impl Types<'_> {
             ));
         }
         let w = t_::apps(
-            t_::c(&format!("{}.mk", iface.name), &[]),
+            self.env
+                .adt_const(&iface.name, &format!("{}.mk", iface.name), &args, None),
             args.into_iter().chain(fields),
         );
         Ok((w, assocs))
@@ -4373,7 +4386,12 @@ impl Types<'_> {
             .into_iter()
             .zip(binders.iter().map(|(x, _)| t_::var(x)))
             .collect();
-        let mut ty = t_::apps(t_::c(&iface.name, &[]), args.iter().copied().cloned()).subst(&named);
+        let (_, levels, _) = super::trees::spine(&w).unwrap();
+        let mut ty = t_::apps(
+            t_::at_levels(&iface.name, levels.to_vec()),
+            args.iter().copied().cloned(),
+        )
+        .subst(&named);
         let mut value = w.subst(&named);
         for (x, domain) in binders.iter().rev() {
             let (Some(t), Some(v)) = (
@@ -4750,13 +4768,21 @@ impl Types<'_> {
             vars.push((x.clone(), u.clone()));
         }
         let mut ctors = ctors;
-        if !vars.is_empty() {
+        if !vars.is_empty() || name.ends_with(".interface") {
+            for (_, ty) in &mut typed {
+                self.env.field_levels(ty, &vars);
+            }
             for (_, fields) in &mut ctors {
                 for (_, ty) in fields {
                     self.env.field_levels(ty, &vars);
                 }
             }
         }
+        let result_level = if name.ends_with(".interface") && !levels.is_empty() {
+            levels.iter().cloned().reduce(Level::join)
+        } else {
+            None
+        };
         let params: Vec<String> = typed.iter().map(|(p, _)| p.clone()).collect();
         let params = &params[..];
         // a parameter over the large types makes what it holds large
@@ -4827,7 +4853,9 @@ impl Types<'_> {
             name: name.to_string(),
             params: params.len() as u32,
             r#type: over_params(Term::Sort {
-                level: if levels.is_empty() {
+                level: if let Some(u) = result_level {
+                    if level == 2 { u.join(Level::Num(2)) } else { u }
+                } else if levels.is_empty() {
                     level.into()
                 } else {
                     self.env.level_of(&t_::at_levels(name, levels.clone()))
@@ -5017,7 +5045,7 @@ pub(super) fn project_field(
     let level = if proofs.get(at).copied().unwrap_or(false) {
         0
     } else {
-        1 + u32::from(env.large(ty))
+        1 + u32::from(env.large(&subst_under(ty, &under(0))))
     };
     t_::apps(
         env.adt_const(path, &format!("{path}.rec"), args, Some(level)),
@@ -5055,8 +5083,10 @@ impl super::Interface {
             let whole = (self.name.as_str(), &self.params[..]);
             project_field(env, whole, &self.members, &laws, args, at, w)
         };
-        if args.len() != self.params.len() {
-            return of(args, w);
+        if args.len() != self.params.len() || !env.adt_slots(&self.name).is_empty() {
+            let mut t = of(args, w);
+            env.field_levels(&mut t, &[]);
+            return t;
         }
         const WITNESS: &str = "$witness";
         let made = (self.projections.0)
@@ -8769,17 +8799,32 @@ impl Types<'_> {
         // Opening a wrapper may replace a type argument by a record.
         // Recompute the inner call's levels from that new prefix.
         if let Some((name, levels, args)) = spine(term) {
-            let slots = self.env.function_slots(name);
+            let path = name
+                .strip_suffix(".rec")
+                .or_else(|| name.strip_suffix(".mk"))
+                .unwrap_or(name);
+            let slots = if path.ends_with(".interface") {
+                self.env.adt_slots(path)
+            } else {
+                self.env.function_slots(name).to_vec()
+            };
             if !slots.is_empty()
                 && slots
                     .iter()
                     .any(|&i| args.get(i).is_some_and(|a| self.env.large(a)))
             {
                 let mut raised = levels.to_vec();
-                for (u, &i) in raised.iter_mut().zip(slots) {
+                for (u, &i) in raised.iter_mut().zip(&slots) {
                     if args.get(i).is_some_and(|a| self.env.large(a)) {
                         *u = 2.into();
                     }
+                }
+                if name.ends_with(".interface.rec")
+                    && raised.last() != Some(&0.into())
+                    && let Some(T::Lam { body, .. }) =
+                        args.iter().copied().find(|t| matches!(t, T::Lam { .. }))
+                {
+                    *raised.last_mut().unwrap() = self.env.level_of(body);
                 }
                 *term = t_::apps(t_::at_levels(name, raised), args.into_iter().cloned());
             }
@@ -8798,11 +8843,7 @@ impl Types<'_> {
                 let mut receiver = args[n + 2].clone();
                 settled &= self.specialize_scoped(&mut receiver, fuel - 1, &mut None)?;
                 if let Some((ctor, _, fields)) = spine(&receiver)
-                    && ctor
-                        .strip_prefix("$semantic.")
-                        .unwrap_or(ctor)
-                        .strip_suffix(".mk")
-                        == Some(iface.name.as_str())
+                    && ctor.strip_suffix(".mk") == Some(iface.name.as_str())
                     && fields.len() == n + iface.members.len()
                 {
                     let mut arm = args[n + 1];
@@ -8822,24 +8863,6 @@ impl Types<'_> {
                         return Ok(self.specialize_scoped(term, fuel - 1, site)? && settled);
                     }
                 }
-            }
-            // a member read from evidence not yet known, of a trait over the
-            // carrier: the trait's instance there
-            if let Some(base) = name.strip_suffix(".interface.rec")
-                && self.env.semantic_traits.contains(base)
-                && let Some(iface) = self.env.interfaces.get(base)
-                && args
-                    .iter()
-                    .take(iface.params.len())
-                    .any(|a| self.env.large(a))
-            {
-                let result = matches!(args.get(iface.params.len()),
-                    Some(T::Lam { body, .. }) if self.env.large(body));
-                let level = 1 + u32::from(result);
-                let head = t_::c(&format!("$semantic.{name}"), &[level]);
-                *term = t_::apps(head, args.into_iter().cloned());
-                rename_interface(term, &iface.name);
-                return Ok(settled);
             }
             if self.env.function_slots(name).is_empty()
                 && args.iter().any(|a| self.env.large(a))
@@ -8978,18 +9001,24 @@ impl Types<'_> {
         })
     }
 
-    fn scoped_level(&self, ty: &c::TmTree) -> proverb_core::proof_kernel::Level {
-        let own = self.d.path_of(self.d.path);
-        let mut vars = vec![];
-        if let Some(sig) = self.env.type_levels.get(own) {
-            for (j, &i) in sig.function_slots.iter().enumerate() {
-                vars.push((
-                    sig.params[i].0.clone(),
+    fn level_binders(&self) -> Vec<(String, proverb_core::proof_kernel::Level)> {
+        self.env
+            .type_levels
+            .get(self.d.path_of(self.d.path))
+            .into_iter()
+            .flat_map(|sig| &sig.level_binders)
+            .enumerate()
+            .map(|(j, n)| {
+                (
+                    n.clone(),
                     proverb_core::proof_kernel::Level::param(j as u32),
-                ));
-            }
-        }
-        self.env.level_under(ty, &vars)
+                )
+            })
+            .collect()
+    }
+
+    fn scoped_level(&self, ty: &c::TmTree) -> proverb_core::proof_kernel::Level {
+        self.env.level_under(ty, &self.level_binders())
     }
 
     fn logical_constant(&self, path: &str, args: &[c::TmTree]) -> c::TmTree {
@@ -9832,11 +9861,24 @@ impl Types<'_> {
                 args.extend(iface.super_dicts_at(self.env, &q.name));
                 out.push((
                     k::dict_name(&q.name, &k::slot_trait(&self.core_name(tr), index)),
-                    t_::apps(t_::c(&iface.name, &[]), args),
+                    t_::apps(
+                        self.env.adt_const(&iface.name, &iface.name, &args, None),
+                        args,
+                    ),
                 ));
             }
         }
         out.extend(self.where_binders(node)?);
+        let vars = self.level_binders();
+        if !vars.is_empty() {
+            for (x, ty) in &mut out {
+                if let Some((_, u)) = vars.iter().find(|(n, _)| n == x) {
+                    *ty = c::TmTree::Sort { u: u.clone() };
+                } else {
+                    self.env.field_levels(ty, &vars);
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -12116,20 +12158,6 @@ fn declarable_models(models: &[&super::LogicalAdt], omitted: &BTreeSet<String>) 
     pending.into_iter().map(|n| n == 0).collect()
 }
 
-/// `interface`'s own name, where the motive of a read of one of its
-/// members gives the type of the evidence, as its large instance's.
-fn rename_interface(term: &mut c::TmTree, interface: &str) {
-    use c::TmTree as T;
-    match term {
-        T::Const { name, .. } if name == interface => *name = format!("$semantic.{name}"),
-        T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
-            rename_interface(Arc::make_mut(f), interface);
-            rename_interface(Arc::make_mut(a), interface);
-        }
-        _ => {}
-    }
-}
-
 /// What [`Types::opened`] makes of a call of a generic helper. `settled`
 /// is as in [`Types::specialize_scoped`].
 enum Opened {
@@ -12152,26 +12180,63 @@ impl super::Env {
 
     /// Positions of the arguments giving a logical inductive's
     /// level parameters. A constant parameter has no level argument.
-    fn adt_slots(&self, path: &str) -> Vec<usize> {
+    pub(super) fn adt_slots(&self, path: &str) -> Vec<usize> {
         if path == "List" {
             return vec![0];
         }
-        if !self.logical_adts.contains_key(path) || self.bound.contains_key(path) {
-            return vec![];
+        if path == "Charter.interface" {
+            return vec![0];
         }
-        self.type_levels
-            .get(path)
-            .into_iter()
-            .flat_map(|s| &s.params)
-            .enumerate()
-            .filter_map(|(i, (_, m))| m.then_some(i))
-            .collect()
+        if let Some(tr) = path.strip_suffix(".interface") {
+            if self.bound.contains_key(tr) {
+                return vec![];
+            }
+            let Some(iface) = self.interfaces.get(tr) else {
+                return vec![];
+            };
+            let Some(sig) = self.type_levels.get(tr) else {
+                return vec![];
+            };
+            let mut slots: Vec<_> = sig
+                .params
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (_, m))| (i > 0 && *m).then_some(i))
+                .collect();
+            for (i, n) in iface.assocs.iter().enumerate() {
+                let marked = if let Some((s, a)) = super::super_assoc(n) {
+                    self.type_levels
+                        .get(s)
+                        .is_some_and(|t| t.assocs.contains(a))
+                } else {
+                    sig.assocs.contains(n)
+                };
+                if marked
+                    && !iface
+                        .families
+                        .contains_key(&iface.params[sig.params.len() + i])
+                {
+                    slots.push(sig.params.len() + i);
+                }
+            }
+            slots
+        } else if !self.logical_adts.contains_key(path) || self.bound.contains_key(path) {
+            vec![]
+        } else {
+            self.type_levels
+                .get(path)
+                .into_iter()
+                .flat_map(|s| &s.params)
+                .enumerate()
+                .filter_map(|(i, (_, m))| m.then_some(i))
+                .collect()
+        }
     }
 
     /// A field's type was read before the enclosing inductive's binders
     /// were closed. At each nested application put in the levels of its
     /// arguments in that same scope, from the inside out.
-    fn field_levels(
+    pub(super) fn field_levels(
         &self,
         ty: &mut c::TmTree,
         vars: &[(String, proverb_core::proof_kernel::Level)],
@@ -12187,16 +12252,45 @@ impl super::Env {
                     head = Arc::make_mut(f);
                 }
                 if let T::Const { name, levels } = head {
-                    let slots = self.adt_slots(name);
+                    let path = name
+                        .strip_suffix(".rec")
+                        .or_else(|| name.strip_suffix(".mk"))
+                        .unwrap_or(name);
+                    let slots = if name == "Eq" || name == "Eq.refl" {
+                        vec![0]
+                    } else {
+                        self.adt_slots(path)
+                    };
                     if !slots.is_empty() {
                         args.reverse();
+                        let motive = if name.ends_with(".rec") {
+                            let mut result = levels.last().cloned();
+                            if path.ends_with(".interface") && result != Some(0.into()) {
+                                if let Some(c::TmTree::Lam { body, .. }) =
+                                    args.iter().find_map(|v| {
+                                        matches!(&**v, c::TmTree::Lam { .. }).then_some(&**v)
+                                    })
+                                {
+                                    result = Some(self.level_under(body, vars));
+                                }
+                            }
+                            result
+                        } else {
+                            None
+                        };
                         *levels = slots
                             .into_iter()
                             .filter_map(|i| args.get(i))
                             .map(|a| self.level_under(a, vars))
+                            .chain(motive)
                             .collect();
                     }
                 }
+            }
+            T::LetE { ty, value, body } => {
+                self.field_levels(Arc::make_mut(ty), vars);
+                self.field_levels(Arc::make_mut(value), vars);
+                self.field_levels(Arc::make_mut(body), vars);
             }
             T::Pi { domain, body } | T::Lam { domain, body } => {
                 self.field_levels(Arc::make_mut(domain), vars);
@@ -12281,6 +12375,9 @@ impl super::Env {
                 }
             }
             c::TmTree::Const { name, levels } => {
+                if name.ends_with(".interface") && !levels.is_empty() {
+                    return levels.iter().cloned().reduce(Level::join).unwrap();
+                }
                 if name == "List"
                     && let [u] = levels.as_slice()
                 {

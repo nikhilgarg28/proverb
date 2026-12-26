@@ -112,7 +112,6 @@ said! {
         own_holders,
         large_types,
         semantic_access,
-        semantic_traits,
         decidable,
         unnamed,
     }
