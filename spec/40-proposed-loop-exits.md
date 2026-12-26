@@ -56,10 +56,9 @@ that leaves only an inner loop are not exits of it. At each exit, each
 entry is a hole (`logic.hole`) unless given explicitly:
 
 - the condition-false exit knows `!C` (unnamed, or `h` with
-  `while h: c`), the kept bindings, and the facts about places the loop
-  does not write (`core.check.loop`); facts from before the loop about a
-  place the loop writes are not known there. For a `for` loop it knows the
-  kept bindings and the facts about places the loop does not write.
+  `while h: c`), the kept bindings, and the facts from before the loop that
+  `elab.loop.writes` keeps there. For a `for` loop it knows the kept
+  bindings and those facts.
 - each `break` knows the facts at the `break`. A proof entry is a hole
   there, and a permission entry is found by exact type, as at a `return`
   (`fn.contract.return`). `break # (p, ..)` or `break # {h: p}` passes
@@ -243,7 +242,8 @@ let total = for i # (st) in &mut r {   // st: Range::step(r₀, Some(i), r)
 in the loop's `else` block (`ops.loop.gives`), unnamed or as `h` of
 `while h: c`. It is not known on an exit by `break`, nor after the loop,
 whether or not a `break` leaves it. After a loop, what is known is what
-its kept bindings carry and what its `gives` states (`ops.loop.gives`)."
+its kept bindings carry and what its `gives` states (`ops.loop.gives`), and
+the facts from before the loop that `elab.loop.writes` keeps."
 
 `syntax.expr`, revised: the grammar's loop rows read
 
