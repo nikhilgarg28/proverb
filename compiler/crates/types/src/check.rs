@@ -5802,6 +5802,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             });
             keys.push(key);
         }
+        let shared = keys.len() < components.len();
+        let named = keys.len();
         let mut one = |parts: Vec<Ty>| match *parts {
             [part] => part,
             _ => {
@@ -5821,9 +5823,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .child(K::UsingKey)
             .and_then(|k| k.children().find(|c| is_pattern(c.kind())))
         {
-            self.scope_key_names(pattern, &names);
-            let ty = self.key_type(key);
-            self.pattern(pattern, ty, Mode::Val);
+            let written = match pattern.kind() {
+                K::TuplePat => pattern.children().filter(|c| is_pattern(c.kind())).count(),
+                _ => named,
+            };
+            if shared && written > named {
+                self.report(
+                    Diagnostic::new(
+                        codes::MISMATCH,
+                        "the places that this `using` lends share one lifetime",
+                        pattern.span(),
+                        "a name for each place",
+                    )
+                    .help("write one name for all of them, as in `using<k>`"),
+                );
+                let ty = self.unknown();
+                self.pattern(pattern, ty, Mode::Val);
+            } else {
+                self.scope_key_names(pattern, &names);
+                let ty = self.key_type(key);
+                self.pattern(pattern, ty, Mode::Val);
+            }
         }
         if let Some(pattern) = statement.children().find(|c| is_pattern(c.kind())) {
             self.pattern(pattern, inside, Mode::Val);
@@ -9456,14 +9476,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !(items.iter()).any(|item| self.cx.reader.is_lang(interface, item)) {
             return false;
         }
-        self.report(
-            Diagnostic::new(
-                codes::SCOPE_CALLED,
+        let (message, label) = match member {
+            "enter" | "exit" => (
                 format!("{member} is called only by using"),
-                name.span(),
                 "a scope cannot be entered or exited directly",
-            )
-            .help(
+            ),
+            _ => (
+                format!("`{member}` is called only by `using`"),
+                "a lifetime lasts as long as its `using` block",
+            ),
+        };
+        self.report(
+            Diagnostic::new(codes::SCOPE_CALLED, message, name.span(), label).help(
                 "write `using place.lend() as r { ... }` to pair entry with cleanup on every exit",
             ),
         );
