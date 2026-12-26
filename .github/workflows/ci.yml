@@ -211,6 +211,7 @@ jobs:
           cargo xtask diff-proof --fuzz 2000
           cargo xtask diff-store --fuzz 2000
           cargo xtask diff-library
+          cargo xtask diff-instructions
           cargo xtask diff-programs
       - name: The compiler's lexer, parser, name resolution and type checking against their Lean references
         working-directory: ${{ steps.validation.outputs.root }}
