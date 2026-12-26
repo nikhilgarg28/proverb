@@ -1,0 +1,16 @@
+{
+  "question": "Is a write to a const parameter rejected?",
+  "spec": [
+    "types.param.const.value"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn set<const N: usize>() { N = 3; }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`N` is not a place"
+  }
+}

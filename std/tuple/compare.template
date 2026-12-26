@@ -15,8 +15,7 @@ logic fn at<T: TotalOrder + Copy>(
     a: T, b: T, same: Prop, r: ModelOf<Ordering>, c: ModelOf<Ordering>,
     h: @(compares<T>(a, b, same, r)), e: @(r === c)
 ) -> @(compares<T>(a, b, same, c)) {
-    rewrite c => r by sym(e);
-    h
+    subst(e, |k: ModelOf<Ordering>| compares<T>(a, b, same, k), h)
 }
 
 // A longer tuple is ordered as the pair of its prefix and its last
