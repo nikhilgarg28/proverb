@@ -11,8 +11,8 @@ Is [RFC 0160](../design/rfcs/0160-relaxed-steps-that-take.md) accepted? RFC 0134
 acquire if the claim "says nothing new". A thread that does so twice can race with another one. RFC 0160 asks instead
 that the step could take the same claim whatever deposit lay there.
 
-**Recommendation:** accept it. `Arc::clone` stays `Relaxed`, and the theorem that a checked program has no race is
-proved with the new clause. The alternative is to allow no such step at all, which makes `Arc::clone` slower on ARM.
+**Recommendation:** accept it. `Arc::clone` stays `Relaxed`, and with the new clause a theorem in the
+Lean model says that conflicting accesses are ordered. The RFC lists what the theorem assumes. The alternative is to allow no such step at all, which makes `Arc::clone` slower on ARM.
 
 ## Log
 

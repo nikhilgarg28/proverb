@@ -111,11 +111,12 @@ What the threads pass on this way needs an order:
 - If something is taken, the step is an acquire: `Acquire`, `AcqRel` or `SeqCst`, or a weaker one,
   where what is taken can be used, in a step or in a proof, only after a `fence` with one of these
   orders by the same thread.
-- What is taken needs no order if the same could be taken whatever lay there. That is so when, for
-  each value `v` and each deposit `d` with `brings(l, v, d)` that is valid together with `x`, the
-  Corp allows an exchange of `x` and `d` for what is kept, what is taken and a deposit that may lie
-  at `l`. At a location that is also used with `store`, that deposit has to be `d` itself. So
-  `Arc::clone`, which is lent one owner's claim and makes another one, is `Relaxed`.
+- A part of what is taken needs no order if the same part could be taken whatever lay there. That is
+  so when, for each value `v` and each deposit `d` with `brings(l, v, d)` that is valid together
+  with what is kept and what is sent, the Corp allows an exchange of these three for what is kept,
+  that part, and a deposit that may lie at `l`. A Corp says at which locations a `store` may be
+  used, and at such a location the deposit has to be `d` itself. So `Arc::clone`, which is lent one
+  owner's claim and makes another one, is `Relaxed`.
 - What goes from `d` straight to `d2` needs no order.
 
 A thread whose stake allows a plain write of `l` may use `l` with plain accesses. It takes and
