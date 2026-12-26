@@ -34,3 +34,17 @@ fn addresses(xs: &[u64], x: u64) -> u64
 }
 
 fn main() {}
+
+// `-n` is a number that wraps around, and has a form in as many bits
+fn below_zero() -> u64 {
+    asm x86_64 [rax = 0] {
+        mov(&mut rax, -1);
+        mov(&mut rax, -1u64);
+        mov8(&mut rax, -256);
+        mov8(&mut rax, -257);
+        mov(&mut rax, -0);
+        mov(&mut rax, -1u32);
+        lea(&mut rax, -1);
+        rax.get()
+    }
+}

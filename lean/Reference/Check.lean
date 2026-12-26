@@ -5005,8 +5005,19 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
       if held == .int "u64" && (whole || (← takesAddress t)) then return t
       expect g held (some t)
       return held
+    let number := if f.kind g == "PrefixExpr" && f.has g "Minus"
+      then (f.nodes g)[0]?.bind (f.child · "Int") else none
+    if let some tok := number then
+      if let .int name ← shallow t then
+        if !signed name && (suffix (f.text tok)).all (· == name) then
+          -- `-n` is `2^b - n`, for an `n` from 1 to `2^b`
+          record g t
+          let bits := (← read).w.pointerBits
+          if !(intValue (f.text tok)).any fun v => v != 0 && literalFits name (v - 1) false bits then
+            report "P0207" g
+          return t
     let operands := ["PathExpr", "Lit", "FieldExpr", "IndexExpr", "RefExpr", "LabelExpr"]
-    if !operands.contains (f.kind g) && !(← readsRegister g) then
+    if number.isNone && !operands.contains (f.kind g) && !(← readsRegister g) then
       asmOther g
       return ← expr g (some .unknown)
   if place.isSome then

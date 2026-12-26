@@ -12023,7 +12023,7 @@ fn an_asm_block_computes_with_parts_of_registers_and_addresses() {
     let w = Workspace::new();
     w.write(
         "main.prvb",
-        "use foundation::arch::x86_64::{lea, mov32, mov32_mem, mov8, mov8_mem, movzx8, add32, setb, cmp, shl_cl};
+        "use foundation::arch::x86_64::{add, lea, mov, mov32, mov32_mem, mov8, mov8_mem, movzx8, add32, setb, cmp, shl_cl};
 fn half(x: u64) -> (r: u32)
     gives(@(r === x % 4294967296))
 {
@@ -12104,6 +12104,26 @@ fn shifted(x: u64, n: u32) -> (r: u64, m: u32)
         (rax.get(), rcx.u32())
     }
 }
+fn less(x: u64) -> (r: u64)
+    needs(@(16 <= x))
+    gives(@(r + 16 === x))
+{
+    asm x86_64 [rax = x] {
+        add(&mut rax, -16);
+        rax.get()
+    }
+}
+fn ones() -> (r: (u64, u64, u32, u8))
+    gives(@(r === (18446744073709551615, 9223372036854775808, 4294967295, 0)))
+{
+    asm x86_64 [rcx = 7, rdx = 7] {
+        mov(&mut rax, -1);
+        mov(&mut rsi, -9223372036854775808);
+        mov32(&mut rdx, -1);
+        mov8(&mut rcx, -256);
+        (rax.get(), rsi.get(), rdx.u32(), rcx.u8())
+    }
+}
 fn main() -> u32 {
     if half(4294967303) != 7 { return 1; }
     if same(9) != 9 { return 2; }
@@ -12117,6 +12137,12 @@ fn main() -> u32 {
     let (r, m) = shifted(5, 3);
     if r != 40 { return 10; }
     if m != 3 { return 11; }
+    if less(50) != 34 { return 12; }
+    let (a, b, c, d) = ones();
+    if a != 18446744073709551615 { return 13; }
+    if b != 9223372036854775808 { return 14; }
+    if c != 4294967295 { return 15; }
+    if d != 0 { return 16; }
     42
 }
 ",

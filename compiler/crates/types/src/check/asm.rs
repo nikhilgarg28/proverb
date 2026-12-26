@@ -493,6 +493,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::MethodCall if self.read_of(a).is_some() => self.asm_read_operand(a, formal),
             K::PathExpr | K::Lit | K::FieldExpr | K::IndexExpr | K::RefExpr | K::LabelExpr => None,
+            K::PrefixExpr if let Some(tok) = negated(a) => self.asm_negative(a, tok, formal),
             _ => {
                 self.asm_other(a);
                 let t = self.check(a, None);
@@ -500,6 +501,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(formal)
             }
         }
+    }
+
+    /// `-n` as an input: for an unsigned type of `b` bits it is the number
+    /// `2^b - n` (`asm.operand`). `None`: the ordinary rules say it all.
+    fn asm_negative(&mut self, a: Node<'r>, tok: Node<'r>, formal: Ty) -> Option<Ty> {
+        let Kind::Int(int) = self.kind(formal) else {
+            return None;
+        };
+        let (n, suffix) = super::integer_literal(tok.text(self.text))?;
+        if int.signed() || suffix.is_some_and(|s| s != super::Suffix::Int(int)) {
+            return None;
+        }
+        self.exprs.push((a.index(), formal));
+        // `2^b - n`, for an `n` from 1 to `2^b`
+        let most = int.max(self.cx.sigs.target);
+        if !n.is_some_and(|n| n != 0 && n - 1 <= most) {
+            let (shown, bits) = (self.show(formal), int.bits(self.cx.sigs.target));
+            self.report(
+                Diagnostic::new(
+                    codes::LITERAL_RANGE,
+                    format!("`{}` has no form as a `{shown}`", a.text(self.text)),
+                    a.span(),
+                    format!("out of the range of `{shown}`"),
+                )
+                .note(format!(
+                    "as an input of an instruction, `-n` is the `{shown}` that is 2^{bits} - n, for an `n` from 1 to 2^{bits}"
+                )),
+            );
+        }
+        Some(formal)
     }
 
     /// `r.u32()` as an input: a read of another integer type than the
@@ -734,4 +765,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             _ => false,
         }
     }
+}
+
+/// The number that a `-` stands before, in `-16`.
+fn negated(e: Node<'_>) -> Option<Node<'_>> {
+    e.child(K::Minus)?;
+    first_expr(e)?.child(K::Int)
 }

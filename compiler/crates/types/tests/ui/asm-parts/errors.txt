@@ -42,3 +42,49 @@ error[P0200]: expected `Address`, found `{integer}`
 229 | fn lea<D: General>(d: &mut Gpr<D>, a: Address)
     |                                       ------- the parameter `a` is `Address`
 
+error[P0207]: `-257` has no form as a `u8`
+  --> app/main.prvb:44:24
+   |
+44 |         mov8(&mut rax, -257);
+   |                        ^^^^ out of the range of `u8`
+   |
+   = as an input of an instruction, `-n` is the `u8` that is 2^8 - n, for an `n` from 1 to 2^8
+
+error[P0207]: `-0` has no form as a `u64`
+  --> app/main.prvb:45:23
+   |
+45 |         mov(&mut rax, -0);
+   |                       ^^ out of the range of `u64`
+   |
+   = as an input of an instruction, `-n` is the `u64` that is 2^64 - n, for an `n` from 1 to 2^64
+
+error[P0200]: expected `u64`, found `u32`
+   --> app/main.prvb:46:23
+    |
+ 46 |         mov(&mut rax, -1u32);
+    |                       ^^^^^ this is `u32`
+   ::: foundation/arch/x86_64.prvb:193:39
+    |
+193 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
+    |                                       --- the parameter `s` is `u64`
+help: convert it with `as u64`; every `u32` is a `u64`
+    |
+ 46 |         mov(&mut rax, (-1u32) as u64);
+
+error[P0206]: `-` is not defined for the unsigned type `u32`
+  --> app/main.prvb:46:23
+   |
+46 |         mov(&mut rax, -1u32);
+   |                       ^ negation of an unsigned value
+help: use a signed type, or subtract from a larger value
+
+error[P0200]: expected `Address`, found `{integer}`
+   --> app/main.prvb:47:23
+    |
+ 47 |         lea(&mut rax, -1);
+    |                       ^^ this is `{integer}`
+   ::: foundation/arch/x86_64.prvb:229:39
+    |
+229 | fn lea<D: General>(d: &mut Gpr<D>, a: Address)
+    |                                       ------- the parameter `a` is `Address`
+

@@ -5184,6 +5184,15 @@ impl<'a> Emit<'a> {
         if operand.kind() != K::Lit || self.body.exprs.contains_key(&operand.index()) {
             return None;
         }
+        // an input of an instruction, `2^b - n` (`asm.operand`)
+        if !self.logic
+            && let Kind::Int(int) = self.view.kind(*self.body.exprs.get(&n.index())?)
+            && !int.signed()
+            && let Some((n, _)) = crate::check::int_value(tok.text(self.text))
+        {
+            let number = n.wrapping_neg() & int.max(self.sigs.target);
+            return Some(Ok(t::Lit::Int(number.to_string())));
+        }
         Some(self.lit_token(operand, tok, true))
     }
 
