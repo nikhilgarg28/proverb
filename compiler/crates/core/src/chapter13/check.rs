@@ -9334,11 +9334,6 @@ impl Session {
             names::body(body.name(), &body.read()).ok()?;
         }
         let consts = super::consts::Consts::of(p);
-        for (&i, &new) in &checks {
-            if new || !retyped.is_empty() {
-                consts.body(&k.functions().ordinary_job(i)).ok()?;
-            }
-        }
         let mut proved = 0;
         for &(i, body) in &functions {
             let (name, sig) = &p.fns[i];
@@ -9563,7 +9558,7 @@ fn check_program_bodies(
         jobs: mut bodies,
     } = function_bodies(p, base)?;
     names::none_reserved(&functions, p, base, threads)?;
-    super::consts::consts_ok(&functions, st, p, base, threads)?;
+    super::consts::consts_ok(st, p, base)?;
     let given = p;
     let p = &*super::any::prepare_types(
         &functions,
@@ -9841,6 +9836,7 @@ fn check_job(
     body: &Stmt,
     filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
+    super::consts::Consts::of(k.program).body(&sig.type_params, body)?;
     k.checking(name);
     let result = check_recorded(k, st, sig, body, filling);
     let (signatures, ran) = k.take_reads();

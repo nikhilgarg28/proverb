@@ -1033,6 +1033,10 @@ fn pi(domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     }
 }
 
+/// The terms of a declaration's type arguments ([`Types::type_arg_terms`]).
+/// One type is the argument of many calls, and of many types.
+pub(super) type ArgumentTerms = RefCell<proverb_core::intern::FxMap<t::TyId, [c::TmTree; 5]>>;
+
 impl Types<'_> {
     /// The type parameter whose bound meets a bound at `ty`: `ty` itself,
     /// or the parameter whose model `<a as Model>::M` is, since a bound
@@ -4096,6 +4100,7 @@ impl Types<'_> {
                 let locals = super::assoc_locals(i, a);
                 let over = Types {
                     locals: Some(&locals),
+                    arguments: None,
                     ..*self
                 };
                 let mut family = over.image(node, a.value)?;
@@ -12403,8 +12408,18 @@ impl Types<'_> {
     /// (`Kernel.typeVarTerms`). The last has unknown parts where it is not
     /// known ([`super::exact::known`]): few callees take it.
     pub(super) fn type_arg_terms(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 5]> {
+        if let Some(known) = self
+            .arguments
+            .and_then(|kept| kept.borrow().get(&a).cloned())
+        {
+            return Ok(known);
+        }
         let [snapshot, model, reader, layout] = self.type_arg_values(node, a)?;
-        Ok([snapshot, model, reader, layout, self.exact_type(node, a)])
+        let terms = [snapshot, model, reader, layout, self.exact_type(node, a)];
+        if let Some(kept) = self.arguments {
+            kept.borrow_mut().insert(a, terms.clone());
+        }
+        Ok(terms)
     }
 
     /// The first four of [`Self::type_arg_terms`]. A logic fn's own type

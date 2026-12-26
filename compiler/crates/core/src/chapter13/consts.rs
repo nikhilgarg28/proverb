@@ -4,7 +4,6 @@
 
 use super::check::Chk;
 use super::error::{CoreError, Rule};
-use super::functions::{Body, Functions};
 use super::kernel::{lead, usize_max};
 use super::lookup::declared;
 use super::naming::Table;
@@ -317,10 +316,10 @@ impl<'p> Consts<'p> {
         self.declaration(name, &sig.type_params, sig.signature_types())
     }
 
-    pub fn body(&self, job: &Body<'_>) -> Chk<()> {
-        let scope = &job.sig.type_params;
+    /// The body of a function with the type parameters `scope`.
+    pub fn body(&self, scope: &[TyParam], body: &Stmt) -> Chk<()> {
         let mut ok = true;
-        written(&job.body.read(), &mut |w| {
+        written(body, &mut |w| {
             ok = ok
                 && match w {
                     Written::Ty(Ty::Const { arg }) | Written::Const(arg) => self.arg(scope, arg),
@@ -329,7 +328,7 @@ impl<'p> Consts<'p> {
         });
         match ok {
             true => Ok(()),
-            false => Err(misplaced().in_decl(job.name)),
+            false => Err(misplaced()),
         }
     }
 }
@@ -344,16 +343,11 @@ fn misplaced() -> CoreError {
     )
 }
 
-/// `core.check.const` for every type the program writes after those of the
-/// checked library `base` it extends. A const parameter has no bounds and no
-/// marks, and a trait's member takes none.
-pub(super) fn consts_ok(
-    functions: &Functions<'_>,
-    st: &mut Store,
-    p: &Program,
-    base: Option<&Program>,
-    threads: usize,
-) -> Chk<()> {
+/// `core.check.const` for every type that the declarations of the program
+/// write, after those of the checked library `base` it extends. A const
+/// parameter has no bounds and no marks, and a trait's member takes none.
+/// What a body writes is checked with the body ([`Consts::body`]).
+pub(super) fn consts_ok(st: &mut Store, p: &Program, base: Option<&Program>) -> Chk<()> {
     let consts = Consts::of(p);
     let after = |n: fn(&Program) -> usize| base.map_or(0, n);
     for (table, rows) in [
@@ -372,6 +366,5 @@ pub(super) fn consts_ok(
     for (name, sig) in sigs {
         consts.signature(name, sig)?;
     }
-    let jobs: Vec<_> = functions.jobs(base).filter(|job| !job.checked).collect();
-    proverb_work::try_for_each_index(jobs.len(), threads, |i| consts.body(&jobs[i]))
+    Ok(())
 }
