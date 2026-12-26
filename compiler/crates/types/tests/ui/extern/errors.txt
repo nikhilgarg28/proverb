@@ -91,7 +91,7 @@ error[P0222]: `MissingInnerOptIn` cannot have an extern interface
    |               ^^^^^^^^^^^^^^^^^ field `inner`: `Ordinary` cannot cross to foreign code by value: it is not declared `extern`
    |
    = extern type declarations are validated even when private or unused
-help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
+help: remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values
 
 error[P0222]: `Empty` cannot have an extern interface
   --> rejected/main.prvb:13:15
@@ -100,16 +100,16 @@ error[P0222]: `Empty` cannot have an extern interface
    |               ^^^^^ empty extern layouts are not supported yet
    |
    = extern type declarations are validated even when private or unused
-help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
+help: remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values
 
 error[P0222]: `NonCopy` cannot have an extern interface
   --> rejected/main.prvb:14:15
    |
 14 | extern struct NonCopy { x: u32 }
-   |               ^^^^^^^ extern structs must be Copy and Discard
+   |               ^^^^^^^ extern types must be Copy and Discard
    |
    = extern type declarations are validated even when private or unused
-help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
+help: remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values
 
 error[P0222]: `Generic` cannot have an extern interface
   --> rejected/main.prvb:16:15
@@ -118,25 +118,25 @@ error[P0222]: `Generic` cannot have an extern interface
    |               ^^^^^^^ extern types cannot be generic or logical
    |
    = extern type declarations are validated even when private or unused
-help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
+help: remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values
 
 error[P0222]: `Choice` cannot have an extern interface
   --> rejected/main.prvb:18:13
    |
 18 | extern enum Choice { A, B }
-   |             ^^^^^^ extern enum and union representations are not supported yet
+   |             ^^^^^^ an `extern enum` names the type of its tag with `repr`, as in `#[repr(u8)]`
    |
    = extern type declarations are validated even when private or unused
-help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
+help: remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values
 
 error[P0222]: `Slot` cannot have an extern interface
   --> rejected/main.prvb:20:14
    |
 20 | extern union Slot { A(u32), B(bool) }
-   |              ^^^^ extern enum and union representations are not supported yet
+   |              ^^^^ a union has no form that crosses
    |
    = extern type declarations are validated even when private or unused
-help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
+help: remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values
 
 error[P0222]: `BadAlias` cannot have an extern interface
   --> rejected/main.prvb:21:13
@@ -145,7 +145,7 @@ error[P0222]: `BadAlias` cannot have an extern interface
    |             ^^^^^^^^ `(u32, bool)` cannot cross to foreign code
    |
    = extern type declarations are validated even when private or unused
-help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
+help: remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values
 
 error[P0222]: `OrdinaryAlias` cannot have an extern interface
   --> rejected/main.prvb:22:13
@@ -154,7 +154,7 @@ error[P0222]: `OrdinaryAlias` cannot have an extern interface
    |             ^^^^^^^^^^^^^ `Ordinary` cannot cross to foreign code by value: it is not declared `extern`
    |
    = extern type declarations are validated even when private or unused
-help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
+help: remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values
 
 error[P0222]: `GenericAlias` cannot have an extern interface
   --> rejected/main.prvb:23:13
@@ -163,7 +163,7 @@ error[P0222]: `GenericAlias` cannot have an extern interface
    |             ^^^^^^^^^^^^ extern aliases cannot be generic
    |
    = extern type declarations are validated even when private or unused
-help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
+help: remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values
 
 error[P0222]: `Fact` cannot have an extern interface
   --> rejected/main.prvb:24:13
@@ -172,7 +172,7 @@ error[P0222]: `Fact` cannot have an extern interface
    |             ^^^^ logical declarations have no extern value representation
    |
    = extern type declarations are validated even when private or unused
-help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
+help: remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values
 
 error[P0221]: `wide` cannot have an extern interface
   --> rejected/main.prvb:28:19

@@ -2171,7 +2171,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return Some(ty);
         };
         self.diags.push((self.file, diag));
-        None
+        // the declaration has a tag, so nothing else reports that it has none
+        foreign.then_some(ty)
     }
 
     pub(crate) fn logical_argument(&mut self, arg: Node<'r>) -> Ty {
