@@ -6360,6 +6360,15 @@ partial def holeTypeHasError : Ty → Bool
   | .any bs body => bs.any holeTypeHasError || holeTypeHasError body
   | _ => false
 
+/-- The parts of a type that inference left open (`gen.infer.known`). -/
+partial def openParts : Ty → List Nat
+  | .var i => [i]
+  | .tuple ts | .adt _ ts => ts.flatMap openParts
+  | .slice t | .ptr t | .snap t | .lent t _ => openParts t
+  | .array a b | .arrow a b => openParts a ++ openParts b
+  | .fnPtr ps r _ => ps.flatMap openParts ++ openParts r
+  | _ => []
+
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
 def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : B Unit := do
@@ -6445,9 +6454,37 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
         report "P0207" n
   for (c, callee, selected) in (← get).unfolds do unfoldAccess w s c callee selected
   anyWitnesses w
+  -- the open types already reported, or left to elaboration, which reads a
+  -- logical argument, and any argument of a logic call, from the proofs
+  -- given (`gen.infer.known`)
+  let mut openKnown : List Nat := []
+  for (_, callee, arguments) in (← get).requirements do
+    for (g, t) in callee.generics.toList.zip arguments.toList do
+      if callee.logic || g.kind == .logical then
+        openKnown := openParts (← zonk t) ++ openKnown
+  -- another error may be the reason a type is open
+  let incomplete := !(← get).errorNodes.isEmpty
+  -- a variable's own type says more than a later call that needs it
+  if !s.logic && !incomplete then
+    let sorted := (← get).locals.toList.mergeSort (·.1 ≤ ·.1)
+    for (d, l) in sorted do
+      let t ← resolvedType l.ty
+      if t matches .var _ then continue
+      let open_ := openParts t
+      if open_.any (!openKnown.contains ·) then report "P0334" d
+      openKnown := open_ ++ openKnown
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
     let actual ← arguments.mapM zonk
+    if !callee.logic && !s.logic then
+      let open_ := (callee.generics.toList.zip actual.toList).filterMap fun (g, t) =>
+        match t with
+        | .var i => if g.kind == .type then some i else none
+        | _ => none
+      if !open_.isEmpty then
+        if !incomplete && open_.any (!openKnown.contains ·) then report "P0334" n
+        openKnown := open_ ++ openKnown
+        continue
     closedArguments n callee actual
     if !callee.logic && actual.any (fun t => (heldObject w false t).isSome) then
       report "P0263" n
@@ -6830,7 +6867,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0263", "P0333", "P0332", "P0331", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0288", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0334", "P0331", "P0332", "P0263", "P0333", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

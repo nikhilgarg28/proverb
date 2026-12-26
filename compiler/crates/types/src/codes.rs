@@ -119,6 +119,8 @@ pub const HOLE_NOT_PROOF: Code = Code(270);
 /// RFC 0088 `logic.call.infer`: a logic call's parameter that nothing
 /// determines, in a logic body
 pub const UNDETERMINED_PARAMETER: Code = Code(281);
+/// `gen.infer.known`: a type that nothing in the function fixes
+pub const UNDETERMINED_TYPE: Code = Code(334);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
@@ -220,6 +222,7 @@ pub const ALL: &[Code] = &[
     TUPLE_NAMES_CHANGEABLE,
     HOLE_NOT_PROOF,
     UNDETERMINED_PARAMETER,
+    UNDETERMINED_TYPE,
     DROP_HEAD,
     INVALID_AMBIENT,
     ENDLESS_SEARCH,
