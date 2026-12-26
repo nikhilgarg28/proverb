@@ -8026,6 +8026,7 @@ impl Types<'_> {
                     _ => value,
                 }
             }
+            K::Constant(value) => part(value)?,
             K::Static(x) => match self.static_at(*x).and_then(|s| s.value.clone()) {
                 Some(value) => value,
                 None => return unsupported(e.node, "a static of this type in logic"),
@@ -8140,6 +8141,7 @@ impl Types<'_> {
             | K::Array(_)
             | K::Repeat { .. }
             | K::Handle(_)
+            | K::Constant(_)
             | K::Static(_) => self.value(e, &mut |part| self.snapshot(part, s)),
             _ => unsupported(e.node, "the model of this expression"),
         }

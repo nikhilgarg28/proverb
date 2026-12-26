@@ -833,6 +833,10 @@ pub enum ExprKind {
     /// to the static this names, or to the constant that it writes out. The
     /// value of a handle to a slice is an array.
     Handle(Box<Expr>),
+    /// The place in the compiled program of the constant that this writes
+    /// out, where a part of it is read or it is lent (`const.use`). It is
+    /// never written.
+    Constant(Box<Expr>),
     /// A function item as a value, with its arguments.
     FnItem(Callee),
     /// A struct or tuple field; a tuple's fields are `0`, `1`, ..

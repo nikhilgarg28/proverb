@@ -16869,6 +16869,9 @@ impl<'a> Body<'a> {
             K::Static(p) => Ok(c::Place::Stat {
                 x: self.tys.path(*p),
             }),
+            K::Constant(value) => Ok(c::Place::Stat {
+                x: self.tys.placed(self.st, value, &mut self.constants)?,
+            }),
             K::Field { base, field } => Ok(c::Place::Field {
                 p: Box::new(self.place_from(base)?),
                 f: field.clone(),
@@ -19608,7 +19611,7 @@ impl<'a> Body<'a> {
                     self.split_value_gives(e, call, &values)?
                 }
             }
-            K::Local(_) | K::Field { .. } | K::Static(_) => {
+            K::Local(_) | K::Field { .. } | K::Static(_) | K::Constant(_) => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
@@ -20069,6 +20072,7 @@ impl<'a> Body<'a> {
             | K::Field { .. }
             | K::Deref(_)
             | K::Static(_)
+            | K::Constant(_)
             | K::Lit(t::Lit::Str(_)) => (self.place(scrutinee)?, false),
             // A slice borrow is a place. Hold evaluates both endpoints
             // when it creates the slice, before either local can change.

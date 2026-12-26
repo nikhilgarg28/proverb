@@ -3320,10 +3320,77 @@ impl<'a> Emit<'a> {
         } else {
             a
         };
-        if self.place_expr(inner) {
-            self.expr(inner)
-        } else {
-            self.value(inner)
+        match self.read_place(inner)? {
+            Some(place) => Ok(place),
+            None => self.value(inner),
+        }
+    }
+
+    /// The place that an index, a range, a length or a shared borrow reads:
+    /// `n`, or, where `n` is a constant or a part of one, its place in the
+    /// compiled program, so that reading one element of a table does not
+    /// copy the table (`const.use`). `None` where `n` is another value.
+    fn read_place(&mut self, n: Node<'a>) -> R<Option<t::Expr>> {
+        if self.place_expr(n) {
+            return self.expr(n).map(Some);
+        }
+        self.constant_place(n)
+    }
+
+    fn constant_place(&mut self, n: Node<'a>) -> R<Option<t::Expr>> {
+        let kind = match n.kind() {
+            K::ParenExpr => {
+                return match n.children().find(|c| !c.is_token()) {
+                    Some(inner) => self.constant_place(inner),
+                    None => Ok(None),
+                };
+            }
+            K::PathExpr if self.names_constant(n) => {
+                let value = self.expr(n)?;
+                // a number is no table, and a constant with parts that this
+                // module does not see is made by a call
+                if matches!(value.kind, t::ExprKind::Lit(_) | t::ExprKind::Call { .. }) {
+                    return Ok(None);
+                }
+                t::ExprKind::Constant(Box::new(value))
+            }
+            K::FieldExpr => {
+                let (base, field) = self.field_step(n)?;
+                let Some(base) = self.constant_place(base)? else {
+                    return Ok(None);
+                };
+                t::ExprKind::Field {
+                    base: Box::new(base),
+                    field,
+                }
+            }
+            _ => return Ok(None),
+        };
+        let ty = self.expr_ty(n)?;
+        Ok(Some(self.node_expr(n, ty, kind)))
+    }
+
+    /// Whether `n` is a constant, or a field of one.
+    fn part_of_constant(&self, n: Node<'_>) -> bool {
+        match n.kind() {
+            K::PathExpr => self.names_constant(n),
+            K::FieldExpr | K::ParenExpr => {
+                self.base(n).is_some_and(|base| self.part_of_constant(base))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the path `n` names a constant: an item, or an
+    /// implementation's.
+    fn names_constant(&self, n: Node<'_>) -> bool {
+        match self.variant_def(n) {
+            Some(Def::Item(id)) => self.resolved.world.item(id).kind == ItemKind::Const,
+            Some(Def::Member) => {
+                let reader = crate::items::Reader::new(self.resolved);
+                crate::items::path_const(&reader, self.sigs, self.file, n, self.owner).is_some()
+            }
+            _ => false,
         }
     }
 
@@ -4686,7 +4753,12 @@ impl<'a> Emit<'a> {
                     if self.resolved.world.item(id).kind == ItemKind::Static)
             }
             K::MethodCall if let Some(base) = self.element_base(n) => self.place_expr(base),
-            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::ByExpr => {
+            // an element of a constant is read in place, and a whole
+            // constant or a field of one is a value
+            K::IndexExpr => self
+                .base(n)
+                .is_some_and(|base| self.place_expr(base) || self.part_of_constant(base)),
+            K::FieldExpr | K::ParenExpr | K::ByExpr => {
                 self.base(n).is_some_and(|base| self.place_expr(base))
             }
             // an accessor's result is a place (`fn.accessor`)
@@ -7820,11 +7892,11 @@ impl<'a> Emit<'a> {
         if !base_ty.is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))) {
             return unsupported(n, "an index of a value that is not an array or slice");
         }
-        if !self.place_expr(base) {
+        let Some(base) = self.read_place(base)? else {
             return unsupported(n, "an index of a value that is not a place");
-        }
+        };
         Ok(t::ExprKind::Index {
-            base: Box::new(self.expr(base)?),
+            base: Box::new(base),
             index: Box::new(self.value(index)?),
             via,
             proof: None,
@@ -7839,11 +7911,11 @@ impl<'a> Emit<'a> {
         if !base_ty.is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))) {
             return unsupported(n, "a range of a value that is not an array or slice");
         }
-        if !self.place_expr(base) {
-            return unsupported(n, "a range of a value that is not a place");
-        }
         let (start, end) = range_ends(range)?;
-        let base = Box::new(self.expr(base)?);
+        let Some(base) = self.read_place(base)? else {
+            return unsupported(n, "a range of a value that is not a place");
+        };
+        let base = Box::new(base);
         let start = start.map(|e| self.value(e).map(Box::new)).transpose()?;
         let mut end = end.map(|e| self.value(e)).transpose()?;
         if range.child(K::DotDotEq).is_some() {
@@ -7879,11 +7951,11 @@ impl<'a> Emit<'a> {
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         if let Some(recv) = self.builtin_len(n) {
-            if !self.place_expr(recv) {
+            let Some(base) = self.read_place(recv)? else {
                 return unsupported(n, "the length of a value that is not a place");
-            }
+            };
             return Ok(t::ExprKind::Len {
-                base: Box::new(self.expr(recv)?),
+                base: Box::new(base),
             });
         }
         let recv = n
