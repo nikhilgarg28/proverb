@@ -1,7 +1,8 @@
 # 153. Proposed: parts of registers and addresses as arguments (RFC 0153)
 
-**Every rule in this chapter is proposed by
-[RFC 0153](../design/rfcs/0153-parts-of-registers-and-addresses-as-arguments.md) and is not in force.**
+**Every rule in this chapter is from
+[RFC 0153](../design/rfcs/0153-parts-of-registers-and-addresses-as-arguments.md), which the owner
+accepted on 2026-12-26. It is not implemented on main yet.**
 [Chapter 121](121-proposed-asm-code.md) says what `rcx.u32()` and the address of `lea` mean in source, and
 [chapter 140](140-proposed-asm-core.md) how the core writes asm code. This chapter adds the two arguments
 that the core lacks for them, and says how the text of an instruction names a part of a register.

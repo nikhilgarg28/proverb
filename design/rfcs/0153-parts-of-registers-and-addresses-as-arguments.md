@@ -1,6 +1,6 @@
 # RFC 0153: Parts of registers and addresses as arguments in the core
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/asm-parts-core.md
 - **Supersedes:** none
 
