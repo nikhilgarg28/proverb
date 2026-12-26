@@ -1,0 +1,56 @@
+use std::test::{expect, TestResult};
+use std::hash::{DefaultHasher, DefaultBuilder, Hasher, BuildHasher};
+
+#[test]
+fn streaming() -> TestResult {
+    let mut h = DefaultHasher::new();
+    42u64.hash(&mut h);
+    let x = h.finish();
+    h.write_u64(7);
+    let b = DefaultBuilder {};
+    expect(x == 43 && h.finish() == 43000137 && x == b.hash_one(42u64))
+}
+
+#[test]
+fn variant_tags() -> TestResult {
+    let b = DefaultBuilder {};
+    let n: Option<u32> = None;
+    let a: Result<u32, u32> = Ok(17);
+    let e: Result<u32, u32> = Err(17);
+    let mut h = DefaultHasher::new();
+    h.write_u64(1);
+    h.write_u64(17);
+    expect(
+        b.hash_one(n) == 1 && b.hash_one(Some(17u32)) == h.finish() && b.hash_one(a) == 1000021
+            && b.hash_one(e) == h.finish()
+            && b.hash_one(true) == 2
+            && b.hash_one(false) == 1,
+    )
+}
+
+#[test]
+fn byte_and_word_order() -> TestResult {
+    let mut a = DefaultHasher::new();
+    let mut b = DefaultHasher::new();
+    let data = [1u8, 2u8, 3u8];
+    a.write(&data[..]);
+    u8::hash_slice(&data[..], &mut b);
+    let mut c = DefaultHasher::new();
+    18446744073709551618u128.hash(&mut c);
+    expect(a.finish() == b.finish() && c.finish() == 2000009 && a.finish() == 2000015000031)
+}
+
+#[test]
+fn writes_resume_and_wrap() -> TestResult {
+    let mut a = DefaultHasher::new();
+    let mut b = DefaultHasher::new();
+    let data = [0u8, 255u8, 1u8, 2u8];
+    a.write(&data[..]);
+    b.write_u8(0);
+    b.write_u16(255);
+    b.write_u32(1);
+    b.write_usize(2);
+    let mut c = DefaultHasher::new();
+    c.write_u64(18446744073709551615u64);
+    expect(a.finish() == b.finish() && c.finish() == 0)
+}

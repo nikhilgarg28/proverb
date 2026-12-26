@@ -104,7 +104,7 @@ fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
     let w = Workspace::new();
     w.write(
         "main.prvb",
-        "fn main() { let _result = 1u32.checked_add(2u32); }",
+        "fn main() { let _result = 1i32.checked_add(2i32); }",
     );
     success(w.run(&["check", "main.prvb"]));
     w.write("app", "previous");
@@ -132,7 +132,7 @@ fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
     for reach in [false, true, false] {
         let body = if reach { "pending();" } else { "" };
         w.write("src/lib.prvb", format!(
-            "fn pending() {{ let _result = 1u32.checked_add(2u32); }}\n#[test] fn report() {{ {body} }}"
+            "fn pending() {{ let _result = 1i32.checked_add(2i32); }}\n#[test] fn report() {{ {body} }}"
         ));
         let (events, done) = request();
         assert_eq!(done["success"], !reach, "{events:?}");

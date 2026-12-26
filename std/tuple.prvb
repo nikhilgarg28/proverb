@@ -19,18 +19,16 @@ impl PartialOrd for () {
 impl Ord for () {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <() as TotalOrder>::le(self, other)
-                        && !<() as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other && <() as TotalOrder>::le(self, other)
-                        && <() as TotalOrder>::le(other, self),
-                    Ordering::Greater => <() as TotalOrder>::le(other, self)
-                        && !<() as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <() as TotalOrder>::le(self, other)
+                    && !<() as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <() as TotalOrder>::le(self, other)
+                    && <() as TotalOrder>::le(other, self),
+                Ordering::Greater => <() as TotalOrder>::le(other, self)
+                    && !<() as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         Ordering::Equal
@@ -50,19 +48,16 @@ impl<A0: ?Discard + PartialOrd> PartialOrd for (A0,) {
 impl<A0: ?Discard + Ord> Ord for (A0,) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <(ModelOf<A0>,) as TotalOrder>::le(self, other)
-                        && !<(ModelOf<A0>,) as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <(ModelOf<A0>,) as TotalOrder>::le(self, other)
-                        && <(ModelOf<A0>,) as TotalOrder>::le(other, self),
-                    Ordering::Greater => <(ModelOf<A0>,) as TotalOrder>::le(other, self)
-                        && !<(ModelOf<A0>,) as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <(ModelOf<A0>,) as TotalOrder>::le(self, other)
+                    && !<(ModelOf<A0>,) as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other && <(ModelOf<A0>,) as TotalOrder>::le(self, other)
+                    && <(ModelOf<A0>,) as TotalOrder>::le(other, self),
+                Ordering::Greater => <(ModelOf<A0>,) as TotalOrder>::le(other, self)
+                    && !<(ModelOf<A0>,) as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let r # h = self.0.cmp(&other.0);
@@ -86,19 +81,17 @@ impl<A0: ?Discard + PartialOrd, A1: ?Discard + PartialOrd> PartialOrd for (A0, A
 impl<A0: ?Discard + Ord, A1: ?Discard + Ord> Ord for (A0, A1) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(self, other)
-                        && !<(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(self, other)
-                        && <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(other, self),
-                    Ordering::Greater => <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(other, self)
-                        && !<(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(self, other)
+                    && !<(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other
+                    && <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(self, other)
+                    && <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(other, self),
+                Ordering::Greater => <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(other, self)
+                    && !<(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let r # h = compare_2(&self.0, &other.0, &self.1, &other.1);
@@ -129,24 +122,23 @@ impl<
 impl<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord> Ord for (A0, A1, A2) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(
-                        self,
-                        other,
-                    )
-                        && !<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(self, other)
-                        && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(other, self),
-                    Ordering::Greater => <
-                        (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder
-                    >::le(other, self)
-                        && !<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(
+                    self,
+                    other,
+                )
+                    && !<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(other, self)
+                    && !(self == other),
+                Ordering::Equal => self == other
+                    && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(self, other)
+                    && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(other, self),
+                Ordering::Greater => <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(
+                    other,
+                    self,
+                )
+                    && !<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let r # h = compare_3(&self.0, &other.0, &self.1, &other.1, &self.2, &other.2);
@@ -186,33 +178,33 @@ impl<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord, A3: ?Discard + 
 ) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <
-                        (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder
-                    >::le(self, other)
-                        && !<
-                            (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder
-                        >::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder>::le(
-                            self,
-                            other,
-                        )
-                        && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder>::le(
-                            other,
-                            self,
-                        ),
-                    Ordering::Greater => <
-                        (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder
-                    >::le(other, self)
-                        && !<
-                            (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder
-                        >::le(self, other)
-                        && !(self == other),
-                }
-            ),
+            @(match r {
+                Ordering::Less => <
+                    (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder
+                >::le(self, other)
+                    && !<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder>::le(
+                        other,
+                        self,
+                    )
+                    && !(self == other),
+                Ordering::Equal => self == other
+                    && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder>::le(
+                        self,
+                        other,
+                    )
+                    && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder>::le(
+                        other,
+                        self,
+                    ),
+                Ordering::Greater => <
+                    (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder
+                >::le(other, self)
+                    && !<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder>::le(
+                        self,
+                        other,
+                    )
+                    && !(self == other),
+            }),
         )
     {
         let r # h =
@@ -258,47 +250,11 @@ impl<
 > Ord for (A0, A1, A2, A3, A4) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <
-                        (
-                            ModelOf<A0>,
-                            ModelOf<A1>,
-                            ModelOf<A2>,
-                            ModelOf<A3>,
-                            ModelOf<A4>,
-                        ) as TotalOrder
-                    >::le(self, other)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                            ) as TotalOrder
-                        >::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                            ) as TotalOrder
-                        >::le(other, self),
-                    Ordering::Greater => <
+            @(match r {
+                Ordering::Less => <
+                    (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>) as TotalOrder
+                >::le(self, other)
+                    && !<
                         (
                             ModelOf<A0>,
                             ModelOf<A1>,
@@ -307,18 +263,40 @@ impl<
                             ModelOf<A4>,
                         ) as TotalOrder
                     >::le(other, self)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && !(self == other),
-                }
-            ),
+                    && !(self == other),
+                Ordering::Equal => self == other
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                        ) as TotalOrder
+                    >::le(other, self),
+                Ordering::Greater => <
+                    (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>) as TotalOrder
+                >::le(other, self)
+                    && !<
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let r # h =
@@ -380,51 +358,18 @@ impl<
 > Ord for (A0, A1, A2, A3, A4, A5) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <
-                        (
-                            ModelOf<A0>,
-                            ModelOf<A1>,
-                            ModelOf<A2>,
-                            ModelOf<A3>,
-                            ModelOf<A4>,
-                            ModelOf<A5>,
-                        ) as TotalOrder
-                    >::le(self, other)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                            ) as TotalOrder
-                        >::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                            ) as TotalOrder
-                        >::le(other, self),
-                    Ordering::Greater => <
+            @(match r {
+                Ordering::Less => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                    ) as TotalOrder
+                >::le(self, other)
+                    && !<
                         (
                             ModelOf<A0>,
                             ModelOf<A1>,
@@ -434,19 +379,50 @@ impl<
                             ModelOf<A5>,
                         ) as TotalOrder
                     >::le(other, self)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && !(self == other),
-                }
-            ),
+                    && !(self == other),
+                Ordering::Equal => self == other
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                        ) as TotalOrder
+                    >::le(other, self),
+                Ordering::Greater => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                    ) as TotalOrder
+                >::le(other, self)
+                    && !<
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let r # h =
@@ -515,55 +491,19 @@ impl<
 > Ord for (A0, A1, A2, A3, A4, A5, A6) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <
-                        (
-                            ModelOf<A0>,
-                            ModelOf<A1>,
-                            ModelOf<A2>,
-                            ModelOf<A3>,
-                            ModelOf<A4>,
-                            ModelOf<A5>,
-                            ModelOf<A6>,
-                        ) as TotalOrder
-                    >::le(self, other)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                            ) as TotalOrder
-                        >::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                            ) as TotalOrder
-                        >::le(other, self),
-                    Ordering::Greater => <
+            @(match r {
+                Ordering::Less => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                    ) as TotalOrder
+                >::le(self, other)
+                    && !<
                         (
                             ModelOf<A0>,
                             ModelOf<A1>,
@@ -574,20 +514,54 @@ impl<
                             ModelOf<A6>,
                         ) as TotalOrder
                     >::le(other, self)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && !(self == other),
-                }
-            ),
+                    && !(self == other),
+                Ordering::Equal => self == other
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                        ) as TotalOrder
+                    >::le(other, self),
+                Ordering::Greater => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                    ) as TotalOrder
+                >::le(other, self)
+                    && !<
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let r # h =
@@ -663,59 +637,20 @@ impl<
 > Ord for (A0, A1, A2, A3, A4, A5, A6, A7) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <
-                        (
-                            ModelOf<A0>,
-                            ModelOf<A1>,
-                            ModelOf<A2>,
-                            ModelOf<A3>,
-                            ModelOf<A4>,
-                            ModelOf<A5>,
-                            ModelOf<A6>,
-                            ModelOf<A7>,
-                        ) as TotalOrder
-                    >::le(self, other)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                            ) as TotalOrder
-                        >::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                            ) as TotalOrder
-                        >::le(other, self),
-                    Ordering::Greater => <
+            @(match r {
+                Ordering::Less => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                    ) as TotalOrder
+                >::le(self, other)
+                    && !<
                         (
                             ModelOf<A0>,
                             ModelOf<A1>,
@@ -727,21 +662,58 @@ impl<
                             ModelOf<A7>,
                         ) as TotalOrder
                     >::le(other, self)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && !(self == other),
-                }
-            ),
+                    && !(self == other),
+                Ordering::Equal => self == other
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                        ) as TotalOrder
+                    >::le(other, self),
+                Ordering::Greater => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                    ) as TotalOrder
+                >::le(other, self)
+                    && !<
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let r # h =
@@ -824,63 +796,21 @@ impl<
 > Ord for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <
-                        (
-                            ModelOf<A0>,
-                            ModelOf<A1>,
-                            ModelOf<A2>,
-                            ModelOf<A3>,
-                            ModelOf<A4>,
-                            ModelOf<A5>,
-                            ModelOf<A6>,
-                            ModelOf<A7>,
-                            ModelOf<A8>,
-                        ) as TotalOrder
-                    >::le(self, other)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                            ) as TotalOrder
-                        >::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                            ) as TotalOrder
-                        >::le(other, self),
-                    Ordering::Greater => <
+            @(match r {
+                Ordering::Less => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                    ) as TotalOrder
+                >::le(self, other)
+                    && !<
                         (
                             ModelOf<A0>,
                             ModelOf<A1>,
@@ -893,22 +823,62 @@ impl<
                             ModelOf<A8>,
                         ) as TotalOrder
                     >::le(other, self)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && !(self == other),
-                }
-            ),
+                    && !(self == other),
+                Ordering::Equal => self == other
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                        ) as TotalOrder
+                    >::le(other, self),
+                Ordering::Greater => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                    ) as TotalOrder
+                >::le(other, self)
+                    && !<
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let r # h =
@@ -998,67 +968,22 @@ impl<
 > Ord for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <
-                        (
-                            ModelOf<A0>,
-                            ModelOf<A1>,
-                            ModelOf<A2>,
-                            ModelOf<A3>,
-                            ModelOf<A4>,
-                            ModelOf<A5>,
-                            ModelOf<A6>,
-                            ModelOf<A7>,
-                            ModelOf<A8>,
-                            ModelOf<A9>,
-                        ) as TotalOrder
-                    >::le(self, other)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                            ) as TotalOrder
-                        >::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                            ) as TotalOrder
-                        >::le(other, self),
-                    Ordering::Greater => <
+            @(match r {
+                Ordering::Less => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                    ) as TotalOrder
+                >::le(self, other)
+                    && !<
                         (
                             ModelOf<A0>,
                             ModelOf<A1>,
@@ -1072,23 +997,66 @@ impl<
                             ModelOf<A9>,
                         ) as TotalOrder
                     >::le(other, self)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && !(self == other),
-                }
-            ),
+                    && !(self == other),
+                Ordering::Equal => self == other
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                        ) as TotalOrder
+                    >::le(other, self),
+                Ordering::Greater => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                    ) as TotalOrder
+                >::le(other, self)
+                    && !<
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let r # h =
@@ -1187,71 +1155,23 @@ impl<
 > Ord for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <
-                        (
-                            ModelOf<A0>,
-                            ModelOf<A1>,
-                            ModelOf<A2>,
-                            ModelOf<A3>,
-                            ModelOf<A4>,
-                            ModelOf<A5>,
-                            ModelOf<A6>,
-                            ModelOf<A7>,
-                            ModelOf<A8>,
-                            ModelOf<A9>,
-                            ModelOf<A10>,
-                        ) as TotalOrder
-                    >::le(self, other)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                                ModelOf<A10>,
-                            ) as TotalOrder
-                        >::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                                ModelOf<A10>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                                ModelOf<A10>,
-                            ) as TotalOrder
-                        >::le(other, self),
-                    Ordering::Greater => <
+            @(match r {
+                Ordering::Less => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                    ) as TotalOrder
+                >::le(self, other)
+                    && !<
                         (
                             ModelOf<A0>,
                             ModelOf<A1>,
@@ -1266,24 +1186,70 @@ impl<
                             ModelOf<A10>,
                         ) as TotalOrder
                     >::le(other, self)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                                ModelOf<A10>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && !(self == other),
-                }
-            ),
+                    && !(self == other),
+                Ordering::Equal => self == other
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                            ModelOf<A10>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                            ModelOf<A10>,
+                        ) as TotalOrder
+                    >::le(other, self),
+                Ordering::Greater => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                    ) as TotalOrder
+                >::le(other, self)
+                    && !<
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                            ModelOf<A10>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let r # h =
@@ -1390,75 +1356,24 @@ impl<
 > Ord for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
-            @(
-                match r {
-                    Ordering::Less => <
-                        (
-                            ModelOf<A0>,
-                            ModelOf<A1>,
-                            ModelOf<A2>,
-                            ModelOf<A3>,
-                            ModelOf<A4>,
-                            ModelOf<A5>,
-                            ModelOf<A6>,
-                            ModelOf<A7>,
-                            ModelOf<A8>,
-                            ModelOf<A9>,
-                            ModelOf<A10>,
-                            ModelOf<A11>,
-                        ) as TotalOrder
-                    >::le(self, other)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                                ModelOf<A10>,
-                                ModelOf<A11>,
-                            ) as TotalOrder
-                        >::le(other, self)
-                        && !(self == other),
-                    Ordering::Equal => self == other
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                                ModelOf<A10>,
-                                ModelOf<A11>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && <
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                                ModelOf<A10>,
-                                ModelOf<A11>,
-                            ) as TotalOrder
-                        >::le(other, self),
-                    Ordering::Greater => <
+            @(match r {
+                Ordering::Less => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                        ModelOf<A11>,
+                    ) as TotalOrder
+                >::le(self, other)
+                    && !<
                         (
                             ModelOf<A0>,
                             ModelOf<A1>,
@@ -1474,25 +1389,74 @@ impl<
                             ModelOf<A11>,
                         ) as TotalOrder
                     >::le(other, self)
-                        && !<
-                            (
-                                ModelOf<A0>,
-                                ModelOf<A1>,
-                                ModelOf<A2>,
-                                ModelOf<A3>,
-                                ModelOf<A4>,
-                                ModelOf<A5>,
-                                ModelOf<A6>,
-                                ModelOf<A7>,
-                                ModelOf<A8>,
-                                ModelOf<A9>,
-                                ModelOf<A10>,
-                                ModelOf<A11>,
-                            ) as TotalOrder
-                        >::le(self, other)
-                        && !(self == other),
-                }
-            ),
+                    && !(self == other),
+                Ordering::Equal => self == other
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                            ModelOf<A10>,
+                            ModelOf<A11>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                            ModelOf<A10>,
+                            ModelOf<A11>,
+                        ) as TotalOrder
+                    >::le(other, self),
+                Ordering::Greater => <
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                        ModelOf<A11>,
+                    ) as TotalOrder
+                >::le(other, self)
+                    && !<
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                            ModelOf<A10>,
+                            ModelOf<A11>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                    && !(self == other),
+            }),
         )
     {
         let r # h =

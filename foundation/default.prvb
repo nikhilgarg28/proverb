@@ -1,0 +1,88 @@
+// Construct a value without a supplied fallback or an ambient permission.
+pub trait Default {
+    fn default() -> Self;
+}
+
+impl Default for () {
+    fn default() -> Self {
+        ()
+    }
+}
+
+impl Default for bool {
+    fn default() -> Self {
+        false
+    }
+}
+
+impl Default for u8 {
+    fn default() -> Self {
+        0u8
+    }
+}
+
+impl Default for u16 {
+    fn default() -> Self {
+        0u16
+    }
+}
+
+impl Default for u32 {
+    fn default() -> Self {
+        0u32
+    }
+}
+
+impl Default for u64 {
+    fn default() -> Self {
+        0u64
+    }
+}
+
+impl Default for u128 {
+    fn default() -> Self {
+        0u128
+    }
+}
+
+impl Default for usize {
+    fn default() -> Self {
+        0usize
+    }
+}
+
+impl Default for i8 {
+    fn default() -> Self {
+        0i8
+    }
+}
+
+impl Default for i16 {
+    fn default() -> Self {
+        0i16
+    }
+}
+
+impl Default for i32 {
+    fn default() -> Self {
+        0i32
+    }
+}
+
+impl Default for i64 {
+    fn default() -> Self {
+        0i64
+    }
+}
+
+impl Default for i128 {
+    fn default() -> Self {
+        0i128
+    }
+}
+
+impl Default for isize {
+    fn default() -> Self {
+        0isize
+    }
+}

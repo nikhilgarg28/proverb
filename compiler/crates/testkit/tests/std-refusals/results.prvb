@@ -1,0 +1,34 @@
+use std::lifetime::{Alive, Ref, RefMut};
+use std::option::{as_ref, as_mut, as_deref};
+
+// Extracting an error requires evidence of the variant.
+fn unchecked_error(value: Result<u32, u32>) -> u32 {
+    value.unwrap_err() //~ error[P0312]
+}
+
+// A projection cannot silently consume a linear payload.
+fn discard_error<E: ?Discard>(value: Result<u32, E>) -> Option<u32> {
+    value.ok() //~ error[P0225]
+}
+
+fn discard_value<T: ?Discard>(value: Result<T, u32>) -> Option<u32> {
+    value.err() //~ error[P0225]
+}
+
+// A handle alone cannot authorize a read.
+fn inactive<k: Lifetime>(slot: Ref<k, Option<u32>>) -> Option<Ref<k, u32>> {
+    as_ref(slot) //~ error[P0224]
+}
+
+// An exclusive projection consumes the parent handle.
+fn duplicate<k: Lifetime>(slot: RefMut<k, Option<u32>>)
+    needs(&Alive<k>)
+{
+    let _first = as_mut(slot);
+    let _second = as_mut(slot); //~ error[P0310]
+}
+
+// The outer loan cannot substitute for the inner handle's capability.
+fn nested<k: Lifetime, j: Lifetime>(slot: Ref<k, Option<Ref<j, u32>>>) needs(&Alive<k>) {
+    let _ = as_deref(slot); //~ error[P0225]
+}

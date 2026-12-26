@@ -5,12 +5,10 @@ logic fn sorted(s: Seq<Int>) -> Prop {
 fn search(xs: &[i64], key: i64) -> (r: Option<usize>)
     needs(srt: @(sorted(xs)))
     gives(
-        @(
-            match r {
-                Some(i) => i < xs.len() && xs[i] === key,
-                None => forall |i: Nat| i < xs.len() ==> xs[i] !== key,
-            }
-        ),
+        @(match r {
+            Some(i) => i < xs.len() && xs[i] === key,
+            None => forall |i: Nat| i < xs.len() ==> xs[i] !== key,
+        }),
     )
 {
     let mut lo = 0usize;

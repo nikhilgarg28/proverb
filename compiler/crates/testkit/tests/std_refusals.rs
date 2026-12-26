@@ -1,4 +1,4 @@
-//! What the contracts of std's slices and arrays do not let a caller do.
+//! What the contracts of std do not let a caller do.
 //!
 //! Every function in `tests/std-refusals/` asks std for more than it gives:
 //! it skips a condition, claims a result that is too strong, or lets a
@@ -81,6 +81,11 @@ fn slices_refuse_what_their_contracts_exclude() {
 }
 
 #[test]
+fn results_require_variant_and_discard_evidence() {
+    each_is_refused("results.prvb");
+}
+
+#[test]
 fn arrays_refuse_what_their_contracts_exclude() {
     each_is_refused("arrays.prvb");
 }
@@ -129,4 +134,12 @@ fn unmarked(s: &[u32]) {
     ]
     .map(|(name, problem)| (name.to_string(), problem.map(str::to_string)));
     assert_eq!(found, expected);
+}
+
+#[test]
+fn hash_must_feed_the_declared_trace() {
+    let program = include_str!("std-refusals/hash.prvb");
+    if let Some(failure) = wrong(program) {
+        panic!("inconsistent hash implementation {failure}");
+    }
 }

@@ -354,3 +354,77 @@ fn f(t: fn(u32) -> u32 needs(&Abort), u: u32) -> (fn() gives(Heap)) needs(&Abort
 ",
     );
 }
+
+#[test]
+fn contracts_keep_the_match_with_its_comparison() {
+    golden(
+        "impl<T> Option<T>{fn get_or_insert(&mut self,value:T)->(r:&mut T) gives(@(r === match self {Some(x) => x, None => value,}), @(final!(self) === Some(final!(r)))) {r}}",
+        "impl<T> Option<T> {
+    fn get_or_insert(&mut self, value: T) -> (r: &mut T)
+        gives(
+            @(r === match self {
+                Some(x) => x,
+                None => value,
+            }),
+            @(final!(self) === Some(final!(r))),
+        )
+    {
+        r
+    }
+}
+",
+    );
+    golden(
+        "fn f() needs(@(r <==> match self {Some(x) => predicate_with_a_long_name(x), None => alternative_predicate(value)})) {r}",
+        "fn f()
+    needs(
+        @(r <==> match self {
+            Some(x) => predicate_with_a_long_name(x),
+            None => alternative_predicate(value),
+        }),
+    )
+{
+    r
+}
+",
+    );
+}
+
+#[test]
+fn match_comments_and_omitted_block_commas_keep_arms_separate() {
+    golden(
+        "fn f(){match x { A => a, // keep\n B => b } match y { A => {} B => {} }}",
+        "fn f() {
+    match x {
+        A => a, // keep
+        B => b,
+    }
+    match y {
+        A => {}
+        B => {},
+    }
+}
+",
+    );
+}
+
+#[test]
+fn short_matches_expand_in_proofs_and_executable_code() {
+    golden(
+        "fn f(x:T) gives(@(match x {A=>a,B=>b})) {match x {A=>a,B=>b}}",
+        "fn f(x: T)
+    gives(
+        @(match x {
+            A => a,
+            B => b,
+        }),
+    )
+{
+    match x {
+        A => a,
+        B => b,
+    }
+}
+",
+    );
+}

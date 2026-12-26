@@ -1,0 +1,79 @@
+// Ownership passes through unchanged, including any linear payload.
+pub fn identity<T: ?Discard>(x: T) -> (y: T) gives(@(snap!(y) === snap!(x))) {
+    x
+}
+
+pub enum Infallible {}
+
+pub trait From<T: ?Discard> {
+    fn from(value: T) -> Self;
+}
+
+pub trait Into<T: ?Discard> {
+    fn into(self) -> T;
+}
+
+pub trait TryFrom<T: ?Discard> {
+    type Error;
+
+    fn try_from(value: T) -> Result<Self, Self::Error>;
+}
+
+pub trait TryInto<T: ?Discard> {
+    type Error;
+
+    fn try_into(self) -> Result<T, Self::Error>;
+}
+
+pub trait AsRef<T: ?Discard> {
+    fn as_ref(&self) -> &T;
+}
+
+pub trait AsMut<T: ?Discard> {
+    fn as_mut(&mut self) -> &mut T;
+}
+
+#[derive(Copy)]
+pub struct TryFromIntError {}
+
+impl<T: ?Discard, const N: usize> AsRef<[T]> for [T; N] {
+    fn as_ref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T: ?Discard, const N: usize> AsMut<[T]> for [T; N] {
+    fn as_mut(&mut self) -> &mut [T] {
+        self.as_mut_slice()
+    }
+}
+
+impl<T: ?Discard, A: ?Discard + std::alloc::Allocator> AsRef<[T]> for std::vec::Vec<T, A> {
+    fn as_ref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T: ?Discard, A: ?Discard + std::alloc::Allocator> AsMut<[T]> for std::vec::Vec<T, A> {
+    fn as_mut(&mut self) -> &mut [T] {
+        self.as_mut_slice()
+    }
+}
+
+// Free functions derive the reverse direction for any destination that
+// implements From or TryFrom. Method syntax requires an explicit pair.
+pub fn into<T: ?Discard, U: ?Discard + From<T>>(value: T) -> U {
+    U::from(value)
+}
+
+pub fn try_into<T: ?Discard, U: ?Discard + TryFrom<T>>(value: T) -> Result<
+    U,
+    <U as TryFrom<T>>::Error,
+> {
+    U::try_from(value)
+}
+
+mod int;
+
+#[cfg(test)]
+mod tests;

@@ -1,4 +1,290 @@
-// Hashing (`gen.std`).
-//
-// Still to be written here: `Hash`. Until then the compiler finds the name
-// here with no declaration (`issues/compiler-reads-std.md`).
+// Events are unsigned words. A trace is the ordered list of words written.
+use std::logical::{List, ModelOf, ExactEquiv};
+
+pub trait Hasher: Model {
+    logic fn step(state: ModelOf<Self>, word: Nat) -> ModelOf<Self>;
+
+    fn write_u64(&mut self, word: u64) gives(@(final!(self) === Self::step(self, word)));
+
+    logic fn digest(state: ModelOf<Self>) -> Nat;
+
+    fn finish(&self) -> (r: u64) gives(@(r === Self::digest(self)));
+
+    fn write_u8(&mut self, word: u8) gives(@(final!(self) === Self::step(self, word))) {
+        self.write_u64(word as u64);
+    }
+
+    fn write_u16(&mut self, word: u16) gives(@(final!(self) === Self::step(self, word))) {
+        self.write_u64(word as u64);
+    }
+
+    fn write_u32(&mut self, word: u32) gives(@(final!(self) === Self::step(self, word))) {
+        self.write_u64(word as u64);
+    }
+
+    fn write_usize(&mut self, word: usize) gives(@(final!(self) === Self::step(self, word))) {
+        self.write_u64(word as u64);
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut i = 0usize;
+        while i < bytes.len() {
+            self.write_u64(bytes[i] as u64);
+            i = i + 1;
+        }
+    }
+}
+
+pub logic fn feed<H: Hasher>(state: ModelOf<H>, events: List<Nat>) -> ModelOf<H> {
+    match events {
+        List::Nil => state,
+        List::Cons(word, rest) => feed<H>(H::step(state, word), rest),
+    }
+}
+
+// hash_slice feeds consecutive items. A container must frame its own length.
+pub trait Hash: Model {
+    fn hash_slice<H: Hasher>(data: &[Self], state: &mut H) {
+        let mut i = 0usize;
+        while i < data.len() {
+            data[i].hash(&mut state);
+            i = i + 1;
+        }
+    }
+
+    logic fn trace(x: ModelOf<Self>) -> List<Nat>;
+
+    fn hash<H: Hasher>(&self, state: &mut H)
+        gives(@(final!(state) === feed<H>(state, Self::trace(self))));
+}
+
+impl Hash for u64 {
+    logic fn trace(x: Nat) -> List<Nat> {
+        List::Cons(x, List::Nil)
+    }
+
+    fn hash<H: Hasher>(&self, state: &mut H)
+        gives(@(final!(state) === feed<H>(state, unfold!(Self::trace(self)))))
+    {
+        state.write_u64(self);
+    }
+}
+
+pub trait BuildHasher {
+    type Output: Hasher;
+
+    fn build_hasher(&self) -> Self::Output;
+
+    fn hash_one<T: Hash>(&self, value: T) -> u64 {
+        let mut state = self.build_hasher();
+        value.hash(&mut state);
+        Hasher::finish(&state)
+    }
+}
+
+// Deterministic polynomial accumulation modulo 2^64. Use for trusted inputs
+// only. The fixed multiplier and public seed give no collision protection.
+pub struct DefaultHasher {
+    pub state: u64,
+}
+
+impl DefaultHasher {
+    pub fn new() -> (r: Self) gives(@(r.state === 0)) {
+        DefaultHasher { state: 0u64 }
+    }
+}
+
+impl Hasher for DefaultHasher {
+    logic fn step(s: ModelOf<Self>, word: Nat) -> ModelOf<Self> {
+        DefaultHasher { state: (s.state * 1000003 + word + 1) % 18446744073709551616 }
+    }
+
+    fn write_u64(&mut self, word: u64) gives(@(final!(self) === unfold!(Self::step(self, word)))) {
+        let next = (self.state as u128) * 1000003 + (word as u128) + 1;
+        self.state = (next % 18446744073709551616u128) as u64;
+    }
+
+    logic fn digest(s: ModelOf<Self>) -> Nat {
+        s.state
+    }
+
+    fn finish(&self) -> (r: u64) gives(@(r === unfold!(Self::digest(self)))) {
+        self.state
+    }
+}
+
+pub struct DefaultBuilder {}
+
+impl BuildHasher for DefaultBuilder {
+    type Output = DefaultHasher;
+
+    fn build_hasher(&self) -> DefaultHasher {
+        DefaultHasher::new()
+    }
+}
+
+// Equality of models gives identical traces. For keys whose equality
+// identifies distinct models, a separate consistency proof is needed.
+pub logic fn same_trace<T: Hash>(a: ModelOf<T>, b: ModelOf<T>, h: @(a == b)) -> @(
+    T::trace(a) === T::trace(b)
+)
+where ModelOf<T>: ExactEquiv
+{
+    let e = std::logical::exact(h);
+    prove!(_) by search
+}
+
+impl Hash for bool {
+    logic fn trace(x: bool) -> List<Nat> {
+        if x {
+            List::Cons(1, List::Nil)
+        } else {
+            List::Cons(0, List::Nil)
+        }
+    }
+
+    fn hash<H: Hasher>(&self, state: &mut H)
+        gives(@(final!(state) === feed<H>(state, unfold!(Self::trace(self)))))
+    {
+        if self {
+            state.write_u64(1);
+        } else {
+            state.write_u64(0);
+        }
+    }
+}
+
+logic fn feed_cons<H: Hasher>(s: ModelOf<H>, tag: Nat, xs: List<Nat>) -> @(
+    feed<H>(s, List::Cons(tag, xs)) === feed<H>(H::step(s, tag), xs)
+) {
+    prove!(_) by |g: std::proof::Goal| g.open(names!(feed)).check()
+}
+
+logic fn after_tag<H: Hasher>(
+    a: ModelOf<H>,
+    b: ModelOf<H>,
+    c: ModelOf<H>,
+    tag: Nat,
+    xs: List<Nat>,
+    h: @(b === H::step(a, tag)),
+    k: @(c === feed<H>(b, xs)),
+) -> @(c === feed<H>(a, List::Cons(tag, xs))) {
+    let e = std::logical::congr(h, |s: ModelOf<H>| feed<H>(s, xs));
+    std::logical::trans(std::logical::trans(k, e), std::logical::sym(feed_cons<H>(a, tag, xs)))
+}
+
+fn tagged<T: Hash, H: Hasher>(state: &mut H, tag: u64, v: &T)
+    gives(@(final!(state) === feed<H>(state, List::Cons(tag, T::trace(v)))))
+{
+    let a: ModelOf<H> = model!(state);
+    state.write_u64(tag);
+    let b: ModelOf<H> = model!(state);
+    v.hash(&mut state);
+    let _eq = after_tag<H>(a, b, model!(state), model!(tag), T::trace(model!(v)), _, _);
+}
+
+impl<T: Hash> Hash for Option<T> {
+    logic fn trace(x: ModelOf<Self>) -> List<Nat> {
+        match x {
+            None => List::Cons(0, List::Nil),
+            Some(v) => List::Cons(1, T::trace(v)),
+        }
+    }
+
+    fn hash<H: Hasher>(&self, state: &mut H)
+        gives(@(final!(state) === feed<H>(state, unfold!(Self::trace(self)))))
+    {
+        match self {
+            None => state.write_u64(0),
+            Some(v) => tagged(&mut state, 1, &v),
+        }
+    }
+}
+
+impl<T: Hash, E: Hash> Hash for Result<T, E> {
+    logic fn trace(x: ModelOf<Self>) -> List<Nat> {
+        match x {
+            Ok(v) => List::Cons(0, T::trace(v)),
+            Err(e) => List::Cons(1, E::trace(e)),
+        }
+    }
+
+    fn hash<H: Hasher>(&self, state: &mut H)
+        gives(@(final!(state) === feed<H>(state, unfold!(Self::trace(self)))))
+    {
+        match self {
+            Ok(v) => tagged(&mut state, 0, &v),
+            Err(e) => tagged(&mut state, 1, &e),
+        }
+    }
+}
+
+impl Hash for u8 {
+    logic fn trace(x: Nat) -> List<Nat> {
+        List::Cons(x, List::Nil)
+    }
+
+    fn hash<H: Hasher>(&self, state: &mut H)
+        gives(@(final!(state) === feed<H>(state, unfold!(Self::trace(self)))))
+    {
+        state.write_u64(self as u64);
+    }
+}
+
+impl Hash for u16 {
+    logic fn trace(x: Nat) -> List<Nat> {
+        List::Cons(x, List::Nil)
+    }
+
+    fn hash<H: Hasher>(&self, state: &mut H)
+        gives(@(final!(state) === feed<H>(state, unfold!(Self::trace(self)))))
+    {
+        state.write_u64(self as u64);
+    }
+}
+
+impl Hash for u32 {
+    logic fn trace(x: Nat) -> List<Nat> {
+        List::Cons(x, List::Nil)
+    }
+
+    fn hash<H: Hasher>(&self, state: &mut H)
+        gives(@(final!(state) === feed<H>(state, unfold!(Self::trace(self)))))
+    {
+        state.write_u64(self as u64);
+    }
+}
+
+impl Hash for usize {
+    logic fn trace(x: Nat) -> List<Nat> {
+        List::Cons(x, List::Nil)
+    }
+
+    fn hash<H: Hasher>(&self, state: &mut H)
+        gives(@(final!(state) === feed<H>(state, unfold!(Self::trace(self)))))
+    {
+        state.write_u64(self as u64);
+    }
+}
+
+impl Hash for u128 {
+    logic fn trace(x: Nat) -> List<Nat> {
+        List::Cons(x / 18446744073709551616, List::Cons(x % 18446744073709551616, List::Nil))
+    }
+
+    fn hash<H: Hasher>(&self, state: &mut H)
+        gives(@(final!(state) === feed<H>(state, unfold!(Self::trace(self)))))
+    {
+        let high = (self / 18446744073709551616u128) as u64;
+        let low = (self % 18446744073709551616u128) as u64;
+        let a: ModelOf<H> = model!(state);
+        state.write_u64(high);
+        let b: ModelOf<H> = model!(state);
+        state.write_u64(low);
+        let l: Nat = model!(low);
+        let _e = after_tag<H>(a, b, model!(state), model!(high), List::Cons(l, List::Nil), _, _);
+    }
+}
+
+#[cfg(test)]
+mod tests;
