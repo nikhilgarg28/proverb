@@ -81,7 +81,7 @@ pub fn discover<J: Send, T: Send, E>(
     work: impl Fn(J) -> T + Sync,
     publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
 ) -> Result<(), E> {
-    dispatch(roots, threads, route, || || &work, publish)
+    dispatch(roots, threads, route, |_| None, || || &work, publish)
 }
 
 /// As ordered, but fork a private state once per active worker. The
@@ -102,6 +102,7 @@ where
         0..count,
         threads,
         |i| owner(&key(*i)),
+        |_| None,
         fork,
         |i, r, _| publish(i, r),
     )
@@ -111,6 +112,7 @@ fn dispatch<J: Send, T: Send, E, Init, Worker>(
     mut roots: impl ExactSizeIterator<Item = J>,
     threads: usize,
     route: impl Fn(&J) -> u8,
+    replay: impl FnMut(&J) -> Option<T>,
     fork: impl FnMut() -> Init,
     publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
 ) -> Result<(), E>
@@ -124,7 +126,7 @@ where
         AHEAD,
         |p| roots.next().or_else(|| p.added.pop_front()).unwrap(),
         route,
-        |_| None,
+        replay,
         fork,
         publish,
     )
@@ -135,19 +137,41 @@ where
 // The window bounds all queued, running and completed jobs.
 // Workers can claim another ready job without a round trip to the reducer.
 struct Lanes<J> {
-    queues: Mutex<Vec<VecDeque<(usize, J)>>>,
+    queues: Mutex<Queues<J>>,
     ready: Condvar,
 }
 
+struct Queues<J> {
+    /// Empty once the pass is over.
+    lanes: Vec<VecDeque<(usize, J)>>,
+    /// The workers that wait for a job. Waking one is a system call, so
+    /// nobody is woken when all are busy.
+    idle: usize,
+}
+
 impl<J> Lanes<J> {
-    fn push(&self, lane: usize, index: usize, job: J) {
-        self.queues.lock().unwrap()[lane].push_back((index, job));
-        self.ready.notify_one();
+    /// Queue jobs, each with its lane and its index.
+    fn push(&self, jobs: &mut Vec<(usize, usize, J)>) {
+        let count = jobs.len();
+        if count == 0 {
+            return;
+        }
+        let idle = {
+            let mut queues = self.queues.lock().unwrap();
+            for (lane, index, job) in jobs.drain(..) {
+                queues.lanes[lane].push_back((index, job));
+            }
+            queues.idle
+        };
+        for _ in 0..idle.min(count) {
+            self.ready.notify_one();
+        }
     }
 
     fn claim(&self, home: usize) -> Option<(usize, J)> {
-        let mut queues = self.queues.lock().unwrap();
-        while !queues.is_empty() {
+        let mut guard = self.queues.lock().unwrap();
+        while !guard.lanes.is_empty() {
+            let queues = &mut guard.lanes;
             if let Some(job) = queues[home].pop_front() {
                 return Some(job);
             }
@@ -160,7 +184,9 @@ impl<J> Lanes<J> {
             {
                 return queues[lane].pop_front();
             }
-            queues = self.ready.wait(queues).unwrap();
+            guard.idle += 1;
+            guard = self.ready.wait(guard).unwrap();
+            guard.idle -= 1;
         }
         None
     }
@@ -172,7 +198,7 @@ struct Close<'a, J>(&'a Lanes<J>);
 
 impl<J> Drop for Close<'_, J> {
     fn drop(&mut self) {
-        let _abandoned = std::mem::take(&mut *self.0.queues.lock().unwrap());
+        let _abandoned = std::mem::take(&mut self.0.queues.lock().unwrap().lanes);
         self.0.ready.notify_all();
     }
 }
@@ -217,7 +243,10 @@ where
     let window = ahead * n;
     let mut ready = (0..window).map(|_| None).collect::<Vec<_>>();
     let lanes = Lanes {
-        queues: Mutex::new((0..n).map(|_| VecDeque::new()).collect()),
+        queues: Mutex::new(Queues {
+            lanes: (0..n).map(|_| VecDeque::new()).collect(),
+            idle: 0,
+        }),
         ready: Condvar::new(),
     };
     std::thread::scope(|scope| {
@@ -245,16 +274,22 @@ where
         }
         drop(finished);
         let mut next = start;
+        let mut jobs = Vec::new();
         while start < pending.total {
             while next < pending.total && next - start < window {
                 let job = take(&mut pending);
                 if let Some(result) = replay(&job) {
                     ready[next % window] = Some(result);
                 } else {
-                    lanes.push(usize::from(route(&job)) % n, next, job);
+                    jobs.push((usize::from(route(&job)) % n, next, job));
+                    // Start the workers before the whole window is filled.
+                    if jobs.len() == n {
+                        lanes.push(&mut jobs);
+                    }
                 }
                 next += 1;
             }
+            lanes.push(&mut jobs);
             // The next slot may already be complete, including a full
             // window of hits with no workers producing messages.
             if ready[start % window].is_none() {

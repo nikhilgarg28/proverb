@@ -1,0 +1,84 @@
+// Types with no value at run time, a permission and a logical type, choose
+// the implementation that a generic function runs: named by a type argument,
+// inside a struct's, and through a function pointer.
+//~ exit 42
+#[derive(Phantom)]
+struct North {
+    seal: (),
+}
+
+#[derive(Phantom)]
+struct South {
+    seal: (),
+}
+
+#[derive(Logical)]
+struct Up {
+    n: Nat,
+}
+
+#[derive(Logical)]
+struct Down {
+    n: Nat,
+}
+
+trait Say {
+    fn say() -> u32;
+}
+
+impl Say for North {
+    fn say() -> u32 {
+        1
+    }
+}
+
+impl Say for South {
+    fn say() -> u32 {
+        2
+    }
+}
+
+impl Say for Up {
+    fn say() -> u32 {
+        3
+    }
+}
+
+impl Say for Down {
+    fn say() -> u32 {
+        4
+    }
+}
+
+struct Held<T: Say> {
+    t: T,
+    n: u32,
+}
+
+impl<T: Say> Say for Held<T> {
+    fn say() -> u32 {
+        T::say().wrapping_add(4)
+    }
+}
+
+fn ask<T: Say>() -> u32 {
+    T::say()
+}
+
+fn holds<T: Say>(h: Held<T>) -> u32 {
+    T::say().wrapping_add(h.n)
+}
+
+fn both(f: fn(Held<North>) -> u32, g: fn(Held<South>) -> u32) -> u32 {
+    let north = f(Held { t: North { seal: () }, n: 6 });
+    north.wrapping_add(g(Held { t: South { seal: () }, n: 12 }))
+}
+
+fn main() -> u32 {
+    let one = ask<North>().wrapping_add(ask<South>());
+    let two = ask<Up>().wrapping_add(ask<Down>());
+    let three = ask<Held<North>>().wrapping_add(ask<Held<South>>());
+    let four = both(holds, holds);
+    // 3 + 7 + 11 + 21
+    one.wrapping_add(two).wrapping_add(three).wrapping_add(four)
+}

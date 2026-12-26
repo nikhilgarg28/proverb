@@ -24,7 +24,7 @@ fn reachable<g: GraphId>(gr: &Graph<g>, from: NodeId<g>) -> (seen: Vec<bool, Mal
     let mut stack: Vec<NodeId<g>, Malloc> = Vec::new();
     seen[from.v as usize] = true;
     size = _;
-    stack.push(from);
+    stack.push(from).or_abort();
     loop {
         match stack.pop() {
             None => break,
@@ -34,7 +34,7 @@ fn reachable<g: GraphId>(gr: &Graph<g>, from: NodeId<g>) -> (seen: Vec<bool, Mal
                     if !seen[w.v as usize] {
                         seen[w.v as usize] = true;
                         size = _;
-                        stack.push(w);
+                        stack.push(w).or_abort();
                     }
                 }
             },

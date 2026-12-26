@@ -62,7 +62,7 @@ pub logic fn pow2_says(n: Nat, h: @(is_pow2(n))) -> @(!(forall |k: Nat| n !== po
 
 // What equals a power of two is one.
 pub logic fn pow2_same(n: Nat, m: Nat, same: @(n === m), power: @(is_pow2(n))) -> @(is_pow2(m)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // No power of two is zero.

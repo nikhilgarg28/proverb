@@ -9,7 +9,9 @@ enum Source {
     Other,
 }
 
-const FIRST: AllocId = AllocId::named(0);
+struct Pool {}
+
+const FIRST: AllocId = AllocId::of<Pool>();
 
 fn ask() -> Option<(id: AllocId, x: u32, h: @(id === FIRST))> {
     Some((FIRST, 42, _))

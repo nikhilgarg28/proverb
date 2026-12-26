@@ -55,7 +55,7 @@ impl<'e> Computes<'e> {
 
 /// Whether a call of the fn is a value: a proof or a proposition computes
 /// nothing.
-fn returns_value(def: &LogicDef) -> bool {
+pub(super) fn returns_value(def: &LogicDef) -> bool {
     let mut ty: &TmTree = &def.ty;
     while let TmTree::Pi { body, .. } = ty {
         ty = body;

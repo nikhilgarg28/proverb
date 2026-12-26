@@ -23,12 +23,13 @@ mod certificate;
 mod eliminate;
 
 use super::binding;
+use super::readings::{Readings, Scoped, reading};
 use super::term::{self, Along, Tm, bind_var, bool_const, is_const, konst, tm};
 use eliminate::Number;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use c::terms::{Terms, View, mk};
+use c::terms::{Terms, TmIds, View, mk};
 use num_bigint::BigInt;
 use num_traits::Zero;
 use proverb_core::chapter13 as c;
@@ -123,7 +124,7 @@ fn refl_nat(st: &mut Store, x: Tm) -> Tm {
 }
 
 /// The head constant of `t` and its arguments.
-fn spine(st: &Store, t: Tm) -> Option<(&str, Vec<Tm>)> {
+fn spine(st: &Store, t: Tm) -> Option<(&str, TmIds)> {
     term::spine(st, t).map(|(head, _, args)| (head, args))
 }
 
@@ -132,7 +133,10 @@ fn spine(st: &Store, t: Tm) -> Option<(&str, Vec<Tm>)> {
 /// projection of a constructor (the kernel converts the two).
 fn numeral(st: &Store, t: Tm) -> Option<Z> {
     match st.tm_view(t) {
-        View::Nat { n } => return st.name(n).parse().ok(),
+        View::Nat { n } => {
+            let small = n.number().map(Z::from);
+            return small.or_else(|| st.digits(n).parse().ok());
+        }
         View::Const { name, .. } => return (st.name(name) == "Nat.zero").then(Z::zero),
         View::App { .. } => {}
         _ => return None,
@@ -427,7 +431,8 @@ fn comparisons(st: &mut Store, h: Tm, prop: Tm) -> Vec<Fact> {
     let no = refuted.is_some();
     // a range the prelude names: that a const parameter fits `usize`
     if !no
-        && let View::App { f, a } = st.tm_view(prop)
+        && let (f, args) = mk::spine(st, prop)
+        && let [a] = args[..]
         && let Some(bound) = unsigned_range_bound(st, f)
     {
         return vec![Fact::Le(a, bound, h)];
@@ -478,9 +483,68 @@ fn comparisons(st: &mut Store, h: Tm, prop: Tm) -> Vec<Fact> {
 
 /// A comparison in scope: what it states (an equation is two `<=`), and
 /// the atoms it is reached from.
+#[derive(Clone)]
 struct Premise {
-    states: Vec<Fact>,
+    states: Rc<[Fact]>,
+    atoms: Rc<[Tm]>,
+}
+
+/// The terms in a term that `linear` knows something about, each once.
+struct Names {
+    /// The atoms it is a sum of: none where it has more than the cap.
     atoms: Vec<Tm>,
+    /// The operands of each `Nat.sub a b` anywhere in it.
+    subtractions: Vec<(Tm, Tm)>,
+}
+
+/// The [`Names`] of each term asked about. No scope changes them.
+#[derive(Default)]
+struct Named(FxMap<Tm, Rc<Names>>);
+
+impl Named {
+    fn of(&mut self, st: &Store, t: Tm) -> Rc<Names> {
+        let names = self.0.entry(t).or_insert_with(|| Rc::new(Names::of(st, t)));
+        Rc::clone(names)
+    }
+
+    /// The names of both sides of a fact.
+    fn sides(&mut self, st: &Store, f: Fact) -> [Rc<Names>; 2] {
+        let (Fact::Le(s, t, _) | Fact::Ne(s, t, _)) = f;
+        [s, t].map(|t| self.of(st, t))
+    }
+}
+
+impl Names {
+    fn of(st: &Store, t: Tm) -> Names {
+        let mut atoms = Atoms::default();
+        let read = atoms.read(st, t);
+        let mut names = Names {
+            atoms: read.map_or_else(|_| vec![], |_| atoms.terms),
+            subtractions: vec![],
+        };
+        names.walk(st, t, &mut FxMap::default());
+        names
+    }
+
+    /// Goes through the calls `t` is made of, each once and before its parts,
+    /// from left to right.
+    fn walk(&mut self, st: &Store, t: Tm, seen: &mut FxMap<Tm, ()>) {
+        let View::App { f, args } = st.tm_view(t) else {
+            return;
+        };
+        if seen.insert(t, ()).is_some() {
+            return;
+        }
+        let args = st.args_items(args);
+        if let [of, a] = args[..]
+            && is_const(st, f, "Nat.sub")
+        {
+            self.subtractions.push((of, a));
+        }
+        for part in [f].into_iter().chain(args) {
+            self.walk(st, part, seen);
+        }
+    }
 }
 
 /// What an atom brings by itself.
@@ -490,14 +554,32 @@ struct Own {
     atoms: Vec<Tm>,
 }
 
-/// The scope of one goal as `linear` reads it, and what it has read: each
-/// term's normal reading and its atoms.
+/// What `linear` keeps from one goal to the next: each term's normal
+/// reading, its atoms, and what a fact or an atom says.
+#[derive(Default)]
+pub(super) struct Kept {
+    normal: Scoped<Tm, Tm>,
+    named: Named,
+    own: Scoped<Tm, Rc<Own>>,
+    /// By a fact's proof and proposition, what it states, if that is a
+    /// comparison.
+    premises: Scoped<(Tm, Tm), Option<Premise>>,
+}
+
+impl Kept {
+    /// Forgets what was read in a scope of more than `len` entries.
+    pub(super) fn leave(&mut self, len: usize) {
+        self.normal.leave(len);
+        self.own.leave(len);
+        self.premises.leave(len);
+    }
+}
+
+/// The scope of one goal as `linear` reads it.
 struct Scope<'a, 'k> {
     k: &'a c::kernel::Kernel<'k>,
     l: &'a [(String, c::LogicalTy)],
-    normal: FxMap<Tm, Tm>,
-    atoms: FxMap<Tm, Rc<[Tm]>>,
-    own: FxMap<Tm, Rc<Own>>,
+    read: &'a mut Readings,
     /// The comparisons in scope, once a goal needs them.
     premises: Option<Rc<[Premise]>>,
     /// By index, a premise that a refutation left out: nothing it names was
@@ -507,7 +589,7 @@ struct Scope<'a, 'k> {
     reached: Reached,
 }
 
-/// Atoms in the order they are reached.
+/// Terms in the order they are reached, each once.
 #[derive(Default)]
 struct Reached {
     order: Vec<Tm>,
@@ -523,49 +605,32 @@ impl Reached {
         }
     }
 
+    /// The atoms of both sides of `f`.
+    fn note_fact(&mut self, named: &mut Named, st: &Store, f: Fact) {
+        for side in named.sides(st, f) {
+            self.note(&side.atoms);
+        }
+    }
+
     fn any(&self, atoms: &[Tm]) -> bool {
         atoms.iter().any(|a| self.seen.contains_key(a))
     }
 }
 
 impl<'a, 'k> Scope<'a, 'k> {
-    fn new(k: &'a c::kernel::Kernel<'k>, l: &'a [(String, c::LogicalTy)]) -> Self {
+    fn new(
+        k: &'a c::kernel::Kernel<'k>,
+        l: &'a [(String, c::LogicalTy)],
+        read: &'a mut Readings,
+    ) -> Self {
         Scope {
             k,
             l,
-            normal: FxMap::default(),
-            atoms: FxMap::default(),
-            own: FxMap::default(),
+            read,
             premises: None,
             left: vec![],
             reached: Reached::default(),
         }
-    }
-
-    /// The atoms a term mentions, read without adding them: none where it
-    /// has more than the cap.
-    fn atoms_of(&mut self, st: &Store, t: Tm) -> Rc<[Tm]> {
-        if let Some(atoms) = self.atoms.get(&t) {
-            return Rc::clone(atoms);
-        }
-        let mut scratch = Atoms::default();
-        let atoms: Rc<[Tm]> = match scratch.read(st, t) {
-            Ok(_) => scratch.terms.into(),
-            Err(_) => Rc::new([]),
-        };
-        self.atoms.insert(t, Rc::clone(&atoms));
-        atoms
-    }
-
-    fn fact_atoms(&mut self, st: &Store, f: Fact) -> Vec<Tm> {
-        let (Fact::Le(s, t, _) | Fact::Ne(s, t, _)) = f;
-        let mut out = self.atoms_of(st, s).to_vec();
-        for a in self.atoms_of(st, t).iter() {
-            if !out.contains(a) {
-                out.push(*a);
-            }
-        }
-        out
     }
 
     fn premises(&mut self, st: &mut Store) -> Rc<[Premise]> {
@@ -573,22 +638,32 @@ impl<'a, 'k> Scope<'a, 'k> {
             return Rc::clone(found);
         }
         let mut found = vec![];
-        for (h, p) in super::search::facts_in_scope(self.k, st, self.l) {
-            let mut states = comparisons(st, h, p);
-            if states.is_empty() {
-                continue;
-            }
-            let mut atoms = Reached::default();
-            for f in &mut states {
-                *f = self.normal_fact(st, *f);
-                atoms.note(&self.fact_atoms(st, *f));
-            }
-            let atoms = atoms.order;
-            found.push(Premise { states, atoms });
+        for (h, p) in self.read.facts(st, 0) {
+            found.extend(self.premise(st, h, p));
         }
         self.left = vec![false; found.len()];
         let found: Rc<[Premise]> = found.into();
         self.premises = Some(Rc::clone(&found));
+        found
+    }
+
+    /// What the fact `h` of `p` states, where that is a comparison.
+    fn premise(&mut self, st: &mut Store, h: Tm, p: Tm) -> Option<Premise> {
+        if let Some(found) = self.read.linear.premises.get((h, p)) {
+            return found;
+        }
+        let mut states = comparisons(st, h, p);
+        let mut atoms = Reached::default();
+        for f in &mut states {
+            *f = self.normal_fact(st, *f);
+            atoms.note_fact(&mut self.read.linear.named, st, *f);
+        }
+        let found = (!states.is_empty()).then(|| Premise {
+            states: states.into(),
+            atoms: atoms.order.into(),
+        });
+        let len = self.l.len();
+        (self.read.linear.premises).insert(len, (h, p), found.clone());
         found
     }
 
@@ -615,8 +690,8 @@ impl<'a, 'k> Scope<'a, 'k> {
                 more |= self.reached.any(&atoms.order);
             }
             found.push(Premise {
-                states: premise.states.clone(),
-                atoms: atoms.order,
+                states: Rc::clone(&premise.states),
+                atoms: atoms.order.into(),
             });
         }
         self.premises = Some(found.into());
@@ -628,8 +703,8 @@ impl<'a, 'k> Scope<'a, 'k> {
     /// `b <= a`, a quotient's facts, and the equations of an `Int` term's
     /// parts ([`int_facts`]).
     fn own(&mut self, st: &mut Store, a: Tm) -> Rc<Own> {
-        if let Some(own) = self.own.get(&a) {
-            return Rc::clone(own);
+        if let Some(own) = self.read.linear.own.get(a) {
+            return own;
         }
         let mut facts = vec![];
         let mut atoms = Reached::default();
@@ -649,7 +724,7 @@ impl<'a, 'k> Scope<'a, 'k> {
             // are reached too, with their own facts.
             Some(("Nat.sub", args)) => {
                 for x in args {
-                    atoms.note(&self.atoms_of(st, x));
+                    atoms.note(&self.read.linear.named.of(st, x).atoms);
                 }
             }
             _ => {
@@ -657,12 +732,14 @@ impl<'a, 'k> Scope<'a, 'k> {
                 quotient_facts(st, a, &mut facts);
             }
         }
-        for f in &facts {
-            atoms.note(&self.fact_atoms(st, *f));
+        for f in &mut facts {
+            *f = self.normal_fact(st, *f);
+            atoms.note_fact(&mut self.read.linear.named, st, *f);
         }
         let atoms = atoms.order;
         let own = Rc::new(Own { facts, atoms });
-        self.own.insert(a, Rc::clone(&own));
+        let len = self.l.len();
+        self.read.linear.own.insert(len, a, Rc::clone(&own));
         own
     }
 
@@ -674,7 +751,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         let mut reached = Reached::default();
         let mut taken: Vec<Fact> = vec![];
         for f in start {
-            reached.note(&self.fact_atoms(st, f));
+            reached.note_fact(&mut self.read.linear.named, st, f);
             taken.push(f);
         }
         // A goal with no atoms (`False`) reaches every comparison in scope.
@@ -701,7 +778,7 @@ impl<'a, 'k> Scope<'a, 'k> {
                         }
                         considered += 1;
                         reached.note(&premise.atoms);
-                        taken.extend(&premise.states);
+                        taken.extend(premise.states.iter());
                         changed = true;
                     } else {
                         left.push(i);
@@ -738,38 +815,28 @@ impl<'a, 'k> Scope<'a, 'k> {
         Ok(taken)
     }
 
-    /// The facts of the problem that starts from `start`.
-    fn facts_for(&mut self, st: &mut Store, start: Vec<Fact>) -> Result<Vec<Fact>, GaveUp> {
-        let mut facts = self.reach(st, start)?;
-        for f in &mut facts {
-            *f = self.normal_fact(st, *f);
-        }
-        let powers = powers(st, &facts);
-        facts.extend(powers);
-        Ok(facts)
-    }
-
     /// `t` read as the kernel reads it: a field of a snapshot as the kernel's
     /// projection of it ([`c::kernel::Kernel::as_read`]), and every field of a
     /// value written out as that field, inside out (`projected`). The kernel
     /// computes `t` to it, so a fact or goal read this way has the same proof
     /// (`core.model`), and atoms that differ only so are one atom.
     fn normal(&mut self, st: &mut Store, t: Tm) -> Tm {
-        if let Some(&r) = self.normal.get(&t) {
+        if let Some(r) = self.read.linear.normal.get(t) {
             return r;
         }
         let r = match st.tm_view(t) {
-            View::App { f, a } => {
+            View::App { f, args } => {
                 let f = self.normal(st, f);
-                let a = self.normal(st, a);
+                let args = st.args_items(args).into_iter();
+                let args: TmIds = args.map(|a| self.normal(st, a)).collect();
+                let t = mk::apps(st, f, args);
                 // A redex reads as what it reduces to, so that one value is
                 // one atom however a contract instantiated it:
                 // `(fun x => model x) v` is the model of `v`.
-                if let View::Lam { body, .. } = st.tm_view(f) {
-                    let t = c::terms::instantiate(st, body, a);
+                if let View::Lam { .. } = st.tm_view(f) {
+                    let t = term::beta_head(st, t);
                     self.normal(st, t)
                 } else {
-                    let t = mk::app(st, f, a);
                     self.computed(st, t)
                 }
             }
@@ -781,8 +848,8 @@ impl<'a, 'k> Scope<'a, 'k> {
             // the number itself. Any other model stays as written: the
             // facts in scope state models so, and the kernel's form of one
             // unfolds the fields under it.
-            View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => self.read(st, t),
-            View::Model { r, .. } if is_const(st, r, "Nat") => self.read(st, t),
+            View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => self.as_read(st, t),
+            View::Model { r, .. } if is_const(st, r, "Nat") => self.as_read(st, t),
             // A variable defined as another one, as a captured local is, is
             // that one: the kernel reads it so (zeta), and facts about either
             // name one atom.
@@ -792,13 +859,13 @@ impl<'a, 'k> Scope<'a, 'k> {
             },
             _ => t,
         };
-        self.normal.insert(t, r);
+        self.read.linear.normal.insert(self.l.len(), t, r);
         r
     }
 
     /// [`Self::normal`] of `t` as the kernel reads it, or `t` when the
     /// kernel reads it as it is.
-    fn read(&mut self, st: &mut Store, t: Tm) -> Tm {
+    fn as_read(&mut self, st: &mut Store, t: Tm) -> Tm {
         match self.k.as_read(st, self.l, &t) {
             Some(r) if r != t => self.normal(st, r),
             _ => t,
@@ -811,8 +878,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         // ops.by.prop allows pow2 at a numeral, including the public std
         // wrapper. Its name only selects a candidate. Require conversion in
         // this context, without opening arbitrary client definitions.
-        if let View::App { f, a } = st.tm_view(t)
-            && is_const(st, f, "foundation::logical::pow2")
+        if let Some([a]) = term::args_of(st, t, "foundation::logical::pow2")
             && let Some(value) = power_of_two(st, a)
         {
             let value = num(st, value);
@@ -831,14 +897,16 @@ impl<'a, 'k> Scope<'a, 'k> {
     /// directly. `None` where the model of `x` is not written out there, as
     /// for an enum.
     fn model_field(&mut self, st: &mut Store, t: Tm) -> Option<Tm> {
-        let (f, a) = term::app(st, t)?;
-        if !matches!(st.tm_view(a), View::Model { .. })
-            || !term::head_const(st, f)?.ends_with(".rec")
-        {
+        let is_model = |a: &Tm| matches!(st.tm_view(*a), View::Model { .. });
+        let (f, mut args) = mk::spine(st, t);
+        let name = mk::as_const(st, f)?;
+        if !name.ends_with(".rec") || !args.iter().any(is_model) {
             return None;
         }
-        let model = self.read(st, a);
-        let field = mk::app(st, f, model);
+        let of = Eliminator::named(self.k, st, name)?.of();
+        let model = args.get_mut(of).filter(|a| is_model(a))?;
+        *model = self.as_read(st, *model);
+        let field = mk::apps(st, f, args);
         projected(self.k, st, field)
     }
 
@@ -989,6 +1057,60 @@ fn quotient_facts(st: &mut Store, a: Tm, own: &mut Vec<Fact>) {
     }
 }
 
+/// How a constant takes a value apart.
+pub(super) enum Eliminator<'p> {
+    /// The first or the second part of a pair.
+    Part(usize),
+    /// The field at a place of a struct's snapshot.
+    Field(&'p c::snaps::SnapDecl, usize),
+    /// A match on a value of the type: its recursor, or for a snapshot type
+    /// that mentions itself (`cases`) a definition by that.
+    Match { of: &'p Inductive, cases: bool },
+}
+
+impl<'p> Eliminator<'p> {
+    pub(super) fn named(k: &c::kernel::Kernel<'p>, st: &Store, name: &str) -> Option<Self> {
+        if let Some(part) = ["PSigma.fst", "PSigma.snd"].iter().position(|p| *p == name) {
+            return Some(Self::Part(part));
+        }
+        let decl = c::snaps::owner(name).and_then(|name| k.types().snap(name));
+        if let Some(d) = decl
+            && let Some(i) = d.read_by(st, name)
+        {
+            return Some(Self::Field(d, i));
+        }
+        let cases = decl.filter(|d| d.cases_by(name)).map(|d| d.type_name());
+        let of = match &cases {
+            Some(name) => name,
+            None => name.strip_suffix(".rec")?,
+        };
+        let of = k.inductive(of)?;
+        // a type with indices is matched on after its value's
+        (!indexed(of)).then_some(Self::Match {
+            of,
+            cases: cases.is_some(),
+        })
+    }
+
+    /// Which argument the value is.
+    pub(super) fn of(&self) -> usize {
+        match self {
+            Self::Part(_) => 2,
+            Self::Field(d, _) => d.params.len(),
+            Self::Match { of, .. } => of.params as usize + 1 + of.ctors.len(),
+        }
+    }
+}
+
+/// Whether the type `ind` has arguments that its constructors choose.
+fn indexed(ind: &Inductive) -> bool {
+    let (mut ty, mut taken): (&Term, u32) = (&ind.r#type, 0);
+    while let Term::Pi { body, .. } = ty {
+        (ty, taken) = (body, taken + 1);
+    }
+    taken > ind.params
+}
+
 /// `t` one projection step on: `fst (mk x y)` is `x` and `snd (mk x y)` is
 /// `y`, and a recursor at a constructor of an inductive type of the program
 /// is that constructor's case at its fields (iota, which the kernel's
@@ -999,41 +1121,33 @@ fn quotient_facts(st: &mut Store, a: Tm, own: &mut Vec<Fact>) {
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
     let (head, args) = spine(st, t)?;
-    let major = *args.last()?;
-    let (inner, inner_args) = spine(st, major)?;
-    if let Some(part) = ["PSigma.fst", "PSigma.snd"].iter().position(|p| *p == head) {
-        return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2 + part]);
-    }
-    let decl = c::snaps::owner(head).and_then(|name| k.types().snap(name));
-    if let Some(d) = decl
-        && let Some(i) = d.read_by(st, head)
-    {
-        let params = d.params.len();
-        let whole = args.len() == params + 1 && inner == d.ctor("mk");
-        return whole.then(|| inner_args.get(params + i).copied()).flatten();
-    }
-    let cases = decl.filter(|d| d.cases_by(head)).map(|d| d.type_name());
-    let name = match &cases {
-        Some(name) => name,
-        None => head.strip_suffix(".rec")?,
+    let by = Eliminator::named(k, st, head)?;
+    let (ctor, fields) = spine(st, *args.get(by.of())?)?;
+    let read = match by {
+        Eliminator::Part(part) => {
+            (ctor == "PSigma.mk" && fields.len() == 4).then(|| fields[2 + part])?
+        }
+        Eliminator::Field(d, i) => {
+            (ctor == d.ctor("mk")).then(|| fields.get(d.params.len() + i).copied())??
+        }
+        Eliminator::Match { of, cases } => {
+            let j = of.ctors.iter().position(|c| c.name == ctor)?;
+            let params = of.params as usize;
+            if fields.len() < params || !cases && recursive(of, j) {
+                return None;
+            }
+            let mut case = args[params + 1 + j];
+            for field in &fields[params..] {
+                let View::Lam { body, .. } = st.tm_view(case) else {
+                    return None;
+                };
+                case = c::terms::instantiate(st, body, *field);
+            }
+            case
+        }
     };
-    let ind = k.inductives().find(|i| i.name == name)?;
-    let j = ind.ctors.iter().position(|c| c.name == inner)?;
-    let params = ind.params as usize;
-    if args.len() != params + 1 + ind.ctors.len() + 1
-        || inner_args.len() < params
-        || cases.is_none() && recursive(ind, j)
-    {
-        return None;
-    }
-    let mut case = args[params + 1 + j];
-    for field in &inner_args[params..] {
-        let View::Lam { body, .. } = st.tm_view(case) else {
-            return None;
-        };
-        case = c::terms::instantiate(st, body, *field);
-    }
-    Some(case)
+    // what is read may be a function, and applied at once
+    Some(mk::apps(st, read, args[by.of() + 1..].iter().copied()))
 }
 
 /// What the variable `x` is defined as, where its definition is a path:
@@ -1099,7 +1213,10 @@ fn sequence_length_facts(st: &mut Store, a: Tm, out: &mut Vec<Fact>) {
             if matches!(xs[..], [_, l] if is_bound_0(st, l)))
     };
     match st.tm_view(body) {
-        View::App { f: fits, a: len } if of_bound(st, len) => {
+        View::App { f: fits, args }
+            if let [len] = st.args_items(args)[..]
+                && of_bound(st, len) =>
+        {
             if let Some(bound) = unsigned_range_bound(st, fits) {
                 let snd = second(st, s, [ty, fam, r]);
                 out.push(Fact::Le(a, bound, snd));
@@ -1288,38 +1405,6 @@ fn signed_range_bound(st: &mut Store, fam: Tm) -> Option<Tm> {
     }
 }
 
-/// Calls `f` on each application in the applications `t` is made of, once,
-/// the first time it is met from left to right, before its parts.
-fn applications(st: &Store, t: Tm, seen: &mut FxMap<Tm, ()>, f: &mut dyn FnMut(Tm)) {
-    let View::App { f: g, a } = st.tm_view(t) else {
-        return;
-    };
-    if seen.insert(t, ()).is_some() {
-        return;
-    }
-    f(t);
-    applications(st, g, seen, f);
-    applications(st, a, seen, f);
-}
-
-/// The operands of each `Nat.sub a b` in the terms of the facts.
-fn subtractions(st: &Store, facts: &[Fact]) -> Vec<(Tm, Tm)> {
-    let (mut seen, mut out) = (FxMap::default(), vec![]);
-    for f in facts {
-        let Fact::Le(s, t, _) = *f else { continue };
-        for t in [s, t] {
-            applications(st, t, &mut seen, &mut |t| {
-                if let Some(("Nat.sub", args)) = spine(st, t)
-                    && let [a, b] = args[..]
-                {
-                    out.push((a, b));
-                }
-            });
-        }
-    }
-    out
-}
-
 /// A subtraction `a - b` that the facts name and don't say the value of.
 struct Subtraction {
     a: Tm,
@@ -1330,9 +1415,16 @@ struct Subtraction {
 }
 
 /// The first subtraction whose two cases are not facts yet.
-fn open_subtraction(st: &mut Store, facts: &[Fact]) -> Option<Subtraction> {
-    let zero = num(st, 0);
-    subtractions(st, facts).into_iter().find_map(|(a, b)| {
+fn open_subtraction(st: &mut Store, named: &mut Named, facts: &[Fact]) -> Option<Subtraction> {
+    let (zero, mut seen, mut all) = (num(st, 0), FxMap::default(), vec![]);
+    for f in facts.iter().filter(|f| matches!(f, Fact::Le(..))) {
+        for side in named.sides(st, *f) {
+            let mut new = side.subtractions.clone();
+            new.retain(|of| seen.insert(*of, ()).is_none());
+            all.extend(new);
+        }
+    }
+    all.into_iter().find_map(|(a, b)| {
         let diff = tm!(st, ["Nat.sub" a b]);
         let sum = add(st, diff, b);
         let known = |f: &Fact| {
@@ -1344,26 +1436,27 @@ fn open_subtraction(st: &mut Store, facts: &[Fact]) -> Option<Subtraction> {
 }
 
 /// `x <= y` for the `goal`, whose denial is the first of the facts, or
-/// `False` without one. Splits on `Nat` subtractions and on the `!=` facts it
-/// takes (at most `SPLITS` deep).
+/// `False` without one. Where the facts do not show it as they are, splits on
+/// a `Nat` subtraction or else on a `!=` fact (at most `SPLITS` deep): most
+/// proofs need no split, and each doubles the work.
 fn cases(
     st: &mut Store,
+    named: &mut Named,
     facts: Vec<Fact>,
     goal: Option<(Tm, Tm)>,
     splits: usize,
     fresh: &mut usize,
 ) -> Result<Tm, GaveUp> {
-    let body = if let Some(open) = open_subtraction(st, &facts) {
-        split_subtraction(st, facts, open, splits, fresh)?
+    let given = &facts[usize::from(goal.is_some())..];
+    let stopped = match certificate::prove(st, given, goal) {
+        Ok(proof) => return Ok(proof),
+        Err(stopped) => stopped,
+    };
+    let body = if let Some(open) = open_subtraction(st, named, &facts) {
+        split_subtraction(st, named, facts, open, splits, fresh)?
     } else {
-        // Most proofs need no `!=` fact, and each split doubles the work.
-        let given = &facts[usize::from(goal.is_some())..];
-        let stopped = match certificate::prove(st, given, goal) {
-            Ok(proof) => return Ok(proof),
-            Err(stopped) => stopped,
-        };
         let ne = next_ne(st, &facts).ok_or(stopped)?;
-        split_unequal(st, facts, ne, splits, fresh)?
+        split_unequal(st, named, facts, ne, splits, fresh)?
     };
     match goal {
         Some((x, y)) => not_above(st, x, y, body),
@@ -1374,6 +1467,7 @@ fn cases(
 /// `False` from `s < t` and from `t < s`, for the fact `s != t`.
 fn split_unequal(
     st: &mut Store,
+    named: &mut Named,
     mut facts: Vec<Fact>,
     (s, t, h): (Tm, Tm, Tm),
     splits: usize,
@@ -1390,7 +1484,7 @@ fn split_unequal(
         let x = format!("$lin.h{fresh}");
         let mut fs = facts.clone();
         fs.push(Fact::Le(below, t, mk::var(st, &x)));
-        let body = cases(st, fs, None, splits + 1, fresh)?;
+        let body = cases(st, named, fs, None, splits + 1, fresh)?;
         let domain = le(st, below, t);
         lam(st, domain, &x, body)
     };
@@ -1403,6 +1497,7 @@ fn split_unequal(
 /// `a - b` is 0.
 fn split_subtraction(
     st: &mut Store,
+    named: &mut Named,
     facts: Vec<Fact>,
     Subtraction { a, b, diff, sum }: Subtraction,
     splits: usize,
@@ -1415,10 +1510,15 @@ fn split_subtraction(
     *fresh += 1;
     let (h1, e1) = (format!("$lin.h{fresh}"), format!("$lin.e{fresh}"));
     let (h, e) = (mk::var(st, &h1), mk::var(st, &e1));
+    let known = (facts.iter())
+        .find(|f| matches!(f, Fact::Le(s, t, _) if (*s, *t) == (b, a)))
+        .copied();
     let mut fs = facts.clone();
-    fs.push(Fact::Le(b, a, h));
+    if known.is_none() {
+        fs.push(Fact::Le(b, a, h));
+    }
     eq_facts(st, sum, a, e, &mut fs);
-    let body = cases(st, fs, None, splits + 1, fresh)?;
+    let body = cases(st, named, fs, None, splits + 1, fresh)?;
     let (above, equal) = (le(st, b, a), tm!(st, ["Eq" @[1] ["Nat"] sum a]));
     let body = lam(st, equal, &e1, body)?;
     let k1 = lam(st, above, &h1, body)?;
@@ -1426,11 +1526,14 @@ fn split_subtraction(
     let (h2, e2) = (format!("$lin.h{fresh}"), format!("$lin.e{fresh}"));
     let (h, e) = (mk::var(st, &h2), mk::var(st, &e2));
     let below = succ(st, a);
-    let mut fs = facts;
+    // a fact `b <= a` alone refutes this case
+    let mut fs = known.map_or(facts, |known| vec![known]);
     fs.push(Fact::Le(below, b, h));
-    let at_most = tm!(st, ["Nat.le_of_eq'" diff zero e]);
-    fs.push(Fact::Le(diff, zero, at_most));
-    let body = cases(st, fs, None, splits + 1, fresh)?;
+    if known.is_none() {
+        let at_most = tm!(st, ["Nat.le_of_eq'" diff zero e]);
+        fs.push(Fact::Le(diff, zero, at_most));
+    }
+    let body = cases(st, named, fs, None, splits + 1, fresh)?;
     let (below, equal) = (le(st, below, b), tm!(st, ["Eq" @[1] ["Nat"] diff zero]));
     let body = lam(st, equal, &e2, body)?;
     let k2 = lam(st, below, &h2, body)?;
@@ -1499,45 +1602,6 @@ fn lam(st: &mut Store, domain: Tm, x: &str, body: Tm) -> Result<Tm, GaveUp> {
     Ok(mk::lam(st, domain, body))
 }
 
-/// The value of each power of two `pow2(e)` (the prelude's, which Core
-/// states shifts with) at a numeral `e` that the facts mention, as two
-/// facts: `pow2(8) = 256` is `pow2(8) <= 256` and `256 <= pow2(8)`, each by
-/// `Nat.le.refl 256`, which the kernel converts by computing the power
-/// (`logic.hole.linear.facts`). The power stays an atom; no other call is
-/// computed.
-fn powers(st: &mut Store, facts: &[Fact]) -> Vec<Fact> {
-    let mut found: Vec<(Tm, Z)> = vec![];
-    let mut seen: FxMap<Tm, ()> = FxMap::default();
-    for f in facts {
-        let (Fact::Le(s, t, _) | Fact::Ne(s, t, _)) = f;
-        for t in [s, t] {
-            // the last argument first
-            let mut stack = vec![*t];
-            while let Some(t) = stack.pop() {
-                let View::App { f, a } = st.tm_view(t) else {
-                    continue;
-                };
-                if seen.insert(t, ()).is_some() {
-                    continue;
-                }
-                if mk::as_const(st, f) == Some("pow2")
-                    && let Some(value) = power_of_two(st, a)
-                {
-                    found.push((t, value));
-                }
-                stack.extend([f, a]);
-            }
-        }
-    }
-    let mut out = vec![];
-    for (t, v) in found {
-        let v = num(st, v);
-        let refl = tm!(st, ["Nat.le.refl" v]);
-        out.extend([Fact::Le(t, v, refl), Fact::Le(v, t, refl)]);
-    }
-    out
-}
-
 /// A proof of `goal` by `linear`, or why not. Goals: `a <= b` (so also
 /// `a < b`), `a = b` and `!(a = b)` on `Nat`, the same and `a < b` on
 /// `Int`, and `False`.
@@ -1547,15 +1611,17 @@ pub(super) fn prove(
     l: &[(String, c::LogicalTy)],
     goal: Tm,
 ) -> Result<Tm, GaveUp> {
-    let mut scope = Scope::new(k, l);
-    let goal = scope.normal(st, goal);
-    match scope.prove(st, goal) {
-        // The facts that name what the goal names come first, and most
-        // proofs need no more. Every further fact has a cost, and could
-        // pass a limit that they stay under.
-        Err(_) if scope.follow(st) => scope.prove(st, goal),
-        found => found,
-    }
+    reading(k, st, l, |read, st| {
+        let mut scope = Scope::new(k, l, read);
+        let goal = scope.normal(st, goal);
+        match scope.prove(st, goal) {
+            // The facts that name what the goal names come first, and most
+            // proofs need no more. Every further fact has a cost, and could
+            // pass a limit that they stay under.
+            Err(_) if scope.follow(st) => scope.prove(st, goal),
+            found => found,
+        }
+    })
 }
 
 impl Scope<'_, '_> {
@@ -1570,19 +1636,29 @@ impl Scope<'_, '_> {
     fn absurd(
         &mut self,
         st: &mut Store,
-        start: Vec<Fact>,
+        mut start: Vec<Fact>,
         fresh: &mut usize,
     ) -> Result<Tm, GaveUp> {
-        let facts = self.facts_for(st, start)?;
-        cases(st, facts, None, 0, fresh)
+        for f in &mut start {
+            *f = self.normal_fact(st, *f);
+        }
+        let facts = self.reach(st, start)?;
+        cases(st, &mut self.read.linear.named, facts, None, 0, fresh)
     }
 
     /// `x <= y`, from the facts reached from its denial.
     fn at_most(&mut self, st: &mut Store, x: Tm, y: Tm, fresh: &mut usize) -> Result<Tm, GaveUp> {
         let [x, y] = [x, y].map(|t| self.normal(st, t));
         let denied = vec![negated(st, x, y)];
-        let facts = self.facts_for(st, denied)?;
-        cases(st, facts, Some((x, y)), 0, fresh)
+        let facts = self.reach(st, denied)?;
+        cases(
+            st,
+            &mut self.read.linear.named,
+            facts,
+            Some((x, y)),
+            0,
+            fresh,
+        )
     }
 
     fn build(&mut self, st: &mut Store, goal: Tm) -> Result<Tm, GaveUp> {
@@ -1702,7 +1778,7 @@ mod written {
 mod tests {
     use super::super::trees::prop;
     use super::written::*;
-    use super::{Fact, GaveUp, Scope, c, certificate, mk, subtractions};
+    use super::{Fact, GaveUp, Named, Scope, Store, c, certificate, mk, reading};
 
     #[test]
     fn equations_solved_one_after_another_do_not_use_up_the_rows() {
@@ -1800,6 +1876,57 @@ mod tests {
         assert_eq!(stopped, Err(GaveUp::Cap("coefficient bits", 512)));
     }
 
+    /// `x != v` from `x < y`, with `v` defined as `y`: the two sides of the
+    /// equation are read as the facts in scope are.
+    #[test]
+    fn a_refused_equation_is_read_through_definitions() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let n = prop(st, &nat_ty());
+        let below = prop(st, &le(succ(var("x")), var("y")));
+        let v = c::LogicalTy::Defined {
+            r#type: std::sync::Arc::new(n.clone()),
+            value: id(st, &var("y")),
+        };
+        let l = [("x", n.clone()), ("y", n), ("v", v), ("h", below)];
+        let l = l.map(|(x, a)| (x.to_owned(), a));
+        let equal = apps(c::tree::c("Eq", &[1]), [nat_ty(), var("x"), var("v")]);
+        let (equal, absurd) = (id(st, &equal), id(st, &konst("False")));
+        let goal = mk::pi(st, equal, absurd);
+        assert!(super::prove(&k, st, &l, goal).is_ok());
+    }
+
+    /// A subtraction is split into its cases only where the proof needs one.
+    #[test]
+    fn a_subtraction_is_split_only_where_the_proof_needs_its_cases() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let (a, b, d) = (var("a"), var("b"), var("d"));
+        let diff = apps(konst("Nat.sub"), [a.clone(), b.clone()]);
+        let mut l: Vec<_> = ["a", "b", "d"]
+            .map(|x| (x.to_owned(), prop(st, &nat_ty())))
+            .into();
+        l.push(("small".into(), prop(st, &le(diff.clone(), d.clone()))));
+        l.push(("far".into(), prop(st, &le(d, nat(9)))));
+        let splits = |st: &mut Store, l: &[(String, c::LogicalTy)], goal: c::TmTree| {
+            let goal = id(st, &goal);
+            let proof = super::prove(&k, st, l, goal).unwrap();
+            assert!(k.has_type(st, l, &proof, &c::LogicalTy::Ty { r#type: goal }));
+            names(st, proof, "Lin.split_sub")
+        };
+        // these follow for any `a - b`
+        assert!(!splits(st, &l, le(diff.clone(), nat(9))));
+        let more = add(diff.clone(), b.clone());
+        assert!(!splits(st, &l, le(more.clone(), add(nat(9), b.clone()))));
+        // these need the cases
+        assert!(splits(st, &l, le(diff, a.clone())));
+        assert!(splits(st, &l, le(a.clone(), more.clone())));
+        // and this also a fact, which refutes one of them
+        let within = le(b, a.clone());
+        l.push(("within".into(), prop(st, &within)));
+        assert!(splits(st, &l, le(more, a)));
+    }
+
     /// A term that uses each of its 200 levels twice has 400 nodes and
     /// `2^200` paths, so this ends only if every walk goes into a node once.
     #[test]
@@ -1833,9 +1960,15 @@ mod tests {
             };
             l.push((x.into(), ty(super::le(st, s, t))));
         }
-        let mut scope = Scope::new(&k, &l);
-        let facts = scope.facts_for(st, vec![assumed]).unwrap();
-        assert!(subtractions(st, &facts).is_empty());
+        let facts = reading(&k, st, &l, |read, st| {
+            let mut scope = Scope::new(&k, &l, read);
+            scope.reach(st, vec![assumed]).unwrap()
+        });
+        let none = |f: &Fact| {
+            let mut sides = Named::default().sides(st, *f).into_iter();
+            sides.all(|side| side.subtractions.is_empty())
+        };
+        assert!(facts.iter().all(none));
         let proof = certificate::prove(st, &facts, None).unwrap();
         assert!(k.has_type(st, &l, &proof, &absurd));
     }

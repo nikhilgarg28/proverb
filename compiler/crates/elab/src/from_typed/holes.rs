@@ -13,15 +13,16 @@ use proverb_core::chapter13::terms::{Terms, TmId, View, map_children, mk};
 use proverb_core::chapter13::tree::Part;
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
 use proverb_core::shared::SharedTm;
-use proverb_store::terms::Store;
+use proverb_store::terms::{PAYLOADS, Store};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 // The IDs belong to elaboration. The checker treats them solely as keys
 // and checks every returned term. Current values and ordinary holes use
-// the first range. A hole that a strategy fills is applied to its request
+// the first range, half of the numbers that a hole can have in the store.
+// A hole that a strategy fills is applied to its request
 // (`super::strategy::request`).
-pub(super) const LIMIT: u32 = 1 << 30;
+pub(super) const LIMIT: u32 = PAYLOADS / 2;
 
 /// A written proof met along the rewrites in force (`logic.rewrite.compare`):
 /// its hole is filled from that proof alone, which a marker fact names
@@ -777,23 +778,29 @@ impl<'a, 'p> Walk<'a, 'p> {
                 let body = self.under(st, domain, None, body)?;
                 Ok(mk::pi(st, domain, body))
             }
-            View::App { f, a } => {
+            View::App { f, args } => {
                 let f = self.term(st, f)?;
-                let a = match c::terms::hole(st, a) {
-                    Some(id) => {
-                        let (hole, named) = (self.opened(st, a), self.opened(st, f));
-                        let goal = premise(self.k, st, &self.l, named).ok_or_else(|| {
-                            Unfilled::Unproved {
-                                id,
-                                l: std::mem::take(&mut self.l),
-                                why: None,
-                            }
-                        })?;
-                        self.answer(st, id, hole, goal)?
-                    }
-                    None => self.term(st, a)?,
-                };
-                Ok(mk::app(st, f, a))
+                let mut args = st.args_items(args);
+                for i in 0..args.len() {
+                    let a = args[i];
+                    args[i] = match c::terms::hole(st, a) {
+                        Some(id) => {
+                            // the call up to this argument, which takes it next
+                            let before = mk::apps(st, f, args[..i].iter().copied());
+                            let (hole, named) = (self.opened(st, a), self.opened(st, before));
+                            let goal = premise(self.k, st, &self.l, named).ok_or_else(|| {
+                                Unfilled::Unproved {
+                                    id,
+                                    l: std::mem::take(&mut self.l),
+                                    why: None,
+                                }
+                            })?;
+                            self.answer(st, id, hole, goal)?
+                        }
+                        None => self.term(st, a)?,
+                    };
+                }
+                Ok(mk::apps(st, f, args))
             }
             View::Now { .. } if !self.names.is_empty() => Err(Unfilled::Form),
             _ => c::terms::map_children(st, t, &mut |st, t, _| self.term(st, t)),

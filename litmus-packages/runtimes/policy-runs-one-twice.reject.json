@@ -1,0 +1,17 @@
+{
+  "question": "Can a policy put one fiber in two queues?",
+  "spec": [
+    "rt.policy"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber::{Policy, Queue, Returned, Runnable};\n\n#[derive(!Discard)]\npub struct UrgentFirst<F: ?Send + ?Discard + Runnable> { urgent: Queue<F>, rest: Queue<F> }\n\nimpl<F: ?Send + ?Discard + Runnable> Policy<F> for UrgentFirst<F> {\n    fn ready(&mut self, f: F) { self.urgent.push_back(f); self.rest.push_back(f); }\n    fn next(&mut self) -> Option<F> { self.urgent.pop_front() }\n    fn end(self, back: &mut Returned<F>) {\n        let UrgentFirst { urgent, rest } = self;\n        urgent.end(&mut back);\n        rest.end(&mut back);\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`f`"
+  }
+}

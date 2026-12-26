@@ -1,0 +1,14 @@
+{
+  "question": "Can a job own a second `Abort` that its starter made for it?",
+  "spec": [
+    "perm.root.duplicate",
+    "thread.start"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::{spawn, Thread};\n\nfn check(n: u32) needs(&Abort) { assert!(n < 9); }\n\nfn start(n: u32) -> Thread<()> needs(&Spawn, abort: &mut Abort) {\n    let own = abort.duplicate();\n    spawn([n, own] || { check(n) # (&own) }).or_abort()\n}\n"
+  }
+}

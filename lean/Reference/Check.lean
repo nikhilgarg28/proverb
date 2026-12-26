@@ -83,6 +83,9 @@ structure BSt where
   /-- the warnings (`unusedLocals`), which reject nothing -/
   warnings : Array (String × Nat) := #[]
   errorNodes : Array Nat := #[]
+  /-- the expression of each statement of running code whose value nothing
+  uses, with its type (`ops.statement.value`) -/
+  ignored : Array (Nat × Ty) := #[]
   /-- the loops around, innermost first: for `loop`, the variable of its
   value -/
   loops : List (Option Nat) := []
@@ -966,10 +969,13 @@ def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty)
   let offset := s.generics.size - own
   let some written := written | return ← callDefaults n s vs offset
   let given := f.nodes written
+  -- no list writes the types of closures, which come last
+  let closures := (s.generics.toList.reverse.takeWhile (isClosureGeneric ·.name)).length
+  let own := own - closures
   -- a logic call's list may stop early, the rest found from its proof
   -- arguments (`logic.call.infer`)
   let missingDefault := !s.logic &&
-    (s.generics.extract (offset + min given.size own) s.generics.size).any (·.default.isNone)
+    (s.generics.extract (offset + min given.size own) (offset + own)).any (·.default.isNone)
   if given.size > own || (given.size < own && missingDefault) then report "P0201" written
   for i in [:min given.size own] do
     let g := given[i]!
@@ -1004,6 +1010,17 @@ def checkBuiltinArgs (n : Nat) : B Unit := do
   let written := if f.kind n == "MethodCall" then f.child n "GenericArgs"
     else (f.nodes n)[0]?.bind fun callee => (segments f callee).2
   if let some written := written then report "P0201" written
+
+/-- How many arguments a closure takes. -/
+def closureArity (f : SFile) (n : Nat) : Nat :=
+  match f.child n "Params" with
+  | some ps => (f.nodes ps).foldl (fun k p => if f.kind p == "ClosureParam" then k + 1 else k) 0
+  | none => 0
+
+/-- Whether no closure has a type. A closure has none of its own here. -/
+def neverAClosure : Ty → Bool
+  | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array .. | .slice _ | .adt .. => true
+  | _ => false
 
 /-- The tokens of an operator between the parts of an expression. -/
 def operator (f : SFile) (n : Nat) : String := Id.run do
@@ -2632,14 +2649,24 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       modify fun st => { st with hypotheses := outer }
       return .proof
     -- A runtime statement can pass a logical function to a proof.
+    -- Any other closure there is not typed here, but only what is expected
+    -- says how it is called (`fn.capture.call`): a function pointer is what
+    -- it becomes, and a type that no closure has is an error.
     if !(← get).logic then
       let some e := exp | return .unknown
-      -- it gives the address of a function with no contract
-      -- (`fn.pointer.from`)
-      if let .fnPtr ps .. ← shallow e then
-        if ps.any (· matches .entry ..) then report "P0226" n
+      match ← shallow e with
+      | .arrow .. => pure ()
+      | .fnPtr ps .. =>
+        -- its entries are no arguments, and a closure has none
+        -- (`fn.pointer.from`)
+        let (entries, params) := ps.partition (· matches .entry ..)
+        if closureArity f n != params.length then report "P0201" n
+        if !entries.isEmpty then report "P0226" n
         return e
-      let .arrow .. ← shallow e | return .unknown
+      | known =>
+        if !neverAClosure known then return .unknown
+        report "P0200" n
+        return .error
     if let some needs := f.child n "Needs" then report "P0200" needs
     logical do
       let mut expected := exp
@@ -3367,6 +3394,8 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       else
         let t ← expr e none
         if !semi && blockLike.contains (f.kind e) then expect e t (some unit)
+        else if !(← get).logic then
+          modify fun st => { st with ignored := st.ignored.push (e, t) }
         if (← shallow t) == .never then diverges := true
     | k => unsupported k
   let lastIsValue := match stmts.back? with
@@ -3375,7 +3404,14 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   if lastIsValue then return value
   let t := if diverges then Ty.never else unit
   -- a block that ends without a value is reported where it ends
+  let before := (← get).errors.size
   expect (f.elems[n]!.next - 1) t exp
+  -- that error says what to do about the value of a last `e;`
+  if (← get).errors.size > before then
+    if let some s := stmts.back? then
+      if f.kind s == "ExprStmt" then
+        let e := (f.nodes s)[0]?
+        modify fun st => { st with ignored := st.ignored.filter (some ·.1 != e) }
   return t
 
 /-- Whether evaluating this binding prevents the following statement from
@@ -3408,6 +3444,14 @@ partial def letStmt (n : Nat) : B Bool := do
     else
       let found ← expr e annTy
       diverges := (← shallow found) == .never
+      -- a closure type is not one of the types here: the value is compared
+      -- with what is written
+      if let some form := ann then
+        if f.kind form == "ClosureType" then
+          let params := (f.nodes form).foldl (fun k c => if f.kind c == "Param" then k + 1 else k) 0
+          if f.kind e == "ClosureExpr" then
+            if closureArity f e != params then report "P0201" e
+          else if neverAClosure (← shallow found) then report "P0200" e
       t := annTy.getD found
       -- a pattern that takes apart a place reached through a local held
       -- by `&` or `&mut` matches it in that mode, as `match` does
@@ -6605,6 +6649,16 @@ partial def openParts : Ty → List Nat
   | .fnPtr ps r _ => ps.flatMap openParts ++ openParts r
   | _ => []
 
+/-- Whether a statement may give a value of this type: `()`, `!`, a proof,
+or a tuple of proofs (`ops.statement.value`). A type not known here may be
+one, and a type parameter that may be linear is not discarded either way. -/
+partial def mayBeIgnored (tf : TFile) (s : FnSig) (t : Ty) : B Bool := do
+  match ← shallow t with
+  | .never | .proof | .var _ | .unknown | .error => return true
+  | .param i => return (s.generics[i]?).any (genericMaybeLinear tf)
+  | .tuple ts => ts.allM (mayBeIgnored tf s)
+  | _ => return false
+
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
 def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : B Unit := do
@@ -6712,6 +6766,9 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       let open_ := openParts t
       if open_.any (!openKnown.contains ·) then report "P0334" d
       openKnown := open_ ++ openKnown
+  if !s.logic then
+    for (n, t) in (← get).ignored do
+      if !(← mayBeIgnored w.files[s.file]! s t) && !(← linearTy t) then report "P0289" n
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
     let actual ← arguments.mapM zonk
@@ -7148,7 +7205,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0334", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

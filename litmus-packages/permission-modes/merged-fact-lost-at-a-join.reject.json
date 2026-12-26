@@ -1,0 +1,18 @@
+{
+  "question": "Does lending one side of a `Merged` in a branch keep what was known of the other after the branches meet?",
+  "spec": [
+    "core.check.merged",
+    "perm.merged"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::{Arena, ArenaKey, Malloc};\nuse std::ops::abort;\nuse std::perm::Merged;\n\nfn fill<k: ArenaKey>() needs(&mut Arena<k, Malloc>, &Heap) {}\nfn calm<k: ArenaKey>() needs(a: &Arena<k, Malloc>, @(a.live() === 0)) {}\n\npub fn go<k: ArenaKey>(c: bool) needs(m: &mut Merged<Arena<k, Malloc>, Arena<k, Malloc>>, h: &Heap, &Abort) {\n    if !m.left.is_unused() { abort() }\n    if c { fill() # (&mut m.right, &h); }\n    calm() # (&m.left, _);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "live"
+  }
+}

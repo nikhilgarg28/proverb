@@ -1,0 +1,68 @@
+exit: 1
+error[P0201]: `add` takes 1 argument, and 2 are given
+ --> src/main.prvb:5:17
+  |
+4 |     let add = [k] |x: u32| x.wrapping_add(k);
+  |               ------------------------------ declared here
+5 |     let _a = add(1u32, 2u32);
+  |                 ^^^^^^^^^^^^ 2 given
+
+error[P0200]: expected `u32`, found `bool`
+ --> src/main.prvb:6:18
+  |
+4 |     let add = [k] |x: u32| x.wrapping_add(k);
+  |                       --- the parameter `x` is `u32`
+...
+6 |     let _b = add(true);
+  |                  ^^^^ this is `bool`
+
+error[P0203]: `[k] |x: u32| x.wrapping_add(k)` has no method `missing`
+ --> src/main.prvb:7:18
+  |
+7 |     let _c = add.missing();
+  |                  ^^^^^^^ not found
+  |
+  = the functions of `[k] |x: u32| x.wrapping_add(k)` are `add`
+
+error[P0200]: expected `bool`, found `[k] |x: u32| x.wrapping_add(k)`
+ --> src/main.prvb:8:20
+  |
+8 |     let _d: bool = add;
+  |             ---- annotated as `bool`
+  |                    ^^^ this is `[k] |x: u32| x.wrapping_add(k)`
+
+warning[W0003]: `unused` is never used
+  --> src/main.prvb:11:13
+   |
+11 |         let unused = total;
+   |             ^^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+11 |         let _unused = total;
+
+error[P0201]: `count` takes 1 argument, and 0 are given
+  --> src/main.prvb:14:10
+   |
+ 9 |     let mut count = [&mut total] |x| {
+   |                     ------------------ declared here
+...
+14 |     count();
+   |          ^^ 0 given
+
+error[P0200]: expected `u32`, found `char`
+  --> src/main.prvb:15:11
+   |
+ 9 |     let mut count = [&mut total] |x| {
+   |                     ------------------ the parameter `x` is `u32`
+...
+15 |     count('c');
+   |           ^^^ this is `char`
+
+error[P0200]: expected `bool`, found `u32`
+  --> src/main.prvb:16:20
+   |
+16 |     let _e: bool = 5u32;
+   |             ---- annotated as `bool`
+   |                    ^^^^ this is `u32`
+
+1 warning
