@@ -1,0 +1,152 @@
+//~ exit 42
+// Recursion on run-time lists and trees by the measure that the compiler
+// gives each type, and types with a `measure` of their own.
+
+use std::boxed::Box;
+use std::logical::{List, Snap, get, len};
+use std::proof::Goal;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+#[derive(!Discard)]
+struct Node {
+    value: u32,
+    next: Option<Box<Node, Malloc>>,
+}
+
+#[decreases(Node::measure(n))]
+logic fn values(n: Snap<Node>) -> List<Snap<u32>> {
+    match n.next {
+        None => List::Cons(n.value, List::Nil),
+        Some(b) => {
+            let node = Node::measure_eq(n);
+            let some = Option::measure_eq_Some(b, |b| Box::measure_by(b, Node::measure));
+            let less = Box::smaller(b, Node::measure);
+            List::Cons(n.value, values(Box::value(b)))
+        },
+    }
+}
+
+logic fn values_of(
+    v: Snap<u32>,
+    b: Snap<Box<Node, Malloc>>,
+    n: Snap<Node>,
+    e: @(n.value === v),
+    next: @(n.next === Some(b)),
+) -> @(values(n) === List::Cons(v, values(Box::value(b)))) {
+    prove!(_) by |g: Goal| g.open(names!(values)).substitute().check()
+}
+
+fn push_front(list: Box<Node, Malloc>, value: u32) -> (r: Box<Node, Malloc>)
+    needs(&Heap, &Abort, &mut Malloc)
+    gives(
+        @(
+            values(Box::value(snap!(r)))
+                === List::Cons(snap!(value), values(Box::value(snap!(list))))
+        ),
+    )
+{
+    let v = snap!(value);
+    let old = snap!(list);
+    let r = Box::new(Node { value, next: Some(list) }).or_abort();
+    let whole: @(Box::value(snap!(r)) === Node { value: v, next: Some(old) }) = _;
+    let first: @(Box::value(snap!(r)).value === v) = _;
+    let rest: @(Box::value(snap!(r)).next === Some(old)) = _;
+    let all = values_of(v, old, Box::value(snap!(r)), first, rest);
+    r
+}
+
+// an enum that contains itself
+#[derive(!Discard)]
+enum Chain {
+    End,
+    Link(u32, Box<Chain, Malloc>),
+}
+
+#[decreases(Chain::measure(c))]
+logic fn links(c: Snap<Chain>) -> Nat {
+    match c {
+        Chain::End => 0,
+        Chain::Link(v, rest) => {
+            let whole = Chain::measure_eq_Link(v, rest);
+            let less = Box::smaller(rest, Chain::measure);
+            1 + links(Box::value(rest))
+        },
+    }
+}
+
+#[derive(!Discard)]
+struct Tree {
+    value: u32,
+    children: Vec<Tree, Malloc>,
+}
+
+// The value at the end of the path that takes the first child each time.
+#[decreases(Tree::measure(t))]
+logic fn leftmost(t: Snap<Tree>) -> Snap<u32> {
+    if decide!(0 < len(Vec::elems(t.children))) {
+        let node = Tree::measure_eq(t);
+        let less = Vec::smaller(t.children, 0, Tree::measure, _);
+        leftmost(get(Vec::elems(t.children), 0))
+    } else {
+        t.value
+    }
+}
+
+// Types with functions of these names have their own ones.
+struct Room {
+    width: u32,
+}
+
+impl Room {
+    fn measure(&self) -> (r: u32) gives(@(r === self.width)) {
+        self.width
+    }
+}
+
+logic fn of_room(r: Snap<Room>) -> @(Room::measure_by(r) === 1) {
+    Room::measure_eq(r)
+}
+
+// An array counts as the list of its elements.
+struct Pair<T> {
+    items: [T; 2],
+}
+
+logic fn of_pair(p: Snap<Pair<u8>>, f: Snap<u8> -> Nat) -> @(0 < Pair::measure_by(p, f)) {
+    let whole = Pair::measure_eq(p, f);
+    _
+}
+
+// It holds no `T`, so its measure needs no function.
+struct Handle<T> {
+    to: Ptr<T>,
+}
+
+logic fn of_handle(h: Snap<Handle<u8>>) -> @(Handle::measure(h) === Handle::measure_by(h)) {
+    _
+}
+
+#[derive(Logical)]
+enum Pile<A: Logical> {
+    Empty,
+    On(A, Pile<A>),
+}
+
+impl<A: Logical> Pile<A> {
+    logic fn measure_by(p: Pile<A>) -> Nat {
+        match p {
+            Pile::Empty => 0,
+            Pile::On(_a, rest) => Self::measure_by(rest),
+        }
+    }
+}
+
+logic fn own(p: Pile<Nat>) -> Nat {
+    Pile::measure_by(p)
+}
+
+fn main() -> u32 {
+    let room = Room { width: 42 };
+    room.measure()
+}

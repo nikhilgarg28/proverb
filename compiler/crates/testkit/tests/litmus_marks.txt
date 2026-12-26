@@ -1202,6 +1202,7 @@ types-logical/generic-models-class-evidence-variant-2.reject.prvb:4 P0225: repor
 types-logical/generic-models-class-evidence.reject.prvb:4 P0225: reported
 types-logical/lifetime-indexed-record-model-variant-2.reject.prvb:22 P0200: reported
 types-logical/lifetime-indexed-record-model-variant-3.reject.prvb:12 P0312: reported
+types-logical/measure-needs-functions.reject.prvb:9 P0203: reported
 types-logical/model-family-bool-nat.reject.prvb:13 P0200: reported
 types-logical/model-forms-place-identity-variant-2.reject.prvb:4 P0202: reported
 types-logical/model-forms-place-identity-variant-3.reject.prvb:7 P0204: reported
@@ -1244,7 +1245,6 @@ types-logical/recursive-through-logic-fn.reject.prvb:9 P0239: stopped: P0111 on 
 types-logical/runtime-backing-returned-index.reject.prvb:4 P0100: reported
 types-logical/signed-models-variant-2.reject.prvb:4 P0312: reported
 types-logical/signed-models-variant-3.reject.prvb:4 P0200: reported
-types-logical/size-declared-by-source.reject.prvb:9 P0219: reported
 types-logical/snapshot-annotations.reject.prvb:5 P0225: reported
 types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a permission the compiler could not type
 types-logical/snapshot-not-runtime-result.reject.prvb:4 P0300: reported
@@ -1285,6 +1285,8 @@ types-param/runtime-type-not-logical-param.reject.prvb:5 P0225: reported
 types-primitive/unfixed-number-out-of-i32.reject.prvb:5 P0207: reported
 types-recursive/array-of-itself.reject.prvb:10 P0291: reported
 types-recursive/list-wrong-value.reject.prvb:11 P0312: reported
+types-recursive/measure-equation-of-private-fields.reject.prvb:9 P0204: reported
+types-recursive/measure-without-its-function.reject.prvb:12 P0203: reported
 types-recursive/proof-about-children.reject.prvb:12 P0291: reported
 types-recursive/proof-about-length.reject.prvb:14 P0291: reported
 types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: a recursive call that is not structural

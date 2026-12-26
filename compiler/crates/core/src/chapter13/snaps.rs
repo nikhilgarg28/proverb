@@ -496,19 +496,19 @@ pub(super) fn row_ok(k: &Kernel<'_>, st: &mut Store, p: &Program, i: usize) -> C
 }
 
 /// The `n` variables `k` binders out, the outermost first.
-fn bounds(st: &mut Store, n: u32, k: u32) -> Vec<Tm> {
+pub fn bounds(st: &mut Store, n: u32, k: u32) -> Vec<Tm> {
     (0..n).rev().map(|i| mk::bound(st, i + k)).collect()
 }
 
 /// `body` under a binder made by `mk` for each of `ts`, each under those
 /// before it.
-fn close(st: &mut Store, mk: fn(&mut Store, Tm, Tm) -> Tm, ts: &[Tm], body: Tm) -> Tm {
+pub fn close(st: &mut Store, mk: fn(&mut Store, Tm, Tm) -> Tm, ts: &[Tm], body: Tm) -> Tm {
     ts.iter().rev().fold(body, |b, &t| mk(st, t, b))
 }
 
 /// The domains of a function type, each under those before it, and what it
 /// ends in.
-fn domains(st: &Store, mut t: Tm) -> (Vec<Tm>, Tm) {
+pub fn domains(st: &Store, mut t: Tm) -> (Vec<Tm>, Tm) {
     let mut out = vec![];
     while let View::Pi { domain, body } = st.tm_view(t) {
         out.push(domain);
@@ -521,7 +521,7 @@ fn shared(st: &Store, t: Tm) -> SharedTerm {
     SharedTerm::alone(st, t.0).expect("lowering leaves kernel terms only")
 }
 
-fn definition(st: &Store, name: String, r#type: Tm, value: Tm) -> Definition {
+pub fn definition(st: &Store, name: String, r#type: Tm, value: Tm) -> Definition {
     Definition {
         name,
         r#type: shared(st, r#type),

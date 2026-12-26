@@ -657,6 +657,43 @@ impl<'a> Emit<'a> {
             K::Lit => return self.lit_term(n),
             K::PathExpr if self.unit_variant(n).is_some() => self.unit_variant(n).unwrap(),
             K::FieldExpr if !self.field_of_place(n) => return self.logic_field(n),
+            K::CallExpr | K::PathExpr
+                if let Some(&(crate::BuiltinOp::Size(member), at)) =
+                    self.body.builtins.get(&n.index()) =>
+            {
+                let Some(&of) = self.body.exprs.get(&at) else {
+                    return unsupported(n, "a size of a type that is not known");
+                };
+                let of = self.ty(n, of)?;
+                let args = match n.kind() {
+                    K::CallExpr => Some(
+                        n.child(K::Args)
+                            .map(crate::check::exprs)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|a| self.term(a))
+                            .collect::<R<Vec<_>>>()?,
+                    ),
+                    _ => None,
+                };
+                let proof = args.is_some() && matches!(member, t::SizeMember::Equation(_));
+                if let t::Ty::Adt { path, .. } = self.tys[of.0 as usize]
+                    && !self.sized.contains(&path)
+                {
+                    self.sized.push(path);
+                }
+                let kind = t::ExprKind::Size { member, of, args };
+                if proof {
+                    let ty = self.proof_from_callee(n);
+                    return Ok(t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Proof,
+                        kind,
+                    });
+                }
+                kind
+            }
             K::PathExpr if crate::items::pointer_width_path(n, self.text, |i| self.def_at(i)) => {
                 return Ok(t::Expr {
                     node: t::NodeId(n.index()),

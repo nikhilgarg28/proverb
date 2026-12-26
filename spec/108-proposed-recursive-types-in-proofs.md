@@ -46,23 +46,36 @@ both.
 
 r[types.snapshot.size]
 Each runtime struct, enum and union `T<A1, .., An>` has a pure logic fn
-`T::size_by(s: Snap<T<A1, .., An>>, f1, .., fn) -> Nat`, where `fi` takes a
-`Snap<Ai>` to a `Nat`, and with no type parameters `T::size(s: Snap<T>) ->
-Nat`. A value's size is one more than the sum over its fields of: `fi` of a
-field that holds an `Ai`; `D::size_by` of a field of a struct, enum, union or
-`List` type `D<B..>`, given the size of each `B`; the sum of the components of
-a tuple; and 0 for any other field. `Snap<X>` is read as `X`, and a union is
-counted as an enum. For a struct the compiler gives `T::size_eq(s, ..)`, the
-equation that states the sum over the fields of `s`; for each variant `V` it
-gives `T::size_eq_V`, as [types.logical.size](33-proposed-recursive-logical-types.md)
-does. An equation is visible where the fields it names are. No equation is
-used unless the program calls it. A container with private fields states a
-public lemma for its elements: `Box::smaller(b, f)` proves
-`f(Box::value(b)) < Box::size_by(b, f)`, and `Vec::smaller(v, i, f)` proves
-it for element `i`, given that `i` is less than the length. The sizes also
-count the structs inside a container, so a `Box` is larger than its value by
-more than one, and no program may rely on by how much. A logic fn that recurses on a snapshot through a container
-uses such a size as its measure (`logic.fn.total`).
+`T::measure_by(s: Snap<T<A1, .., An>>, f1, .., fm) -> Nat`, with one function
+for each type parameter that `T` counts, in the order of the parameters, where the
+one for `Ai` takes a `Snap<Ai>` to a `Nat`. `T` *counts* `Ai` when the type of one
+of its fields does: `Ai` itself; `Snap<X>`, an array or a slice of `X`, or a tuple
+with a component `X`, where `X` counts `Ai`; and a struct, enum or union type
+`D<B..>` where some `Bj` counts `Ai` and `D` counts its parameter `j`. Every other
+type counts nothing: a pointer, a borrow, a function type, a proof, a projection.
+`Box<T, A>` counts `T` and not `A`. A type that counts no parameter also has
+`T::measure(s: Snap<T<A1, .., An>>) -> Nat`, equal to `measure_by` with no
+function. The measure of a value is one more
+than the sum over its fields of: `fi` of a field that holds an `Ai`;
+`D::measure_by` of a field of a struct, enum, union or `List` type `D<B..>`,
+given the measure of each `B` it counts; the measure of the list of its elements
+for an array or a slice; the sum of the components of a tuple; and nothing for
+any other field. `Snap<X>` is read as `X`, and a union is counted as an enum.
+For a struct the compiler gives `T::measure_eq(s, ..)`, the equation that states
+the sum over the fields of `s`; for each variant `V` it gives `T::measure_eq_V`,
+as [types.logical.size](33-proposed-recursive-logical-types.md) does. An
+equation is visible where the fields it names are. No equation is used unless
+the program calls it. One of these names means a function of `T` or of a trait in
+scope that `T` implements, where the program may name one there, and else the
+compiler's. The equations are always about the compiler's number.
+
+A container with private fields states a public lemma for its elements:
+`Box::smaller(b, f)` proves `f(Box::value(b)) < Box::measure_by(b, f)`, and
+`Vec::smaller(v, i, f, h)` proves it for element `i`, where `h` proves that `i`
+is less than the length. Measures also count the structs inside a container, so
+that of a `Box` is larger than its value's by more than one, and no program may
+rely on by how much. A logic fn that recurses on a snapshot through a container
+uses such a measure in `#[decreases(..)]` (`logic.fn.total`).
 
 r[core.check.snapshot.inductive]
 The snapshot type of each runtime struct, enum and union is an inductive

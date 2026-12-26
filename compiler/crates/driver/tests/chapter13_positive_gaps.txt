@@ -153,16 +153,14 @@ types-groups/even-and-odd.accept.prvb P0326
 types-groups/expr-and-statement.accept.prvb P0300
 types-groups/generic-group.accept.prvb P0300
 types-groups/held-in-a-group.accept.prvb P0300
-types-groups/literals-of-syntax.accept.prvb P0203
+types-groups/literals-of-syntax.accept.prvb P0300
 types-groups/logical-group.accept.prvb P0239
 types-groups/logical-through-list.accept.prvb P0239
 types-groups/through-associated-type.accept.prvb P0300
 types-logical/model-of-opaque-element.accept.prvb P0300
 types-logical/recursive-proof-of-other-field.accept.prvb P0300
-types-logical/size-equation.accept.prvb P0300
 types-logical/snapshot-numeral-inferred.accept.prvb P0225
 types-param/linear-elements-consumed.accept.prvb P0300
-types-recursive/values-of-a-list.accept.prvb P0203
 types-slice/array-loan.accept.prvb P0100
 types-slice/empty-array-loan.accept.prvb P0100
 types-static/address-for-c.accept.prvb P0100

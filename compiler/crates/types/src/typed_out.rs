@@ -680,6 +680,7 @@ struct Emit<'a> {
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
     opened_bodies: Vec<t::PathId>,
+    sized: Vec<t::PathId>,
     /// What finds the proof at each node, where it is not `check`
     /// (`TypedDecl.strategies`).
     strategies: BTreeMap<t::NodeId, t::Strategy>,
@@ -860,6 +861,7 @@ impl<'a> Emit<'a> {
             path_index: FastMap::default(),
             langs: Vec::new(),
             opened_bodies: Vec::new(),
+            sized: Vec::new(),
             bounded: Vec::new(),
             strategies: BTreeMap::new(),
             tys: Vec::new(),
@@ -914,6 +916,7 @@ impl<'a> Emit<'a> {
             lang,
             langs: self.langs,
             opened_bodies: self.opened_bodies,
+            sized: self.sized,
             strategies: self.strategies.into_iter().collect(),
             path,
             paths: self.paths,
@@ -5120,6 +5123,17 @@ impl<'a> Emit<'a> {
                         crate::BuiltinOp::ArraySnapshots | crate::BuiltinOp::ArraySize,
                         _
                     ))
+                ) =>
+            {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(n);
+                self.logic = was;
+                return e;
+            }
+            K::CallExpr
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((crate::BuiltinOp::Size(_), _))
                 ) =>
             {
                 let was = std::mem::replace(&mut self.logic, true);

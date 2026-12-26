@@ -178,6 +178,15 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
         self.cell.state.value
     }
 
+    logic fn smaller(b: Snap<Self>, f: Snap<T> -> Nat) -> @(
+        f(Self::value(b)) < Self::measure_by(b, f)
+    ) {
+        let whole = Self::measure_eq(b, f);
+        let state = Claim::smaller(b.cell, |s| Full::measure_by(s, f));
+        let full = Full::measure_eq(b.cell.state, f);
+        prove!(_) by |g: Goal| g.open(names!(Box::value)).linear()
+    }
+
     logic fn value_is(b: Snap<Self>, v: Snap<T>, e: @(b.cell.state.value === v)) -> @(
         Self::value(b) === v
     ) {
