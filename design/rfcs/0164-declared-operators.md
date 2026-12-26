@@ -1,6 +1,6 @@
 # RFC 0164: operators are declared functions
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/declared-operators.md
 - **Supersedes:** none
 

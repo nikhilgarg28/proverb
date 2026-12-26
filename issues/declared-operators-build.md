@@ -45,6 +45,20 @@ from the repository, on the same machine. Never against the numbers in the RFC, 
 from run to run, and an instruction count doesn't move. So each limit is on a count, but for those of running
 programs. Report the time as well: the median of 9 runs, with the two compilers taking turns.
 
+**Where the limits come from.** For `&`, `/` and `%` they are from times in the trial (81%, 31% and 39% less), with room.
+Of instructions, only the `elab` half could be counted in the trial, over the empty functions:
+
+| 1,000 operations | Main | Trial |
+|---|---|---|
+| `&` | 54.5 million | 14.6 million |
+| `%` by a variable | 68.4 million | 31.7 million |
+| `+` | 38.4 million | 38.2 million |
+| `-` | 30.8 million | 31.3 million |
+
+The `fill` half on main is 211 million for `&`, 195 for `%`, 182 for `+` and 104 for `-`. If the first counts of steps
+4 and 5 show that a limit can't be right, say so in the log and ask the owner for another. `bench-gate` fails above 5%, or above
+its `--limit`, which holds for all rows. The smaller limits here are read off its table.
+
 **The row `ops`.** One package for each group, with 100 functions of 10 operations each, and one of
 the same functions without an operation. The row is the difference of the two, so that std's loading and the
 functions themselves don't hide it. The groups are `+`, `-`, `*` with proofs from `needs`; `&`; `^`; `/` and `%` by a
@@ -128,13 +142,19 @@ Names are those of main at 39f0b68dd.
   while the result becomes defined. Search meets the same fact in two ways then. Compare the verdicts with care in step 7.
 - **Contracts are not operators that run.** `gives(@(r === a / b))` gives no `r <= a`. A test has it.
 - **`proverb` crashes under valgrind** (3.22), and its release build has no symbols. Count with `xtask`, which has
-  neither problem and is what the gate uses. The package is a folder with a `main.prvb`:
+  neither problem and is what the gate uses. The package is a folder with
+  a `main.prvb`, and `xtask` has to run inside the repository. One count takes one to three minutes:
 
   ```
   cargo build --release --package xtask
   valgrind --tool=callgrind --callgrind-out-file=/dev/null '--toggle-collect=*bench*measured*' \
       target/release/xtask bench-one <package> elab 1 once
   ```
+
+  **`fill` stops as soon as operators are calls**, with "core.check.call: no such function", since `one_elab` gives the
+  core only the package's own functions. This breaks the gate's own `fill` row too. Step 1 has to add the functions of
+  std and foundation that the program calls, as the driver does. Look at the output and not only at the count: a run
+  that failed has a count as well.
 
   For `fill`, the toggle is `*bench*measured_fill*`. The number after `Collected :` is the count.
 
