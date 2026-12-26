@@ -23,6 +23,7 @@ alone, which it knows by name.
 | M3 | Which type arguments may `S` have? | (a) distinct type parameters only: `ModelOf<Pair<T, T>>` and `ModelOf<Wrap<u8>>` are errors; (b) any that a head may name, matched as for `S` itself | (b). The owner agreed to (a) on 2026-12-13. Since then the compiler was built with (b) for the listed traits, and `impl PartialEq for Wrap<u8>` can need it, because `PartialEq` requires `PartialEquiv` of the same type's model |
 | M4 | When is such an implementation local for the orphan rule? | (a) exactly when `S` is; (b) never: only the trait's crate may write one | (a), as built for the listed traits |
 | M5 | May such a model also be a trait argument of a head? | (a) yes, by the same rule; (b) no, only the receiver | (a): `Sum<Rhs = Self>` and the other operator traits of logical code cannot be implemented for a model otherwise |
+| M6 | May two structs whose models are one type, as `Wrap<usize>` and `Wrap<u64>` on a 64-bit target, both have an implementation? | (a) yes: the head as written selects; (b) no: they overlap, on that target | (a). It does not depend on the target, and the listed traits work so already |
 
 ## Log
 
