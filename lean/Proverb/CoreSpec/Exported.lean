@@ -123,7 +123,13 @@ partial def plain (e : Expr) : M KT := do
 /-- The levels a use of `n` carries: a primitive keeps them, an exported
 constant is exported at them. -/
 partial def levelsAt (n : Name) (us : List Level) : M (List Nat) := do
-  if primitiveNames.contains n || listAliases.contains n then us.mapM levelNat else pure []
+  -- The mirror PList has a Type 0 parameter. Supply its sort
+  -- explicitly to the universe-polymorphic prelude inductive.
+  let levels ← us.mapM levelNat
+  match listAliases[n]? with
+  | some "List" | some "List.Nil" | some "List.Cons" | some "List.rec" => pure (1 :: levels)
+  | some _ => pure levels
+  | none => pure (if primitiveNames.contains n then levels else [])
 
 /-- The kernel name of the constant `n` at the levels `us`, exporting it
 first when it is not a primitive. -/

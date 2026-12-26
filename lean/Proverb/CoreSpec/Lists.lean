@@ -25,18 +25,18 @@ namespace Proverb.CoreSpec.Kernel.Lists
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Integers
 
 def listInductive : ProofKernel.Inductive :=
-  let ty : KTerm := .sort 1
-  let L (t : KTerm) : KTerm := .app (.constant "List" []) t
+  let ty : KTerm := .sort (.param 0)
+  let L (t : KTerm) : KTerm := .app (.constant "List" [.param 0]) t
   let nil : ProofKernel.Ctor := { name := "List.Nil", type := .pi ty (L (.bound 0)) }
   let cons : ProofKernel.Ctor := { name := "List.Cons", type := .pi ty (.pi (.bound 0) (.pi (L (.bound 1)) (L (.bound 2)))) }
-  { name := "List", params := 1, type := .pi ty ty, ctors := [nil, cons] }
+  { name := "List", levelParams? := some 1, params := 1, type := .pi ty ty, ctors := [nil, cons] }
 
 /-- `List.length T l`: `0`, and the length of the rest plus one. -/
 def length : ProofKernel.Definition :=
-  let L (t : N) : N := .app (.c "List") t
+  let L (t : N) : N := .app (.c "List" [1]) t
   defn "List.length" (.pi "T" (.sort 1) (.pi "_" (L (.v "T")) nat))
     (.lam "T" (.sort 1) (.lam "l" (L (.v "T"))
-      (ap (.c "List.rec" [1]) [.v "T", .lam "_" (L (.v "T")) nat, .nat 0,
+      (ap (.c "List.rec" [1, 1]) [.v "T", .lam "_" (L (.v "T")) nat, .nat 0,
         .lam "x" (.v "T") (.lam "r" (L (.v "T")) (.lam "ih" nat (ap (.c "Nat.add") [.v "ih", .nat 1]))), .v "l"])))
 
 /-- A program with the prelude's list. -/

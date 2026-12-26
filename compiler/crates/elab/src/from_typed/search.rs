@@ -5061,11 +5061,36 @@ fn not_both(
     Some(tm!(st, [fun both [n [side p q {0}]]]))
 }
 
+/// Instantiate a constructor telescope before reading field types.
+/// A level parameter is independent of the number of term binders.
+fn instantiate_levels(
+    st: &mut Store,
+    t: Tm,
+    args: proverb_store::terms::List,
+) -> Result<Tm, String> {
+    match st.tm_view(t) {
+        View::Sort { u } => {
+            let u = st.level_at(u, args)?;
+            Ok(mk::sort(st, u))
+        }
+        View::Const { name, levels } => {
+            let mut us = st.items(levels).to_vec();
+            for u in &mut us {
+                *u = st.level_at(*u, args)?;
+            }
+            let levels = st.list(&us);
+            Ok(st.tm(View::Const { name, levels }))
+        }
+        _ => c::terms::map_children(st, t, &mut |st, x, _| instantiate_levels(st, x, args)),
+    }
+}
+
 /// A value whose head reduction (no unfolding) is a constructor of an
 /// inductive type of the program, at its parameters and fields.
 struct CtorValue<'p> {
     ind: &'p proverb_core::proof_kernel::Inductive,
     ctor: usize,
+    levels: Vec<u32>,
     params: Vec<Tm>,
     fields: Vec<Tm>,
     /// the fields as written, where the value was written as this
@@ -5081,14 +5106,14 @@ impl<'p> CtorValue<'p> {
         as_written: Tm,
     ) -> Option<Self> {
         let t = reduce_head(k, st, l, as_written).unwrap_or(as_written);
-        let (name, _, args) = spine(st, t)?;
+        let (name, levels, args) = spine(st, t)?;
         let (ind, ctor) = k.constructor(name)?;
         let n = ind.params as usize;
-        if args.len() < n {
+        if args.len() < n || levels.len() != ind.level_params as usize {
             return None;
         }
         let written = spine(st, as_written)
-            .filter(|(w, _, wargs)| *w == name && wargs.len() == args.len())
+            .filter(|(w, us, wargs)| *w == name && *us == levels && wargs.len() == args.len())
             .map(|(_, _, wargs)| wargs[n..].to_vec());
         let memo = &mut FxMap::default();
         let fields = args[n..].iter().map(|a| reduced(k, st, l, *a, memo));
@@ -5096,6 +5121,7 @@ impl<'p> CtorValue<'p> {
         Some(CtorValue {
             ind,
             ctor,
+            levels,
             params: args[..n].to_vec(),
             fields,
             written,
@@ -5108,6 +5134,10 @@ impl<'p> CtorValue<'p> {
     fn telescope(&self, st: &mut Store, j: usize) -> Option<(Vec<Tm>, usize)> {
         let declared = c::tree::embed(&self.ind.ctors[j].r#type);
         let mut t = c::tree::id(st, &declared);
+        if !self.levels.is_empty() {
+            let levels = st.list(&self.levels);
+            t = instantiate_levels(st, t, levels).ok()?;
+        }
         // Count recursive fields on the declaration. Substituting first
         // would make the parameter of Option<Option<T>> look recursive.
         let mut declared = t;
@@ -5115,7 +5145,7 @@ impl<'p> CtorValue<'p> {
             declared = pi(st, declared)?.1;
         }
         let mut recursive = 0;
-        let me = konst(st, &self.ind.name);
+        let me = mk::c(st, &self.ind.name, &self.levels);
         while let Some((domain, body)) = pi(st, declared) {
             if head_const(st, domain) == Some(&self.ind.name) {
                 recursive += 1;
@@ -5162,10 +5192,12 @@ impl<'p> CtorValue<'p> {
             fields.resize(fields.len() + recursive, sort);
             minors.push(lams(st, &fields, body));
         }
-        let name = konst(st, &self.ind.name);
+        let name = mk::c(st, &self.ind.name, &self.levels);
         let self_ty = mk::apps(st, name, self.params.iter().copied());
         let motive = mk::lam(st, self_ty, sort);
-        let rec = mk::c(st, &format!("{}.rec", self.ind.name), &[1]);
+        let mut levels = self.levels.clone();
+        levels.push(1);
+        let rec = mk::c(st, &format!("{}.rec", self.ind.name), &levels);
         let value = mk::bound(st, 1);
         let args = self.params.iter().copied().chain([motive]);
         Some(mk::apps(st, rec, args.chain(minors).chain([value])))
@@ -5544,7 +5576,7 @@ fn same_constructor(
     };
     let cx = CtorValue::of(k, st, l, x)?;
     let cy = CtorValue::of(k, st, l, y)?;
-    if !std::ptr::eq(cx.ind, cy.ind) || cx.ctor != cy.ctor {
+    if !std::ptr::eq(cx.ind, cy.ind) || cx.ctor != cy.ctor || cx.levels != cy.levels {
         return None;
     }
     let (tys, _) = cx.telescope(st, cx.ctor)?;
@@ -5553,7 +5585,7 @@ fn same_constructor(
     }
     // `x = C fields`
     let states = |st: &mut Store, fields: &[Tm]| {
-        let ctor = konst(st, &cx.ind.ctors[cx.ctor].name);
+        let ctor = mk::c(st, &cx.ind.ctors[cx.ctor].name, &cx.levels);
         let made = mk::apps(st, ctor, cx.params.iter().chain(fields).copied());
         tm!(st, ["Eq" @[level] ty x made])
     };
@@ -6012,10 +6044,11 @@ fn field_reader(
     i: usize,
     n: usize,
 ) -> Option<Tm> {
-    let (name, _, args) = spine(st, ty)?;
+    let (name, levels, args) = spine(st, ty)?;
     let ind = k.inductive(name)?;
     let value = CtorValue {
         ind,
+        levels,
         ctor: 0,
         params: args.to_vec(),
         fields: vec![],
@@ -6030,7 +6063,9 @@ fn field_reader(
     for f in fields.iter().rev() {
         case = mk::lam(st, *f, case);
     }
-    let rec = mk::c(st, &format!("{}.rec", ind.name), &[1]);
+    let mut levels = value.levels;
+    levels.push(1);
+    let rec = mk::c(st, &format!("{}.rec", ind.name), &levels);
     Some(mk::apps(st, rec, args.into_iter().chain([motive, case])))
 }
 

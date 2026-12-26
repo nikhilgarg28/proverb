@@ -1339,7 +1339,7 @@ impl Types<'_> {
                         .iter()
                         .map(|a| self.model_type(node, *a))
                         .collect::<R<Vec<_>>>()?;
-                    return Ok(t_::apps(t_::c(core, &[]), args));
+                    return Ok(t_::apps(self.env.adt_const(core, core, &args, None), args));
                 }
                 let Some(adt) = self.adt(self.d.path_of(*path)) else {
                     return unsupported(node, "a logical value of this type");
@@ -1424,7 +1424,8 @@ impl Types<'_> {
         // built with Core's constructor
         let head = self.env.bound.get(path).map_or(path, |n| n.as_str());
         Ok(t_::apps(
-            t_::c(&format!("{head}.{ctor}"), &[]),
+            self.env
+                .adt_const(head, &format!("{head}.{ctor}"), &args, None),
             args.into_iter().chain(fields),
         ))
     }
@@ -1641,10 +1642,10 @@ impl Types<'_> {
         let (path, adt, args) = self.adt_at(scrutinee.node, scrutinee.ty)?;
         let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args.clone()).collect();
         let whole_decl = t_::apps(
-            t_::c(path, &[]),
+            self.env.adt_const(path, path, &args, None),
             adt.params.iter().map(|p| c::TmTree::Var { x: p.clone() }),
         );
-        let whole = t_::apps(t_::c(path, &[]), args.clone());
+        let whole = t_::apps(self.env.adt_const(path, path, &args, None), args.clone());
         // A `match` that proves: its proposition is the one due where it
         // stands, at each arm's constructor (`logic.match.refine`).
         // A `match` with no arms is typed `!`: its value is the one due
@@ -1907,7 +1908,8 @@ impl Types<'_> {
                     }
                 }
                 let value = t_::apps(
-                    t_::c(&format!("{path}.{ctor}"), &[]),
+                    self.env
+                        .adt_const(path, &format!("{path}.{ctor}"), &args, None),
                     args.iter()
                         .cloned()
                         .chain((0..nf).map(|j| c::TmTree::Bound {
@@ -1969,7 +1971,8 @@ impl Types<'_> {
             let n = all.len() as u32;
             let ctor_at = |extra: u32| {
                 t_::apps(
-                    t_::c(&format!("{path}.{ctor}"), &[]),
+                    self.env
+                        .adt_const(path, &format!("{path}.{ctor}"), &args, None),
                     args.iter()
                         .cloned()
                         .chain((0..fields.len() as u32).map(|j| c::TmTree::Bound {
@@ -2104,7 +2107,8 @@ impl Types<'_> {
             1
         };
         Ok(t_::apps(
-            t_::c(&format!("{path}.rec"), &[level]),
+            self.env
+                .adt_const(path, &format!("{path}.rec"), &args, Some(level)),
             args.into_iter()
                 .chain([motive])
                 .chain(minors)
@@ -2437,10 +2441,10 @@ impl Types<'_> {
                 let inst: Vec<(String, c::TmTree)> =
                     adt.params.iter().cloned().zip(args.clone()).collect();
                 let whole_decl = t_::apps(
-                    t_::c(path, &[]),
+                    self.env.adt_const(path, path, &args, None),
                     adt.params.iter().map(|q| c::TmTree::Var { x: q.clone() }),
                 );
-                let whole = t_::apps(t_::c(path, &[]), args.clone());
+                let whole = t_::apps(self.env.adt_const(path, path, &args, None), args.clone());
                 let mut minors = vec![];
                 for (ctor, fields) in &adt.ctors {
                     // the field patterns, in declaration order, or none
@@ -2493,7 +2497,8 @@ impl Types<'_> {
                 };
                 let x = at(s, level);
                 Ok(t_::apps(
-                    t_::c(&format!("{path}.rec"), &[1]),
+                    self.env
+                        .adt_const(path, &format!("{path}.rec"), &args, Some(1)),
                     args.into_iter().chain([motive]).chain(minors).chain([x]),
                 ))
             }
@@ -2574,10 +2579,10 @@ impl Types<'_> {
         let (path, adt, args) = self.adt_at(p.node, p.ty)?;
         let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args.clone()).collect();
         let whole_decl = t_::apps(
-            t_::c(path, &[]),
+            self.env.adt_const(path, path, &args, None),
             adt.params.iter().map(|q| c::TmTree::Var { x: q.clone() }),
         );
-        let whole = t_::apps(t_::c(path, &[]), args.clone());
+        let whole = t_::apps(self.env.adt_const(path, path, &args, None), args.clone());
         let motive = c::TmTree::Lam {
             domain: Arc::new(whole),
             body: Arc::new(shifted(depth + 1)),
@@ -2637,9 +2642,11 @@ impl Types<'_> {
             minors.push(minor);
         }
         Ok(t_::apps(
-            t_::c(
+            self.env.adt_const(
+                path,
                 &format!("{path}.rec"),
-                &[1 + u32::from(self.env.large(result))],
+                &args,
+                Some(1 + u32::from(self.env.large(result))),
             ),
             args.into_iter()
                 .chain([motive])
@@ -4738,8 +4745,29 @@ impl Types<'_> {
         typed: &[(String, c::TmTree)],
         ctors: Vec<super::LogicalCtor>,
     ) -> R<proverb_core::proof_kernel::Inductive> {
+        use proverb_core::proof_kernel::Level;
         use proverb_core::proof_kernel::{Ctor, Inductive, Term};
         let node = self.d.node;
+        let mut typed = typed.to_vec();
+        let mut levels = Vec::new();
+        let mut ctors = ctors;
+        if name == "List"
+            && let [(x, ty)] = typed.as_mut_slice()
+        {
+            let u = Level::param(0);
+            *ty = c::TmTree::Sort { u: u.clone() };
+            levels.push(u);
+            for (_, fields) in &mut ctors {
+                for (_, field) in fields {
+                    if let c::TmTree::App { f, a: arg } = field
+                        && matches!(&**f, c::TmTree::Const {name:n,..} if n == name)
+                        && matches!(&**arg, c::TmTree::Var {x:v} if v == x)
+                    {
+                        *f = Arc::new(t_::at_levels(name, levels.clone()));
+                    }
+                }
+            }
+        }
         let params: Vec<String> = typed.iter().map(|(p, _)| p.clone()).collect();
         let params = &params[..];
         // a parameter over the large types makes what it holds large
@@ -4780,7 +4808,7 @@ impl Types<'_> {
             t
         };
         let whole = t_::apps(
-            t_::c(name, &[]),
+            t_::at_levels(name, levels.clone()),
             params.iter().map(|p| c::TmTree::Var { x: p.clone() }),
         );
         let ctors = ctors
@@ -4806,11 +4834,11 @@ impl Types<'_> {
             })
             .collect::<R<Vec<_>>>()?;
         Ok(Inductive {
-            level_params: 0,
+            level_params: levels.len() as u32,
             name: name.to_string(),
             params: params.len() as u32,
             r#type: over_params(Term::Sort {
-                level: level.into(),
+                level: levels.first().cloned().unwrap_or_else(|| level.into()),
             })
             .into(),
             ctors,
@@ -4963,7 +4991,7 @@ pub(super) fn project_field(
             body: Arc::new(body),
         };
     }
-    let whole = t_::apps(t_::c(path, &[]), args.iter().cloned());
+    let whole = t_::apps(env.adt_const(path, path, args, None), args.iter().cloned());
     // The field's type at the motive's value: the earlier fields it names
     // projected from that value.
     let under: Vec<c::TmTree> = args.iter().map(|a| shift(a, 1)).collect();
@@ -4995,7 +5023,7 @@ pub(super) fn project_field(
         1 + u32::from(env.large(ty))
     };
     t_::apps(
-        t_::c(&format!("{path}.rec"), &[level]),
+        env.adt_const(path, &format!("{path}.rec"), args, Some(level)),
         args.iter().cloned().chain([motive, minor, b]),
     )
 }
@@ -11934,6 +11962,34 @@ fn rename_interface(term: &mut c::TmTree, interface: &str) {
 const LARGE_OPTION: &str = "$semantic.Option";
 
 impl super::Env {
+    /// The type, its constructors and its recursor all take the
+    /// declaration's levels. The motive is last on the recursor.
+    pub(super) fn adt_levels(
+        &self,
+        path: &str,
+        args: &[c::TmTree],
+    ) -> Vec<proverb_core::proof_kernel::Level> {
+        let mut levels = vec![];
+        if path == "List"
+            && let Some(elem) = args.first()
+        {
+            levels.push(self.level_of(elem));
+        }
+        levels
+    }
+
+    fn adt_const(
+        &self,
+        path: &str,
+        name: &str,
+        args: &[c::TmTree],
+        motive: Option<u32>,
+    ) -> c::TmTree {
+        let mut levels = self.adt_levels(path, args);
+        levels.extend(motive.map(proverb_core::proof_kernel::Level::from));
+        t_::at_levels(name, levels)
+    }
+
     fn model_at<'a>(&'a self, name: &'a str, args: &[c::TmTree]) -> &'a str {
         if let Some(lifted) = self.lifted_models.get(name)
             && args.first().is_some_and(|a| self.large(a))
@@ -11971,6 +12027,11 @@ impl super::Env {
                 }
             }
             c::TmTree::Const { name, levels } => {
+                if name == "List"
+                    && let [u] = levels.as_slice()
+                {
+                    return u.clone();
+                }
                 let base = Level::Num(if name == LARGE_OPTION || self.large_types.contains(name) {
                     2
                 } else {

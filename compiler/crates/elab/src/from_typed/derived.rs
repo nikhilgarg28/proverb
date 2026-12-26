@@ -14,7 +14,7 @@ use super::logic::Sort;
 use super::trees::bool_const;
 use super::{R, Types, binding, unsupported};
 use proverb_core::chapter13::TmTree as Tm;
-use proverb_core::chapter13::tree::{app, apps, bool_ty, c, eq, nat, var};
+use proverb_core::chapter13::tree::{app, apps, at_levels, bool_ty, c, eq, nat, var};
 use proverb_typed as t;
 use std::sync::Arc;
 
@@ -46,6 +46,7 @@ pub struct Field {
 pub struct Shape {
     /// The inductive type and its arguments.
     pub name: String,
+    levels: Vec<proverb_core::proof_kernel::Level>,
     pub args: Vec<Tm>,
     pub ctors: Vec<(String, Vec<Field>)>,
     /// The implementation's binders, over which each definition is.
@@ -259,13 +260,19 @@ fn names(side: &str, fields: &[Field]) -> Vec<Tm> {
 
 impl Shape {
     fn whole(&self) -> Tm {
-        apps(c(&self.name, &[]), self.args.iter().cloned())
+        apps(
+            at_levels(&self.name, self.levels.clone()),
+            self.args.iter().cloned(),
+        )
     }
 
     /// The constructor number `i` at its fields.
     fn ctor(&self, i: usize, fields: &[Tm]) -> Tm {
         apps(
-            c(&format!("{}.{}", self.name, self.ctors[i].0), &[]),
+            at_levels(
+                &format!("{}.{}", self.name, self.ctors[i].0),
+                self.levels.clone(),
+            ),
             self.args.iter().chain(fields).cloned(),
         )
     }
@@ -346,7 +353,11 @@ impl Shape {
         }
         let motive = lam("$value", self.whole(), motive(var("$value"))?)?;
         Some(apps(
-            c(&format!("{}.rec", self.name), &[u]),
+            at_levels(&format!("{}.rec", self.name), {
+                let mut levels = self.levels.clone();
+                levels.push(u.into());
+                levels
+            }),
             self.args
                 .iter()
                 .cloned()
@@ -816,6 +827,7 @@ impl Types<'_> {
             ctors.push((ctor.clone(), fields));
         }
         Ok(Shape {
+            levels: self.env.adt_levels(name, &args),
             name: name.to_string(),
             args,
             ctors,

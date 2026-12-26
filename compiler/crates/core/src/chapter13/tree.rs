@@ -363,7 +363,7 @@ pub fn positional(name: &str, shapes: Vec<super::ShapeTree>) -> super::ShapeTree
 
 /// `List E`.
 pub fn list_ty(e: Tm) -> Tm {
-    app(c("List", &[]), e)
+    app(c("List", &[1]), e)
 }
 
 /// `len E xs`.
@@ -391,9 +391,9 @@ pub fn array_ty(e: Tm, n: Tm) -> Tm {
 /// (`Kernel.array`).
 pub fn array_of(e: Tm, xs: Vec<Tm>) -> Tm {
     let n = nat(xs.len() as u128);
-    let nil = app(c("List.Nil", &[]), e.clone());
+    let nil = app(c("List.Nil", &[1]), e.clone());
     let list = xs.into_iter().rev().fold(nil, |rest, x| {
-        apps(c("List.Cons", &[]), [e.clone(), x, rest])
+        apps(c("List.Cons", &[1]), [e.clone(), x, rest])
     });
     let length = apps(c("Eq.refl", &[1]), [c("Nat", &[]), n.clone()]);
     array_mk(e, n, list, length)
@@ -493,10 +493,10 @@ pub fn slice_list(width: u32, e: Tm, x: Tm) -> Tm {
 pub fn list_map(e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
     let (le, lm) = (list_ty(e.clone()), list_ty(m.clone()));
     let motive = lam(le.clone(), lm.clone());
-    let nil = app(c("List.Nil", &[]), m.clone());
-    let step = apps(c("List.Cons", &[]), [m, app(f, bound(2)), bound(0)]);
+    let nil = app(c("List.Nil", &[1]), m.clone());
+    let step = apps(c("List.Cons", &[1]), [m, app(f, bound(2)), bound(0)]);
     let step = lam(e.clone(), lam(le, lam(lm, step)));
-    apps(c("List.rec", &[1]), [e, motive, nil, step, xs])
+    apps(c("List.rec", &[1, 1]), [e, motive, nil, step, xs])
 }
 
 // The walks of a tree, as the store's walks are of an id ([`super::terms`]).

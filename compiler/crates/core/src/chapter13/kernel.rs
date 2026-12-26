@@ -591,7 +591,7 @@ pub fn int_model_of(st: &mut Store, width: u32, signed: bool, t: Tm) -> Tm {
 
 /// `List E`.
 pub fn list_ty(st: &mut Store, e: Tm) -> Tm {
-    let l = c(st, "List", &[]);
+    let l = c(st, "List", &[1]);
     app(st, l, e)
 }
 
@@ -716,16 +716,16 @@ pub fn slice_ty(st: &mut Store, width: u32, e: Tm) -> Tm {
 pub fn list_map(st: &mut Store, e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
     let (le, lm) = (list_ty(st, e), list_ty(st, m));
     let motive = mk::lam(st, le, lm);
-    let nil = c(st, "List.Nil", &[]);
+    let nil = c(st, "List.Nil", &[1]);
     let nil = app(st, nil, m);
-    let cons = c(st, "List.Cons", &[]);
+    let cons = c(st, "List.Cons", &[1]);
     let (b2, b0) = (mk::bound(st, 2), mk::bound(st, 0));
     let fx = app(st, f, b2);
     let step = apps(st, cons, [m, fx, b0]);
     let step = mk::lam(st, lm, step);
     let step = mk::lam(st, le, step);
     let step = mk::lam(st, e, step);
-    let rec = c(st, "List.rec", &[1]);
+    let rec = c(st, "List.rec", &[1, 1]);
     apps(st, rec, [e, motive, nil, step, xs])
 }
 
@@ -7484,9 +7484,9 @@ impl<'p> Kernel<'p> {
                 // how many Unicode scalar values the spelling contains.
                 let e = int_ty(st, 8, false);
                 let range = slice_range(st, self.usize(), e);
-                let nil = c(st, "List.Nil", &[]);
+                let nil = c(st, "List.Nil", &[1]);
                 let mut xs = app(st, nil, e);
-                let cons = c(st, "List.Cons", &[]);
+                let cons = c(st, "List.Cons", &[1]);
                 for b in value.bytes().rev() {
                     let byte = Scalar::Int {
                         value: Integer::new(false, b.into()).expect("a byte fits"),
@@ -7938,10 +7938,10 @@ impl<'p> Kernel<'p> {
         let e = self.image(st, u);
         let n = mk::nat(st, ts.len());
         let r = array_range(st, e, n);
-        let nil = c(st, "List.Nil", &[]);
+        let nil = c(st, "List.Nil", &[1]);
         let mut xs = app(st, nil, e);
         for x in ts.iter().rev() {
-            let cons = c(st, "List.Cons", &[]);
+            let cons = c(st, "List.Cons", &[1]);
             xs = apps(st, cons, [e, *x, xs]);
         }
         let nat = c(st, "Nat", &[]);

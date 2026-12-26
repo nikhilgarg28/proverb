@@ -686,7 +686,8 @@ impl<'a> Lo<'a> {
             let [u, v] = self.st.items(levels) else {
                 return Err("a product needs two levels".into());
             };
-            return self.st.level_max(*u, *v);
+            let u = self.st.level_max(*u, *v)?;
+            return self.st.level_max(1, u);
         }
         let Some(i) = declared(self.scope.types.inductives, name) else {
             return Ok(1);
@@ -1223,7 +1224,7 @@ impl Lo<'_> {
     /// shape.
     fn seq_elem(&mut self, t: Tm) -> Option<Shape> {
         let [list, _] = self.args_of(t, "PSigma", &[1, 0])?;
-        let [e] = self.args_of(list, "List", &[])?;
+        let [e] = self.args_of(list, "List", &[1])?;
         Some(match self.st.tm_view(e) {
             View::ShapeTy { s } => s,
             _ => mk::scalar(self.st, e),
@@ -1471,8 +1472,8 @@ impl Lo<'_> {
         // model by the list's recursor
         let (Some(elem), Some([e]), Some([m])) = (
             self.seq_elem(written),
-            self.args_of(carrier, "List", &[]),
-            self.args_of(r, "List", &[]),
+            self.args_of(carrier, "List", &[1]),
+            self.args_of(r, "List", &[1]),
         ) else {
             return Ok(value);
         };
@@ -1485,7 +1486,7 @@ impl Lo<'_> {
         let mapped = self.model(inner, k.under_more(3), elem, item, m3)?;
         let st = &mut *self.st;
         let list_of = |st: &mut Store, t: Tm, by: u32| {
-            let (list, t) = (mk::c(st, "List", &[]), shift(st, t, by));
+            let (list, t) = (mk::c(st, "List", &[1]), shift(st, t, by));
             mk::app(st, list, t)
         };
         let from = list_of(st, e, 0);
@@ -1493,15 +1494,15 @@ impl Lo<'_> {
             let to = list_of(st, m, 1);
             mk::lam(st, from, to)
         };
-        let nil = mk::c(st, "List.Nil", &[]);
+        let nil = mk::c(st, "List.Nil", &[1]);
         let nil = mk::app(st, nil, m);
-        let cons = mk::c(st, "List.Cons", &[]);
+        let cons = mk::c(st, "List.Cons", &[1]);
         let mut step = mk::apps(st, cons, [m3, mapped, near]);
         let (rest, done) = (list_of(st, e, 1), list_of(st, m, 2));
         for domain in [done, rest, e] {
             step = mk::lam(st, domain, step);
         }
-        let rec = mk::c(st, "List.rec", &[1]);
+        let rec = mk::c(st, "List.rec", &[1, 1]);
         Ok(mk::apps(st, rec, [e, motive, nil, step, list]))
     }
 }

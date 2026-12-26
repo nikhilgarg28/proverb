@@ -1915,7 +1915,7 @@ def staticKeyDefinition (x : String) (i : Nat) : ProofKernel.Definition :=
 
 /-- `List E`, the prelude's list (`Lists.listInductive`), the logical
 twin of array and slice contents. -/
-def listTy (E : KTm) : KTm := .app (c "List") E
+def listTy (E : KTm) : KTm := .app (c "List" [1]) E
 
 /-- `List.length E l`. -/
 def listLen (E l : KTm) : KTm := apps (c "List.length") [E, l]
@@ -1986,9 +1986,9 @@ def sliceTy (width : Nat) (E : KTm) : KTm := seqTy E (sliceRange width E)
 /-- `f` applied to each element of `l : List E`, a `List M`, by the list's
 recursor. `E`, `M` and `f` are closed under the binders it adds. -/
 def listMap (E M f l : KTm) : KTm :=
-  apps (c "List.rec" [1])
-    [E, .lam (listTy E) (listTy M), .app (c "List.Nil") M,
-     .lam E (.lam (listTy E) (.lam (listTy M) (apps (c "List.Cons") [M, .app f (.bound 2), .bound 0]))),
+  apps (c "List.rec" [1, 1])
+    [E, .lam (listTy E) (listTy M), .app (c "List.Nil" [1]) M,
+     .lam E (.lam (listTy E) (.lam (listTy M) (apps (c "List.Cons" [1]) [M, .app f (.bound 2), .bound 0]))),
      l]
 
 def fuel : Nat := 64
@@ -3397,7 +3397,7 @@ partial def Shape.holdsOwnModel (D : TypeDecls) : Shape → Bool
   | .proof _ => false
   | .scalar (.shapeTy s) => s.holdsOwnModel D
   -- an array's or a slice's snapshot (`seqTy`)
-  | .scalar (.app (.app (.const "PSigma" [1, 0]) (.app (.const "List" []) (.shapeTy s))) _) =>
+  | .scalar (.app (.app (.const "PSigma" [1, 0]) (.app (.const "List" [1]) (.shapeTy s))) _) =>
     s.holdsOwnModel D
   | .scalar _ => false
   | .record _ fs => fs.toList.any (·.2.holdsOwnModel D)
@@ -3422,7 +3422,8 @@ private def varIndex (names : List String) (depth : Nat) (x : String) : Except S
 
 private def TypeDecls.fieldLevel (D : TypeDecls) : KTerm → ProofKernel.Univ
   | .app f _ => D.fieldLevel f
-  | .constant "PSigma" [u, v] => .max u v
+  | .constant "PSigma" [.num u, .num v] => .num (max 1 (max u v))
+  | .constant "PSigma" [u, v] => .max 1 (.max u v)
   | .constant n us =>
     if let some i := D.inductives.find? (·.name == n) then putLevel us (resultSort i.type)
     else 1
@@ -3536,14 +3537,14 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
     -- an array's or a slice's list of its elements' models (`seqTy`), each
     -- element mapped to its model by the list's recursor
     match A, EnumModel.spine a, EnumModel.spine r with
-    | .app (.app (.const "PSigma" [1, 0]) (.app (.const "List" []) elem)) _,
-      (.constant "List" [], [E]), (.constant "List" [], [M]) => do
-      let list (t : KTerm) : KTerm := .app (kc "List") t
+    | .app (.app (.const "PSigma" [1, 0]) (.app (.const "List" [1]) elem)) _,
+      (.constant "List" [1], [E]), (.constant "List" [1], [M]) => do
+      let list (t : KTerm) : KTerm := .app (kc "List" [1]) t
       let model ← part 3 (.scalar elem) (.bound 2) (RuntimeModel.shift 3 M)
-      return kapps (kc "List.rec" [1])
-        [E, .lam (list E) (list (RuntimeModel.shift 1 M)), .app (kc "List.Nil") M,
+      return kapps (kc "List.rec" [1, 1])
+        [E, .lam (list E) (list (RuntimeModel.shift 1 M)), .app (kc "List.Nil" [1]) M,
          .lam E (.lam (list (RuntimeModel.shift 1 E)) (.lam (list (RuntimeModel.shift 2 M))
-           (kapps (kc "List.Cons") [RuntimeModel.shift 3 M, model, .bound 0]))),
+           (kapps (kc "List.Cons" [1]) [RuntimeModel.shift 3 M, model, .bound 0]))),
          fst]
     | _, _, _ => return value
   | .record n fs =>
@@ -4257,8 +4258,8 @@ def logic (P : Program) : Logic KTm KTy where
     | .str s =>
       let E := intTy 8 false
       let bytes := s.toUTF8.data.toList
-      let xs := bytes.foldr (fun b r => apps (c "List.Cons") [E, intConst b.toNat 8 false, r])
-        (.app (c "List.Nil") E)
+      let xs := bytes.foldr (fun b r => apps (c "List.Cons" [1]) [E, intConst b.toNat 8 false, r])
+        (.app (c "List.Nil" [1]) E)
       seqMk E (sliceRange P.usize E) xs (embed (numeralLe bytes.length P.usizeMax))
   fnAddr _ := .unrepresented "a function pointer"
   part := partOf P.types
@@ -4371,7 +4372,7 @@ def logic (P : Program) : Logic KTm KTy where
     let E := image P U
     let n := .nat ts.length
     -- the kernel computes the length of the list it is given
-    seqMk E (arrayRange E n) (ts.foldr (fun x r => apps (c "List.Cons") [E, x, r]) (.app (c "List.Nil") E))
+    seqMk E (arrayRange E n) (ts.foldr (fun x r => apps (c "List.Cons" [1]) [E, x, r]) (.app (c "List.Nil" [1]) E))
       (refl (c "Nat") n)
   repeated U t n :=
     let E := image P U

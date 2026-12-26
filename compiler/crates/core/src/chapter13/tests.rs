@@ -761,7 +761,7 @@ fn models_of_struct_and_enum_values_reduce() {
     // (`types.logical.model.structural`):
     // model Grid{rows: [pair]} === Grid.model.mk [Pair.model.mk 1 (Some 5)]
     let pair_s = Tm::ShapeTy { s: pair.clone() };
-    let list = |e: Tm| app(con("List", &[]), e);
+    let list = |e: Tm| app(con("List", &[1]), e);
     let range = Tm::Lam {
         domain: Arc::new(list(pair_s.clone())),
         body: Arc::new(eq(
@@ -776,8 +776,8 @@ fn models_of_struct_and_enum_values_reduce() {
     let grid = named("Grid");
     let grid_m = con("Grid.model", &[]);
     let one = app(
-        app(app(con("List.Cons", &[]), pair_s.clone()), v.clone()),
-        app(con("List.Nil", &[]), pair_s.clone()),
+        app(app(con("List.Cons", &[1]), pair_s.clone()), v.clone()),
+        app(con("List.Nil", &[1]), pair_s.clone()),
     );
     let rows = [
         list(pair_s.clone()),
@@ -794,8 +794,8 @@ fn models_of_struct_and_enum_values_reduce() {
     let models = |xs: Vec<Tm>| {
         xs.into_iter()
             .rev()
-            .fold(app(con("List.Nil", &[]), pair_nat.clone()), |acc, x| {
-                app(app(app(con("List.Cons", &[]), pair_nat.clone()), x), acc)
+            .fold(app(con("List.Nil", &[1]), pair_nat.clone()), |acc, x| {
+                app(app(app(con("List.Cons", &[1]), pair_nat.clone()), x), acc)
             })
     };
     let want = app(con("Grid.model.mk", &[]), models(vec![pair_want.clone()]));
