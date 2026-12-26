@@ -53,10 +53,14 @@ pub fn unfold(s: &Store, id: Id) -> Option<Term> {
             name: s.name(name).to_owned(),
             levels: s.items(levels),
         },
-        View::App { r#fn, arg } => Term::App {
-            r#fn: bx(r#fn)?,
-            arg: bx(arg)?,
-        },
+        View::App { r#fn, args } => {
+            (s.args(args).into_iter()).try_fold(unfold(s, r#fn)?, |f, a| {
+                Some(Term::App {
+                    r#fn: Box::new(f),
+                    arg: bx(a)?,
+                })
+            })?
+        }
         View::Lam { domain, body } => Term::Lam {
             domain: bx(domain)?,
             body: bx(body)?,

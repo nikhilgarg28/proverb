@@ -379,14 +379,12 @@ impl Known<'_> {
         ) {
             return t;
         }
-        let View::App { f, a: y } = st.tm_view(t) else {
-            return t;
-        };
-        let View::App { f: relation, a: x } = st.tm_view(f) else {
-            return t;
-        };
-        let (x, y) = (self.number(st, x), self.number(st, y));
-        mk::apps(st, relation, [x, y])
+        let (relation, mut args) = mk::spine(st, t);
+        if let [.., x, y] = &mut args[..] {
+            *x = self.number(st, *x);
+            *y = self.number(st, *y);
+        }
+        mk::apps(st, relation, args)
     }
 
     /// A side of a comparison, as [`Self::plain`] has it: the value of a

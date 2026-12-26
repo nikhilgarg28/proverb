@@ -18,7 +18,7 @@ use super::snaps::SnapDecl;
 use super::{ShapeTree as Shape, TmTree as Tm};
 use crate::layered::LayeredVec;
 use crate::shared::{Shared, Tree};
-use proverb_store::terms::{Id, Info, List, Node, Store, Sym, numeral, tag};
+use proverb_store::terms::{Args, Few, Id, Info, List, Node, Store, Sym, numeral, tag};
 use std::sync::Arc;
 
 /// A Core term: the id of its node.
@@ -30,6 +30,9 @@ impl From<Id> for TmId {
         TmId(i)
     }
 }
+
+/// A few terms, such as the arguments of a call read from the store.
+pub type TmIds = Few<TmId>;
 
 /// A snapshot shape: the id of its node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -62,9 +65,11 @@ pub enum View {
         name: Sym,
         levels: List,
     },
+    /// A call: a function that is not a call itself, with all the arguments
+    /// it is given ([`Terms::args_items`]).
     App {
         f: TmId,
-        a: TmId,
+        args: Args,
     },
     Lam {
         domain: TmId,
@@ -160,6 +165,8 @@ pub trait Terms {
     fn shape(&mut self, v: ShapeView) -> ShapeId;
     /// The head of `s`.
     fn shape_view(&self, s: ShapeId) -> ShapeView;
+    /// The arguments of a call.
+    fn args_items(&self, args: Args) -> TmIds;
     /// The list of `items`.
     fn tms(&mut self, items: &[TmId]) -> Tms;
     /// The terms of `l`.
@@ -177,7 +184,9 @@ impl Terms for Store {
             View::Bound { i } => node(tag::BOUND, [i, 0, 0]),
             View::Sort { u } => node(tag::SORT, [u, 0, 0]),
             View::Const { name, levels } => node(tag::CONSTANT, [name.0, levels.0, 0]),
-            View::App { f, a } => node(tag::APP, [f.0.0, a.0.0, 0]),
+            View::App { f, args } => {
+                return TmId(self.mk(proverb_store::terms::View::App { r#fn: f.0, args }));
+            }
             View::Lam { domain, body } => node(tag::LAM, [domain.0.0, body.0.0, 0]),
             View::Pi { domain, body } => node(tag::PI, [domain.0.0, body.0.0, 0]),
             View::LetE { ty, value, body } => node(tag::LET_E, [ty.0.0, value.0.0, body.0.0]),
@@ -223,6 +232,9 @@ impl Terms for Store {
     }
 
     fn tm_view(&self, t: TmId) -> View {
+        if let Some((f, args)) = self.called(t.0) {
+            return View::App { f: TmId(f), args };
+        }
         let n = self.node(t.0);
         let [a, b, c] = n.ops;
         let id = |x: u32| TmId(Id(x));
@@ -238,7 +250,6 @@ impl Terms for Store {
                 name: Sym(a),
                 levels: List(b),
             },
-            tag::APP => View::App { f: id(a), a: id(b) },
             tag::LAM => View::Lam {
                 domain: id(a),
                 body: id(b),
@@ -341,6 +352,10 @@ impl Terms for Store {
         }
     }
 
+    fn args_items(&self, args: Args) -> TmIds {
+        self.args(args).into_iter().map(TmId).collect()
+    }
+
     fn tms(&mut self, items: &[TmId]) -> Tms {
         let raw: Vec<u32> = items.iter().map(|t| t.0.0).collect();
         Tms {
@@ -395,6 +410,7 @@ impl Whole for Store {
 /// [`View`], and reading the commonest heads back.
 pub mod mk {
     use super::*;
+    use proverb_store::terms::Ids;
 
     pub fn var(st: &mut Store, x: &str) -> TmId {
         let x = st.sym(x);
@@ -411,10 +427,12 @@ pub mod mk {
         st.tm(View::Const { name, levels })
     }
     pub fn app(st: &mut Store, f: TmId, a: TmId) -> TmId {
-        st.tm(View::App { f, a })
+        apps(st, f, [a])
     }
+    /// The call of `f` with `xs`, after its own where it is a call.
     pub fn apps(st: &mut Store, f: TmId, xs: impl IntoIterator<Item = TmId>) -> TmId {
-        xs.into_iter().fold(f, |f, a| app(st, f, a))
+        let xs: Ids = xs.into_iter().map(|x| x.0).collect();
+        TmId(st.call(f.0, &xs))
     }
     pub fn lam(st: &mut Store, domain: TmId, body: TmId) -> TmId {
         st.tm(View::Lam { domain, body })
@@ -500,16 +518,21 @@ pub mod mk {
             _ => None,
         }
     }
-    /// `t`'s head and arguments, the head not an application.
-    pub fn spine(st: &Store, t: TmId) -> (TmId, Vec<TmId>) {
-        let mut args = vec![];
-        let mut h = t;
-        while let View::App { f, a } = st.tm_view(h) {
-            args.push(a);
-            h = f;
+    /// The function that `t` calls and all its arguments, or `t` and none.
+    pub fn spine(st: &Store, t: TmId) -> (TmId, TmIds) {
+        let (f, args) = st.spine(t.0);
+        (TmId(f), args.into_iter().map(TmId).collect())
+    }
+    /// The arguments of `t` where it is the constant `name`, at any universe
+    /// levels, given `N` of them.
+    pub fn args_of<const N: usize>(st: &Store, t: TmId, name: &str) -> Option<[TmId; N]> {
+        let View::App { f, args } = st.tm_view(t) else {
+            return None;
+        };
+        if args.len() != N || as_const(st, f) != Some(name) {
+            return None;
         }
-        args.reverse();
-        (h, args)
+        st.args_items(args)[..].try_into().ok()
     }
     /// The named parts of a shape: its fields or variants, by name.
     pub fn parts_named(st: &Store, p: Parts) -> Vec<(String, ShapeId)> {
@@ -536,7 +559,7 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
         }
         Tm::App { f, a } => {
             let (f, a) = (intern(s, f)?, intern(s, a)?);
-            s.tm(View::App { f, a })
+            mk::app(s, f, a)
         }
         Tm::Lam { domain, body } => {
             let (domain, body) = (intern(s, domain)?, intern(s, body)?);
@@ -680,7 +703,12 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
             name: name(n),
             levels: s.items(levels),
         },
-        View::App { f, a } => Tm::App { f: bx(f), a: bx(a) },
+        View::App { f, args } => {
+            (s.args_items(args).into_iter()).fold(unfold(s, f), |f, a| Tm::App {
+                f: Box::new(f),
+                a: bx(a),
+            })
+        }
         View::Lam { domain, body } => Tm::Lam {
             domain: bx(domain),
             body: bx(body),
@@ -787,16 +815,17 @@ pub fn subst(st: &mut Store, t: TmId, s: &[(Sym, TmId)]) -> TmId {
 }
 
 /// The hole that `t` is, alone or applied to its request (`Tm::hole`).
-pub fn hole(st: &Store, mut t: TmId) -> Option<u32> {
+pub fn hole(st: &Store, t: TmId) -> Option<u32> {
     if !st.info(t.0).has_hole() {
         return None;
     }
-    loop {
-        t = match st.tm_view(t) {
-            View::Hole { id } => return Some(id),
-            View::App { f, .. } => f,
-            _ => return None,
-        };
+    let hole = match st.tm_view(t) {
+        View::App { f, .. } => f,
+        _ => t,
+    };
+    match st.tm_view(hole) {
+        View::Hole { id } => Some(id),
+        _ => None,
     }
 }
 
@@ -886,8 +915,9 @@ pub fn holes(st: &Store, t: TmId) -> Vec<(u32, Option<Sym>)> {
             tag::HOLE => out.push((n.ops[0], None)),
             tag::NOW => out.push((n.ops[0], Some(Sym(n.ops[1])))),
             tag::APP if !request && hole(st, TmId(t)).is_some() => {
-                walk(st, Id(n.ops[0]), false, out);
-                walk(st, Id(n.ops[1]), true, out);
+                let (hole, args) = st.spine(t);
+                walk(st, hole, false, out);
+                args.into_iter().for_each(|a| walk(st, a, true, out));
             }
             _ => st.children(t, &mut |c| walk(st, c, request, out)),
         }
@@ -959,12 +989,13 @@ pub fn map_children<E>(
             Ok::<_, E>(st.tms(&out))
         };
     let w = match v {
-        View::App { f: g, a } => {
+        View::App { f: g, args } => {
             let g = f(st, g, false)?;
-            View::App {
-                f: g,
-                a: f(st, a, false)?,
+            let mut args = st.args_items(args);
+            for a in &mut args {
+                *a = f(st, *a, false)?;
             }
+            return Ok(mk::apps(st, g, args));
         }
         View::Lam { domain, body } => {
             let domain = f(st, domain, false)?;

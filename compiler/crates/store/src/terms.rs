@@ -47,6 +47,7 @@ use crate::bytes::{Bytes, pad16, u32_at};
 use crate::fx::{FxHasher, FxMap as HashMap};
 use hashbrown::HashTable;
 use hashbrown::hash_table::Entry;
+use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -61,6 +62,27 @@ pub struct Sym(pub u32);
 /// An interned list of numbers (universe levels).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct List(pub u32);
+
+/// The arguments of a call, where the store has them: [`Store::args`] reads
+/// them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::len_without_is_empty)] // a call has at least one
+pub struct Args {
+    call: Id,
+    len: u32,
+}
+
+impl Args {
+    pub fn len(self) -> usize {
+        self.len as usize
+    }
+}
+
+/// A short list, kept in place while it is short.
+pub type Few<T> = SmallVec<[T; 8]>;
+
+/// A few ids, such as a call's arguments read from the store.
+pub type Ids = Few<Id>;
 
 /// The node kinds. Kernel terms take the first ten; Core terms (the
 /// kernel's eight and their own) number theirs from 32, and the snapshot
@@ -415,9 +437,11 @@ pub enum View {
         name: Sym,
         levels: List,
     },
+    /// A call: a function that is not a call itself, with all the arguments
+    /// it is given ([`Store::args`]).
     App {
         r#fn: Id,
-        arg: Id,
+        args: Args,
     },
     Lam {
         domain: Id,
@@ -445,13 +469,14 @@ pub enum View {
 }
 
 impl View {
-    fn node(self) -> Node {
+    /// The node of a head that is not a call.
+    fn node(self) -> Option<Node> {
         let n = |tag, ops| Node { tag, ops };
-        match self {
+        Some(match self {
+            View::App { .. } => return None,
             View::Sort { level } => n(tag::SORT, [level, 0, 0]),
             View::Bound { index } => n(tag::BOUND, [index, 0, 0]),
             View::Constant { name, levels } => n(tag::CONSTANT, [name.0, levels.0, 0]),
-            View::App { r#fn, arg } => n(tag::APP, [r#fn.0, arg.0, 0]),
             View::Lam { domain, body } => n(tag::LAM, [domain.0, body.0, 0]),
             View::Pi { domain, body } => n(tag::PI, [domain.0, body.0, 0]),
             View::LetE {
@@ -470,9 +495,10 @@ impl View {
                 r#type,
                 value: Some(value),
             } => n(tag::LOCAL_LET, [level, r#type.0, value.0]),
-        }
+        })
     }
 
+    /// The head that is node `n`, which is not a call's.
     fn of(n: Node) -> Option<View> {
         let [a, b, c] = n.ops;
         Some(match n.tag {
@@ -481,10 +507,6 @@ impl View {
             tag::CONSTANT => View::Constant {
                 name: Sym(a),
                 levels: List(b),
-            },
-            tag::APP => View::App {
-                r#fn: Id(a),
-                arg: Id(b),
             },
             tag::LAM => View::Lam {
                 domain: Id(a),
@@ -1193,7 +1215,57 @@ impl Store {
     /// When a part of `v` is not in the store: ids are only ever made by
     /// the store they are used with.
     pub fn mk(&mut self, v: View) -> Id {
-        self.mk_node(v.node())
+        match v {
+            View::App { r#fn, args } => {
+                let args = self.args(args);
+                self.call(r#fn, &args)
+            }
+            v => self.mk_node(v.node().expect("not a call")),
+        }
+    }
+
+    /// The call of `f` with `args`. A function that is a call itself is
+    /// given them after its own, so `f(a)(b)` and `f(a, b)` are one term.
+    pub fn call(&mut self, f: Id, args: &[Id]) -> Id {
+        args.iter().fold(f, |f, a| {
+            self.mk_node(Node {
+                tag: tag::APP,
+                ops: [f.0, a.0, 0],
+            })
+        })
+    }
+
+    /// The function and the arguments of `id`, if it is a call.
+    pub fn called(&self, id: Id) -> Option<(Id, Args)> {
+        let (mut f, mut len) = (id, 0);
+        while let Node {
+            tag: tag::APP,
+            ops: [inner, ..],
+        } = self.node(f)
+        {
+            (f, len) = (Id(inner), len + 1);
+        }
+        (len > 0).then_some((f, Args { call: id, len }))
+    }
+
+    /// The arguments `args`, the first one first.
+    pub fn args(&self, args: Args) -> Ids {
+        let mut out = SmallVec::from_elem(args.call, args.len());
+        let mut f = args.call;
+        for arg in out.iter_mut().rev() {
+            let [inner, a, _] = self.node(f).ops;
+            (f, *arg) = (Id(inner), Id(a));
+        }
+        out
+    }
+
+    /// The function that `id` calls and its arguments, or `id` itself and
+    /// none.
+    pub fn spine(&self, id: Id) -> (Id, Ids) {
+        match self.called(id) {
+            Some((f, args)) => (f, self.args(args)),
+            None => (id, Ids::new()),
+        }
     }
 
     /// Whether the nodes that `n` names are of the sorts that [`ops`] gives.
@@ -1245,6 +1317,9 @@ impl Store {
 
     /// The head of `id` if it is a node of a kernel term's tag.
     pub fn kernel_view(&self, id: Id) -> Option<View> {
+        if let Some((r#fn, args)) = self.called(id) {
+            return Some(View::App { r#fn, args });
+        }
         View::of(self.node(id))
     }
 
@@ -1281,7 +1356,7 @@ impl Store {
         self.mk(View::Constant { name, levels })
     }
     pub fn app(&mut self, r#fn: Id, arg: Id) -> Id {
-        self.mk(View::App { r#fn, arg })
+        self.call(r#fn, &[arg])
     }
     pub fn lam(&mut self, domain: Id, body: Id) -> Id {
         self.mk(View::Lam { domain, body })
@@ -1308,6 +1383,15 @@ impl Store {
     /// one for the body of a `lam`, `pi` or `let`, and for a field of a
     /// record's shape one for each field before it.
     pub fn map_children(&mut self, id: Id, f: &mut dyn FnMut(&mut Store, Id, u32) -> Id) -> Id {
+        if let Some((function, args)) = self.called(id) {
+            let args = self.args(args);
+            let to = f(self, function, 0);
+            let new: Ids = args.iter().map(|&a| f(self, a, 0)).collect();
+            return match to == function && new == args {
+                true => id,
+                false => self.call(to, &new),
+            };
+        }
         let n = self.node(id);
         let kinds = ops(n.tag).expect("a stored node");
         let mut out = n;
@@ -1443,6 +1527,10 @@ impl Store {
     /// [`Self::children`], each with the binders of `id` itself that it is
     /// under, as in [`Self::map_children`].
     pub fn children_under(&self, id: Id, f: &mut dyn FnMut(Id, u32)) {
+        if let Some((function, args)) = self.called(id) {
+            f(function, 0);
+            return self.args(args).into_iter().for_each(|a| f(a, 0));
+        }
         let n = self.node(id);
         let kinds = ops(n.tag).expect("a stored node");
         for (i, k) in kinds.iter().enumerate() {
@@ -1454,30 +1542,6 @@ impl Store {
                 _ => {}
             }
         }
-    }
-
-    /// Calls `visit` on each node of `id` in order, parts left to right
-    /// before the node, as often as the node occurs in the term unfolded
-    /// to a tree, skipping a node whose [`Info`] `skip` accepts and
-    /// everything in it.
-    pub fn visit(&self, id: Id, skip: &dyn Fn(Info) -> bool, visit: &mut dyn FnMut(Id, Node)) {
-        if skip(self.info(id)) {
-            return;
-        }
-        let n = self.node(id);
-        let kinds = ops(n.tag).expect("a stored node");
-        for (k, o) in kinds.iter().zip(n.ops) {
-            match k {
-                Op::Id(_) => self.visit(Id(o), skip, visit),
-                Op::Ids(_) => {
-                    for c in self.items(List(o)) {
-                        self.visit(Id(c), skip, visit);
-                    }
-                }
-                _ => {}
-            }
-        }
-        visit(id, n);
     }
 
     /// The stored form of the whole store, its base's terms included, at
@@ -1585,6 +1649,28 @@ mod tests {
         let n = s.len();
         assert_eq!(sample(&mut s), a);
         assert_eq!(s.len(), n);
+    }
+
+    /// A call has one form, however it is made, and is read whole.
+    #[test]
+    fn a_call_has_one_form() {
+        let mut s = Store::new();
+        let f = s.constant("f", &[]);
+        let [a, b, c] = ["1", "2", "3"].map(|n| s.nat(n));
+        let whole = s.call(f, &[a, b, c]);
+        let part = s.call(f, &[a, b]);
+        assert_eq!(s.app(part, c), whole);
+        let part = s.app(f, a);
+        assert_eq!(s.call(part, &[b, c]), whole);
+        assert_eq!(s.call(f, &[]), f);
+        assert_eq!(s.spine(whole), (f, Ids::from_slice(&[a, b, c])));
+        assert_eq!(s.spine(f), (f, Ids::new()));
+        assert_eq!(s.mk(s.view(whole)), whole);
+        let mut seen = vec![];
+        s.children(whole, &mut |part| seen.push(part));
+        assert_eq!(seen, [f, a, b, c]);
+        let changed = s.map_children(whole, &mut |_, x, _| if x == b { f } else { x });
+        assert_eq!(changed, s.call(f, &[a, f, c]));
     }
 
     /// The short check of a node's operands says what the table says, on
@@ -1950,14 +2036,8 @@ mod tests {
         let t = program.copy(&decl, twice, &mut c);
         // shared parts made once, the base's kept
         assert_eq!(program.len(), before + 3);
-        let View::App { r#fn, arg } = program.view(t) else {
-            panic!()
-        };
-        assert_eq!(r#fn, arg);
-        let View::App { r#fn: f, arg: a } = program.view(r#fn) else {
-            panic!()
-        };
-        assert_eq!(a, shared);
+        let (f, args) = program.spine(t);
+        assert_eq!(args[..], [shared, program.call(f, &[shared])]);
         let View::Constant { name, levels } = program.view(f) else {
             panic!()
         };

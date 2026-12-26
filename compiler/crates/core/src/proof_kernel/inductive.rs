@@ -30,7 +30,7 @@
 use super::memo::Reach;
 use super::{Context, Definition, HashMap, Id, Kernel, Node, Result, Values};
 use crate::shared::SharedTerm;
-use proverb_store::terms::Sym;
+use proverb_store::terms::{Ids, Sym};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -258,9 +258,10 @@ impl Kernel {
         }
         let found = match self.node(t) {
             Node::Constant(name, _) => name.sym == m.name,
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                self.mentions(m, a) || self.mentions(m, b)
+            Node::App(f, args) => {
+                self.mentions(m, f) || (self.store.args(args).iter()).any(|&a| self.mentions(m, a))
             }
+            Node::Lam(a, b) | Node::Pi(a, b) => self.mentions(m, a) || self.mentions(m, b),
             Node::Let(a, b, c) => self.mentions(m, a) || self.mentions(m, b) || self.mentions(m, c),
             Node::Local(_, ty, value) => {
                 self.mentions(m, ty) || value.is_some_and(|v| self.mentions(m, v))
@@ -303,10 +304,12 @@ impl Kernel {
             // not below `cutoff`: `t` needs more binders than that
             Node::Bound(i) if i < cutoff + by => return None,
             Node::Bound(i) => Node::Bound(i - by),
-            Node::App(f, a) => Node::App(
-                self.lower(f, by, cutoff, done)?,
-                self.lower(a, by, cutoff, done)?,
-            ),
+            Node::App(f, args) => {
+                let f = self.lower(f, by, cutoff, done)?;
+                let args = self.store.args(args).into_iter();
+                let args: Option<Ids> = args.map(|a| self.lower(a, by, cutoff, done)).collect();
+                return Some(self.apps(f, &args?));
+            }
             Node::Lam(a, b) => Node::Lam(
                 self.lower(a, by, cutoff, done)?,
                 self.lower(b, by, cutoff + 1, done)?,
@@ -328,12 +331,11 @@ impl Kernel {
     /// The type `name` at its `params` parameters, `depth` binders below
     /// them.
     fn at_params(&mut self, name: &str, params: u32, depth: u32) -> Id {
-        let mut t = self.constant(name);
-        for p in 0..params {
-            let p = self.bound(depth + params - 1 - p);
-            t = self.app(t, p);
-        }
-        t
+        let args: Ids = (0..params)
+            .map(|p| self.bound(depth + params - 1 - p))
+            .collect();
+        let name = self.constant(name);
+        self.apps(name, &args)
     }
 
     /// `t` as the type of `m`, called `name`, at its `params` parameters,
@@ -344,22 +346,15 @@ impl Kernel {
         m: &mut Mentions,
         (name, params): (&str, u32),
         indices: usize,
-        mut t: Id,
+        t: Id,
         depth: u32,
     ) -> Option<Vec<Id>> {
-        let mut at = vec![];
-        for _ in 0..indices {
-            let Node::App(f, arg) = self.node(t) else {
-                return None;
-            };
-            if self.mentions(m, arg) {
-                return None;
-            }
-            at.push(arg);
-            t = f;
+        let (head, args) = self.spine(t);
+        let (own, at) = args.split_at(args.len().checked_sub(indices)?);
+        if at.iter().any(|&arg| self.mentions(m, arg)) {
+            return None;
         }
-        at.reverse();
-        (t == self.at_params(name, params, depth)).then_some(at)
+        (self.apps(head, own) == self.at_params(name, params, depth)).then(|| at.to_vec())
     }
 
     /// Splits `n` Pi binders off `t`: their domains, and the body.

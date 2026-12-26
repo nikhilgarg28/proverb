@@ -127,7 +127,7 @@ pub(super) fn of(st: &mut Store, goal: Tm) -> Option<Decider> {
             "Int.lt" => "Int.blt",
             _ => return None,
         };
-        (name, args.try_into().ok()?)
+        (name, args[..].try_into().ok()?)
     };
     let d = konst(st, name);
     Some(Decider(tm!(st, [d x y])))

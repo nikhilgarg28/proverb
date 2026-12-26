@@ -177,7 +177,7 @@ pub struct Request {
 
 type Result<T> = std::result::Result<T, String>;
 
-use proverb_store::terms::{Id, Layer, List, Store, Sym, View};
+use proverb_store::terms::{Args, Id, Ids, Layer, List, Store, Sym, View};
 
 /// A constant's name: its interned symbol, compared by number, and its
 /// text, compared with names written in the kernel.
@@ -262,7 +262,9 @@ enum Node {
     /// type and the value name, and tells the variables of one scope apart.
     Local(u32, Id, Option<Id>),
     Constant(Name, List),
-    App(Id, Id),
+    /// A function that is not a call, and all the arguments it is given
+    /// ([`Kernel::spine`]).
+    App(Id, Args),
     Lam(Id, Id),
     Pi(Id, Id),
     Let(Id, Id, Id),
@@ -626,7 +628,7 @@ impl Kernel {
                 value,
             } => Node::Local(level, r#type, value),
             View::Constant { name, levels } => Node::Constant(self.name_of(name), levels),
-            View::App { r#fn, arg } => Node::App(r#fn, arg),
+            View::App { r#fn, args } => Node::App(r#fn, args),
             View::Lam { domain, body } => Node::Lam(domain, body),
             View::Pi { domain, body } => Node::Pi(domain, body),
             View::LetE {
@@ -717,9 +719,9 @@ impl Kernel {
                 name: name.sym,
                 levels: *levels,
             },
-            Node::App(r#fn, arg) => View::App {
+            Node::App(r#fn, args) => View::App {
                 r#fn: *r#fn,
-                arg: *arg,
+                args: *args,
             },
             Node::Lam(domain, body) => View::Lam {
                 domain: *domain,
@@ -742,6 +744,22 @@ impl Kernel {
         }
         i
     }
+    fn app(&mut self, f: Id, a: Id) -> Id {
+        self.apps(f, &[a])
+    }
+    /// The call of `f` with `args`, after its own where it is a call.
+    fn apps(&mut self, f: Id, args: &[Id]) -> Id {
+        if args.is_empty() {
+            return f;
+        }
+        let i = self.store.call(f, args);
+        if !self.taken(i) {
+            let of = |&id: &Id| self.needs(id);
+            let needs = args.iter().map(of).fold(self.needs(f), Needs::and);
+            self.fill_needs(i, needs);
+        }
+        i
+    }
     /// Fill the tables of `i`, whose head is `n` and whose parts the kernel
     /// has taken in.
     fn fill(&mut self, i: Id, n: &Node) {
@@ -756,13 +774,19 @@ impl Kernel {
                 binders: 0,
                 level: *level + 1,
             },
-            Node::App(function, argument) => of(*function).and(of(*argument)),
+            Node::App(function, args) => {
+                let args = self.store.args(*args);
+                args.into_iter().map(of).fold(of(*function), Needs::and)
+            }
             Node::Lam(domain, body) | Node::Pi(domain, body) => {
                 of(*domain).and(of(*body).under_binder())
             }
             Node::Let(ty, value, body) => of(*ty).and(of(*value)).and(of(*body).under_binder()),
             Node::Sort(_) | Node::Constant(..) | Node::Nat(_) => Needs::default(),
         };
+        self.fill_needs(i, needs);
+    }
+    fn fill_needs(&mut self, i: Id, needs: Needs) {
         let at = i.0 as usize;
         if self.needs.len() <= at {
             self.needs.resize(at + 1, None);
@@ -884,7 +908,16 @@ impl Kernel {
                 let text = text.to_owned();
                 Node::Constant(self.name(&text), levels)
             }
-            View::App { r#fn, arg } => Node::App(child(r#fn)?, child(arg)?),
+            View::App { r#fn, args } => {
+                let mut same = true;
+                let read = self.map_call(r#fn, args, |k, part| {
+                    let read = k.take_node(context, part, rewritten)?;
+                    same &= read == part;
+                    Ok(read)
+                })?;
+                debug_assert!(same == (read == id));
+                return Ok(read);
+            }
             View::Lam { domain, body } => Node::Lam(child(domain)?, child(body)?),
             View::Pi { domain, body } => Node::Pi(child(domain)?, child(body)?),
             View::LetE {
@@ -908,7 +941,6 @@ impl Kernel {
         // a part taken in as another term (a numeral written otherwise)
         // makes this one another term too
         let same = match (&node, view) {
-            (Node::App(a, b), View::App { r#fn, arg }) => (*a, *b) == (r#fn, arg),
             (Node::Lam(a, b), View::Lam { domain, body })
             | (Node::Pi(a, b), View::Pi { domain, body }) => (*a, *b) == (domain, body),
             (
@@ -949,7 +981,13 @@ impl Kernel {
                     return Err("unbound logical variable".into());
                 }
             }
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+            Node::App(f, args) => {
+                self.stands_under(context, f)?;
+                for a in self.store.args(args) {
+                    self.stands_under(context, a)?;
+                }
+            }
+            Node::Lam(a, b) | Node::Pi(a, b) => {
                 self.stands_under(context, a)?;
                 self.stands_under(context, b)?;
             }
@@ -979,7 +1017,10 @@ impl Kernel {
                 let levels = self.store.list(levels);
                 Node::Constant(self.name(name), levels)
             }
-            Term::App { r#fn, arg } => Node::App(self.input(r#fn)?, self.input(arg)?),
+            Term::App { r#fn, arg } => {
+                let (f, a) = (self.input(r#fn)?, self.input(arg)?);
+                return Ok(self.app(f, a));
+            }
             Term::Lam { domain, body } => Node::Lam(self.input(domain)?, self.input(body)?),
             Term::Pi { domain, body } => Node::Pi(self.input(domain)?, self.input(body)?),
             Term::LetE {
@@ -1010,10 +1051,13 @@ impl Kernel {
             Node::Nat(value) => Term::Nat {
                 value: value.to_string(),
             },
-            Node::App(f, a) => Term::App {
-                r#fn: Box::new(self.output(*f)),
-                arg: Box::new(self.output(*a)),
-            },
+            Node::App(f, args) => {
+                let args = self.store.args(*args).into_iter();
+                args.fold(self.output(*f), |f, a| Term::App {
+                    r#fn: Box::new(f),
+                    arg: Box::new(self.output(a)),
+                })
+            }
             Node::Lam(a, b) => Term::Lam {
                 domain: Box::new(self.output(*a)),
                 body: Box::new(self.output(*b)),
@@ -1085,10 +1129,11 @@ impl Kernel {
                 let inner = (variables.len() - 1 - at) as u32;
                 Node::Bound(inner.checked_add(depth).ok_or("binder index overflow")?)
             }
-            Node::App(f, a) => Node::App(
-                self.close_from(f, by, depth)?,
-                self.close_from(a, by, depth)?,
-            ),
+            Node::App(f, args) => {
+                let out = self.map_call(f, args, |k, e| k.close_from(e, by, depth))?;
+                self.closed_over.insert((e, list, depth), out);
+                return Ok(out);
+            }
             Node::Lam(a, b) => Node::Lam(
                 self.close_from(a, by, depth)?,
                 self.close_from(b, by, depth + 1)?,
@@ -1120,10 +1165,7 @@ impl Kernel {
         let out = match self.node(e) {
             Node::Local(_, _, Some(value)) => self.leave_lets(value, from)?,
             Node::Local(..) => return Err("a variable went out of its scope".into()),
-            Node::App(f, a) => {
-                let node = Node::App(self.leave_lets(f, from)?, self.leave_lets(a, from)?);
-                self.intern(node)
-            }
+            Node::App(f, args) => self.map_call(f, args, |k, e| k.leave_lets(e, from))?,
             Node::Lam(a, b) => {
                 let node = Node::Lam(self.leave_lets(a, from)?, self.leave_lets(b, from)?);
                 self.intern(node)
@@ -1159,10 +1201,11 @@ impl Kernel {
             Node::Bound(i) if i >= cutoff => {
                 Node::Bound(i.checked_add(amount).ok_or("binder index overflow")?)
             }
-            Node::App(f, a) => Node::App(
-                self.shift(f, amount, cutoff)?,
-                self.shift(a, amount, cutoff)?,
-            ),
+            Node::App(f, args) => {
+                let value = self.map_call(f, args, |k, e| k.shift(e, amount, cutoff))?;
+                self.shifted.insert((e, amount, cutoff), value);
+                return Ok(value);
+            }
             Node::Lam(a, b) => Node::Lam(
                 self.shift(a, amount, cutoff)?,
                 self.shift(b, amount, cutoff + 1)?,
@@ -1255,7 +1298,11 @@ impl Kernel {
                 }
                 Node::Bound(i - values.len() as u32)
             }
-            Node::App(f, a) => Node::App(self.put(f, by, depth)?, self.put(a, by, depth)?),
+            Node::App(f, args) => {
+                let out = self.map_call(f, args, |k, e| k.put(e, by, depth))?;
+                self.instantiated.insert((e, by.list, depth), out);
+                return Ok(out);
+            }
             Node::Lam(a, b) => Node::Lam(self.put(a, by, depth)?, self.put(b, by, depth + 1)?),
             Node::Pi(a, b) => Node::Pi(self.put(a, by, depth)?, self.put(b, by, depth + 1)?),
             Node::Let(t, v, b) => Node::Let(
@@ -1307,29 +1354,24 @@ impl Kernel {
     fn constant(&mut self, name: &str) -> Id {
         self.mk_constant(name, &[])
     }
-    fn app(&mut self, f: Id, a: Id) -> Id {
-        self.intern(Node::App(f, a))
+    /// The function that `e` calls and all its arguments, or `e` and none.
+    fn spine(&self, e: Id) -> (Id, Ids) {
+        self.store.spine(e)
     }
-    fn apps(&mut self, mut f: Id, args: &[Id]) -> Id {
-        for &a in args {
-            f = self.app(f, a);
+    /// The call of `f` with `args`, each of them and the function put
+    /// through `to`, the function first.
+    fn map_call(
+        &mut self,
+        f: Id,
+        args: Args,
+        mut to: impl FnMut(&mut Self, Id) -> Result<Id>,
+    ) -> Result<Id> {
+        let mut args = self.store.args(args);
+        let f = to(self, f)?;
+        for a in &mut args {
+            *a = to(self, *a)?;
         }
-        f
-    }
-    fn spine(&self, mut e: Id) -> (Id, Vec<Id>) {
-        let mut args = vec![];
-        while let Node::App(f, a) = self.node(e) {
-            args.push(a);
-            e = f;
-        }
-        args.reverse();
-        (e, args)
-    }
-    fn head(&self, mut e: Id) -> Id {
-        while let Node::App(f, _) = self.node(e) {
-            e = f;
-        }
-        e
+        Ok(self.apps(f, &args))
     }
     fn whnf(&mut self, e: Id) -> Result<Id> {
         self.whnf_until(e, |_, _| false)
@@ -1428,47 +1470,27 @@ impl Kernel {
         };
         Ok(Some(self.mk_nat(v)))
     }
-    /// An application of several arguments whose head reduces to nested
-    /// functions, with as many arguments put into the body as it takes, in
-    /// one pass.
-    fn beta(&mut self, value: Id) -> Result<Option<Id>> {
+    /// One step of a call: its function, where that reduces to nested ones,
+    /// with as many arguments put into the body as it takes, in one pass; or
+    /// a primitive's reduction.
+    fn whnf_app(&mut self, value: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(value);
-        if args.len() < 2 {
-            return Ok(None);
-        }
-        let mut body = self.whnf(head)?;
-        let mut taken = 0;
+        let head = self.whnf(head)?;
+        let (mut body, mut taken) = (head, 0);
         while taken < args.len()
             && let Node::Lam(_, b) = self.node(body)
         {
             body = b;
             taken += 1;
         }
-        if taken == 0 {
-            return Ok(None);
+        if taken > 0 {
+            let applied = self.instantiate(body, &args[..taken])?;
+            return Ok(Some(self.apps(applied, &args[taken..])));
         }
-        let applied = self.instantiate(body, &args[..taken])?;
-        Ok(Some(self.apps(applied, &args[taken..])))
-    }
-    /// One step of an application: beta, or a primitive's reduction.
-    fn whnf_app(&mut self, value: Id) -> Result<Option<Id>> {
-        let Node::App(f, a) = self.node(value) else {
-            return Ok(None);
-        };
-        if let Some(applied) = self.beta(value)? {
-            return Ok(Some(applied));
-        }
-        let f = self.whnf(f)?;
-        if let Node::Lam(_, b) = self.node(f) {
-            return Ok(Some(self.instantiate(b, &[a])?));
-        }
-        let rebuilt = self.app(f, a);
-        Ok(if let Some(reduced) = self.reduce_primitive(rebuilt)? {
-            Some(reduced)
-        } else if rebuilt != value {
-            Some(rebuilt)
-        } else {
-            None
+        let rebuilt = self.apps(head, &args);
+        Ok(match self.reduce_primitive(rebuilt)? {
+            None if rebuilt != value => Some(rebuilt),
+            reduced => reduced,
         })
     }
     /// The `t` of `Nat.succ t` and of `Nat.add t n` for a numeral `n`, as
@@ -1510,8 +1532,8 @@ impl Kernel {
         match self.node(value) {
             Node::Nat(n) if n.is_zero() => Ok(Some(None)),
             Node::Nat(n) => Ok(Some(Some(self.mk_nat(&*n - BigUint::one())))),
-            Node::App(f, pred) if matches!(self.node(f),Node::Constant(n,_) if n == "Nat.succ") => {
-                Ok(Some(Some(pred)))
+            Node::App(f, args) if matches!(self.node(f),Node::Constant(n,_) if n == "Nat.succ") => {
+                Ok(Some(Some(self.store.args(args)[0])))
             }
             _ => Ok(None),
         }
@@ -1973,18 +1995,7 @@ impl Kernel {
     /// at a time would rewrite the rest of the function's type once for
     /// every argument before it.
     fn type_of_app(&mut self, e: Id, check: bool) -> Result<Id> {
-        // from the longest application under `e` whose type is known
-        let mut args = vec![];
-        let mut head = e;
-        while let Node::App(f, a) = self.node(head) {
-            args.push(a);
-            head = f;
-            let key = (head, self.preserve_definitions);
-            if self.inferred.contains_key(&key) || !check && self.known_types.contains_key(&key) {
-                break;
-            }
-        }
-        args.reverse();
+        let (head, args) = self.spine(e);
         // the function's type, under the parameters of `args[put..i]`, whose
         // number is `list`
         let mut ft = self.type_of(head, check)?;
@@ -2137,6 +2148,27 @@ impl Kernel {
     }
     fn is_recursor(&self, head: Id) -> bool {
         matches!(self.node(head), Node::Constant(name, _) if name.as_str().ends_with(".rec"))
+    }
+    /// Whether two calls that reduce no further have equal functions and
+    /// equal arguments. They are paired from the last one: what is left of
+    /// the longer call is a function to compare with the other's.
+    fn equal_calls(&mut self, a: Id, b: Id) -> Result<bool> {
+        let ((f, xs), (g, ys)) = (self.spine(a), self.spine(b));
+        let paired = xs.len().min(ys.len());
+        let (more_x, xs) = xs.split_at(xs.len() - paired);
+        let (more_y, ys) = ys.split_at(ys.len() - paired);
+        let functions = (self.apps(f, more_x), self.apps(g, more_y));
+        let mut pairs: Vec<(Id, Id)> = vec![functions];
+        pairs.extend(xs.iter().copied().zip(ys.iter().copied()));
+        if self.is_recursor(f) {
+            pairs.reverse();
+        }
+        for (x, y) in pairs {
+            if !self.equal(x, y)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
     /// Two transparent definitions can present the same operation under
     /// different names. Compare the functions on abstract inputs before
@@ -2317,12 +2349,8 @@ impl Kernel {
             // on does. Their cases can hold a computation that only a
             // numeral bounds (`n / x` takes `n` steps for an unknown `x`),
             // so they come last.
-            (Node::App(f, x), Node::App(g, y)) => {
-                let (mut first, mut last) = ((*f, *g), (*x, *y));
-                if self.is_recursor(self.head(a)) {
-                    std::mem::swap(&mut first, &mut last);
-                }
-                if self.equal(first.0, first.1)? && self.equal(last.0, last.1)? {
+            (Node::App(..), Node::App(..)) => {
+                if self.equal_calls(a, b)? {
                     return Ok(true);
                 }
             }
@@ -2355,7 +2383,7 @@ impl Kernel {
                 return Ok(same);
             }
         }
-        let head = self.head(at_reduced);
+        let (head, _) = self.spine(at_reduced);
         if matches!(self.node(head), Node::Constant(n, _) if self.is_unit(&n)) {
             let bt = self.known_type(b)?;
             return self.equal(at, bt);
@@ -3215,19 +3243,22 @@ impl CheckedLogicEnv {
             let term = k.whnf(term)?;
             let node = k.node(term);
             let result = match node {
-                Node::App(f, a) => {
+                Node::App(f, args) => {
                     let f = go(k, f)?;
                     // The last field of PSigma.mk.{u,0} is a checked proof.
                     // Forcing it here would expand, for example, a compact
                     // induction up to a 128-bit maximum into one step per Nat.
                     // Projection and ordinary kernel conversion still reduce
                     // proofs when an enclosing eliminator actually needs one.
-                    let (head, prefix) = k.spine(f);
-                    let proof_field = prefix.len() == 3
-                        && matches!(k.node(head),
+                    let has_proof = matches!(k.node(f),
                         Node::Constant(name, levels) if name == "PSigma.mk" && k.levels(levels).get(1) == Some(&0));
-                    let a = if proof_field { a } else { go(k, a)? };
-                    k.intern(Node::App(f, a))
+                    let mut args = k.store.args(args);
+                    for (i, a) in args.iter_mut().enumerate() {
+                        if !(has_proof && i == 3) {
+                            *a = go(k, *a)?;
+                        }
+                    }
+                    k.apps(f, &args)
                 }
                 Node::Lam(domain, body) | Node::Pi(domain, body) => {
                     let lambda = matches!(node, Node::Lam(..));
@@ -4373,10 +4404,10 @@ mod context_tests {
         // second refers to the context beyond it, through both a let and Pi.
         let replaced = k.intern(Node::Bound(2));
         let outer = k.intern(Node::Bound(3));
-        let body = k.intern(Node::App(replaced, outer));
+        let body = k.app(replaced, outer);
         let quantified = k.intern(Node::Pi(bound, body));
         let open = k.intern(Node::Let(nat, bound, quantified));
-        let rebased_body = k.intern(Node::App(five, replaced));
+        let rebased_body = k.app(five, replaced);
         let rebased_quantified = k.intern(Node::Pi(bound, rebased_body));
         let expected = k.intern(Node::Let(nat, five, rebased_quantified));
         assert_eq!(k.instantiate(open, &[five]).unwrap(), expected);
@@ -4397,7 +4428,7 @@ mod context_tests {
                 let (a, b) = (terms[i], terms[(3 * i + round + 1) % n]);
                 let c = terms[(5 * i + 2) % n];
                 terms.push(match i % 4 {
-                    0 => k.intern(Node::App(a, b)),
+                    0 => k.app(a, b),
                     1 => k.intern(Node::Lam(a, b)),
                     2 => k.intern(Node::Pi(a, b)),
                     _ => k.intern(Node::Let(a, b, c)),
@@ -4857,9 +4888,7 @@ mod take_tests {
         }
         // nor one that has gone out of the telescope since
         let succ = env.input_here(&constant("Nat.succ")).unwrap();
-        let next = |env: &mut CheckedLogicEnv| {
-            env.take_here(|st| Ok(st.mk(View::App { r#fn: succ, arg: x })))
-        };
+        let next = |env: &mut CheckedLogicEnv| env.take_here(|st| Ok(st.app(succ, x)));
         let open = next(&mut env).unwrap();
         env.set_telescope(0, &[(constant("Bool"), None)]).unwrap();
         assert!(next(&mut env).is_err());

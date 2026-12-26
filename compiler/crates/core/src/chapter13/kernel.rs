@@ -617,18 +617,8 @@ pub fn seq_ty(st: &mut Store, e: Tm, r: Tm) -> Tm {
 
 /// The two parts of a sequence's snapshot written as a pair.
 fn seq_pair(st: &Store, x: Tm) -> Option<(Tm, Tm)> {
-    let app = |t: Tm| match st.tm_view(t) {
-        View::App { f, a } => Some((f, a)),
-        _ => None,
-    };
-    let (f, h) = app(x)?;
-    let (f, l) = app(f)?;
-    let (f, _) = app(f)?;
-    let (f, _) = app(f)?;
-    match st.tm_view(f) {
-        View::Const { name, .. } if st.name(name) == "PSigma.mk" => Some((l, h)),
-        _ => None,
-    }
+    let [_, _, l, h] = mk::args_of(st, x, "PSigma.mk")?;
+    Some((l, h))
 }
 
 /// The list of a sequence's snapshot `x`: of a pair its first part, so that
@@ -688,20 +678,9 @@ pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
 /// An index model as written: of a constant's, `PSigma.fst (PSigma.mk n _)`,
 /// the numeral `n` (`indexNumeral`).
 fn index_numeral(st: &Store, t: Tm) -> Tm {
-    let app = |t: Tm| match st.tm_view(t) {
-        View::App { f, a } => Some((f, a)),
-        _ => None,
-    };
-    let value = || {
-        let (f, pair) = app(t)?;
-        let (f, _) = app(f)?;
-        let (f, _) = app(f)?;
-        match st.tm_view(f) {
-            View::Const { name, .. } if st.name(name) == "PSigma.fst" => seq_pair(st, pair),
-            _ => None,
-        }
-    };
-    value().map_or(t, |(n, _)| n)
+    let pair = mk::args_of(st, t, "PSigma.fst");
+    let value = pair.and_then(|[_, _, pair]| seq_pair(st, pair));
+    value.map_or(t, |(n, _)| n)
 }
 
 /// The range `lo..hi` covers an array of length `n` (`rangeCovers`,

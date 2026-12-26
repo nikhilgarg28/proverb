@@ -569,14 +569,9 @@ impl<'a> Lo<'a> {
             }
             // Element reads carry their snapshot type explicitly. The
             // kernel still checks the list, index and bound of the read.
-            View::App { f, .. }
-                if let View::App { f, .. } = self.st.tm_view(f)
-                    && let View::App { f, .. } = self.st.tm_view(f)
-                    && let View::App { f, a } = self.st.tm_view(f)
-                    && let View::Const { name, levels } = self.st.tm_view(f)
-                    && self.st.name(name) == "List.get"
-                    && self.st.items(levels).is_empty()
-                    && let View::ShapeTy { s } = self.st.tm_view(a) =>
+            View::App { .. }
+                if let Some([of, _, _, _]) = self.args_of(t, "List.get", &[])
+                    && let View::ShapeTy { s } = self.st.tm_view(of) =>
             {
                 Ok((s, At::HERE))
             }
@@ -876,10 +871,14 @@ impl<'a> Lo<'a> {
                 let i = (names.len() - 1 - at) as u32 + self.depth(ctx);
                 View::Bound { i }
             }
-            View::App { f, a } => View::App {
-                f: self.tm(ctx, f)?,
-                a: self.tm(ctx, a)?,
-            },
+            View::App { f, args } => {
+                let f = self.tm(ctx, f)?;
+                let mut args = self.st.args_items(args);
+                for a in &mut args {
+                    *a = self.tm(ctx, *a)?;
+                }
+                return Ok(mk::apps(self.st, f, args));
+            }
             View::Lam { domain, body } => {
                 let inner = self.under_domain(ctx, domain);
                 View::Lam {
@@ -1067,7 +1066,7 @@ impl Lo<'_> {
         if !self.is_const(head, name, levels) {
             return None;
         }
-        args.try_into().ok()
+        args[..].try_into().ok()
     }
 
     /// The constructors of the inductive type that `r` names.
@@ -1111,7 +1110,10 @@ impl Lo<'_> {
             }
             ctors.push((k.name.clone(), fields));
         }
-        let c = Rc::new(CtorsAt { ctors, args });
+        let c = Rc::new(CtorsAt {
+            ctors,
+            args: args.to_vec(),
+        });
         self.memo.ctors.insert(r, Rc::clone(&c));
         Ok(c)
     }
@@ -1575,7 +1577,7 @@ mod tests {
         assert_eq!(alone(st, &[], both), Ok(expected));
         let head = |st: &Store, t| match st.view(t) {
             proverb_store::terms::View::Lam { body, .. } => match st.view(body) {
-                proverb_store::terms::View::App { arg, .. } => arg,
+                proverb_store::terms::View::App { args, .. } => *st.args(args).last().unwrap(),
                 _ => panic!("a projection"),
             },
             _ => panic!("a function"),
