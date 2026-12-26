@@ -84,7 +84,7 @@ impl<T: ?Discard> Foreign<T> {
 }
 
 // Whether the last byte is zero and no other is.
-pub logic fn ends_at_first_zero(bytes: List<Snap<u8>>) -> bool {
+pub logic fn ends_at_first_zero(bytes: List<Nat>) -> bool {
     match bytes {
         List::Nil => false,
         List::Cons(first, rest) => if decide!(first === 0) {
@@ -99,8 +99,8 @@ pub logic fn ends_at_first_zero(bytes: List<Snap<u8>>) -> bool {
 }
 
 // The bytes are text as C writes it (`foreign.borrow.text`).
-pub logic fn c_string(b: Snap<[u8]>) -> Prop {
-    ends_at_first_zero(snapshots<u8>(b)) === true
+pub logic fn c_string(b: List<Nat>) -> Prop {
+    ends_at_first_zero(b) === true
 }
 
 import c "string.h" {
@@ -117,7 +117,6 @@ import c "string.h" {
         gives(
             @(n < usize::MAX),
             @(len(snapshots<u8>(s.bytes())) === n + 1),
-            @(c_string(s.bytes())),
         );
 }
 
@@ -130,19 +129,19 @@ impl CStr {
     // Bytes that end with their first zero, as text for C.
     #[attr(Lang { item: "c.str.from_bytes" })]
     pub trusted "C reads such bytes up to the zero, and they are lent for as long as the text is"
-    fn from_bytes(b: &[u8]) -> (s: &CStr) needs(@(c_string(snap!(b)))) gives(@(s.bytes() === snap!(b)));
+    fn from_bytes(b: &[u8]) -> (s: &CStr) needs(@(c_string(b))) gives(@(s.bytes() === snap!(b)));
 
     // The bytes, with the zero. It counts them.
     pub fn to_bytes(&self) -> (b: &[u8])
-        gives(@(c_string(snap!(b))), @(snap!(b) === self.bytes()))
+        gives(@(c_string(b)), @(snap!(b) === self.bytes()))
     {
         let n = strlen(&self);
         self.first_bytes(n + 1)
     }
 
     #[attr(Lang { item: "c.str.first_bytes" })]
-    trusted "a text is as many bytes in a row as it is long"
+    trusted "a text is as many bytes in a row as it is long, and ends with its first zero"
     fn first_bytes(&self, n: usize) -> (b: &[u8])
         needs(@(len(snapshots<u8>(self.bytes())) === n))
-        gives(@(snap!(b) === self.bytes()));
+        gives(@(c_string(b)), @(snap!(b) === self.bytes()));
 }

@@ -4668,8 +4668,11 @@ fn a_claim_about_a_foreign_struct_is_reported_and_needs_approval() {
     let report: Value =
         serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
     let claims = report["claims"].as_array().unwrap();
-    assert_eq!(claims.len(), 1, "{claims:?}");
-    let claim = &claims[0];
+    // the one that std makes comes first
+    let [of_std, claim] = claims.as_slice() else {
+        panic!("{claims:?}")
+    };
+    assert_eq!(of_std["name"], "CStr");
     assert_eq!(claim["name"], "list");
     assert_eq!(claim["kind"], "any-thread");
     assert_eq!(

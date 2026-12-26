@@ -195,7 +195,10 @@ fn referenced_import(resolved: &proverb_resolve::Resolved) -> Option<(usize, Spa
     resolved
         .files
         .iter()
-        .flat_map(|file| &file.uses)
+        .enumerate()
+        // what std itself imports counts where a program uses it
+        .filter(|(i, _)| !resolved.world.beside_std(proverb_resolve::FileId(*i as u32)))
+        .flat_map(|(_, file)| &file.uses)
         .find_map(|use_| {
             let proverb_resolve::Def::Item(id) = use_.def else {
                 return None;

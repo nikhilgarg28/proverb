@@ -55,3 +55,23 @@ error[P0335]: `Foreign` takes a type that an `import` declares
    |
    = a `Foreign` is the duty to have foreign code end an object that it made
 
+error[P0221]: `text_to_change` cannot have an extern interface
+  --> app/main.prvb:68:34
+   |
+68 | pub extern fn text_to_change(_x: &mut CStr) {}
+   |     ------ C ABI requested here
+   |                                  ^^^^^^^^^ parameter `_x`: a `CStr` crosses only behind `&`
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+
+error[P0221]: `text_to_end` cannot have an extern interface
+  --> app/main.prvb:70:32
+   |
+70 | pub extern fn text_to_end() -> Foreign<CStr> {
+   |     ------ C ABI requested here
+   |                                ^^^^^^^^^^^^^ result: a `CStr` crosses only behind `&`
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+
