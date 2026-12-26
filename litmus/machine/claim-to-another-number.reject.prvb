@@ -1,0 +1,91 @@
+//~ question: Can the claim to a cell that holds a right to 5 become one to a cell that holds a right to 7?
+//~ spec: mach.type, corp.trait
+//~ rfc: 0166
+
+use foundation::corp::{Corp, Holding, View, exchanges, exchanges_by};
+use foundation::logical::trans;
+use foundation::marker::Phantom;
+use foundation::mem::{FULL, Loc};
+use foundation::perm::Charter;
+use foundation::proof::Goal;
+use std::heap::{Grant, HeapStake, Slot, cell_of};
+use std::logical::Snap;
+use std::perm::Heap;
+
+// A right to the number `n`, which only this module makes.
+#[derive(Phantom, !Discard)]
+struct Token<n: Nat> {
+    ..,
+}
+
+logic fn exchanged(x: HeapStake) -> @(exchanges<Heap>(x, x)) {
+    exchanges_by<Heap>(
+        x,
+        x,
+        |v: View| |rest: HeapStake| |
+            h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        | h,
+    )
+}
+
+logic fn moved(x: HeapStake, y: HeapStake, same: @(x === y)) -> @(exchanges<Heap>(x, y)) {
+    let k = exchanged(x);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+fn conv<T: ?Discard, U: ?Discard, a: Loc>(
+    g: Grant<T, a, FULL>,
+    s: Snap<Slot<T>>,
+    t: Snap<Slot<U>>,
+) -> (kept: Grant<U, a, FULL>)
+    needs(at: @(g.slot() === s), same: @(cell_of<T>(a, s) === cell_of<U>(a, t)))
+    gives(@(kept.slot() === t))
+{
+    let claim = g.into_holding(s) # (at);
+    let again =
+        Holding::exchange(claim, cell_of<U>(a, t), moved(cell_of<T>(a, s), cell_of<U>(a, t), same));
+    Grant::from_holding(t, again)
+}
+
+// One claim for both rights: `Token<5>` and `Token<7>` have the same snapshot type and the same size.
+logic fn alike(
+    a: Loc,
+    five: Snap<Token<5>>,
+    seven: Snap<Token<7>>,
+    s: Snap<Slot<Token<5>>>,
+    t: Snap<Slot<Token<7>>>,
+    x: @(s === Slot::Init(five)),
+    y: @(t === Slot::Init(seven)),
+) -> @(cell_of<Token<5>>(a, s) === cell_of<Token<7>>(a, t)) {
+    let first: @(cell_of<Token<5>>(a, s) === cell_of<Token<5>>(a, Slot::Init(five))) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    let middle: @(
+        cell_of<Token<5>>(a, Slot::Init(five)) === cell_of<Token<7>>(a, Slot::Init(seven))
+    ) = _; //~ error[P0312]: no fact in scope proves what this needs
+    let last: @(cell_of<Token<7>>(a, Slot::Init(seven)) === cell_of<Token<7>>(a, t)) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    trans(trans(first, middle), last)
+}
+
+fn turn<a: Loc>(
+    held: Grant<Token<5>, a, FULL>,
+    five: Snap<Token<5>>,
+    seven: Snap<Token<7>>,
+    s: Snap<Slot<Token<5>>>,
+    t: Snap<Slot<Token<7>>>,
+) -> (turned: Grant<Token<7>, a, FULL>)
+    needs(
+        at: @(held.slot() === s),
+        x: @(s === Slot::Init(five)),
+        y: @(t === Slot::Init(seven)),
+    )
+    gives(@(turned.slot() === t))
+{
+    conv(held, s, t) # (at, alike(a, five, seven, s, t, x, y))
+}
+
+fn main() -> u32 {
+    0
+}
+
+//~ if-run: taking the value out gives a second right to 7

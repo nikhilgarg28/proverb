@@ -1,0 +1,39 @@
+//~ question: May generic code store a type that has a logical type parameter as its argument?
+//~ spec: core.type.exact, mach.type.arg
+//~ rfc: 0166
+
+use foundation::marker::Phantom;
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+trait Says: Logical {
+    logic fn says() -> Nat;
+}
+
+// A right to the number that `A` says.
+#[derive(Phantom, !Discard)]
+struct Right<A: Logical + Copy + Says> {
+    ..,
+}
+
+fn keep<A: Logical + Copy + Says>(right: Right<A>, _system: &mut Malloc) -> Box<Right<A>, Malloc>
+    needs(&Heap, &Abort)
+{
+    Box::new(right).or_abort()
+}
+
+// A right to a value. The signature stores it, so `A` takes ordinary types only.
+#[derive(Phantom, !Discard)]
+struct To<A: Logical + Copy, v: A> {
+    ..,
+}
+
+fn keep_to<A: Logical + Copy, v: A>(right: To<A, v>, _system: &mut Malloc) -> Box<To<A, v>, Malloc>
+    needs(&Heap, &Abort)
+{
+    Box::new(right).or_abort()
+}
+
+fn main() -> u32 {
+    0
+}

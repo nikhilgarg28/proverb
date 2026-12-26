@@ -1,0 +1,28 @@
+//~ question: Is the record one record when a type's argument picks another implementation of its bound?
+//~ spec: mach.type, core.type.logical
+//~ rfc: 0166
+
+use foundation::logical::{ModelOf, Snap};
+use foundation::marker::Phantom;
+use foundation::typed::rec_of;
+
+struct Wrap<T> { value: T }
+trait Says: Logical { logic fn says() -> Nat; }
+
+// on a 64-bit target the two models are one type
+impl Says for ModelOf<Wrap<usize>> { logic fn says() -> Nat { 5 } }
+impl Says for ModelOf<Wrap<u64>> { logic fn says() -> Nat { 7 } }
+
+// A right to the number that `A` says.
+#[derive(Phantom, !Discard)]
+struct Right<A: Logical + Copy + Says> { .. }
+
+logic fn same(v: Snap<Right<ModelOf<Wrap<usize>>>>, w: Snap<Right<ModelOf<Wrap<u64>>>>)
+-> @(rec_of<Right<ModelOf<Wrap<usize>>>>(v, false) === rec_of<Right<ModelOf<Wrap<u64>>>>(w, false))
+{
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a right to 5 could be stored and taken out as a right to 7

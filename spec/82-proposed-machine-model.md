@@ -7,7 +7,9 @@
 [RFC 0112](../design/rfcs/0112-sizes-known-to-proofs.md) changes `mach.value`
 and adds `mach.value.size`, and
 [RFC 0118](../design/rfcs/0118-a-corp-says-who-owns-each-value.md) adds
-`corp.owns`.** Until they are
+`corp.owns`, and
+[RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md) (proposed) has
+`mach.model` name the exact type.** Until they are
 built, chapter 9 stays in force.
 
 r[mach.model]
@@ -21,8 +23,8 @@ its range leaves the block, its address is not aligned as the operation
 says, or, for a copy, its ranges overlap. Layer 0 knows no types, logical
 data or Corps. Layer 1, typed memory, adds to each block the Corp it
 belongs to and a ghost record holding, for each location where a value was
-stored, that value's logical part; the ghost record erases, and the
-records are shared by every Corp. Records are keyed by location: `Loc`
+stored, that value's logical part and its exact type ([mach.type](166-proposed-exact-types.md)); the
+ghost record erases, and the records are shared by every Corp. Records are keyed by location: `Loc`
 pairs an address (`mem.model`, a block and an offset) with the cell
 identity a pointer carries (`mem.cell.identity`), and `p.loc` is a
 pointer's location. Distinct zero-sized cells have equal addresses and

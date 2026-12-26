@@ -1,0 +1,18 @@
+//~ question: May a closure that captures a claim to a stake of the Heap be passed on?
+//~ spec: mach.type.arg
+//~ rfc: 0166
+
+use foundation::corp::Holding;
+use std::heap::HeapStake;
+use std::perm::Heap;
+
+fn apply(f: |u32| -> u32, x: u32) -> u32 { f(x) }
+
+fn look<x: HeapStake>(_c: &Holding<HeapStake, Heap, x>) -> u32 { 3 }
+
+fn pass<x: HeapStake>(claim: Holding<HeapStake, Heap, x>) -> (h: Holding<HeapStake, Heap, x>, m: u32) {
+    let k = apply([&claim] |v| look(&claim), 5); //~ error[P0336]: this closure uses `x`, which holds typed records
+    (claim, k)
+}
+
+fn main() -> u32 { 0 }

@@ -1,0 +1,24 @@
+//~ question: Is the record one record when an argument is a tuple type in one type and its snapshot type in the other?
+//~ spec: core.type.logical, mach.type
+//~ rfc: 0166
+
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::typed::rec_of;
+
+#[derive(Phantom, !Discard)]
+struct Right<A: Logical + Copy> { .. }
+
+// the type checker tells the two types apart
+impl Right<Snap<(Nat, Nat)>> { logic fn redeems() -> Nat { 5 } }
+impl Right<(Nat, Nat)> { logic fn cancels() -> Nat { 7 } }
+
+logic fn same(v: Snap<Right<Snap<(Nat, Nat)>>>, w: Snap<Right<(Nat, Nat)>>)
+-> @(rec_of<Right<Snap<(Nat, Nat)>>>(v, false) === rec_of<Right<(Nat, Nat)>>(w, false))
+{
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a right that can only cancel could be stored and taken out as one that redeems

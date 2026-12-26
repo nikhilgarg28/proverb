@@ -1,0 +1,23 @@
+//~ question: Are the records of two types one record when the types' logical arguments are equal?
+//~ spec: mach.model, mach.type
+//~ rfc: 0166
+
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::proof::Goal;
+use foundation::typed::rec_of;
+
+#[derive(Phantom, !Discard)]
+pub struct Token<n: Nat> {
+    ..,
+}
+
+logic fn same<n: Nat, m: Nat>(v: Snap<Token<n>>, w: Snap<Token<m>>, e: @(n === m)) -> @(
+    rec_of<Token<n>>(v, false) === rec_of<Token<m>>(w, false)
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+fn main() -> u32 {
+    0
+}
