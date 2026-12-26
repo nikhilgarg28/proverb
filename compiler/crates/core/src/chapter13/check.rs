@@ -6750,8 +6750,7 @@ fn prim_value_tree(
     // A conversion between integers that cannot fail keeps the value: it
     // fits the wider range as it fits its own (`Nat.le_trans` at the decided
     // bounds). A proved narrowing keeps it too, fitting by the proof it
-    // takes. From signed to unsigned, and a wrapping one that can fail, stay
-    // fresh variables.
+    // takes. A signed-to-unsigned cast also proves nonnegativity.
     if let (I::Convert { mode }, [(a, ta)], Some((wt, st))) = (i, ins, int_of(ret)) {
         let (ws, sa) = int_of(ta)?;
         if ws == 0 || wt == 0 {
@@ -6858,6 +6857,42 @@ fn prim_value_tree(
                 snap(wt, true, int_of_nat(x), fits)
             }
             (_, _, Wrapping, _) => wrapping(),
+            (true, false, Proved, [pf]) => {
+                // RFC 0172. The proof parameter includes the upper bound
+                // only for a narrowing cast (see prim_bound_tree).
+                let proof = super::tree::var(pf);
+                let (lo, hi) = if wt < ws {
+                    let low = apps(c("Int.le", &[]), [int_of_nat(nat(0)), x.clone()]);
+                    let high = apps(c("Int.lt", &[]), [x.clone(), int_of_nat(pow2(wt))]);
+                    let pair = [low, high, proof];
+                    (
+                        apps(c("And.left", &[]), pair.clone()),
+                        Some(apps(c("And.right", &[]), pair)),
+                    )
+                } else {
+                    (proof, None)
+                };
+                let value = apps(c("Int.toNat", &[]), [x.clone(), lo.clone()]);
+                let fits = if let Some(hi) = hi {
+                    apps(c("Int.toNat_of_lt", &[]), [pow2(wt), x, lo, hi])
+                } else {
+                    let bound = apps(
+                        c("Int.toNat_of_mag", &[]),
+                        [nat(cap(ws, true)), x, lo, snd_of(ws, true, a)?],
+                    );
+                    apps(
+                        c("Nat.le_trans", &[]),
+                        [
+                            value.clone(),
+                            nat(cap(ws, true)),
+                            nat(cap(wt, false)),
+                            bound,
+                            decided(cap(ws, true), cap(wt, false)),
+                        ],
+                    )
+                };
+                snap(wt, false, value, fits)
+            }
             (true, true, Proved, [pf]) if wt < ws => signed_exact(wt, x, pf),
             _ => None,
         };

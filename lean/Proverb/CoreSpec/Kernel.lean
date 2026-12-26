@@ -873,8 +873,7 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
   -- A conversion between integers (`ops.int.convert`) that cannot fail
   -- keeps the value: it fits the wider range as it fits its own
   -- (`Nat.le_trans` at the decided bounds). A proved narrowing keeps it too,
-  -- fitting by the proof it takes. A conversion from signed to unsigned and
-  -- a wrapping one that can fail stay fresh variables.
+  -- fitting by the proof it takes.
   | .convert mode, [(a, .int ws sa _)], .int wt st _ =>
     if ws == 0 || wt == 0 then none else
     let x := intModel ws sa a
@@ -909,6 +908,18 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
       if wt > ws then none else
       some (snap wt true (.app (c "Int.ofNat") x) (apps (c "Nat.ble.sound") [x, .nat (cap wt true),
         apps (c "Nat.ble.complete") [.app (c "Nat.succ") x, .nat (2 ^ (wt - 1)), .var pf]]))
+    | true, false, .proved, [pf] =>
+      let low := apps (c "Int.le") [intLit 0, x]
+      let high := apps (c "Int.lt") [x, .app (c "Int.ofNat") (.nat (2 ^ wt))]
+      let lo := if wt < ws then apps (c "And.left") [low, high, .var pf] else .var pf
+      let value := apps (c "Int.toNat") [x, lo]
+      let fits := if wt < ws then
+          apps (c "Int.toNat_of_lt") [.nat (2 ^ wt), x, lo, apps (c "And.right") [low, high, .var pf]]
+        else
+          apps (c "Nat.le_trans") [value, .nat (cap ws true), .nat (cap wt false),
+            apps (c "Int.toNat_of_mag") [.nat (cap ws true), x, lo, sndOf ws true a],
+            decided (cap ws true) (cap wt false)]
+      some (snap wt false value fits)
     | true, true, .proved, [pf] => if wt < ws then some (signedExact wt x pf) else none
     | _, _, _, _ => none
   | _, _, _ =>

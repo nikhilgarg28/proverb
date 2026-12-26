@@ -877,6 +877,21 @@ type. -/
 /-- The magnitude a signed snapshot bounds. -/
 noncomputable def mag (e : Int) : Nat := Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n) e
 
+/-- At equal or greater width, reuse the signed snapshot's magnitude bound. -/
+theorem toNat_of_mag (c : Nat) (x : Int) (lo : intLe (Int.ofNat 0) x)
+    (bound : Nat.le (mag x) c) : Nat.le (intToNat x lo) c := by
+  cases x with
+  | ofNat _ => exact bound
+  | negSucc _ => exact False.elim lo
+
+/-- At smaller width the cast supplies its own strict upper bound. -/
+theorem toNat_of_lt (h : Nat) (x : Int) (lo : intLe (Int.ofNat 0) x)
+    (hi : intLt x (Int.ofNat h)) : Nat.le (intToNat x lo) (Nat.pred h) := by
+  cases x with
+  | ofNat _ => exact pred_le_pred' _ _ hi
+  | negSucc _ => exact False.elim lo
+
+
 noncomputable def intLand (a b : Int) : Int :=
   Int.rec (motive := fun _ => Int)
     (fun m => Int.rec (motive := fun _ => Int) (fun n => Int.ofNat (natLand m n))
@@ -1195,6 +1210,7 @@ theorem bitLength_upper (w : Nat) : ∀ u, Nat.le (Nat.succ u) (pow2' w) →
   "Nat.land_le_left", land_le_left; "Nat.land_le_right", land_le_right;
   "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;
   "Int.land_fits", land_fits; "Int.lor_fits", lor_fits; "Int.xor_fits", xor_fits; "Int.lnot_fits", lnot_fits;
+  "Int.toNat_of_mag", toNat_of_mag; "Int.toNat_of_lt", toNat_of_lt;
   "Int.fdivNat_fits", fdivNat_fits;
   "Int.neg_fits", neg_fits; "Int.tmod_fits", tmod_fits; "Int.tdiv_fits", tdiv_fits;
   "Nat.countOnes_le", countOnes_le; "Nat.bitLength_le", bitLength_le; "Nat.trailingZeros_le", trailingZeros_le;

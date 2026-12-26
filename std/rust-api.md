@@ -118,10 +118,10 @@ that preserve every input on both supported pointer widths also have
 | `u8::truncate(x)` | Keeps the low eight bits, even when x does not fit. |
 
 Both assurances use the same `try_from` implementation. Use `as` for a
-proved cast without a runtime test. Signed-to-unsigned pairs check the
-range before calling `truncate`. The core exposes the resulting bit
-equation for that operation. It currently supplies no value equation for
-a proved cast from signed to unsigned.
+proved cast without a runtime test. Signed-to-unsigned pairs use `as` after
+the range test. In proofs the result is `to_nat(x)` for a nonnegative
+input `x`. For example, 255i32 converts to 255u8. Both -1i32 and 256i32
+give `None` with `u8::try_from`, while truncation yields 255 and 0.
 
 Generic code can use the destination's `fits` and `preserves` predicates
 on the two models. `From` declares its own `converts` relation. Proverb
