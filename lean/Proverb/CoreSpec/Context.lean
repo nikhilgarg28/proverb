@@ -487,6 +487,22 @@ structure Logic (Tm LT : Type) where
   /-- `@(a === b)`, at the type of `a`, under `L` (`logic.transport`):
   none when `a` does not check. -/
   eqAt : List (String × LT) → Tm → Tm → Option LT := fun _ _ _ => none
+  /-- `q.addr()`, the virtual address of the pointer `q`, a `u64`. -/
+  virtual : Tm → Option Tm := fun _ => none
+  /-- `Ptr`, the type of a pointer in logic. -/
+  ptrTy : Option LT := none
+  /-- The way of one step out of a value of the type given, in bytes, with
+  what is known of it (`core.place.offset`). -/
+  stepWay : CTy Tm LT → RProj Tm → Option (Tm × List LT) := fun _ _ => none
+  /-- What is known of the address of the pointer `q` of a place of the type
+  and, for a slice, the content given (`core.place.ptr`): the pointers named
+  for the same place, with `none`, or for one around it, with the way from
+  there; then the bounds and the alignment; then the facts of the ways. -/
+  addressFacts : CTy Tm LT → Option Tm → Tm → List (Tm × Option (List Tm)) → List LT → Option LT :=
+    fun _ _ _ _ _ => none
+  /-- `@((b + i * c + n) mod 2^64 === q.addr())`, with `n` as `2^64 + n`
+  where it is negative (`core.asm.mem.at`). -/
+  addressIs : Tm → Option (Tm × Nat) → Int → Tm → Option LT := fun _ _ _ _ => none
   /-- `w`, a value of `motive a`, cast along `h : @(a === b)` to a value
   of `motive b`, under `L` (`logic.transport`): `Eq.rec` with the motive
   `fun z _ => motive z`. None when the logic does not represent the
@@ -817,6 +833,11 @@ structure Hold (Tm LT : Type) where
   exitFn : Option (Target Tm LT) := none
   exited : Bool := false
 
+/-- The value of a whole content. -/
+def Content.asWhole : Content Tm LT → Option Tm
+  | .whole t => some t
+  | _ => none
+
 /-- `G` with its holds, and `L`: the pure logical variables, and the
 permission variables, each there until it is used. `known` lists the places
 whose variant a `case` arm or a `select` has fixed (`core.check.case`,
@@ -831,6 +852,9 @@ structure State (Tm LT : Type) where
   logic : List (String × LT) := []
   known : List (RPlace Tm × String) := []
   payloads : List (RPlace Tm × String × Tm) := []
+  /-- The pointers named for places, in the order in which they were named
+  (`core.place.ptr`), each place through no hold of a path (`State.home`). -/
+  ptrs : List (RPlace Tm × String) := []
   /-- The names bound by the enclosing `open`s, type and logical, each with
   the trait value type of the place it was opened from (`core.any.open`). -/
   opened : List (String × CTy Tm LT) := []
@@ -888,7 +912,18 @@ def rewritten (S : State Tm LT) (snap : CTy Tm LT → LT) (var : String → Tm) 
   (S.addLogic [(w, snap T)]).setContent x (.whole (var w))
 
 def removeLocal (S : State Tm LT) (x : String) : State Tm LT :=
-  { S with locals := S.locals.filter (·.1 ≠ x) }
+  { S with
+    locals := S.locals.filter (·.1 ≠ x)
+    ptrs := S.ptrs.filter fun e => e.1.root ≠ .loc x }
+
+/-- The place that `p` is, past the names that holds of a path gave
+(`core.place.ptr`): a hold's name stands for the place it holds. Holds are
+newest last, and each holds a place of what was there before it. -/
+def home (S : State Tm LT) (p : RPlace Tm) : RPlace Tm :=
+  S.holds.reverse.foldl (fun p h =>
+    match h.kind, h.held with
+    | .path, [(rp, _)] => if p.root = .loc h.name then { rp with path := rp.path ++ p.path } else p
+    | _, _ => p) p
 
 /-- Every place a hold in force keeps held, with its mode; an exclusive
 scope's own place is held by `&mut` (`core.check.enter.exclusive`). -/

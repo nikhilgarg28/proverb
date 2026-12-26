@@ -628,7 +628,7 @@ def eq (A a b : KTm) : KTm := apps (c "Eq" [1]) [A, a, b]
 def refl (A a : KTm) : KTm := apps (c "Eq.refl" [1]) [A, a]
 
 private def kc (name : String) (levels : List Nat := []) : KTerm := .constant name levels
-private def kapps (f : KTerm) (xs : List KTerm) : KTerm := xs.foldl .app f
+def kapps (f : KTerm) (xs : List KTerm) : KTerm := xs.foldl .app f
 
 /-- The prelude's name for the range of an integer type, `u8.fits` to
 `i128.fits` (`Integers.fits`): `v <= 2^W - 1`, or the magnitude of `v`
@@ -4038,6 +4038,80 @@ def indexNumeral : KTm → KTm
       (.app (.app (.app (.app (.const "PSigma.mk" _) _) _) n) _) => n
   | t => t
 
+/-- What an operand in memory of the type holds, and the variant that says
+so (`core.asm.mem`). -/
+def memoryOf (P : Program) (T : Ty) : Option (Ty × String) := do
+  let .named n [U] [] _ := normTy P T | none
+  let d ← P.enums.find? (·.name == n)
+  guard (d.inMemory && d.union)
+  let [q] := d.typeParams | none
+  let [(_, []), (V, [.param x])] := d.variants | none
+  guard (x == q.name)
+  pure (U, V)
+
+/-- The virtual address of a pointer, as a number (`mem.addr`). -/
+def virtualOf (q : KTm) : KTm :=
+  apps (c "PSigma.fst" [1, 0]) [embed (intParts 64 false).1, embed (intParts 64 false).2, .app (c "Ptr.virtual") q]
+
+/-- `size_of<T>()` and `align_of<T>()`. -/
+def sizeOf (P : Program) (T : Ty) : KTm := apps (c "Layout.size") [.nat P.maxSize, layoutTerm P T]
+def alignOf (P : Program) (T : Ty) : KTm := apps (c "Layout.align") [.nat P.maxSize, layoutTerm P T]
+
+/-- The type of the elements of an array or a slice. -/
+def elementOf : Ty → Option Ty
+  | .array U _ | .slice U => some U
+  | .str => some (.int 8 false false)
+  | _ => none
+
+/-- `Logic.stepWay` (`core.place.offset`). An offset is an opaque function of
+the layouts of the fields that take bytes, in order, and of the field's
+number among them: nothing evaluates it. -/
+def stepWay (P : Program) (T : Ty) : RProj KTm → Option (KTm × List KTy)
+  | .elem i | .range i _ => (elementOf (normTy P T)).map fun U => (apps (c "Nat.mul") [i, sizeOf P U], [])
+  | .field f => do
+    let fields ← fieldsOf P T
+    let fields := fields.filter fun e => !e.2.isLogical
+    let k ← fields.findIdx? (·.1 == f)
+    let U ← fields.lookup f
+    let max := KTm.nat P.maxSize
+    let shape := fields.foldl (fun s e => apps (c "Offset.field") [max, s, layoutTerm P e.2]) (.nat 0)
+    let way := apps (c "Offset.of") [shape, .nat k]
+    pure (way,
+      [.ty (natLe (apps (c "Nat.add") [way, sizeOf P U]) (sizeOf P T)),
+       .ty (eq (c "Nat") (apps (c "Nat.mod") [way, alignOf P U]) (.nat 0))])
+  | _ => none
+
+/-- `Logic.addressFacts` for a place of `n` bytes that is aligned to `a`. -/
+def addressFactsAt (n a q : KTm) (named : List (KTm × Option (List KTm))) (ways : List KTm) : Option KTy :=
+  let add (a b : KTm) := apps (c "Nat.add") [a, b]
+  let at_ := virtualOf q
+  let ofPointer := named.map fun (r, way) =>
+    match way with
+    | none => eq (c "Ptr") q r
+    | some ks => eq (c "Nat") at_ (ks.foldl add (virtualOf r))
+  let aligned := andProp (natLe (.nat 4096) at_) (eq (c "Nat") (apps (c "Nat.mod") [at_, a]) (.nat 0))
+  let facts := ofPointer ++
+    [natLt (.nat 0) at_, natLe (add (add at_ n) (.nat 4096)) ((.nat (2 ^ 64))), .pi (natLt (.nat 0) n) (aligned.lift 1 0)]
+  match (facts ++ ways).reverse with
+  | last :: rest => pure (.ty (rest.foldl (fun A B => andProp B A) last))
+  | [] => none
+
+/-- `Logic.addressFacts` (`core.place.ptr`), as one conjunction to the right. -/
+def addressFacts (P : Program) (T : Ty) (content : Option KTm) (q : KTm)
+    (named : List (KTm × Option (List KTm))) (ways : List KTy) : Option KTy := do
+  let (n, a) ← match elementOf (normTy P T) with
+    | some U => do
+      let len ← match normTy P T with
+        | .array _ n => pure (lenTm n)
+        | T => do
+          let (E, R, _, _) ← seqParts P T
+          pure (listLen E (seqList E R (← content)))
+      pure (apps (c "Nat.mul") [len, sizeOf P U], alignOf P U)
+    | none => pure (sizeOf P T, if (memoryOf P T).isSome then .nat 1 else alignOf P T)
+  addressFactsAt n a q named (← ways.mapM fun
+    | .ty A => some A
+    | _ => none)
+
 /-- `Logic.covers`: `lo` is the numeral 0 and `hi` is `n`, by their form. -/
 def rangeCovers (lo hi n : KTm) : Bool :=
   indexNumeral lo == .nat 0 && indexNumeral hi == indexNumeral n
@@ -4210,6 +4284,17 @@ def logic (P : Program) : Logic KTm KTy where
   falseProp := .ty (c "False")
   primValue := primValue
   defined := .defined
+  virtual q := some (.app (c "Ptr.virtual") q)
+  ptrTy := some (.ty (c "Ptr"))
+  stepWay := stepWay P
+  addressFacts := addressFacts P
+  addressIs b i disp q :=
+    let t := match i with
+      | some (i, k) => apps (c "Nat.add") [b, apps (c "Nat.mul") [i, .nat k]]
+      | none => b
+    -- a negative constant counts as `2^64 + n`
+    let t := if disp == 0 then t else apps (c "Nat.add") [t, .nat (disp % 2 ^ 64).toNat]
+    some (.ty (eq (c "Nat") (apps (c "Nat.mod") [t, (.nat (2 ^ 64))]) (virtualOf q)))
   nextIndex i := some (.app (c "Nat.succ") i)
   indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
   eqAt L a b := (typeOfIn P L a).toOption.map fun (A, w) => .ty (apps (c "Eq" [w]) [A, a, b])
@@ -4667,17 +4752,6 @@ def registerOf (P : Program) (T : Ty) : Option Register := do
   let .named n (.named r .. :: _) .. := normTy P T | none
   guard (P.enums.any fun d => d.name == n && d.inRegister)
   (← P.structs.find? (·.name == r)).register
-
-/-- What an operand in memory of the type holds, and the variant that says
-so (`core.asm.mem`). -/
-def memoryOf (P : Program) (T : Ty) : Option (Ty × String) := do
-  let .named n [U] [] _ := normTy P T | none
-  let d ← P.enums.find? (·.name == n)
-  guard (d.inMemory && d.union)
-  let [q] := d.typeParams | none
-  let [(_, []), (V, [.param x])] := d.variants | none
-  guard (x == q.name)
-  pure (U, V)
 
 def decls (P : Program) : Decls KTm KTy where
   sig
@@ -5335,14 +5409,14 @@ def rvalTys : RVal KTm KTy → List Ty
   | .repeated o n => .const n :: operandTys o
   | .anyMk T Cs _ _ o => T :: Cs ++ operandTys o
   | .transport o T _ => T :: operandTys o
-  | .term _ | .len _ => []
+  | .term _ | .len _ | .addr _ => []
 
 /-- The types a body writes. -/
 partial def stmtTys : Stmt KTm KTy → List Ty
   | .var _ T s => T :: stmtTys s
   | .assign _ r s => rvalTys r ++ stmtTys s
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
+  | .select _ _ _ _ s | .address _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s | .asm _ _ _ s | .endAsm _ s => stmtTys s
   | .holdCall _ f args _ _ _ s => targetTys f ++ argsTys args ++ stmtTys s
   | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
@@ -5361,6 +5435,7 @@ partial def stmtNames : Stmt KTm KTy → List String
   | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => x :: stmtNames s
   | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .endE _ s | .clear _ s | .asm _ _ _ s | .endAsm _ s => stmtNames s
   | .select _ _ _ h s => h :: stmtNames s
+  | .address q h _ s => q :: h :: stmtNames s
   | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
   | .release _ xs s => xs ++ stmtNames s
   | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s

@@ -138,8 +138,86 @@ end
 
 /-- The argument is a place in memory for an instruction (`core.asm.mem`). -/
 def Arg.inMemory : Arg Tm LT → Bool
-  | .mem .. => true
+  | .mem .. | .memAt .. => true
   | _ => false
+
+/-- `p` names a place whose address may be spoken of (`core.place.ptr`): any
+place, with a value or without, and, past an index that is a term, any of
+its elements and fields. -/
+inductive PlaceAt : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → Content Tm LT → Prop
+  | place {S p rp T c} : PlaceOk K D S p rp T c → PlaceAt S p rp T c
+  | elemAt {S p rp T t U n i h} :
+      PlaceAt S p rp T (.whole t) → K.elems T t = some (U, n) →
+      K.hasType S.logic h (K.inBounds i n) →
+      PlaceAt S (.elemAt p i h) (rp.push (.elem i)) U (.whole (K.elem T t i h))
+  | field {S p rp T t fs f U} :
+      PlaceAt S p rp T (.whole t) → D.fieldsOf T = some fs → fs.lookup f = some U →
+      PlaceAt S (.field p f) (rp.push (.field f)) (K.substTy (K.siblings t fs) U)
+        (.whole (K.part t (.field f)))
+
+/-- Two steps are one, their indices equal by definition. -/
+def SameStep (S : State Tm LT) : RProj Tm → RProj Tm → Prop
+  | .elem i, .elem j => K.same S.logic i j
+  | .range a b, .range c d => K.same S.logic a c ∧ K.same S.logic b d
+  | a, b => a = b
+
+/-- `r` is named for the place `rp` or for one around it: the steps from there
+to `rp` (`core.place.ptr`). -/
+def NamedAround (S : State Tm LT) (e : RPlace Tm × String) (rp : RPlace Tm) (rest : List (RProj Tm)) : Prop :=
+  e ∈ S.ptrs ∧ e.1.root = rp.root ∧ ∃ front, rp.path = front ++ rest ∧ Forall₂ (SameStep K S) e.1.path front
+
+/-- A place that has an address (`core.place.ptr`): no register, no payload,
+no type without bytes, and no tuple that may be a tuple of places. `lent`
+says that the root is a parameter or a name that an accessor gave. -/
+def hasAddress (root : CTy Tm LT) (rp : RPlace Tm) (T : CTy Tm LT) (lent : Bool) : Bool :=
+  (D.register root).isNone && (D.register T).isNone && !T.isLogical &&
+  rp.path.all (fun j => !(j matches .payload _ | .any)) &&
+  !(lent && T matches .tuple _ && inTuples root rp.path)
+where
+  inTuples : CTy Tm LT → List (RProj Tm) → Bool
+    | .tuple _, [] => true
+    | .tuple Ts, .field f :: π => inTuples (stepTy D (.tuple Ts) (.field f)) π
+    | _, _ => false
+
+/-- The type of the root of a place, and whether it is a parameter by `&` or
+`&mut` or a name that an accessor gave. -/
+def rootOf (S : State Tm LT) (rp : RPlace Tm) : Option (CTy Tm LT × Bool) :=
+  match rp.root with
+  | .loc x => (S.lookup x).map fun l => (l.ty, !(l.access matches .owned))
+  | .stat x => (D.statics x).map fun s => (s.1, false)
+
+/-- The types of the places on a path, each before its step. -/
+def alongPath (T : CTy Tm LT) : List (RProj Tm) → List (CTy Tm LT × RProj Tm)
+  | [] => []
+  | j :: π => (T, j) :: alongPath (stepTy D T j) π
+
+/-- For each of the pointers `ptrs` named for `rp` or for a place around it,
+in order: the pointer, with `none`, or with the ways of the steps from there. -/
+inductive WaysOk (S : State Tm LT) (rp : RPlace Tm) (R : CTy Tm LT) :
+    List (RPlace Tm × String) → List (Tm × Option (List (Tm × List LT))) → Prop
+  | nil : WaysOk S rp R [] []
+  | same {e es out} : NamedAround K S e rp [] → WaysOk S rp R es out →
+      WaysOk S rp R (e :: es) ((K.var e.2, none) :: out)
+  | around {e es out rest ways} : rest ≠ [] → NamedAround K S e rp rest →
+      Forall₂ (fun j w => K.stepWay j.1 j.2 = some w)
+        ((alongPath D R rp.path).drop e.1.path.length) ways →
+      WaysOk S rp R es out → WaysOk S rp R (e :: es) ((K.var e.2, some ways) :: out)
+  | other {e es out} : (∀ rest, ¬ NamedAround K S e rp rest) → WaysOk S rp R es out →
+      WaysOk S rp R (e :: es) out
+
+/-- The number of the operand `o`, a `u64` that a register holds. -/
+def NumberOk (S : State Tm LT) (o : Operand Tm LT) (n : Tm) : Prop :=
+  ∃ p t, o = .copy p ∧ OperandOk K D S o (.int 64 false false) t S ∧ n = K.indexModel 64 t
+
+/-- `core.asm.mem.at`: the address is that of the place `rp`. -/
+def AddressOk (S : State Tm LT) (rp : RPlace Tm) (a : MemAddr Tm LT) : Prop :=
+  ∃ e b i A, NamedAround K S e (S.home rp) [] ∧ NumberOk K D S a.base b ∧
+    (match a.index, i with
+      | none, none => True
+      | some (o, k), some (n, k') => NumberOk K D S o n ∧ k' = k ∧ k ∈ [1, 2, 4, 8, 16]
+      | _, _ => False) ∧
+    -2147483648 ≤ a.disp ∧ a.disp ≤ 2147483647 ∧
+    K.addressIs b i a.disp (K.var e.2) = some A ∧ K.hasType S.logic a.proof A
 
 /-- The place is one of the function's own, or a part of one, so the compiler
 knows where it is (`core.asm.mem`). -/
@@ -240,6 +318,30 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
         ((σ.bind x d).bind (finalName x) (K.variant (K.substTy σ P) V [K.var v])) S2 σ2 ws used held →
       ArgsOk S (.mem .mut p :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((rp, K.var v) :: ws)
         ((rp, .mut) :: used) ((rp, .mut) :: held)
+  /-- `core.asm.mem.at`: as the three rules above, for a place whose address the
+  registers are shown to hold, wherever it is. -/
+  | memAtRead {S S2 p a rp x T P t as ps σ σ2 ws used held} :
+      PlaceAt K D S p rp T (.whole t) → AddressOk K D S rp a → D.copy T → T.unsized = false →
+      D.register T = none →
+      S.canRead K rp → K.convTy S.logic [] T (K.substTy σ P) →
+      ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
+      ArgsOk S (.memAt .val p a :: as) ((x, .val, P) :: ps) σ S2 σ2 ws used held
+  | memAtShr {S S2 p a rp x T P U V t as ps σ σ2 ws used held} :
+      PlaceAt K D S p rp T (.whole t) → AddressOk K D S rp a → D.copy T → T.unsized = false →
+      D.register T = none →
+      S.canRead K rp → D.memory (K.substTy σ P) = some (U, V) → K.convTy S.logic [] T U →
+      ArgsOk S as ps (σ.bind x (K.variant (K.substTy σ P) V [t])) S2 σ2 ws used held →
+      ArgsOk S (.memAt .shr p a :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws ((rp, .shr) :: used)
+        ((rp, .shr) :: held)
+  | memAtMut {S S2 p a rp x T P U V c d L v as ps σ σ2 ws used held} :
+      PlaceAt K D S p rp T c → AddressOk K D S rp a → D.copy T → T.unsized = false →
+      D.register T = none →
+      S.canWrite K rp → D.memory (K.substTy σ P) = some (U, V) → K.convTy S.logic [] T U →
+      MemBefore K S (K.substTy σ P) V c d L → (S.addLogic L).fresh v →
+      ArgsOk ((S.addLogic L).addLogic [(v, K.snap T)]) as ps
+        ((σ.bind x d).bind (finalName x) (K.variant (K.substTy σ P) V [K.var v])) S2 σ2 ws used held →
+      ArgsOk S (.memAt .mut p a :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((rp, K.var v) :: ws)
+        ((rp, .mut) :: used) ((rp, .mut) :: held)
 
 /-- The logical arguments of a call against its `needs` block
 (`core.check.call`): each a term checked by the kernel against the declared
@@ -331,7 +433,9 @@ def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) :
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
     (∀ e ∈ sig.shaped, ∃ l, S.lookup e.1 = some l ∧ l.content.sameShape e.2 = true) ∧
-    S.holds = sig.base.holds
+    S.holds = sig.base.holds ∧
+    -- a pointer named at the join point is still named, so its variable did not end on the way
+    ∀ e ∈ sig.base.ptrs, e ∈ S.ptrs
 
 /-- A local that may merge as unavailable: owned, plain and unborrowed
 (`core.check.join`, `values.open.join`). -/
@@ -370,6 +474,7 @@ def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
             | none => if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e)
         holds := base.holds
         logic := base.logic ++ typed ++ shapeVars ++ params
+        ptrs := base.ptrs
         known := base.known.filter fun e =>
           match e.1.root with
           | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
@@ -581,6 +686,10 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
       RValOk S (.len p) (.int D.usize false true) (K.len T t) S
+  /-- `core.rval.addr`: no use of the place. -/
+  | addr {S q rp t} :
+      (rp, q) ∈ S.ptrs → K.virtual (K.var q) = some t →
+      RValOk S (.addr q) (.int 64 false false) t S
   /-- `core.check.replace`: `o` first, then the whole place it replaces;
   the old content is the value, and nothing is dropped. -/
   | replace {S S1 S2 p rp o T U t t0} :
@@ -683,6 +792,7 @@ def Place.noStatic : Place Tm LT → Bool
   | .loc _ => true
   | .stat _ => false
   | .field p _ => p.noStatic
+  | .elemAt p _ _ => p.noStatic
   | .elem p o _ => p.noStatic && o.noStatic
   | .range p lo hi _ => p.noStatic && lo.noStatic && hi.noStatic
   | .payload p _ => p.noStatic
@@ -696,7 +806,7 @@ end
 
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
-  | .shr p | .mut p | .mem _ p => p.noStatic
+  | .shr p | .mut p | .mem _ p | .memAt _ p _ => p.noStatic
   | .group ps .. | .shrs ps | .muts ps => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool
@@ -716,6 +826,7 @@ inductive ErasedRVal : RVal Tm LT → Prop
   | tuple {os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.tuple os none [])
   | array {T os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.array T os)
   | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
+  | addr {q} : ErasedRVal (.addr q)
   | len {p} : p.noStatic = true → ErasedRVal (.len p)
   | replace {p o} : p.noStatic = true → o.noStatic = true → ErasedRVal (.replace p o)
   | transport {o T ps} : o.noStatic = true → ErasedRVal (.transport o T ps)
@@ -740,6 +851,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
   | casePlace {e p h arms} : p.noStatic = true → (∀ a ∈ arms, ErasedBody a.2) →
       ErasedBody (.casePlace e p h arms)
   | select {p v t h s} : p.noStatic = true → ErasedBody s → ErasedBody (.select p v t h s)
+  | address {q h p s} : p.noStatic = true → ErasedBody s → ErasedBody (.address q h p s)
   | selectVal {o v t h xs s} : o.noStatic = true → ErasedBody s →
       ErasedBody (.selectVal o v t h xs s)
   | join {j l ps b s} : ErasedBody b → ErasedBody s → ErasedBody (.join j l ps b s)
@@ -766,7 +878,7 @@ def RVal.callees : RVal Tm LT → List (Callee Tm LT)
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .pack _ _ s | .address _ _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s =>
     s.callees
   | .asm _ _ _ s | .endAsm _ s => s.callees
@@ -790,7 +902,7 @@ declarations answer for as for its own type parameters (`Decls`,
 `core.any.open`). -/
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .pack _ _ s | .address _ _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .asm _ _ _ s | .endAsm _ s
   | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
@@ -1122,6 +1234,18 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       (∀ y ∈ payloadNames h Us.length, S.fresh y) →
       Checks J (inVariant K S rp T t h v Us) s →
       Checks J S (.select p v pr h s)
+  /-- `core.place.ptr`: the fact lists each pointer named for the place or for
+  one around it, in the order in which they were named. It is no use of the
+  place, which may be held or without a value. -/
+  | address {J S p rp T c R lent q h A Q s named} :
+      PlaceAt K D S p rp T c → rootOf D S (S.home rp) = some (R, lent) →
+      hasAddress D R (S.home rp) T lent = true →
+      K.ptrTy = some Q → S.fresh q → S.fresh h → q ≠ h →
+      WaysOk K D S (S.home rp) R S.ptrs named →
+      K.addressFacts T c.asWhole (K.var q) (named.map fun e => (e.1, e.2.map (·.map Prod.fst)))
+        (named.flatMap fun e => (e.2.getD []).flatMap Prod.snd) = some A →
+      Checks J { S.addLogic [(q, Q), (h, A)] with ptrs := S.ptrs ++ [(S.home rp, q)] } s →
+      Checks J S (.address q h p s)
   /-- `core.check.select`, by value: the union is moved whole, as by a
   `case` arm with a binder list, and its runtime payload is the new locals;
   `h` names the payload as in that arm. -/

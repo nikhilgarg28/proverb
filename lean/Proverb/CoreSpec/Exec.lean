@@ -693,6 +693,7 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     need (S.known.contains (rp, v)) (err "core.check.select" s!"the variant {v} is not known here")
     let some Us := payloadOf D T v | throw (err "core.check.case" s!"no variant {v}")
     pure (rp.push (.payload v), .tuple Us, .whole (S.payloadTerm K rp v t))
+  | .elemAt .. => throw (err "core.place.ptr" "an index that is a term, in a place that is used")
   | .anyPayload p => do
     let (rp, _, c) ← place S p
     let .anyOpen _ _ U c := c | throw (err "core.any.open" "p@any of a place that is not an open trait value")
@@ -770,6 +771,65 @@ def fresh (S : State Tm LT) : M Tm LT String := do
   let x := s!"%{g.next}"
   set { g with next := g.next + 1 }
   if x ∈ S.names then throw (err "core.ctx" s!"the name {x} is taken") else pure x
+
+/-- `PlaceAt`. -/
+def placeAt (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT × Content Tm LT)
+  | .elemAt p i pr => do
+    let (rp, T, c) ← placeAt S p
+    let .whole t := c | throw (err "core.check.element" "an element of a place that is not whole")
+    let some (U, n) := K.elems T t | throw (err "core.check.element" "not an array or a slice")
+    let pr ← termHere K O S pr (K.inBounds i n)
+    need (O.hasType S.logic pr (K.inBounds i n)) (err "core.check.element" "the index is not shown in bounds")
+    pure (rp.push (.elem i), U, .whole (K.elem T t i pr))
+  | .field p f =>
+    if termIndexed p then do
+      let (rp, T, c) ← placeAt S p
+      let .whole t := c | throw (err "core.syntax.places" s!"the field {f} of a place that is not whole")
+      let some fs := D.fieldsOf T
+        | throw (err "core.syntax.places" s!"a field {f} of a type that has no fields")
+      let some U := fs.lookup f | throw (err "core.syntax.places" s!"no field {f}")
+      pure (rp.push (.field f), K.substTy (K.siblings t fs) U, .whole (K.part t (.field f)))
+    else place K D O S (.field p f)
+  | p => place K D O S p
+where
+  termIndexed : Place Tm LT → Bool
+    | .elemAt .. => true
+    | .field p _ => termIndexed p
+    | _ => false
+
+/-- `NamedAround`: the steps from the place `a` to `b`, if `b` is `a` or in it. -/
+def around (S : State Tm LT) (a b : RPlace Tm) : Option (List (RProj Tm)) :=
+  if a.root = b.root then go a.path b.path else none
+where
+  go : List (RProj Tm) → List (RProj Tm) → Option (List (RProj Tm))
+    | [], rest => some rest
+    | i :: π, j :: ρ => if sameStep i j then go π ρ else none
+    | _ :: _, [] => none
+  /-- `SameStep`. -/
+  sameStep : RProj Tm → RProj Tm → Bool
+    | .elem i, .elem j => O.same S.logic i j
+    | .range a b, .range c d => O.same S.logic a c && O.same S.logic b d
+    | i, j => decide (i = j)
+
+/-- `AddressOk`. -/
+def addressOk (S : State Tm LT) (rp : RPlace Tm) (a : MemAddr Tm LT) : M Tm LT Unit := do
+  let ptrs := S.ptrs.filter fun e => around O S e.1 (S.home rp) == some []
+  need (!ptrs.isEmpty) (err "core.asm.mem.at" "no pointer is named for the place")
+  let b ← number a.base
+  let i ← a.index.mapM fun (o, k) => do
+    need ([1, 2, 4, 8, 16].contains k) (err "core.asm.mem.at" s!"no scale {k}")
+    pure (← number o, k)
+  need (decide (-2147483648 ≤ a.disp ∧ a.disp ≤ 2147483647))
+    (err "core.asm.mem.at" "the constant does not fit in 32 bits")
+  need (ptrs.any fun e => (K.addressIs b i a.disp (K.var e.2)).any (O.hasType S.logic a.proof))
+    (err "core.asm.mem.at" "the address is not shown to be that of the place")
+where
+  /-- `NumberOk`. -/
+  number (o : Operand Tm LT) : M Tm LT Tm := do
+    let .copy _ := o | throw (err "core.asm.mem.at" "a part of an address that is no register")
+    let (T, t, _) ← operand K D O S o
+    need (T == .int 64 false false) (err "core.asm.mem.at" "a part of an address that is no u64")
+    pure (K.indexModel 64 t)
 
 /-- `LentOk`: how the place `p`, resolved to `rp` of type `T`, is written
 after a call that takes it by `&mut`. -/
@@ -870,6 +930,38 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.tuple T (parts.map (·.2.2))))
     pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
       parts.map (fun e => (e.1, Mode.shr)) ++ held)
+  | .memAt m p a :: as, (x, m', P) :: ps, σ => do
+    need (m == m') (err "core.check.call" "the arguments do not match the parameters")
+    let (rp, T, c) ← placeAt K D O S p
+    need (O.copy T && !T.unsized) (err "core.asm.mem" "a place in memory whose type is not Copy")
+    need (D.register T).isNone (err "core.asm.mem" "a register as a place in memory")
+    addressOk K D O S rp a
+    if m == .mut then
+      need (canWrite K S rp) (err "core.check.hold" s!"the place passed for {x} is held, or is not exclusive")
+    else need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
+    let M := K.substTy σ P
+    if m == .val then
+      let .whole t := c | throw (err "core.asm.mem" s!"the place in memory given for {x} has no value")
+      need (O.convTy S.logic [] T M) (err "core.check.call" s!"the argument for {x} has another type")
+      return ← args S as ps (σ.bind x t)
+    let some (U, V) := D.memory M | throw (err "core.asm.mem" s!"the parameter {x} takes no place in memory")
+    need (O.convTy S.logic [] T U) (err "core.check.call" s!"the argument for {x} has another type")
+    if m == .shr then
+      let .whole t := c | throw (err "core.asm.mem" s!"the place in memory given for {x} has no value")
+      let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.variant M V [t]))
+      return (S2, σ2, ws, (rp, .shr) :: used, (rp, .shr) :: held)
+    -- `MemBefore`
+    let (d, S1) ← match c with
+      | .whole t => pure (K.variant M V [t], S)
+      | .moved => do
+        let u ← fresh S
+        pure (K.var u, S.addLogic [(u, K.snap M)])
+      | _ => throw (err "core.asm.mem" s!"the place in memory given for {x} is open")
+    let v ← fresh S1
+    let (S2, σ2, ws, used, held) ←
+      args (S1.addLogic [(v, K.snap T)]) as ps
+        ((σ.bind x d).bind (finalName x) (K.variant M V [K.var v]))
+    pure (S2, σ2, (rp, K.var v) :: ws, (rp, .mut) :: used, (rp, .mut) :: held)
   | .group qs shape proofs :: as, (x, .shr, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
@@ -1087,6 +1179,8 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
   need (d.all fun x => mergeable O sig.base x || moved.contains x || (partly.lookup x).isSome)
     (err "core.check.join" "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local")
   need (S.holds == sig.base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")
+  need (sig.base.ptrs.all S.ptrs.contains)
+    (err "core.place.ptr" "a variable whose pointer is named at the join point has ended")
   recordDiffs j d moved partly
 
 /-- `Enters`. -/
@@ -1123,6 +1217,7 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
           | none => if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e)
       holds := base.holds
       logic := base.logic ++ typed ++ shapeVars ++ params
+      ptrs := base.ptrs
       known := base.known.filter fun e =>
         match e.1.root with
         | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
@@ -1337,6 +1432,10 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let (T, t, S1) ← operand K D O S o
     need (O.copy T || n == .lit 1) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
     pure (.array T n, K.repeated T t n, S1)
+  | .addr q => do
+    need (S.ptrs.any (·.2 == q)) (err "core.rval.addr" s!"{q} is named for no place")
+    let some t := K.virtual (K.var q) | throw (err "core.rval.addr" "a pointer has no address")
+    pure (.int 64 false false, t, S)
   | .len p => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.len" "the place is not whole")
@@ -1519,7 +1618,7 @@ def depended (S : State Tm LT) : Place Tm LT → M Tm LT Bool
       | some fs => fs.any fun (_, U) => mentionsName K U (fieldName f)
       | none => false
     if mentioned then pure true else depended S q
-  | .elem q _ _ | .range q _ _ _ | .payload q _ | .anyPayload q => depended S q
+  | .elem q _ _ | .elemAt q _ _ | .range q _ _ _ | .payload q _ | .anyPayload q => depended S q
 
 /-- `Yields`. -/
 def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (Bool × CTy Tm LT) →
@@ -1811,6 +1910,29 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need ((payloadNames h Us.length).all fun y => decide (y ∉ S.names))
       (err "core.check.select" s!"the payload names of {h} are not fresh")
     inRest <| checkStmt sig J (inVariant K S rp T t h v Us) s
+  | .address q h p s => do
+    let (rp, T, c) ← placeAt K D O S p
+    let rp := S.home rp
+    let some (R, lent) := rootOf D S rp | throw (err "core.ctx" "no root of the place")
+    need (hasAddress D R rp T lent) (err "core.place.ptr" "the place has no address")
+    let some Q := K.ptrTy | throw (err "core.place.ptr" "there is no type of pointers")
+    need (decide (q ∉ S.names) && decide (h ∉ S.names) && q != h)
+      (err "core.place.ptr" s!"the names {q} and {h} are not fresh")
+    let named ← S.ptrs.filterMapM fun e =>
+      match around O S e.1 rp with
+      | none => pure none
+      | some [] => pure (some (K.var e.2, none))
+      | some _ => do
+        let ways ← ((alongPath D R rp.path).drop e.1.path.length).mapM fun j =>
+          match K.stepWay j.1 j.2 with
+          | some w => pure w
+          | none => throw (err "core.place.offset" "a step of the place has no way in bytes")
+        pure (some (K.var e.2, some ways))
+    let some A := K.addressFacts T c.asWhole (K.var q)
+        (named.map fun e => (e.1, e.2.map (·.map Prod.fst)))
+        (named.flatMap fun e => (e.2.getD []).flatMap Prod.snd)
+      | throw (err "core.place.ptr" "the size of the place is not known")
+    inRest <| checkStmt sig J { S.addLogic [(q, Q), (h, A)] with ptrs := S.ptrs ++ [(rp, q)] } s
   | .selectVal o v pr h xs s => do
     let (T, t, S1) ← operand K D O S o
     let some vs := D.union T | throw (err "core.check.select" "not a union")
@@ -2099,6 +2221,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
   | .struct _ fs _ => noStatic (fs.all (·.2.noStatic))
   | .variant _ _ os _ | .tuple os .. | .array _ os => noStatic (os.all (·.noStatic))
   | .repeated o _ => noStatic o.noStatic
+  | .addr _ => pure ()
   | .len p => noStatic p.noStatic
   | .replace p o => noStatic (p.noStatic && o.noStatic)
   | .transport o _ _ => noStatic o.noStatic
@@ -2113,7 +2236,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
   | .assign p r s => do noStatic p.noStatic; erasedRVal D r; erasedBody s
   | .letE _ _ _ s | .endE _ s | .release _ _ s => erasedBody s
   | .clear p s | .bind _ p s => do noStatic p.noStatic; erasedBody s
-  | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ _ s
+  | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ _ s | .address _ _ p s
   | .hold _ _ p _ s => do noStatic p.noStatic; erasedBody s
   | .case o _ arms => do noStatic o.noStatic; for a in arms do erasedBody a.2.2
   | .selectVal o _ _ _ _ s => do noStatic o.noStatic; erasedBody s

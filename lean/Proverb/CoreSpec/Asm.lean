@@ -111,11 +111,16 @@ def Arg.isAsmOperand (regs : List String) : Arg Tm LT → Bool
   | .val (.copy p) => p.registerRoot.any regs.contains
   | .val (.const _) => true
   | .mem _ p => p.frameRoot.any (!regs.contains ·)
+  | .memAt _ _ a => reads a.base && a.index.all fun i => reads i.1
   | _ => false
+where
+  reads : Operand Tm LT → Bool
+    | .copy p => p.registerRoot.any regs.contains
+    | _ => false
 
 /-- A place in memory (`core.asm.mem`), which no jump takes. -/
 def Arg.isMem : Arg Tm LT → Bool
-  | .mem .. => true
+  | .mem .. | .memAt .. => true
   | _ => false
 
 /-- A call of a function with the signature `fs`, as a jump or not. -/
@@ -185,7 +190,7 @@ def asmFault (D : Decls Tm LT) (A : AsmScope) : Stmt Tm LT → AsmFault
     (if A.block.any (·.2.contains x) then some ("asm.reg", "a register of a block ends in it") else none).or
       (asmFault D (A.forget x) s)
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .select _ _ _ _ s | .clear _ s => asmFault D A s
+  | .select _ _ _ _ s | .address _ _ _ s | .clear _ s => asmFault D A s
   | .hold x _ _ _ s => asmFault D { A with holds := x :: A.holds } s
   -- another release may run a scope's `exit` or give an accessor's place back
   | .release x _ s =>

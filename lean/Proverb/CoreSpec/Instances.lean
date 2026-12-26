@@ -153,7 +153,7 @@ def rvalNeeds : RVal KTm KTy → List Need
   | .struct _ fields _ => fields.flatMap (operandNeeds ·.2)
   | .variant _ _ os _ | .tuple os .. | .array _ os => os.flatMap operandNeeds
   | .anyMk ty witnesses _ evidence o => .trait ty witnesses evidence :: operandNeeds o
-  | .term _ | .len _ => []
+  | .term _ | .len _ | .addr _ => []
 
 /-- What a body asks for, whether or not it can run. -/
 partial def needs : Stmt KTm KTy → List Need

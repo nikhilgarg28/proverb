@@ -177,6 +177,7 @@ partial def place : Place KTm KTy → String
   | .loc x => x
   | .stat x => "static " ++ x
   | .field p f => place p ++ "." ++ f
+  | .elemAt p i t => place p ++ "[" ++ term i ++ "; " ++ term t ++ "]"
   | .elem p o t => place p ++ "[" ++ operand o ++ "; " ++ term t ++ "]"
   | .range p lo hi t => place p ++ "[" ++ operand lo ++ ".." ++ operand hi ++ "; " ++ term t ++ "]"
   | .payload p v => place p ++ "@" ++ v
@@ -203,6 +204,14 @@ def arg : Arg KTm KTy → String
   | .group ps shape proofs => "&" ++ ((groupPlaces shape proofs (ps.map place)).map grouped).getD "?"
   | .shrs ps => "&" ++ places ps
   | .muts ps => "&mut " ++ places ps
+  | .memAt m p a =>
+    let index := match a.index with
+      | some (i, k) => " + " ++ operand i ++ " * " ++ toString k
+      | none => ""
+    let disp := if a.disp == 0 then "" else if a.disp < 0 then " - " ++ toString a.disp.natAbs
+      else " + " ++ toString a.disp
+    "mem " ++ (match m with | .val => "" | .shr => "&" | .mut => "&mut ") ++ place p ++ " at " ++
+      operand a.base ++ index ++ disp ++ " # " ++ term a.proof
   | .mem .val p => "mem " ++ place p
   | .mem .shr p => "mem &" ++ place p
   | .mem .mut p => "mem &mut " ++ place p
@@ -246,6 +255,7 @@ def rval : RVal KTm KTy → String
   | .tuple os .. => "(" ++ commas (os.map operand) ++ ")"
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
   | .repeated o n => "[" ++ operand o ++ "; " ++ len n ++ "]"
+  | .addr q => "addr " ++ q
   | .len p => "len(&" ++ place p ++ ")"
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .transport o T ps => operand o ++ " by (" ++ commas (ps.map term) ++ ") as " ++ ty T
@@ -297,6 +307,7 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .branch r h a s =>
       indent d ++ "branch " ++ rval r ++ " as " ++ h ++ " {\n" ++ stmt (d + 1) a ++ indent d ++ "};\n" ++ stmt d s
   | .goto r a => indent d ++ "goto " ++ rval r ++ " {\n" ++ stmt (d + 1) a ++ indent d ++ "}\n"
+  | .address q h p s => line ("let " ++ q ++ ", " ++ h ++ " = address " ++ place p ++ ";") s
   | .select p v t h s =>
     line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ " as " ++ h ++ ";") s
   | .selectVal o v t h xs s =>

@@ -184,6 +184,9 @@ inductive Place (Tm LT : Type) where
   | elem (p : Place Tm LT) (index : Operand Tm LT) (proof : Tm)
   /-- `p[o..o; t]`; `t` proves the range is in bounds. -/
   | range (p : Place Tm LT) (lo hi : Operand Tm LT) (proof : Tm)
+  /-- `p[t; h]`: an index that is a term, so the place exists in proofs and as
+  an operand in memory only (`core.place.ptr`). -/
+  | elemAt (p : Place Tm LT) (index : Tm) (proof : Tm)
   /-- `p@V`, the payload of variant `V`. -/
   | payload (p : Place Tm LT) (variant : String)
   /-- `p@any`, the payload of an open trait value place (`core.any.open`). -/
@@ -227,6 +230,15 @@ def groupPlaces {Tm α : Type} (shape : List Nat) (proofs : List (List Tm)) (lea
   guard (pending.isEmpty && terms.isEmpty && shape.getLast? != some 0)
   return a
 
+/-- `b + i * c + n # h` (`core.asm.mem.at`): `base` and the index are what
+registers hold, `u64`s; `proof` shows that the sum modulo `2^64` is the
+address of the place. -/
+structure MemAddr (Tm LT : Type) where
+  base : Operand Tm LT
+  index : Option (Operand Tm LT × Nat) := none
+  disp : Int := 0
+  proof : Tm
+
 /-- `arg ::= o | &p | &mut p`. -/
 inductive Arg (Tm LT : Type) where
   | val (o : Operand Tm LT)
@@ -243,6 +255,9 @@ inductive Arg (Tm LT : Type) where
   /-- `mem p`, `mem &p` and `mem &mut p`: the place in memory, for an
   instruction (`core.asm.mem`). -/
   | mem (m : Mode) (p : Place Tm LT)
+  /-- `mem p at t # h` and with `&` and `&mut`: the place `p` at an address
+  that registers hold (`core.asm.mem.at`). -/
+  | memAt (m : Mode) (p : Place Tm LT) (at_ : MemAddr Tm LT)
 
 /-- `a ::= t` (`core.syntax.places`): a logical argument is a term. A
 permission is an ordinary struct value passed as an argument (RFC 0080). -/
@@ -292,6 +307,9 @@ inductive RVal (Tm LT : Type) where
   | repeated (o : Operand Tm LT) (n : Len)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
+  /-- `addr q`, the virtual address of the place that `q` is named for
+  (`core.rval.addr`). -/
+  | addr (q : String)
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
   (`core.check.replace`). -/
   | replace (p : Place Tm LT) (o : Operand Tm LT)
@@ -355,6 +373,9 @@ inductive Stmt (Tm LT : Type) where
   `V`, its payload is `p@V`, and `h : @(p === V(y..))` names the payload as in
   a `case` arm. -/
   | select (p : Place Tm LT) (v : String) (proof : Tm) (h : String) (rest : Stmt Tm LT)
+  /-- `let q, h = address p; s`: `q` is the pointer of the place `p`, and `h`
+  what is known of its address (`core.place.ptr`). -/
+  | address (q h : String) (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `select o as V(x..) using t as h; s`, by value: `t` fixes that the union
   `o` is `V`, `o` is moved whole, its runtime payload is the new locals
   `x..`, and `h : @(o === V(y..))` names the payload as in a `case` arm. -/

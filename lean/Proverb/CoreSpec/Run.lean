@@ -477,6 +477,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
       match f.toNat?.bind (bs[·]?) with
       | some b => pure b
       | none => stuck s!"no component P {f}"
+  | .elemAt .. => stuck "an index that is a term"
   | .elem p o _ => do
     let .at l T len ← place P fr p | stuck "an element of a tuple of places"
     let i ← asNat (← operand P fr o)
@@ -559,6 +560,7 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     let cs ← operand P fr o
     let l ← alloc cs
     pure (.at l T none)
+  | .memAt .. => stuck "an operand with an address, which only an instruction takes"
   | .shr p | .mut p | .mem _ p => place P fr p
   | .group ps shape proofs => do
     let some g := groupPlaces shape proofs (← ps.mapM (place P fr))
@@ -818,6 +820,8 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .repeated o n => do
     let cs ← operand P fr o
     pure ((List.replicate (← constValue fr n) cs).flatten)
+  -- the model's memory has blocks, and no virtual addresses
+  | .addr _ => stuck "an address"
   | .len p => do
     match ← place P fr p with
     | .at _ (.array _ (.lit n)) _ => pure [.int n]
@@ -847,7 +851,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     if !cs.isEmpty then write P b cs
     exec P fr s
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ _ s => exec P fr s
+  | .pack _ _ s | .select _ _ _ _ s | .address _ _ _ s => exec P fr s
   -- `clear p` (RFC 0032) ends a plain value: nothing to do at run time.
   | .clear _ s => exec P fr s
   | .release x _ s => exec P { fr with names := fr.names.filter (·.1 != x) } s

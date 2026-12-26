@@ -48,10 +48,37 @@ def ptrAddrDefinition : ProofKernel.Definition :=
     value := .app (.app (.app (.constant "PSigma.snd" [2, 1]) (.sort 1)) addrOf)
       (.constant "Ptr.model" []) }
 
+/-- `Ptr.virtual : Ptr → u64`, opaque: the virtual address of a pointer
+(`mem.addr`), which says nothing of its `Addr`. -/
+def virtualDefinition : ProofKernel.Definition :=
+  let parts : List KTerm := [.constant "Nat" [], .constant (fitsName 64 false) []]
+  let u64 := kapps (.constant "PSigma" [1, 0]) parts
+  { name := "Ptr.virtual"
+    type := .pi (.constant "Ptr" []) u64
+    value := .lam (.constant "Ptr" [])
+      (kapps (.constant "PSigma.mk" [1, 0]) (parts ++ [.nat "0", numeralLe 0 (2 ^ 64 - 1)]))
+    opaqueBody := true }
+
+/-- What a way of a struct's field is built from (`core.place.offset`):
+`Offset.field max shape layout` adds a field to a shape, and `Offset.of shape k`
+is the offset of field `k`. Opaque: nothing evaluates an offset. -/
+def offsetDefinitions : List ProofKernel.Definition :=
+  let nat : KTerm := .constant "Nat" []
+  let layout (max : KTerm) : KTerm := .app (.constant "Layout" []) max
+  [{ name := "Offset.field"
+     type := .pi nat (.pi nat (.pi (layout (.bound 1)) nat))
+     value := .lam nat (.lam nat (.lam (layout (.bound 1)) (.nat "0")))
+     opaqueBody := true },
+   { name := "Offset.of"
+     type := .pi nat (.pi nat nat)
+     value := .lam nat (.lam nat (.nat "0"))
+     opaqueBody := true }]
+
 /-- A program with the pointer family. -/
 def withPointers (P : Program) : Program :=
   { P with
-    definitions := [addrDefinition, modelDefinition, ptrDefinition, ptrAddrDefinition] ++
+    definitions := [addrDefinition, modelDefinition, ptrDefinition, ptrAddrDefinition,
+      virtualDefinition] ++ offsetDefinitions ++
       P.definitions }
 
 end Proverb.CoreSpec.Kernel.Pointers

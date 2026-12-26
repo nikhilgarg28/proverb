@@ -490,7 +490,7 @@ mutual
 with the statements nested in it. -/
 def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .address _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
   | .enter _ _ _ _ _ s | .openAny _ _ _ _ s | .asm _ _ _ s | .endAsm _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
@@ -522,7 +522,7 @@ mutual
 def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => f :: bodyTargets s
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .address _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .release _ _ s
   | .openAny _ _ _ _ s | .asm _ _ _ s | .endAsm _ s => bodyTargets s
   | .case _ _ arms => armsTargets arms
@@ -1960,6 +1960,7 @@ partial def place : Place KTm KTy → LM PlaceL
       else pure (.erased ti)
     | .dynPayload l t v => do dynPayloadField P l t v (← liftE (tupleIndex f))
     | .erased _ => pure (.erased (.logical .none))
+  | .elemAt .. => throwE (unsupported "an index that is a term")
   | .elem p index _ => do
     let base ← place p
     if let .dyn l (.array e _) := base then
@@ -2219,7 +2220,7 @@ partial def sharedPlaces : PlaceL → LM (List IArg)
   | _ => throwE (unsupported "a non-concrete shared tuple leaf")
 
 def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
-  | .mem .. => throwE (unsupported "an operand in memory of a function")
+  | .mem .. | .memAt .. => throwE (unsupported "an operand in memory of a function")
   | .val o => do
     if mode != .val then throwE (unsupported "an argument of another mode than its parameter")
     match ← operand P o with
@@ -3007,6 +3008,7 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     match ← operand P o with
     | some o => pure (some (.arrayRepeat o))
     | none => throwE (unsupported "an array of logical values")
+  | .addr _ => throwE (unsupported "the address of a place")
   | .len p => do
     let .whole path source ← place P p
       | throwE (unsupported "the length of a place that is not whole")
@@ -3428,7 +3430,7 @@ it runs nothing. -/
 def wayInto : Stmt KTm KTy → Option String
   | .jump l _ => some l
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s
-  | .clear _ s | .hold _ _ _ _ s | .release _ _ s | .endE _ s | .var _ _ s | .assign _ (.term _) s => wayInto s
+  | .address _ _ _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s | .endE _ s | .var _ _ s | .assign _ (.term _) s => wayInto s
   | _ => none
 
 /-- Where `end asm` is in a block's code (`AsmBlock.route`). -/
@@ -3439,7 +3441,7 @@ partial def asmRoute : Stmt KTm KTy → Option (List Nat)
     | some r => some (0 :: r)
     | none => ls.zipIdx.findSome? fun ((_, b), i) => (asmRoute b).map ((i + 1) :: ·)
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s
-  | .clear _ s | .hold _ _ _ _ s | .release _ _ s | .endE _ s | .var _ _ s | .assign _ _ s
+  | .address _ _ _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s | .endE _ s | .var _ _ s | .assign _ _ s
   | .branch _ _ _ s => asmRoute s
   | _ => none
 
@@ -3542,7 +3544,7 @@ partial def step : Stmt KTm KTy → LM Unit
           return (← next rest)
     assign P p r; next rest
   | .letE _ _ _ rest | .bind _ _ rest | .unpack _ rest | .destruct _ rest
-  | .pack _ _ rest | .select _ _ _ _ rest | .clear _ rest => next rest
+  | .pack _ _ rest | .select _ _ _ _ rest | .address _ _ _ rest | .clear _ rest => next rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
     next rest

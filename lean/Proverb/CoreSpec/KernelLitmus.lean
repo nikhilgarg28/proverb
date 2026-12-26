@@ -5075,6 +5075,50 @@ def asmCases : List TraitCase :=
   let same : KTm := refl (.shapeTy (slotShape (intTy 64 false) "Mem"))
     (.variant (slotShape (intTy 64 false) "Mem") "Full" (.ofList [intConst 1 64 false]))
   let pair : Ty := .tuple [word, word]
+  -- memory behind a borrow (`core.asm.mem.at`)
+  let mod64 (t : KTm) : KTm := apps (c "Nat.mod") [t, .nat (2 ^ 64)]
+  let nat := c "Nat"
+  -- what `rax` holds, `x`, when it was set to the address of `q`
+  let u64 := intTy 64 false
+  let num (x : KTm) : KTm := apps (c "PSigma.fst" [1, 0]) [nat, c (fitsName 64 false), x]
+  let holds (q x : KTm) : KTm :=
+    let shape := slotShape u64 "Reg"
+    eq (.shapeTy shape) (.variant shape "Full" (.ofList [.app (c "Ptr.virtual") q])) (.variant shape "Full" (.ofList [x]))
+  -- it is that address, modulo 2^64
+  let small : KTm := .pi (c "Ptr") (.pi u64 (.pi (holds (.bound 1) (.bound 0))
+    (eq nat (mod64 (num (.bound 1))) (virtualOf (.bound 2)))))
+  -- and with 8 added, the address of a pointer that is 8 bytes on
+  let sum : KTm := .pi (c "Ptr") (.pi (c "Ptr") (.pi u64 (.pi (holds (.bound 2) (.bound 0)) (.pi
+    (eq nat (virtualOf (.bound 2)) (apps (c "Nat.add") [virtualOf (.bound 3), .nat 8]))
+    (eq nat (mod64 (apps (c "Nat.add") [num (.bound 2), .nat 8])) (virtualOf (.bound 3)))))))
+  let lentSig (m : Mode) : Sig :=
+    { params := [("p", m, word), ("s", m, word), ("xs", .shr, .array word (.lit 4))], ret := .owned word
+      needs := [{ name := "small", ty := .ty small }, { name := "sum", ty := .ty sum }] }
+  let behind (body : S) (name expect : String) : TraitCase :=
+    { case_ name (start body) expect with sig := lentSig .mut }
+  -- `rax` holds the address `q`, and goes into a block
+  let setAddr (q : String) (rest : S) : S := .var "at" word (.assign (loc "at") (.addr q)
+    (.assign (loc "rax") (.variant (reg "Rax") "Full" [.copy (loc "at")] []) rest))
+  let inBlock (use : S → S) : S := .asm "x86_64" ["rax"] ["rcx", "cf"]
+    (.select (loc "rax") "Full" isFull "is" (use (.endAsm ["rax", "rcx", "cf"] done)))
+  let named (rest : S) : S := .address "q" "a" (.loc "p") (setAddr "q" rest)
+  let direct (q : String) : MemAddr KTm KTy :=
+    { base := .copy (payload "rax"), proof := apps (v "small") [v q, v "is.0", v "is"] }
+  let read (x q _h : String) : S := inBlock fun s =>
+    call "read" [] [.memAt .shr (.loc x) (direct q)] [] [] s
+  let store_ (x q _h : String) : S := inBlock fun s =>
+    store (.memAt .mut (.loc x) (direct q)) one "h" s
+  -- the first of the facts `b` of the pointer `r`, which speaks of `q`
+  let firstOf (way : Option (List KTm)) : KTm :=
+    match addressFactsAt (.nat 8) (.nat 8) (v "r") [(v "q", way)] [] with
+    | some (.ty (.app (.app _ A) B)) => apps (c "And.left") [A, B, v "b"]
+    | _ => .unrepresented "no facts"
+  let same2 (rest : S) : S := .letE "e" (.ty (eq (c "Ptr") (v "r") (v "q"))) (firstOf none) rest
+  let el (i : Nat) : Place KTm KTy := .elemAt (.loc "xs") (.nat i) (embed (numeralLe (i + 1) 4))
+  let next : KTm := apps (v "sum") [v "q", v "r", v "is.0", v "is", firstOf (some [apps (c "Nat.mul") [.nat 1, .nat 8]])]
+  let element (i : Nat) (_q : String) : S := setAddr "q" (inBlock fun s =>
+    let at_ : MemAddr KTm KTy := { base := .copy (payload "rax"), disp := 8, proof := next }
+    call "read" [] [.memAt .shr (el i) at_] [] [] s)
   [ isOne (n false (open_ (store (mem .mut "n") one "h" (close (retN (v "h"))))))
       "a variable that an instruction gives its first value" "ok",
     isOne (n true (open_ (nop (close (retN same))))) "a variable that no instruction writes" "ok",
@@ -5121,6 +5165,30 @@ def asmCases : List TraitCase :=
     case_ "a variable written in memory while it is held"
       (n true (.hold "r" true (loc "n") [] (open_ (store (mem .mut "n") one "h" (close (.release "r" [] done))))))
       "core.check.hold",
+    behind (named (read "p" "q" "a")) "a borrowed place read by its address" "ok",
+    behind (named (store_ "p" "q" "a")) "a borrowed place written by its address" "ok",
+    { behind (named (store_ "p" "q" "a")) "a place behind & written by its address" "core.check.hold" with
+      sig := lentSig .shr },
+    behind (named (.address "r" "b" (.loc "s") (read "s" "q" "a")))
+      "the address of one place for another" "core.asm.mem.at",
+    behind (setAddr "p" (read "p" "q" "a")) "an address of a place with no pointer" "core.rval.addr",
+    behind (.address "q" "a" (.loc "rax") done) "the address of a register" "core.place.ptr",
+    behind (.address "q" "a" (.loc "unit") done) "the address of a place" "ok",
+    behind (.address "q" "q" (.loc "p") done) "one name for a pointer and its facts" "core.place.ptr",
+    behind (.address "q" "a" (.loc "p") (.address "r" "b" (.loc "p") (same2 done)))
+      "two pointers of one place" "ok",
+    behind (.address "q" "a" (.loc "p") (.address "r" "b" (.loc "s") (same2 done)))
+      "the pointers of two places as one" "core.syntax.terms",
+    behind (.address "q" "a" (.loc "xs") (.address "r" "b" (el 1) (element 1 "r")))
+      "an element by the address of its array" "ok",
+    behind (.address "q" "a" (.loc "xs") (.address "r" "b" (el 2) (element 1 "r")))
+      "the address of another element" "core.asm.mem.at",
+    behind (.address "q" "a" (.loc "xs") (.address "r" "b" (el 4) done))
+      "the address of an element out of bounds" "core.check.element",
+    behind (.address "q" "a" (.loc "xs") (.var "i" word (.assign (loc "i") (.use (.copy (el 1))) done)))
+      "an index that is a term in a place that is read" "core.place.ptr",
+    behind (.var "m" word (.address "q" "a" (.loc "m") (.endE "m" (.var "m" word (setAddr "m" done)))))
+      "the pointer of a variable that ended" "core.rval.addr",
     case_ "a register set, changed in a block and read after it"
       (start (open_ (set "rax" "Rax" "h" (flip "rax" "Rax" "h" "g" (.endAsm ["rcx", "cf"] (readRax "g")))))) "ok",
     case_ "a register that goes in with a value"
