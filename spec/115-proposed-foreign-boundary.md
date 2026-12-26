@@ -878,7 +878,8 @@ it ran alone is what `foreign.thread` and `foreign.caller` promise".
 
 `env.birth` gains: "A trusted declaration in any module may give a `Foreign<T>`
 (`foreign.own`) in its results or `gives`, since only foreign code knows that it made an
-object. The result of an imported function may be a `Box`, or an `Option` of one, since the
+object. It may lend a `CStr`, which claims that text is there (`foreign.borrow.text`). The
+result of an imported function may be a `Box`, or an `Option` of one, since the
 function gives back one that it was given (`foreign.frame`)".
 
 `static.mut.globals` gains: "`acquire` and `release` are each one atomic step. If several
