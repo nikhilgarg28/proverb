@@ -62,7 +62,7 @@ pub struct Sym(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct List(pub u32);
 
-/// The node kinds. Kernel terms take the first eight; Core terms (the
+/// The node kinds. Kernel terms take the first ten; Core terms (the
 /// kernel's eight and their own) number theirs from 32, and the snapshot
 /// shapes Core terms name from 48.
 pub mod tag {
@@ -74,6 +74,10 @@ pub mod tag {
     pub const PI: u32 = 6;
     pub const LET_E: u32 = 7;
     pub const NAT: u32 = 8;
+    /// A variable in the scope of a judgement, without and with a value.
+    /// It is never written to a file.
+    pub const LOCAL: u32 = 9;
+    pub const LOCAL_LET: u32 = 10;
     // Core terms
     pub const VAR: u32 = 32;
     pub const FIELD: u32 = 33;
@@ -106,7 +110,7 @@ pub enum Sort {
 /// The sort of a node of `tag`, if `tag` is known.
 pub fn sort(tag: u32) -> Option<Sort> {
     match tag {
-        1..=8 | 32..=43 => Some(Sort::Term),
+        1..=10 | 32..=43 => Some(Sort::Term),
         48..=50 | 52 => Some(Sort::Shape),
         51 => Some(Sort::Part),
         _ => None,
@@ -115,7 +119,7 @@ pub fn sort(tag: u32) -> Option<Sort> {
 
 /// Whether nodes of `tag` are of the kernel's own terms.
 pub fn kernel_tag(tag: u32) -> bool {
-    (1..=8).contains(&tag)
+    (1..=10).contains(&tag)
 }
 
 /// What each operand of a node of a tag is.
@@ -156,6 +160,8 @@ fn ops(t: u32) -> Option<[Op; 3]> {
         tag::APP | tag::LAM | tag::PI => [T, T, Unused],
         tag::LET_E => [T, T, T],
         tag::NAT => [Sym, Unused, Unused],
+        tag::LOCAL => [Num, T, Unused],
+        tag::LOCAL_LET => [Num, T, T],
         tag::VAR | tag::UNREPRESENTED => [Sym, Unused, Unused],
         tag::FIELD => [T, Sym, Unused],
         tag::SET_FIELD => [T, Sym, T],
@@ -226,7 +232,44 @@ impl NodeIndex {
     }
 }
 
+/// Whether `n`'s operands are of the kinds that [`ops`] gives and among the
+/// first `counts` nodes, names and lists. Nearly every node made is one of the
+/// kernel's, and those are not worth a walk over the table.
+fn fits(n: &Node, counts: (u32, u32, u32)) -> bool {
+    let ((len, names, lists), [a, b, c]) = (counts, n.ops);
+    match n.tag {
+        tag::APP | tag::LAM | tag::PI => a < len && b < len && c == 0,
+        tag::LET_E => a < len && b < len && c < len,
+        tag::CONSTANT => a < names && b < lists && c == 0,
+        tag::VAR | tag::NAT => a < names && b == 0 && c == 0,
+        _ => fits_table(n, counts),
+    }
+}
+
+/// [`fits`], by the table alone.
+fn fits_table(n: &Node, (len, names, lists): (u32, u32, u32)) -> bool {
+    let Some(kinds) = ops(n.tag) else {
+        return false;
+    };
+    kinds.iter().zip(n.ops).all(|(k, o)| match k {
+        Op::Id(_) => o < len,
+        Op::Sym => o < names,
+        Op::List | Op::Ids(_) => o < lists,
+        Op::Bool => o <= 1,
+        Op::Unused => o == 0,
+        Op::Num => true,
+    })
+}
+
 impl Node {
+    fn from_bytes(b: &[u8; 16]) -> Node {
+        let word = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        Node {
+            tag: word(0),
+            ops: [word(4), word(8), word(12)],
+        }
+    }
+
     fn bytes(&self) -> [u8; 16] {
         let mut b = [0; 16];
         b[0..4].copy_from_slice(&self.tag.to_le_bytes());
@@ -238,7 +281,8 @@ impl Node {
 }
 
 /// What a node's term holds, worked out once when the node is made: whether
-/// a Core variable, a hole or a capture occurs in it, and its loose bound
+/// a Core variable, a hole, a capture or a variable in a scope of the
+/// kernel occurs in it, and its loose bound
 /// range, one more than the greatest index of a bound variable that no
 /// binder inside the term binds (0 for a closed term). Walks that change
 /// only variables, holes, captures or loose bound variables skip a subterm
@@ -251,7 +295,8 @@ impl Info {
     const HOLE: u32 = 1 << 30;
     const NOW: u32 = 1 << 29;
     const OTHER_CORE: u32 = 1 << 28;
-    const RANGE: u32 = (1 << 28) - 1;
+    const LOCAL: u32 = 1 << 27;
+    const RANGE: u32 = (1 << 27) - 1;
 
     /// Whether a Core variable occurs.
     pub fn has_var(self) -> bool {
@@ -264,6 +309,10 @@ impl Info {
     /// Whether a capture (`now`) occurs.
     pub fn has_now(self) -> bool {
         self.0 & Info::NOW != 0
+    }
+    /// Whether a variable in a scope of the kernel occurs (`tag::LOCAL`).
+    pub fn has_local(self) -> bool {
+        self.0 & Info::LOCAL != 0
     }
     /// Whether a node of Core occurs (a tag the kernel does not have): a
     /// term with none is a kernel term as it stands.
@@ -281,7 +330,7 @@ impl Info {
     pub fn may_hold(self, part: Info) -> bool {
         part.0 & !Info::RANGE & !self.0 == 0
     }
-    /// The loose bound range, capped at 2^28 - 1.
+    /// The loose bound range, capped at 2^27 - 1.
     pub fn loose(self) -> u32 {
         self.0 & Info::RANGE
     }
@@ -319,6 +368,7 @@ impl Info {
             tag::VAR => Info(Info::VAR),
             tag::HOLE => Info(Info::HOLE),
             tag::NOW => Info(Info::NOW),
+            tag::LOCAL | tag::LOCAL_LET => Info(Info::LOCAL),
             tag::APP => child(a).join(child(b)),
             tag::LAM | tag::PI => child(a).join(child(b).under()),
             tag::LET_E => child(a).join(child(b)).join(child(c).under()),
@@ -355,14 +405,43 @@ impl Info {
 /// and fields are those of `proof_kernel::Term`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
-    Sort { level: u32 },
-    Bound { index: u32 },
-    Constant { name: Sym, levels: List },
-    App { r#fn: Id, arg: Id },
-    Lam { domain: Id, body: Id },
-    Pi { domain: Id, body: Id },
-    LetE { r#type: Id, value: Id, body: Id },
-    Nat { value: Sym },
+    Sort {
+        level: u32,
+    },
+    Bound {
+        index: u32,
+    },
+    Constant {
+        name: Sym,
+        levels: List,
+    },
+    App {
+        r#fn: Id,
+        arg: Id,
+    },
+    Lam {
+        domain: Id,
+        body: Id,
+    },
+    Pi {
+        domain: Id,
+        body: Id,
+    },
+    LetE {
+        r#type: Id,
+        value: Id,
+        body: Id,
+    },
+    Nat {
+        value: Sym,
+    },
+    /// A variable in scope: its level, its type, and its value when a `let`
+    /// binds it (`tag::LOCAL`).
+    Local {
+        level: u32,
+        r#type: Id,
+        value: Option<Id>,
+    },
 }
 
 impl View {
@@ -381,6 +460,16 @@ impl View {
                 body,
             } => n(tag::LET_E, [r#type.0, value.0, body.0]),
             View::Nat { value } => n(tag::NAT, [value.0, 0, 0]),
+            View::Local {
+                level,
+                r#type,
+                value: None,
+            } => n(tag::LOCAL, [level, r#type.0, 0]),
+            View::Local {
+                level,
+                r#type,
+                value: Some(value),
+            } => n(tag::LOCAL_LET, [level, r#type.0, value.0]),
         }
     }
 
@@ -411,6 +500,11 @@ impl View {
                 body: Id(c),
             },
             tag::NAT => View::Nat { value: Sym(a) },
+            tag::LOCAL | tag::LOCAL_LET => View::Local {
+                level: a,
+                r#type: Id(b),
+                value: (n.tag == tag::LOCAL_LET).then_some(Id(c)),
+            },
             _ => return None,
         })
     }
@@ -542,11 +636,9 @@ impl Frozen {
         self.l.lists as u32
     }
     fn node(&self, i: u32) -> Node {
-        let at = self.l.node_data + 16 * i as usize;
-        Node {
-            tag: self.word(at),
-            ops: [self.word(at + 4), self.word(at + 8), self.word(at + 12)],
-        }
+        let at = self.start + self.l.node_data + 16 * i as usize;
+        let node = self.bytes[at..].first_chunk().expect("checked when read");
+        Node::from_bytes(node)
     }
     fn name_range(&self, i: u32) -> std::ops::Range<usize> {
         let end = self.word(self.l.name_ends + 4 * i as usize) as usize;
@@ -719,6 +811,9 @@ impl Frozen {
                     return Err("a node's operand is out of range".into());
                 }
             }
+            if matches!(n.tag, tag::LOCAL | tag::LOCAL_LET) {
+                return Err("a variable in scope is in the file".into());
+            }
             if n.tag == tag::NAT && !numeral(f.name(n.ops[0])) {
                 return Err("a numeral is not decimal digits".into());
             }
@@ -836,96 +931,62 @@ fn next_serial() -> u64 {
     NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// What a store may sit over: a frozen store read from a file, or a store
-/// sealed in memory (itself over a base, so stores layer: a library's file,
-/// a program's terms, one declaration's).
-trait Base: Send + Sync {
-    /// How many nodes, names and lists it holds, its own base's included.
-    fn counts(&self) -> (u32, u32, u32);
-    fn base_node(&self, i: u32) -> Node;
-    fn base_info(&self, i: u32) -> Info;
-    fn base_name(&self, i: u32) -> &str;
-    fn base_list(&self, i: u32) -> Vec<u32>;
-    fn base_find_node(&self, n: &Node) -> Option<u32>;
-    fn base_find_name(&self, s: &str) -> Option<u32>;
-    fn base_find_list(&self, items: &[u32]) -> Option<u32>;
-    /// Its lineage, bottom layer first.
-    fn base_lineage(&self, out: &mut Vec<Layer>);
+/// What a store sits over: a library's file, then stores sealed in memory
+/// (a program's terms, one declaration's), each over all before it.
+#[derive(Clone, Default)]
+struct Below {
+    file: Option<Arc<Frozen>>,
+    sealed: Vec<Arc<Store>>,
+    /// How many nodes, names and lists these hold.
+    counts: (u32, u32, u32),
 }
 
-impl Base for Frozen {
-    fn counts(&self) -> (u32, u32, u32) {
-        (self.len(), self.names(), self.lists())
-    }
-    fn base_node(&self, i: u32) -> Node {
-        self.node(i)
-    }
-    fn base_info(&self, i: u32) -> Info {
-        self.infos[i as usize]
-    }
-    fn base_name(&self, i: u32) -> &str {
-        self.name(i)
-    }
-    fn base_list(&self, i: u32) -> Vec<u32> {
-        self.list(i)
-    }
-    fn base_find_node(&self, n: &Node) -> Option<u32> {
-        self.find_node(n)
-    }
-    fn base_find_name(&self, s: &str) -> Option<u32> {
-        self.find_name(s)
-    }
-    fn base_find_list(&self, items: &[u32]) -> Option<u32> {
-        self.find_list(items)
-    }
-    fn base_lineage(&self, out: &mut Vec<Layer>) {
-        out.push(Layer {
-            serial: self.serial,
-            counts: self.counts(),
-        });
-    }
+/// Where the thing of a number is: at a place in a store sealed in memory, or
+/// in the file.
+enum At<'a> {
+    Sealed(&'a Store, usize),
+    File(&'a Frozen),
 }
 
-impl Base for Store {
-    fn counts(&self) -> (u32, u32, u32) {
-        (
-            self.counts.0 + self.nodes.len() as u32,
-            self.counts.1 + self.names.len() as u32,
-            self.counts.2 + self.lists.len() as u32,
-        )
+impl Below {
+    /// Where the `i`th of the things that `of` counts is, one of these.
+    fn at(&self, i: u32, of: impl Fn(&(u32, u32, u32)) -> u32) -> At<'_> {
+        for s in self.sealed.iter().rev() {
+            if let Some(i) = i.checked_sub(of(&s.below.counts)) {
+                return At::Sealed(s, i as usize);
+            }
+        }
+        At::File(self.file.as_ref().expect("an id of this store"))
     }
-    fn base_node(&self, i: u32) -> Node {
-        self.node(Id(i))
+
+    /// The node `n`. It is not under its parts, and nearly every node that a
+    /// program makes has a new one, so few are looked up in the file.
+    fn find_node(&self, n: &Node) -> Option<u32> {
+        let mut counts = self.counts;
+        for s in self.sealed.iter().rev() {
+            if !fits(n, counts) {
+                return None;
+            }
+            counts = s.below.counts;
+            if let Some(i) = s.index.get(&s.nodes, counts.0, n) {
+                return Some(i);
+            }
+        }
+        (self.file.as_ref().filter(|_| fits(n, counts)))?.find_node(n)
     }
-    fn base_info(&self, i: u32) -> Info {
-        self.info(Id(i))
+
+    fn find_name(&self, name: &str) -> Option<u32> {
+        let mut sealed = self.sealed.iter().rev();
+        sealed
+            .find_map(|s| s.name_index.get(name).copied())
+            .or_else(|| self.file.as_ref()?.find_name(name))
     }
-    fn base_name(&self, i: u32) -> &str {
-        self.name(Sym(i))
-    }
-    fn base_list(&self, i: u32) -> Vec<u32> {
-        self.items(List(i))
-    }
-    fn base_find_node(&self, n: &Node) -> Option<u32> {
-        self.base
-            .as_ref()
-            .and_then(|b| b.base_find_node(n))
-            .or_else(|| self.index.get(&self.nodes, self.counts.0, n))
-    }
-    fn base_find_name(&self, s: &str) -> Option<u32> {
-        self.base
-            .as_ref()
-            .and_then(|b| b.base_find_name(s))
-            .or_else(|| self.name_index.get(s).copied())
-    }
-    fn base_find_list(&self, items: &[u32]) -> Option<u32> {
-        self.base
-            .as_ref()
-            .and_then(|b| b.base_find_list(items))
-            .or_else(|| self.list_index.get(items).copied())
-    }
-    fn base_lineage(&self, out: &mut Vec<Layer>) {
-        self.lineage_into(out);
+
+    fn find_list(&self, items: &[u32]) -> Option<u32> {
+        let mut sealed = self.sealed.iter().rev();
+        sealed
+            .find_map(|s| s.list_index.get(items).copied())
+            .or_else(|| self.file.as_ref()?.find_list(items))
     }
 }
 
@@ -955,9 +1016,7 @@ impl Copying {
 pub struct Store {
     /// Which store this is ([`Layer`]).
     serial: u64,
-    base: Option<Arc<dyn Base>>,
-    /// The base's counts of nodes, names and lists.
-    counts: (u32, u32, u32),
+    below: Below,
     nodes: Vec<Node>,
     /// Each added node's [`Info`].
     infos: Vec<Info>,
@@ -972,8 +1031,7 @@ impl Default for Store {
     fn default() -> Store {
         Store {
             serial: next_serial(),
-            base: None,
-            counts: (0, 0, 0),
+            below: Below::default(),
             nodes: Vec::new(),
             infos: Vec::new(),
             index: NodeIndex::default(),
@@ -999,26 +1057,26 @@ impl Store {
 
     /// The layers of this store, bottom first, this store's own last.
     pub fn lineage(&self) -> Vec<Layer> {
-        let mut out = vec![];
-        self.lineage_into(&mut out);
-        out
-    }
-
-    fn lineage_into(&self, out: &mut Vec<Layer>) {
-        if let Some(b) = &self.base {
-            b.base_lineage(out);
-        }
-        out.push(Layer {
-            serial: self.serial,
-            counts: Base::counts(self),
+        let file = self.below.file.iter().map(|f| Layer {
+            serial: f.serial,
+            counts: (f.len(), f.names(), f.lists()),
         });
+        let sealed = self.below.sealed.iter().map(|s| &**s);
+        file.chain(sealed.chain([self]).map(|s| Layer {
+            serial: s.serial,
+            counts: s.counts(),
+        }))
+        .collect()
     }
 
     /// An empty store over the frozen store `base`.
     pub fn over(base: Arc<Frozen>) -> Store {
         Store {
-            counts: base.counts(),
-            base: Some(base),
+            below: Below {
+                counts: (base.len(), base.names(), base.lists()),
+                file: Some(base),
+                sealed: vec![],
+            },
             ..Store::default()
         }
     }
@@ -1026,9 +1084,11 @@ impl Store {
     /// An empty store over `base`, sealed: what `base` holds keeps its
     /// ids, and what this store adds is numbered after them.
     pub fn over_sealed(base: Arc<Store>) -> Store {
+        let mut below = base.below.clone();
+        below.counts = base.counts();
+        below.sealed.push(base);
         Store {
-            counts: Base::counts(&*base),
-            base: Some(base),
+            below,
             ..Store::default()
         }
     }
@@ -1038,15 +1098,13 @@ impl Store {
     /// offsets. Append them to the original store once all workers let go.
     /// A retained snapshot or a different parent leaves the layers intact.
     pub fn rejoin(&mut self, parent: Arc<Store>) -> bool {
-        let Some(base) = &self.base else { return false };
-        if !Arc::ptr_eq(base, &(parent.clone() as Arc<dyn Base>)) {
+        let Some(_) = (self.below.sealed).pop_if(|top| Arc::ptr_eq(top, &parent)) else {
             return false;
-        }
-        self.base = None;
+        };
         let mut original = match Arc::try_unwrap(parent) {
             Ok(store) => store,
             Err(shared) => {
-                self.base = Some(shared);
+                self.below.sealed.push(shared);
                 return false;
             }
         };
@@ -1055,20 +1113,26 @@ impl Store {
         original.infos.append(&mut self.infos);
         original.names.append(&mut self.names);
         original.lists.append(&mut self.lists);
-        (original.index).extend(&original.nodes, original.counts.0, before);
+        (original.index).extend(&original.nodes, original.below.counts.0, before);
         original.name_index.extend(self.name_index.drain());
         original.list_index.extend(self.list_index.drain());
         *self = original;
         true
     }
 
-    fn base_counts(&self) -> (u32, u32, u32) {
-        self.counts
+    /// How many nodes, names and lists it holds, those below it included.
+    fn counts(&self) -> (u32, u32, u32) {
+        let (nodes, names, lists) = self.below.counts;
+        (
+            nodes + self.nodes.len() as u32,
+            names + self.names.len() as u32,
+            lists + self.lists.len() as u32,
+        )
     }
 
-    /// How many nodes the store holds, with its base's.
+    /// How many nodes the store holds, those below it included.
     pub fn len(&self) -> u32 {
-        self.base_counts().0 + self.nodes.len() as u32
+        self.counts().0
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1077,45 +1141,49 @@ impl Store {
 
     /// The interned name `s`.
     pub fn sym(&mut self, s: &str) -> Sym {
-        if let Some(i) = self.base.as_ref().and_then(|b| b.base_find_name(s)) {
-            return Sym(i);
-        }
         if let Some(&i) = self.name_index.get(s) {
             return Sym(i);
         }
-        let i = self.base_counts().1 + self.names.len() as u32;
+        if let Some(i) = self.below.find_name(s) {
+            return Sym(i);
+        }
+        let (_, i, _) = self.counts();
         self.names.push(s.into());
         self.name_index.insert(s.into(), i);
         Sym(i)
     }
 
     pub fn name(&self, s: Sym) -> &str {
-        let (_, base, _) = self.base_counts();
-        match &self.base {
-            Some(b) if s.0 < base => b.base_name(s.0),
-            _ => &self.names[(s.0 - base) as usize],
+        if let Some(own) = s.0.checked_sub(self.below.counts.1) {
+            return &self.names[own as usize];
+        }
+        match self.below.at(s.0, |counts| counts.1) {
+            At::Sealed(store, i) => &store.names[i],
+            At::File(file) => file.name(s.0),
         }
     }
 
     /// The interned list `items`.
     pub fn list(&mut self, items: &[u32]) -> List {
-        if let Some(i) = self.base.as_ref().and_then(|b| b.base_find_list(items)) {
-            return List(i);
-        }
         if let Some(&i) = self.list_index.get(items) {
             return List(i);
         }
-        let i = self.base_counts().2 + self.lists.len() as u32;
+        if let Some(i) = self.below.find_list(items) {
+            return List(i);
+        }
+        let (_, _, i) = self.counts();
         self.lists.push(items.into());
         self.list_index.insert(items.into(), i);
         List(i)
     }
 
     pub fn items(&self, l: List) -> Vec<u32> {
-        let (_, _, base) = self.base_counts();
-        match &self.base {
-            Some(b) if l.0 < base => b.base_list(l.0),
-            _ => self.lists[(l.0 - base) as usize].to_vec(),
+        if let Some(own) = l.0.checked_sub(self.below.counts.2) {
+            return self.lists[own as usize].to_vec();
+        }
+        match self.below.at(l.0, |counts| counts.2) {
+            At::Sealed(store, i) => store.lists[i].to_vec(),
+            At::File(file) => file.list(l.0),
         }
     }
 
@@ -1128,46 +1196,15 @@ impl Store {
         self.mk_node(v.node())
     }
 
-    /// Whether `n`'s operands are of their kinds and in this store: what
-    /// [`Self::fits_table`] says without `items`. Nearly every node made is
-    /// one of the kernel's, and those are not worth a walk over the table.
-    fn fits(&self, n: &Node) -> bool {
-        let (_, names, lists) = Base::counts(self);
-        let (len, [a, b, c]) = (self.len(), n.ops);
-        match n.tag {
-            tag::APP | tag::LAM | tag::PI => a < len && b < len && c == 0,
-            tag::LET_E => a < len && b < len && c < len,
-            tag::CONSTANT => a < names && b < lists && c == 0,
-            tag::VAR | tag::NAT => a < names && b == 0 && c == 0,
-            _ => self.fits_table(n, false),
-        }
-    }
-
-    /// Whether `n`'s operands are of the kinds that [`ops`] gives and in this
-    /// store; for a list of ids, whether its items are, when `items` is set.
-    fn fits_table(&self, n: &Node, items: bool) -> bool {
-        let (len, names, lists) = Base::counts(self);
-        let Some(kinds) = ops(n.tag) else {
-            return false;
-        };
-        if n.tag == tag::CASES && n.ops[2] < lists && self.items(List(n.ops[2])).is_empty() {
-            return false;
-        }
-        kinds.iter().zip(n.ops).all(|(k, o)| match k {
-            Op::Id(s) => o < len && (!items || sort(self.node(Id(o)).tag) == Some(*s)),
-            Op::Sym => o < names,
-            Op::List => o < lists,
-            Op::Ids(s) => {
-                o < lists
-                    && (!items
-                        || self
-                            .items(List(o))
-                            .iter()
-                            .all(|&c| c < len && sort(self.node(Id(c)).tag) == Some(*s)))
-            }
-            Op::Bool => o <= 1,
-            Op::Unused => o == 0,
-            Op::Num => true,
+    /// Whether the nodes that `n` names are of the sorts that [`ops`] gives.
+    fn sorted(&self, n: &Node) -> bool {
+        let is = |id: u32, of: Sort| sort(self.node(Id(id)).tag) == Some(of);
+        ops(n.tag).is_some_and(|kinds| {
+            kinds.iter().zip(n.ops).all(|(k, o)| match k {
+                Op::Id(of) => is(o, *of),
+                Op::Ids(of) => self.items(List(o)).iter().all(|&id| is(id, *of)),
+                _ => true,
+            })
         })
     }
 
@@ -1178,19 +1215,20 @@ impl Store {
     /// # Panics
     /// When an operand is not of its kind or not in the store.
     pub fn mk_node(&mut self, n: Node) -> Id {
-        assert!(self.fits(&n), "a part of a term from another store");
-        debug_assert!(
-            self.fits_table(&n, true),
-            "a part of a term of the wrong sort"
+        let counts = self.counts();
+        assert!(fits(&n, counts), "a part of a term from another store");
+        assert!(
+            n.tag != tag::CASES || !self.items(List(n.ops[2])).is_empty(),
+            "a match without cases"
         );
-        let (base, _, _) = self.base_counts();
-        if let Some(i) = self.base.as_ref().and_then(|b| b.base_find_node(&n)) {
+        debug_assert!(self.sorted(&n), "a part of a term of the wrong sort");
+        if let Some(i) = self.below.find_node(&n) {
             return Id(i);
         }
-        if let Some(own) = self.index.get_or_add(&self.nodes, base, &n) {
+        if let Some(own) = self.index.get_or_add(&self.nodes, self.below.counts.0, &n) {
             return Id(own);
         }
-        let i = base + self.nodes.len() as u32;
+        let (i, _, _) = counts;
         let info = Info::of(&n, |c| self.info(Id(c)), |o| self.items(List(o)));
         self.nodes.push(n);
         self.infos.push(info);
@@ -1212,19 +1250,23 @@ impl Store {
 
     /// What the term `id` holds.
     pub fn info(&self, id: Id) -> Info {
-        let (base, _, _) = self.base_counts();
-        match &self.base {
-            Some(b) if id.0 < base => b.base_info(id.0),
-            _ => self.infos[(id.0 - base) as usize],
+        if let Some(own) = id.0.checked_sub(self.below.counts.0) {
+            return self.infos[own as usize];
+        }
+        match self.below.at(id.0, |counts| counts.0) {
+            At::Sealed(store, i) => store.infos[i],
+            At::File(file) => file.infos[id.0 as usize],
         }
     }
 
     /// The node of `id`.
     pub fn node(&self, id: Id) -> Node {
-        let (base, _, _) = self.base_counts();
-        match &self.base {
-            Some(b) if id.0 < base => b.base_node(id.0),
-            _ => self.nodes[(id.0 - base) as usize],
+        if let Some(own) = id.0.checked_sub(self.below.counts.0) {
+            return self.nodes[own as usize];
+        }
+        match self.below.at(id.0, |counts| counts.0) {
+            At::Sealed(store, i) => store.nodes[i],
+            At::File(file) => file.node(id.0),
         }
     }
 
@@ -1382,8 +1424,8 @@ impl Store {
     /// the same ids: a store read from a file that was written over
     /// `other`, standing in for it.
     pub fn extends(&self, other: &Store) -> bool {
-        let (nodes, names, lists) = Base::counts(other);
-        let (mine, my_names, my_lists) = Base::counts(self);
+        let (nodes, names, lists) = other.counts();
+        let (mine, my_names, my_lists) = self.counts();
         nodes <= mine
             && names <= my_names
             && lists <= my_lists
@@ -1441,15 +1483,11 @@ impl Store {
     /// The stored form of the whole store, its base's terms included, at
     /// their ids. The same store gives the same bytes.
     pub fn write(&self) -> Vec<u8> {
-        let (base, names, lists) = self.base_counts();
+        let (nodes, names, lists) = self.counts();
         let name_of = |i: u32| self.name(Sym(i)).as_bytes().to_vec();
-        let all_names: Vec<Vec<u8>> = (0..names + self.names.len() as u32).map(name_of).collect();
-        let all_lists: Vec<Vec<u32>> = (0..lists + self.lists.len() as u32)
-            .map(|i| self.items(List(i)))
-            .collect();
-        let all_nodes: Vec<Node> = (0..base + self.nodes.len() as u32)
-            .map(|i| self.node(Id(i)))
-            .collect();
+        let all_names: Vec<Vec<u8>> = (0..names).map(name_of).collect();
+        let all_lists: Vec<Vec<u32>> = (0..lists).map(|i| self.items(List(i))).collect();
+        let all_nodes: Vec<Node> = (0..nodes).map(|i| self.node(Id(i))).collect();
         let name_bytes: usize = all_names.iter().map(Vec::len).sum();
         let list_items: usize = all_lists.iter().map(Vec::len).sum();
         let bits = [
@@ -1553,23 +1591,15 @@ mod tests {
     /// both sides of each count.
     #[test]
     fn operands_are_checked_as_the_table_says() {
-        let mut below = Store::new();
-        let nat = below.constant("Nat", &[1]);
-        below.app(nat, nat);
-        let mut st = Store::over_sealed(Arc::new(below));
-        let x = st.constant("x", &[1, 2]);
-        st.lam(x, x);
-        let (nodes, names, lists) = Base::counts(&st);
-        let counts = [nodes, names, lists];
-        let mut tried: Vec<u32> = counts.iter().flat_map(|&n| [n - 1, n]).collect();
-        tried.extend([0, 1, u32::MAX]);
+        let counts = (5, 7, 9);
+        let tried = [0, 1, 4, 5, 6, 7, 8, 9, u32::MAX];
         for tag in 0..=u32::from(u8::MAX) {
-            for &a in &tried {
-                for &b in &tried {
-                    for &c in &tried {
+            for a in tried {
+                for b in tried {
+                    for c in tried {
                         let ops = [a, b, c];
                         let n = Node { tag, ops };
-                        assert_eq!(st.fits(&n), st.fits_table(&n, false), "{n:?}");
+                        assert_eq!(fits(&n, counts), fits_table(&n, counts), "{n:?}");
                     }
                 }
             }
@@ -1781,12 +1811,12 @@ mod tests {
         let (la, lb) = (a.lineage(), b.lineage());
         assert_eq!(la.len(), 2);
         // two declarations over one library share the library's ids only
-        assert_eq!(kept(&la, &lb), Base::counts(&*lib));
+        assert_eq!(kept(&la, &lb), lib.counts());
         assert!(!keeps_all(&la, &lb) && keeps_all(&lib.lineage(), &lb));
         // the same store, grown, keeps all it has
         let before = a.lineage();
         a.nat("4");
-        assert_eq!(kept(&before, &a.lineage()), Base::counts(&a));
+        assert_eq!(kept(&before, &a.lineage()), a.counts());
         assert!(keeps_all(&before, &a.lineage()));
         // a library that grew after a declaration over it was let go keeps
         // only what the declaration saw of it
@@ -1806,7 +1836,7 @@ mod tests {
         }];
         assert_eq!(kept(&seen, &grown), (5, 5, 5));
         assert!(!keeps_all(&seen, &grown) && keeps_all(&[], &grown));
-        assert_eq!(kept(&a.lineage(), &a.lineage()), Base::counts(&a));
+        assert_eq!(kept(&a.lineage(), &a.lineage()), a.counts());
         // unrelated stores share nothing
         assert_eq!(kept(&Store::new().lineage(), &la), (0, 0, 0));
     }
