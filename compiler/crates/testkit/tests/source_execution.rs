@@ -212,7 +212,7 @@ use std::alloc::Allocator;
 use std::arena::{Arena, ArenaKey};
 use std::perm::Heap;
 
-fn lend_and_return<k: ArenaKey, j: ArenaKey>(one: &mut Arena<k>, two: &mut Arena<j>)
+fn lend_and_return<k: ArenaKey, j: ArenaKey>(one: &mut Arena<k, Malloc>, two: &mut Arena<j, Malloc>)
     needs(&Heap)
 {
     let power: @(is_pow2(4)) = pow2_is_pow2(2);
@@ -301,7 +301,7 @@ fn a_live_vec_cannot_be_retyped_as_empty() {
 use foundation::logical::List;
 use std::vec::Vec;
 
-fn reject(v: Vec<u32>) -> Vec<f32>
+fn reject(v: Vec<u32, Malloc>) -> Vec<f32, Malloc>
     needs(live: @(matches!(Vec::elems(snap!(v)), List::Cons(_, _))))
 {
     v.retype_empty<f32>()
@@ -334,8 +334,8 @@ use foundation::mem::{layout_size, layout_align};
 use std::boxed::Box;
 
 fn rebox<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
-    b: Box<Ticket<S, K, U, L, x, y>>
-) -> (r: Box<LiveWord<S, K, U, L, x, y>>)
+    b: Box<Ticket<S, K, U, L, x, y>, Malloc>
+) -> (r: Box<LiveWord<S, K, U, L, x, y>, Malloc>)
     needs(
         valid: @(Box::value(snap!(b)).bits.as_nat() !== 0),
         @(layout_size<Ticket<S, K, U, L, x, y>>() === layout_size<LiveWord<S, K, U, L, x, y>>()),
@@ -434,6 +434,11 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
     assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
 }
 
+#[test]
+fn several_places_are_passed_as_one_argument() {
+    assert_source_returns_42(include_str!("source-runs/places-as-one-argument.prvb"));
+}
+
 /// What a fact fixes a run-time number to is read into products and
 /// predicates, as it is for a logical variable.
 #[test]
@@ -481,6 +486,21 @@ fn main() -> u32 {{ 42 }}"
     };
     borrowed("i !== j").unwrap();
     assert!(borrowed("i <= j").is_err());
+}
+
+/// The length of an array of copies is its type's: nothing counts them.
+#[test]
+fn a_slice_of_a_large_array_has_a_known_length() {
+    assert_source_returns_42(include_str!("source-runs/large-array-slices.prvb"));
+    assert_eq!(
+        first_code("fn main() -> u32 { let a = [42u32; 100000]; let s = &a[..]; s[100000] }"),
+        "P0312"
+    );
+}
+
+#[test]
+fn small_values_arrive_whole_in_calls_and_results() {
+    assert_source_returns_42(include_str!("source-runs/small-values.prvb"));
 }
 
 #[test]
@@ -734,6 +754,13 @@ fn erase_concrete_and_recursive_trait_evidence() {
 #[test]
 fn a_measured_logic_fn_opens_at_run_time_values() {
     assert_source_returns_42(include_str!("source-runs/unfold-measured-at-places.prvb"));
+}
+
+/// A logic fn with a measure may match on the value it measures, and its
+/// equation is proved through the `match` (`logic.fn.total`).
+#[test]
+fn a_measured_logic_fn_matches_on_its_measured_value() {
+    assert_source_returns_42(include_str!("source-runs/match-on-measured-value.prvb"));
 }
 
 #[test]
@@ -1278,6 +1305,11 @@ fn array_fills_store_the_value_in_every_element() {
 }
 
 #[test]
+fn a_loop_keeps_the_fact_about_the_elements_it_has_written() {
+    assert_source_returns_42(include_str!("source-runs/filled-prefix.prvb"));
+}
+
+#[test]
 fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
     assert_source_returns_42(include_str!("source-runs/many-element-writes.prvb"));
 }
@@ -1346,6 +1378,39 @@ fn an_assert_form_stops_the_program_unless_its_condition_holds() {
         let failing = source.replace(call, failing);
         assert_ne!(failing, source);
         source::compare(&failing, "aborts", false);
+    }
+}
+
+/// The contract of a generic function speaks of the value that its caller's
+/// facts speak of, at each type (`logic.hole.fact`).
+#[test]
+fn a_fact_on_a_written_field_is_about_the_value_written() {
+    assert_source_returns_42(include_str!("source-runs/fact-on-a-written-field.prvb"));
+}
+
+#[test]
+fn a_generic_contract_is_about_the_callers_value() {
+    assert_source_returns_42(include_str!("source-runs/generic-contract-at-a-type.prvb"));
+}
+
+/// What such a contract needs is still to be proved of that very value.
+#[test]
+fn a_generic_contract_is_about_no_other_value() {
+    const NEEDS: &str = "enum Slot<R> { Empty, Held(R, u32) }\n\
+        fn some<R>(o: &Option<R>) needs(@(matches!(o, Option::Some(_)))) { }\n\
+        fn both<R>(a: &Option<R>, b: &Option<R>) \
+        needs(@(matches!(a, Option::Some(_)) && matches!(b, Option::Some(_)))) { }\n\
+        fn large<R>(s: &Slot<R>) needs(@(matches!(s, Slot::Held(_, n) if n > 3))) { }\n";
+    for call in [
+        "fn f(o: &Option<u32>) needs(@(o === Option::None)) { some(&o); }",
+        "fn f(o: &Option<u32>, p: &Option<u32>, i: u32) needs(@(o === Option::Some(i))) { some(&p); }",
+        "fn f(o: &Option<u32>, p: &Option<u32>, i: u32) needs(@(o === Option::Some(i))) { both(&o, &p); }",
+        "fn f(s: &Slot<bool>, b: bool, n: u32) needs(@(s === Slot::Held(b, n)), @(n > 2)) { large(&s); }",
+    ] {
+        let source = format!("{NEEDS}{call}");
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{call}: {}", error.rendered);
     }
 }
 

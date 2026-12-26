@@ -19,7 +19,7 @@ pub(super) fn none_reserved(functions: &Functions, p: &Program) -> Chk<()> {
     for d in &p.structs {
         check(&d.name, |f| {
             type_params(&d.type_params, f);
-            d.indices.iter().for_each(|x| f(x));
+            typed(&d.indices, f);
         })?;
     }
     for d in &p.enums {

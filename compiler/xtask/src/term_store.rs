@@ -47,11 +47,11 @@ impl Lean {
 fn terms_of(r: &Request) -> Vec<Term> {
     let mut out = vec![];
     for i in &r.inductives {
-        out.push(i.r#type.clone());
-        out.extend(i.ctors.iter().map(|c| c.r#type.clone()));
+        out.push((*i.r#type).clone());
+        out.extend(i.ctors.iter().map(|c| (*c.r#type).clone()));
     }
     for d in &r.definitions {
-        out.push(d.r#type.clone());
+        out.push((*d.r#type).clone());
         out.push((*d.value).clone());
     }
     out.push(r.term.clone());

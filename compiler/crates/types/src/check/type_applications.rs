@@ -139,6 +139,10 @@ impl Fcx<'_, '_> {
                 goals[i].receiver,
                 self.cx.reader.item(goals[i].interface).name.clone(),
             ),
+            Failure::Endless(i) => {
+                self.endless_requirement(&goals[i], span);
+                return;
+            }
             Failure::TypeArgument(i) => {
                 let shown = self.show(actual[i]);
                 self.report(Diagnostic::new(

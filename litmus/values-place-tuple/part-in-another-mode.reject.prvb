@@ -1,0 +1,11 @@
+//~ question: Can a part be passed by `&` or by value where the tuple is taken by `&mut`?
+//~ spec: values.place.tuple, values.modes.call-site
+
+fn set(p: &mut (u32, u32)) { p.0 = 1u32; }
+
+fn main() {
+    let mut a = 0u32;
+    let mut b = 0u32;
+    set((&mut a, &b)); //~ error[P0202]: the second part is passed by `&`
+    set((&mut a, b)); //~ error[P0202]: the second part is passed by value
+}
