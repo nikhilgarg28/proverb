@@ -545,6 +545,11 @@ impl c::check::Search for ProofSearch {
             Ok(p) => return Ok(p),
             Err(why) => why,
         };
+        if !super::holes::is_written(id)
+            && let Some(p) = by_laws(self.plans(), kernel, st, &l, a)
+        {
+            return Ok(p);
+        }
         if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, &l, a)) {
             return Err(Some(Why::Note(UNREPRESENTED.into())));
         }
@@ -801,12 +806,45 @@ fn proof(
     }
     let goal = prop(goal);
     // what the search proposes is checked before it is taken
-    let p = search.solution(id, hole, k, st, l, &goal)?;
+    let p = match search.solution(id, hole, k, st, l, &goal) {
+        Ok(p) => p,
+        // a written proof and a strategy are not to be replaced
+        Err(why)
+            if super::holes::is_written(id) || matches!(st.tm_view(hole), View::App { .. }) =>
+        {
+            return Err(why);
+        }
+        Err(why) => by_laws(search.plans(), k, st, l, &goal).ok_or(why)?,
+    };
     if !has_type(k, st, l, p, &goal) {
         return Err(None);
     }
     fills.push((id, p));
     Ok(())
+}
+
+/// The search's proof of `goal` with the laws of each `==` that it or a fact
+/// in scope is about (`logic.hole.laws`). Asked only where the facts alone
+/// give no proof, so that a goal they prove costs nothing more.
+fn by_laws(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::LogicalTy,
+) -> Option<Tm> {
+    let mut laws = vec![];
+    for (x, a) in l {
+        laws.extend(super::laws::entries(k, st, x, a));
+    }
+    laws.extend(super::laws::concrete_entries(k, st, l, prop_of(goal)?));
+    if laws.is_empty() {
+        return None;
+    }
+    let named = laws.iter().map(|(x, p, _)| (x.clone(), prop(*p)));
+    let l: Vec<_> = l.iter().cloned().chain(named).collect();
+    let proof = check(plans, k, st, &l, goal, &mut None)?;
+    super::term::lets(st, proof, &laws)
 }
 
 /// The newest fact in `l` whose type converts to `a`.
@@ -3862,6 +3900,15 @@ fn rewrite_within(
         else {
             continue;
         };
+        // The goal may hold a proof about `t`, such as the range of a length
+        // (`s[1..]` ends at `s.len()`): of `v` that would prove nothing.
+        let about = abstract_term(st, goal, t, 0)?;
+        let motive = mk::lam(st, ty, about);
+        let sort = mk::sort(st, 0);
+        let family = mk::pi(st, ty, sort);
+        if !has_type(k, st, l, motive, &prop(family)) {
+            continue;
+        }
         // Along a value that no equation in scope rewrites (a constructor
         // at type variables, a numeral), any derivation of the goal: `t`
         // leaves it and nothing rewritable enters, so a chain of rewrites
