@@ -8196,6 +8196,7 @@ pub struct FillingSession<'lib, S> {
     session: Session,
     search: S,
     library: Option<&'lib super::kernel::LibraryKernel>,
+    elaborated: Option<CheckedLogicEnv>,
 }
 
 impl<'lib, S: Search> FillingSession<'lib, S> {
@@ -8204,7 +8205,15 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             session: Session::default(),
             search,
             library,
+            elaborated: None,
         }
+    }
+
+    /// The logic that elaborating the next revision left
+    /// ([`super::kernel::Admission::logic`]). What it has checked is not
+    /// checked again, if the program declares the same.
+    pub fn start_from(&mut self, logic: Option<CheckedLogicEnv>) {
+        self.elaborated = logic;
     }
 
     /// Supply the unfilled revision each time. On success, write both
@@ -8225,6 +8234,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         p: &mut Program,
         threads: usize,
     ) -> Chk<(usize, FunctionPositions)> {
+        let mut logic = self.elaborated.take();
         let (fills, directory) = check_program_bodies(
             st,
             p,
@@ -8232,7 +8242,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             self.library,
             threads,
             Some(&mut self.session),
-            None,
+            logic.is_some().then_some(&mut logic),
         )?;
         let session = &mut self.session;
         // The other bodies are those of the last revision, filled in.
@@ -9262,7 +9272,8 @@ impl Session {
 
         let mut reads = Dependencies::default();
         let count = jobs.len();
-        let fills = match check_local(st, k, &impls, jobs, search, threads, Some(&mut reads)) {
+        let fills = match check_local(st, k, 0..0, &impls, jobs, search, threads, Some(&mut reads))
+        {
             Ok(fills) => fills,
             Err(e) => return Some(Err(e)),
         };
@@ -9424,7 +9435,7 @@ fn check_program_bodies(
         jobs: mut bodies,
     } = function_bodies(p, base)?;
     names::none_reserved(&functions, p, base, threads)?;
-    super::consts::consts_ok(&functions, st, p, base)?;
+    super::consts::consts_ok(&functions, st, p, base, threads)?;
     let given = p;
     let p = &*super::any::prepare_types(
         &functions,
@@ -9471,12 +9482,17 @@ fn check_program_bodies(
         super::kernel::admit_prefix(st, p, l.assumed()).map_err(unadmitted)?;
     }
     let retained = retained.or(left.map(|l| (l, pinned)));
-    let (k, logic) = Kernel::new_over(st, p, library, retained, functions);
+    let (k, mut logic) = Kernel::new_over(st, p, library, retained, functions);
+    if old.is_none() {
+        // None of it is a revision that this session checked.
+        logic.count = pinned;
+        logic.exact = false;
+    }
     let admission_reused = logic.exact;
     if let Some(e) = k.admission_error() {
         return Err(unadmitted(e));
     }
-    super::snaps::checked(&k, st, p, base.map_or(0, |lib| lib.snaps.len()))?;
+    let snaps = base.map_or(0, |lib| lib.snaps.len())..p.snaps.len();
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
     let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
@@ -9498,25 +9514,38 @@ fn check_program_bodies(
         Some((delta, declarations, graph))
     });
     let declarations_reused = changes.as_ref().is_some_and(|(_, reuse, _)| *reuse);
-    let primitives = if declarations_reused {
-        0
-    } else {
-        declaration_checks(&k, st, library)?
-    };
     let erased_graph_reused = changes.as_ref().is_some_and(|(_, _, graph)| *graph);
-    if !erased_graph_reused {
-        let erased_bodies: Vec<_> = bodies
-            .iter()
-            .filter(|b| b.sig.erased)
-            .map(|b| (b.name, b.body.read()))
-            .collect();
-        erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
-    }
+    let mut declarations = || {
+        let primitives = match declarations_reused {
+            true => 0,
+            false => declaration_checks(&k, st, library)?,
+        };
+        if !erased_graph_reused {
+            let erased_bodies: Vec<_> = bodies
+                .iter()
+                .filter(|b| b.sig.erased)
+                .map(|b| (b.name, b.body.read()))
+                .collect();
+            erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
+        }
+        if !declarations_reused {
+            traits_ok(&k, st, base)?;
+        }
+        Ok(primitives)
+    };
+    // The snapshot types are checked beside the bodies. Where one is
+    // wrong, that is the first error all the same.
+    let primitives = match declarations() {
+        Ok(primitives) => primitives,
+        Err(e) => {
+            super::snaps::checked(&k, st, p, snaps)?;
+            return Err(e);
+        }
+    };
     // Implementation checking reads signatures, witnesses and the
     // pinned library prefix. Preserve its position after cycle diagnostics.
     let mut impls = vec![];
     if !declarations_reused {
-        traits_ok(&k, st, base)?;
         impls = p
             .impls
             .iter()
@@ -9560,7 +9589,16 @@ fn check_program_bodies(
                 }
             }
         }
-        let mut fills = check_local(st, k, &impls, bodies, search, threads, Some(&mut reads))?;
+        let mut fills = check_local(
+            st,
+            k,
+            snaps,
+            &impls,
+            bodies,
+            search,
+            threads,
+            Some(&mut reads),
+        )?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some((old, delta)) = previous {
@@ -9661,7 +9699,7 @@ fn check_program_bodies(
         fills.append(&mut replay);
         return Ok((fills, directory));
     }
-    check_local(st, k, &impls, bodies, search, threads, None).map(|fills| (fills, directory))
+    check_local(st, k, snaps, &impls, bodies, search, threads, None).map(|fills| (fills, directory))
 }
 
 // Only the outer scheduled check owns the signature log. A search may
@@ -9683,12 +9721,15 @@ fn check_job(
     Ok(result)
 }
 
-/// Check the implementations, then the bodies. All of them are
-/// independent jobs of one pass, so that no worker waits between the two.
-/// The first error is that of the earliest job.
+/// Check the snapshot types at these positions, the implementations, then
+/// the bodies. All of them are independent jobs of one pass, so that no
+/// worker waits between two of these. The first error is that of the
+/// earliest job.
+#[allow(clippy::too_many_arguments)]
 fn check_local(
     st: &mut Store,
     mut k: Kernel<'_>,
+    snaps: std::ops::Range<usize>,
     impls: &[&super::Impl],
     bodies: Vec<Body<'_>>,
     search: Option<&dyn Search>,
@@ -9704,7 +9745,8 @@ fn check_local(
         }
     };
     let mut out = vec![];
-    let first = impls.len();
+    let program = k.program;
+    let first = snaps.len() + impls.len();
     if proverb_work::workers(threads) > 1
         && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1
     {
@@ -9716,6 +9758,7 @@ fn check_local(
         jobs.retain(|b| !b.checked);
         let jobs = &jobs;
         let shared = &parent;
+        let (own_snaps, snaps) = (snaps.len(), snaps.start);
         // Each worker copies the admitted logic once. Its cached
         // judgments and telescope never leave its own term store.
         let logic = k.shared();
@@ -9736,8 +9779,13 @@ fn check_local(
                         let mut local = Store::over_sealed(shared.clone());
                         let Some(i) = i.checked_sub(first) else {
                             kernel.rescope(vec![]);
-                            kernel.checking(impl_owner(impls[i]));
-                            impl_ok(&kernel, &mut local, impls[i])?;
+                            if let Some(i) = i.checked_sub(own_snaps) {
+                                kernel.checking(impl_owner(impls[i]));
+                                impl_ok(&kernel, &mut local, impls[i])?;
+                            } else {
+                                let i = snaps + i;
+                                super::snaps::row_ok(&kernel, &mut local, program, i)?;
+                            }
                             // Only bodies record what they read.
                             kernel.take_reads();
                             return Ok(None);
@@ -9789,6 +9837,7 @@ fn check_local(
         result?;
         return Ok(out);
     }
+    super::snaps::checked(&k, st, program, snaps)?;
     for i in impls {
         k.checking(impl_owner(i));
         impl_ok(&k, st, i)?;

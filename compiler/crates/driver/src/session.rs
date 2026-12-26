@@ -320,6 +320,7 @@ impl Target {
             session: LiveSession::with_search(FactSearch, self.library.kernel.as_deref()),
             unused: Default::default(),
         });
+        live.session.start_from(input.logic.take());
         let result = timings.measure("chapter13-check", || {
             live.session.check_and_fill(st, program, threads)
         });

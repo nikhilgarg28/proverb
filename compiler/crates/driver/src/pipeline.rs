@@ -126,6 +126,8 @@ pub struct Chapter13 {
     /// The program after the toolchain's checked standard library (and
     /// the prelude).
     pub program: proverb_core::chapter13::Program,
+    /// Its logic as elaboration admitted it, for the checker to start from.
+    pub logic: Option<proverb_core::proof_kernel::CheckedLogicEnv>,
     pub source: Chapter13Source,
 }
 #[derive(Default)]
@@ -1543,7 +1545,7 @@ pub fn load_in(
         .map_err(OverrideError::Source),
         None => chapter13_override(st, &resolved, &checked).map(|(mut p, origins)| {
             let _ = proverb_elab::entry::add(&mut p, 0, &mut host);
-            (p, origins.into())
+            (p, origins.into(), None)
         }),
     });
     let elaborated = match elaborated {
@@ -1592,13 +1594,18 @@ pub fn load_in(
                 let _ = proverb_elab::entry::add(program, library.program.fns.len(), &mut host);
                 live.place(&library.program, program, origins);
             }
-            if elaborated != reference.map(|(p, o)| (p, o.into())) {
+            let same = match (&elaborated, &reference) {
+                (Ok((p, o, _)), Ok((q, r))) => p == q && o.iter().eq(r),
+                (Err(a), Err(b)) => a == b,
+                _ => false,
+            };
+            if !same {
                 return Err(Failure::mismatch("elaboration"));
             }
             Ok(())
         })?;
     }
-    let (program, mut origins) = elaborated.map_err(|stop| {
+    let (program, mut origins, logic) = elaborated.map_err(|stop| {
         match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
             Ok((file, d)) => {
                 report(&resolved.world.files, [(file as usize, &d)], options.json);
@@ -1686,6 +1693,7 @@ pub fn load_in(
             target: options.target,
             store: terms.take().unwrap(),
             program,
+            logic,
             source: Chapter13Source {
                 trust_origins,
                 headers,

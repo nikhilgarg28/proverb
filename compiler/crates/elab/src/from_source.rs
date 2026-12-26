@@ -418,7 +418,7 @@ pub fn chapter13_override(
     // Only the just-checked declarations, with fewer reductions, are
     // admitted as the prefix. No override gets persisted as a sysroot.
     let prefix = c::kernel::LibraryKernel::admit(st, &exported).map_err(|e| internal(e.why))?;
-    let (mut linked, client) = elaborate_client(
+    let (mut linked, client, _) = elaborate_client(
         st,
         own,
         Some(&checked.sigs.identities),
@@ -492,7 +492,7 @@ pub fn chapter13_program_after(
     std_env: &Env,
     library: &c::Program,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    elaborate_client(
+    let (program, origins, _) = elaborate_client(
         st,
         own_trees(resolved, checked)?,
         Some(&checked.sigs.identities),
@@ -500,7 +500,8 @@ pub fn chapter13_program_after(
         library.into(),
         1,
         None,
-    )
+    )?;
+    Ok((program, origins))
 }
 
 /// Elaborate independent declarations against the same immutable environment.
@@ -513,7 +514,7 @@ pub fn chapter13_program_parallel<'b>(
     threads: usize,
     cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let (program, origins) = chapter13_revision(
+    let (program, origins, _) = chapter13_revision(
         st,
         resolved,
         checked,
@@ -529,7 +530,8 @@ pub fn chapter13_program_parallel<'b>(
 /// Elaborate a program and add its host entries (`entry`), which have no
 /// origins. Where the host refuses one, the caller will reject the program,
 /// and the session keeps none of it. The client pages are shared with the
-/// next live revision.
+/// next live revision. The checker can start from the admitted logic
+/// ([`c::check::FillingSession::start_from`]), which an edit in place has not.
 #[allow(clippy::too_many_arguments)]
 pub fn chapter13_revision<'b>(
     st: &mut Store,
@@ -540,7 +542,7 @@ pub fn chapter13_revision<'b>(
     threads: usize,
     mut cache: Option<&mut crate::from_typed::ElaborationCache>,
     host: &mut crate::entry::Host<'_>,
-) -> Result<(c::Program, proverb_core::layered::LayeredVec<FnOrigins>), Stop> {
+) -> Result<Revision, Stop> {
     let checked = checked.into();
     let library = library.into();
     let base = library.program;
@@ -552,13 +554,14 @@ pub fn chapter13_revision<'b>(
                 st, resolved, checked, std_env, base, threads, live, host, &output,
             );
         }
-        return output.map_err(elaboration_stop);
+        let (program, origins) = output.map_err(elaboration_stop)?;
+        return Ok((program, origins, None));
     }
     let version = checked.export_version();
     let (checked, replay) = checked.consume(cache.as_deref_mut());
     let identities = checked.sigs.identities.clone();
     let own = collect_trees(typed_out::into_shared(resolved, checked))?;
-    let (mut program, mut origins) = elaborate_client(
+    let (mut program, mut origins, logic) = elaborate_client(
         st,
         own,
         Some(&identities),
@@ -575,8 +578,15 @@ pub fn chapter13_revision<'b>(
     if let Some((live, entries)) = cache.zip(entries) {
         live.retain_assembly(version, base, &mut program, &mut origins, entries);
     }
-    Ok((program, origins))
+    Ok((program, origins, logic))
 }
+
+/// A program, where its functions come from, and its admitted logic.
+pub type Revision = (
+    c::Program,
+    proverb_core::layered::LayeredVec<FnOrigins>,
+    Option<CheckedLogicEnv>,
+);
 
 type Revised = Result<
     (c::Program, proverb_core::layered::LayeredVec<FnOrigins>),
@@ -605,7 +615,7 @@ fn assert_replaced(
     let env = std_env.clone().source(&own).with_inputs(st, &own, threads);
     let whole = after_with_workers(st, &env, &own, library, threads, Some(&identities), None);
     match (whole, output) {
-        (Ok((mut program, origins)), Ok(edited)) => {
+        (Ok((mut program, origins, _)), Ok(edited)) => {
             let _ = crate::entry::add(&mut program, library.fns.len(), host);
             live.assert_revision(&env, library, program, origins, edited);
         }
@@ -622,7 +632,7 @@ fn elaborate_client(
     library: c::kernel::Base<'_>,
     threads: usize,
     cache: Option<crate::from_typed::Replay<'_>>,
-) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
+) -> Result<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>), Stop> {
     if let Some(mut replay) = cache {
         let env = replay.environment(st, std_env, &own, threads);
         return after_with_workers(st, &env, &own, library, threads, identities, Some(replay))
@@ -1149,6 +1159,20 @@ mod tests {
         }
     }
 
+    /// The program of `own` after the prelude, without its logic.
+    fn elaborated(
+        st: &mut Store,
+        env: &Env,
+        own: &[proverb_typed::TypedDecl],
+        threads: usize,
+        ids: Option<&proverb_types::identity::Identities>,
+        cache: Option<crate::from_typed::Replay<'_>>,
+    ) -> (c::Program, Vec<FnOrigins>) {
+        let made = after_with_workers(st, env, own, c::prelude(), threads, ids, cache);
+        let (program, origins, _) = made.unwrap();
+        (program, origins)
+    }
+
     #[test]
     fn retained_declarations_match_clean_elaboration_in_source_order() {
         use crate::from_typed::ElaborationCache;
@@ -1175,16 +1199,7 @@ mod tests {
             let key = ids
                 .of(proverb_resolve::FileId(last.file), last.node.0)
                 .unwrap();
-            let actual = after_with_workers(
-                st,
-                &env,
-                &own,
-                c::prelude(),
-                3,
-                Some(ids),
-                Some((&mut cache).into()),
-            )
-            .unwrap();
+            let actual = elaborated(st, &env, &own, 3, Some(ids), Some((&mut cache).into()));
             assert_eq!(cache.counts(), (own.len() - misses, misses));
             assert_eq!(actual.1.last().unwrap().identity, Some(key));
             if misses == 0 {
@@ -1193,8 +1208,7 @@ mod tests {
             // The single-threaded control has no cache, but must receive
             // the same source identities and term arena.
             // Compare both the program and every published origin.
-            let clean =
-                after_with_workers(st, &env, &own, c::prelude(), 1, Some(ids), None).unwrap();
+            let clean = elaborated(st, &env, &own, 1, Some(ids), None);
             assert_eq!(actual, clean);
         };
         run(&mut st, [1; 5], false, 64, 5);
@@ -1240,17 +1254,8 @@ mod tests {
             let own = own_trees(&resolved, &checked).unwrap();
             let env = Env::empty(64).source(&own).with(st, &own);
             let ids = Some(checked.sigs.identities.as_ref());
-            let live = after_with_workers(
-                st,
-                &env,
-                &own,
-                c::prelude(),
-                3,
-                ids,
-                Some((&mut cache).into()),
-            )
-            .unwrap();
-            let fresh = after_with_workers(st, &env, &own, c::prelude(), 1, ids, None).unwrap();
+            let live = elaborated(st, &env, &own, 3, ids, Some((&mut cache).into()));
+            let fresh = elaborated(st, &env, &own, 1, ids, None);
             assert_eq!(live, fresh);
             assert_eq!(cache.counts(), (4 - misses, misses), "{post}");
             let (mut program, mut control) = (live.0, fresh.0);
@@ -1316,17 +1321,8 @@ mod tests {
             let own = own_trees(&resolved, &checked).unwrap();
             let env = Env::empty(64).source(&own).with(st, &own);
             let ids = Some(checked.sigs.identities.as_ref());
-            let live = after_with_workers(
-                st,
-                &env,
-                &own,
-                c::prelude(),
-                workers,
-                ids,
-                Some((&mut cache).into()),
-            )
-            .unwrap();
-            let fresh = after_with_workers(st, &env, &own, c::prelude(), 1, ids, None).unwrap();
+            let live = elaborated(st, &env, &own, workers, ids, Some((&mut cache).into()));
+            let fresh = elaborated(st, &env, &own, 1, ids, None);
             assert_eq!(live, fresh);
             let (mut p, mut control) = (live.0, fresh.0);
             c::check::check_and_fill(st, &mut control, &FactSearch, None, 1).unwrap();

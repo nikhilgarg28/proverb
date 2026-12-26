@@ -352,6 +352,7 @@ pub(super) fn consts_ok(
     st: &mut Store,
     p: &Program,
     base: Option<&Program>,
+    threads: usize,
 ) -> Chk<()> {
     let consts = Consts::of(p);
     let after = |n: fn(&Program) -> usize| base.map_or(0, n);
@@ -371,5 +372,6 @@ pub(super) fn consts_ok(
     for (name, sig) in sigs {
         consts.signature(name, sig)?;
     }
-    (functions.jobs(base).filter(|job| !job.checked)).try_for_each(|job| consts.body(&job))
+    let jobs: Vec<_> = functions.jobs(base).filter(|job| !job.checked).collect();
+    proverb_work::try_for_each_index(jobs.len(), threads, |i| consts.body(&jobs[i]))
 }

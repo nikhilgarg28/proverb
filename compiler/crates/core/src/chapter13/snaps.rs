@@ -441,7 +441,7 @@ pub fn recursor_type(
     stored::intern(st, checked.type_()).map(super::terms::TmId)
 }
 
-/// Checks the snapshot types of `p` after the first `library`, the logic
+/// Checks the snapshot types of `p` at the positions `rows`, the logic
 /// admitted in `k`: each is what its declaration says it is, at the
 /// parameters and with the snapshot types that `p` has for its fields, and
 /// the kernel's declarations of it are made from it
@@ -449,8 +449,13 @@ pub fn recursor_type(
 /// that hold every variable the fields mention, the type is well formed. A
 /// declaration without a snapshot type is sound too, since a value of it is
 /// then one that proofs say nothing about.
-pub(super) fn checked(k: &Kernel<'_>, st: &mut Store, p: &Program, library: usize) -> Chk<()> {
-    (library..p.snaps.len()).try_for_each(|i| row_ok(k, st, p, i))
+pub(super) fn checked(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    p: &Program,
+    mut rows: std::ops::Range<usize>,
+) -> Chk<()> {
+    rows.try_for_each(|i| row_ok(k, st, p, i))
 }
 
 /// [`checked`] of the snapshot type at the position `i`.
