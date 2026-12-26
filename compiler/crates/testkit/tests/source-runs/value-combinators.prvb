@@ -58,8 +58,77 @@ fn comparisons() -> bool {
         && max_by_key<u32, u32>(8u32, 3u32, |x| x) == 8
 }
 
+fn skipped_callbacks() -> bool {
+    let mut calls = 0u32;
+    let empty: Option<u32> = None;
+    let a: Option<u32> =
+        empty.map(|x| x).and_then(|x| Some(x))
+            .inspect(
+                [& mut calls] |_x| {
+                    calls = 1;
+                },
+            );
+    let b: Result<u32, u32> =
+        failure(7).and_then(|x| success(x))
+            .inspect(
+                [& mut calls] |_x| {
+                    calls = 2;
+                },
+            );
+    let c: Result<u32, u32> =
+        success(8).or_else(|x| failure(x))
+            .inspect_err(
+                [& mut calls] |_x| {
+                    calls = 3;
+                },
+            );
+    let d =
+        Some(9u32)
+            .unwrap_or_else(
+                [& mut calls] || {
+                    calls = 4;
+                    0u32
+                },
+            );
+    let e =
+        success(10)
+            .inspect(
+                [& mut calls] |_x| {
+                    calls = calls.wrapping_add(1u32);
+                },
+            );
+    calls == 1 && a.is_none() && b.err().unwrap_or(0) == 7 && c.unwrap_or(0) == 8 && d == 9
+        && e.unwrap_or(0) == 10
+}
+
+fn missing_values() -> bool {
+    let empty: Option<u32> = None;
+    let fallback: Option<u32> = None;
+    let absent: Option<u32> = None;
+    let missing: Option<u32> = None;
+    let converted: Result<u32, u32> = ok_or_else(empty, || 11u32);
+    let mut slot = Some(3u32);
+    let kept =
+        slot
+            .take_if(
+                |n| {
+                    n = 4;
+                    false
+                },
+            );
+    kept.is_none() && slot.unwrap_or(0) == 4 && Some(1u32).filter(|n| n > 1).is_none()
+        && converted.err().unwrap_or(0) == 11
+        && fallback.map_or_else(|| 12u32, |x| x) == 12
+        && absent.is_none_or(|_x| false)
+        && !missing.is_some_and(|_x| true)
+        && !success(1).is_err_and(|_x| true)
+        && !failure(2).is_ok_and(|_x| true)
+        && failure(1).map_or(3u32, |x| x) == 3
+}
+
 fn main() -> u32 {
-    if choices() && comparisons() && option_callbacks() && result_callbacks()
+    if skipped_callbacks() && missing_values() && choices() && comparisons() && option_callbacks()
+        && result_callbacks()
         && insert_and_take_if() {
         42
     } else {

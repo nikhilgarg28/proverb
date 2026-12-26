@@ -10,7 +10,17 @@ fn ordering() -> TestResult {
             && !Ordering::Equal.is_ne()
             && Ordering::Greater.reverse().is_lt()
             && Ordering::Equal.then(Ordering::Greater).is_gt()
-            && Ordering::Equal.is_eq(),
+            && Ordering::Equal.is_eq()
+            && !Ordering::Less.is_eq()
+            && !Ordering::Less.is_ge()
+            && !Ordering::Less.is_gt()
+            && !Ordering::Greater.is_le()
+            && !Ordering::Greater.is_lt()
+            && !Ordering::Equal.is_lt()
+            && !Ordering::Equal.is_gt()
+            && Ordering::Less.reverse().is_gt()
+            && Ordering::Equal.reverse().is_eq()
+            && Ordering::Greater.then(Ordering::Less).is_gt(),
     )
 }
 

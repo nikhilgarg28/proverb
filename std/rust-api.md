@@ -21,6 +21,33 @@ They say nothing about proof strength or identical signatures.
 | [bool](https://doc.rust-lang.org/1.101.0/std/primitive.bool.html) | 5 of 5 | None |
 | [Range](https://doc.rust-lang.org/1.101.0/std/ops/struct.Range.html) | 2 of 2 | None |
 
+## What scoped loans can cover
+
+Of the 17 missing Option names and 14 missing Result names, 12 are
+candidates for [existing lifetime handles](lifetime/api.prvb). This is a
+design estimate. The [executable example](../compiler/crates/testkit/tests/source-runs/option-projection.prvb)
+checks shared and exclusive projection of an Option of u32, including
+recovery on None. It adds no public API.
+
+| Names | Count | Work required |
+|---|---:|---|
+| as_ref, as_mut on both | 4 | Define Part and PartMut selectors for Some, Ok and Err. Return handles tied to the same key. |
+| iter, iter_mut on both | 4 | Use empty or once over those handles. Only Some and Ok yield an item. |
+| copied, cloned on both | 4 | Read through a live handle with Copy or Clone. Preserve Err. |
+| as_deref, as_deref_mut on both | 4 | Also project through Deref or DerefMut with the target's required permissions. |
+| Option as_slice, as_mut_slice | 2 | Provide safe empty and singleton views with the right provenance and exclusivity. |
+| unwrap_or_default, map_or_default on both and Option get_or_insert_default | 5 | Define a default constructor trait. |
+| expect on both and Result expect_err | 3 | Decide how to report failure, including Abort and formatting the opposite Result payload. |
+| unwrap_unchecked on both and Result unwrap_err_unchecked | 3 | Prefer the existing proof-requiring extraction operations. |
+| Option as_pin_ref, as_pin_mut | 2 | Guarantee that the payload cannot move. A live loan alone does not establish pinning. |
+
+Keep the adapters in std because foundation defines Option and cannot
+depend on std. A scoped loan can supply a Ref or RefMut and the Alive
+capability for its key. A plain borrowed place cannot be stored in a variant.
+For mutable Result, project_mut returns the original handle on failure
+but gives no proof that the other arm must succeed. A total conversion
+needs evidence for that step or a selector that handles both arms directly.
+
 ## Values and control flow
 
 | Surface | Available | Remaining work |

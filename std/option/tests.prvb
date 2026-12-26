@@ -32,3 +32,56 @@ fn option_to_result() -> TestResult {
     let c = transpose(Some(inner));
     expect(a.err().unwrap_or(0) == 4 && b.unwrap_or(0) == 5 && c.err().unwrap_or(0) == 6)
 }
+
+fn absent() -> Option<u32> {
+    None
+}
+
+#[test]
+fn both_sides_of_eager_choices() -> TestResult {
+    let both = Some(1u32).or(Some(2u32));
+    let left = Some(3u32).xor(absent());
+    let right = absent().xor(Some(4u32));
+    let neither = absent().xor(absent());
+    expect(
+        both.unwrap_or(0) == 1 && left.unwrap_or(0) == 3 && right.unwrap_or(0) == 4
+            && neither.is_none()
+            && absent().and(Some(5u32)).is_none()
+            && Some(6u32).and(absent()).is_none()
+            && absent().unwrap_or(7) == 7,
+    )
+}
+
+#[test]
+fn missing_values_survive_flatten_and_zip() -> TestResult {
+    let outer: Option<Option<u32>> = None;
+    let (left, right) = absent().zip(Some(1u32)).unzip();
+    expect(
+        outer.flatten().is_none() && Some(absent()).flatten().is_none() && left.is_none()
+            && right.is_none()
+            && Some(2u32).zip(absent()).is_none(),
+    )
+}
+
+#[test]
+fn transpose_preserves_absence_and_success() -> TestResult {
+    let empty: Option<Result<u32, u32>> = None;
+    let value: Result<u32, u32> = Ok(7u32);
+    expect(
+        transpose(empty).unwrap_or(Some(0u32)).is_none()
+            && transpose(Some(value)).unwrap_or(absent()).unwrap_or(0) == 7,
+    )
+}
+
+#[test]
+fn taking_twice_and_inserting_into_an_empty_slot() -> TestResult {
+    let mut slot = Some(8u32);
+    let first = slot.take();
+    let second = slot.take();
+    slot.get_or_insert(1u32) = 9u32;
+    let previous = slot.replace(10u32);
+    expect(
+        first.unwrap_or(0) == 8 && second.is_none() && previous.unwrap_or(0) == 9
+            && slot.unwrap_or(0) == 10,
+    )
+}
