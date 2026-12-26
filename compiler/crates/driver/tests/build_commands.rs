@@ -5019,7 +5019,7 @@ int32_t db_close(struct db *d) { int32_t open = d->open; free(d); return open; }
     );
     w.write(
         "main.prvb",
-        r#"use std::ffi::Own;
+        r#"use std::ffi::Foreign;
 use std::perm::Fungible;
 
 #[derive(Phantom, !Discard)]
@@ -5036,15 +5036,15 @@ import c "db.h" {
     struct stmt<id: Nat>;
 
     trusted "opens a database"
-    fn db_open(rows: i32) -> (id: Nat, right: Connected<id>, d: Own<db<id>>);
+    fn db_open(rows: i32) -> (id: Nat, right: Connected<id>, d: Foreign<db<id>>);
     trusted "the statement keeps a pointer to the database"
-    fn db_prepare<id: Nat>(d: &mut db<id>) -> Own<stmt<id>> needs(&mut Connected<id>);
+    fn db_prepare<id: Nat>(d: &mut db<id>) -> Foreign<stmt<id>> needs(&mut Connected<id>);
     trusted "changes the database that the statement was made for"
     fn stmt_step<id: Nat>(s: &mut stmt<id>) -> i32 needs(&mut Connected<id>);
     trusted "ends the statement"
-    fn stmt_end<id: Nat>(s: Own<stmt<id>>) needs(&mut Connected<id>);
+    fn stmt_end<id: Nat>(s: Foreign<stmt<id>>) needs(&mut Connected<id>);
     trusted "ends the database"
-    fn db_close<id: Nat>(d: Own<db<id>>) -> i32 needs(right: Connected<id>);
+    fn db_close<id: Nat>(d: Foreign<db<id>>) -> i32 needs(right: Connected<id>);
 }
 
 fn main() -> u32 {
