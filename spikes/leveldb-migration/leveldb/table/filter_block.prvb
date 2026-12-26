@@ -2,7 +2,7 @@
 //! search for the filter of a block. The searched bytes come from a file, so
 //! nothing in them can be trusted.
 use std::boxed::Box;
-use std::ffi::Own;
+use std::ffi::Foreign;
 use std::ops::abort;
 use std::perm::{Abort, Heap};
 use std::vec::Vec;
@@ -21,10 +21,10 @@ import c "filter_policy_c.h" {
     pub struct cxx_string;
 
     trusted "makes an empty string"
-    fn cxx_string_new() -> Own<cxx_string> needs(&Heap, &Abort);
+    fn cxx_string_new() -> Foreign<cxx_string> needs(&Heap, &Abort);
 
     trusted "deletes the string"
-    fn cxx_string_free(s: Own<cxx_string>);
+    fn cxx_string_free(s: Foreign<cxx_string>);
 
     trusted "is the string's size"
     fn cxx_string_size(s: &cxx_string) -> usize;
@@ -40,7 +40,7 @@ pub struct FilterBlockBuilder {
     keys: Vec<u8, Malloc>,
     starts: Vec<usize, Malloc>,
     /// The filters so far, and where each starts.
-    filters: Own<cxx_string>,
+    filters: Foreign<cxx_string>,
     offsets: Vec<u32, Malloc>,
 }
 

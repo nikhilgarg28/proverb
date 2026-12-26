@@ -187,7 +187,7 @@ pointer arithmetic that nothing checks.
   free it, as a `Box`. The finished block goes to C++ as a slice of the
   `Vec` itself, without a copy.
 - **Proverb holds and calls C++.** The filter builder owns a `std::string`
-  (`Own<cxx_string>`), and passes it to the C++ filter policy, whose
+  (`Foreign<cxx_string>`), and passes it to the C++ filter policy, whose
   method is virtual and may be a user's. The log writer calls the file that
   it writes to, and `write_batch_iterate` calls the memtable's
   handler. Each class needs a small C header and a few lines that turn a
