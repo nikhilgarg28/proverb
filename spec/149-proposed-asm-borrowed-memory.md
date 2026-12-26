@@ -1,7 +1,7 @@
 # 149. Proposed: memory behind a borrow in asm code (RFC 0149)
 
 **Every rule in this chapter is proposed by
-[RFC 0149](../design/rfcs/0149-memory-behind-a-borrow-in-asm-code.md), a draft. None is accepted or on
+[RFC 0149](../design/rfcs/0149-memory-behind-a-borrow-in-asm-code.md), proposed. None is accepted or on
 main.** [Chapter 121](121-proposed-asm-code.md) says what these operands mean in source, and
 [chapter 142](142-proposed-asm-memory-operands.md) how the core writes an operand in the function's own
 frame.
@@ -78,7 +78,8 @@ A variable has a *home* if for any place in it, holds of it included, a run-time
 call passes a pointer (`core.place.ptr.param`), or an operand is written with `at`. Then the whole variable
 has one address from its declaration to the end of its scope, which is the one that every such use gives,
 and at each such use, and at each instruction that reaches it, it holds its current value there. The same
-goes for a parameter by `&` or `&mut`: its home is the place that the caller passed.
+goes for a parameter by `&` or `&mut`, and for a name that an accessor gave, until its release: the home
+is the place that was passed or yielded. The variables that the accessor's call holds then have one too.
 
 r[core.place.offset]
 `k` is the sum, from the root inwards, of
@@ -117,36 +118,41 @@ r[core.asm.mem.at]
     t ::= b | b + i * c | b + n | b + i * c + n
 
 These are the arguments of `core.asm.mem` for a place `p` that need not be in the function's own frame:
-its root may also be a parameter by `&` or `&mut`, or a name that a hold or an accessor gave, and an index
-in it is as in `core.place.ptr`. `b` and `i` are registers of the block, each known to be `Set` as for a
-read of it, and stand for their numbers. `c` is a scale that the architecture has: 1, 2, 4 or 8, and on
-aarch64 also 16. `n` is a constant from -2^31 to 2^31 - 1, where a
-negative `n` counts as `2^64 + n`.
+its root may also be a parameter by `&` or `&mut`, or a name that a hold or an accessor gave, and an
+index in it is as in `core.place.ptr`. `b` and `i` are registers of the block, each known to be `Set` as
+for a read of it, and stand for their numbers. `c` is a scale that the architecture has: 1, 2, 4 or 8,
+and on aarch64 also 16. `n` is a constant from -2^31 to 2^31 - 1, where a negative `n` counts as `2^64 +
+n`.
 
 A pointer `q` is named for the place `p`, and `h : @(t mod 2^64 === q.addr())`. What the call needs of
 `p`, and what it does with it, is as `core.asm.mem` says, and a write needs `p` to be writable: behind a
-`&`, it is not. Where the instruction's contract asks for the alignment of the operand, it asks it of
-`t mod 2^64`.
+`&`, it is not. A place of an unsigned integer type may be the operand for another unsigned type of the
+same width, with the same number. Where the instruction's contract asks for the alignment of the operand,
+it asks it of `t mod 2^64`.
 
 ## Revisions
 
 r[core.asm.mem.together]
-This changes `core.asm.mem.exact` and `core.asm.mem.code`.
+This changes `core.asm.mem.exact`, `core.asm.mem.code` and `core.asm.code`.
 
 - An operand with `at` is the memory at `t`. The instruction reads or writes that memory when it runs, and
   a block lists no such place. It is not copied, before the block or in it.
+- In `core.asm.code`, `let q, h = address p` joins the statements that may stand in asm code.
 - That no two places of a block overlap holds for the operands without `at`. Operands with `at` may
   overlap each other and those.
 - No place of a variable that has a home (`core.place.home`) is loaded before the block or stored after it.
   Each instruction reads and writes it where it is. A backend that can't do that refuses the block.
 
 r[asm.mem.wrap]
-This changes `asm.mem.right`: `l.elem<T>(i).addr()` is `(l.addr() + i * size_of<T>()) mod 2^64`. It is the
-sum itself for a cell of a `Grant` in scope.
+This changes `asm.mem.right`: `l.elem<T>(i).addr()` is `(l.addr() + i * size_of<T>()) mod 2^64`. Where
+`l.elem<T>(i)` is itself the cell of a `Grant` in scope, it is the sum without the modulus. A `Grant` for
+`l` alone doesn't give that.
 
 *Refused still*, as not built: the address of what a pattern finds in an enum; an element or a range of a
-parameter in a signature, `xs[1..].ptr()`; `lea` of a variable or of stack data, whose address the block
-gets as an input instead; a `Grant` or what its `get` lends as an operand, since the core has no
-statement that the lent place is where the pointer points; a static, and the name of a frame place, as the
-base of an address; a place read or written as another type than its own, a range of elements included;
-and the forms `.post`, `.pre`, `adrp` and `add_lo12` of aarch64.
+parameter in a signature, `xs[1..].ptr()`; a tuple of places lent for a type parameter whose pointer the
+signature mentions, which `asm.mem.address` gives an address of its own; `lea` of a variable or of stack
+data, whose address the block gets as an input instead; a `Grant` or what its `get` lends as an operand,
+since the core has no statement that the lent place is where the pointer points; a static, and the name
+of a frame place, as the base of an address; a place read or written as another type than its own, a
+range of elements included, except as `core.asm.mem.at` says; and the forms `.post`, `.pre`, `adrp` and
+`add_lo12` of aarch64.

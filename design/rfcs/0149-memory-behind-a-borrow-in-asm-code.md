@@ -1,6 +1,6 @@
 # RFC 0149: Memory behind a borrow in asm code
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/asm-memory-behind-a-borrow.md
 - **Supersedes:** none
 
@@ -174,4 +174,6 @@ meant, and for two names:
   programs. Recommended: the one on `Loc`, which only `foundation` and `std` use, becomes `loc_aligned`.
 
 The renames are a pull request of their own, without any change of meaning. The Lean model comes next,
-then the compiler. Nothing of this RFC has been built, and its examples have not been run.
+then the compiler. Nothing of this RFC has been built, and its examples have not been run. Three
+adversarial reviews, by reading only, found 8 serious gaps in earlier drafts; the last one found nothing
+serious once its own finding was fixed.
