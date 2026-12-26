@@ -120,9 +120,9 @@ error[P0200]: expected `Label`, found `{integer}`
     |
 149 |     asm x86_64 { jmp(1); }
     |                      ^ this is `{integer}`
-   ::: foundation/arch/x86_64.prvb:427:12
+   ::: foundation/arch/x86_64.prvb:473:12
     |
-427 | fn jmp(to: Label) -> !;
+473 | fn jmp(to: Label) -> !;
     |            ----- the parameter `to` is `Label`
 
 error[P0200]: expected `u64`, found `Label`

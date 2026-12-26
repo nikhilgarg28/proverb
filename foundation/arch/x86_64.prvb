@@ -382,6 +382,52 @@ fn dec<D: General>(d: &mut Gpr<D>)
         @(!final!(g).get() ==> final!(d).get() < 9223372036854775808),
     );
 
+// `d = 0`, whatever `d` held.
+#[instruction("xor {d}, {d}")]
+pub trusted "Intel SDM, XOR"
+fn zero<D: General>(d: &mut Gpr<D>)
+    needs(c: &mut Carry, z: &mut Zero, g: &mut Sign, o: &mut Overflow, p: &mut Parity)
+    gives(
+        @(final!(d) === Gpr::Set(0)),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(!final!(c).get()),
+        @(final!(z).get()),
+        @(!final!(g).get()),
+        @(!final!(o).get()),
+    );
+
+// `d = 0 - d`, with the borrow in `c`: it is set unless `d` was 0.
+#[instruction("neg {d}")]
+pub trusted "Intel SDM, NEG"
+fn neg<D: General>(d: &mut Gpr<D>)
+    needs(
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+        @(matches!(d, Gpr::Set(_))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 18446744073709551616),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(num(final!(c).get()) <= 1),
+        @(final!(d).get() + d.get() === num(final!(c).get()) * 18446744073709551616),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(g).get() ==> 9223372036854775808 <= final!(d).get()),
+        @(!final!(g).get() ==> final!(d).get() < 9223372036854775808),
+    );
+
 // `rdx * 2^64 + rax = rax * b`. `c` and `o` say whether `rdx` is not 0; the
 // other flags hold nothing that is known.
 #[instruction("mul {b}")]

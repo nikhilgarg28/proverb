@@ -11898,6 +11898,67 @@ fn main() -> u32 {
     }
 }
 
+/// `zero` needs no value in its register and proves the 0. A jump may go back
+/// from a label in the middle of a round.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn asm_code_clears_and_negates_registers() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{add, cmp, dec, je, jne, neg, zero};
+
+fn skip_seven(x: u64) -> u64
+    needs(@(0 < x))
+{
+    asm x86_64 [rcx = x] {
+        zero(&mut rax);
+    'next: needs(@(matches!(rcx, Set(_))), @(matches!(rax, Set(_))))
+        cmp(rcx, 7);
+        je('skip);
+        add(&mut rax, rcx);
+    'skip: needs(@(matches!(rax, Set(_))))
+        dec(&mut rcx);
+        jne('next);
+        rax.get()
+    }
+}
+
+fn nothing() -> (r: u64)
+    gives(@(r === 0))
+{
+    asm x86_64 {
+        zero(&mut rax);
+        rax.get()
+    }
+}
+
+fn minus(x: u64) -> (r: u64)
+    needs(@(0 < x))
+    gives(@(r + x === 18446744073709551616))
+{
+    asm x86_64 [rax = x] {
+        neg(&mut rax);
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    if nothing() != 0 { return 1; }
+    if minus(1) != 18446744073709551615 { return 2; }
+    if minus(5) != 18446744073709551611 { return 3; }
+    if skip_seven(10) != 48 { return 4; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let backend = format!("--backend={backend}");
+        let out = w.run(&["run", "main.prvb", &backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+}
+
 /// A block may stand in a branch and in a loop, whose other path or next turn
 /// has none of its registers. A variable that only one way into a label writes
 /// has no value there. A part of a variable of a generic type is at another
