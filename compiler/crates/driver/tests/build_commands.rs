@@ -9405,6 +9405,20 @@ fn proof_strategy_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 70);
 }
 
+/// The examples of what a loop forgets (RFC 0132), each checked the same
+/// way. Those in `loop-labels` that it does not decide are of RFC 0097, which
+/// is not built.
+#[test]
+fn loop_write_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("loop-writes", &[]), 15);
+    let labels = [
+        "character-value.accept.json",
+        "lifetime.reject.json",
+        "while-else-never-ends.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("loop-labels", &labels), 5);
+}
+
 /// The laws that a derive writes prove themselves on types of each shape,
 /// and with a field whose relation is weaker, the error is at the derive.
 #[test]

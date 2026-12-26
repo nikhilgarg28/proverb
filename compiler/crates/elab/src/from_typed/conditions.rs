@@ -330,19 +330,17 @@ struct Shared {
 }
 
 impl Shared {
-    /// Its statement, which goes before the tests that jump to it, and what
-    /// it writes.
-    fn frame(self) -> (Frame, Writes) {
-        let (arm, written) = self.path.arm();
+    /// Its statement, which goes before the tests that jump to it.
+    fn frame(self) -> Frame {
+        let arm = self.path.arm();
         let mut code = self.saved;
         code.extend(arm.frames);
-        let frame = Frame::Shared {
+        Frame::Shared {
             j: self.j,
             listed: self.listed,
             params: self.params,
             body: close(code, arm.tail),
-        };
-        (frame, written)
+        }
     }
 }
 
@@ -618,13 +616,13 @@ impl<'b> Body<'b> {
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
         let carried = cond.outcome(self.st, on).map(Carried::Came);
-        let ((rest, written), entries) = self.with_drops(&j, &base.scope, |fx| {
+        let (rest, entries) = self.with_drops(&j, &base.scope, |fx| {
             let mut entries = vec![];
             let mut enter = |fx: &mut Self, first: bool, p: Option<c::Tm>| {
                 let proof = p.and_then(|p| cond.by_one(fx.st, first, p));
                 fx.enter_join(&j, depth, carried.as_ref(), proof, &mut entries)
             };
-            let path = fx.path_w(|fx| {
+            let path = fx.path(|fx| {
                 let p = fx.test(first, !on, carried.is_some(), &mut |fx, p| {
                     enter(fx, true, p)
                 })?;
@@ -649,7 +647,7 @@ impl<'b> Body<'b> {
         }
         let params = self.carry(carried.as_ref());
         let proof = params.first().map(|(x, _)| mk::var(self.st, x));
-        self.join_with(j, &base.scope, &entries, &written, params, rest)?;
+        self.join_with(j, &base.scope, &entries, params, rest)?;
         Ok(proof)
     }
 
@@ -691,10 +689,10 @@ impl<'b> Body<'b> {
         let exits = [exit(true), exit(false)];
         let scope = self.seg.flow.scope.clone();
         let [(_, goes_on), (_, leaves)] = &sides;
-        let ((tree, written, left), went_on) = self.with_drops(goes_on, &scope, |fx| {
-            let ((tree, written, went_on), left) = fx.with_drops(leaves, &scope, |fx| {
+        let ((tree, left), went_on) = self.with_drops(goes_on, &scope, |fx| {
+            let ((tree, went_on), left) = fx.with_drops(leaves, &scope, |fx| {
                 let mut arrivals = vec![];
-                let (tree, written) = fx.path_w(|fx| {
+                let tree = fx.path(|fx| {
                     let (place, by_value) = fx.matched(scrutinee)?;
                     let matched = fx.matched_value(pat, 0, &place);
                     let arms = [arm(true, &matched), arm(false, &matched)];
@@ -728,9 +726,9 @@ impl<'b> Body<'b> {
                     let there = arrivals.iter().filter(|(j, _)| j == side);
                     there.map(|(_, flow)| flow.clone()).collect::<Vec<Flow>>()
                 };
-                Ok(((tree, written, to(goes_on)), to(leaves)))
+                Ok(((tree, to(goes_on)), to(leaves)))
             })?;
-            Ok(((tree, written, left), went_on))
+            Ok(((tree, left), went_on))
         })?;
         let came = |fx: &mut Self, value: bool| {
             let outcome = cond.outcome(fx.st, value);
@@ -742,25 +740,16 @@ impl<'b> Body<'b> {
         let mut rest = tree;
         if !left.is_empty() {
             let (params, proof) = came(self, !on);
-            let (joined, wrote) = self.join_path(
-                leaves.clone(),
-                &scope,
-                &left,
-                &written,
-                params,
-                rest,
-                |fx| other(fx, proof),
-            )?;
-            rest = joined;
-            self.seg.written.extend(&wrote);
+            rest = self.join_path(leaves.clone(), &scope, &left, params, rest, |fx| {
+                other(fx, proof)
+            })?;
         }
-        self.seg.written.extend(&written);
         if went_on.is_empty() {
             self.seg.tail = Some(rest);
             return Ok(None);
         }
         let (params, proof) = came(self, on);
-        self.join_with(goes_on.clone(), &scope, &went_on, &written, params, rest)?;
+        self.join_with(goes_on.clone(), &scope, &went_on, params, rest)?;
         Ok(proof)
     }
 
@@ -949,7 +938,7 @@ impl<'b> Body<'b> {
             };
             return Ok((proof, decided));
         }
-        let (flow, listed) = self.merge(&scope, &entries, &tests.path.written)?;
+        let (flow, listed) = self.merge(&scope, &entries)?;
         let came = params.first().map(|(x, _)| mk::var(self.st, x));
         let known = self.scoped_facts.len();
         let ((saved, start, out), path) = self.on_path(flow, |fx| {
@@ -1051,12 +1040,8 @@ impl<'b> Body<'b> {
         match (shared, arrivals.as_slice()) {
             // the code after the `if` stands in the shared branch
             (Some(shared), [arrival]) if !single_ends => {
-                self.seg.written.extend(&tests.path.written);
                 let tail = match single {
-                    Some((arm, writes)) => {
-                        self.seg.written.extend(&writes);
-                        arm.close()
-                    }
+                    Some(arm) => arm.close(),
                     None => tests.path.tail.expect("the tests end"),
                 };
                 let join = Frame::Join {
@@ -1068,20 +1053,17 @@ impl<'b> Body<'b> {
                 self.seg.frames.push((self.at, join));
                 self.seg.frames.extend(shared.saved);
                 self.stand(&shared.start);
-                let (arm, writes) = shared.path.arm();
-                self.seg.written.extend(&writes);
-                self.only_branch(j, arm, arrival, &writes)
+                self.only_branch(j, shared.path.arm(), arrival)
             }
             // it stands in the one branch that finishes, or nowhere
             (shared, arrivals) if arrivals.len() <= usize::from(single_ends) => {
                 self.push_shared(shared);
                 self.go_on(tests);
-                let Some((arm, writes)) = single else {
+                let Some(arm) = single else {
                     return Ok(());
                 };
-                self.seg.written.extend(&writes);
                 match arrivals {
-                    [arrival] => self.only_branch(j, arm, arrival, &writes),
+                    [arrival] => self.only_branch(j, arm, arrival),
                     _ => {
                         self.seg.tail = Some(arm.close());
                         Ok(())
@@ -1090,17 +1072,13 @@ impl<'b> Body<'b> {
             }
             (shared, arrivals) => {
                 let mut path = tests.path;
-                if let Some((frame, writes)) = shared.map(Shared::frame) {
-                    path.frames.insert(0, (self.at, frame));
-                    path.written.extend(&writes);
+                if let Some(shared) = shared {
+                    path.frames.insert(0, (self.at, shared.frame()));
                 }
-                if let Some((arm, writes)) = single {
+                if let Some(arm) = single {
                     path.tail = Some(arm.close());
-                    path.written.extend(&writes);
                 }
-                let (arm, written) = path.arm();
-                self.seg.written.extend(&written);
-                self.join(j, &scope, arrivals, &written, arm.close())
+                self.join(j, &scope, arrivals, path.arm().close())
             }
         }
     }
@@ -1184,7 +1162,6 @@ impl<'b> Body<'b> {
     fn go_on(&mut self, tests: Tests) {
         self.stand(&tests.end);
         self.seg.frames.extend(tests.path.frames);
-        self.seg.written.extend(&tests.path.written);
         self.seg.tail = tests.path.tail;
     }
 
@@ -1192,9 +1169,7 @@ impl<'b> Body<'b> {
     /// to it.
     fn push_shared(&mut self, shared: Option<Shared>) {
         if let Some(shared) = shared {
-            let (frame, written) = shared.frame();
-            self.seg.written.extend(&written);
-            self.push(frame);
+            self.push(shared.frame());
         }
     }
 }

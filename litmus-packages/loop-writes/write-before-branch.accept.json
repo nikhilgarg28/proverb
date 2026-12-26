@@ -1,0 +1,13 @@
+{
+  "question": "Does the end of an `if` keep what a write before it established, when only a branch that leaves writes the place again?",
+  "spec": [
+    "elab.join"
+  ],
+  "rfc": "0132",
+  "issue": "issues/loop-forgets-writes-that-leave.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn small(m: u32) needs(@(m < 2)) { let _m = m; }\n\nfn f(c: bool, d: bool) {\n    let mut m = 9u32;\n    m = m - 8;\n    if c {\n        if d { m = 7; let _x = m; return; }\n    }\n    small(m);\n}\n"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Is a fact about a field forgotten when a path back to the top writes the field, and a path that leaves writes another?",
+  "spec": [
+    "elab.loop.writes"
+  ],
+  "rfc": "0132",
+  "issue": "issues/loop-forgets-writes-that-leave.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Two { a: u32, b: u32 }\n\nfn small(m: u32) needs(@(m < 2)) { let _m = m; }\n\nfn f(c: bool) {\n    let mut t = Two { a: 0, b: 0 };\n    let mut i = 0u32;\n    while i < 3 {\n        small(t.a);\n        if c { t.b = 9; let _x = t.b; return; }\n        t.a = 9;\n        i = i + 1;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove the condition required by this call"
+  }
+}
