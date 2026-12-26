@@ -29,6 +29,7 @@ fn inductive(st: &mut Store, name: &str, params: u32, ctors: &[(&str, Fields<'_>
         .collect();
     let whole = close(st, mk::pi, &scope, ty);
     Inductive {
+        group: vec![],
         name: name.into(),
         params,
         r#type: shared(st, whole),

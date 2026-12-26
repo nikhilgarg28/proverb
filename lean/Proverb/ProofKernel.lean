@@ -59,7 +59,29 @@ structure Inductive where
   /-- The definition it is admitted right after, so that its constructors
   may use that definition; `none`: before every definition. -/
   after : Option String := none
+  /-- The names of the types it is declared together with, itself among them,
+  in the order in which the declarations list them (RFC 0127); empty for a
+  type declared alone. Those types are listed next to each other, and each has
+  the same parameters, the same `after` and this same list. -/
+  group : List String := []
   deriving Repr, Inhabited, ToJson, FromJson
+
+/-- `declared` cut into what is admitted at once: a type alone, or a group.
+`same` says whether two of a group agree on their parameters and place. -/
+partial def groups {α : Type} (name : α → String) (group : α → List String)
+    (same : α → α → Bool) : List α → Except String (List (List α))
+  | [] => return []
+  | first :: rest => do
+    let more := rest.take ((group first).length - 1)
+    let types := first :: more
+    unless (group first).isEmpty || group first == types.map name do
+      throw s!"the types declared with {name first} are not listed together"
+    unless more.all fun i => group i == group first && same first i do
+      throw s!"the types declared with {name first} are not listed together"
+    return types :: (← groups name group same (rest.drop more.length))
+
+def Inductive.groups : List Inductive → Except String (List (List Inductive)) :=
+  ProofKernel.groups (·.name) (·.group) fun a b => a.params == b.params && a.after == b.after
 
 structure Request where
   /-- Admitted in order, each before the definitions or after the one it
@@ -201,9 +223,9 @@ structure Admitted where
   env : Environment
   names : Names := {}
 
-/-- What `name`'s own constructors may name. -/
-def Admitted.inside (A : Admitted) (name : String) : Names :=
-  { A.names with known := A.names.known ++ [name] }
+/-- What the constructors of the types `names`, declared together, may name. -/
+def Admitted.inside (A : Admitted) (names : List String) : Names :=
+  { A.names with known := A.names.known ++ names }
 
 /-! ### Function extensionality (`logic.funext`)
 
@@ -239,37 +261,63 @@ def Admitted.start (initial : Environment) : Except String Admitted := do
   let A : Admitted := { env := ← withClassical initial }
   (← A.addMapExt "funext" 1).addMapExt "semanticFunext" 2
 
-/-- Adds an inductive declaration, checked by Lean's kernel: its name, its
-constructors and `T.rec`, but of a reserved type only its name may be used. -/
-def Admitted.induct (A : Admitted) (reserved : List String) (name : String) (params : Nat)
-    (type : Expr) (ctors : List (String × Expr)) : Except String Admitted := do
-  let prop ← isProposition name params type
-  let names := name :: ctors.map (·.1)
-  for n in names ++ [name ++ ".rec"] do
+/-- A type to declare: its name, its type and its constructors. -/
+structure Declared where
+  name : String
+  type : Expr
+  ctors : List (String × Expr)
+
+/-- How many auxiliary types a block may have. -/
+def maxAuxiliary : Nat := 4096
+
+/-- The names of the recursors of a block's auxiliary types, which Lean's
+kernel names `T.rec_1`, `T.rec_2`, .. after the first declared type `T`. -/
+private def auxiliaryRecursors (env : Environment) (first : String) : List String :=
+  let rec go : Nat → Nat → List String
+    | 0, _ => []
+    | fuel + 1, k =>
+      let n := s!"{first}.rec_{k}"
+      if (env.constants.find?' (declName n)).isSome then n :: go fuel (k + 1) else []
+  go (maxAuxiliary + 1) 1
+
+/-- Adds an inductive declaration, checked by Lean's kernel: a type, or
+several declared together, each with its name, its constructors and `T.rec`,
+but of a reserved type only its name may be used. -/
+def Admitted.induct (A : Admitted) (reserved : List String) (params : Nat)
+    (types : List Declared) : Except String Admitted := do
+  let some first := types.head? | return A
+  let props ← types.mapM fun t => isProposition t.name params t.type
+  let prop := props.contains true
+  if prop && types.length > 1 then throw "propositions may not be declared together"
+  let named (t : Declared) := t.name :: t.ctors.map (·.1)
+  let recursor (t : Declared) := t.name ++ ".rec"
+  for n in types.flatMap (fun t => named t ++ [recursor t]) do
     if A.names.taken.contains n then throw s!"duplicate logical definition {n}"
-  for (c, _) in ctors do
-    unless c.startsWith (name ++ ".") do
-      throw s!"the constructor {c} is not named in {name}"
-  let ctors := ctors.map fun (c, type) => { name := declName c, type : Constructor }
-  let decl := Declaration.inductDecl [] params [{ name := declName name, type, ctors }] false
-  let env ← kernelError (A.env.addDeclCore 0 0 decl none)
-  -- a nested occurrence is an auxiliary type of the block, whose
-  -- recursor Lean's kernel names `T.rec_k`
-  let auxRecs := (List.range 64).filterMap fun k =>
-    let n := s!"{name}.rec_{k + 1}"
-    if (env.constants.find?' (declName n)).isSome then some n else none
+  for t in types do
+    for (c, _) in t.ctors do
+      unless c.startsWith (t.name ++ ".") do
+        throw s!"the constructor {c} is not named in {t.name}"
+  let declared := types.map fun t => { name := declName t.name, type := t.type
+                                       ctors := t.ctors.map fun (c, type) =>
+                                         { name := declName c, type : Constructor } : InductiveType }
+  let env ← kernelError (A.env.addDeclCore 0 0 (.inductDecl [] params declared false) none)
+  let auxRecs := auxiliaryRecursors env first.name
+  if auxRecs.length > maxAuxiliary then
+    throw s!"{first.name} nests more than {maxAuxiliary} types in itself"
   for n in auxRecs do
     if A.names.taken.contains n then throw s!"duplicate logical definition {n}"
   -- Lean admits a few nested propositions, those nested at arguments that
   -- mention only the parameters; here none is
   if prop && !auxRecs.isEmpty then throw rejected
-  let recursor := name ++ ".rec"
-  let all := names ++ [recursor] ++ auxRecs
-  let universes := (env.constants.find?' (declName recursor)).elim 0 (·.levelParams.length)
+  let all (t : Declared) := named t ++ [recursor t]
+  let universes (n : String) := (env.constants.find?' (declName n)).elim 0 (·.levelParams.length)
+  let recs := types.map recursor
+  let auxFirst := if reserved.contains first.name then [] else auxRecs
   return { env, names := {
-    known := A.names.known ++ (if reserved.contains name then [name] else all)
-    propRecs := A.names.propRecs ++ (if prop then [(recursor, universes)] else [])
-    taken := A.names.taken ++ all } }
+    known := A.names.known ++ types.flatMap (fun t =>
+      if reserved.contains t.name then [t.name] else all t) ++ auxFirst
+    propRecs := A.names.propRecs ++ (if prop then recs.map fun n => (n, universes n) else [])
+    taken := A.names.taken ++ types.flatMap all ++ auxRecs } }
 
 /-- Adds a definition, checked by Lean's kernel. `hints` says what Lean
 unfolds first and never changes an answer; `heartbeats` limits the check, 0
@@ -286,11 +334,13 @@ def Admitted.define (A : Admitted) (name : String) (type value : Expr) (opaqueBo
   return { env, names := { A.names with
     known := A.names.known ++ [name], taken := A.names.taken ++ [name] } }
 
-private def Admitted.addInductive (A : Admitted) (reserved : List String) (i : Inductive) :
-    Except String Admitted := do
-  let type ← expression A.names i.type
-  let ctors ← i.ctors.mapM fun c => return (c.name, ← expression (A.inside i.name) c.type)
-  A.induct reserved i.name i.params type ctors
+private def Admitted.addInductive (A : Admitted) (reserved : List String)
+    (types : List Inductive) : Except String Admitted := do
+  let inside := A.inside (types.map (·.name))
+  let declared ← types.mapM fun i => return {
+    name := i.name, type := ← expression A.names i.type
+    ctors := ← i.ctors.mapM fun c => return (c.name, ← expression inside c.type) : Declared }
+  A.induct reserved ((types.head?.map (·.params)).getD 0) declared
 
 private def Admitted.addDefinition (A : Admitted) (d : Definition) : Except String Admitted := do
   A.define d.name (← expression A.names d.type) (← expression A.names d.value) d.opaqueBody
@@ -301,12 +351,14 @@ the declaration it is at, `""` for an inductive. -/
 private def admitted (initial : Environment) (inductives : List Inductive)
     (definitions : List Definition) (reserved : List String) :
     Except (String × String) Admitted := do
+  let refused {α : Type} (e : Except String α) : Except (String × String) α :=
+    e.mapError fun e => ("", s!"the logical types are not admitted: {e}")
+  let blocks ← refused (Inductive.groups inductives)
   let add (A : Admitted) (after : Option String) : Except (String × String) Admitted := do
     let mut A := A
-    for i in inductives do
-      if i.after == after then
-        A ← (A.addInductive reserved i).mapError
-          fun e => ("", s!"the logical types are not admitted: {e}")
+    for types in blocks do
+      if types.head?.any (·.after == after) then
+        A ← refused (A.addInductive reserved types)
     return A
   for i in inductives do
     if let some d := i.after then

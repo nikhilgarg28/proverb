@@ -3211,6 +3211,7 @@ fn logical_types_are_inductive_types() {
         p.inductives.to_vec()[c::prelude().inductives.len()..],
         vec![
             Inductive {
+                group: vec![],
                 name: "app::Credits".into(),
                 params: 0,
                 r#type: s1().into(),
@@ -3221,6 +3222,7 @@ fn logical_types_are_inductive_types() {
                 after: None,
             },
             Inductive {
+                group: vec![],
                 name: "app::Opt".into(),
                 params: 1,
                 r#type: pi(s1(), s1()).into(),

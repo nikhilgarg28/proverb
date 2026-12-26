@@ -66,7 +66,7 @@ pub struct Inductive {
     /// them, in the order in which the declarations list them; empty for a
     /// type declared alone. Those types are listed next to each other, and
     /// each has the same parameters, the same `after` and this same list.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub group: Vec<String>,
 }
 

@@ -175,6 +175,7 @@ impl Output {
         }
         Ok(json!({
             "name": i.name, "params": i.params, "type": ty, "ctors": ctors, "after": i.after,
+            "group": i.group,
         }))
     }
 

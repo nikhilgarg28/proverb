@@ -142,6 +142,7 @@ impl PendingProp {
             })
         };
         Ok(Inductive {
+            group: vec![],
             name: self.name.clone(),
             params: self.params,
             r#type: lower(&self.ty)?,
@@ -1778,6 +1779,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
         .collect::<Option<_>>()?;
     let closed = |t: c::TmTree| t_::lower_closed(&all(&r.params, all(&m, t)?)?).ok();
     let declared = Inductive {
+        group: vec![],
         name: with_name.clone(),
         params: r.params.len() as u32 + 1,
         r#type: closed(all(&r.indices, prop)?)?,

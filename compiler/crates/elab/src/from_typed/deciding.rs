@@ -617,6 +617,7 @@ mod tests {
         program
             .inductives
             .push(proverb_core::proof_kernel::Inductive {
+                group: vec![],
                 name: "test::Tree".into(),
                 params: 0,
                 after: None,

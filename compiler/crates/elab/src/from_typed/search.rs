@@ -7111,6 +7111,7 @@ mod comparison_tests {
         };
         let mut program = c::prelude().clone();
         program.inductives.push(Inductive {
+            group: vec![],
             name: "test::S".into(),
             params: 0,
             r#type: Term::Sort { level: 1 }.into(),
@@ -7222,6 +7223,7 @@ mod comparison_tests {
                 opaque_body: false,
             });
         program.inductives.push(Inductive {
+            group: vec![],
             name: name.into(),
             params: 0,
             r#type: Term::Sort { level: 1 }.into(),

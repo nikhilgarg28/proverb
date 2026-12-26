@@ -1607,6 +1607,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ));
     }
     out.extend(inductive_requests());
+    out.extend(group_requests());
     out.extend(proposition_requests());
     out
 }
@@ -2031,6 +2032,325 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         with(vec![list.clone(), list], c("Nat"), s(1)),
         false,
     );
+    out
+}
+
+/// Types declared together, each with its constructors' names and fields. A
+/// field is under the `params` parameters, which are types, and the fields
+/// before it.
+fn group(params: u32, types: &[(&str, &[(&str, Vec<Term>)])]) -> Vec<Inductive> {
+    let names: Vec<String> = types.iter().map(|(t, _)| t.to_string()).collect();
+    let under = |t: Term| (0..params).fold(t, |t, _| pi(s(1), t));
+    let ctor = |t: &str, name: &str, fields: &[Term]| {
+        let depth = params + fields.len() as u32;
+        let made = apps(c(t), (0..params).map(|p| b(depth - 1 - p)));
+        let made = fields
+            .iter()
+            .rev()
+            .fold(made, |made, f| pi(f.clone(), made));
+        Ctor {
+            name: format!("{t}.{name}"),
+            r#type: under(made).into(),
+        }
+    };
+    let declared = |(t, ctors): &(&str, &[(&str, Vec<Term>)])| Inductive {
+        name: t.to_string(),
+        params,
+        r#type: under(s(1)).into(),
+        ctors: ctors.iter().map(|(n, fields)| ctor(t, n, fields)).collect(),
+        after: None,
+        group: names.clone(),
+    };
+    types.iter().map(declared).collect()
+}
+
+/// Types declared together (RFC 0127).
+fn group_requests() -> Vec<(String, Request, bool)> {
+    let mut out = vec![];
+    let mut add = |name: &str, req: Request, accept: bool| out.push((name.into(), req, accept));
+    let ok = |types: Vec<Inductive>| with(types, c("Nat"), s(1));
+    let list = list_inductive();
+    let l = |a: Term| a_(c("List"), a);
+    let even_odd = || {
+        group(
+            0,
+            &[
+                ("Even", &[("zero", vec![]), ("next", vec![c("Odd")])]),
+                ("Odd", &[("next", vec![c("Even")])]),
+            ],
+        )
+    };
+    let one = |t: Term| a_(c("Nat.succ"), t);
+    // each type's recursor takes the motives of both, and then the minor
+    // premises of both
+    let count = |rec: &str, t: Term| {
+        apps(
+            cu(rec, vec![1]),
+            [
+                lam(c("Even"), c("Nat")),
+                lam(c("Odd"), c("Nat")),
+                n(0),
+                lam(c("Odd"), lam(c("Nat"), one(b(0)))),
+                lam(c("Even"), lam(c("Nat"), one(b(0)))),
+                t,
+            ],
+        )
+    };
+    let odd = |t: Term| a_(c("Odd.next"), t);
+    let even = |t: Term| a_(c("Even.next"), t);
+    let zero = || c("Even.zero");
+    for (rec, t, value, accept) in [
+        ("Even.rec", even(odd(zero())), 2, true),
+        ("Even.rec", even(odd(zero())), 1, false),
+        ("Odd.rec", odd(even(odd(zero()))), 3, true),
+        ("Odd.rec", zero(), 0, false),
+        ("Even.rec_1", zero(), 0, false),
+        ("Odd.rec_1", odd(zero()), 1, false),
+    ] {
+        add(
+            &format!("a group's recursors compute, {rec} {value} {accept}"),
+            with(
+                even_odd(),
+                refl(c("Nat"), n(value)),
+                eq(c("Nat"), count(rec, t), n(value)),
+            ),
+            accept,
+        );
+    }
+    let mut swapped = even_odd();
+    swapped.swap(0, 1);
+    add("a group is listed in its order", ok(swapped), false);
+    add(
+        "a group is listed whole",
+        ok(even_odd()[..1].to_vec()),
+        false,
+    );
+    let mut apart = even_odd();
+    apart.insert(1, list.clone());
+    add("a group is listed together", ok(apart), false);
+    let mut one_sided = even_odd();
+    one_sided[1].group = vec![];
+    add("each type of a group names it", ok(one_sided), false);
+    let mut alone = even_odd();
+    alone.iter_mut().for_each(|i| i.group = vec![]);
+    add("a type names only those declared with it", ok(alone), false);
+    let mut placed = even_odd();
+    placed[1].after = Some("d".into());
+    add("a group is declared at one place", ok(placed), false);
+    let mut same_ctor = even_odd();
+    same_ctor[1].ctors[0].name = "Even.next".into();
+    add(
+        "a constructor is named in its own type",
+        ok(same_ctor),
+        false,
+    );
+    let mut other_result = even_odd();
+    other_result[1].ctors[0].r#type = pi(c("Odd"), c("Even")).into();
+    add("a constructor makes its own type", ok(other_result), false);
+    let mut large = even_odd();
+    large[1].r#type = s(2).into();
+    add("a group has one universe", ok(large), false);
+    let mut other_params = group(1, &[("A", &[]), ("B", &[])]);
+    other_params[1].r#type = pi(s(0), s(1)).into();
+    other_params[1].ctors.clear();
+    add("a group has the same parameters", ok(other_params), false);
+    let mut props = even_odd();
+    props.iter_mut().for_each(|i| i.r#type = s(0).into());
+    add("propositions are declared alone", ok(props), false);
+    // Expr | lit Nat | block (List Statement) Expr, Statement | let Expr
+    let syntax = |held: Term| {
+        let mut out = vec![list.clone()];
+        out.extend(group(
+            0,
+            &[
+                (
+                    "Expr",
+                    &[("lit", vec![c("Nat")]), ("block", vec![held, c("Expr")])],
+                ),
+                ("Statement", &[("let", vec![c("Expr")])]),
+            ],
+        ));
+        out
+    };
+    let parts = |rec: &str, t: Term| {
+        let add = |x: Term, y: Term| apps(c("Nat.add"), [x, y]);
+        apps(
+            cu(rec, vec![1]),
+            [
+                lam(c("Expr"), c("Nat")),
+                lam(c("Statement"), c("Nat")),
+                lam(l(c("Statement")), c("Nat")),
+                lam(c("Nat"), n(1)),
+                lam(
+                    l(c("Statement")),
+                    lam(c("Expr"), lam(c("Nat"), lam(c("Nat"), add(b(1), b(0))))),
+                ),
+                lam(c("Expr"), lam(c("Nat"), b(0))),
+                n(0),
+                lam(
+                    c("Statement"),
+                    lam(
+                        l(c("Statement")),
+                        lam(c("Nat"), lam(c("Nat"), add(b(1), b(0)))),
+                    ),
+                ),
+                t,
+            ],
+        )
+    };
+    let lit = || a_(c("Expr.lit"), n(7));
+    let statement = || a_(c("Statement.let"), lit());
+    let cons = |h: Term, t: Term| apps(c("List.cons"), [c("Statement"), h, t]);
+    let two = cons(
+        statement(),
+        cons(statement(), a_(c("List.nil"), c("Statement"))),
+    );
+    let block = apps(c("Expr.block"), [two.clone(), lit()]);
+    for (rec, t, value, accept) in [
+        ("Expr.rec", block.clone(), 3, true),
+        ("Expr.rec", block.clone(), 2, false),
+        ("Statement.rec", a_(c("Statement.let"), block), 3, true),
+        ("Expr.rec_1", two.clone(), 2, true),
+        ("Statement.rec_1", two, 2, false),
+    ] {
+        add(
+            &format!("a group holds its types in another, {rec} {value} {accept}"),
+            with(
+                syntax(l(c("Statement"))),
+                refl(c("Nat"), n(value)),
+                eq(c("Nat"), parts(rec, t), n(value)),
+            ),
+            accept,
+        );
+    }
+    add(
+        "a group's type is not left of an arrow in another",
+        ok(syntax(pi(c("Statement"), c("Nat")))),
+        false,
+    );
+    let generic = |arg: Term| {
+        group(
+            1,
+            &[
+                ("Dir", &[("mk", vec![b(0), a_(c("Entry"), b(1))])]),
+                (
+                    "Entry",
+                    &[("end", vec![]), ("dir", vec![a_(c("Dir"), arg)])],
+                ),
+            ],
+        )
+    };
+    add("a group passes its parameters on", ok(generic(b(0))), true);
+    add("a group does not change them", ok(generic(c("Nat"))), false);
+    // `R` holds one number. It is a structure, equal to its constructor at
+    // its field, only when no type of its group is recursive.
+    for (name, other, accept) in [("recursive", c("S"), false), ("plain", c("Bool"), true)] {
+        let types = group(
+            0,
+            &[
+                ("R", &[("mk", vec![c("Nat")])]),
+                ("S", &[("end", vec![]), ("mk", vec![other])]),
+            ],
+        );
+        let read = apps(
+            cu("R.rec", vec![1]),
+            [
+                lam(c("R"), c("R")),
+                lam(c("S"), c("Nat")),
+                lam(c("Nat"), a_(c("R.mk"), b(0))),
+                n(0),
+            ],
+        );
+        let last = match accept {
+            true => lam(c("Bool"), n(0)),
+            false => lam(c("S"), lam(c("Nat"), n(0))),
+        };
+        let read = apps(read, [last, b(0)]);
+        add(
+            &format!("a structure in a {name} group"),
+            with(
+                types,
+                lam(c("R"), refl(c("R"), b(0))),
+                pi(c("R"), eq(c("R"), read, b(0))),
+            ),
+            accept,
+        );
+    }
+    out
+}
+
+/// Groups of one to three types with fields taken at random from those that
+/// may and may not stand there. Where this kernel admits one, the request
+/// asks for each of its recursors at the type this kernel gives it.
+pub fn arbitrary_groups(count: usize) -> Vec<(String, Request)> {
+    let mut seed = 0x5eed_0127u64;
+    let mut next = |n: usize| {
+        seed = seed
+            .wrapping_mul(2862933555777941757)
+            .wrapping_add(3037000493);
+        (seed >> 33) as usize % n
+    };
+    let names = ["A", "B", "C"];
+    let mut out = vec![];
+    for i in 0..count {
+        let (types, params) = (1 + next(3), next(2) as u32);
+        let mut fields = |depth: u32| {
+            let own = |t: usize| apps(c(names[t]), (0..params).map(|p| b(depth - 1 - p)));
+            let l = |t: Term| a_(c("List"), t);
+            let of = own(next(types));
+            let up = |t: usize| apps(c(names[t]), (0..params).map(|p| b(depth - p)));
+            match next(12) {
+                0 | 1 => of,
+                2 | 3 => l(of),
+                4 => l(l(of)),
+                5 => pi(c("Nat"), up(next(types))),
+                6 => apps(
+                    cu("PSigma", vec![1, 1]),
+                    [of, lam(own(0), l(up(next(types))))],
+                ),
+                7 if next(3) == 0 => pi(of, c("Nat")),
+                8 if next(3) == 0 => apps(c(names[next(types)]), (0..params).map(|_| c("Nat"))),
+                9 if params == 1 => b(depth - 1),
+                _ => c("Nat"),
+            }
+        };
+        let ctors: Vec<Vec<Vec<Term>>> = (0..types)
+            .map(|_| {
+                [0, 1]
+                    .map(|j| {
+                        (0..j + (i as u32 % 2))
+                            .map(|r| fields(params + r))
+                            .collect()
+                    })
+                    .to_vec()
+            })
+            .collect();
+        let ctors: Vec<Vec<(&str, Vec<Term>)>> = (ctors.into_iter())
+            .map(|cs| ["x", "y"].into_iter().zip(cs).collect())
+            .collect();
+        let types: Vec<(&str, &[(&str, Vec<Term>)])> = names
+            .into_iter()
+            .zip(ctors.iter().map(|c| &c[..]))
+            .collect();
+        let mut declared = vec![list_inductive()];
+        declared.extend(group(params, &types));
+        let request = |term, ty| with(declared.clone(), term, ty);
+        let mut asked = vec![("admission".to_string(), request(c("Nat"), s(1)))];
+        if let Ok(mut env) = super::CheckedLogicEnv::with_inductives(&declared, vec![]) {
+            let own = types.iter().map(|(t, _)| format!("{t}.rec"));
+            for rec in own.chain((1..).map(|k| format!("A.rec_{k}"))) {
+                let Ok(ty) = env.infer_in_context([], &cu(&rec, vec![1])) else {
+                    break;
+                };
+                asked.push((rec.clone(), request(cu(&rec, vec![1]), ty)));
+            }
+        }
+        out.extend(
+            asked
+                .into_iter()
+                .map(|(what, r)| (format!("random group {i}: {what}"), r)),
+        );
+    }
     out
 }
 
