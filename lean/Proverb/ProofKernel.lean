@@ -255,19 +255,16 @@ def Admitted.inside (A : Admitted) (name : String) (arity : Nat := 0) : Names :=
 Use Lean's theorem for ordinary maps and for maps from a small index to
 semantic records. Neither instance adds a new axiom. -/
 
-private def mapExtType (u : Nat) : Term :=
+def mapExtType (u : Nat) : Term :=
   let eq := fun ty a b => Term.app (.app (.app (.constant "Eq" [u]) ty) a) b
   .pi (.sort 1) (.pi (.sort u) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.pi (.bound 2) (.bound 2))
     (.pi (.pi (.bound 3) (eq (.bound 3) (.app (.bound 2) (.bound 0)) (.app (.bound 1) (.bound 0))))
       (eq (.pi (.bound 4) (.bound 4)) (.bound 2) (.bound 1))))))
 
-def funextType : Term := mapExtType 1
-def semanticFunextType : Term := mapExtType 2
-
-private def Admitted.addMapExt (A : Admitted) (name : String) (u : Nat) : Except String Admitted := do
-  let poly := name == "funext"
-  let w := if poly then Level.param `w else level 1
-  let v := if poly then Level.param `v else level u
+private def Admitted.addMapExt (A : Admitted) : Except String Admitted := do
+  let name := "funext"
+  let w := Level.param `w
+  let v := Level.param `v
   let pi := fun a b => Expr.forallE .anonymous a b .default
   let eq := fun u a x y => mkApp3 (.const ``Eq [u]) a x y
   let fn := fun k => pi (.bvar k) (.bvar k)
@@ -281,7 +278,7 @@ private def Admitted.addMapExt (A : Admitted) (name : String) (u : Nat) : Except
     | .forallE n d b bi, k + 1, v => .lam n d (lams b k v) bi
     | _, _, v => v
   let value := lams ty 5 body
-  let decl := Declaration.thmDecl { name := declName name, levelParams := if poly then [`w, `v] else [], type := ty, value }
+  let decl := Declaration.thmDecl { name := declName name, levelParams := [`w, `v], type := ty, value }
   match A.env.addDeclCore 0 0 decl none with
   | .ok env => return { env, names := { A.names with
       known := A.names.known ++ [name], taken := A.names.taken ++ [name] } }
@@ -290,7 +287,7 @@ private def Admitted.addMapExt (A : Admitted) (name : String) (u : Nat) : Except
 /-- Nothing admitted yet but the fixed prelude. -/
 def Admitted.start (initial : Environment) : Except String Admitted := do
   let A : Admitted := { env := ← withClassical initial }
-  (← A.addMapExt "funext" 1).addMapExt "semanticFunext" 2
+  A.addMapExt
 
 /-- Adds an inductive declaration, checked by Lean's kernel: its name, its
 constructors and `T.rec`, but of a reserved type only its name may be used. -/

@@ -95,8 +95,8 @@ private def semanticRecordChecks (env : Lean.Environment) : Bool := Id.run do
   let value := pack (.constant "Nat" []) (.constant "Nat.zero" [])
   let ok := fun d term => (Proverb.ProofKernel.check env {
     inductives := [d], term, type := record }).isOk
-  let ext := fun name => (Proverb.ProofKernel.check env {
-    term := .constant name [], type := Proverb.ProofKernel.semanticFunextType }).isOk
+  let ext := fun us => (Proverb.ProofKernel.check env {
+    term := .constant "funext" us, type := Proverb.ProofKernel.mapExtType 2 }).isOk
   -- A large carrier is an index only. The claim stays small and changing
   -- the issuer still changes its type (Rust proof_kernel::inductive).
   let claim : Proverb.ProofKernel.Inductive := {
@@ -111,7 +111,7 @@ private def semanticRecordChecks (env : Lean.Environment) : Bool := Id.run do
       checks (indexed "Claim.mk" "Nat") (indexed "Claim" "Nat") &&
       !checks (indexed "Claim.mk" "Nat") (indexed "Claim" "Bool") &&
       !checks (.sort 1) (.sort 1) do return false
-  return ext "semanticFunext" && !ext "funext" && ok decl value && !ok decl (pack record value) &&
+  return ext [1, 2] && !ext [1, 1] && !ext [] && ok decl value && !ok decl (pack record value) &&
     !ok { decl with type := .sort 1 } value &&
     !ok { decl with ctors := [⟨"Record.mk", .pi (.sort 2) record⟩] } value
 

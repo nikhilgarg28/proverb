@@ -1358,12 +1358,16 @@ mod tests {
     #[test]
     fn semantic_extensionality_is_for_maps_with_small_keys_and_large_values() {
         let mut env = CheckedLogicEnv::new(vec![]).unwrap();
-        let ext = super::super::prelude::signature("semanticFunext", &[]).unwrap();
-        env.check(constant("semanticFunext", vec![]), ext.clone())
+        let ext = super::super::prelude::signature("funext", &[1, 2]).unwrap();
+        env.check(constant("funext", vec![1, 2]), ext.clone())
             .unwrap();
+        assert!(
+            env.check(constant("funext", vec![1, 1]), ext.clone())
+                .is_err()
+        );
         assert!(env.check(constant("funext", vec![]), ext).is_err());
         let wrong = app(
-            constant("semanticFunext", vec![]),
+            constant("funext", vec![1, 2]),
             Term::Sort { level: 1.into() },
         );
         assert!(env.infer(wrong).is_err());

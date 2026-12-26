@@ -18,7 +18,6 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         | "Nat.beq" | "Nat.ble" | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro"
         | "False" | "And" | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr"
         | "Or.elim" => 0,
-        "semanticFunext" => 0,
         "funext" => 2,
         "Prop.classical" | "Prop.classical.law" => 0,
         "Lin.ok" | "Lin.Holds" | "Lin.holds" => 0,
@@ -338,13 +337,9 @@ pub(super) fn signature_in(st: &mut Store, name: &str, levels: &[u32]) -> Result
                 ),
             ),
         ),
-        // The Lean checker derives both instances from Lean's funext.
-        // Map keys are small. A map into a semantic record is itself large.
-        "funext" | "semanticFunext" => {
-            let (w, u) = match name {
-                "semanticFunext" => (1, 2),
-                _ => (levels[0], levels[1]),
-            };
+        // Lean checks this definition using its own funext.
+        "funext" => {
+            let (w, u) = (levels[0], levels[1]);
             let eq = |t: T, a: T, b: T| apps(cu("Eq", u), [t, a, b]);
             let max = if u == 0 { 0 } else { st.level_max(w, u)? };
             let whole = |a: T, b: T| apps(cu("Eq", max), [arrow(v("A"), v("B")), a, b]);
