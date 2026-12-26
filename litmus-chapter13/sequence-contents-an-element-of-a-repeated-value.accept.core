@@ -49,19 +49,13 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main() -> (result: val u32; pf: Eq.{1} (PSigma.{1, 0} Nat u32.fits) result @832f763b) {
+fn main() -> (result: val u32; pf: Eq.{1} (PSigma.{1, 0} Nat u32.fits) result @12bd29d6) {
     var a: [u32; 3];
     a := [7u32; 3];
     var y: u32;
-    y := copy a[2u64; @08abdf69];
-    return (copy y; @956c2de6)
+    y := copy a[2u64; Nat.ble.sound 3 3 (Eq.refl.{1} Bool Bool.true)];
+    return (copy y; @07cff825)
 }
 
-@1fe0c60e := fun _: Nat.le 7 (Nat.add 7 #0) => Nat.le.step 7 (Nat.add 7 #1) #0
-@d9ddd127 := fun _: Nat => @1fe0c60e
-@cfa1bfa2 := Nat.rec.{0} (fun _: Nat => Nat.le 7 (Nat.add 7 #0)) (Nat.le.refl 7) @d9ddd127 4294967288
-@832f763b := PSigma.mk.{1, 0} Nat u32.fits 7 @cfa1bfa2
-@5ff8a6ce := fun _: Nat.le 3 (Nat.add 3 #0) => Nat.le.step 3 (Nat.add 3 #1) #0
-@9b5c2301 := fun _: Nat => @5ff8a6ce
-@08abdf69 := Nat.rec.{0} (fun _: Nat => Nat.le 3 (Nat.add 3 #0)) (Nat.le.refl 3) @9b5c2301 0
-@956c2de6 := Eq.refl.{1} (PSigma.{1, 0} Nat u32.fits) @832f763b
+@12bd29d6 := PSigma.mk.{1, 0} Nat u32.fits 7 (Nat.ble.sound 7 4294967295 (Eq.refl.{1} Bool Bool.true))
+@07cff825 := Eq.refl.{1} (PSigma.{1, 0} Nat u32.fits) @12bd29d6

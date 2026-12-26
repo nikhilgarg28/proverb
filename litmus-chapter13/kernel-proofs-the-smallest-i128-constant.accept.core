@@ -33,15 +33,10 @@ fn abort(_: &Abort) -> (result: val !);
 #[erased]
 fn pass(t: Tok) -> (result: val Tok);
 
-fn main() -> (result: val i128; pf: Eq.{1} (PSigma.{1, 0} Int i128.fits) result @4cb93dc9) {
-    return (-170141183460469231731687303715884105728i128; @d9c1cf0c)
+fn main() -> (result: val i128; pf: Eq.{1} (PSigma.{1, 0} Int i128.fits) result @28f00ce9) {
+    return (-170141183460469231731687303715884105728i128; @c3f25674)
 }
 
-@953ee09b := Nat.le 170141183460469231731687303715884105727 (Nat.add 170141183460469231731687303715884105727 #0)
-@4e642dbb := fun _: Nat => @953ee09b
-@097a76a7 := Nat.le.step 170141183460469231731687303715884105727 (Nat.add 170141183460469231731687303715884105727 #1) #0
-@da280f48 := fun _: @953ee09b => @097a76a7
-@9c2fc2c4 := fun _: Nat => @da280f48
-@13094e21 := Nat.rec.{0} @4e642dbb (Nat.le.refl 170141183460469231731687303715884105727) @9c2fc2c4 0
-@4cb93dc9 := PSigma.mk.{1, 0} Int i128.fits (Int.negSucc 170141183460469231731687303715884105727) @13094e21
-@d9c1cf0c := Eq.refl.{1} (PSigma.{1, 0} Int i128.fits) @4cb93dc9
+@bb5289b1 := Nat.ble.sound 170141183460469231731687303715884105727 170141183460469231731687303715884105727 (Eq.refl.{1} Bool Bool.true)
+@28f00ce9 := PSigma.mk.{1, 0} Int i128.fits (Int.negSucc 170141183460469231731687303715884105727) @bb5289b1
+@c3f25674 := Eq.refl.{1} (PSigma.{1, 0} Int i128.fits) @28f00ce9

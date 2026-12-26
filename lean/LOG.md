@@ -1796,3 +1796,14 @@ Assumed, not proved:
   step sees a later write. C++20 lets a `Relaxed` load see one.
 - The three protocols are proved step by step, not yet as Corps with blocks
   of their own.
+
+## 2026-12-26: shorter proofs that a result is in range
+
+`primValue` proves that a result fits its integer type from `x + 1 <= 2^w`
+with `Nat.le_of_succ_le_succ'`, and the way back with `Nat.succ_le_succ'`. It
+went through `Nat.ble` before, and a kernel had to unfold `x` to see that the
+two decisions are the same. `numeralLe`, for literals, is now a decision that
+the kernel computes, no recursor over the difference.
+
+Lean's kernel finishes every judgement of std since then, so `diff-library`
+has no list of those it doesn't finish.

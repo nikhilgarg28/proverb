@@ -57,19 +57,13 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: &Chain) -> (result: val bool; p0: @eaf890cb) {
-    return (true; @7dd6d923)
+fn main(x: &Chain) -> (result: val bool; p0: @031ce21f) {
+    return (true; @275191fc)
 }
 
-@5ff8a6ce := fun _: Nat.le 3 (Nat.add 3 #0) => Nat.le.step 3 (Nat.add 3 #1) #0
-@9b5c2301 := fun _: Nat => @5ff8a6ce
-@803674d0 := Nat.rec.{0} (fun _: Nat => Nat.le 3 (Nat.add 3 #0)) (Nat.le.refl 3) @9b5c2301 252
-@a28fff20 := PSigma.mk.{1, 0} Nat u8.fits 3 @803674d0
-@30a2eaaa := Chain{@a28fff20, Maybe<Snap(Held<Snap(Chain)>)>::None()}
-@eb18582f := @30a2eaaa.v
-@6731aa42 := fun _: Nat.le 4 (Nat.add 4 #0) => Nat.le.step 4 (Nat.add 4 #1) #0
-@54f26870 := fun _: Nat => @6731aa42
-@434f6ad7 := Nat.rec.{0} (fun _: Nat => Nat.le 4 (Nat.add 4 #0)) (Nat.le.refl 4) @54f26870 251
-@f1a384b4 := PSigma.mk.{1, 0} Nat u8.fits 4 @434f6ad7
-@eaf890cb := Eq.{1} (PSigma.{1, 0} Nat u8.fits) @eb18582f @f1a384b4
-@7dd6d923 := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @eb18582f
+@4e1004cc := PSigma.mk.{1, 0} Nat u8.fits 3 (Nat.ble.sound 3 255 (Eq.refl.{1} Bool Bool.true))
+@b53b1ceb := Chain{@4e1004cc, Maybe<Snap(Held<Snap(Chain)>)>::None()}
+@326c9b54 := @b53b1ceb.v
+@d0358332 := PSigma.mk.{1, 0} Nat u8.fits 4 (Nat.ble.sound 4 255 (Eq.refl.{1} Bool Bool.true))
+@031ce21f := Eq.{1} (PSigma.{1, 0} Nat u8.fits) @326c9b54 @d0358332
+@275191fc := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @326c9b54

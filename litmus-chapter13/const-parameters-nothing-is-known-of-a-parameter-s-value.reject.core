@@ -180,12 +180,10 @@ fn store<T: ?Discard>(p: Ptr<T>, v: T) -> (result: val ());
 
 fn main<const N: usize>() -> (result: val u8) {
     var agreed: ();
-    agreed := agree<; PSigma.mk.{1, 0} Nat u64.fits N N::fits, @20fd8339>(; @85361d09);
+    agreed := agree<; PSigma.mk.{1, 0} Nat u64.fits N N::fits, @d270ec3e>(; @3330b525);
     return (0u8)
 }
 
-@6731aa42 := fun _: Nat.le 4 (Nat.add 4 #0) => Nat.le.step 4 (Nat.add 4 #1) #0
-@54f26870 := fun _: Nat => @6731aa42
-@fb409a04 := Nat.rec.{0} (fun _: Nat => Nat.le 4 (Nat.add 4 #0)) (Nat.le.refl 4) @54f26870 18446744073709551611
-@20fd8339 := PSigma.mk.{1, 0} Nat u64.fits 4 @fb409a04
-@85361d09 := Eq.refl.{1} (PSigma.{1, 0} Nat u64.fits) @20fd8339
+@674b27da := Nat.ble.sound 4 18446744073709551615 (Eq.refl.{1} Bool Bool.true)
+@d270ec3e := PSigma.mk.{1, 0} Nat u64.fits 4 @674b27da
+@3330b525 := Eq.refl.{1} (PSigma.{1, 0} Nat u64.fits) @d270ec3e

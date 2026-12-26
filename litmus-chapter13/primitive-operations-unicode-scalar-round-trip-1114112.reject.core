@@ -59,7 +59,7 @@ fn is(a0: u32; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u32.fits a0) 1114112) -> (r
 
 fn main() -> (result: val u32) {
     var v: char;
-    v := from(1114112u32; @c8bfa3cc);
+    v := from(1114112u32; @18afe4ea);
     var r: u32;
     r := code(copy v);
     var s: u32;
@@ -67,11 +67,5 @@ fn main() -> (result: val u32) {
     return (copy s)
 }
 
-@d20f9cc6 := fun _: Nat.le 1114112 (Nat.add 1114112 #0) => Nat.le.step 1114112 (Nat.add 1114112 #1) #0
-@d1f508aa := fun _: Nat => @d20f9cc6
-@20a2dece := Nat.rec.{0} (fun _: Nat => Nat.le 1114112 (Nat.add 1114112 #0)) (Nat.le.refl 1114112) @d1f508aa 0
-@49fa1692 := fun _: Nat.le 57344 (Nat.add 57344 #0) => Nat.le.step 57344 (Nat.add 57344 #1) #0
-@eb5ddd89 := fun _: Nat => @49fa1692
-@b846b96a := Nat.rec.{0} (fun _: Nat => Nat.le 57344 (Nat.add 57344 #0)) (Nat.le.refl 57344) @eb5ddd89 1056768
-@84b82dfc := Or.inr (Nat.le 1114112 55295) (Nat.le 57344 1114112) @b846b96a
-@c8bfa3cc := And.intro (Nat.le 1114112 1114111) (Or (Nat.le 1114112 55295) (Nat.le 57344 1114112)) @20a2dece @84b82dfc
+@518d5963 := Or.inr (Nat.le 1114112 55295) (Nat.le 57344 1114112) (Nat.ble.sound 57344 1114112 (Eq.refl.{1} Bool Bool.true))
+@18afe4ea := And.intro (Nat.le 1114112 1114111) (Or (Nat.le 1114112 55295) (Nat.le 57344 1114112)) (Nat.ble.sound 1114112 1114111 (Eq.refl.{1} Bool Bool.true)) @518d5963

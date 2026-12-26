@@ -658,17 +658,10 @@ def intTy (width : Nat) (signed : Bool) : KTm :=
   let (domain, range) := intParts width signed
   embed (kapps (kc "PSigma" [1, 0]) [domain, range])
 
-/-- `value <= max` for two numerals, by the recursor: `value <= value + d`
-for every `d`, at `d := max - value`. The kernel checks the sum by
-computation, so the proof has one size for every gap. -/
+/-- `value <= max` for two numerals, decided by computation. -/
 def numeralLe (value max : Nat) : KTerm :=
-  let v : KTerm := .nat (toString value)
-  let le (hi : KTerm) := kapps (kc "Nat.le") [v, hi]
-  let add (d : KTerm) := kapps (kc "Nat.add") [v, d]
-  let motive : KTerm := .lam (kc "Nat") (le (add (.bound 0)))
-  let step : KTerm := .lam (kc "Nat") (.lam (le (add (.bound 0)))
-    (kapps (kc "Nat.le.step") [v, add (.bound 1), .bound 0]))
-  kapps (kc "Nat.rec" [0]) [motive, .app (kc "Nat.le.refl") v, step, .nat (toString (max - value))]
+  let yes := kapps (kc "Eq.refl" [1]) [kc "Bool", kc "Bool.true"]
+  kapps (kc "Nat.ble.sound") [.nat (toString value), .nat (toString max), yes]
 
 /-- The snapshot of an integer constant. A value out of range gives a term
 the kernel rejects. -/
@@ -753,8 +746,8 @@ result knows the comparison or its negation.
 
 A proved `+`, `*` or `<<` on unsigned operands, which owes that its exact
 result `e` is below `2^W`, gives the snapshot of `e` itself: its fit,
-`e <= 2^W - 1`, comes from the proof parameter `pf` through the prelude's
-`Nat.ble` lemmas (`Nat.ble (e + 1) 2^W` computes to `Nat.ble e (2^W - 1)`),
+`e <= 2^W - 1`, comes from the proof parameter `pf : e + 1 <= 2^W` through
+the prelude's `Nat.le_of_succ_le_succ'` (`(2^W - 1) + 1` computes to `2^W`),
 with `e` bound once by a `let` that the kernel unfolds.
 Other operations' results stay fresh variables.
 
@@ -763,14 +756,16 @@ A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
 def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy KTm KTy))
     (ret : CTy KTm KTy) (proofs : List String) : Option KTm :=
   let two (n : KTm) : KTm := .app (c "pow2") n
+  -- `x + 1 <= m + 1` from `pf : x <= m`, and back.
+  let raised (x : KTm) (m : Nat) (pf : KTm) : KTm := apps (c "Nat.succ_le_succ'") [x, .nat m, pf]
+  let lowered (x : KTm) (m : Nat) (pf : KTm) : KTm :=
+    apps (c "Nat.le_of_succ_le_succ'") [x, .nat m, pf]
   -- The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
   -- `e` bound once by a `let` (its fit mentions it twice more): `pf` has
   -- no loose bound variables.
   let fitting (w : Nat) (e : KTm) (pf : KTm) : KTm :=
     let (domain, range) := intParts w false
-    let lim := 2 ^ w
-    let fits := apps (c "Nat.ble.sound") [.bound 0, .nat (lim - 1),
-      apps (c "Nat.ble.complete") [.app (c "Nat.succ") (.bound 0), .nat lim, pf]]
+    let fits := lowered (.bound 0) (2 ^ w - 1) pf
     .letE (c "Nat") e (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, .bound 0, fits])
   let exactly (w : Nat) (e : KTm) (pf : String) : KTm := fitting w e (.var pf)
   -- `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided.
@@ -781,12 +776,10 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
     fitting w (apps (c "Nat.mod") [s, lim]) (apps (c "Nat.mod_lt") [s, lim, positive])
   -- `f x y` for a bit operation `f`, below `2^W` by `lemma` as `x` and `y` are.
   let bitwise (w : Nat) (f lemma a b : String) : KTm :=
-    let lim := 2 ^ w
     let below (v : String) : KTm :=
       let (domain, range) := intParts w false
-      apps (c "Nat.ble.sound") [.app (c "Nat.succ") (intModel w false v), .nat lim,
-        apps (c "Nat.ble.complete") [intModel w false v, .nat (lim - 1),
-          apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var v]]]
+      raised (intModel w false v) (2 ^ w - 1)
+        (apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var v])
     let (x, y) := (intModel w false a, intModel w false b)
     fitting w (apps (c f) [x, y]) (apps (c lemma) [.nat w, x, y, below a, below b])
   -- `f x y`, at most `x` by `lemma x y`, so below `2^W` as `x` is.
@@ -907,8 +900,7 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
     | false, false, .proved, [pf] => if wt < ws then some (exactly wt x pf) else none
     | false, true, .proved, [pf] =>
       if wt > ws then none else
-      some (snap wt true (.app (c "Int.ofNat") x) (apps (c "Nat.ble.sound") [x, .nat (cap wt true),
-        apps (c "Nat.ble.complete") [.app (c "Nat.succ") x, .nat (2 ^ (wt - 1)), .var pf]]))
+      some (snap wt true (.app (c "Int.ofNat") x) (lowered x (cap wt true) (.var pf)))
     | true, true, .proved, [pf] => if wt < ws then some (signedExact wt x pf) else none
     | _, _, _, _ => none
   | _, _, _ =>
@@ -1120,14 +1112,11 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
       let lim := 2 ^ w
       let ones : KTm := .nat (lim - 1)
       let yes := apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]
-      let below := apps (c "Nat.ble.sound") [.app (c "Nat.succ") x, .nat lim,
-        apps (c "Nat.ble.complete") [x, .nat (lim - 1), snd]]
+      let below := raised x (lim - 1) snd
       let e := apps (c "Nat.xor") [x, ones]
       let pf := apps (c "Nat.xor_lt") [.nat w, x, ones, below,
         apps (c "Nat.ble.sound") [.app (c "Nat.succ") ones, .nat lim, yes]]
-      let fits := apps (c "Nat.ble.sound") [e, .nat (lim - 1),
-        apps (c "Nat.ble.complete") [.app (c "Nat.succ") e, .nat lim, pf]]
-      some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits])
+      some (fitting w e pf)
   -- A count of the bits of `x` (`ops.int.bit-methods`) is the prelude's
   -- count on the `W`-bit unsigned value `u` of its bits (`Int.toBits` of a
   -- signed `x`), a `u32` as it is at most `W` (`Nat.countOnes_le` and the

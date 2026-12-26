@@ -55,16 +55,10 @@ fn take2(p: &mut ([u32], [u32]), s: &[u32]) -> (result: val (); h: Eq.{1} (List 
 
 fn main(a: &mut ([u32; 3], bool), s: &[u32]) -> (result: val (); pf: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @96b3e0a3 final a.0) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s)) {
     var uh: ();
-    uh := take(&mut a.0[0u64..3u64; @ace2dda6], &s) -> (h);
+    uh := take(&mut a.0[0u64..3u64; @425615cc], &s) -> (h);
     return ((); h)
 }
 
 @bfb142cf := fun _: List (PSigma.{1, 0} Nat u32.fits) => u64.fits (List.length (PSigma.{1, 0} Nat u32.fits) #0)
 @96b3e0a3 := fun _: List (PSigma.{1, 0} Nat u32.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u32.fits) #0) 3
-@95f59df2 := fun _: Nat.le 0 (Nat.add 0 #0) => Nat.le.step 0 (Nat.add 0 #1) #0
-@0f6ad77d := fun _: Nat => @95f59df2
-@08c632ab := Nat.rec.{0} (fun _: Nat => Nat.le 0 (Nat.add 0 #0)) (Nat.le.refl 0) @0f6ad77d 3
-@5ff8a6ce := fun _: Nat.le 3 (Nat.add 3 #0) => Nat.le.step 3 (Nat.add 3 #1) #0
-@9b5c2301 := fun _: Nat => @5ff8a6ce
-@08abdf69 := Nat.rec.{0} (fun _: Nat => Nat.le 3 (Nat.add 3 #0)) (Nat.le.refl 3) @9b5c2301 0
-@ace2dda6 := And.intro (Nat.le 0 3) (Nat.le 3 3) @08c632ab @08abdf69
+@425615cc := And.intro (Nat.le 0 3) (Nat.le 3 3) (Nat.ble.sound 0 3 (Eq.refl.{1} Bool Bool.true)) (Nat.ble.sound 3 3 (Eq.refl.{1} Bool Bool.true))

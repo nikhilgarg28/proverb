@@ -18,7 +18,7 @@ def main (args : List String) : IO UInt32 := do
   | .ok l =>
     IO.println s!"Lean's kernel accepts {l.definitions.length} definitions and \
       {l.inductives.length} inductive types, \
-      {l.judgements.size} judgements ({l.unfinished.length} declarations unfinished), and refuses {l.wrong.length} wrong definitions"
+      {l.judgements.size} judgements, and refuses {l.wrong.length} wrong definitions"
     unless l.programs.isEmpty do
       let sum (f : Program → Nat) := l.programs.foldl (· + f ·) 0
       IO.println s!"After them it accepts {l.programs.size} programs, with \
