@@ -1281,10 +1281,44 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
             return Ok(());
         }
+        self.answerable(&key)?;
+        let parts = &self.sigs.checked_programs.1;
+        let mut env = declarations::check_declarations(&self.program)?;
+        for d in &self.program.impls {
+            let known = parts
+                .lock()
+                .ok()
+                .and_then(|p| p.impls.get(&d.name).cloned());
+            let verdict = match known {
+                Some(v) => v,
+                None => {
+                    let v = declarations::check_implementation(&mut env, d);
+                    if let Ok(mut p) = parts.lock() {
+                        p.impls.insert(d.name.clone(), v.clone());
+                    }
+                    v
+                }
+            };
+            verdict?;
+        }
+        if let Ok(mut c) = checked.lock() {
+            c.insert(key);
+        }
+        Ok(())
+    }
+    /// The program that the query reads, without a check of what its
+    /// implementations define: for a query whose answer is an error there.
+    fn finish_unchecked(&mut self) -> Result<()> {
+        self.assemble(true)?;
+        self.answerable(&self.seen)?;
+        declarations::check_declarations(&self.program).map(|_| ())
+    }
+    /// Whether every query over the traits `key` ends, with one answer.
+    fn answerable(&self, key: &[Dependency]) -> Result<()> {
         // no query runs over a trait that requires itself, or one whose
         // implementations define an associated type against the rule: each
         // is reported, and working it out might not end
-        for d in &key {
+        for d in key {
             if let Dependency::Trait(id) = d {
                 if crate::record::derived(0, &self.sigs.self_requiring_traits, id) {
                     return Err("a trait requires itself".into());
@@ -1306,27 +1340,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             if let Ok(mut p) = parts.lock() {
                 p.coherent.extend(traits);
             }
-        }
-        let mut env = declarations::check_declarations(&self.program)?;
-        for d in &self.program.impls {
-            let known = parts
-                .lock()
-                .ok()
-                .and_then(|p| p.impls.get(&d.name).cloned());
-            let verdict = match known {
-                Some(v) => v,
-                None => {
-                    let v = declarations::check_implementation(&mut env, d);
-                    if let Ok(mut p) = parts.lock() {
-                        p.impls.insert(d.name.clone(), v.clone());
-                    }
-                    v
-                }
-            };
-            verdict?;
-        }
-        if let Ok(mut c) = checked.lock() {
-            c.insert(key);
         }
         Ok(())
     }
@@ -2345,16 +2358,25 @@ pub(crate) fn associated_value_classes(
     copy: bool,
     discard: bool,
 ) -> Result<Option<Class>> {
-    let mut b = Builder::new(reader, sigs, store);
-    b.generic_bounds(file, generics)?;
-    let context = Scope {
-        parameters: parameters(generics, false)?,
-        bounds: b.bounds(assumed, false)?,
+    let missing = |checked: bool| {
+        let mut b = Builder::new(reader, sigs, store);
+        b.generic_bounds(file, generics)?;
+        let context = Scope {
+            parameters: parameters(generics, false)?,
+            bounds: b.bounds(assumed, false)?,
+        };
+        let t = b.encode(ty, false)?;
+        match checked {
+            true => b.finish()?,
+            false => b.finish_unchecked()?,
+        }
+        let mut env = Environment::new(&b.program);
+        missing_class(&mut env, &context, &t, copy, discard)
     };
-    let t = b.encode(ty, false)?;
-    b.finish()?;
-    let mut env = Environment::new(&b.program);
-    missing_class(&mut env, &context, &t, copy, discard)
+    // The value may lead back to this implementation (`struct Node { next:
+    // Option<Box<<Tree as Syntax>::Child, A>> }` as its `Child`), which is
+    // valid only if the value has its classes.
+    missing(true).or_else(|_| missing(false))
 }
 
 /// Whether `ty`, the default of a declaration's parameter `index`, meets

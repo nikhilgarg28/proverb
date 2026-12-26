@@ -789,6 +789,11 @@ fn lists_and_trees_have_facts() {
 }
 
 #[test]
+fn proof_fields_quantify() {
+    assert_source_returns_42(include_str!("source-runs/quantified-proof-fields.prvb"));
+}
+
+#[test]
 fn recursion_on_run_time_values_ends_by_their_measure() {
     assert_source_returns_42(include_str!("source-runs/measure-of-lists-and-trees.prvb"));
 }

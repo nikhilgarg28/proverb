@@ -1588,7 +1588,7 @@ def SnapDecl.members (d : SnapDecl) : List String :=
 a type that mentions itself or one of its group, whose recursor also takes
 what is known of its parts, a definition by it. -/
 def SnapDecl.casesFn (d : SnapDecl) (u : Nat) : KTerm :=
-  if d.recursive then .constant s!"{d.type}.cases{u}" [] else .constant (d.type ++ ".rec") [u]
+  if d.recursive then .constant s!"{d.type}.cases#{u}" [] else .constant (d.type ++ ".rec") [u]
 
 /-- The fields of each variant at arguments for the parameters. -/
 def SnapDecl.variantsAt (d : SnapDecl) (args : List KTm) : List (String × Fields) :=
@@ -3712,7 +3712,7 @@ def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTe
   let arms := fields.length
   let ps (k : Nat) : List KTerm := (List.range n).reverse.map (.bound <| · + k)
   let self (k : Nat) : KTerm := kapps (kc d.type) (ps k)
-  let name := s!"{d.type}.cases{u}"
+  let name := s!"{d.type}.cases#{u}"
   -- the parameters, the motive, the arms, the value
   let motive : KTerm := .pi (self 0) (.sort u)
   let armTys := (fields.zip d.variants).mapIdx fun i (ts, v, _) =>

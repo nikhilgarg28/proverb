@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
 use proverb_core::proof_kernel::{Certified, CheckedLogicEnv};
 use proverb_core::shared::{SharedTerm, SharedTm};
+use proverb_work::graph::components;
 use std::fmt;
 use std::mem;
 
@@ -320,9 +321,10 @@ pub struct Env {
     /// ([`used_params`]).
     pub used_params: LayeredMap<String, used_params::UsedParams>,
     /// The program's run-time types that have no snapshot type, by path,
-    /// and, of those that contain themselves in a way proofs cannot follow,
-    /// what keeps them from having one ([`no_snapshot`]).
-    pub unnamed: BTreeSet<String>,
+    /// each with the group it is declared in, itself
+    /// among them, and, of those that contain themselves in a way proofs
+    /// cannot follow, what keeps them from having one ([`no_snapshot`]).
+    pub unnamed: BTreeMap<String, BTreeSet<String>>,
     pub no_snapshot: BTreeMap<String, no_snapshot::NoSnapshot>,
     /// How each parameter's declared type fixes its indices, by logic fn
     /// path (`ParamIndices`). A snapshot has no indices, so a call checks
@@ -990,6 +992,43 @@ pub struct LogicalAdt {
     /// is a type.
     pub numbers: BTreeSet<String>,
     pub ctors: Vec<LogicalCtor>,
+    /// Whether a field has the type inside another, or one that contains it:
+    /// its recursor then has a motive for more than one type, and a `match`
+    /// is written with a definition by it (`core.decl.inductive.cases`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nested: bool,
+}
+
+impl LogicalAdt {
+    /// The type at its own parameters, as a field that is the type itself
+    /// has it.
+    fn itself(&self) -> c::TmTree {
+        let params = self.params.iter().map(|x| c::TmTree::Var { x: x.clone() });
+        c::tree::apps(c::tree::c(&self.name, &[]), params)
+    }
+
+    /// How many of `fields` have an induction hypothesis in the arm of a
+    /// `match`: those that are the type itself, unless its case analysis
+    /// gives none ([`Self::eliminator`]).
+    fn hypotheses(&self, fields: &[(String, c::TmTree)]) -> usize {
+        fields.iter().filter(|f| self.has_hypothesis(&f.1)).count()
+    }
+
+    fn has_hypothesis(&self, field: &c::TmTree) -> bool {
+        !self.nested && *field == self.itself()
+    }
+
+    /// Case analysis into `Sort u`; none for a type of a higher universe
+    /// where it is a definition.
+    /// The type is named `path`, which is not `name` for a model of a higher
+    /// universe.
+    fn eliminator(&self, path: &str, u: u32) -> Option<c::TmTree> {
+        match (self.nested, u) {
+            (false, _) => Some(c::tree::c(&format!("{path}.rec"), &[u])),
+            (true, 0 | 1) => Some(c::tree::c(&c::snaps::cases_name(path, u), &[])),
+            _ => None,
+        }
+    }
 }
 
 /// A constructor's name and its fields with their types.
@@ -1399,7 +1438,7 @@ impl Env {
             impl_indices: LayeredMap::new(),
             runtime_params: LayeredMap::new(),
             used_params: LayeredMap::new(),
-            unnamed: BTreeSet::new(),
+            unnamed: BTreeMap::new(),
             no_snapshot: BTreeMap::new(),
             param_indices: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
@@ -2202,7 +2241,7 @@ impl Env {
         layouts.place(st, &mut env, true);
         let unnamed = layouts.unnamed.iter().map(|(_, d)| *d);
         let unnamed: Vec<&t::TypedDecl> = unnamed.chain(layouts.pending.iter().copied()).collect();
-        env.unnamed = unnamed.iter().map(|d| d.path_of(d.path).into()).collect();
+        env.unnamed = no_snapshot::groups(&unnamed);
         env.no_snapshot = no_snapshot::explain(&env, &unnamed);
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
@@ -5189,6 +5228,7 @@ pub(crate) fn elaborate_program_over(
         p.snaps.push(d);
         p.inductives.push(i);
     }
+    group_logical_types(p.inductives.make_mut());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     logical_cycles(st, env, &p, &pending, &deciders, &propositions, &sites)?;
     // A cycle is told through the definitions that the program writes.
@@ -5199,6 +5239,7 @@ pub(crate) fn elaborate_program_over(
     let late = late_inductives(&p, &pending, &deciders, &propositions, &sizes, base);
     let mut logic = None;
     if !p.snaps.is_empty()
+        || p.inductives.iter().any(has_cases)
         || !pending.is_empty()
         || !deciders.is_empty()
         || !sigs.is_empty()
@@ -5433,6 +5474,36 @@ fn semantic_memory(
     out
 }
 
+/// Give each of `items` that names others that name it the group it is declared
+/// in, in the order of their paths (`core.decl.inductive.group`). A snapshot
+/// type has its group already ([`Env::declare_groups`]).
+fn group_logical_types(items: &mut [proverb_core::proof_kernel::Inductive]) {
+    let index: BTreeMap<&str, usize> = (items.iter().enumerate())
+        .map(|(j, i)| (i.name.as_str(), j))
+        .collect();
+    let uses: Vec<Vec<usize>> = (items.iter())
+        .map(|i| {
+            let used = i.ctors.iter().flat_map(|ctor| ctor.r#type.constants());
+            used.filter_map(|u| index.get(u).copied()).collect()
+        })
+        .collect();
+    let mut groups: Vec<Vec<usize>> = vec![];
+    components(&uses, |group| {
+        if group.len() > 1 {
+            groups.push(group.to_vec());
+        }
+    });
+    for group in groups {
+        let mut names: Vec<String> = group.iter().map(|&j| items[j].name.clone()).collect();
+        names.sort();
+        for j in group {
+            if items[j].group.is_empty() {
+                items[j].group = names.clone();
+            }
+        }
+    }
+}
+
 /// `items`, each after those that its constructors name, with those that are
 /// declared together side by side.
 fn inductives_in_order(
@@ -5553,6 +5624,7 @@ fn late_inductives(
     // definitions follow a snapshot type
     let snaps: Vec<String> = p.snaps.iter().map(|d| d.type_name()).collect();
     let mut late: BTreeSet<&str> = snaps.iter().map(String::as_str).collect();
+    late.extend((p.inductives.iter().filter(|i| has_cases(i))).map(|i| i.name.as_str()));
     loop {
         let before = late.len();
         for (name, used) in &uses {
@@ -5569,6 +5641,12 @@ fn late_inductives(
         }
     }
     late.into_iter().map(str::to_owned).collect()
+}
+
+/// Whether definitions follow the logical type `i`: case analysis on it
+/// (`core.decl.inductive.cases`). A snapshot type has its own.
+fn has_cases(i: &proverb_core::proof_kernel::Inductive) -> bool {
+    c::snaps::owner(&i.name).is_none() && c::snaps::has_more_motives(i)
 }
 
 /// What `p` declares, without its definitions and executable code.
@@ -5760,10 +5838,16 @@ fn fill_definitions(
                 k.admit_group(st, group.clone())
                     .map_err(|error| sources.not_admitted(&group[0].name, error, None))?;
                 for ind in &group {
-                    let Some(d) = p.snaps.iter().find(|d| d.type_name() == ind.name) else {
-                        continue;
+                    let made = match p.snaps.iter().find(|d| d.type_name() == ind.name) {
+                        Some(d) => snaps::definitions(st, k.view(), d, search.types()),
+                        None if has_cases(ind) => {
+                            let rec = format!("{}.rec", ind.name);
+                            c::snaps::logical_cases(st, ind, |st, u| {
+                                k.view().recursor_type(st, &rec, u)
+                            })
+                        }
+                        None => continue,
                     };
-                    let made = snaps::definitions(st, k.view(), d, search.types());
                     let made = made.map_err(|why| {
                         sources.not_admitted(
                             &ind.name,
@@ -6838,7 +6922,7 @@ fn shorten_paths(text: &str) -> String {
 fn in_admission_order(p: &mut c::Program, base: &c::Program) {
     use proverb_core::proof_kernel::{Definition, Inductive};
     enum Item {
-        Inductive(Inductive),
+        Inductives(Vec<Inductive>),
         Definition(Definition),
     }
     let inductives = mem::take(p.inductives.make_mut());
@@ -6853,34 +6937,33 @@ fn in_admission_order(p: &mut c::Program, base: &c::Program) {
         .map(|i| i.name.clone())
         .chain(definitions.iter().map(|d| d.name.clone()))
         .collect();
-    let items: Vec<(String, BTreeSet<String>, Item)> = inductives
+    let items: Vec<(Vec<String>, BTreeSet<String>, Item)> = declared_together(inductives)
         .into_iter()
-        .map(|i| {
-            let used = inductive_uses(&i).into_iter().map(belongs).collect();
-            (i.name.clone(), used, Item::Inductive(i))
+        .map(|group| {
+            let used = group.iter().flat_map(inductive_uses).map(belongs).collect();
+            let names = group.iter().map(|i| i.name.clone()).collect();
+            (names, used, Item::Inductives(group))
         })
         .chain(definitions.into_iter().map(|d| {
             let mut used = d.r#type.constants();
             used.extend(d.value.constants());
             let used = used.into_iter().map(belongs).collect();
-            (d.name.clone(), used, Item::Definition(d))
+            (vec![d.name.clone()], used, Item::Definition(d))
         }))
         .collect();
     let sorted = order::ordered(
         items,
-        |(name, ..)| vec![name],
-        |(name, used, _)| {
-            used.iter()
-                .map(String::as_str)
-                .filter(|u| u != name)
-                .collect()
+        |(names, ..)| names.iter().map(String::as_str).collect(),
+        |(names, used, _)| {
+            let others = used.iter().filter(|u| !names.contains(u));
+            others.map(String::as_str).collect()
         },
     );
     let mut places = Places::after(
         base,
         sorted
             .iter()
-            .filter(|(.., item)| matches!(item, Item::Inductive(_)))
+            .filter(|(.., item)| matches!(item, Item::Inductives(_)))
             .flat_map(|(_, used, _)| used.iter().map(String::as_str))
             .filter(|u| !own.contains(*u))
             .collect(),
@@ -6891,9 +6974,9 @@ fn in_admission_order(p: &mut c::Program, base: &c::Program) {
                 places.define(&d.name);
                 p.definitions.push(d);
             }
-            Item::Inductive(mut i) => {
-                places.declare(std::slice::from_mut(&mut i));
-                p.inductives.push(i);
+            Item::Inductives(mut group) => {
+                places.declare(&mut group);
+                p.inductives.extend(group);
             }
         }
     }

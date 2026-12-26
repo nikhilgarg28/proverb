@@ -138,8 +138,8 @@ impl SnapDecl {
     /// definition ([`Self::cases`]).
     pub fn cases_by(&self, c: &str) -> bool {
         self.recursive
-            && c.strip_prefix(&self.name)
-                .is_some_and(|c| matches!(c, ".snap.cases0" | ".snap.cases1"))
+            && cases_of(c)
+                .is_some_and(|(ty, _)| owner(c) == Some(&self.name) && ty.ends_with(".snap"))
     }
 
     /// Case analysis into `Sort u`: the recursor, and for a type that
@@ -147,7 +147,7 @@ impl SnapDecl {
     /// known of its parts, a definition by it.
     pub fn cases(&self, st: &mut Store, u: u32) -> Tm {
         match self.recursive {
-            true => mk::c(st, &format!("{}.snap.cases{u}", self.name), &[]),
+            true => mk::c(st, &cases_name(&self.type_name(), u), &[]),
             false => mk::c(st, &format!("{}.snap.rec", self.name), &[u]),
         }
     }
@@ -249,119 +249,19 @@ impl SnapDecl {
         &self,
         st: &mut Store,
         d: &Declared,
-        mut recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
+        recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
     ) -> Result<Vec<Definition>, String> {
         if !self.recursive {
             return Ok(vec![]);
         }
-        (0..2)
-            .map(|u| {
-                let rec = recursor(st, u)?;
-                self.cases_def(st, d, u, rec)
-            })
-            .collect()
-    }
-
-    /// Case analysis into `Sort u`, from the type `rec` of the recursor at
-    /// that universe. The recursor has a motive for each type of the group
-    /// and one for each type their fields nest them in, then a case for each
-    /// constructor of those, which also takes what the motives give for the
-    /// parts. Here the motives of other types are trivial and what is known
-    /// of a part is not used.
-    fn cases_def(
-        &self,
-        st: &mut Store,
-        d: &Declared,
-        u: u32,
-        rec: Tm,
-    ) -> Result<Definition, String> {
-        let n = d.params.len() as u32;
-        let arms = d.fields.len() as u32;
-        // the parameters, the motive, the arms, the value
-        let mut binders = vec![];
-        let domain = self.applied(st, 0);
-        let sort = mk::sort(st, u);
-        binders.push(mk::pi(st, domain, sort));
-        for (i, (ts, (v, _))) in d.fields.iter().zip(&self.variants).enumerate() {
-            let (i, m) = (i as u32, ts.len() as u32);
-            // under the parameters, the motive and the arms before this one
-            let ctor = mk::c(st, &self.ctor(v), &[]);
-            let mut args = bounds(st, n, i + 1 + m);
-            args.extend(bounds(st, m, 0));
-            let made = mk::apps(st, ctor, args);
-            let motive = mk::bound(st, i + m);
-            let mut ty = mk::app(st, motive, made);
-            for (j, &(t, _)) in ts.iter().enumerate().rev() {
-                let t = shift_at(st, t, i + 1, j as u32);
-                ty = mk::pi(st, t, ty);
-            }
-            binders.push(ty);
-        }
-        let depth = arms + 2;
-        binders.push(self.applied(st, arms + 1));
-
-        let (trivial, star) = match u {
-            0 => (mk::c(st, "True", &[]), mk::c(st, "True.intro", &[])),
-            _ => (mk::c(st, "PUnit", &[1]), mk::c(st, "PUnit.unit", &[1])),
+        let ctors = self.variants.iter().zip(&d.fields);
+        let ctors = ctors.map(|((v, _), ts)| (self.ctor(v), ts.iter().map(|(t, _)| *t).collect()));
+        let of = Cases {
+            name: self.type_name(),
+            params: d.params.clone(),
+            ctors: ctors.collect(),
         };
-        let mut ty = rec;
-        for p in bounds(st, n, depth) {
-            let View::Pi { body, .. } = st.tm_view(ty) else {
-                return Err("the recursor has too few parameters".into());
-            };
-            ty = instantiate(st, body, p);
-        }
-        let major = self.applied(st, depth);
-        let mut args = vec![];
-        let mut own = d.fields.iter().zip(0..);
-        while let View::Pi { domain, body } = st.tm_view(ty) {
-            // past the cases comes the value
-            if domain == major {
-                break;
-            }
-            let (ds, end) = domains(st, domain);
-            let arg = if matches!(st.tm_view(end), View::Sort { .. }) {
-                match ds[..] {
-                    [t] if t == major => mk::bound(st, arms + 1),
-                    [t] => mk::lam(st, t, trivial),
-                    _ => return Err("a motive that takes other than one value".into()),
-                }
-            } else {
-                let k = ds.len() as u32;
-                // a case that gives the motive of the type is one of its own
-                let motive = mk::bound(st, arms + 1 + k);
-                let body = if mk::spine(st, end).0 == motive {
-                    let (ts, i) = own.next().ok_or("the recursor has too many cases")?;
-                    let arm = mk::bound(st, arms - i + k);
-                    let ys = bounds(st, ts.len() as u32, k - ts.len() as u32);
-                    mk::apps(st, arm, ys)
-                } else {
-                    star
-                };
-                close(st, mk::lam, &ds, body)
-            };
-            args.push(arg);
-            ty = instantiate(st, body, arg);
-        }
-
-        let motive = mk::bound(st, arms + 1);
-        let value = mk::bound(st, 0);
-        let to = mk::app(st, motive, value);
-        let to = close(st, mk::pi, &binders, to);
-        let r#type = close(st, mk::pi, &d.params, to);
-        let head = mk::c(st, &format!("{}.snap.rec", self.name), &[u]);
-        let mut all = bounds(st, n, depth);
-        all.extend(args);
-        all.push(value);
-        let body = mk::apps(st, head, all);
-        let body = close(st, mk::lam, &binders, body);
-        let value = close(st, mk::lam, &d.params, body);
-        Ok(definition(
-            st,
-            format!("{}.snap.cases{u}", self.name),
-            r#type,
-            value,
-        ))
+        of.definitions(st, recursor)
     }
 
     /// The definitions that read a struct's fields; none for an enum or
@@ -412,6 +312,190 @@ impl SnapDecl {
         }
         out
     }
+}
+
+/// Case analysis on an inductive type as a definition by its recursor.
+struct Cases {
+    /// The type.
+    name: String,
+    /// The parameters' types, each under those before it.
+    params: Vec<Tm>,
+    /// Each constructor and the types of its fields, each under the parameters
+    /// and the fields before it.
+    ctors: Vec<(String, Vec<Tm>)>,
+}
+
+impl Cases {
+    /// Into `Sort 0` and `Sort 1`, from the type of the recursor at each.
+    fn definitions(
+        &self,
+        st: &mut Store,
+        mut recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
+    ) -> Result<Vec<Definition>, String> {
+        (0..2)
+            .map(|u| {
+                let rec = recursor(st, u)?;
+                self.definition(st, u, rec)
+            })
+            .collect()
+    }
+
+    /// The type at its parameters, which are `k` binders out.
+    fn applied(&self, st: &mut Store, k: u32) -> Tm {
+        let head = mk::c(st, &self.name, &[]);
+        let ps = bounds(st, self.params.len() as u32, k);
+        mk::apps(st, head, ps)
+    }
+
+    /// Case analysis into `Sort u`, from the type `rec` of the recursor at
+    /// that universe. The recursor has a motive for each type of the group
+    /// and one for each type their fields nest them in, then a case for each
+    /// constructor of those, which also takes what the motives give for the
+    /// parts. Here the motives of other types are trivial and what is known
+    /// of a part is not used.
+    fn definition(&self, st: &mut Store, u: u32, rec: Tm) -> Result<Definition, String> {
+        let n = self.params.len() as u32;
+        let arms = self.ctors.len() as u32;
+        // the parameters, the motive, the arms, the value
+        let mut binders = vec![];
+        let domain = self.applied(st, 0);
+        let sort = mk::sort(st, u);
+        binders.push(mk::pi(st, domain, sort));
+        for (i, (ctor, ts)) in self.ctors.iter().enumerate() {
+            let (i, m) = (i as u32, ts.len() as u32);
+            // under the parameters, the motive and the arms before this one
+            let ctor = mk::c(st, ctor, &[]);
+            let mut args = bounds(st, n, i + 1 + m);
+            args.extend(bounds(st, m, 0));
+            let made = mk::apps(st, ctor, args);
+            let motive = mk::bound(st, i + m);
+            let mut ty = mk::app(st, motive, made);
+            for (j, &t) in ts.iter().enumerate().rev() {
+                let t = shift_at(st, t, i + 1, j as u32);
+                ty = mk::pi(st, t, ty);
+            }
+            binders.push(ty);
+        }
+        let depth = arms + 2;
+        binders.push(self.applied(st, arms + 1));
+
+        let (trivial, star) = match u {
+            0 => (mk::c(st, "True", &[]), mk::c(st, "True.intro", &[])),
+            _ => (mk::c(st, "PUnit", &[1]), mk::c(st, "PUnit.unit", &[1])),
+        };
+        let mut ty = rec;
+        for p in bounds(st, n, depth) {
+            let View::Pi { body, .. } = st.tm_view(ty) else {
+                return Err("the recursor has too few parameters".into());
+            };
+            ty = instantiate(st, body, p);
+        }
+        let major = self.applied(st, depth);
+        let mut args = vec![];
+        let mut own = self.ctors.iter().map(|(_, ts)| ts).zip(0..);
+        while let View::Pi { domain, body } = st.tm_view(ty) {
+            // past the cases comes the value
+            if domain == major {
+                break;
+            }
+            let (ds, end) = domains(st, domain);
+            let arg = if matches!(st.tm_view(end), View::Sort { .. }) {
+                match ds[..] {
+                    [t] if t == major => mk::bound(st, arms + 1),
+                    [t] => mk::lam(st, t, trivial),
+                    _ => return Err("a motive that takes other than one value".into()),
+                }
+            } else {
+                let k = ds.len() as u32;
+                // a case that gives the motive of the type is one of its own
+                let motive = mk::bound(st, arms + 1 + k);
+                let body = if mk::spine(st, end).0 == motive {
+                    let (ts, i) = own.next().ok_or("the recursor has too many cases")?;
+                    let arm = mk::bound(st, arms - i + k);
+                    let ys = bounds(st, ts.len() as u32, k - ts.len() as u32);
+                    mk::apps(st, arm, ys)
+                } else {
+                    star
+                };
+                close(st, mk::lam, &ds, body)
+            };
+            args.push(arg);
+            ty = instantiate(st, body, arg);
+        }
+
+        let motive = mk::bound(st, arms + 1);
+        let value = mk::bound(st, 0);
+        let to = mk::app(st, motive, value);
+        let to = close(st, mk::pi, &binders, to);
+        let r#type = close(st, mk::pi, &self.params, to);
+        let head = mk::c(st, &format!("{}.rec", self.name), &[u]);
+        let mut all = bounds(st, n, depth);
+        all.extend(args);
+        all.push(value);
+        let body = mk::apps(st, head, all);
+        let body = close(st, mk::lam, &binders, body);
+        let value = close(st, mk::lam, &self.params, body);
+        Ok(definition(st, cases_name(&self.name, u), r#type, value))
+    }
+}
+
+/// The name of case analysis into `Sort u` on the inductive type `name`, where
+/// it is a definition. A program can't write it, not even as a variant's name.
+pub fn cases_name(name: &str, u: u32) -> String {
+    format!("{name}.cases#{u}")
+}
+
+/// The inductive type that the constant `c` is case analysis on by a
+/// definition, and into which `Sort` ([`cases_name`]).
+pub fn cases_of(c: &str) -> Option<(&str, u32)> {
+    let (name, u) = c.rsplit_once(".cases#")?;
+    Some((name, u.parse().ok()?))
+}
+
+/// The inductive type that the constant `c` takes a value of apart: its
+/// recursor or a definition by it, which gives no induction hypotheses.
+pub fn eliminates(c: &str) -> Option<&str> {
+    c.strip_suffix(".rec")
+        .or_else(|| cases_of(c).map(|(name, _)| name))
+}
+
+/// Whether the recursor of `i` has a motive for more than this type: it is
+/// declared together with others, or a field has it inside another type.
+pub fn has_more_motives(i: &Inductive) -> bool {
+    let inside = |st: &Store, t: Id| {
+        let (fields, _) = domains(st, Tm(t));
+        fields.iter().any(|&f| {
+            let head = mk::spine(st, f).0;
+            let itself =
+                matches!(st.tm_view(head), View::Const { name, .. } if st.name(name) == i.name);
+            !itself && super::terms::names_constant(st, f, &i.name)
+        })
+    };
+    i.group.len() > 1 || (i.ctors.iter()).any(|c| c.r#type.read(inside) == Some(true))
+}
+
+/// Case analysis on the logical type `i`, whose recursor has a motive for more
+/// than one type ([`has_more_motives`]), from the type of its recursor
+/// at each universe (`core.decl.inductive.cases`).
+pub fn logical_cases(
+    st: &mut Store,
+    i: &Inductive,
+    recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
+) -> Result<Vec<Definition>, String> {
+    let n = i.params as usize;
+    let mut of = Cases {
+        name: i.name.clone(),
+        params: vec![],
+        ctors: vec![],
+    };
+    for ctor in &i.ctors {
+        let ty = ctor.r#type.intern(st).map(Tm)?;
+        let (mut fields, _) = domains(st, ty);
+        let rest = fields.split_off(n.min(fields.len()));
+        of.params = fields;
+        of.ctors.push((ctor.name.clone(), rest));
+    }
+    of.definitions(st, recursor)
 }
 
 /// Whether a constructor's field mentions the type `i` itself or one of its

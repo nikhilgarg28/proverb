@@ -1658,10 +1658,6 @@ impl Types<'_> {
         }
         let (path, adt, args) = self.adt_at(scrutinee.node, scrutinee.ty)?;
         let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args.clone()).collect();
-        let whole_decl = t_::apps(
-            t_::c(path, &[]),
-            adt.params.iter().map(|p| c::TmTree::Var { x: p.clone() }),
-        );
         let whole = t_::apps(t_::c(path, &[]), args.clone());
         // A `match` that proves: its proposition is the one due where it
         // stands, at each arm's constructor (`logic.match.refine`).
@@ -1720,7 +1716,7 @@ impl Types<'_> {
         let recursive = adt
             .ctors
             .iter()
-            .any(|(_, fields)| fields.iter().any(|(_, ty)| *ty == whole_decl));
+            .any(|(_, fields)| fields.iter().any(|(_, ty)| adt.has_hypothesis(ty)));
         let general = match (on_param, &s.this) {
             (Some(p), Some(this)) => {
                 let g = this.generalized(this.params[p], s);
@@ -1849,7 +1845,7 @@ impl Types<'_> {
                         arm: a,
                     });
                 }
-                let recursive = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+                let recursive = adt.hypotheses(fields);
                 s.binders
                     .extend(std::iter::repeat_n(None, fields.len() + recursive));
                 let body = self.match_rows(e.node, rows, &result, outer, deciding, s);
@@ -1887,14 +1883,8 @@ impl Types<'_> {
             if binders.len() != fields.len() {
                 return unsupported(arm.pat.node, "this pattern in logic");
             }
-            let recursive = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+            let recursive = adt.hypotheses(fields);
             let nf = fields.len();
-            if fields
-                .iter()
-                .any(|(_, ty)| *ty != whole_decl && ty.any_const(&mut |name| name == path))
-            {
-                return unsupported(e.node, "a recursive field under another type in logic");
-            }
             // The body, under the fields, the induction hypotheses and,
             // for a generalized motive, the binders it takes, which stand
             // for those parameters and proofs in the arm.
@@ -1914,7 +1904,7 @@ impl Types<'_> {
             if general.is_some() || !carried.is_empty() {
                 let mut r = 0;
                 for (j, (_, ty)) in fields.iter().enumerate() {
-                    if *ty == whole_decl {
+                    if adt.has_hypothesis(ty) {
                         ih_tys.push(at(
                             nf + r,
                             c::TmTree::Bound {
@@ -1948,7 +1938,7 @@ impl Types<'_> {
             } else if proves {
                 let mut r = 0;
                 for (j, (_, ty)) in fields.iter().enumerate() {
-                    if *ty == whole_decl {
+                    if adt.has_hypothesis(ty) {
                         ih_tys.push(at(
                             nf + r,
                             c::TmTree::Bound {
@@ -1968,7 +1958,7 @@ impl Types<'_> {
             if let Some(param) = matched {
                 let mut r = 0;
                 for (j, (_, ty)) in fields.iter().enumerate() {
-                    if *ty != whole_decl {
+                    if !adt.has_hypothesis(ty) {
                         continue;
                     }
                     if let Some(field) = binders[j] {
@@ -2102,7 +2092,7 @@ impl Types<'_> {
                     .iter()
                     .zip(&adt.ctors)
                     .map(|(minor, (_, fields))| {
-                        let own = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+                        let own = adt.hypotheses(fields);
                         without_carried(minor, fields.len(), own, j)
                     })
                     .collect::<Option<Vec<_>>>();
@@ -2121,8 +2111,11 @@ impl Types<'_> {
         } else {
             1
         };
+        let Some(cases) = adt.eliminator(path, level) else {
+            return unsupported(e.node, LARGE_FROM_NESTED);
+        };
         Ok(t_::apps(
-            t_::c(&format!("{path}.rec"), &[level]),
+            cases,
             args.into_iter()
                 .chain([motive])
                 .chain(minors)
@@ -2479,10 +2472,6 @@ impl Types<'_> {
                 let (path, adt, args) = self.adt_at(p.node, p.ty)?;
                 let inst: Vec<(String, c::TmTree)> =
                     adt.params.iter().cloned().zip(args.clone()).collect();
-                let whole_decl = t_::apps(
-                    t_::c(path, &[]),
-                    adt.params.iter().map(|q| c::TmTree::Var { x: q.clone() }),
-                );
                 let whole = t_::apps(t_::c(path, &[]), args.clone());
                 let mut minors = vec![];
                 for (ctor, fields) in &adt.ctors {
@@ -2506,7 +2495,7 @@ impl Types<'_> {
                         ),
                         _ => None,
                     };
-                    let recursive = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+                    let recursive = adt.hypotheses(fields);
                     let base = s.binders.len();
                     s.binders
                         .extend(std::iter::repeat_n(None, fields.len() + recursive));
@@ -2540,8 +2529,9 @@ impl Types<'_> {
                     body: Box::new(prop.clone()),
                 };
                 let x = at(s, level);
+                let cases = adt.eliminator(path, 1).expect("into a small universe");
                 Ok(t_::apps(
-                    t_::c(&format!("{path}.rec"), &[1]),
+                    cases,
                     args.into_iter().chain([motive]).chain(minors).chain([x]),
                 ))
             }
@@ -2747,10 +2737,6 @@ impl Types<'_> {
         }
         let (path, adt, args) = self.adt_at(p.node, p.ty)?;
         let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args.clone()).collect();
-        let whole_decl = t_::apps(
-            t_::c(path, &[]),
-            adt.params.iter().map(|q| c::TmTree::Var { x: q.clone() }),
-        );
         let whole = t_::apps(t_::c(path, &[]), args.clone());
         let motive = c::TmTree::Lam {
             domain: Box::new(whole),
@@ -2791,7 +2777,7 @@ impl Types<'_> {
                 cols.extend(parts.into_iter().enumerate().map(|(j, q)| (depth + j, q)));
                 cases.push(Row { cols, arm: row.arm });
             }
-            let recursive = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+            let recursive = adt.hypotheses(fields);
             s.binders.extend(std::iter::repeat_n(None, nf + recursive));
             let body = self.match_rows(node, cases, result, base, deciding, s);
             s.binders.truncate(depth);
@@ -2810,11 +2796,12 @@ impl Types<'_> {
             }
             minors.push(minor);
         }
+        let level = 1 + u32::from(self.env.large(result));
+        let Some(cases) = adt.eliminator(path, level) else {
+            return unsupported(node, LARGE_FROM_NESTED);
+        };
         Ok(t_::apps(
-            t_::c(
-                &format!("{path}.rec"),
-                &[1 + u32::from(self.env.large(result))],
-            ),
+            cases,
             args.into_iter()
                 .chain([motive])
                 .chain(minors)
@@ -5236,6 +5223,11 @@ impl PartialWitness<'_, '_> {
     }
 }
 
+/// A `match` on a nested logical type whose result has a type outside `Type`,
+/// for which there is no case analysis ([`super::LogicalAdt::eliminator`]).
+const LARGE_FROM_NESTED: &str =
+    "a `match` that gives a type, on a type that holds itself in another";
+
 /// The field `at` of `b`, a value of the logical structure `path` at
 /// `args`, by its recursor, whose one minor premise returns that field.
 /// A field whose type names earlier fields has them projected from the
@@ -5293,10 +5285,12 @@ pub(super) fn project_field(
     } else {
         1 + u32::from(env.large(ty))
     };
-    t_::apps(
-        t_::c(&format!("{path}.rec"), &[level]),
-        args.iter().cloned().chain([motive, minor, b]),
-    )
+    let nested = env.logical_adts.get(path).filter(|a| a.nested);
+    let rec = match nested.and_then(|a| a.eliminator(path, level)) {
+        Some(cases) => cases,
+        None => t_::c(&format!("{path}.rec"), &[level]),
+    };
+    t_::apps(rec, args.iter().cloned().chain([motive, minor, b]))
 }
 
 /// The logical member `name` of the interface at `args`, one for each of
@@ -11636,6 +11630,10 @@ impl Types<'_> {
                 Some(l) => Ok(l.clone()),
                 None => unsupported(node, "a binder this declaration does not declare"),
             },
+            t::DeclKind::Struct(s) => match s.locals.get(x.0 as usize) {
+                Some(l) => Ok(l.clone()),
+                None => unsupported(node, "a binder this declaration does not declare"),
+            },
             _ => unsupported(node, "a quantifier outside a function"),
         }
     }
@@ -12161,6 +12159,7 @@ impl super::LogicalAdt {
             params: params.iter().map(|p| p.name.clone()).collect(),
             numbers: super::numbers(params),
             ctors: vec![],
+            nested: false,
         }
     }
 
@@ -12180,6 +12179,7 @@ impl super::LogicalAdt {
                 .collect(),
             numbers: super::numbers(params),
             ctors: vec![],
+            nested: false,
         }
     }
 
@@ -12360,7 +12360,45 @@ impl super::Env {
                 adt.ctors = ctors;
             }
         }
+        self.find_nested();
         rest
+    }
+
+    /// Say of each logical type of this build whether it is nested
+    /// ([`super::LogicalAdt::nested`]), from the constructors known so far.
+    fn find_nested(&mut self) {
+        let own = self.logical_adts.own();
+        let index: BTreeMap<&str, usize> = own.keys().map(String::as_str).zip(0..).collect();
+        let mut inside = vec![];
+        let uses: Vec<Vec<usize>> = (own.values().zip(0..))
+            .map(|(a, i)| {
+                let mut uses = BTreeSet::new();
+                for (_, ty) in a.ctors.iter().flat_map(|(_, fields)| fields) {
+                    ty.any_const(&mut |name| {
+                        uses.extend(index.get(name));
+                        false
+                    });
+                    if *ty != a.itself() && ty.any_const(&mut |name| name == a.name) {
+                        inside.push(i);
+                    }
+                }
+                uses.into_iter().collect()
+            })
+            .collect();
+        proverb_work::graph::components(&uses, |group| {
+            if group.len() > 1 {
+                inside.extend(group);
+            }
+        });
+        let names: BTreeSet<String> = (own.keys().zip(0..))
+            .filter(|(_, i)| inside.contains(i))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &names {
+            if let Some(a) = self.logical_adts.get_mut(name) {
+                a.nested = true;
+            }
+        }
     }
 
     /// The models of runtime structs and enums (`logic.model`): each

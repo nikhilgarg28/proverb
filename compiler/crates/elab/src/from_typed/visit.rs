@@ -12,6 +12,8 @@ pub(super) trait Visit<'a> {
 
     fn call(&mut self, callee: &'a t::Callee);
 
+    fn local(&mut self, _x: t::LocalId) {}
+
     /// A form this walk does not enter: one of running code, or one a
     /// logical term rarely has.
     fn unread(&mut self);
@@ -118,7 +120,6 @@ pub(super) trait Visit<'a> {
         self.ty(e.ty);
         match &e.kind {
             K::Lit(_)
-            | K::Local(_)
             | K::Static(_)
             | K::ConstParam(_)
             | K::Hole
@@ -126,6 +127,7 @@ pub(super) trait Visit<'a> {
             | K::Component { .. }
             | K::Final(_)
             | K::Abort => {}
+            K::Local(x) => self.local(*x),
             K::FnItem(callee) => self.call(callee),
             K::Call {
                 callee,
