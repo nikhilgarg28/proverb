@@ -1,0 +1,29 @@
+//~ exit 42
+// `xs[j]` below is in bounds by the condition `j < xs.len()`. The length of
+// an array written at an index that is not known is still a number, but that
+// condition has to stay about `xs.len()`.
+fn largest(xs: &[u8]) -> (at: usize)
+    needs(@(0 < xs.len()), &Abort)
+    gives(@(at < xs.len()), @(forall |j: Nat| j < xs.len() ==> xs[j] <= xs[at]))
+{
+    loop {}
+}
+
+fn first(xs: &[i16]) -> usize needs(@(0 < xs.len())) {
+    0
+}
+
+fn after(at: usize) -> bool needs(@(at < 299), &Abort) {
+    let mut n = [3u8; 300];
+    let mut s = [-7i16; 300];
+    n[at] = 255;
+    s[at] = -1;
+    let z = largest(&n[..]);
+    z == at && first(&s[..]) == at
+}
+
+fn main() -> u32 {
+    let mut s = [-7i16; 300];
+    s[1] = 1;
+    if first(&s[..]) == 0 { 42 } else { 0 }
+}
