@@ -9,14 +9,27 @@
 [RFC 0159](../design/rfcs/0159-type-levels.md): generic code works for types that
 hold typed memory's records, and the hand-made second copies are gone.
 
-The owner accepted the RFC on 2026-12-26 and gives this build to Codex. Nothing of it
-is written. It starts once PRs 836 and 840 to 843 are on main. They change
+The owner accepted the RFC on 2026-12-26 and gives this build to Codex. PRs 836 and 840 to 843 changed
 `proof_kernel.rs`, `inductive.rs` and the term store, and the plan is for the kernel
 that they leave: a constant with its list of levels in its id, and calls stored whole.
 
-**Where to start.** Read [the RFC](../design/rfcs/0159-type-levels.md), then
-[chapter 5](../spec/05-logic.md) and [chapter 13](../spec/13-core.md), which have the exact rules, then
-[Hand-off notes](#hand-off-notes) below. The first two pull requests are steps 1 and 2.
+## Implementation results
+
+The owner requested steps 1–7 together in [PR 864](https://github.com/nikhilgarg28/proverb/pull/864).
+The driver matches the 18 required package verdicts. Both member-parameter
+examples still give P0300. The Core check applies to every program.
+Lean accepts 3,946 definitions, 333 inductives and 9,762 judgements from
+std, with 13 unfinished declarations. Both negative controls fail as intended.
+
+The std export retains only the prefix of the local context needed by each
+judgement. This lets identical proofs under additional unused locals share a
+check on replay. Against 39f0b68d, non-leaf terms fell from 853,167 to 679,295.
+Callgrind counted 6,653,514,137 instructions for single-core kernel replay,
+down from 8,240,413,557. This measures replay only.
+
+The LevelDB instruction count and edit invalidation comparison remain open.
+Main rejects the C import in port 19f6aee3. It also rejects the extern
+signatures and Vec arguments in 7d81f53c.
 
 ## Steps
 
