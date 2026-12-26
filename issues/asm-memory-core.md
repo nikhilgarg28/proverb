@@ -1,9 +1,10 @@
 # Memory operands of asm code in the core
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0142 on a decision card, 2026-12-25
 - **Blocks:** the build of `asm.operand`, `asm.operand.memory` and `asm.mem.right`
-- **Rules:** asm.operand, asm.operand.memory, asm.mem.right
+- **Rules:** `core.asm.mem`, `core.asm.mem.code`, `core.asm.mem.exact`, `asm.operand`, `asm.operand.memory`, `asm.mem.right`
 
 ## Question
 
@@ -13,23 +14,27 @@ operands have none yet. What is the form?
 The owner chose, on a card of 2026-12-25, a new kind of argument: the call says the address, the place,
 the mode and the proofs. The alternative was a borrow, made by a trusted function just before the call.
 
-What that means, to be written as rules and modeled in Lean before the compiler has it:
+[RFC 0142](../design/rfcs/0142-memory-operands-of-asm-code-in-the-core.md) writes that down as rules
+for places in the function's own frame. Are the rules the ones that were meant? The recommendation is
+to accept.
 
-- **A read**, for a parameter of type `T` by value: the place is whole and may be read. The argument is
-  its content, read as a `T`. An instruction reads before it writes, so the read takes no part in
-  `core.check.apart`, as a copy of a register takes none.
-- **A write**, for a parameter `d: &mut Mem<T>`: the place may be written. Before the call `d` is
-  `Set(t)` where the place is whole at `t`, and otherwise a fresh `Mem<T>` of which nothing is known.
-  After it `final!(d)` is `Set(v)` for a fresh `v`, and the place is whole at `v`. So a contract that
-  says what `final!(d)` is says what the place holds, and a place without a value gets one.
-- **An address** from registers, for a place behind a borrow, comes with the proof that it is the
-  place's own. A frame place needs none: the compiler knows where it is.
-- **Another type** than the place's comes with the proof of `transmute.value`.
+What it leaves for later, in this order:
 
-The order of the build: frame places of the parameter's own type, then addresses, then other types.
-Elements of stack data that has no value yet need the core to follow an array element by element, which
-it doesn't do today. That part is open.
+- **An address** from registers, for a place behind a borrow. It comes with the proof that it is the
+  place's own.
+- **Another type** than the place's, which comes with the proof of `transmute.value`.
+- **Stack data element by element**, before the whole has a value. The core doesn't follow an array by
+  its elements today, so this part is open.
 
 ## Log
 
 - 2026-12-25: opened, with the owner's choice of the form.
+- 2026-12-25: RFC 0142 drafted, for places in the frame.
+- 2026-12-25: a first adversarial review found three serious problems: an unoptimized LLVM build used a
+  wrong address for a field, the core's rule took a local of a register's type for a place in memory,
+  and nothing was said of places that overlap. The build and the rules are fixed for all three.
+- 2026-12-25: a second review found nothing unsound and no wrong code. It found that the RFC claimed a
+  C build of an example that one refuses, which is corrected, and valid blocks that the compiler
+  refused: in a branch or a loop, with a variable that one way into a label writes, and with a part of
+  a variable of a generic type in a development build. Those are fixed in the build.
+- 2026-12-25: the owner accepted the RFC on a decision card.

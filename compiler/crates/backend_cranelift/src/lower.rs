@@ -980,7 +980,6 @@ impl Lower<'_, '_> {
                 let a = self.index(*lo);
                 let b = self.index(*hi);
                 let len = self.b.ins().isub(b, a);
-                let len = self.b.ins().ireduce(types::I32, len);
                 let ptr = self.stack(expected)?;
                 self.b.ins().store(MemFlagsData::new(), base, ptr, 0);
                 self.b.ins().store(MemFlagsData::new(), len, ptr, 8);
@@ -989,17 +988,12 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
-            proverb_erase::Value::Len(p, bits) => {
+            proverb_erase::Value::Len(p, _) => {
                 let (ptr, ty) = self.place(p);
                 let value = match self.shared.p.types[ty.0] {
-                    Type::Array(_, n) => self.b.ins().iconst(types::I32, n as i64),
-                    Type::Slice(_) => self.b.ins().load(types::I32, MemFlagsData::new(), ptr, 8),
+                    Type::Array(_, n) => self.b.ins().iconst(types::I64, n as i64),
+                    Type::Slice(_) => self.b.ins().load(types::I64, MemFlagsData::new(), ptr, 8),
                     _ => unreachable!(),
-                };
-                let value = if *bits == 64 {
-                    self.b.ins().uextend(types::I64, value)
-                } else {
-                    value
                 };
                 Value {
                     ty: expected,

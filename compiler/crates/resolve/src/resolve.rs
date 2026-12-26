@@ -99,7 +99,7 @@ pub enum Def {
     Unresolved,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Use {
     /// the token of the name, in the file's tree
     pub at: u32,
@@ -815,7 +815,7 @@ impl<'w> R<'w> {
                     form.span(),
                     "no body",
                 )
-                .help("write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S>>`"),
+                .help("write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S, Malloc>>`"),
             );
         }
         let old = self.type_namespace;
@@ -894,6 +894,8 @@ impl<'w> R<'w> {
                 let node = self.w.file(item.file).parsed.tree.node(item.node);
                 self.declared_argument_namespaces(item.file, None, node)
             }
+            Def::Builtin(i) if ["Ptr", "Snap"].contains(&BUILTIN[i as usize].0) => vec![true],
+            Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf" => vec![true],
             Def::Planned(i) if ["Ref", "RefMut", "VecIn"].contains(&PLANNED[i as usize].0) => {
                 vec![false, true]
             }

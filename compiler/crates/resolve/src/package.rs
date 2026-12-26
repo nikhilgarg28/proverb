@@ -163,7 +163,7 @@ impl ItemKind {
 }
 
 /// A declaration with a name of its module.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Item {
     pub name: String,
     pub kind: ItemKind,
@@ -193,7 +193,7 @@ impl Item {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Module {
     pub package: PackageId,
     /// the path of the module: the package's name, then directories
@@ -233,7 +233,7 @@ impl File {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Package {
     pub name: String,
     pub root: ModuleId,
@@ -369,7 +369,7 @@ impl PackageSource {
     }
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct World {
     /// Each package's manifest edges, by package: none for the standard
     /// library, and none at all for packages loaded without a manifest.
@@ -379,6 +379,7 @@ pub struct World {
     pub organized_modules: HashMap<ModuleId, Vis>,
     pub packages: Vec<Package>,
     pub modules: Vec<Module>,
+    #[serde(skip)]
     pub files: Vec<File>,
     pub items: Vec<Item>,
     /// every item of every module, by name: for the help that says which
@@ -389,6 +390,7 @@ pub struct World {
     /// the crate below it, `foundation` (RFC 0082), loaded with it
     pub foundation: Option<PackageId>,
     /// `mod.prelude`: what each name of the table refers to in `std`
+    #[serde(skip)]
     pub prelude: HashMap<&'static str, Def>,
     /// The `pub use` re-exports of the standard crates (RFC 0085
     /// `mod.foundation.basics`): each module's re-exported names, and what
@@ -424,7 +426,7 @@ pub struct World {
 }
 
 /// One block of a module with a spec, placed in the world.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SpecBlockAt {
     pub kind: crate::organization::BlockKind,
     /// the file that holds the `spec mod` or `impl mod` declaration, and
@@ -944,7 +946,7 @@ impl World {
     /// module's source, a variant of one, or a name declared with no
     /// source. A name the standard library does not have is left out, and
     /// is not found.
-    fn find_prelude(&self) -> HashMap<&'static str, Def> {
+    pub(crate) fn find_prelude(&self) -> HashMap<&'static str, Def> {
         let mut found = HashMap::new();
         for &(name, module) in names::PRELUDE {
             // a basic `foundation` declares is found there; `std` re-exports it
@@ -1089,7 +1091,7 @@ impl World {
                                 .spec_blocks
                                 .get(&item.file)
                                 .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
-                            && open_item(&spec.parsed, item.node)
+                            && open_item(&spec.parsed, item.node, self.in_std(module))
                     });
                 if open.is_none()
                     && let Some(&spec_item) = self.modules[module.0 as usize]
@@ -1247,7 +1249,10 @@ impl World {
                 .spec_blocks
                 .get(&item.file)
                 .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
-            || !open_declaration(self.files[item.file.0 as usize].parsed.tree.node(item.node))
+            || !open_declaration(
+                self.files[item.file.0 as usize].parsed.tree.node(item.node),
+                self.in_std(self.files[item.file.0 as usize].module),
+            )
         {
             return None;
         }
@@ -1424,15 +1429,19 @@ pub fn is_perm_record(item: Node<'_>) -> bool {
 /// Whether a declaration written directly in a spec is open
 /// (`mod.spec.items`): a function with no body, or a struct whose field list
 /// ends in `..`. A function of a C import block is complete.
-fn open_item(parsed: &Parsed, node: u32) -> bool {
+fn open_item(parsed: &Parsed, node: u32, in_std: bool) -> bool {
     let root = parsed.tree.root();
-    root.children().any(|c| c.index() == node) && open_declaration(parsed.tree.node(node))
+    root.children().any(|c| c.index() == node) && open_declaration(parsed.tree.node(node), in_std)
 }
 
-/// Whether a declaration of a spec is open, wherever it is written.
-pub(crate) fn open_declaration(n: Node<'_>) -> bool {
+/// Whether a declaration of a spec is open, wherever it is written. In
+/// `std`, a function marked `trusted` is complete without a body
+/// (`mod.std.trusted`).
+pub fn open_declaration(n: Node<'_>, in_std: bool) -> bool {
     match n.kind() {
-        Kind::FnItem => n.child(Kind::Block).is_none(),
+        Kind::FnItem => {
+            n.child(Kind::Block).is_none() && !(in_std && n.child(Kind::TrustedNote).is_some())
+        }
         Kind::StructItem => n
             .child(Kind::FieldList)
             .is_some_and(|list| list.child(Kind::Elided).is_some()),

@@ -1,0 +1,65 @@
+// A call finds a value for an entry of `needs` among the free ones
+// (`fn.contract.find.choice`): not one a borrow holds, nor one the call's own
+// arguments use.
+use std::perm::Fungible;
+
+#[derive(Phantom)]
+struct Book { _seal: () }
+impl Fungible for Book {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+fn write() needs(&mut Book) {}
+fn read() needs(&Book) {}
+fn take() needs(Book) {}
+fn both() needs(a: &mut Book, b: &mut Book) {}
+fn write_with(_b: &mut Book) needs(&mut Book) {}
+fn read_with(_b: &Book) needs(&Book) {}
+fn take_with(_b: &Book) needs(Book) {}
+
+fn beside_a_borrow() needs(first: &mut Book, second: &mut Book) {
+    {
+        let _held = &mut second;
+        write();
+        read();
+    }
+    let _held = &first;
+    read();
+    write();
+}
+
+fn beside_an_argument() needs(first: &mut Book, second: &mut Book) {
+    write_with(&mut second);
+    write_with(&mut first);
+    read_with(&second);
+}
+
+fn taken_beside_an_argument() needs(first: Book, second: Book) {
+    take_with(&second);
+    take();
+}
+
+fn after_a_branch(c: bool) needs(first: &mut Book, second: &mut Book) {
+    if c {
+        let _held = &mut second;
+        write();
+    }
+    both();
+}
+
+// A borrow that a `let` names serves a shared use.
+struct Shelf { book: Book, number: u32 }
+fn from_a_part(shelf: &Shelf) {
+    let book = &shelf.book;
+    read();
+    read() # (&book);
+}
+
+// A shared use shares.
+fn only_one() needs(only: &Book) {
+    let _held = &only;
+    read();
+    read_with(&only);
+}
+
+fn main() -> u32 { 42 }

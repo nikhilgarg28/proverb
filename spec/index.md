@@ -145,6 +145,22 @@ pub logic fn kept<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> 
                 read_at(modify(xs, i, f), j, a) === read_at(xs, j, b)
 );
 
+pub logic fn modified_at<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    x: T,
+    j: Nat,
+    a: @(j < length(modify(xs, i, |_old: T| x))),
+    b: @(j < length(xs)),
+) -> @(
+    read_at(modify(xs, i, |_old: T| x), j, a)
+        === if decide!(j === i) {
+            x
+        } else {
+            read_at(xs, j, b)
+        }
+);
+
 pub logic fn project<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> List<M>;
 
 pub logic fn project_length<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> @(

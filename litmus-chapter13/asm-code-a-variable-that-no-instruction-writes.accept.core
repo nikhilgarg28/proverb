@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -74,16 +74,16 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[instruction(x86_64, "set {d}, {s}")]
-fn set<R>(d: &mut Reg<R, u64>, s: u64) -> (result: val (); h: Eq.{1} Bool cases final d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
+fn set<R>(d: &mut Reg<R, u64>, s: u64) -> (result: val (); h: Eq.{1} Bool cases final d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
 
 #[instruction(x86_64, "flip {d}")]
-fn flip<R>(d: &mut Reg<R, u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val (); g: Eq.{1} Bool cases final d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
+fn flip<R>(d: &mut Reg<R, u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val (); g: Eq.{1} Bool cases final d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
 
 #[instruction(x86_64, "set2 {d}, {e}")]
 fn set2<R, Q>(d: &mut Reg<R, u64>, e: &mut Reg<Q, u64>) -> (result: val ());
 
 #[instruction(x86_64, "store {d}, {s}")]
-fn store(d: &mut Mem<u64>, s: u64) -> (result: val (); h: Eq.{1} Snap(Mem) final d Mem::Full(s));
+fn store(d: &mut Mem<u64>, s: u64) -> (result: val (); h: Eq.{1} Snap(Mem<PSigma.{1, 0} Nat u64.fits>) final d Mem<PSigma.{1, 0} Nat u64.fits>::Full(s));
 
 #[instruction(x86_64, "storew {d}")]
 fn storew(d: &mut Mem<u32>) -> (result: val ());
@@ -92,7 +92,7 @@ fn storew(d: &mut Mem<u32>) -> (result: val ());
 fn read(s: &Mem<u64>) -> (result: val ());
 
 #[instruction(x86_64, "bump {d}")]
-fn bump(d: &mut Mem<u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Mem) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val ());
+fn bump(d: &mut Mem<u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Mem<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val ());
 
 #[instruction(x86_64, "store2 {d}, {e}")]
 fn store2(d: &mut Mem<u64>, e: &mut Mem<u64>) -> (result: val ());
@@ -109,7 +109,7 @@ fn plainread(s: u64) -> (result: val ());
 fn nop() -> (result: val ());
 
 #[instruction(x86_64, "jfull {d}, {to}", jump to)]
-fn jfull<R>(d: &Reg<R, u64>) -> (result: val bool; p: (_: @(result === true)) -> Eq.{1} Bool cases d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
+fn jfull<R>(d: &Reg<R, u64>) -> (result: val bool; p: (_: @(result === true)) -> Eq.{1} Bool cases d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
 
 #[instruction(x86_64, "jmp {to}", jump to)]
 fn jmp() -> (result: val !);
@@ -119,7 +119,7 @@ fn nopa() -> (result: val ());
 
 fn plainfn() -> (result: val ());
 
-fn main() -> (result: val u64; k: Eq.{1} Snap(Mem) Mem::Full(result) @b9f4329e) {
+fn main() -> (result: val u64; k: Eq.{1} Snap(Mem<PSigma.{1, 0} Nat u64.fits>) Mem<PSigma.{1, 0} Nat u64.fits>::Full(result) @5a4a1b94) {
     var unit: ();
     var rax: Reg<Rax, u64>;
     var rcx: Reg<Rcx, u64>;
@@ -131,12 +131,12 @@ fn main() -> (result: val u64; k: Eq.{1} Snap(Mem) Mem::Full(result) @b9f4329e) 
     unit := nop();
     clear unit;
     end asm [rax, rcx, cf];
-    return (copy n; @37e80af5)
+    return (copy n; @9e04ed1c)
 }
 
 @d15af1f2 := fun _: Nat.le 1 (Nat.add 1 #0) => Nat.le.step 1 (Nat.add 1 #1) #0
 @0bf6a13b := fun _: Nat => @d15af1f2
 @3a4d5341 := Nat.rec.{0} (fun _: Nat => Nat.le 1 (Nat.add 1 #0)) (Nat.le.refl 1) @0bf6a13b 18446744073709551614
 @61510abf := PSigma.mk.{1, 0} Nat u64.fits 1 @3a4d5341
-@b9f4329e := Mem::Full(@61510abf)
-@37e80af5 := Eq.refl.{1} Snap(Mem) @b9f4329e
+@5a4a1b94 := Mem<PSigma.{1, 0} Nat u64.fits>::Full(@61510abf)
+@9e04ed1c := Eq.refl.{1} Snap(Mem<PSigma.{1, 0} Nat u64.fits>) @5a4a1b94

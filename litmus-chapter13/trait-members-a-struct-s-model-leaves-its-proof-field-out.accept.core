@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -22,7 +22,7 @@ struct Agree { a: bool, b: bool, same: Eq.{1} Bool a b }
 struct Holds { inner: Agree, d: bool }
 
 #[plain]
-struct Cell2<; k> { v: bool, at: Eq.{1} Nat k k }
+struct Cell2<; k: Nat> { v: bool, at: Eq.{1} Nat k k }
 
 #[plain]
 struct Tagged { n: Nat, w: Cell2<; n> }

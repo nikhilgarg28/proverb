@@ -263,11 +263,12 @@ impl Emit<'_> {
                     // An empty slice may carry a null data pointer.
                     format!("({lo} == 0 ? {data} : {data} + {lo})")
                 };
-                format!("{{ .data = {address}, .len = (uint32_t)({hi} - {lo}) }}")
+                let bits = self.p.pointer_bits();
+                format!("{{ .data = {address}, .len = (uint{bits}_t)({hi} - {lo}) }}")
             }
             Value::Len(p, bits) => match self.p.types[self.p.place_ty(self.f, p).0] {
                 Type::Array(_, n) => format!("UINT{bits}_C({n})"),
-                Type::Slice(_) => format!("((uint{bits}_t)({}).len)", self.place(p)),
+                Type::Slice(_) => format!("({}).len", self.place(p)),
                 _ => unreachable!(),
             },
             Value::CallPtr(o, args) => {

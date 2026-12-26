@@ -109,7 +109,8 @@ partial def atom (t : KTm) : String :=
 partial def shape : Shape → String
   | .scalar A | .proof A => atom A
   | .record n _ => n
-  | .enum n _ => n
+  | .named n .nil => n
+  | .named n args => n ++ "<" ++ commas (args.toList.map term) ++ ">"
 end
 
 def kty : KTy → String
@@ -190,11 +191,16 @@ end
 
 def places (ps : List (Place KTm KTy)) : String := "(" ++ commas (ps.map place) ++ ")"
 
+partial def grouped : Grouped KTm String → String
+  | .leaf p => p
+  | .node parts es =>
+    "(" ++ commas (parts.map grouped) ++ (if es.isEmpty then "" else "; " ++ commas (es.map term)) ++ ")"
+
 def arg : Arg KTm KTy → String
   | .val o => operand o
   | .shr p => "&" ++ place p
   | .mut p => "&mut " ++ place p
-  | .group ps shape => "&" ++ (groupPlaces (fun xs => "(" ++ commas xs ++ ")") shape (ps.map place)).getD "?"
+  | .group ps shape proofs => "&" ++ ((groupPlaces shape proofs (ps.map place)).map grouped).getD "?"
   | .shrs ps => "&" ++ places ps
   | .muts ps => "&mut " ++ places ps
   | .mem .val p => "mem " ++ place p
@@ -412,7 +418,7 @@ def dropAttr : Option String → String
 def structDecl (s : Kernel.StructDecl) : String :=
   (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")
     ++ (if s.copy then "#[copy]\n" else "") ++ dropAttr s.drop
-    ++ (if s.cAbi then "#[c_abi]\n" else "") ++ "struct " ++ s.name ++ generics (s.typeParams.map tyParam) s.indices ++ " { "
+    ++ (if s.cAbi then "#[c_abi]\n" else "") ++ "struct " ++ s.name ++ generics (s.typeParams.map tyParam) (s.indices.map fun (i, A) => i ++ ": " ++ kty A) ++ " { "
     ++ commas (s.fields.map fun (f, t) => f ++ ": " ++ ty t) ++ " }\n"
 
 def enumDecl (e : Kernel.EnumDecl) : String :=

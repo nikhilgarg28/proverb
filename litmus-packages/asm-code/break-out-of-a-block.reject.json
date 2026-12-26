@@ -2,7 +2,8 @@
   "question": "On x86-64, may a `break` in an `asm` block leave a loop outside it?",
   "spec": [
     "asm.block",
-    "asm.code"
+    "asm.code",
+    "core.asm.block"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

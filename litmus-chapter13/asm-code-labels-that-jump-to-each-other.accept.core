@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -74,16 +74,16 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[instruction(x86_64, "set {d}, {s}")]
-fn set<R>(d: &mut Reg<R, u64>, s: u64) -> (result: val (); h: Eq.{1} Bool cases final d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
+fn set<R>(d: &mut Reg<R, u64>, s: u64) -> (result: val (); h: Eq.{1} Bool cases final d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
 
 #[instruction(x86_64, "flip {d}")]
-fn flip<R>(d: &mut Reg<R, u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val (); g: Eq.{1} Bool cases final d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
+fn flip<R>(d: &mut Reg<R, u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val (); g: Eq.{1} Bool cases final d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
 
 #[instruction(x86_64, "set2 {d}, {e}")]
 fn set2<R, Q>(d: &mut Reg<R, u64>, e: &mut Reg<Q, u64>) -> (result: val ());
 
 #[instruction(x86_64, "store {d}, {s}")]
-fn store(d: &mut Mem<u64>, s: u64) -> (result: val (); h: Eq.{1} Snap(Mem) final d Mem::Full(s));
+fn store(d: &mut Mem<u64>, s: u64) -> (result: val (); h: Eq.{1} Snap(Mem<PSigma.{1, 0} Nat u64.fits>) final d Mem<PSigma.{1, 0} Nat u64.fits>::Full(s));
 
 #[instruction(x86_64, "storew {d}")]
 fn storew(d: &mut Mem<u32>) -> (result: val ());
@@ -92,7 +92,7 @@ fn storew(d: &mut Mem<u32>) -> (result: val ());
 fn read(s: &Mem<u64>) -> (result: val ());
 
 #[instruction(x86_64, "bump {d}")]
-fn bump(d: &mut Mem<u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Mem) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val ());
+fn bump(d: &mut Mem<u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Mem<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val ());
 
 #[instruction(x86_64, "store2 {d}, {e}")]
 fn store2(d: &mut Mem<u64>, e: &mut Mem<u64>) -> (result: val ());
@@ -109,7 +109,7 @@ fn plainread(s: u64) -> (result: val ());
 fn nop() -> (result: val ());
 
 #[instruction(x86_64, "jfull {d}, {to}", jump to)]
-fn jfull<R>(d: &Reg<R, u64>) -> (result: val bool; p: (_: @(result === true)) -> Eq.{1} Bool cases d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
+fn jfull<R>(d: &Reg<R, u64>) -> (result: val bool; p: (_: @(result === true)) -> Eq.{1} Bool cases d : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
 
 #[instruction(x86_64, "jmp {to}", jump to)]
 fn jmp() -> (result: val !);
@@ -129,7 +129,7 @@ fn main() -> (result: val u64) {
     unit := set<Rax>(&mut rax, 1u64) -> (h);
     clear unit;
     labels {
-        1: even[rax -> rax1](k: Eq.{1} Bool cases rax1 : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) = {
+        1: even[rax -> rax1](k: Eq.{1} Bool cases rax1 : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) = {
             unit := flip<Rax>(&mut rax; k) -> (g);
             clear unit;
             branch jfull<Rax>(&rax) -> (p) as j {
@@ -137,7 +137,7 @@ fn main() -> (result: val u64) {
             };
             jump odd(g)
         }
-        2: odd[rax -> rax2](m: Eq.{1} Bool cases rax2 : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) = {
+        2: odd[rax -> rax2](m: Eq.{1} Bool cases rax2 : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) = {
             unit := flip<Rax>(&mut rax; m) -> (n);
             clear unit;
             branch jfull<Rax>(&rax) -> (q) as i {
@@ -145,7 +145,7 @@ fn main() -> (result: val u64) {
             };
             jump done(n)
         }
-        3: done[rax -> rax3](z: Eq.{1} Bool cases rax3 : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) = {
+        3: done[rax -> rax3](z: Eq.{1} Bool cases rax3 : (fun _: Snap(Reg<PSigma.{1, 0} Nat u64.fits>) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) = {
             unit := flip<Rax>(&mut rax; z) -> (y);
             clear unit;
             end asm [rax, rcx, cf];

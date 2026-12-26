@@ -1,7 +1,8 @@
 # The left side of `&&`, `||` and `==>` is not known to the right side in every place
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the PR that takes the proofs out of a proposition (`lifted.rs`), after RFC 0113's build
 - **Blocks:** statements about `l[i]` in the result of a logic fn and in a run-time body
 - **Rules:** `logic.facts.flow`, `logic.hole`
 
@@ -41,3 +42,18 @@ proof can be left, and in a run-time body, whose proofs are numbered by
 ### 2026-12-23, build of `decide!` on a right side that uses the left
 
 Found while making `decide!(i < len(l) && l[i] === 0)` work in logic fn bodies.
+
+### 2026-12-23, fixed
+
+The cause was wider than the title says. In a run-time body, no proof under a
+`==>`, `&&` or `forall` of a proposition was ever searched for, whichever side
+it stood on. In the signature of a logic fn, no proof was at all.
+
+Each such proof is now a fact of its own, over the variables around it, which the
+proposition names: a definition for a signature, a `let` before the statement in a
+body. `_` also did not use the right side of a fact `p && q` or `p ==> q` where `q`
+relies on `p`; now it does (`logic.hole.fact`).
+
+Two places are left, each with an issue: a trait member's signature
+([proof-in-a-member-signature](proof-in-a-member-signature.md)) and a proof that a
+loop keeps ([proof-in-a-kept-proposition](proof-in-a-kept-proposition.md)).

@@ -198,22 +198,33 @@ inductive Operand (Tm LT : Type) where
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
 end
 
+/-- The parts of a shared tuple of places: a place, or a tuple of parts with
+a term for each proof component of its type, in order
+(`core.check.place-tuple.proofs`). -/
+inductive Grouped (Tm α : Type) where
+  | leaf (a : α)
+  | node (parts : List (Grouped Tm α)) (proofs : List Tm)
+
 /-- Shape of a shared tuple of places, in postfix order. Zero takes the
-next place. A positive arity joins that many preceding children, in order.
+next place. A positive arity joins that many preceding children, in order,
+and takes the next of `proofs`, which leaves out the empty lists at its end.
 Every leaf must be consumed and there must be exactly one result. -/
-def groupPlaces {α : Type} (join : List α → α) (shape : List Nat) (leaves : List α) : Option α := do
+def groupPlaces {Tm α : Type} (shape : List Nat) (proofs : List (List Tm)) (leaves : List α) :
+    Option (Grouped Tm α) := do
   let mut pending := leaves
-  let mut stack : List α := []
+  let mut terms := proofs
+  let mut stack : List (Grouped Tm α) := []
   for n in shape do
     if n == 0 then
       let a :: rest := pending | return ← none
       pending := rest
-      stack := a :: stack
+      stack := .leaf a :: stack
     else
       if n > stack.length then return ← none
-      stack := join (stack.take n).reverse :: stack.drop n
+      stack := .node (stack.take n).reverse (terms.headD []) :: stack.drop n
+      terms := terms.drop 1
   let [a] := stack | none
-  guard (pending.isEmpty && shape.getLast? != some 0)
+  guard (pending.isEmpty && terms.isEmpty && shape.getLast? != some 0)
   return a
 
 /-- `arg ::= o | &p | &mut p`. -/
@@ -224,7 +235,9 @@ inductive Arg (Tm LT : Type) where
   /-- `&(p, ..)`: a tuple of places lent by `&` (`core.check.place-tuple`,
   RFC 0024). -/
   | shrs (ps : List (Place Tm LT))
-  | group (ps : List (Place Tm LT)) (shape : List Nat)
+  /-- `&((p, ..; t..), ..; t..)`: nested tuples of places, and tuples of
+  places that carry proofs (`groupPlaces`). -/
+  | group (ps : List (Place Tm LT)) (shape : List Nat) (proofs : List (List Tm) := [])
   /-- `&mut (p, ..)` -/
   | muts (ps : List (Place Tm LT))
   /-- `mem p`, `mem &p` and `mem &mut p`: the place in memory, for an
