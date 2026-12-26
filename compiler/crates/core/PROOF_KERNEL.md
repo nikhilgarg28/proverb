@@ -20,16 +20,33 @@ Consuming `with_definition` admits one new definition without rechecking the
 prefix. Certificates keep their old declaration snapshot; extension cannot
 retroactively change what an existing certificate proves.
 
-Terms use de Bruijn binders and concrete universe levels. The current vocabulary
+Terms use de Bruijn binders. Universe levels in a term are numerals,
+parameters of the enclosing declaration, successors or maxima (RFC 0159).
+A parameter stands for a positive `Sort` level. A declaration with
+`levelParams` equal to two, for example, may use parameters 0 and 1.
+The kernel checks the declaration once with both parameters open. At a use,
+the constant supplies exactly two levels, and the kernel substitutes them
+in its type and, when unfolding, its body. A proof request has its own scope.
+
+In the term store a concrete level occupies one word. A symbolic level
+refers to a list containing a lower bound and sorted parameter-offset pairs.
+The list retains only the largest offset for each parameter. Since parameters
+are positive, `max(1, p)` and `p` have the same normal form. Copying a term
+between stores translates these references, including references in constant
+arguments. The stored format version occupies a previously unused header word.
+
+The current vocabulary
 contains sorts, dependent functions, lambdas, applications, lets, unbounded
 natural literals and a fixed logical prelude. The prelude includes Nat/Bool
 constructors and recursors, mathematical Int constructors, their represented operations, propositional
 constructors/eliminators, natural order, dependent pairs and equality transport.
 A request may also admit inductive types (RFC 0031), before its definitions:
-a type in `Type` with parameters and no indices, whose constructors' fields
-are strictly positive. Admission adds the type, its constructors and the
-recursor `T.rec` (one universe parameter, the motive's), of Lean 4's shape,
-with iota reduction. Mutual and nested types are refused. A single-constructor
+the kernel checks strict positivity and compares each data field's level
+with the result level for all values of the parameters. A constructor takes
+the same levels as its type. A data recursor takes those followed by the
+motive level, which can be zero. The Lean bridge moves that last argument
+to the front for Lean's recursor. For example, `List.rec` at levels `[2, 1]`
+eliminates a list of large values into an ordinary type. A single-constructor
 non-recursive type (a structure) is admitted without Lean's structure eta and
 projections, so this kernel accepts fewer conversions on it than Lean's.
 The bit operations (`Nat.land`, `Nat.lor`, `Nat.xor`) compute on numerals
@@ -141,8 +158,7 @@ every present runtime body must still prove its declared guarantee. Pure logical
 bodies cannot use that scheduling to justify a cycle. Generic implementation certificates instantiate their own checked model/evidence arguments.
 The legacy `Term`/`Search` path remains a
 separate scaffold, and its successes are not certificates from this kernel.
-General user inductives, universe parameters and integer logical operations
-remain outside this vocabulary. Structural/measured source recursion requires
+Structural/measured source recursion requires
 checked elaboration into eliminators, not a self-assumed logical constant.
 
 
