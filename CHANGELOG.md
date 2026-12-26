@@ -3,6 +3,95 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-25
+
+### `by search` (RFC 0144, accepted, being built)
+
+- `search` is in the prelude beside `check`, `compute` and `linear`, so
+  `prove!(_) by search` replaces `prove!(_) by |g: Goal| g.search(names!())`
+  (`logic.prove.strategy`).
+
+### Equal structs have equal fields (RFC 0141, accepted, not on main yet)
+
+- From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
+  goal or a fact reads (`logic.hole.fact`). Before, that needed a written proof.
+
+### What `needs` and `gives` are
+
+- Chapter 4 says that they are sugar for a longer parameter and result list, and
+  that `Fungible` is the only extra requirement on an entry. No rule changes. The
+  rules that differ are in `issues/contracts-differ-from-parameters.md`.
+
+### Tuples of places that carry proofs (RFC 0136, accepted, not built)
+
+- A tuple of borrowed places may carry proofs about them, `(&xs, &i, h)`, as a
+  tuple by value can ([chapter 136](spec/136-proposed-places-with-proofs.md)).
+
+### Closures list everything they use (RFC 0123, accepted, not built)
+
+- The list in front of a run-time closure names the permissions and facts that
+  its body uses, as well as the values
+  ([chapter 123](spec/123-proposed-closure-lists.md)). Before, a stored closure
+  took its permissions from what the body needed.
+- An entry may be a type: `[r, &Alive<k>, @(i < n)] |x| ..`. A permission listed
+  as `&T` is held while the closure lives, like any borrow, and a fact is proved
+  where the closure is written.
+
+### Asm code in the core (RFC 0140, accepted, not built)
+
+- A `match` on a union by `&` or `&mut` tells what the union holds, as a `match` on an enum does
+  ([chapter 140](spec/140-proposed-asm-core.md)). Before, the arm could use the payload and knew
+  nothing about the union.
+- The core writes an asm block as two statements, and its labels as a group of join points.
+
+### Memory operands of asm code in the core (RFC 0142, accepted, not built)
+
+- The core writes an instruction's operand in memory as a kind of argument of its own, for places in
+  the function's own frame ([chapter 142](spec/142-proposed-asm-memory-operands.md)). Nothing changes
+  in what a source program means.
+
+### Labels in asm code (RFC 0130, accepted, not built)
+
+- Asm code has its own rule for the token `'next` (`syntax.asm.label`). RFC 0121 took it
+  from RFC 0097, which stays proposed.
+- An entry of a label's `needs` may have a name, and may be an erased value that is not a
+  proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
+- A label that nothing names is reported with a warning. Before, it was an error.
+
+### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+
+- `trait Corp` gets `owns` and three laws, and a store of a value that may not be
+  lost asks that no other claim owns a part of the place (`corp.owns`). A program
+  can then no longer lose such a value through a Corp it writes itself.
+- A place that several claims own, like the inside of a lock, can't take such a
+  value until a later RFC. std has no such type.
+
+### Asm code (RFC 0121, accepted, not built)
+
+- An `asm x86_64 { .. }` block runs exactly the instructions that it names, for
+  x86-64 and aarch64 ([chapter 121](spec/121-proposed-asm-code.md)).
+  Registers are places, each instruction is a function of `foundation::arch` with
+  a trusted contract, and control flow is labels and jumps. The rest is proved.
+- An `if` whose test is `cfg!(..)` leaves out the branch that is not selected, in
+  all code (`cfg.helpers`). Before, both branches were checked.
+- `cfg!` is an error in a signature or a contract (`cfg.placement`). Before, a
+  contract could contain it.
+- A contract may speak of the address of a parameter, `xs.ptr().addr()`
+  (`asm.mem.address`).
+
+### `let` takes a proof apart in any function (RFC 0131, accepted, being built)
+
+- `let Within::Is @ (low, high) = h;` may stand in a function that produces a
+  value, also one that runs, if the proposition has one arm without witnesses
+  (`logic.prop.match.let`). Before, the code after it had to produce a proof.
+
+### Small values travel in registers (RFC 0129, accepted, not built)
+
+- Ordinary functions will pass and return values of up to four words in registers,
+  and arrays of small numbers in vector registers.
+  No rule changes: `trust.abi.foreign` leaves their convention to the
+  implementation, and `extern fn` keeps the C convention.
+
 ## 2026-12-24
 
 ### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)

@@ -46,6 +46,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | copy {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.copy p) [(rp, .shr)]
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
+  | param {S n} : OperandUses S (.param n) []
   | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
@@ -106,9 +107,34 @@ array, when it is the tuple of what the parts hold. -/
 def lentTuple (Ts : List (CTy Tm LT)) (ls : List (Lent Tm LT)) (v : Tm) : Tm :=
   if ls.any (·.whole) then K.tuple (.tuple Ts) (ls.mapIdx fun i l => l.final (lentPart K v i)) else v
 
-def groupTerm (xs : List (CTy Tm LT × Tm)) : CTy Tm LT × Tm :=
-  let T := CTy.tuple (xs.map Prod.fst)
-  (T, K.tuple T (xs.map Prod.snd))
+mutual
+/-- A shared tuple of places against the type `U` that the parameter has
+there, with its value (`core.check.place-tuple`,
+`core.check.place-tuple.proofs`). A tuple gives a place or a tuple of places
+for each component but a proof, and a term for each proof. A type with a
+logical component that is not a proof (`ps`) takes one place. -/
+inductive GroupOk (S : State Tm LT) : Grouped Tm (CTy Tm LT × Tm) → CTy Tm LT → Tm → Prop
+  | leaf {T U t} : K.convTy S.logic [] T U → GroupOk S (.leaf (T, t)) U t
+  | node {parts es U Us ps fs vs} :
+      D.norm U = .tuple Us ps → ps.length = (Us.filter (·.isLogical)).length →
+      D.fieldsOf (.tuple Us ps) = some fs →
+      GroupComps S {} fs parts es vs → GroupOk S (.node parts es) U (K.tuple (.tuple Us ps) vs)
+
+/-- The components `fs` of a shared tuple of places, in order, each at its
+type with the values before it in place of their names, as those of a tuple
+built by value are (`TupleComps`). -/
+inductive GroupComps (S : State Tm LT) : Inst Tm LT → List (String × CTy Tm LT) →
+    List (Grouped Tm (CTy Tm LT × Tm)) → List Tm → List Tm → Prop
+  | nil {σ} : GroupComps S σ [] [] [] []
+  | proof {σ f U fs parts e es vs A} :
+      K.substTy σ U = .logical A → K.hasType S.logic e A →
+      GroupComps S (σ.bind (fieldName f) e) fs parts es vs →
+      GroupComps S σ ((f, U) :: fs) parts (e :: es) (e :: vs)
+  | part {σ f U fs g parts v es vs} :
+      (K.substTy σ U).isLogical = false → GroupOk S g (K.substTy σ U) v →
+      GroupComps S (σ.bind (fieldName f) v) fs parts es vs →
+      GroupComps S σ ((f, U) :: fs) (g :: parts) es (v :: vs)
+end
 
 /-- The runtime arguments of a call against its parameters
 (`core.check.call`). Each parameter is bound to its argument's value. A
@@ -147,12 +173,12 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       ArgsOk S as ps (σ.bind x (K.tuple (.tuple Ts) ts)) S2 σ2 ws used held →
       ArgsOk S (.shrs qs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
         (rps.map (·, .shr) ++ held)
-  | group {S S2 qs shape rps Ts ts x P as ps σ σ2 ws used held T t} :
+  | group {S S2 qs shape proofs rps Ts ts x P as ps σ σ2 ws used held g t} :
       PartsOk K D false S qs rps Ts ts →
-      groupPlaces (groupTerm K) shape (Ts.zip ts) = some (T, t) →
-      K.convTy S.logic [] T (K.substTy σ P) →
+      groupPlaces shape proofs (Ts.zip ts) = some g →
+      GroupOk K D S g (K.substTy σ P) t →
       ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
-      ArgsOk S (.group qs shape :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
+      ArgsOk S (.group qs shape proofs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
         (rps.map (·, .shr) ++ held)
   /-- Each part is written as a `&mut` argument; after the call part `i`
   holds component `i` of the tuple's fresh content, or, where it covers an
@@ -497,8 +523,8 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   /-- `[o; n]`: more than one copy needs a `Copy` operand, and no copy at
   all would lose a value that is not. -/
   | repeated {S S1 o T t n} :
-      OperandOk K D S o T t S1 → (D.copy T ∨ n = 1) →
-      RValOk S (.repeated o n) (.array T (.lit n)) (K.repeated T t n) S1
+      OperandOk K D S o T t S1 → (D.copy T ∨ n = .lit 1) →
+      RValOk S (.repeated o n) (.array T n) (K.repeated T t n) S1
   /-- `core.check.len`. -/
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
@@ -612,14 +638,14 @@ def Place.noStatic : Place Tm LT → Bool
 /-- The operand names no static and takes no function's address. -/
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
-  | .const _ => true
+  | .const _ | .param _ => true
   | .fnAddr .. => false
 end
 
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
   | .shr p | .mut p => p.noStatic
-  | .group ps _ | .shrs ps | .muts ps => ps.all (·.noStatic)
+  | .group ps .. | .shrs ps | .muts ps => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool
   | .term _ => true

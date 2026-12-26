@@ -19,9 +19,11 @@ fn read(st: &mut Store, value: Value) -> c::Program {
 fn rejected(value: Value, reason: &str) {
     let mut st = c::new_store();
     let p = read(&mut st, value).after(c::prelude());
-    let error = c::check::check_program(&mut st, &p)
-        .unwrap_err()
-        .to_string();
+    refused(&mut st, &p, reason);
+}
+
+fn refused(st: &mut Store, p: &c::Program, reason: &str) {
+    let error = c::check::check_program(st, p).unwrap_err().to_string();
     assert!(error.contains(reason), "{error}");
 }
 
@@ -156,12 +158,12 @@ fn slice_length_and_its_proof_use_the_checked_target() {
             let body = p["bodies"].as_array_mut().unwrap().last_mut().unwrap();
             assert_eq!(body[0], "main");
             body[1]["var"]["ty"]["int"]["width"] = json!(width);
+            let mut st = c::new_store();
+            let p = read(&mut st, p).complete_after(&mut st, c::prelude());
             if target == width {
-                let mut st = c::new_store();
-                let p = read(&mut st, p).after(c::prelude());
                 c::check::check_program(&mut st, &p).unwrap();
             } else {
-                rejected(p, "core.check.assign");
+                refused(&mut st, &p, "core.check.assign");
             }
         }
     }
@@ -176,7 +178,7 @@ fn cached_library_requires_its_declarations_and_store() {
     let mut fixture: Value = serde_json::from_str(include_str!(
         "../../../../litmus-chapter13/sequence-contents-a-slice-s-len-is-its-list-s-length.accept.json"
     )).unwrap();
-    let mut base = read(&mut st, fixture["program"].take()).after(c::prelude());
+    let mut base = read(&mut st, fixture["program"].take()).complete_after(&mut st, c::prelude());
     c::check::check_program(&mut st, &base).unwrap();
     base.freeze();
     let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
@@ -244,7 +246,7 @@ fn opaque_values_must_pass_admission_before_reusing_their_clients() {
     local.definitions.push(Definition {
         name: "hidden".into(),
         r#type: term("Bool"),
-        value: term("Bool.true").into(),
+        value: term("Bool.true"),
         opaque_body: true,
     });
     let mut session = c::check::Session::default();
@@ -258,14 +260,14 @@ fn opaque_values_must_pass_admission_before_reusing_their_clients() {
         (true, "Bool.false", false),
     ] {
         local.definitions[0].opaque_body = opaque;
-        local.definitions[0].value = term(value).into();
+        local.definitions[0].value = term(value);
         let p = local.clone().after(c::prelude());
         let fresh = c::check::check_program(&mut st, &p);
         let live = session.check(&mut st, &p, 2);
         if value == "True.intro" {
             assert_eq!(live.unwrap_err(), fresh.unwrap_err());
             // A failed candidate never replaces the successful admission.
-            local.definitions[0].value = term("Bool.false").into();
+            local.definitions[0].value = term("Bool.false");
             let repaired = local.clone().after(c::prelude());
             session.check(&mut st, &repaired, 1).unwrap();
             assert!(session.admission_reused());
@@ -297,7 +299,7 @@ fn logical_replay_tracks_the_visible_tail_across_storage_changes() {
         p.definitions.push(Definition {
             name: name.into(),
             r#type: term("Bool"),
-            value: term("Bool.true").into(),
+            value: term("Bool.true"),
             opaque_body: true,
         });
     }
@@ -311,12 +313,12 @@ fn logical_replay_tracks_the_visible_tail_across_storage_changes() {
     p.definitions.freeze();
     run(&p, true, true);
     let original = p.clone();
-    p.definitions.make_mut()[first].value = term("Bool.false").into();
+    p.definitions.make_mut()[first].value = term("Bool.false");
     run(&p, false, true);
     p.definitions.make_mut().pop();
     run(&p, false, false);
     run(&original, false, false);
-    p.definitions.make_mut()[first].value = term("Bool.false").into();
+    p.definitions.make_mut()[first].value = term("Bool.false");
     run(&p, false, false);
     run(&p, true, true);
 }
@@ -679,7 +681,7 @@ fn an_edit_of_a_body_that_a_strategy_ran_checks_its_readers_again() {
         ) -> Option<c::Tm> {
             let scoped = context.kernel.scoped(vec![]);
             let body = scoped.body_of(st, "strategy")?;
-            if body == lower_closed(&constant("Bool.true", &[])).unwrap() {
+            if lower_closed(&constant("Bool.true", &[])).unwrap() == body {
                 Intro.solve(context, st, l, goal)
             } else {
                 None
@@ -707,7 +709,7 @@ fn an_edit_of_a_body_that_a_strategy_ran_checks_its_readers_again() {
             current.definitions.push(Definition {
                 name: name.into(),
                 r#type: term("Bool"),
-                value: truth(value).into(),
+                value: truth(value),
                 opaque_body: true,
             });
         }
@@ -764,7 +766,7 @@ fn opaque_edits_preserve_later_judgments_only_under_the_same_visible_prefix() {
             p.definitions.push(Definition {
                 name: name.into(),
                 r#type: term("Bool"),
-                value: term(value).into(),
+                value: term(value),
                 opaque_body,
             });
         }
@@ -804,7 +806,7 @@ fn a_visible_logic_edit_invalidates_the_remaining_suffix() {
     let def = |name: &str, ty, value| Definition {
         name: name.into(),
         r#type: term(ty),
-        value: term(value).into(),
+        value: term(value),
         opaque_body: false,
     };
     let first = def("first", "Bool", "Bool.true");
@@ -917,7 +919,7 @@ fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
         (json!("client"), false),
     ] {
         p["fns"][main][1]["module"] = caller;
-        let full = read(&mut st, p.clone()).after(c::prelude());
+        let full = read(&mut st, p.clone()).complete_after(&mut st, c::prelude());
         let result = live.check(&mut st, &full, 2);
         if accepted {
             result.unwrap();
@@ -927,7 +929,7 @@ fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
         }
     }
     p["structs"][tok]["sealed"] = Value::Null;
-    let full = read(&mut st, p).after(c::prelude());
+    let full = read(&mut st, p).complete_after(&mut st, c::prelude());
     live.check(&mut st, &full, 1).unwrap();
     let kernel = c::kernel::Kernel::new(&mut st, &full);
     assert!(!kernel.destructible(&c::Ty::Bool, None));
@@ -947,7 +949,7 @@ fn logic_left_by_elaboration_never_changes_the_verdict() {
     let define = |name: &str, ty, value| Definition {
         name: name.into(),
         r#type: term(ty),
-        value: term(value).into(),
+        value: term(value),
         opaque_body: false,
     };
     let good = define("extra", "Bool", "Bool.true");
@@ -995,4 +997,74 @@ fn logic_left_by_elaboration_never_changes_the_verdict() {
     assert_eq!(check(&mut st, &p, Some(logic)), Err(expected.clone()));
     let logic = left(&mut c::new_store(), &program(None), c::prelude());
     assert_eq!(check(&mut st, &p, Some(logic)), Err(expected));
+}
+
+/// A logical type admitted after a definition is reused only while that
+/// definition stands (`core.syntax.decls`): neither an edit in a session
+/// nor the logic elaboration leaves keeps a type whose constructor no
+/// longer has a type.
+#[test]
+fn an_edit_before_a_logical_type_admits_the_type_again() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::{Ctor, Definition, Inductive, Term};
+
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let define = |name: &str, r#type, value| Definition {
+        name: name.into(),
+        r#type,
+        value: term(value),
+        opaque_body: false,
+    };
+    let sort = Term::Sort { level: 1 };
+    let carrier = define("carrier", sort.clone().into(), "Bool");
+    let no_type = define("carrier", term("Bool"), "Bool.true");
+    let last = define("last", term("Bool"), "Bool.true");
+    let other = define("last", term("Bool"), "Bool.false");
+    let before = c::prelude().definitions.len() + 1;
+    let program = |defs: [&Definition; 2]| {
+        let mut p = local.clone();
+        p.definitions.extend(defs.into_iter().cloned());
+        // `struct Holder { x: carrier }`
+        let named = |name: &str| Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        };
+        p.inductives.push(Inductive {
+            after: Some("carrier".into()),
+            name: "Holder".into(),
+            params: 0,
+            r#type: sort.clone().into(),
+            ctors: vec![Ctor {
+                name: "Holder.mk".into(),
+                r#type: Term::Pi {
+                    domain: Box::new(named("carrier")),
+                    body: Box::new(named("Holder")),
+                }
+                .into(),
+            }],
+        });
+        p.after(c::prelude())
+    };
+    let good = program([&carrier, &last]);
+    let bad = program([&no_type, &last]);
+    let expected = c::check::check_program(&mut st, &bad).unwrap_err();
+
+    let mut session = c::check::Session::default();
+    session.check(&mut st, &good, 2).unwrap();
+    // an edit after the type reuses what is before it
+    session
+        .check(&mut st, &program([&carrier, &other]), 2)
+        .unwrap();
+    assert_eq!(session.definition_reuse(), (before, 1));
+    assert_eq!(session.check(&mut st, &bad, 2).unwrap_err(), expected);
+
+    let logic = c::kernel::Admission::new_after(&mut st, &good, c::prelude()).logic();
+    let mut check = |p: &c::Program| {
+        c::check::check_and_fill_library(&mut st, &mut p.clone(), &Intro, 1, Some(logic.fork()))
+            .map(|_| ())
+    };
+    assert_eq!(check(&bad).unwrap_err(), expected);
+    check(&good).unwrap();
 }

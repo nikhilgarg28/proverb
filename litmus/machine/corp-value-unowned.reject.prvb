@@ -1,0 +1,162 @@
+//~ question: Must a Corp whose memory can hold a value that may not be lost name a claim that owns it?
+//~ spec: corp.owns
+//~ rfc: 0118
+
+use foundation::bytes::Addr;
+use foundation::corp::{Corp, View, drop_block, nothing, put_fresh};
+use foundation::logical::Nat;
+use foundation::mem::Loc;
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::Rec;
+use std::heap::HeapStake;
+use std::perm::Heap;
+use std::proof::Goal;
+
+// The same books as the Heap's, but this Corp says that no claim owns anything.
+// The first two laws hold of that. The third does not.
+struct Pool {}
+
+impl Corp for Pool {
+    type Stake = HeapStake;
+
+    logic fn books(v: View, x: HeapStake) -> Prop {
+        <Heap as Corp>::books(v, x)
+    }
+
+    logic fn born(a: Addr, n: Nat, al: Nat) -> HeapStake {
+        <Heap as Corp>::born(a, n, al)
+    }
+
+    logic fn owns(x: HeapStake, l: Loc) -> Prop {
+        false
+    }
+
+    logic fn books_empty() -> @(Self::books(nothing(), <Self::Stake as Charter>::empty())) {
+        let held = <Heap as Corp>::books_empty();
+        prove!(_) by |g: Goal| g.simplify(names!(Self::books)).check()
+    }
+
+    logic fn books_valid(v: View, x: HeapStake, h: @(Self::books(v, x))) -> @(
+        <Self::Stake as Charter>::valid(x)
+    ) {
+        let held = prove!(<Heap as Corp>::books(v, x))
+            by |g: Goal| g.learn(names!(Self::books)).check();
+        <Heap as Corp>::books_valid(v, x, held)
+    }
+
+    logic fn born_ok(
+        v: View,
+        x: HeapStake,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(Self::books(v, x)),
+        f: @((v.blocks)(i) === Option::None),
+    ) -> @(
+        Self::books(
+            put_fresh(v, i, n, al),
+            <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+        )
+    ) {
+        let before = prove!(<Heap as Corp>::books(v, x))
+            by |g: Goal| g.learn(names!(Self::books)).check();
+        let after = <Heap as Corp>::born_ok(v, x, i, n, al, before, f);
+        prove!(_) by |g: Goal| g.simplify(names!(Self::books, Self::born)).check()
+    }
+
+    logic fn retire_ok(
+        v: View,
+        x: HeapStake,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(
+            Self::books(
+                v,
+                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            )
+        ),
+    ) -> @(Self::books(drop_block(v, i), x)) {
+        let after = <Heap as Corp>::retire_ok(v, x, i, n, al, Pool::held(v, x, i, n, al, h));
+        prove!(_) by |g: Goal| g.simplify(names!(Self::books)).check()
+    }
+
+    logic fn born_live(
+        v: View,
+        x: HeapStake,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(
+            Self::books(
+                v,
+                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            )
+        ),
+    ) -> @(matches!((v.blocks)(i), Option::Some(_))) {
+        <Heap as Corp>::born_live(v, x, i, n, al, Pool::held(v, x, i, n, al, h))
+    }
+
+    logic fn owns_empty(l: Loc) -> @(!Self::owns(<Self::Stake as Charter>::empty(), l)) {
+        prove!(_) by |g: Goal| g.search(names!(Self::owns))
+    }
+
+    logic fn owns_join(
+        x: HeapStake,
+        y: HeapStake,
+        l: Loc,
+        v: @(<Self::Stake as Charter>::valid(<Self::Stake as Charter>::join(x, y))),
+    ) -> @(
+        Self::owns(<Self::Stake as Charter>::join(x, y), l)
+            <==> (Self::owns(x, l) || Self::owns(y, l))
+    ) {
+        prove!(_) by |g: Goal| g.simplify(names!(Self::owns)).check()
+    }
+
+    logic fn owns_stored(
+        v: View,
+        x: HeapStake,
+        l: Loc,
+        r: Rec,
+        h: @(Self::books(v, x)),
+        at: @((v.recs)(l) === Option::Some(r)),
+        linear: @(r.copyable === false),
+    ) -> @(Self::owns(x, l)) {
+        prove!(_) by |g: Goal| g.simplify(names!(Self::owns)).check() //~ error[P0312]: cannot prove
+    }
+}
+
+impl Pool {
+    // The books of a claim with a block's token in it, as the Heap states them.
+    logic fn held(
+        v: View,
+        x: HeapStake,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(
+            <Pool as Corp>::books(
+                v,
+                <HeapStake as Charter>::join(
+                    x,
+                    <Pool as Corp>::born(Addr { blk: i, off: 0 }, n, al),
+                ),
+            )
+        ),
+    ) -> @(
+        <Heap as Corp>::books(
+            v,
+            <HeapStake as Charter>::join(x, <Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al)),
+        )
+    ) {
+        prove!(_)
+            by |g: Goal| g.learn(names!(<Pool as Corp>::books, <Pool as Corp>::born)).check()
+    }
+}
+
+fn main() -> u32 {
+    0
+}
+
+//~ if-run: a store in this Corp could ask for nothing, since no claim owns the place, and a program could lose a value that must be ended

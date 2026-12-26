@@ -8,8 +8,435 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn a_generic_conversion_restores_a_proof_and_returns_the_original_word() {
+    assert_source_returns_42(concat!(
+        include_str!("../../elab/tests/representation.prvb"),
+        include_str!("representation-main.prvb"),
+    ));
+}
+
+#[test]
+fn a_box_conversion_restores_a_proof_after_checking_the_layout() {
+    assert_source_returns_42(concat!(
+        include_str!("../../elab/tests/representation.prvb"),
+        include_str!("representation-box.prvb"),
+    ));
+}
+
+#[test]
+fn word_codecs_keep_nan_payloads_and_negative_zero() {
+    assert_source_returns_42(include_str!("source-runs/word-codecs.prvb"));
+}
+
+#[test]
+fn two_readers_rejoin_before_the_cell_changes_type() {
+    assert_source_returns_42(include_str!("source-runs/half-reads.prvb"));
+}
+
+#[test]
+fn a_claim_lends_a_cell_beside_a_field_of_its_own() {
+    assert_source_returns_42(include_str!("source-runs/claim-own-wrapper.prvb"));
+}
+
+#[test]
+fn part_of_a_block_is_a_cell_and_the_whole_goes_back() {
+    assert_source_returns_42(include_str!("source-runs/split-bytes.prvb"));
+}
+
+#[test]
+fn an_arena_lends_from_its_first_page_and_from_later_ones() {
+    assert_source_returns_42(include_str!("source-runs/arena-loans.prvb"));
+}
+
+#[test]
+fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
+    assert_source_returns_42(include_str!("source-runs/arena-vec.prvb"));
+}
+
+#[test]
+fn an_arena_takes_its_pages_from_any_allocator_and_uses_them_again() {
+    assert_source_returns_42(include_str!("source-runs/arena-pages.prvb"));
+}
+
+#[test]
+fn an_index_written_as_a_term_is_the_index_it_names() {
+    let text = include_str!("source-runs/written-index-terms.prvb");
+    assert_source_returns_42(text);
+    // in the binding's type, the first call and the second: another origin
+    let term = "home()\n";
+    let first = text.find("let named").unwrap();
+    assert_eq!(text[first..].matches(term).count(), 3);
+    for (nth, says) in [
+        (0, "no local of type `Claim`"),
+        (1, "no local of type `Claim`"),
+        (2, "the argument for f has another type"),
+    ] {
+        let (at, _) = text[first..].match_indices(term).nth(nth).unwrap();
+        let (before, after) = text.split_at(first + at);
+        let other = format!("{before}away(){}", &after["home()".len()..]);
+        let error = proverb_testkit::checked::with_program(
+            &other,
+            proverb_target::Target::host(),
+            |_, _| (),
+        )
+        .unwrap_err();
+        assert!(error.contains(says), "{nth}: {error}");
+    }
+}
+
+#[test]
+fn a_page_comes_back_from_an_arena_as_the_block_it_was() {
+    let text = include_str!("source-runs/block-returns.prvb");
+    assert_source_returns_42(text);
+    let instead = |old: &str, new: &str| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        proverb_testkit::checked::with_program(
+            &text.replace(old, new),
+            proverb_target::Target::host(),
+            |_, _| (),
+        )
+    };
+    // the call that starts the arena names the block's alignment and source,
+    // or passes the block
+    let adopt = "Raw<a, 64>::adopt<16, {POOL}>(p)";
+    instead(adopt, "Raw::adopt(p) # {f: f}").unwrap();
+    let error = instead(adopt, "Raw::adopt(p)").unwrap_err();
+    assert!(error.contains("an undetermined key"), "{error}");
+    // nothing says that the block is aligned to 16
+    let of = "Bytes::block_align(snap!(raw.bytes));";
+    let error = instead(of, "16;").unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
+#[test]
+fn an_arena_ends_only_after_it_said_that_nothing_is_lent() {
+    let text = include_str!("source-runs/arena-loans.prvb");
+    let asks = "            if !arena.is_unused() {\n                abort()\n            }\n";
+    assert_eq!(text.matches(asks).count(), 1);
+    let error = proverb_testkit::checked::with_program(
+        &text.replace(asks, ""),
+        proverb_target::Target::host(),
+        |_, _| (),
+    )
+    .unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+/// The Heap's books account for all live memory (`corp.trait`), so no proof
+/// exchanges the claim to a full cell for one to nothing, which would leak
+/// the cell and a linear value in it.
+#[test]
+fn a_claim_to_a_heap_cell_is_not_exchanged_for_nothing() {
+    let text = include_str!("source-runs/heap-exchange.prvb");
+    assert_source_returns_42(text);
+    let nothing = "<HeapStake as Charter>::empty()";
+    let edit = |text: &str, old: &str, new: &str| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        text.replace(old, new)
+    };
+    let lost = edit(
+        text,
+        "exchanges<Heap>(x, x)",
+        &format!("exchanges<Heap>(x, {nothing})"),
+    );
+    let lost = edit(
+        &lost,
+        "x,\n        x,\n",
+        &format!("x,\n        {nothing},\n"),
+    );
+    let check = |proof: &str| {
+        proverb_testkit::checked::with_program(
+            &edit(&lost, "        | h,", &format!("        | {proof},")),
+            proverb_target::Target::host(),
+            |_, _| (),
+        )
+    };
+    let error = check("_").unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+    // that books hold with a claim missing is no law of a Corp
+    let error = check("<Heap as Corp>::books_drop(v, rest, x, h)").unwrap_err();
+    assert!(error.contains("books_drop"), "{error}");
+}
+
+/// std proves that the Heap's books do not hold with the claim to a full cell
+/// missing, so no exchange gives nothing for one.
+#[test]
+fn the_heap_accounts_for_every_full_cell() {
+    assert_source_returns_42(include_str!("source-runs/heap-cell-always-claimed.prvb"));
+}
+
+#[test]
+fn an_implementation_names_the_indices_its_type_fixes() {
+    let text = include_str!("../../elab/tests/implementation-indices.prvb");
+    assert_source_returns_42(text);
+    let of = |j: &str| {
+        format!(
+            "{text}\nlogic fn ids<k: Nat, j: Nat>() -> \
+             @(<X<k> as Named>::id() === <X<{j}> as Named>::id()) {{ _ }}\n"
+        )
+    };
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    check(&of("k")).unwrap();
+    let error = check(&of("j")).unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
+#[test]
+fn logical_structs_are_read_built_and_compared() {
+    let text = include_str!("../../elab/tests/logical-structs.prvb");
+    assert_source_returns_42(text);
+    // without the equation of one field's data, the structs may differ
+    let equation = "    m: @(s.m === t.m),\n";
+    assert_eq!(text.matches(equation).count(), 1);
+    let error = proverb_testkit::checked::with_program(
+        &text.replace(equation, ""),
+        proverb_target::Target::host(),
+        |_, _| (),
+    )
+    .unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
+#[test]
+fn a_constant_is_rewritten_beside_a_result_whose_type_names_it() {
+    assert_source_returns_42(include_str!("../../elab/tests/rewritten-constant.prvb"));
+}
+
+#[test]
+fn a_block_goes_back_to_the_arena_that_lent_it() {
+    let text = r#"
+use foundation::mem::{is_pow2, pow2_is_pow2};
+use std::alloc::Allocator;
+use std::arena::{Arena, ArenaKey};
+use std::perm::Heap;
+
+fn lend_and_return<k: ArenaKey, j: ArenaKey>(one: &mut Arena<k>, two: &mut Arena<j>)
+    needs(&Heap)
+{
+    let power: @(is_pow2(4)) = pow2_is_pow2(2);
+    match one.alloc(8, 4) {
+        Some((_a, _n, raw, _h)) => one.free(raw),
+        None => {},
+    }
+}
+fn main() {}
+"#;
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    check(text).unwrap();
+    let error = check(&text.replace("one.free(raw)", "two.free(raw)")).unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
+fn a_receipt_must_agree_with_the_returned_bytes_on_alignment() {
+    let source = r#"
+use foundation::mem::Loc;
+use std::alloc::Raw;
+use std::heap::{Bytes, Receipt};
+
+fn pack<a: Loc, n: Nat>(ptr: Ptr<u8>, bytes: Bytes<a, n>, ticket: Receipt<a, n>) -> Raw<a, n>
+    needs(@(ptr.loc() === a), @(ticket.align() === bytes.block_align()))
+{
+    Raw { ptr, at: _, bytes, ticket, paired: _ }
+}
+
+fn main() {}
+"#;
+    let check = |src: &str| {
+        proverb_testkit::checked::with_program(src, proverb_target::Target::host(), |_, _| ())
+    };
+    check(source).unwrap();
+    let missing = source.replace(", @(ticket.align() === bytes.block_align())", "");
+    let error = check(&missing).unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
+fn retagging_requires_each_of_the_five_proofs() {
+    let text = include_str!("retag.prvb");
+    let check = |src: &str| {
+        proverb_testkit::checked::with_program(src, proverb_target::Target::host(), |_, _| ())
+    };
+    check(text).unwrap();
+    let premises: Vec<_> = text
+        .lines()
+        .map(str::trim)
+        .filter(|s| s.starts_with("@("))
+        .collect();
+    assert_eq!(premises.len(), 5);
+    for premise in premises {
+        let missing = text.replacen(premise, "", 1);
+        let error = check(&missing).expect_err(premise);
+        assert!(error.contains("elab.hole"), "{premise}: {error}");
+    }
+}
+
+#[test]
+fn checked_capacity_products_reject_overflow() {
+    assert_source_returns_42(include_str!("source-runs/checked-product.prvb"));
+}
+
+#[test]
+fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
+    assert_source_returns_42(include_str!("source-runs/reuse-vec.prvb"));
+}
+
+#[test]
+fn a_whole_empty_run_can_change_stride_and_count() {
+    proverb_testkit::checked::with_program(
+        include_str!("recarve-run.prvb"),
+        proverb_target::Target::host(),
+        |_, _| (),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_live_vec_cannot_be_retyped_as_empty() {
+    let text = r#"
+use foundation::logical::List;
+use std::vec::Vec;
+
+fn reject(v: Vec<u32>) -> Vec<f32>
+    needs(live: @(matches!(Vec::elems(snap!(v)), List::Cons(_, _))))
+{
+    v.retype_empty<f32>()
+}
+fn main() {}
+"#;
+    let error =
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+            .unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
+fn reusing_a_box_for_a_different_type_preserves_nan_payloads() {
+    assert_source_returns_42(include_str!("source-runs/refill-box.prvb"));
+}
+
+#[test]
+fn a_struct_holds_itself_through_a_box() {
+    assert_source_returns_42(include_str!("source-runs/linked-list.prvb"));
+}
+
+#[test]
+fn refilling_a_box_moves_both_holdings_and_restores_the_destination_proof() {
+    let text = concat!(
+        include_str!("two-holdings.prvb"),
+        r#"
+use foundation::logical;
+use foundation::mem::{layout_size, layout_align};
+use std::boxed::Box;
+
+fn rebox<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
+    b: Box<Ticket<S, K, U, L, x, y>>
+) -> (r: Box<LiveWord<S, K, U, L, x, y>>)
+    needs(
+        valid: @(Box::value(snap!(b)).bits.as_nat() !== 0),
+        @(layout_size<Ticket<S, K, U, L, x, y>>() === layout_size<LiveWord<S, K, U, L, x, y>>()),
+        @(layout_align<Ticket<S, K, U, L, x, y>>() === layout_align<LiveWord<S, K, U, L, x, y>>()),
+    )
+    gives(@(Box::value(snap!(r)).history === Box::value(snap!(b)).history))
+{
+    let old = snap!(b);
+    let (input, storage) = b.into_parts();
+    let before: @(snap!(input) === Box::value(old)) = _;
+    let ok: @(input.bits !== 0) = logical::subst(logical::sym(before),
+        |t: Snap<Ticket<S, K, U, L, x, y>>| t.bits.as_nat() !== 0, valid);
+
+    // Keep the snapshots before the moves. Neither holding is copied.
+    let src = snap!(input);
+    let left: @(src.history === Box::value(old).history) =
+        logical::congr(before, |t: Snap<Ticket<S, K, U, L, x, y>>| t.history);
+    let output = restore_word(input) # (ok);
+    let prior = snap!(output);
+    let mid: @(prior.history === src.history) = _;
+    let b = storage.fill(output);
+    let same: @(Box::value(snap!(b)) === prior) = _;
+    let right: @(Box::value(snap!(b)).history === prior.history) =
+        logical::congr(same, |t: Snap<LiveWord<S, K, U, L, x, y>>| t.history);
+    let first: @(prior.history === Box::value(old).history) = logical::trans(mid, left);
+    let done: @(Box::value(snap!(b)).history === Box::value(old).history) = logical::trans(right, first);
+    b
+}
+
+fn main() {}
+"#,
+    );
+    proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+        .unwrap();
+}
+
+#[test]
+fn a_wider_value_cannot_refill_a_smaller_box() {
+    let text = r#"
+use std::perm::{Heap, Abort};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let (old, storage) = Box::new(42u32).into_parts();
+    let wider = storage.fill(42u64);
+    let _new = wider.into_inner();
+    old
+}
+"#;
+    let error =
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+            .unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
+fn a_generic_member_calls_what_its_bounds_supertrait_gives() {
+    assert_source_returns_42(include_str!(
+        "source-runs/generic-member-of-bounded-trait.prvb"
+    ));
+}
+
+#[test]
+fn a_member_of_a_generic_implementation_gives_a_result_with_its_proof() {
+    assert_source_returns_42(include_str!(
+        "source-runs/dependent-result-of-generic-impl.prvb"
+    ));
+}
+
+#[test]
+fn a_field_names_what_meets_a_bound_at_the_arguments_own_arguments() {
+    assert_source_returns_42(include_str!("source-runs/bounded-argument-in-field.prvb"));
+}
+
+#[test]
+fn a_list_keeps_the_facts_of_values_that_hold_one_with_its_own_model() {
+    assert_source_returns_42(include_str!("source-runs/own-model-in-fields.prvb"));
+}
+
+#[test]
+fn moving_nested_boxes_through_vec_growth_preserves_the_first_value() {
+    assert_source_returns_42(include_str!("source-runs/nested-vec-growth.prvb"));
+}
+
+#[test]
+fn moving_a_logical_predicate_and_restoring_a_proof_keeps_the_word() {
+    assert_source_returns_42(include_str!("../../elab/tests/restore-ghost-field.prvb"));
+}
+
+#[test]
+fn float_bits_carry_ghost_predicates_and_preserve_nan_payloads() {
+    assert_source_returns_42(include_str!("source-runs/float-ghost-cast.prvb"));
+}
+
+#[test]
 fn explicit_models_execute_in_both_profiles_and_all_backends() {
     assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
+}
+
+#[test]
+fn several_places_are_passed_as_one_argument() {
+    assert_source_returns_42(include_str!("source-runs/places-as-one-argument.prvb"));
 }
 
 /// What a fact fixes a run-time number to is read into products and
@@ -59,6 +486,21 @@ fn main() -> u32 {{ 42 }}"
     };
     borrowed("i !== j").unwrap();
     assert!(borrowed("i <= j").is_err());
+}
+
+/// The length of an array of copies is its type's: nothing counts them.
+#[test]
+fn a_slice_of_a_large_array_has_a_known_length() {
+    assert_source_returns_42(include_str!("source-runs/large-array-slices.prvb"));
+    assert_eq!(
+        first_code("fn main() -> u32 { let a = [42u32; 100000]; let s = &a[..]; s[100000] }"),
+        "P0312"
+    );
+}
+
+#[test]
+fn small_values_arrive_whole_in_calls_and_results() {
+    assert_source_returns_42(include_str!("source-runs/small-values.prvb"));
 }
 
 #[test]
@@ -314,6 +756,13 @@ fn a_measured_logic_fn_opens_at_run_time_values() {
     assert_source_returns_42(include_str!("source-runs/unfold-measured-at-places.prvb"));
 }
 
+/// A logic fn with a measure may match on the value it measures, and its
+/// equation is proved through the `match` (`logic.fn.total`).
+#[test]
+fn a_measured_logic_fn_matches_on_its_measured_value() {
+    assert_source_returns_42(include_str!("source-runs/match-on-measured-value.prvb"));
+}
+
 #[test]
 fn select_the_first_matching_borrowed_payload() {
     for text in [
@@ -412,8 +861,36 @@ fn a_match_on_two_enums_proves_each_answer() {
 }
 
 #[test]
+fn a_derived_eq_on_an_enum_tells_its_variants_apart() {
+    assert_source_returns_42(include_str!("source-runs/derived-enum-equality.prvb"));
+}
+
+#[test]
 fn a_loop_to_a_computed_end_indexes_a_slice() {
     assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
+}
+
+#[test]
+fn a_flag_known_by_another_name_decides_what_it_means() {
+    assert_source_returns_42(include_str!("source-runs/flag-through-a-result.prvb"));
+}
+
+/// The flag's other value says nothing, and neither does another flag.
+#[test]
+fn a_flag_known_by_another_name_decides_nothing_else() {
+    const FNS: &str = "fn dec(x: u32) -> (r: u32, q: bool) needs(@(0 < x)) \
+        gives(@(r + 1 === x), @(!q ==> r !== 0)) { (x - 1, x == 1) }\n\
+        fn same(b: bool) -> (r: bool) gives(@(r === b)) { b }\n";
+    for body in [
+        "let (r, q) = dec(n); if same(q) { prove!(0 < r); }",
+        "let (r, q) = dec(n); if same(q) { return; } prove!(q === true);",
+        "let (r, q) = dec(n); if same(c) { return; } prove!(0 < r);",
+    ] {
+        let source = format!("{FNS}fn f(n: u32, c: bool) needs(@(0 < n)) {{ {body} }}");
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{body}: {}", error.rendered);
+    }
 }
 
 #[test]
@@ -477,6 +954,38 @@ fn a_copy_projection_used_twice_in_a_generic_body_runs() {
          fn twice<M: Mint>(m: &M) -> (M::Out, M::Out) { let o = m.make(); (o, o) } \
          fn main() -> u32 { let b = Booth { next: 42 }; let (x, _) = twice(&b); x }",
     );
+}
+
+/// The size and alignment a proof computes for a type are the ones every
+/// backend gives it (`mach.value.size`).
+#[test]
+fn proofs_know_the_sizes_the_backends_use() {
+    assert_source_returns_42(include_str!("source-runs/layout-sizes.prvb"));
+}
+
+#[test]
+fn a_quotient_of_a_difference_has_the_facts_of_one() {
+    assert_source_returns_42(include_str!("source-runs/int-quotients.prvb"));
+}
+
+/// `/` on `Int` rounds toward zero, so a remainder can be negative. Nothing
+/// is known of one by a divisor that is no positive numeral.
+#[test]
+fn a_quotient_of_an_int_has_no_other_facts() {
+    for source in [
+        "logic fn f(z: Int) -> @(0 <= z % 8) { _ }",
+        "logic fn f(z: Int) -> @(z / 8 * 8 <= z) { _ }",
+        "logic fn f(z: Int, h: @(-7 === z)) -> @(z / 2 === -4) { _ }",
+        "logic fn f(z: Int, m: Int) -> @(z % m < m) { _ }",
+        "logic fn f(z: Int) -> @(z % 0 < 1) { _ }",
+        "logic fn f(z: Int) -> @(z % -8 < 8) { _ }",
+        "fn f(n: u64) needs(@(0 < n)) { prove!((n - 1) % 8 < 7); }",
+        "fn f(a: u64, b: u64) needs(@(b <= a), @((a - b) % 8 === 0)) { prove!(a % 8 === 0); }",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
 }
 
 /// `rem_once` agrees with `%` below twice the divisor, on every unsigned
@@ -796,6 +1305,11 @@ fn array_fills_store_the_value_in_every_element() {
 }
 
 #[test]
+fn a_loop_keeps_the_fact_about_the_elements_it_has_written() {
+    assert_source_returns_42(include_str!("source-runs/filled-prefix.prvb"));
+}
+
+#[test]
 fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
     assert_source_returns_42(include_str!("source-runs/many-element-writes.prvb"));
 }
@@ -867,6 +1381,39 @@ fn an_assert_form_stops_the_program_unless_its_condition_holds() {
     }
 }
 
+/// The contract of a generic function speaks of the value that its caller's
+/// facts speak of, at each type (`logic.hole.fact`).
+#[test]
+fn a_fact_on_a_written_field_is_about_the_value_written() {
+    assert_source_returns_42(include_str!("source-runs/fact-on-a-written-field.prvb"));
+}
+
+#[test]
+fn a_generic_contract_is_about_the_callers_value() {
+    assert_source_returns_42(include_str!("source-runs/generic-contract-at-a-type.prvb"));
+}
+
+/// What such a contract needs is still to be proved of that very value.
+#[test]
+fn a_generic_contract_is_about_no_other_value() {
+    const NEEDS: &str = "enum Slot<R> { Empty, Held(R, u32) }\n\
+        fn some<R>(o: &Option<R>) needs(@(matches!(o, Option::Some(_)))) { }\n\
+        fn both<R>(a: &Option<R>, b: &Option<R>) \
+        needs(@(matches!(a, Option::Some(_)) && matches!(b, Option::Some(_)))) { }\n\
+        fn large<R>(s: &Slot<R>) needs(@(matches!(s, Slot::Held(_, n) if n > 3))) { }\n";
+    for call in [
+        "fn f(o: &Option<u32>) needs(@(o === Option::None)) { some(&o); }",
+        "fn f(o: &Option<u32>, p: &Option<u32>, i: u32) needs(@(o === Option::Some(i))) { some(&p); }",
+        "fn f(o: &Option<u32>, p: &Option<u32>, i: u32) needs(@(o === Option::Some(i))) { both(&o, &p); }",
+        "fn f(s: &Slot<bool>, b: bool, n: u32) needs(@(s === Slot::Held(b, n)), @(n > 2)) { large(&s); }",
+    ] {
+        let source = format!("{NEEDS}{call}");
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{call}: {}", error.rendered);
+    }
+}
+
 /// What follows `assert!(c)` knows what `c` came to and no more, and the form
 /// needs the authority to stop the program (`builtin.assert`, `ops.abort`).
 #[test]
@@ -896,6 +1443,12 @@ fn an_assert_form_proves_only_its_condition() {
         let error = report.all().next().expect(source);
         assert_eq!(error.code, code, "{source}: {}", error.rendered);
     }
+}
+
+/// Structs, enums, traits and functions sized by `const` parameters.
+#[test]
+fn const_parameters_size_types_and_functions() {
+    assert_source_returns_42(include_str!("source-runs/const-parameters.prvb"));
 }
 
 #[test]

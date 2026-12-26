@@ -30,24 +30,19 @@ inductive Mode where
   | mut
   deriving Repr, DecidableEq, Inhabited
 
-/-- The length of an array type: a literal or a const parameter
-(`core.syntax.types`). -/
+/-- A const argument (`core.syntax.const`), which is also what the length of
+an array type is: a number, or a const parameter by its name. Every const
+parameter is a `usize`. -/
 inductive Len where
-  /-- A const usize binder carries the snapshot, including its range proof. -/
-  | word (name : String) (width : Nat)
   | lit (n : Nat)
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited
 
-/-- The parameter a length is, if it is one. -/
-def Len.name? : Len → Option String
-  | .word x _ | .param x => some x
-  | .lit _ => none
-
 mutual
 /-- Runtime types (`core.syntax.types`). A struct, enum or union is applied
-to types and to logical indices, which are terms. `logical` is a logical
-type in a field or parameter position. -/
+to types and const arguments, in the order of its parameters, and to
+logical indices, which are terms. `logical` is a logical type in a field or
+parameter position. -/
 inductive CTy (Tm LT : Type) where
   /-- `size` marks `usize`/`isize`: the target's width, a type of its own
   (source identities are retained, `core.syntax.types`). -/
@@ -79,6 +74,10 @@ inductive CTy (Tm LT : Type) where
   | assoc (trait name : String) (args : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT))
   | never
   | param (name : String)
+  /-- A const argument among the arguments of a declaration
+  (`core.syntax.const`). It is the type of nothing: it stands only where the
+  declaration has a const parameter. -/
+  | const (arg : Len)
   | logical (ty : LT)
   /-- `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`). One
   type binder per entry of `binders`: its bound set, each bound a trait and
@@ -189,30 +188,43 @@ inductive Place (Tm LT : Type) where
   | payload (p : Place Tm LT) (variant : String)
   /-- `p@any`, the payload of an open trait value place (`core.any.open`). -/
   | anyPayload (p : Place Tm LT)
-/-- `o ::= copy p | move p | c | fn g<T..; t..>`. -/
+/-- `o ::= copy p | move p | c | n | fn g<T..; t..>`. -/
 inductive Operand (Tm LT : Type) where
   | copy (p : Place Tm LT)
   | move (p : Place Tm LT)
   | const (c : Const)
+  /-- The value of a const parameter, a `usize` (`core.syntax.const`). -/
+  | param (n : String)
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
 end
 
+/-- The parts of a shared tuple of places: a place, or a tuple of parts with
+a term for each proof component of its type, in order
+(`core.check.place-tuple.proofs`). -/
+inductive Grouped (Tm α : Type) where
+  | leaf (a : α)
+  | node (parts : List (Grouped Tm α)) (proofs : List Tm)
+
 /-- Shape of a shared tuple of places, in postfix order. Zero takes the
-next place. A positive arity joins that many preceding children, in order.
+next place. A positive arity joins that many preceding children, in order,
+and takes the next of `proofs`, which leaves out the empty lists at its end.
 Every leaf must be consumed and there must be exactly one result. -/
-def groupPlaces {α : Type} (join : List α → α) (shape : List Nat) (leaves : List α) : Option α := do
+def groupPlaces {Tm α : Type} (shape : List Nat) (proofs : List (List Tm)) (leaves : List α) :
+    Option (Grouped Tm α) := do
   let mut pending := leaves
-  let mut stack : List α := []
+  let mut terms := proofs
+  let mut stack : List (Grouped Tm α) := []
   for n in shape do
     if n == 0 then
       let a :: rest := pending | return ← none
       pending := rest
-      stack := a :: stack
+      stack := .leaf a :: stack
     else
       if n > stack.length then return ← none
-      stack := join (stack.take n).reverse :: stack.drop n
+      stack := .node (stack.take n).reverse (terms.headD []) :: stack.drop n
+      terms := terms.drop 1
   let [a] := stack | none
-  guard (pending.isEmpty && shape.getLast? != some 0)
+  guard (pending.isEmpty && terms.isEmpty && shape.getLast? != some 0)
   return a
 
 /-- `arg ::= o | &p | &mut p`. -/
@@ -223,7 +235,9 @@ inductive Arg (Tm LT : Type) where
   /-- `&(p, ..)`: a tuple of places lent by `&` (`core.check.place-tuple`,
   RFC 0024). -/
   | shrs (ps : List (Place Tm LT))
-  | group (ps : List (Place Tm LT)) (shape : List Nat)
+  /-- `&((p, ..; t..), ..; t..)`: nested tuples of places, and tuples of
+  places that carry proofs (`groupPlaces`). -/
+  | group (ps : List (Place Tm LT)) (shape : List Nat) (proofs : List (List Tm) := [])
   /-- `&mut (p, ..)` -/
   | muts (ps : List (Place Tm LT))
 
@@ -272,7 +286,7 @@ inductive RVal (Tm LT : Type) where
   /-- `[o, ..]`, with the element type, which an empty array does not show. -/
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
   /-- `[o; n]` -/
-  | repeated (o : Operand Tm LT) (n : Nat)
+  | repeated (o : Operand Tm LT) (n : Len)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
@@ -381,9 +395,13 @@ structure Bound (Tm LT : Type) where
 
 instance {Tm LT : Type} : Coe String (Bound Tm LT) := ⟨fun trait => { trait }⟩
 
-/-- A type parameter with the traits that bound it. -/
+/-- A type parameter with the traits that bound it, or a const parameter
+(`core.syntax.const`). -/
 structure TyParam (Tm LT : Type) where
   name : String
+  /-- `const name: usize`, whose argument is a number. It has no bounds and
+  none of the marks below. -/
+  const : Bool := false
   bounds : List (Bound Tm LT) := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
@@ -393,6 +411,21 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
+
+/-- The parameter as an argument: what its declaration is applied to at its
+own parameters. -/
+def TyParam.arg {Tm LT : Type} (q : TyParam Tm LT) : CTy Tm LT :=
+  if q.const then .const (.param q.name) else .param q.name
+
+/-- The argument is a const one. -/
+def CTy.isConst {Tm LT : Type} : CTy Tm LT → Bool
+  | .const _ => true
+  | _ => false
+
+/-- Each argument is of its parameter's kind: a const one for a const
+parameter, a type for any other (`core.check.const`). -/
+def kindsMatch {Tm LT : Type} (ps : List (TyParam Tm LT)) (args : List (CTy Tm LT)) : Bool :=
+  (ps.zip args).all fun e => e.1.const == e.2.isConst
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is
@@ -442,13 +475,22 @@ the type argument `T`. Counts are of `T`s.
 - `move<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)`, ranges may overlap;
 - `write_bytes<T>(dst: Ptr<T>, b: u8, n: usize)` sets every byte of `n`
   `T`s to `b`;
-- `via<T, P>(p: Ptr<T>, c: &P) -> &T` and `via_mut<T, P>(p: Ptr<T>,
-  c: &mut P) -> &mut T` yield the place at `p` (`place.via`).
+- `via<T>(p: Ptr<T>, c: &C) -> &T` and `via_mut<T>(p: Ptr<T>, c: &mut C)
+  -> &mut T` yield the place at `p` (`ptr.borrow`), for a claim `C` with no
+  run-time part.
 
 The core checks the runtime shape only; the contract is `foundation`'s
 declaration's, which the Lean machine model justifies. -/
 inductive MemOp where
-  | load | take | store | copy | move | writeBytes | via | viaMut
+  | load | take | store | copy | move | writeBytes | via | viaMut | offset | ptrCast
+  /-- A fresh block of no bytes, and a fresh block from the system and
+  back. The block's claim is a sealed token; giving it to a Corp and
+  taking it back have no run-time part, so they are not operations. -/
+  | freshEmpty | reserveSystem | returnSystem
+  /-- The bytes of a mem block, and back (`mem.block`). Both take
+  the block by `&mut`: entering gives the address of that place, whose bytes
+  are uninitialized from then on, and leaving has no run-time part. -/
+  | enterInline | leaveInline
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf

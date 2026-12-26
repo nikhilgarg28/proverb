@@ -1,0 +1,9 @@
+//~ question: Can one place be two parts of a tuple of places passed by `&mut`?
+//~ spec: values.place.tuple, values.exclusive
+
+fn set(p: &mut (u32, u32)) { p.0 = 1u32; }
+
+fn main() {
+    let mut a = 0u32;
+    set((&mut a, &mut a)); //~ error[P0307]: both parts are `a`
+}

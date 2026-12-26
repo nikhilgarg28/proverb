@@ -19,6 +19,13 @@ Explicit syntax is a good trade when it makes checking simpler or contracts
 clearer. These priorities guide decisions; they do not replace accepted
 language rules or authorize agents to settle open semantics.
 
+`needs` and `gives` are sugar for a longer parameter list and a longer
+result list, so that values need not be threaded through every call. The
+only extra requirement on an entry is that its type is `Fungible`. In every
+other regard the language treats an entry consistently with a parameter or
+result. The two are still written differently: with `f(a) needs(b)`, a call is
+`f(a) # (b)` and never `f(a, b)`.
+
 ## The map
 
 | Path | What it holds | Authority |
@@ -211,9 +218,11 @@ cargo xtask rfcs                  # numbered RFCs and their decision status
 cargo xtask std                   # rewrite std/prim's integer files from int.template; check fails if they are stale
 cargo xtask targets               # rewrite target_config's table of targets from what the installed rustc says of them
 cargo xtask pr-check --base origin/main
+cargo xtask diff-library          # every logical declaration std is admitted with and every judgement its bodies rest on, proofs included, given to Lean's kernel (needs `lake build proof-library`)
 cargo xtask diff-run              # litmus-chapter13 mains: chapter 13 erasure + C, Cranelift and LLVM against Lean's run (needs `lake build core-run`, LLVM 23 or 19)
 cargo xtask diff-run --fuzz 200    # the same for random chapter 13 programs from lean/Proverb/CoreSpec/Fuzz.lean, plus a mutant of each the compiler's checker must reject with the model's error (needs `lake build export core-run`)
 cargo xtask lean-compare erase    # litmus-chapter13: chapter 13 erasure against Lean's Erase model, as canonical IR JSON (needs `lake build core-erase`)
+cargo xtask lean-compare instances # litmus-chapter13, and source programs after std: the instances each function has (`gen.recursion`) against Lean's Instances model (needs `lake build core-instances`); --only <text>, --verbose
 cargo xtask messages              # no diagnostic uses diagnostics/banned-words.txt; --record rewrites known-leaks.txt
 cargo xtask lean-compare resolve  # name resolution against its Lean reference (needs `lake build reference`); --only <text>, --verbose
 cargo xtask lean-compare types    # type checking against its Lean reference, likewise

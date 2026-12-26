@@ -9,9 +9,12 @@
 use super::{laws, quotient, search, term};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::Why;
-use proverb_core::chapter13::terms::{Terms, View, mk};
+use proverb_core::chapter13::terms::{Terms, TmId, View, map_children, mk};
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
+use proverb_core::shared::SharedTm;
 use proverb_store::terms::Store;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 // The IDs belong to elaboration. The checker treats them solely as keys
 // and checks every returned term. Current values and ordinary holes use
@@ -114,111 +117,359 @@ impl SignatureProofs<'_> {
         if holes.is_empty() {
             return t;
         }
-        let mut named = std::collections::BTreeMap::new();
-        let mut scope = scope.to_vec();
-        let t = self.named(&t, &mut scope, holes, &mut named);
+        let before = self.found.len();
+        let of = |id: u32| holes.iter().find(|h| h.id == id);
+        let name = |_: u32, n: usize| format!("{}{SIGNATURE_PROOF}{}", self.path, before + n);
+        let fact = |name: &str| {
+            let generic = self.generic.iter().map(|(x, _)| c::tree::var(x));
+            c::tree::apps(c::tree::c(name, &[]), generic)
+        };
+        let takes = |id: u32, _: &[Around]| of(id).is_some();
+        let mut lift = Lift::new(&takes, &name, &fact);
+        let mut scope: Vec<_> = scope.iter().cloned().map(Around::variable).collect();
+        let t = lift.term(&t, &mut scope);
         for o in openings {
             let terms = [&mut o.call, &mut o.body, &mut o.proof].into_iter();
             for t in terms.chain(&mut o.ty) {
-                *t = map_written(t, &mut vec![], &mut |id, _, _, _| named.get(&id).cloned());
+                *t = map_written(t, &mut vec![], &mut |id, _, _, _| lift.put(id).cloned());
             }
+        }
+        for fact in lift.facts {
+            self.found.push(SignatureProof {
+                hole: of(fact.id).expect("a hole of this type").clone(),
+                name: fact.name,
+                ty: fact.ty,
+                value: fact.value,
+                arity: fact.arity,
+            });
         }
         t
     }
+}
 
-    fn named(
-        &mut self,
-        t: &c::TmTree,
-        scope: &mut Vec<c::TmTree>,
-        holes: &[Hole],
-        named: &mut std::collections::BTreeMap<u32, c::TmTree>,
-    ) -> c::TmTree {
+/// What stands around a term: a variable, or a `let` and its value.
+#[derive(Clone)]
+pub(super) struct Around {
+    ty: c::TmTree,
+    value: Option<c::TmTree>,
+}
+
+impl Around {
+    fn variable(ty: c::TmTree) -> Self {
+        Around { ty, value: None }
+    }
+}
+
+/// A proof taken out of a type.
+pub(super) struct Fact {
+    pub id: u32,
+    pub name: String,
+    /// What it proves, over the variables around it.
+    pub ty: c::TmTree,
+    /// The function of those variables that leaves the proof to the search.
+    pub value: c::TmTree,
+    /// How many variables it is over.
+    pub arity: usize,
+}
+
+/// Takes the proofs out of a type (`logic.hole`): in
+/// `@(b <= a ==> sub(a, b) === 0)`, that `b <= a` holds at the call of `sub`.
+///
+/// A type is read in more places than one, and before any proof is searched
+/// for. So each proof in it becomes a fact over the variables around the place
+/// that needs it, which the type names there: a definition for the signature
+/// of a logic fn ([`SignatureProofs`]), and a `let` before the statement in a
+/// run-time body. The proof is found once, and each reader of the type has the
+/// same term.
+pub(super) struct Lift<'f> {
+    /// Whether to take out the hole with this id that stands in this scope.
+    takes: &'f dyn Fn(u32, &[Around]) -> bool,
+    /// The name of the fact for the hole with this id, after as many others.
+    name: &'f dyn Fn(u32, usize) -> String,
+    /// The fact with this name.
+    fact: &'f dyn Fn(&str) -> c::TmTree,
+    pub facts: Vec<Fact>,
+    /// What stands for the holes: the hole's id, the depth it stood at, its
+    /// goal and the term put there.
+    put: Vec<(u32, u32, c::TmTree, c::TmTree)>,
+}
+
+impl<'f> Lift<'f> {
+    pub fn new(
+        takes: &'f dyn Fn(u32, &[Around]) -> bool,
+        name: &'f dyn Fn(u32, usize) -> String,
+        fact: &'f dyn Fn(&str) -> c::TmTree,
+    ) -> Self {
+        Lift {
+            takes,
+            name,
+            fact,
+            facts: vec![],
+            put: vec![],
+        }
+    }
+
+    /// `t`, in `scope`, with the facts in place of its proofs.
+    pub fn term(&mut self, t: &c::TmTree, scope: &mut Vec<Around>) -> c::TmTree {
         map_written(t, scope, &mut |id, goal, hole, scope| {
-            if let Some(t) = named.get(&id) {
-                return Some(t.clone());
+            if !(self.takes)(id, scope) {
+                return None;
             }
-            let of = holes.iter().find(|h| h.id == id)?.clone();
-            let goal = self.named(goal, scope, holes, named);
-            let name = format!("{}{SIGNATURE_PROOF}{}", self.path, self.found.len());
-            let binders = || scope.iter().rev().cloned();
-            self.found.push(SignatureProof {
-                ty: binders().fold(goal.clone(), |t, d| c::tree::pi(d, t)),
-                value: binders().fold(written(goal, hole.clone()), |t, d| c::tree::lam(d, t)),
-                name: name.clone(),
-                hole: of,
-                arity: scope.len(),
+            let goal = self.term(goal, scope);
+            let depth = scope.len() as u32;
+            // a proof in the goal of another stands in the type twice, where
+            // the goal has binders under more of them
+            let same = self.put.iter().find_map(|(other, at, of, term)| {
+                let by = depth.checked_sub(*at)?;
+                (*other == id && shift(of, by) == goal).then(|| shift(term, by))
             });
-            let generic = self.generic.iter().map(|(x, _)| c::tree::var(x));
-            let scope = (0..scope.len() as u32).rev();
-            let args = generic.chain(scope.map(|i| c::TmTree::Bound { i }));
-            let t = c::tree::apps(c::tree::c(&name, &[]), args);
-            named.insert(id, t.clone());
-            Some(t)
+            Some(same.unwrap_or_else(|| self.take(id, goal, hole, scope)))
         })
+    }
+
+    fn take(&mut self, id: u32, goal: c::TmTree, hole: &c::TmTree, scope: &[Around]) -> c::TmTree {
+        let name = (self.name)(id, self.facts.len());
+        let over = |t: c::TmTree, bind: fn(c::TmTree, c::TmTree) -> c::TmTree| {
+            scope.iter().rev().fold(t, |t, around| match &around.value {
+                None => bind(around.ty.clone(), t),
+                Some(value) => c::TmTree::LetE {
+                    ty: Box::new(around.ty.clone()),
+                    value: Box::new(value.clone()),
+                    body: Box::new(t),
+                },
+            })
+        };
+        let variables = (scope.iter().rev().enumerate().rev())
+            .filter(|(_, around)| around.value.is_none())
+            .map(|(i, _)| c::TmTree::Bound { i: i as u32 });
+        let variables: Vec<_> = variables.collect();
+        self.facts.push(Fact {
+            id,
+            ty: over(goal.clone(), c::tree::pi),
+            value: over(written(goal.clone(), hole.clone()), c::tree::lam),
+            arity: variables.len(),
+            name: name.clone(),
+        });
+        let term = c::tree::apps((self.fact)(&name), variables);
+        self.put.push((id, scope.len() as u32, goal, term.clone()));
+        term
+    }
+
+    /// What stands for the hole `id`.
+    fn put(&self, id: u32) -> Option<&c::TmTree> {
+        let put = self.put.iter().find(|(other, ..)| *other == id);
+        put.map(|(.., term)| term)
     }
 }
 
 /// What [`map_written`] puts for a hole: its id, its goal and the hole with
-/// its request, under binders of these types.
+/// its request, in this scope.
 type PutFor<'f> =
-    dyn FnMut(u32, &c::TmTree, &c::TmTree, &mut Vec<c::TmTree>) -> Option<c::TmTree> + 'f;
+    dyn FnMut(u32, &c::TmTree, &c::TmTree, &mut Vec<Around>) -> Option<c::TmTree> + 'f;
 
-/// `t`, under binders of the types `scope`, with what `f` puts for each
-/// hole [`written`] there.
-fn map_written(t: &c::TmTree, scope: &mut Vec<c::TmTree>, f: &mut PutFor<'_>) -> c::TmTree {
+/// `t`, in `scope`, with what `f` puts for each hole [`written`] there.
+fn map_written(t: &c::TmTree, scope: &mut Vec<Around>, f: &mut PutFor<'_>) -> c::TmTree {
+    use c::TmTree as T;
     if let Some((id, goal, hole)) = as_written(t)
         && let Some(t) = f(id, goal, hole, scope)
     {
         return t;
     }
-    let mut under = |ty: &c::TmTree, body: &c::TmTree, scope: &mut Vec<c::TmTree>| {
-        let ty = map_written(ty, scope, f);
-        scope.push(ty.clone());
-        let body = map_written(body, scope, f);
-        scope.pop();
-        (Box::new(ty), Box::new(body))
+    let mut map = |t: &c::TmTree| Box::new(map_written(t, scope, f));
+    let (around, body) = match t {
+        T::Lam { domain, body } | T::Pi { domain, body } => (Around::variable(*map(domain)), body),
+        T::LetE { ty, value, body } => {
+            let (ty, value) = (*map(ty), Some(*map(value)));
+            (Around { ty, value }, body)
+        }
+        T::App { f, a } => {
+            return T::App {
+                f: map(f),
+                a: map(a),
+            };
+        }
+        T::IsBool { t, value } => {
+            return T::IsBool {
+                t: map(t),
+                value: *value,
+            };
+        }
+        T::Field { t, f } => {
+            return T::Field {
+                t: map(t),
+                f: f.clone(),
+            };
+        }
+        T::SetField { t, f, v } => {
+            return T::SetField {
+                t: map(t),
+                f: f.clone(),
+                v: map(v),
+            };
+        }
+        T::Record { s, values } => {
+            let values = values.iter().map(|v| *map(v)).collect();
+            return T::Record {
+                s: s.clone(),
+                values,
+            };
+        }
+        T::Variant { s, v, values } => {
+            let values = values.iter().map(|v| *map(v)).collect();
+            return T::Variant {
+                s: s.clone(),
+                v: v.clone(),
+                values,
+            };
+        }
+        T::Cases { s, t, r, u, arms } => {
+            let (t, r) = (map(t), map(r));
+            let arms = arms.iter().map(|a| *map(a)).collect();
+            return T::Cases {
+                s: s.clone(),
+                t,
+                r,
+                u: *u,
+                arms,
+            };
+        }
+        T::Model { t, r } => {
+            return T::Model {
+                t: map(t),
+                r: map(r),
+            };
+        }
+        _ => return t.clone(),
     };
-    match t {
-        c::TmTree::App { f: g, a } => c::TmTree::App {
-            f: Box::new(map_written(g, scope, f)),
-            a: Box::new(map_written(a, scope, f)),
+    scope.push(around);
+    let body = Box::new(map_written(body, scope, f));
+    let Around { ty, value } = scope.pop().expect("the binder of this body");
+    let ty = Box::new(ty);
+    match (t, value) {
+        (_, Some(value)) => T::LetE {
+            ty,
+            value: Box::new(value),
+            body,
         },
-        c::TmTree::Lam { domain, body } => {
-            let (domain, body) = under(domain, body, scope);
-            c::TmTree::Lam { domain, body }
-        }
-        c::TmTree::Pi { domain, body } => {
-            let (domain, body) = under(domain, body, scope);
-            c::TmTree::Pi { domain, body }
-        }
-        c::TmTree::LetE { ty, value, body } => {
-            let (ty, body) = under(ty, body, scope);
-            let value = Box::new(map_written(value, scope, f));
-            c::TmTree::LetE { ty, value, body }
-        }
-        c::TmTree::IsBool { t, value } => c::TmTree::IsBool {
-            t: Box::new(map_written(t, scope, f)),
-            value: *value,
-        },
-        _ => t.clone(),
+        (T::Lam { .. }, None) => T::Lam { domain: ty, body },
+        _ => T::Pi { domain: ty, body },
     }
 }
 
 /// The names of the constants in the requests of `t`'s holes: what their
 /// strategies name and run.
-pub(super) fn requested(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
-    let mut out = std::collections::BTreeSet::new();
-    let mut todo = vec![t];
-    while let Some(t) = todo.pop() {
-        match as_written(t) {
-            Some((_, goal, hole)) => {
-                out.extend(constants(hole));
-                todo.push(goal);
+pub(super) fn requested(t: &SharedTm) -> std::collections::BTreeSet<String> {
+    t.read(|st, t| {
+        let mut out = std::collections::BTreeSet::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![c::terms::TmId(t)];
+        while let Some(t) = todo.pop() {
+            if !st.info(t.0).has_hole() || !seen.insert(t) {
+                continue;
             }
-            None => parts(t, &mut todo),
+            match hole_at(st, t) {
+                Some((_, goal, hole)) => {
+                    let names = c::terms::constants(st, hole.0);
+                    out.extend(names.into_iter().map(str::to_owned));
+                    todo.push(goal);
+                }
+                None => st.children(t.0, &mut |part| todo.push(c::terms::TmId(part))),
+            }
+        }
+        out
+    })
+    .unwrap_or_default()
+}
+
+/// Number the proof holes of `t` ([`written`]) that share a number, from
+/// `next` on, so that those under the same binders share one and no others
+/// do. A goal is copied under binders, as into each branch of an `if` that
+/// proves it, and the proof found for one copy names the binders around it.
+/// Each copy has its goal, so that a proof is found for it where it stands.
+///
+/// A hole numbered below `own` came with the goal that `t` proves and is
+/// filled where that goal stands, so each one in `t` gets a new number.
+///
+/// An argument left open has no goal of its own. It keeps its number, which
+/// the type of the call has too.
+pub(super) fn set_apart(t: &mut c::TmTree, own: u32, next: &mut u32) {
+    #[derive(Default)]
+    struct Numbers {
+        /// Binders entered so far, which numbers the scope of each.
+        scopes: u32,
+        /// Whether a hole stands somewhere without its goal.
+        open: BTreeSet<u32>,
+        /// The scopes that a hole stands in, and its number in each.
+        of: BTreeMap<u32, BTreeMap<u32, u32>>,
+    }
+    fn go(
+        t: &mut c::TmTree,
+        at: u32,
+        n: &mut Numbers,
+        f: &mut dyn FnMut(&mut u32, u32, &mut Numbers),
+    ) {
+        let written = as_written(t).is_some();
+        let (outside, body): ([Option<&mut c::TmTree>; 2], _) = match t {
+            c::TmTree::LetE { ty, value, .. } if written => {
+                let mut hole = &mut **value;
+                while let c::TmTree::App { f, .. } = hole {
+                    hole = f;
+                }
+                if let c::TmTree::Hole { id } = hole {
+                    f(id, at, n);
+                }
+                ([Some(ty), None], None)
+            }
+            c::TmTree::Hole { id } => {
+                n.open.insert(*id);
+                return;
+            }
+            c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
+                ([Some(domain), None], Some(body))
+            }
+            c::TmTree::LetE { ty, value, body } => ([Some(ty), Some(value)], Some(body)),
+            c::TmTree::App { f, a } => ([Some(f), Some(a)], None),
+            c::TmTree::SetField { t, v, .. } => ([Some(t), Some(v)], None),
+            c::TmTree::Model { t, r } => ([Some(t), Some(r)], None),
+            c::TmTree::Field { t, .. } | c::TmTree::IsBool { t, .. } => ([Some(t), None], None),
+            c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => {
+                return values.iter_mut().for_each(|v| go(v, at, n, f));
+            }
+            c::TmTree::Cases { t, r, arms, .. } => {
+                arms.iter_mut().for_each(|arm| go(arm, at, n, f));
+                ([Some(t), Some(r)], None)
+            }
+            _ => return,
+        };
+        for t in outside.into_iter().flatten() {
+            go(t, at, n, f);
+        }
+        if let Some(body) = body {
+            n.scopes += 1;
+            go(body, n.scopes, n, f);
         }
     }
-    out
+    let mut n = Numbers::default();
+    go(t, 0, &mut n, &mut |id, at, n| {
+        n.of.entry(*id).or_default().insert(at, *id);
+    });
+    let open = std::mem::take(&mut n.open);
+    n.of.retain(|id, at| !open.contains(id) && (*id < own || at.len() > 1));
+    if n.of.is_empty() {
+        return;
+    }
+    for (id, at) in &mut n.of {
+        for number in at.values_mut().skip(usize::from(*id >= own)) {
+            *number = *next;
+            *next += 1;
+        }
+    }
+    n.scopes = 0;
+    go(t, 0, &mut n, &mut |id, at, n| {
+        if let Some(number) = n.of.get(id).and_then(|of| of.get(&at)) {
+            *id = *number;
+        }
+    });
 }
 
 /// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
@@ -324,12 +575,9 @@ pub(super) fn map_shape(
                     .map(|(j, (n, s))| Some((n.clone(), go(s, k + j as u32, f)?)))
                     .collect::<Option<_>>()?,
             },
-            c::ShapeTree::Enum { name, variants } => c::ShapeTree::Enum {
+            c::ShapeTree::Named { name, args } => c::ShapeTree::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(n, s)| Some((n.clone(), go(s, k, f)?)))
-                    .collect::<Option<_>>()?,
+                args: args.iter().map(|t| f(t, k)).collect::<Option<_>>()?,
             },
         })
     }
@@ -460,6 +708,52 @@ pub(super) fn fill(
     walk.term(st, t)
 }
 
+/// `jobs` independent jobs on up to `threads` workers, in order. Each
+/// worker has what `fork` makes for it, over the store `st` as it is now. A
+/// job works in a store over that one, so a result can hold no term of it.
+pub(super) fn each<W, F: FnOnce() -> W + Send, T: Send>(
+    st: &mut Store,
+    threads: usize,
+    jobs: usize,
+    fork: impl Fn(Arc<Store>) -> F,
+    job: impl Fn(&mut W, usize) -> T + Sync,
+) -> Vec<T> {
+    let sealed = Arc::new(std::mem::take(st));
+    let mut out = Vec::with_capacity(jobs);
+    let Ok(()) = proverb_work::ordered_with(
+        jobs,
+        threads,
+        |i| [i as u8; 32],
+        || {
+            let (worker, job) = (fork(sealed.clone()), &job);
+            move || {
+                let mut worker = worker();
+                move |i| job(&mut worker, i)
+            }
+        },
+        |_, result| {
+            out.push(result);
+            Ok::<_, std::convert::Infallible>(())
+        },
+    );
+    *st = Arc::into_inner(sealed).expect("the workers are done");
+    out
+}
+
+/// [`fill`], for a value with the marks that a decider reads
+/// ([`super::deciding`]).
+pub(super) fn fill_marked(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    t: c::Tm,
+    parameters: &[String],
+) -> Result<c::Tm, Unfilled> {
+    let mut walk = Walk::new(&super::FactSearch, k, st, &[], t);
+    walk.parameters = parameters;
+    walk.marked = true;
+    walk.term(st, t)
+}
+
 /// The term `t` with its holes filled in the logical context `l`.
 pub(super) fn fill_in(
     k: &c::kernel::Kernel<'_>,
@@ -509,6 +803,9 @@ struct Walk<'a, 'p> {
     parameters: &'a [String],
     /// Each opened parameter's local and the program's name of it.
     written: Vec<(String, String)>,
+    /// Whether the term has marks, which a binder's type in the context is
+    /// without.
+    marked: bool,
     /// Where the proof of each hole is recorded, for a caller that keeps
     /// them.
     answers: Option<&'a mut Vec<(u32, c::Tm)>>,
@@ -533,6 +830,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             open: vec![],
             parameters: &[],
             written: vec![],
+            marked: false,
             answers: None,
         };
         walk.read_quotients(st, t);
@@ -704,7 +1002,11 @@ impl<'a, 'p> Walk<'a, 'p> {
         if !st.info(body.0).has_hole() {
             return Ok(body);
         }
-        let mut domain = search::prop(self.opened(st, ty));
+        let mut ty = self.opened(st, ty);
+        if self.marked {
+            ty = super::deciding::unmarked(st, ty);
+        }
+        let mut domain = search::entry(st, ty);
         if let Some(value) = value {
             domain = c::LogicalTy::Defined {
                 r#type: std::sync::Arc::new(domain),
@@ -735,6 +1037,7 @@ impl<'a, 'p> Walk<'a, 'p> {
 pub(super) fn misstated(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
+    types: c::lower::TypeDecls<'_>,
     l: &[(String, c::LogicalTy)],
 ) -> Option<Term> {
     let (x, why) = k.context_error(st, l)?;
@@ -749,7 +1052,10 @@ pub(super) fn misstated(
         return None;
     };
     let names: Vec<String> = l[..at].iter().map(|(y, _)| y.clone()).collect();
-    let mut lower = |t| c::kernel::lower_under(st, &names, t).ok().map(Box::new);
+    let mut lower = |t| {
+        let t = c::kernel::lower_under_at(st, types, &names, t);
+        t.ok().map(Box::new)
+    };
     Some(Term::LetE {
         r#type: lower(r#type)?,
         value: lower(*value)?,
@@ -766,6 +1072,17 @@ impl Pattern {
 
     /// `None` for a form the proof checker does not represent.
     pub fn new(t: &c::TmTree) -> Option<Pattern> {
+        // Only the program's type declarations say what the model of a
+        // run-time value is, and they are not at hand here.
+        fn without_models(st: &mut Store, t: TmId) -> TmId {
+            if matches!(st.tm_view(t), View::Model { .. }) {
+                return term::konst(st, Pattern::ANY);
+            }
+            let Ok(t) = map_children(st, t, &mut |st, part, _| {
+                Ok::<_, std::convert::Infallible>(without_models(st, part))
+            });
+            t
+        }
         let any = || c::tree::c(Pattern::ANY, &[]);
         let holes: Vec<_> = t.holes().into_iter().map(|(id, _)| (id, any())).collect();
         // a generic binder is a name here, and abstracted in the definition
@@ -775,9 +1092,10 @@ impl Pattern {
             false
         });
         let names: Vec<_> = names.into_inner().into_iter().map(|x| (x, any())).collect();
-        c::tree::lower_closed(&t.fill(&holes).subst(&names))
-            .ok()
-            .map(Pattern)
+        let st = &mut c::new_store();
+        let t = c::tree::id(st, &t.fill(&holes).subst(&names));
+        let t = without_models(st, t);
+        c::kernel::lower_under(st, &[], t).ok().map(Pattern)
     }
 
     /// Whether `t` is the pattern with its holes filled.
@@ -808,37 +1126,6 @@ impl Pattern {
             }
         }
         go(&self.0, t)
-    }
-}
-
-/// The constants `t` names.
-pub(super) fn constants(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
-    let mut out = std::collections::BTreeSet::new();
-    t.any_const(&mut |name| {
-        out.insert(name);
-        false
-    });
-    out
-}
-
-/// Push the terms directly in `t`. A shape in it is a type, which has no
-/// hole.
-fn parts<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
-    match t {
-        c::TmTree::App { f, a } => out.extend([&**f, &**a]),
-        c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
-            out.extend([&**domain, &**body])
-        }
-        c::TmTree::LetE { ty, value, body } => out.extend([&**ty, &**value, &**body]),
-        c::TmTree::Field { t, .. } | c::TmTree::IsBool { t, .. } => out.push(t),
-        c::TmTree::SetField { t, v, .. } => out.extend([&**t, &**v]),
-        c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => out.extend(values),
-        c::TmTree::Cases { t, r, arms, .. } => {
-            out.extend([&**t, &**r]);
-            out.extend(arms);
-        }
-        c::TmTree::Model { t, r } => out.extend([&**t, &**r]),
-        _ => {}
     }
 }
 

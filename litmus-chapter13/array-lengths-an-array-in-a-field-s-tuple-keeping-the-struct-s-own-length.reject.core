@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -16,7 +16,7 @@ struct Tok { _seal: () }
 struct LinTok { _seal: () }
 
 #[plain]
-struct Held<; N> { p: (bool, [bool; N]) }
+struct Held<const N: usize> { p: (bool, [bool; N]) }
 
 enum Opt { None, Some(bool) }
 
@@ -52,7 +52,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main<; N: Nat, M: Nat>(x: Held<; M>) -> (result: val (bool, [bool; N])) {
+fn main<const N: usize, const M: usize>(x: Held<M>) -> (result: val (bool, [bool; N])) {
     unpack x;
     return (copy x.p)
 }

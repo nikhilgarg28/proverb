@@ -84,6 +84,38 @@ fn main() -> u32 {
     source::compare(text, "returns 42", false);
 }
 
+/// A slice's length is a `usize`, stored in full. Elements without bytes make
+/// a slice of more than 2^32 of them without the memory.
+#[test]
+fn slices_of_more_than_four_billion_elements_keep_their_length() {
+    let text = r#"
+struct Both { first: usize, second: usize }
+fn size(a: &[()]) -> usize { a.len() }
+fn rest(a: &[()], from: usize) -> usize { if from <= a.len() { size(&a[from..]) } else { 0 } }
+fn borrowed(a: &mut [()]) -> usize { size(&a) }
+fn both(a: &[()], b: &[()]) -> Both { Both { first: a.len(), second: b.len() } }
+fn tail(a: &[()], from: usize) -> &[()] needs(@(from <= a.len())) { &a[from..] }
+fn last(a: &[()], from: usize) -> usize { if from <= a.len() { size(&tail(&a, from)) } else { 0 } }
+
+fn main() -> u32 {
+    let mut a = [(); 4294967301];
+    if size(&a[..]) != 4294967301 { return 1; }
+    if size(&a[5..]) != 4294967296 { return 2; }
+    if size(&a[..4294967295]) != 4294967295 { return 3; }
+    if rest(&a[..], 4294967299) != 2 { return 4; }
+    if borrowed(&mut a[..]) != 4294967301 { return 5; }
+    let pair = both(&a[1..], &a[2..4294967300]);
+    if pair.first != 4294967300 { return 6; }
+    if pair.second != 4294967298 { return 7; }
+    let all = [(); 18446744073709551615];
+    if size(&all[1..]) != 18446744073709551614 { return 8; }
+    if last(&a[..], 3) != 4294967298 { return 9; }
+    42
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
 /// One implementation for every array length: the evidence a call carries
 /// names the length, through arrays of arrays, a caller's own length and an
 /// associated type that is an array of it (`core.check.evidence`).
