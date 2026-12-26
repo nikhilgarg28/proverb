@@ -6517,8 +6517,9 @@ def holdsWith (classes : TraitInstance → Array Ty → Bool) (w : World) (tb : 
 
 def holds := holdsWith (fun _ _ => true)
 
-/-- A tuple requires evidence for all components. Primitive permissions
-without source declarations have no implementation to look up. -/
+/-- A tuple requires evidence for all components, and a `Merged` for both of
+its sides. Primitive permissions without source declarations have no
+implementation to look up. -/
 partial def contractEvidence (w : World) (tb : Tables) (sc : TyScope) (s : FnSig)
     (key : String) (receiver : Ty) : Bool :=
   let selected := fun _ : Unit =>
@@ -6527,7 +6528,11 @@ partial def contractEvidence (w : World) (tb : Tables) (sc : TyScope) (s : FnSig
   match receiver with
   | .tuple parts => parts.all (contractEvidence w tb sc s key)
   | .proof | .unknown | .error | .assoc .. => true
-  | .adt k _ => (w.adts[k]?).isNone || selected ()
+  | .adt k args =>
+    -- each side of a `Merged`, as the parts of a tuple (`perm.merged`)
+    if key == (w.lang.get? "fungible").getD "" && w.lang.get? "perm.merged" == some k then
+      args.all (contractEvidence w tb sc s key)
+    else (w.adts[k]?).isNone || selected ()
   | _ => selected ()
 
 /-- Resolve a projection from declared bounds or the unique applicable
@@ -7097,7 +7102,7 @@ def literalErrors (w : World) (a : Adt) : Array Nat := Id.run do
       | _ => false
   if hasClass w a.file a.node "Logical" ||
       classes.any (fun b => g.has b "Bang" && names b "Discard") ||
-      ((w.ifaces[a.key]?).getD #[]).contains "Drop" then
+      (((w.ifaces[a.key]?).getD #[]).contains "Drop" && !derivesDrop w a.file a.node) then
     return ((g.child decl "Ident").map g.line).toArray
   let f := w.files[a.file]!.src
   let nodes := fun list part =>
@@ -8101,7 +8106,11 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
     let declaredFns := ((w.traitMembers[key]?).getD #[]).map (w.fns[·]!)
     let f := w.files[i.file]!.src
     let some items := f.child i.node "ItemList" | continue
-    if missingMember w.files[tfi]!.src tdecl f items then
+    -- what a derived `drop` borrows is worked out from the parts of the type
+    let derived := w.lang.get? "drop" == some key && match i.application.receiver with
+      | .adt owner _ => (w.adts[owner]?).any fun a => derivesDrop w a.file a.node
+      | _ => false
+    if !derived && missingMember w.files[tfi]!.src tdecl f items then
       out := out.push (i.file, "P0225", i.node)
     for m in f.nodes items do
       if f.kind m != "FnItem" then continue

@@ -748,6 +748,11 @@ def derivesRelation (w : World) (fi n : Nat) (key : String) : Bool :=
       f.kind r == "Bound" && (last r).any fun tok => some (f.text tok) == relation
   (((f.child n "Bounds").map f.nodes).getD #[]).any fun b => names b || nested b
 
+/-- Whether the type declared at `n` derives `Drop` (`values.drop.derive`). -/
+def derivesDrop (w : World) (fi n : Nat) : Bool :=
+  let (fi, n) := w.structSpecs.getD (fi, n) (fi, n)
+  (w.lang.get? "drop").any (derivesRelation w fi n)
+
 /-- The arguments written in a `GenericArgs` node, without its bindings
 `N = U`. -/
 def argNodes (f : SFile) (args : Option Nat) : Array Nat :=
