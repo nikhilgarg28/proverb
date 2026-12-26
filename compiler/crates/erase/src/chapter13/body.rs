@@ -10,6 +10,7 @@
 use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, Mode as CMode, Ty};
 use proverb_core::intern::FxMap;
 
+pub(crate) mod result;
 mod shared;
 
 use super::limits::limits;
@@ -2640,6 +2641,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
             r#trait, member, ..
         } => return shared::lower_thunk(cx, inst, r#trait, member),
         InstanceKey::Glue(_) => return lower_glue(cx, inst),
+        InstanceKey::CResult(_) => return result::lower(cx, inst),
         InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
         InstanceKey::SharedNamedGlue(..) | InstanceKey::SharedTupleGlue(_) => {
             return shared::lower_shared_glue(cx, inst);
@@ -2686,7 +2688,9 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
             None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
         },
     };
-    let linkage = if sig.c_abi {
+    // foreign code calls the function that converts the result
+    let converted = body.is_some() && result::converts(cx, &sig)?;
+    let linkage = if sig.c_abi && !converted {
         crate::Linkage::C
     } else {
         crate::Linkage::Internal

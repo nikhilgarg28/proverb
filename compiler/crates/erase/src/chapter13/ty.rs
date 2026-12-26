@@ -78,6 +78,11 @@ pub enum RTy {
     Record(usize),
     /// Concrete payload and the ordered member tables per hidden type.
     Package(Box<RTy>, Vec<Vec<String>>),
+    /// What foreign code gets for a result of an enum such as `Option`
+    /// (`foreign.result`): a tag of one byte, then the payloads.
+    CResult(Box<RTy>),
+    /// The union of the payloads that such a result has.
+    CPayload(Box<RTy>),
 }
 
 impl RTy {
@@ -156,6 +161,8 @@ impl fmt::Display for RTy {
             RTy::Erased => f.write_str("_"),
             RTy::Table(t) => write!(f, "table {t}"),
             RTy::Record(n) => write!(f, "record {n}"),
+            RTy::CResult(t) => write!(f, "result {t}"),
+            RTy::CPayload(t) => write!(f, "payload {t}"),
             RTy::Package(payload, groups) => {
                 let bounds = groups
                     .iter()

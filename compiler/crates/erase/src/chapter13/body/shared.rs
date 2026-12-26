@@ -2558,7 +2558,7 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
 
 impl Fx<'_, '_> {
     /// The arguments that pass on parameter `x` of a concrete type as it came.
-    fn param_arg(&mut self, x: &str, mode: CMode, out: &mut Vec<Arg>) -> Result<()> {
+    pub(super) fn param_arg(&mut self, x: &str, mode: CMode, out: &mut Vec<Arg>) -> Result<()> {
         let lend = |p: Place| match mode {
             CMode::Val => Arg::Value(Operand::Read(p)),
             CMode::Shr => Arg::Shared(p),
