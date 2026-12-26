@@ -175,5 +175,5 @@ meant, and for two names:
 
 The renames are a pull request of their own, without any change of meaning. The Lean model comes next,
 then the compiler. Nothing of this RFC has been built, and its examples have not been run. Three
-adversarial reviews, by reading only, found 8 serious gaps in earlier drafts; the last one found nothing
-serious once its own finding was fixed.
+adversarial reviews, by reading only, found 8 serious gaps in earlier drafts. The last review found one of
+them, a sentence that could be read in an unsound way. It is reworded, and no review has read that fix.

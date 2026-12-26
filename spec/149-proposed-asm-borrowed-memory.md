@@ -1,8 +1,7 @@
 # 149. Proposed: memory behind a borrow in asm code (RFC 0149)
 
 **Every rule in this chapter is proposed by
-[RFC 0149](../design/rfcs/0149-memory-behind-a-borrow-in-asm-code.md), proposed. None is accepted or on
-main.** [Chapter 121](121-proposed-asm-code.md) says what these operands mean in source, and
+[RFC 0149](../design/rfcs/0149-memory-behind-a-borrow-in-asm-code.md). None is accepted or on main.** [Chapter 121](121-proposed-asm-code.md) says what these operands mean in source, and
 [chapter 142](142-proposed-asm-memory-operands.md) how the core writes an operand in the function's own
 frame.
 
