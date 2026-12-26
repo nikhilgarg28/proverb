@@ -1079,6 +1079,7 @@ fn check(
         }
         Ok(())
     };
+    crate::build::check_headers(&input.source, loaded, options, timings, None)?;
     if let Some(session) = live {
         return session
             .target(options)
@@ -1358,8 +1359,7 @@ fn build(
         return Ok(Runner::Aot(cached));
     }
     let interface = checked.interface();
-    let mut bindings = proverb_codegen::Options::model_memory();
-    bindings.threads = options.threads;
+    let bindings = crate::build::bindings(loaded, options);
     let wanted: std::collections::BTreeSet<_> = tests
         .iter()
         .map(|&i| loaded.tests[i].bridge.as_str())

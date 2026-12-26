@@ -2,7 +2,9 @@
   "question": "On x86-64, may an instruction on 32 bits read a `u64` that nothing proves to fit?",
   "spec": [
     "asm.reg.read",
-    "asm.operand"
+    "asm.operand",
+    "core.asm.part",
+    "core.asm.part.code"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
