@@ -2590,6 +2590,16 @@ pub(crate) fn lower_thunk(
         return aborting_entry(cx, format!("{}<thunk>", instance_name(inst)), sig);
     };
     if !sig.type_params.is_empty() {
+        // One body for all of the member's own types can't borrow a `Merged`
+        // of them, whose parts lie apart, so a function that calls the member
+        // is specialized (`lends_dynamic_parts`) and never reads the entry.
+        let own = &sig.type_params;
+        let borrows_merged = |q: &(String, (CMode, Ty))| {
+            q.1.0 != CMode::Val && cx.may_overlap(&q.1.1, &Subst::new(), &vec![], own)
+        };
+        if sig.params.iter().any(borrows_merged) {
+            return aborting_entry(cx, format!("{}<thunk>", instance_name(inst)), sig);
+        }
         return lower_generic_thunk(cx, inst, r#trait, m, sig, evidence);
     }
     let (mut fx, closed) = thunk_fx(cx, inst, r#trait, sig, &s)?;
