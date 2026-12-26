@@ -4052,15 +4052,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // (`values.open.owned`)
                 self.k.plain(self.st, t)
                     || (!*ob
-                        && !self.k.has_drop_impl(t)
+                        && !self.k.has_drop_impl(self.st, t)
                         && fs.iter().all(|e| self.discardable(&e.1, &e.2)))
             }
         }
     }
 
     /// `MayTakeApart`.
-    fn may_take_apart(&self, sig: &FnSig, o: &Operand, t: &Ty) -> bool {
-        !self.k.has_drop_impl(t)
+    fn may_take_apart(&mut self, sig: &FnSig, o: &Operand, t: &Ty) -> bool {
+        !self.k.has_drop_impl(self.st, t)
             || sig.drop_def
                 && matches!((sig.params.first(), o), (Some((x, _)), Operand::Move { p: Place::Loc { x: y } }) if x == y)
     }

@@ -4424,11 +4424,7 @@ impl<'p> Impls<'p, '_> {
         es: &[super::Ev],
         f: &str,
     ) -> bool {
-        let sig = match self.functions {
-            Some(functions) => functions.ordinary_by_name(f).map(|r| r.sig),
-            None => self.program.fns.iter().find(|r| r.0 == f).map(|r| &r.1),
-        };
-        let Some(sig) = sig else {
+        let Some(sig) = self.declared_sig(f) else {
             return false;
         };
         let types: Vec<(String, Ty)> = (sig.type_params.iter())
@@ -4457,6 +4453,93 @@ impl<'p> Impls<'p, '_> {
                 self.partless(st, fuel, &t)
             }
             super::FnResult::Places { .. } => false,
+        }
+    }
+
+    /// The signature of the function `f` in the program.
+    fn declared_sig(&self, f: &str) -> Option<&super::FnSig> {
+        match self.functions {
+            Some(functions) => functions.ordinary_by_name(f).map(|r| r.sig),
+            None => self.program.fns.iter().find(|r| r.0 == f).map(|r| &r.1),
+        }
+    }
+
+    /// The `drop` `f` of a type with the parameters `params` holds of it at
+    /// `args`: each type that only the `drop` bounds may end by one
+    /// (`Kernel.dropApplies`).
+    fn drop_applies(&self, st: &mut Store, params: &[TyParam], args: &[Ty], f: &str) -> bool {
+        self.declared_sig(f).is_some_and(|sig| {
+            sig.type_params.iter().zip(args).all(|(q, t)| {
+                let declared =
+                    (params.iter().find(|p| p.name == q.name)).map_or(0, |p| p.bounds.len());
+                q.bounds.len() == declared || self.ends_by_drop(st, t)
+            })
+        })
+    }
+
+    /// A value of `t` may end by a `drop` that gives nothing: `t` meets the
+    /// bound `Drop<Gives = ()>` (`Kernel.endsByDrop`).
+    fn ends_by_drop(&self, st: &mut Store, t: &Ty) -> bool {
+        let t = self.norm_ty(st, t);
+        if self.discard(st, 64, &t) {
+            return true;
+        }
+        match &t {
+            Ty::Param { .. } | Ty::Assoc { .. } => {
+                let traits = &self.program.traits;
+                let Some(d) = traits.iter().find(|d| is_drop_trait(self.program, &d.name)) else {
+                    return false;
+                };
+                let gives = Ty::Assoc {
+                    r#trait: d.name.clone(),
+                    name: "Gives".to_string(),
+                    args: vec![t.clone()],
+                    indices: vec![],
+                    evidence: Default::default(),
+                };
+                self.implements(st, &t, &d.name, &[]) && self.partless(st, 64, &gives)
+            }
+            Ty::Tuple { elems, .. } => elems.iter().all(|t| self.ends_by_drop(st, t)),
+            Ty::Array { elem, .. } => self.ends_by_drop(st, elem),
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => {
+                let (params, drop) = if let Some(d) = declared(&self.program.structs, name) {
+                    (&d.type_params, &d.drop)
+                } else if let Some(d) = declared(&self.program.enums, name) {
+                    (&d.type_params, &d.drop)
+                } else {
+                    return false;
+                };
+                let Some(f) = drop else {
+                    return false;
+                };
+                let Some(super::FnResult::Owned { ty }) = self.declared_sig(f).map(|s| &s.ret)
+                else {
+                    return false;
+                };
+                if !self.drop_applies(st, params, args, f) {
+                    return false;
+                }
+                let sig = self.declared_sig(f).expect("found above");
+                let types: Vec<(String, Ty)> = (sig.type_params.iter())
+                    .map(|q| q.name.clone())
+                    .zip(args.iter().cloned())
+                    .collect();
+                let own = evidence_for(params, &evidence.0);
+                let mut evs = vec![];
+                for (q, (_, t)) in sig.type_params.iter().zip(&types) {
+                    let held = lookup(&own, q.name.as_str()).map_or(&[][..], |es| es);
+                    evs.extend(held.iter().cloned());
+                    evs.extend((held.len()..q.bounds.len()).map(|_| discard_ev(t.clone())));
+                }
+                let gives = self.part_ty(st, &sig.type_params, &types, &evs, ty);
+                self.partless(st, 64, &gives)
+            }
+            _ => false,
         }
     }
 
@@ -8587,17 +8670,23 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// A struct type with a `drop` of its own, which takes the whole value
-    /// (`Kernel.hasDropImpl`).
-    pub fn has_drop_impl(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Named { name, .. } => {
-                let own = |drop: &Option<_>, derived| drop.is_some() && !derived;
-                declared(&self.program.structs, name).is_some_and(|d| own(&d.drop, d.derived_drop))
-                    || declared(&self.program.enums, name)
-                        .is_some_and(|d| own(&d.drop, d.derived_drop))
-            }
-            _ => false,
+    /// A struct or enum type with a `drop` of its own that holds of it, which
+    /// takes the whole value (`Kernel.hasDropImpl`). A type that its `drop`
+    /// does not hold of is linear, and is taken apart as one.
+    pub fn has_drop_impl(&self, st: &mut Store, t: &Ty) -> bool {
+        let Ty::Named { name, args, .. } = t else {
+            return false;
+        };
+        let own = |st: &mut Store, params: &[TyParam], derived: bool, drop: &Option<String>| {
+            !derived
+                && (drop.as_ref()).is_some_and(|f| self.impls().drop_applies(st, params, args, f))
+        };
+        if let Some(d) = declared(&self.program.structs, name) {
+            own(st, &d.type_params, d.derived_drop, &d.drop)
+        } else if let Some(d) = declared(&self.program.enums, name) {
+            own(st, &d.type_params, d.derived_drop, &d.drop)
+        } else {
+            false
         }
     }
 

@@ -82,6 +82,10 @@ pub struct TypedDecl {
     /// borrows or gives something (`values.drop.call`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drops: Vec<DropOf>,
+    /// The types with a `drop` that does not hold of them in this
+    /// declaration (`values.drop.param`), which makes them linear.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undropped: Vec<TyId>,
     /// What finds the proof at a node, in node order: at a [`ExprKind::Hole`]
     /// or [`ExprKind::Prove`] of `prove!(..) by s`, or a [`PrimProof::By`].
     /// `check` finds every proof whose node has no entry.
@@ -1683,6 +1687,7 @@ mod tests {
             terms: vec![],
             type_impls: vec![],
             drops: vec![],
+            undropped: vec![],
             kind: DeclKind::Fn(FnDecl {
                 passed_on: vec![],
                 wheres: vec![],

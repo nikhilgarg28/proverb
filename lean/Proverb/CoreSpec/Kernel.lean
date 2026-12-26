@@ -4491,12 +4491,47 @@ def isLinearStruct (P : Program) : Ty → Bool
   | .named nm _ _ _ => (P.structs.find? (·.name == nm)).any (·.linear)
   | _ => false
 
-/-- A struct or enum type with a `drop` of its own, which takes the whole
-value. -/
+mutual
+/-- A value of `T` may end by a `drop` that gives nothing: `T` meets the bound
+`Drop<Gives = ()>` (`values.drop.param`). -/
+partial def endsByDrop (P : Program) (T : Ty) : Bool :=
+  let bounded (T : Ty) : Bool := P.dropTrait.any fun d => implementsTy P T d.name &&
+    isPartless P 64 (.assoc d.name "Gives" [T] [] [])
+  match normTy P T with
+  | T@(.param _) | T@(.assoc ..) => isDiscardF P 64 T || bounded T
+  | .tuple ts .. => ts.all (endsByDrop P)
+  | .array e _ => endsByDrop P e
+  | T@(.named nm args _ es) =>
+    let own (params : List TyParam) (f : String) : Bool :=
+      dropApplies P params args f && (P.fns.lookup f).any fun sig =>
+        match sig.ret with
+        | .owned R => isPartless P 64 (P.partTyAt sig.typeParams args (dropEvidence params args es sig) R)
+        | .places _ => false
+    isDiscardF P 64 T || match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ => d.drop.any (own d.typeParams)
+      | none, some d => d.drop.any (own d.typeParams)
+      | none, none => false
+  | T => isDiscardF P 64 T
+
+/-- The `drop` `f` of a type with the parameters `params` holds of it at
+`args`: each type that only the `drop` bounds may end by one
+(`values.drop.param`). -/
+partial def dropApplies (P : Program) (params : List TyParam) (args : List Ty) (f : String) : Bool :=
+  (P.fns.lookup f).any fun sig =>
+    (sig.typeParams.zip args).all fun (q, T) =>
+      let declared := ((params.find? (·.name == q.name)).map (·.bounds.length)).getD 0
+      q.bounds.length == declared || endsByDrop P T
+end
+
+/-- A struct or enum type with a `drop` of its own that holds of it, which
+takes the whole value. A type that its `drop` does not hold of is linear, and
+is taken apart as one (`values.drop.discard`). -/
 def hasDropImpl (P : Program) : Ty → Bool
-  | .named nm _ _ _ =>
-    ((P.structs.find? (·.name == nm)).any fun d => d.drop.isSome && !d.derivedDrop) ||
-      (P.enums.find? (·.name == nm)).any fun d => d.drop.isSome && !d.derivedDrop
+  | .named nm args _ _ =>
+    let own (params : List TyParam) (derived : Bool) (drop : Option String) : Bool :=
+      !derived && drop.any (dropApplies P params args)
+    (P.structs.find? (·.name == nm)).any (fun d => own d.typeParams d.derivedDrop d.drop) ||
+      (P.enums.find? (·.name == nm)).any fun d => own d.typeParams d.derivedDrop d.drop
   | _ => false
 
 /-- `Decls.partsDiscard`. -/

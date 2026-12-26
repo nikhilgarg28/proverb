@@ -1550,7 +1550,9 @@ pub(crate) struct DropFound {
 
 /// The `drop` of each of `types`, or of the parts of one that has none of its
 /// own, where it borrows or gives something (`values.drop.call`), under the
-/// bounds `assumed` and the associated types that `equalities` fix.
+/// bounds `assumed` and the associated types that `equalities` fix. After
+/// them, the types with a `drop` that does not hold of them
+/// (`values.drop.param`).
 pub(crate) fn drops_called(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
@@ -1558,36 +1560,37 @@ pub(crate) fn drops_called(
     assumed: &[TraitApplication],
     equalities: &[crate::items::Equality],
     mut types: Vec<Ty>,
-) -> Vec<DropFound> {
+) -> (Vec<DropFound>, Vec<Ty>) {
+    let none = (Vec::new(), Vec::new());
     let Some(interface) = sigs.drop_trait else {
-        return Vec::new();
+        return none;
     };
     let members = ["Needs", "NeedsMut", "Gives"].map(|name| {
         let declared = &sigs.traits.get(&interface)?.associated;
         declared.iter().find(|a| a.name == name).map(|a| a.token)
     });
     let [Some(needs), Some(needs_mut), Some(gives)] = members else {
-        return Vec::new();
+        return none;
     };
     let mut solver = Solver::new(sigs, own);
     solver.fixed = equalities;
     solver.assume(store, assumed);
     let mut seen = std::collections::HashSet::new();
     let mut out = vec![];
+    let mut undropped = vec![];
     types.reverse();
     while let Some(ty) = types.pop() {
         if !seen.insert(ty) {
             continue;
         }
         let open = matches!(store.kind(ty), Kind::Param(_) | Kind::Associated(..));
-        if !open {
-            if ending(store, sigs, assumed, ty) != Some(Ending::Called) {
-                continue;
-            }
-            if !matches!(store.kind(ty), Kind::Adt(item, _) if sigs.drop_impl(item).is_some()) {
+        let own = matches!(store.kind(ty), Kind::Adt(item, _) if sigs.drop_impl(item).is_some());
+        let called = open || ending(store, sigs, assumed, ty) == Some(Ending::Called);
+        if !open && !own {
+            if called {
                 types.extend(crate::dropping::parts(store, sigs, ty).into_iter().rev());
-                continue;
             }
+            continue;
         }
         let goal = TraitApplication {
             interface,
@@ -1595,8 +1598,14 @@ pub(crate) fn drops_called(
             arguments: vec![],
         };
         let Some(by) = solver.evidence(store, &goal) else {
+            if own {
+                undropped.push(ty);
+            }
             continue;
         };
+        if !called {
+            continue;
+        }
         let lists = [needs, needs_mut, gives].map(|member| {
             let (of, none) = (store.mk_list(&[ty]), store.mk_list(&[]));
             let t = store.mk(Kind::Associated(interface, member, of, none));
@@ -1604,7 +1613,7 @@ pub(crate) fn drops_called(
         });
         out.push(DropFound { ty, by, lists });
     }
-    out
+    (out, undropped)
 }
 
 /// What meets the trait of the projection `<parts[0] as item<parts[1..]>>`

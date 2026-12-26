@@ -760,8 +760,10 @@ struct Emit<'a> {
     type_impls: Vec<(t::TyId, Vec<t::ImplRef>)>,
     /// The types emitted whose values may end by a `drop` that borrows or
     /// gives something ([`Self::drops`]).
-    droppable: Vec<Ty>,
+    droppable: Vec<(t::TyId, Ty)>,
     drops: Vec<t::DropOf>,
+    /// Those whose `drop` does not hold of them.
+    undropped: Vec<t::TyId>,
     projected_copy: &'a [Ty],
     /// The projections a function's hidden type parameters `$whereN` stand
     /// for, each with its parameter's name: [`Self::finish`] writes the
@@ -900,6 +902,7 @@ impl<'a> Emit<'a> {
             type_impls: Vec::new(),
             droppable: Vec::new(),
             drops: Vec::new(),
+            undropped: Vec::new(),
             projected_copy: &[],
             hidden: Vec::new(),
         }
@@ -937,6 +940,7 @@ impl<'a> Emit<'a> {
             kind,
             type_impls: self.type_impls,
             drops: self.drops,
+            undropped: self.undropped,
         }
     }
 
@@ -1041,7 +1045,11 @@ impl<'a> Emit<'a> {
     /// that borrows or gives something (`TypedDecl.drops`). `f` is the
     /// function: a `drop` ends the parts of its own `self`.
     fn drops(&mut self, at: Node<'_>, f: &FnSig) -> R<()> {
-        let mut types = std::mem::take(&mut self.droppable);
+        // the checker's types leave out what proofs say, so one of them may
+        // have been written several times, each with its own propositions
+        let written = std::mem::take(&mut self.droppable);
+        let mut types: Vec<Ty> = written.iter().map(|w| w.1).collect();
+        types.dedup();
         let own = f.owner.map(|id| &self.sigs.impls[id.0 as usize]);
         let dropped = own
             .and_then(|imp| imp.application())
@@ -1053,7 +1061,7 @@ impl<'a> Emit<'a> {
         if let Some(app) = dropped {
             types.extend(crate::dropping::parts(&mut store, self.sigs, app.receiver));
         }
-        let found = crate::founded::drops_called(
+        let (found, undropped) = crate::founded::drops_called(
             self.sigs,
             &mut store,
             self.owner,
@@ -1061,22 +1069,43 @@ impl<'a> Emit<'a> {
             self.equalities,
             types,
         );
-        if found.is_empty() {
+        if found.is_empty() && undropped.is_empty() {
             return Ok(());
         }
         self.read_more(at, store.into_local())?;
+        for ty in undropped {
+            let ids = self.written_as(at, &written, ty)?;
+            self.undropped.extend(ids);
+        }
         for crate::founded::DropFound { ty, by, lists } in found {
             let [needs, needs_mut, gives] = lists;
-            let drop = t::DropOf {
-                ty: self.ty(at, ty)?,
-                by: self.impl_ref(at, &by)?,
-                needs: self.ty(at, needs)?,
-                needs_mut: self.ty(at, needs_mut)?,
-                gives: self.ty(at, gives)?,
-            };
-            self.drops.push(drop);
+            for ty in self.written_as(at, &written, ty)? {
+                let drop = t::DropOf {
+                    ty,
+                    by: self.impl_ref(at, &by)?,
+                    needs: self.ty(at, needs)?,
+                    needs_mut: self.ty(at, needs_mut)?,
+                    gives: self.ty(at, gives)?,
+                };
+                self.drops.push(drop);
+            }
         }
         Ok(())
+    }
+
+    /// Every way `ty` is written among `written`, or `ty` itself where it is
+    /// only a part of a type there.
+    fn written_as(
+        &mut self,
+        at: Node<'_>,
+        written: &[(t::TyId, Ty)],
+        ty: Ty,
+    ) -> R<Vec<t::TyId>> {
+        let ids: Vec<_> = written.iter().filter(|w| w.1 == ty).map(|w| w.0).collect();
+        if ids.is_empty() {
+            return Ok(vec![self.ty(at, ty)?]);
+        }
+        Ok(ids)
     }
 
     // ---- tables ------------------------------------------------------
@@ -1654,8 +1683,8 @@ impl<'a> Emit<'a> {
     /// (`core.check.evidence`). The same checked type with other index
     /// terms is another emitted type.
     fn note_bounds(&mut self, id: t::TyId, ty: Ty) {
-        if self.may_need_drop(ty) && !self.droppable.contains(&ty) {
-            self.droppable.push(ty);
+        if self.may_need_drop(ty) && !self.droppable.contains(&(id, ty)) {
+            self.droppable.push((id, ty));
         }
         let (item, l, projected) = match (self.view.kind(ty), &self.tys[id.0 as usize]) {
             (Kind::Adt(item, l), t::Ty::Adt { .. })

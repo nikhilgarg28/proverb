@@ -12768,6 +12768,23 @@ impl<'a> Body<'a> {
         s.or(e)?.as_deref()
     }
 
+    /// Whether the type has a `drop` that does not hold of it here, so that
+    /// it is linear (`TypedDecl.undropped`).
+    fn undropped(&mut self, ty: &c::Ty) -> bool {
+        if self.tys.d.undropped.is_empty() || self.drop_impl(ty).is_none() {
+            return false;
+        }
+        let ty = self.normal_type(ty);
+        let types = &self.tys.d.undropped;
+        (types.iter()).any(|&u| self.entry_type(self.at, u).is_ok_and(|t| t == ty))
+    }
+
+    /// Whether the type has a `drop` of its own that holds of it: that takes
+    /// the whole value (`values.open.owned`).
+    fn own_drop(&mut self, ty: &c::Ty) -> bool {
+        self.drop_impl(ty).is_some() && !self.derives_drop(ty) && !self.undropped(ty)
+    }
+
     /// Whether the `Drop` of the type was derived: it does what dropping the
     /// parts would, so that a value may be taken apart
     /// (`values.drop.derive`).
@@ -12834,13 +12851,15 @@ impl<'a> Body<'a> {
         if self.plain(ty) {
             return Ok(());
         }
-        if self.drop_impl(ty).is_some() {
+        // one that is linear for a field ends by the ends of its fields
+        let undropped = self.undropped(ty);
+        if self.drop_impl(ty).is_some() && !undropped {
             return self.drop_call(p, ty);
         }
         // A whole explicitly linear struct or enum needs a source consumption.
         // Automatically unpacking its fields cannot discharge the outer
         // obligation, even if all the fields are plain.
-        if self.linear(ty) {
+        if self.linear(ty) || undropped && !self.derives_drop(ty) {
             return Err(Unsupported {
                 node: self.at,
                 construct: "an unconsumed linear value".into(),
@@ -12950,8 +12969,8 @@ impl<'a> Body<'a> {
     /// Whether nothing moves out of the value in `p`: its type has a `drop`
     /// of its own, which takes the whole value (`values.open.owned`). Only
     /// that `drop` takes its `self` apart.
-    fn kept_whole(&self, p: &c::Place, ty: &c::Ty) -> bool {
-        self.drop_impl(ty).is_some() && !self.derives_drop(ty) && !self.is_drop_self(p)
+    fn kept_whole(&mut self, p: &c::Place, ty: &c::Ty) -> bool {
+        !self.is_drop_self(p) && self.own_drop(ty)
     }
 
     fn payload_moved(&self, node: t::NodeId) -> Unsupported {
@@ -12977,7 +12996,7 @@ impl<'a> Body<'a> {
     /// moved nothing out leaves the value whole; a missing field is an
     /// error. Whether `p` was closed.
     fn close_to_end(&mut self, p: &c::Place, ty: &c::Ty, open: &Opened) -> R<bool> {
-        if self.drop_impl(ty).is_none() || self.derives_drop(ty) {
+        if !self.own_drop(ty) {
             return Ok(false);
         }
         if all_there(open) {
@@ -13626,7 +13645,11 @@ impl<'a> Body<'a> {
     fn end_temps(&mut self, depth: usize) -> R<()> {
         let xs: Vec<String> = self.seg.flow.scope[depth..]
             .iter()
-            .filter(|x| is_temp(x) && !self.alias_temps.contains(*x))
+            .filter(|&x| {
+                is_temp(x)
+                    && !self.alias_temps.contains(x)
+                    && !self.given_by_drop.contains_key(x)
+            })
             .cloned()
             .collect();
         for x in xs.iter().rev() {
