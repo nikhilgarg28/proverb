@@ -23,6 +23,7 @@ use super::terms::{Terms, View, mk};
 use crate::layered::LayeredVec;
 use proverb_store::terms::Store;
 use std::borrow::Cow;
+use std::sync::Arc;
 type TT = super::TmTree;
 use super::kernel::{EnumAt, Inst, Kernel, Lookups, covers, field_name, final_name, lookup};
 use super::lookup::declared;
@@ -1426,7 +1427,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         match value {
             Some(v) => LogicalTy::Defined {
-                r#type: std::sync::Arc::new(snap),
+                r#type: Arc::new(snap),
                 value: self.k.subst_tm(self.st, inst, &v),
             },
             None => snap,
@@ -2847,7 +2848,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     typed.push((
                         v.clone(),
                         LogicalTy::Defined {
-                            r#type: std::sync::Arc::new(a),
+                            r#type: Arc::new(a),
                             value: *t,
                         },
                     ))
@@ -3007,7 +3008,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 s2 = s2.add_logic([(
                     x.clone(),
                     LogicalTy::Defined {
-                        r#type: std::sync::Arc::new(at_b),
+                        r#type: Arc::new(at_b),
                         value: cast,
                     },
                 )]);
@@ -4148,7 +4149,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // `core.ctx`: the entry keeps its value, as a primitive's
                 // result does.
                 let ty = LogicalTy::Defined {
-                    r#type: std::sync::Arc::new(ty),
+                    r#type: Arc::new(ty),
                     value,
                 };
                 let s = s.add_logic([(x.clone(), ty)]);
@@ -4889,7 +4890,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // `core.ctx`: the entry keeps the place's value, which a
                 // logical value shares, so the place stays as it was
                 let ty = LogicalTy::Defined {
-                    r#type: std::sync::Arc::new(a),
+                    r#type: Arc::new(a),
                     value,
                 };
                 let s = s.add_logic([(x.clone(), ty)]);
@@ -5746,7 +5747,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             }
             let me = under.model_image(st, &i.ty);
             let want = super::kernel::dict_ty(st, t, me, args, assocs, dicts);
-            let mut scope = under.scope_context(st);
+            let mut scope = under.scope_context(st).to_vec();
             scope.extend(i.indices.iter().cloned());
             if under
                 .check(st, &scope, &i.witness, &LogicalTy::Ty { r#type: want })
@@ -6456,9 +6457,9 @@ fn prim_value_tree(
             ],
         );
         Some(TT::LetE {
-            ty: Box::new(c("Nat", &[])),
-            value: Box::new(e),
-            body: Box::new(apps(
+            ty: Arc::new(c("Nat", &[])),
+            value: Arc::new(e),
+            body: Arc::new(apps(
                 c("PSigma.mk", &[1, 0]),
                 [embed(&domain), embed(&range), e0, fits],
             )),
@@ -7084,10 +7085,10 @@ fn prim_value_tree(
             "()",
             vec![
                 super::ShapeTree::Scalar {
-                    r#type: Box::new(super::tree::int_ty(w, true)),
+                    r#type: Arc::new(super::tree::int_ty(w, true)),
                 },
                 super::ShapeTree::Scalar {
-                    r#type: Box::new(super::tree::bool_ty()),
+                    r#type: Arc::new(super::tree::bool_ty()),
                 },
             ],
         );
@@ -7246,10 +7247,10 @@ fn prim_value_tree(
             "()",
             vec![
                 super::ShapeTree::Scalar {
-                    r#type: Box::new(super::tree::int_ty(w, false)),
+                    r#type: Arc::new(super::tree::int_ty(w, false)),
                 },
                 super::ShapeTree::Scalar {
-                    r#type: Box::new(super::tree::bool_ty()),
+                    r#type: Arc::new(super::tree::bool_ty()),
                 },
             ],
         );

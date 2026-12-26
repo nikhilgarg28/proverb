@@ -33,6 +33,7 @@
 //! Every term built here is checked by the kernel when admitted.
 
 use std::cell::Cell;
+use std::sync::Arc;
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::Tm;
@@ -103,15 +104,15 @@ fn close(x: &str, t: c::TmTree) -> c::TmTree {
 
 fn lam(x: &str, domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     c::TmTree::Lam {
-        domain: Box::new(domain),
-        body: Box::new(close(x, body)),
+        domain: Arc::new(domain),
+        body: Arc::new(close(x, body)),
     }
 }
 
 fn pi(x: &str, domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     c::TmTree::Pi {
-        domain: Box::new(domain),
-        body: Box::new(close(x, body)),
+        domain: Arc::new(domain),
+        body: Arc::new(close(x, body)),
     }
 }
 
@@ -242,8 +243,8 @@ pub fn rec_value(shape: &Fuel, f: &str, args: &[c::TmTree]) -> c::TmTree {
         binding::under(t, names).expect("a term over named variables abstracts")
     };
     let smaller = c::TmTree::Lam {
-        domain: Box::new(le(closed(succ(shape.m(&ys)), &ys), at_args)),
-        body: Box::new(apps(
+        domain: Arc::new(le(closed(succ(shape.m(&ys)), &ys), at_args)),
+        body: Arc::new(apps(
             k(f, &[]),
             (1..=n as u32).rev().map(|i| c::TmTree::Bound { i }),
         )),
@@ -251,8 +252,8 @@ pub fn rec_value(shape: &Fuel, f: &str, args: &[c::TmTree]) -> c::TmTree {
     let tele = shape.tele(&ys).into_iter().enumerate();
     tele.rev()
         .fold(smaller, |body, (j, (_, domain))| c::TmTree::Lam {
-            domain: Box::new(closed(domain, &ys[..j])),
-            body: Box::new(body),
+            domain: Arc::new(closed(domain, &ys[..j])),
+            body: Arc::new(body),
         })
 }
 

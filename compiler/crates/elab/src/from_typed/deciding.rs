@@ -26,6 +26,7 @@ use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, unshift};
 use proverb_core::chapter13::tree::{self, apps, nat};
 use proverb_store::terms::Store;
 use proverb_typed as t;
+use std::sync::Arc;
 
 /// The marks. No program and no prelude has a constant of these names.
 const AT: &str = "$at";
@@ -113,7 +114,7 @@ fn without(t: &TmTree, drop: &dyn Fn(&str) -> bool) -> TmTree {
     {
         return without(p, drop);
     }
-    let go = |t: &TmTree| Box::new(without(t, drop));
+    let go = |t: &TmTree| Arc::new(without(t, drop));
     match t {
         TmTree::App { f, a } => TmTree::App { f: go(f), a: go(a) },
         TmTree::Lam { domain, body } => TmTree::Lam {
@@ -579,6 +580,7 @@ mod tests {
     use proverb_core::chapter13::tree::{
         app, apps, bool_ty, bound, eq, lam, nat, nat_le, nat_lt, not_prop, pi, var,
     };
+    use std::sync::Arc;
 
     /// `test::Tree`, a leaf or a node of two trees and a number.
     struct Program;
@@ -698,9 +700,9 @@ mod tests {
                 pi(not_prop(not_prop(within())), nat_le(n(), nat(4))),
             ),
             Tm::LetE {
-                ty: Box::new(konst("Nat")),
-                value: Box::new(n()),
-                body: Box::new(nat_le(bound(0), m())),
+                ty: Arc::new(konst("Nat")),
+                value: Arc::new(n()),
+                body: Arc::new(nat_le(bound(0), m())),
             },
             // `if b { n < m } else { false }`, each branch under its fact
             apps(
