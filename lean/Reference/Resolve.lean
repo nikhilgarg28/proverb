@@ -1775,6 +1775,20 @@ partial def visit (n : Nat) : M Unit := do
       params n "component"
       pop
     else for c in f.nodes n do visit c
+  -- a pointer type: only its `gives` sees the names of the result (`fn.pointer`)
+  | "FnType" =>
+    let mut arrow := false
+    let mut result := none
+    let mut given := none
+    for c in f.children n do
+      if f.kind c == "Arrow" then arrow := true
+      else if f.kind c == "Gives" then given := some c
+      else if arrow && f.kind c == "TupleType" && (f.child c "Param").isSome then result := some c
+      else if !f.isToken c then visit c
+    push
+    if let some c := result then params c "component"
+    if let some c := given then visit c
+    pop
   | "ProofType" =>
     for c in f.nodes n do
       if f.kind c == "PathType" then segPath c false else visit c
