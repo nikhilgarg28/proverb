@@ -1,0 +1,160 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+struct StaticMut<T> { key: Nat, storage: Slot<T>, mark: Slot<bool> }
+
+#[plain]
+#[copy]
+struct Limits { low: u8, high: u8 }
+
+#[plain]
+#[copy]
+struct Named { name: static str, limits: static Limits }
+
+#[plain]
+#[copy]
+struct With<T> { first: u8, at: static T, last: u8 }
+
+#[plain]
+#[copy]
+struct Points { at: static u8, n: u8 }
+
+enum Opt { None, Some(bool) }
+
+#[plain]
+enum Slot<T> { Empty, Full(T) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+static BYTE: u8 = 20u8;
+
+static TABLE: [u8; 3] = [10u8, 20u8, 30u8];
+
+static LIMITS: Limits = (10u8, 20u8);
+
+static %north: str = "north";
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+#[intrinsic(static_get)]
+fn get<T>(h: static T) -> (result: &mut T; same: Eq.{1} T result h);
+
+fn read_at<T: Copy>(h: static T) -> (result: val T) {
+    var r: T;
+    hold p = get<T>(copy h) -> (same);
+    r := copy p;
+    release p;
+    return (copy r)
+}
+
+fn read_in<T: Copy>(w: With<T>) -> (result: val T) {
+    var r: T;
+    r := read_at<T>(copy w.at);
+    return (copy r)
+}
+
+fn count<T>(h: static [T]) -> (result: val usize) {
+    var r: usize;
+    hold p = get<[T]>(copy h) -> (same);
+    r := len(&p);
+    release p;
+    return (copy r)
+}
+
+fn low() -> (result: val static u8) {
+    return (&static static LIMITS.low)
+}
+
+fn model_is<T: Copy; k: T::model>(x: T; is: Eq.{1} T::model (T::model_of x) k) -> (result: val u8) {
+    return (20u8)
+}
+
+fn known(x: u8; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) x @0ee91c26) -> (result: val u8) {
+    return (copy x)
+}
+
+fn byte_at(h: static u8; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) h @0ee91c26) -> (result: val u8) {
+    var r: u8;
+    hold p = get<u8>(copy h) -> (same);
+    var x: u8;
+    x := copy p;
+    r := known(copy x; Eq.rec.{0, 1} (PSigma.{1, 0} Nat u8.fits) %0 (fun _: PSigma.{1, 0} Nat u8.fits => fun _: Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0 #0 => (_: @236e8814) -> Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0 @0ee91c26) (fun _: Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0 @0ee91c26 => #0) h same is);
+    release p;
+    return (copy r)
+}
+
+fn high_at(h: static Limits; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) h.high @0ee91c26) -> (result: val u8) {
+    var r: u8;
+    hold p = get<Limits>(copy h) -> (same);
+    var x: u8;
+    x := copy p.high;
+    r := known(copy x; Eq.rec.{0, 1} Snap(Limits) %0 (fun _: Snap(Limits) => fun _: Eq.{1} Snap(Limits) %0 #0 => (_: @235bdfc0) -> Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0.high @0ee91c26) (fun _: Eq.{1} (PSigma.{1, 0} Nat u8.fits) %0.high @0ee91c26 => #0) h same is);
+    release p;
+    return (copy r)
+}
+
+fn second_of(h: static [u8]; is: Nat.le 2 (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cdb62999 h))) -> (result: val u8) {
+    var x: u8;
+    hold p = get<[u8]>(copy h) -> (same);
+    x := copy p[1u64; Eq.rec.{0, 1} @f1c25a55 %0 (fun _: @f1c25a55 => fun _: Eq.{1} @f1c25a55 %0 #0 => (_: @7964bdf3) -> Nat.le 2 (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cdb62999 %0))) (fun _: Nat.le 2 (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cdb62999 %0)) => #0) h same is];
+    release p;
+    return (copy x)
+}
+
+fn main() -> (result: val u8) {
+    return (0u8)
+}
+
+@9b1b4ca2 := fun _: Nat.le 20 (Nat.add 20 #0) => Nat.le.step 20 (Nat.add 20 #1) #0
+@c7663101 := fun _: Nat => @9b1b4ca2
+@d6314aca := Nat.rec.{0} (fun _: Nat => Nat.le 20 (Nat.add 20 #0)) (Nat.le.refl 20) @c7663101 235
+@0ee91c26 := PSigma.mk.{1, 0} Nat u8.fits 20 @d6314aca
+@236e8814 := Eq.{1} (PSigma.{1, 0} Nat u8.fits) #1 @0ee91c26
+@235bdfc0 := Eq.{1} (PSigma.{1, 0} Nat u8.fits) #1.high @0ee91c26
+@cdb62999 := fun _: List (PSigma.{1, 0} Nat u8.fits) => u64.fits (List.length (PSigma.{1, 0} Nat u8.fits) #0)
+@f1c25a55 := PSigma.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cdb62999
+@fbec06c2 := PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cdb62999 #1
+@16aef4ab := List.length (PSigma.{1, 0} Nat u8.fits) @fbec06c2
+@7964bdf3 := Nat.le 2 @16aef4ab

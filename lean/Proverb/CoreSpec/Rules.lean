@@ -48,6 +48,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | const {S c} : OperandUses S (.const c) []
   | param {S n} : OperandUses S (.param n) []
   | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
+  | staticAddr {S p} : OperandUses S (.staticAddr p) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
 place that can be read (`&`) or written (`&mut`), with its type and content. -/
@@ -664,7 +665,7 @@ def Place.noStatic : Place Tm LT → Bool
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
   | .const _ | .param _ => true
-  | .fnAddr .. => false
+  | .fnAddr .. | .staticAddr _ => false
 end
 
 def Arg.noStatic : Arg Tm LT → Bool

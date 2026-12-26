@@ -704,6 +704,64 @@ fn a_new_static_reaches_only_the_searches_that_missed_a_name() {
 }
 
 #[test]
+fn a_changed_static_reaches_the_bodies_that_read_its_address() {
+    let mut st = c::new_store();
+    let mut p = cycle();
+    // `second` is the address of `first`, whose own is that of `flag`.
+    let (address, twice) = (
+        json!({"static":{"target":"bool"}}),
+        json!({"static":{"target":{"static":{"target":"bool"}}}}),
+    );
+    let term = |name: &str| json!({"const":{"name":name, "levels":[]}});
+    let apply = |f: &str, args: &[Value]| {
+        let first = json!({"const":{"name":f, "levels":[1]}});
+        let app = |f, a: &Value| json!({"app":{"f":f, "a":a}});
+        args.iter().fold(first, app)
+    };
+    let mut reads = p["fns"][0][1].clone();
+    reads["ret"] = json!({"owned":{"ty":twice}});
+    reads["gives"] = json!([["h", {"ty":{"type":
+        apply("Eq", &[term("Bool"), json!({"var":{"x":reads["result"]}}), term("Bool.true")])}}]]);
+    let mut plain = p["fns"][0][1].clone();
+    plain["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+    plain["gives"] = json!([]);
+    let proof = json!({"term":{"t":apply("Eq.refl", &[term("Bool"), term("Bool.true")])}});
+    p["fns"] = json!([["reads", reads], ["plain", plain]]);
+    p["bodies"] = json!([
+        ["reads", {"ret":{"o":{"copy":{"p":{"stat":{"x":"second"}}}}, "gives":[proof]}}],
+        ["plain", {"ret":{"o":{"const":{"c":"unit"}}, "gives":[]}}]
+    ]);
+    p["erasedFns"] = json!([]);
+    let mut live = c::check::FillingSession::new(Intro, None);
+    // Each address is of a static further down. The last edit leads `flag`
+    // back to `second`, where it was a value.
+    for (flag, other, reuse) in [
+        (Some(true), true, Some(0)),
+        (Some(true), false, Some(2)),
+        (Some(false), false, None),
+        (Some(true), true, Some(2)),
+        (None, true, None),
+    ] {
+        let bool = |value: bool| json!({"const":{"c":{"bool":{"value":value}}}});
+        let named = |name: &str, ty: &Value, init| json!({"name":name, "ty":ty, "init":init});
+        let back = || json!({"address":{"x":"second"}});
+        p["statics"] = json!([
+            named("second", &twice, json!({"address":{"x":"first"}})),
+            named("first", &address, json!({"address":{"x":"flag"}})),
+            named("other", &json!("bool"), bool(other)),
+            named("flag", &json!("bool"), flag.map_or_else(back, bool)),
+        ]);
+        let mut current = read(&mut st, p.clone()).after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Intro, None, 1);
+        let actual = live.check_and_fill(&mut st, &mut current, 2);
+        assert_eq!(actual.as_ref().ok().copied(), reuse);
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}
+
+#[test]
 fn signature_reads_through_scoped_search_invalidate_unchanged_bodies() {
     struct Enabled;
     impl c::check::Search for Enabled {

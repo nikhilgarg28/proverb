@@ -492,24 +492,31 @@ impl Selection {
                 let function = program.functions.get(id).ok_or_else(|| {
                     PreparationError::Invalid("compiler bug: invalid executable root".into())
                 })?;
+                let mut held = vec![];
                 references(function, |referenced| match referenced {
                     Reference::Function(id) => {
                         called.insert(id);
                         todo.push(id);
                     }
-                    Reference::Static(id) => {
-                        // A dictionary stores addresses of methods and drop glue.
-                        // Their bodies may themselves reference further tables.
-                        if statics.as_mut().unwrap().insert(id) {
-                            for operand in &program.statics[id].init {
-                                if let Operand::Function(g) = operand {
-                                    called.insert(*g);
-                                    todo.push(*g);
-                                }
+                    Reference::Static(id) => held.push(id),
+                });
+                while let Some(id) = held.pop() {
+                    if !statics.as_mut().unwrap().insert(id) {
+                        continue;
+                    }
+                    // A dictionary stores addresses of methods and drop glue.
+                    // Their bodies may themselves reference further tables.
+                    for operand in &program.statics[id].init {
+                        match operand {
+                            Operand::Function(g) => {
+                                called.insert(*g);
+                                todo.push(*g);
                             }
+                            Operand::Static(id) => held.push(*id),
+                            _ => {}
                         }
                     }
-                });
+                }
             }
             Some(selected)
         } else {

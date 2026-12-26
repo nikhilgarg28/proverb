@@ -15,7 +15,7 @@ use cranelift_module::{
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use layout::Layout;
-use proverb_codegen::{Binding, Options, Prepared, Result};
+use proverb_codegen::{Binding, Options, Prepared, Reference, Result};
 use proverb_erase::{Linkage, Program, Type, TypeId, map_items};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -424,13 +424,16 @@ impl UnitBackend {
 /// Plain imports can wait until first link to allocate their payload.
 pub fn check_image_data(
     data: &proverb_codegen::ImageData,
-    relocate: impl FnMut(u32, usize) -> Result<()>,
+    mut relocate: impl FnMut(u32, usize) -> Result<()>,
 ) -> Result<()> {
     write_static(
         data.program(),
         data.item(),
         |ty| data.layout(ty),
-        relocate,
+        |at, target| match target {
+            Reference::Function(callee) => relocate(at, callee),
+            Reference::Static(_) => Err("an image's data holds the address of other data".into()),
+        },
         |_, _| {},
     )
 }
@@ -450,7 +453,7 @@ fn static_bytes<'a>(
     p: &Program,
     s: &proverb_erase::Static,
     lookup: impl Fn(TypeId) -> Option<&'a Layout>,
-    relocate: impl FnMut(u32, usize) -> Result<()>,
+    relocate: impl FnMut(u32, Reference) -> Result<()>,
 ) -> Result<Vec<u8>> {
     let size = lookup(s.ty).ok_or("missing native static layout")?.size;
     let mut bytes = vec![0; size as usize];
@@ -464,21 +467,31 @@ fn write_static<'a>(
     p: &Program,
     s: &proverb_erase::Static,
     lookup: impl Fn(TypeId) -> Option<&'a Layout>,
-    mut relocate: impl FnMut(u32, usize) -> Result<()>,
+    mut relocate: impl FnMut(u32, Reference) -> Result<()>,
     mut write: impl FnMut(usize, &[u8]),
 ) -> Result<()> {
     let layout_of = |ty| lookup(ty).ok_or("missing native static layout");
     let layout = layout_of(s.ty)?;
     layout::static_parts(p, s, &lookup, |offset, part| {
         let at = offset as usize;
-        let (ty, value) = match part {
+        let (size, value) = match part {
             layout::StaticPart::Tag(v) => {
                 write(at, &v.to_le_bytes());
                 return Ok(());
             }
-            layout::StaticPart::Scalar(ty, value) => (ty, value),
+            layout::StaticPart::Address(id) => {
+                if layout_of(p.statics[id].ty)?.size == 0 {
+                    write(
+                        at,
+                        &proverb_codegen::native_layout::no_bytes_address(p).to_le_bytes(),
+                    );
+                    return Ok(());
+                }
+                return relocate(offset, Reference::Static(id));
+            }
+            layout::StaticPart::Length(value) => (8, value),
+            layout::StaticPart::Scalar(ty, value) => (layout_of(ty)?.size as usize, value),
         };
-        let size = layout_of(ty)?.size as usize;
         if at
             .checked_add(size)
             .is_none_or(|end| end > layout.size as usize)
@@ -486,7 +499,7 @@ fn write_static<'a>(
             return Err("native static word exceeds its layout".into());
         }
         if let proverb_erase::Operand::Function(callee) = value {
-            return relocate(offset, *callee);
+            return relocate(offset, Reference::Function(*callee));
         }
         let bits = match value {
             proverb_erase::Operand::U32(n) => u128::from(*n),
@@ -789,25 +802,40 @@ fn emit_input(
         }
         .map_err(|e| e.to_string())?;
         statics.0.push((index, (id, defines_statics)));
-        if !defines_statics {
+    }
+    // A static may come before the one whose address it holds.
+    for &(index, (id, defined)) in &statics.0 {
+        if !defined {
             continue;
         }
+        let s = &p.statics[index];
         let mut data = DataDescription::new();
         let bytes = static_bytes(
             p,
             s,
             |ty| layouts.get(ty.0),
-            |at, callee| {
-                let decl = functions
-                    .get(callee)
-                    .ok_or("a static refers to a function that is not compiled")?;
-                let func = module.declare_func_in_data(decl.id, &mut data);
-                data.write_function_addr(at, func);
+            |at, target| {
+                match target {
+                    Reference::Function(callee) => {
+                        let decl = functions
+                            .get(callee)
+                            .ok_or("a static refers to a function that is not compiled")?;
+                        let func = module.declare_func_in_data(decl.id, &mut data);
+                        data.write_function_addr(at, func);
+                    }
+                    Reference::Static(held) => {
+                        let (held, _) = statics
+                            .get(held)
+                            .ok_or("a static refers to one that is not compiled")?;
+                        let held = module.declare_data_in_data(*held, &mut data);
+                        data.write_data_addr(at, held, 0);
+                    }
+                }
                 Ok(())
             },
         )?;
         data.define(bytes.into_boxed_slice());
-        data.set_align(u64::from(layout.align));
+        data.set_align(u64::from(layouts[s.ty.0].align));
         module.define_data(id, &data).map_err(|e| e.to_string())?;
     }
     // The slot stack (W5 of issues/witness-table-dictionaries.md): one region

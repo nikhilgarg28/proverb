@@ -468,6 +468,8 @@ impl Place {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Operand {
     Function(usize),
+    /// The address of a static.
+    Static(usize),
     Read(Place),
     U32(u32),
     Integer {
@@ -682,6 +684,7 @@ macro_rules! globals {
             ) -> Result<(), E> {
                 match o {
                     Operand::Function(id) => visit(GlobalRef::Function(id)),
+                    Operand::Static(id) => visit(GlobalRef::Static(id)),
                     Operand::Read(p) => place(p, visit),
                     Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
                         visit(GlobalRef::Type(t))

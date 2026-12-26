@@ -692,14 +692,22 @@ impl<'a, 'p> Linker<'a, 'p> {
         Ok(f)
     }
 
-    /// Complete the new data. The slots of older data that got another
-    /// value and those of new data follow, in order.
+    /// Complete the new data, and that of the statics whose addresses it
+    /// holds. The slots of older data that got another value and those of new
+    /// data follow, in order.
     pub fn define_data(&mut self) -> Result<Vec<usize>> {
-        for (slot, data) in std::mem::take(&mut self.data) {
+        let mut unfinished = std::collections::VecDeque::from(std::mem::take(&mut self.data));
+        while let Some((slot, data)) = unfinished.pop_front() {
             let types = match data {
                 Data::Table(types) => types,
                 Data::Source(i) => {
-                    let recipe = data::source(self.cx, &self.cx.statics[i])?;
+                    let mut recipe = data::source(self.cx, &self.cx.statics[i])?;
+                    for word in &mut recipe.item.init {
+                        if let Operand::Static(held) = word {
+                            *held = self.source(recipe.statics[*held]);
+                        }
+                    }
+                    unfinished.extend(self.data.drain(..));
                     self.image().statics[slot] = recipe.item;
                     recipe.types
                 }
@@ -742,6 +750,9 @@ fn to_ty(t: &RTy) -> Ty {
         RTyKind::Char => Ty::Char,
         RTyKind::Float(w) => Ty::Float { width: *w },
         RTyKind::Ptr(t) => Ty::Ptr {
+            target: Box::new(to_ty(t)),
+        },
+        RTyKind::Static(t) => Ty::Static {
             target: Box::new(to_ty(t)),
         },
         RTyKind::Array(t, n) => Ty::Array {
@@ -929,6 +940,14 @@ impl Linker<'_, '_> {
             }
             RTyKind::Tuple(ts) if ts.is_empty() => Type::Unit,
             RTyKind::Ptr(e) => Type::Pointer(self.runtime(e)?),
+            RTyKind::Static(e) => match **e {
+                RTyKind::Slice(_) | RTyKind::Str => return self.id(e),
+                // a value with no run-time part has the address of no bytes
+                _ => {
+                    let target = self.id(e)?.unwrap_or_else(|| self.node(Type::Unit));
+                    Type::Pointer(target)
+                }
+            },
             RTyKind::Array(e, n) => Type::Array(self.runtime(e)?, *n),
             RTyKind::Slice(e) => Type::Slice(self.runtime(e)?),
             RTyKind::Str => Type::Slice(self.node(Type::Integer {
@@ -1180,7 +1199,7 @@ pub(super) fn too_large(args: &[Ty]) -> bool {
         *size -= 1;
         let mut part = |t: &Ty| fits(t, depth - 1, size);
         match t {
-            Ty::Ptr { target } => part(target),
+            Ty::Ptr { target } | Ty::Static { target } => part(target),
             Ty::Any { body, .. } => part(body),
             Ty::Array { elem, .. } | Ty::Slice { elem } => part(elem),
             Ty::Tuple { elems, .. } => elems.iter().all(part),

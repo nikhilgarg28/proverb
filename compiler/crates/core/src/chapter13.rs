@@ -254,6 +254,12 @@ pub enum Ty {
     Ptr {
         target: Box<Ty>,
     },
+    /// The address of a value of type `target` that is in the compiled
+    /// program, which may be `str` or a slice. Its snapshot is the value's
+    /// (`types.static`).
+    Static {
+        target: Box<Ty>,
+    },
     Array {
         elem: Box<Ty>,
         len: Len,
@@ -559,6 +565,11 @@ pub enum Datum {
         m: String,
         x: Box<Datum>,
     },
+    /// The address of the static `x`, declared before the static this is in.
+    /// At the type `static [T]`, of an array as a slice of all its elements.
+    Address {
+        x: String,
+    },
 }
 
 impl Datum {
@@ -567,6 +578,18 @@ impl Datum {
             c: Const::Str {
                 value: value.into(),
             },
+        }
+    }
+
+    /// The statics whose addresses the data holds.
+    pub fn addresses(&self) -> Vec<&str> {
+        match self {
+            Datum::Const { .. } => vec![],
+            Datum::Fields { xs } | Datum::Variant { xs, .. } | Datum::Array { xs } => {
+                xs.iter().flat_map(Datum::addresses).collect()
+            }
+            Datum::Repeated { x } | Datum::Within { x, .. } => x.addresses(),
+            Datum::Address { x } => vec![x],
         }
     }
 
@@ -640,6 +663,11 @@ pub enum Operand {
         /// (`core.check.evidence`).
         #[serde(default)]
         evidence: Vec<Ev>,
+    },
+    /// `&static p`, the address of a place in a static that is not a
+    /// `static mut` (`core.check.static-addr`).
+    StaticAddr {
+        p: Place,
     },
 }
 
@@ -1529,6 +1557,9 @@ pub enum MemOp {
     StaticMark,
     StaticStorage,
     StaticUnmark,
+    /// `static_get<T>(h: static T) -> &T` (`types.static.read`): the place
+    /// that `h` is the address of. No permission is needed to read it.
+    StaticGet,
 }
 
 impl MemOp {

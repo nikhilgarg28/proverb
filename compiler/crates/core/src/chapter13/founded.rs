@@ -62,9 +62,10 @@ impl<'a> Measure<'a> {
         match t {
             Ty::Param { name } => self.params.push(name),
             Ty::Assoc { .. } => self.associated = true,
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-                self.add(terms, t)
-            }
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Slice { elem: t }
+            | Ty::Array { elem: t, .. } => self.add(terms, t),
             Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
                 self.extend(terms, ts);
             }
@@ -132,9 +133,10 @@ impl<'a> Goal<'a> {
 fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
     match t {
         Ty::Assoc { args, .. } => out.push(args),
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            assoc_goals(t, out)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => assoc_goals(t, out),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
             ts.iter().for_each(|t| assoc_goals(t, out))
         }
@@ -509,7 +511,10 @@ fn mentioned<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
         Ty::Tuple { elems: args, .. } | Ty::Assoc { args, .. } => {
             args.iter().for_each(|t| mentioned(t, out));
         }
-        Ty::Array { elem: t, .. } | Ty::Slice { elem: t } | Ty::Ptr { target: t } => {
+        Ty::Array { elem: t, .. }
+        | Ty::Slice { elem: t }
+        | Ty::Ptr { target: t }
+        | Ty::Static { target: t } => {
             mentioned(t, out);
         }
         Ty::Any { body, .. } => mentioned(body, out),

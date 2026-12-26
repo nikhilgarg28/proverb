@@ -56,6 +56,7 @@ impl Emit<'_> {
             Operand::SizeOf(t) | Operand::AlignOf(t) => layout_word(self.p, o, t),
             Operand::IsPointer(t) => self.p.is_pointer(t).to_string(),
             Operand::Function(id) => c_function(id),
+            Operand::Static(_) => unreachable!("only data holds the address of a static"),
             Operand::Integer { .. } => constant(o),
             Operand::U32(n) => format!("UINT32_C({n})"),
             Operand::Bool(b) => b.to_string(),

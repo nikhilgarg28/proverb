@@ -646,6 +646,7 @@ impl Lower<'_, '_> {
                 };
                 Value { ty, value }
             }
+            Operand::Static(_) => unreachable!("only data holds the address of a static"),
             Operand::Function(id) => {
                 let f = &self.shared.p.functions[id];
                 let ty = self.type_id(f.pointer_type());

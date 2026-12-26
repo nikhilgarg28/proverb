@@ -210,6 +210,10 @@ impl<'p> Follow<'p> {
                 let target = self.ty(target, names);
                 (Head::Ptr, self.kept.types.list(&[target]))
             }
+            Ty::Static { target } => {
+                let target = self.ty(target, names);
+                (Head::Static, self.kept.types.list(&[target]))
+            }
             Ty::FnPtr { modes, params, ret } => {
                 let s = types.sym(&format!("fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))

@@ -1733,7 +1733,7 @@ impl<'p> Follow<'p> {
                 NEVER => class != Class::Copy,
                 _ => true,
             },
-            Head::Ptr | Head::Fn(_) => true,
+            Head::Ptr | Head::Static | Head::Fn(_) => true,
             Head::Slice => class == Class::Discard,
             Head::Array => self.class(parts[0], scope, fuel, class),
             Head::Const(_) => true,
