@@ -316,6 +316,9 @@ structure TraitCase where
   scopeTrait : Option String := none
   /-- Likewise the language item `scope_mut`. -/
   scopeTraitMut : Option String := none
+  /-- Likewise the language items `during` and `during_mut`. -/
+  duringTrait? : Option String := none
+  duringTraitMut? : Option String := none
   /-- Library declarations bound to prelude inductives. -/
   bound : List (String × BoundDecl) := []
   /-- Logical inductive types after the base program's. -/
@@ -1781,6 +1784,8 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     inductives := P.inductives ++ t.inductives, bound := t.bound
     scopeTrait := t.scopeTrait <|> P.scopeTrait
     scopeTraitMut := t.scopeTraitMut <|> P.scopeTraitMut
+    duringTrait? := t.duringTrait? <|> P.duringTrait?
+    duringTraitMut? := t.duringTraitMut? <|> P.duringTraitMut?
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -3519,7 +3524,7 @@ def scopeCases : List TraitCase :=
       fns := [("pair_get", pairGetSig), ("begin", beginSig), ("begin_exit", endSig),
         ("other_exit", exitSig), ("consume", exitSig), ("issue", { params := [], ret := .owned pinTy })],
       body := .hold "held" false (loc "x") []
-        (.enter "tag" { callee := .fn "begin" } "held" "key" facts (.unpack (loc "tag") rest)), expect }
+        (.enter "tag" { callee := .fn "begin" } "held" [] ("key" :: facts) (.unpack (loc "tag") rest)), expect }
   -- `scoped::<Us>()` for `fn scoped<T: Scope>() -> bool`, by the evidence
   -- `e` (`gen.scope.tuple`, `core.check.evidence`)
   let part : Ev := .impl "scope_bool" [] [] []
@@ -3668,7 +3673,7 @@ def exclusiveScopeCases : List TraitCase :=
   let impl : Impl :=
     { name := "scope_mut_bool", ty := .bool, trait := "ScopeMut", witness := star, members := [("enter", "begin"), ("exit", "begin_exit")] }
   let enter (name key held : String) (rest : S) : S :=
-    .enter name { callee := .fn "begin" } held key [] (.unpack (loc name) rest)
+    .enter name { callee := .fn "begin" } held [] [key] (.unpack (loc name) rest)
   let leave (name key held out : String) (mode : Mode) (rest : S) : S :=
     .var out .bool (.assign (loc out)
       (.call { callee := .fn "begin_exit", indices := [v key] }
@@ -3728,6 +3733,103 @@ def exclusiveScopeCases : List TraitCase :=
       (kept fun rest => .hold "held" true (loc "x") [] (enter "tag" "key" "held"
         (leave "tag" "key" "held" "out" .mut (.release "held" [] rest)))) "core.check.join"
       (gives := unchanged) ]
+
+/-- Scopes entered for a key that already exists (`core.check.enter.key`,
+RFC 0145): `life_begin` gives a key and the permission of its time,
+`life_end` takes the permission and proves that the time is over, `enter` of
+the language items `during` and `during_mut` borrows the permission, and
+`exit` needs that proof. So one key serves several places. -/
+def keyedScopeCases : List TraitCase :=
+  let nat := c "Nat"
+  let alive (k : KTm) : Ty := .named "Alive" [] [k] []
+  let aliveDecl : StructDecl :=
+    { name := "Alive", indices := [("i", .ty nat)], fields := [("_seal", .tuple [])], plain := true, phantom := true }
+  let over (k : KTm) : KTy := .ty (eq nat k (.nat 0))
+  let enterOn (recv : Ty) (mode : Mode) : Sig :=
+    { params := [("x", mode, recv), ("p", .shr, alive (v "k"))], generic := [("k", .ty nat)]
+      ret := .owned .bool, gives := [("b", .ty boolTy)] }
+  let exitOn (recv : Ty) (mode : Mode) : Sig :=
+    { params := [("x", mode, recv)], needs := [{ name := "h", ty := over (v "k") }]
+      generic := [("k", .ty nat)], ret := .owned .bool }
+  let during (name : String) (mode : Mode) : TraitDecl :=
+    { name, interface := .lam (.sort 1) boolTy
+      members := [("enter", enterOn (.param "Self") mode), ("exit", exitOn (.param "Self") mode)] }
+  let impl (trait : String) : Impl :=
+    { name := "during_bool", ty := .bool, trait, witness := star, members := [("enter", "begin"), ("exit", "begin_exit")] }
+  let of (x : String) (mode : Mode) : Arg KTm KTy := if mode == .mut then .mut (loc x) else .shr (loc x)
+  -- `alive := life_begin() -> (k)` and `life_end(alive) -> (dead)`
+  let life (n : String) (rest : S) : S :=
+    .var ("alive" ++ n) (alive (v ("k" ++ n))) (.assign (loc ("alive" ++ n))
+      (.call { callee := .fn "life_begin" } [] [] ["k" ++ n] []) rest)
+  let ended (n : String) (rest : S) : S :=
+    .var ("u" ++ n) (.tuple []) (.assign (loc ("u" ++ n))
+      (.call { callee := .fn "life_end", indices := [v ("k" ++ n)] } [.val (.move (loc ("alive" ++ n)))] [] ["dead" ++ n] []) rest)
+  let enter (r held : String) (rest : S) (k := "k") (p := "alive") : S :=
+    .enter r { callee := .fn "begin", indices := [v k] } held [.shr (loc p)] [r ++ "_fact"] rest
+  let leave (held : String) (rest : S) (k := "k") (proofs := ["dead"]) (mode := Mode.shr) : S :=
+    .var (held ++ "_out") .bool (.assign (loc (held ++ "_out"))
+      (.call { callee := .fn "begin_exit", indices := [v k] } [of held mode] (proofs.map fun h => .term (v h)) [] []) rest)
+  let hold (held x : String) (rest : S) (exclusive := false) : S := .hold held exclusive (loc x) [] rest
+  let release (held : String) (rest : S) : S := .release held [] rest
+  let done : S := retBool true
+  let case_ (name : String) (body : S) (expect : String) (mode := Mode.shr) (named := true) : TraitCase :=
+    let trait := if mode == .mut then "DuringMut" else "During"
+    { name, sig := { params := [("x", .mut, .bool), ("y", .mut, .bool)], ret := .owned .bool }
+      structs := [aliveDecl], traits := [during trait mode], impls := [flagImpl, impl trait]
+      duringTrait? := if named && mode != .mut then some trait else none
+      duringTraitMut? := if named && mode == .mut then some trait else none
+      fns := [("pair_get", pairGetSig), ("begin", enterOn .bool mode), ("begin_exit", exitOn .bool mode),
+        ("life_begin", { params := [], ret := .owned (alive (v "k")), gives := [("k", .ty nat)], results := 1 }),
+        ("life_end", { params := [("p", .val, alive (v "k"))], generic := [("k", .ty nat)], ret := .owned (.tuple [])
+                       gives := [("over", over (v "k"))] })]
+      body, expect }
+  let one (inside : S → S) : S :=
+    life "" (hold "held" "x" (enter "r" "held" (inside (ended "" (leave "held" (release "held" done))))))
+  let oneMut (exclusive : Bool) : S :=
+    life "" (hold "held" "x" (enter "r" "held" (ended "" (leave "held" (release "held" done) (mode := .mut)))) exclusive)
+  [ case_ "a place is lent for a key" (one id) "ok",
+    case_ "two places are lent for one key"
+      (life "" (hold "held" "x" (hold "held2" "y" (enter "r" "held" (enter "r2" "held2" (ended ""
+        (leave "held2" (leave "held" (release "held2" (release "held" done)))))))))) "ok",
+    case_ "one place is lent twice for one key"
+      (life "" (hold "held" "x" (hold "held2" "x" (enter "r" "held" (enter "r2" "held2" (ended ""
+        (leave "held2" (leave "held" (release "held2" (release "held" done)))))))))) "ok",
+    case_ "a place is released while its key is in force"
+      (life "" (hold "held" "x" (enter "r" "held" (release "held" (ended "" done))))) "core.check.enter.pinned",
+    case_ "a place is released with no exit after its key is over"
+      (life "" (hold "held" "x" (enter "r" "held" (ended "" (release "held" done))))) "core.check.enter.pinned",
+    case_ "a place is exited before its key is over"
+      (life "" (hold "held" "x" (enter "r" "held" (leave "held" (ended "" (release "held" done)))))) "core.check.call",
+    case_ "a place is exited with no proof that its key is over"
+      (life "" (hold "held" "x" (enter "r" "held" (ended "" (leave "held" (release "held" done) (proofs := [])))))) "core.check.call",
+    case_ "a place is exited at another key"
+      (life "" (life "2" (hold "held" "x" (enter "r" "held" (ended "2"
+        (leave "held" (release "held" (ended "" done)) (k := "k2") (proofs := ["dead2"]))))))) "core.check.enter.pinned",
+    case_ "a place is exited with the proof of another key"
+      (life "" (life "2" (hold "held" "x" (enter "r" "held" (ended "2"
+        (leave "held" (release "held" (ended "" done)) (proofs := ["dead2"]))))))) "core.check.call",
+    case_ "a place is exited twice for one key"
+      (life "" (hold "held" "x" (enter "r" "held" (ended ""
+        (.var "early" .bool (.assign (loc "early")
+          (.call { callee := .fn "begin_exit", indices := [v "k"] } [.shr (loc "held")] [.term (v "dead")] [] [])
+          (leave "held" (release "held" done)))))))) "core.check.enter.pinned",
+    case_ "a place is lent after its key is over"
+      (life "" (ended "" (hold "held" "x" (enter "r" "held" (leave "held" (release "held" done)))))) "core.check.call",
+    case_ "a place is lent with the permission of another key"
+      (life "" (life "2" (hold "held" "x" (enter "r" "held" (ended "" (leave "held" (release "held" (ended "2" done))))
+        (p := "alive2"))))) "core.check.call",
+    case_ "a hold is entered twice for one key"
+      (one (enter "r2" "held")) "core.check.enter",
+    case_ "the enter of a keyed scope called as a function"
+      (life "" (hold "held" "x" (.var "r" .bool (.assign (loc "r")
+        (.call { callee := .fn "begin", indices := [v "k"] } [.shr (loc "held"), .shr (loc "alive")] [] ["fact"] [])
+        (release "held" (ended "" done)))))) "core.check.enter",
+    case_ "a keyed scope of no language item" (one id) "core.check.enter" (named := false),
+    case_ "a place is lent exclusively for a key" (oneMut true) "ok" .mut,
+    case_ "a place is lent exclusively for a key through a shared hold" (oneMut false) "core.check.enter" .mut,
+    case_ "a place lent exclusively for a key is read"
+      (life "" (hold "held" "x" (enter "r" "held" (.var "seen" .bool (.assign (loc "seen") (.use (.copy (loc "held")))
+        (ended "" (leave "held" (release "held" done) (mode := .mut)))))) true)) "core.check.hold" .mut ]
 
 /-- Even an unused external entry is checked before erasure. -/
 def foreignCases : List TraitCase :=
@@ -4958,6 +5060,7 @@ def programs (base : Program) : List (String × Program) :=
   scopeCases.map (fun t => (s!"scope pins, {t.name}", traitProgram P t)) ++
   signatureNameCases.map (fun t => (s!"signature names, {t.name}", traitProgram P t)) ++
   exclusiveScopeCases.map (fun t => (s!"exclusive scopes, {t.name}", traitProgram P t)) ++
+  keyedScopeCases.map (fun t => (s!"keyed scopes, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   fieldNameCases.map (fun t => (s!"field names, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++

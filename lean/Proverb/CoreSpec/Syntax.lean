@@ -372,9 +372,11 @@ inductive Stmt (Tm LT : Type) where
       (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
-  /-- `enter v := f(&x) -> (key, facts..); s`: enters the scope the hold `x`
-  holds (`core.check.enter`). -/
-  | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (facts : List String) (rest : Stmt Tm LT)
+  /-- `enter v := f(&x, arg..) -> (y..); s`: enters the scope the hold `x`
+  holds (`core.check.enter`). `y..` name the logical results of `f`, its key
+  if it gives one, and then its facts. -/
+  | enter (v : String) (f : Target Tm LT) (x : String) (args : List (Arg Tm LT)) (binds : List String)
+      (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter
 (`core.syntax.functions`). Permissions are ordinary parameters (RFC 0080). -/

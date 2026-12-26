@@ -403,7 +403,7 @@ def withinSig : Sg :=
     ret := .owned u32 }
 def withinBody : S :=
   .hold "held" false (loc "x") [] <|
-  .enter "in" { callee := .member "Scope" [T] "enter", evidence := [.bound T 0 []] } "held" "key" [] <| .unpack (loc "in") <|
+  .enter "in" { callee := .member "Scope" [T] "enter", evidence := [.bound T 0 []] } "held" [] ["key"] <| .unpack (loc "in") <|
   .var "out" (.tuple []) <|
   .assign (loc "out") (.call { callee := .member "Scope" [T] "exit", indices := [.var "key"], evidence := [.bound T 0 []] }
     [.shr (loc "held"), .val (.move (.field (loc "in") "1"))] [] [] []) <|

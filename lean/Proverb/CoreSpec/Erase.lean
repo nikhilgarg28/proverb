@@ -3298,10 +3298,10 @@ partial def step : Stmt KTm KTy → LM Unit
     next rest
   | .hold x _ p _ rest => do hold P x p; next rest
   | .holdCall x f as _ _ _ rest => do holdCall P x f as; next rest
-  | .enter v f x _ _ rest => do
+  | .enter v f x args _ rest => do
     let some (params, .owned t) ← enterSig P f | throwE (unsupported "enter requires a runtime result")
     let _ ← liftM (bindLocal P v t)
-    assign P (.loc v) (.call f [if params.head?.any (fun p => p.2.1 == .mut) then .mut (.loc x) else .shr (.loc x)] [] [] [])
+    assign P (.loc v) (.call f ((if params.head?.any (fun p => p.2.1 == .mut) then .mut (.loc x) else .shr (.loc x)) :: args) [] [] [])
     next rest
   -- A checked empty case eliminates an uninhabited value (types.never).
   | .case o _ [] => emit .abort

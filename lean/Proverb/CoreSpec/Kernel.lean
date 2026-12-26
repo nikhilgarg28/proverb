@@ -1579,6 +1579,11 @@ structure Program where
   /-- The trait that is `std`'s language item `scope_mut`: a scope entered
   through an exclusive hold (`core.check.enter`), if the program has it. -/
   scopeTraitMut : Option String := none
+  /-- The traits that are `std`'s language items `during` and `during_mut`:
+  scopes entered for a key that already exists (`core.check.enter.key`), if
+  the program has them. -/
+  duringTrait? : Option String := none
+  duringTraitMut? : Option String := none
   /-- The logical inductive types (RFC 0031), admitted before the
   definitions. -/
   inductives : List ProofKernel.Inductive := []
@@ -4601,10 +4606,10 @@ def TraitDecl.ownEv (t : TraitDecl) (m : String) (evs : List Ev) : List Ev :=
   let own := ((t.members.lookup m).map (·.typeParams)).getD []
   evs.drop (evs.length - (own.map (·.bounds.length)).sum)
 
-/-- The trait `I` is a scope trait: the language item `scope` or
-`scope_mut`. -/
+/-- The trait `I` is a scope trait: the language item `scope`, `scope_mut`,
+`during` or `during_mut`. -/
 def isScopeTrait (P : Program) (I : String) : Bool :=
-  P.scopeTrait == some I || P.scopeTraitMut == some I
+  [P.scopeTrait, P.scopeTraitMut, P.duringTrait?, P.duringTraitMut?].contains (some I)
 
 /-- The callee is the member `m` of a scope trait: a call of the trait's
 member, or of the function an implementation of it names for `m`
@@ -4613,20 +4618,21 @@ def scopeMember (P : Program) (m : String) : Callee KTm KTy → Bool
   | .member I _ m' _ => isScopeTrait P I && m' == m
   | .fn g => P.impls.any fun i => isScopeTrait P i.trait && i.members.lookup m == some g
 
-/-- For a target of `enter` of a scope trait and the key it gave, the `exit` of the
-same implementation at that key: the member at the same receiver, or the
-function the implementation names, at the same arguments and evidence, the
-key its last logical argument (`core.check.enter.pinned`). -/
-def scopeExitOf (P : Program) (f : Target KTm KTy) (key : KTm) : Option (Target KTm KTy) :=
+/-- For a target of `enter` of a scope trait and the logical results it gave, the
+`exit` of the same implementation: the member at the same receiver, or the
+function the implementation names, at the same arguments and evidence. The
+key is its last logical argument: one that `enter` gave (`Scope`), or was
+called at (`During`) (`core.check.enter.pinned`, `core.check.enter.key`). -/
+def scopeExitOf (P : Program) (f : Target KTm KTy) (keys : List KTm) : Option (Target KTm KTy) :=
   match f.callee with
   | .member I ts "enter" idx =>
     if isScopeTrait P I then
-      some { f with callee := .member I ts "exit" idx, indices := f.indices ++ [key] }
+      some { f with callee := .member I ts "exit" idx, indices := f.indices ++ keys }
     else none
   | .fn g => do
     let i ← P.impls.find? fun i => isScopeTrait P i.trait && i.members.lookup "enter" == some g
     let e ← i.members.lookup "exit"
-    some { f with callee := .fn e, indices := f.indices ++ [key] }
+    some { f with callee := .fn e, indices := f.indices ++ keys }
   | _ => none
 
 /-- A trait member call's receiver and trait arguments meet the bounds of
@@ -5315,7 +5321,7 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => stmtTys s
   | .holdCall _ f args _ _ _ s => targetTys f ++ argsTys args ++ stmtTys s
-  | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
+  | .enter _ f _ args _ s => targetTys f ++ argsTys args ++ stmtTys s
   | .ret o _ => operandTys o
   | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2
@@ -5331,7 +5337,7 @@ partial def stmtNames : Stmt KTm KTy → List String
   | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
   | .release _ xs s => xs ++ stmtNames s
   | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
-  | .enter v _ _ key xs s => v :: key :: xs ++ stmtNames s
+  | .enter v _ _ _ xs s => v :: xs ++ stmtNames s
   | .case _ h arms => h :: arms.flatMap fun a => a.2.1.getD [] ++ stmtNames a.2.2
   | .casePlace _ _ h arms => h :: arms.flatMap fun a => stmtNames a.2
   | .join _ xs ps b s => xs.map (·.var) ++ ps.map (·.1) ++ stmtNames b ++ stmtNames s

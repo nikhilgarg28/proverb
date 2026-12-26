@@ -159,7 +159,7 @@ def rvalNeeds : RVal KTm KTy → List Need
 partial def needs : Stmt KTm KTy → List Need
   | .assign _ r s => rvalNeeds r ++ needs s
   | .holdCall _ f args _ _ _ s => .call f :: args.flatMap argNeeds ++ needs s
-  | .enter _ f _ _ _ s => .call f :: needs s
+  | .enter _ f _ args _ s => .call f :: args.flatMap argNeeds ++ needs s
   | .case o _ arms => operandNeeds o ++ arms.flatMap (needs ·.2.2)
   | .casePlace _ _ _ arms => arms.flatMap (needs ·.2)
   | .selectVal o _ _ _ _ s => operandNeeds o ++ needs s
