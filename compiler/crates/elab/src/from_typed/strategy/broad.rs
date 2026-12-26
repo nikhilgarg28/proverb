@@ -793,7 +793,9 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         let gives = self.host.gives(name).ok()?;
         let st = &mut *self.host.logic.st;
         let (f, args) = mk::spine(st, t);
-        let of = gives.defines().find(|of| of.path == f)?;
+        let of = gives
+            .defines()
+            .find(|of| super::same_definition(st, of.path, f))?;
         of.opens?;
         // a call that gives a function may be applied at once
         let call = apps(st, f, args.get(..of.arity)?);

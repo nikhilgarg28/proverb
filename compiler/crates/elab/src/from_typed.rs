@@ -18,7 +18,7 @@
 //! What this stage does not cover yet is reported, by the source node, as
 //! [`Unsupported`]; nothing is guessed.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use proverb_core::chapter13::lookup::{Named, declared, name_key};
 use proverb_core::layered::{Keyed, LayeredMap, LayeredSet, LayeredVec};
@@ -26,7 +26,7 @@ use proverb_core::proof_kernel::{Certified, CheckedLogicEnv};
 use proverb_core::shared::{SharedTerm, SharedTm};
 use std::fmt;
 use std::mem;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::{Unfound, Why};
@@ -298,8 +298,6 @@ pub struct Env {
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: LayeredMap<String, Interface>,
-    #[serde(skip)]
-    opened: OpenedHelpers,
     /// The logical members that the contracts of each trait's members call,
     /// by the trait's path and the member's name: what an implementation
     /// may write out (`gen.trait.contract.restate`).
@@ -537,12 +535,6 @@ impl Env {
                             .any(|(_, ty)| matches!(d.ty(*ty), t::Ty::Param(x) if *x == w[0].name))
                 })
         })
-    }
-
-    fn memory_record(&self, path: &str) -> bool {
-        self.memory_bound
-            .as_ref()
-            .is_some_and(|(_, _, record)| record == path)
     }
 
     // Derive the dependency from the memory primitive's signature:
@@ -889,18 +881,6 @@ pub struct Interface {
 /// The projection of each member of an [`Interface`] over the interface's
 /// parameters.
 type Projections = Remembered<OnceLock<Vec<OnceLock<c::TmTree>>>>;
-
-/// The generic helpers opened at large types.
-type OpenedHelpers = Remembered<Mutex<HashMap<OpenedHelper, c::TmTree>>>;
-
-/// A logic fn, its generic arguments, and how deep in opened helpers the
-/// call stands.
-#[derive(PartialEq, Eq, Hash)]
-struct OpenedHelper {
-    name: String,
-    args: Vec<c::TmTree>,
-    fuel: usize,
-}
 
 /// What was computed from the value that holds it, kept to be asked for
 /// again. It is no part of that value: a copy, which may be changed, starts
@@ -1437,7 +1417,6 @@ impl Env {
             scope_trait: None,
             scope_trait_mut: None,
             interfaces: LayeredMap::new(),
-            opened: OpenedHelpers::default(),
             contract_calls: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
             trait_bounds: LayeredMap::new(),
@@ -5159,10 +5138,6 @@ pub(crate) fn elaborate_program_over<'b>(
     for (row, d) in p.traits.iter_mut().zip(trait_sources) {
         rows::join(row, d, |path| members.remove(path));
     }
-    if let Some(d) = decls.first() {
-        let extra = semantic_memory(st, env, d.borrow(), base, &p);
-        p.fns.extend(extra);
-    }
     // The primitives first, by name, so the program does not depend on
     // which declaration asked for one first.
     let mut fns = vec![(DROP.to_string(), drop_sig())];
@@ -5172,133 +5147,6 @@ pub(crate) fn elaborate_program_over<'b>(
     Ok((p, origins, logic))
 }
 
-/// Close the carrier and issuer of a memory operation together. The
-/// caller still supplies every index, the linear claim and the proof
-/// of the transition. The concrete Corp instance supplies its laws.
-fn semantic_memory(
-    st: &mut Store,
-    env: &Env,
-    d: &t::TypedDecl,
-    base: &c::Program,
-    p: &c::Program,
-) -> Vec<(String, c::FnSig)> {
-    let Some((owner, associated, _)) = &env.memory_bound else {
-        return vec![];
-    };
-    let mut out = vec![];
-    let tys = Types::new(env, d);
-    for issuer in &p.impls {
-        if &issuer.r#trait != owner || !issuer.type_params.is_empty() || !issuer.indices.is_empty()
-        {
-            continue;
-        }
-        let c::Ty::Named {
-            name,
-            args,
-            indices,
-            ..
-        } = &issuer.ty
-        else {
-            continue;
-        };
-        if !args.is_empty() || !indices.is_empty() {
-            continue;
-        }
-        let Some((_, stake)) = issuer.assoc_tys.iter().find(|(n, _)| n == associated) else {
-            continue;
-        };
-        let Some(charter) = p
-            .impls
-            .iter()
-            .chain(base.impls.iter())
-            .find(|i| i.r#trait == "Charter" && &i.ty == stake)
-        else {
-            continue;
-        };
-        // Only structural substitution is needed, prior to checking the
-        // completed program with all its declarations.
-        let context = c::Program {
-            pointer_width: Some(env.pointer_width),
-            scalar_align: env.scalar_align,
-            structs: p.structs.clone().after(&base.structs),
-            enums: p.enums.clone().after(&base.enums),
-            snaps: p.snaps.clone().after(&base.snaps),
-            traits: p.traits.clone().after(&base.traits),
-            impls: p.impls.clone().after(&base.impls),
-            ..Default::default()
-        };
-        let k = c::kernel::Kernel::new(st, &context);
-        for (path, sig) in p.fns.iter().chain(base.fns.iter()) {
-            if !env.semantic_access.contains(path) {
-                continue;
-            }
-            let Some(at) = sig.type_params.windows(2).position(|w| {
-                w[0].bounds.iter().any(|b| b.r#trait == "Charter")
-                    && w[1].bounds.iter().any(|b| b.r#trait == *owner)
-            }) else {
-                continue;
-            };
-            let (s, corp) = (&sig.type_params[at], &sig.type_params[at + 1]);
-            let types = [
-                (s.name.clone(), stake.clone()),
-                (corp.name.clone(), issuer.ty.clone()),
-            ];
-            let locals = [
-                (c::kernel::dict_name(&s.name, "Charter"), charter.witness),
-                (c::kernel::dict_name(&corp.name, owner), issuer.witness),
-            ];
-            // Corp's Typed supertrait is structural. Resolve the key from
-            // the issuer itself even when the ordinary Corp implementation
-            // has been moved to the higher universe.
-            let mut params = sig.type_params.clone();
-            params[at + 1].bounds.push(c::Bound::new(c::typeid::TYPED));
-            let by = |i: &c::Impl| c::Ev::Impl {
-                name: i.name.clone(),
-                types: vec![],
-                indices: vec![],
-                reqs: vec![],
-            };
-            let mut evs = vec![];
-            for (q, (name, ty)) in params[at..at + 2].iter().zip(&types) {
-                let mut met = vec![];
-                for b in &q.bounds {
-                    met.extend(match b.r#trait.as_str() {
-                        "Charter" => Some(by(charter)),
-                        tr if tr == owner => Some(by(issuer)),
-                        c::typeid::TYPED => Some(c::typeid::structure(ty)),
-                        _ => None,
-                    });
-                }
-                evs.push((name.clone(), met));
-            }
-            let mut closed = k.subst_sig(st, &types, &params, sig, &locals, &evs);
-            closed.type_params.drain(at..at + 2);
-            // Split's premise and join's logical result compare stakes,
-            // so their equality lives at the carrier's own universe.
-            for ty in closed
-                .needs
-                .iter_mut()
-                .map(|n| &mut n.ty)
-                .chain(closed.gives.iter_mut().map(|(_, t)| t))
-            {
-                if let Some(mut term) = trees::prop_of(st, ty) {
-                    tys.specialize_large(&mut term, 16);
-                    if let Some(("Eq", _, args)) = opening::spine(&term)
-                        && let [carrier, lhs, rhs] = args.as_slice()
-                        && env.large(carrier)
-                    {
-                        term = env.eq((*carrier).clone(), (*lhs).clone(), (*rhs).clone());
-                    }
-                    *ty = trees::prop(st, &term);
-                }
-            }
-            out.push((format!("$semantic.{name}.{path}"), closed));
-        }
-    }
-    out
-}
-
-/// An inductive may name itself in its constructors.
 fn inductives_in_order(
     items: Vec<proverb_core::proof_kernel::Inductive>,
 ) -> Vec<proverb_core::proof_kernel::Inductive> {
@@ -8195,8 +8043,12 @@ impl Types<'_> {
     fn ty_params(&self, st: &mut Store, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
         let levels = match &self.d.kind {
             t::DeclKind::Enum(_) => true,
-            t::DeclKind::Struct(_) => self.env.memory_record(self.d.path_of(self.d.path)),
-            t::DeclKind::Fn(f) => f.type_params.iter().all(|q| q.bounds.is_empty()),
+            t::DeclKind::Fn(f) => {
+                self.env
+                    .semantic_access
+                    .contains(self.d.path_of(self.d.path))
+                    || f.type_params.iter().all(|q| q.bounds.is_empty())
+            }
             _ => false,
         };
         ps.iter()
@@ -8208,7 +8060,8 @@ impl Types<'_> {
                     .map(|b| self.bound_on(st, node, b, &p.name, false))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
-                    any_level: levels
+                    any_level: (levels
+                        || (p.logical && matches!(self.d.kind, t::DeclKind::Struct(_))))
                         && self
                             .env
                             .type_levels
@@ -8539,7 +8392,7 @@ impl Types<'_> {
             sig_holes = s.holes.take().unwrap_or_default();
             gives.push((name, ty));
         }
-        let sig = c::FnSig {
+        let mut sig = c::FnSig {
             type_params: self.ty_params(st, node, &f.type_params)?,
             generic,
             params,
@@ -8608,6 +8461,35 @@ impl Types<'_> {
                     help: "Use a logic function if the computation is entirely logical.".into(),
                 }),
             });
+        }
+        let vars: Vec<_> = sig
+            .type_params
+            .iter()
+            .filter(|p| p.any_level)
+            .flat_map(|p| [p.name.clone(), c::kernel::model_name(&p.name)])
+            .enumerate()
+            .map(|(i, n)| {
+                (
+                    n,
+                    proverb_core::proof_kernel::Level::Param { index: i as u32 },
+                )
+            })
+            .collect();
+        if !vars.is_empty() {
+            for ty in sig
+                .generic
+                .iter_mut()
+                .chain(&mut sig.gives)
+                .map(|(_, ty)| ty)
+                .chain(sig.needs.iter_mut().map(|n| &mut n.ty))
+            {
+                if matches!(ty, c::LogicalTy::Ty { .. })
+                    && let Some(mut t) = trees::prop_of(st, ty)
+                {
+                    self.env.field_levels(&mut t, &vars);
+                    *ty = trees::prop(st, &t);
+                }
+            }
         }
         Ok((sig, sig_holes))
     }
@@ -16705,35 +16587,6 @@ impl<'a> Body<'a> {
             .iter()
             .map(|t| self.body_ty(node, *t))
             .collect::<R<Vec<_>>>()?;
-        if self.tys.env.semantic_access.contains(&path)
-            && let Some(at) = types.windows(2).position(|w| {
-                matches!(&w[0], c::Ty::Logical { ty }
-                    if trees::prop_of(self.st, ty).is_some_and(|s| self.tys.env.large(&s)))
-                    && matches!(&w[1], c::Ty::Named { args, indices, .. }
-                        if args.is_empty() && indices.is_empty())
-            })
-            && let c::Ty::Named { name, .. } = &types[at + 1]
-        {
-            let g = format!("$semantic.{name}.{path}");
-            // it is closed at the carrier and the issuer, the evidence of
-            // whose bounds it holds (`semantic_memory`)
-            let mut evidence =
-                (self.tys).call_evidence(self.st, node, callee, None, &types, &[])?;
-            let bounds = self.tys.env.bound_traits.get(&path);
-            let seen = |ps: std::ops::Range<usize>| {
-                let ps = bounds.and_then(|bs| bs.get(ps)).unwrap_or_default();
-                ps.iter().flatten().filter(|tr| *tr != MODEL).count()
-            };
-            evidence.drain(seen(0..at)..seen(0..at + 2));
-            self.define_evidence(&mut evidence);
-            let kept = [&types[..at], &types[at + 2..]].concat();
-            return Ok(c::Target {
-                callee: c::Callee::Fn { g },
-                types: kept,
-                indices,
-                evidence,
-            });
-        }
         // the implementation the call selects, when it is of a trait member
         // and selects one; other calls list what their bounds need
         let member = self.tys.env.members.contains_key(&path);

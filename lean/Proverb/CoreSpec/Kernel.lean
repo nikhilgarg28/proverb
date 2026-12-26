@@ -4289,6 +4289,15 @@ def indexNumeral : KTm → KTm
 def rangeCovers (lo hi n : KTm) : Bool :=
   indexNumeral lo == .nat 0 && indexNumeral hi == indexNumeral n
 
+/-- Instantiate a signature's universes before inserting the caller's terms. -/
+private def substLogical (P : Program) (params : List TyParam) (σ : List (String × KTm))
+    (A : KTy) : KTy :=
+  let us := (params.filter (·.anyLevel)).flatMap fun p =>
+    [p.name, modelName p.name].map fun x => ((σ.lookup x).map P.typeLevel).getD 1
+  match A with
+  | .ty a => .ty ((a.atLevels us).subst σ)
+  | _ => A.subst σ
+
 def logic (P : Program) : Logic KTm KTy where
   var := .var
   hasType L t A := accepted (check P L t A) = true
@@ -4296,7 +4305,7 @@ def logic (P : Program) : Logic KTm KTy where
     match shapeOfTy P fuel T with
     | some s => .snap s
     | none => .none
-  subst σ A := A.subst (typeModelTerms P (image P) σ.types σ.params σ.evidence ++ σ.terms)
+  subst σ A := substLogical P σ.params (typeModelTerms P (image P) σ.types σ.params σ.evidence ++ σ.terms) A
   substTm σ t := t.subst (typeModelTerms P (image P) σ.types σ.params σ.evidence ++ σ.terms)
   annotateEv σ T := P.annotateEv σ.params σ.evidence T
   substEv σ e := (P.substEv σ.types σ.terms σ.evidence σ.params e).getD e
@@ -4662,7 +4671,7 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
     [(x, .var (rename x)), (finalName x, .var (finalName (rename x)))]
   let σ := typeModelTerms P (image P) types params evs ++ indices
   let ty (T : Ty) : Ty := normTy P (P.declTyAt params types evs σ T)
-  let lt (A : KTy) : KTy := A.subst σ
+  let lt := substLogical P params σ
   -- The member's own parameters stay abstract, but their requirements
   -- can refer to Self and to the enclosing trait's parameters and indices.
   let bound (b : Bound) : Bound :=

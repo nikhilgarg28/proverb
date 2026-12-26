@@ -5012,6 +5012,27 @@ impl<'p> Kernel<'p> {
         }
         let mut s = self.type_terms(st, Walk::TOP, types, params, Wanted::All, evs);
         s.extend(indices.iter().cloned());
+        // Instantiate the signature before inserting the caller's terms,
+        // whose level variables refer to a different scope.
+        let mut instantiated;
+        let us = self.argument_levels(st, params, &s);
+        let sig = if us.is_empty() {
+            sig
+        } else {
+            instantiated = sig.clone();
+            for ty in instantiated
+                .generic
+                .iter_mut()
+                .chain(&mut instantiated.gives)
+                .map(|(_, ty)| ty)
+                .chain(instantiated.needs.iter_mut().map(|n| &mut n.ty))
+            {
+                if let super::LogicalTy::Ty { r#type } = ty {
+                    *r#type = super::levels::instantiate(st, *r#type, &us).unwrap_or(*r#type);
+                }
+            }
+            &instantiated
+        };
         // substitution carries evidence (`core.check.evidence`)
         let ty = |st: &mut Store, t: &Ty| self.decl_ty_at(st, params, types, evs, &s, t);
         let mut out = self.map_sig(st, sig, &s, &ty);
@@ -7389,8 +7410,33 @@ impl<'p> Kernel<'p> {
         terms
     }
 
+    fn argument_levels(&self, st: &mut Store, params: &[TyParam], s: &[(String, Tm)]) -> Vec<u32> {
+        let mut us = Vec::new();
+        for p in params.iter().filter(|p| p.any_level) {
+            for name in [p.name.clone(), model_name(&p.name)] {
+                us.push(
+                    s.iter()
+                        .find(|(n, _)| *n == name)
+                        .and_then(|(_, t)| self.type_level(st, *t))
+                        .unwrap_or(1),
+                );
+            }
+        }
+        us
+    }
+
     pub fn subst(&self, st: &mut Store, s: &Inst, a: &LogicalTy) -> LogicalTy {
         let terms = self.terms_of(st, s);
+        if let LogicalTy::Ty { r#type } = a
+            && s.params.iter().any(|p| p.any_level)
+        {
+            let us = self.argument_levels(st, &s.params, &terms);
+            if let Some(t) = super::levels::instantiate(st, *r#type, &us) {
+                return LogicalTy::Ty {
+                    r#type: t.subst(st, &terms),
+                };
+            }
+        }
         a.subst(st, &terms)
     }
 

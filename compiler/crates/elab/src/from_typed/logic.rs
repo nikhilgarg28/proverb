@@ -5945,11 +5945,6 @@ impl Types<'_> {
             _ => path,
         };
         let (ty, args) = match (head, self.member_at_bound(path, value)) {
-            // a definition opened where it is called says its type itself
-            // (`specialized_lambda`)
-            (c::TmTree::LetE { ty, body, .. }, _) if **body == (c::TmTree::Bound { i: 0 }) => {
-                ((**ty).clone(), spine)
-            }
             (_, Some(at_bound)) => at_bound,
             (c::TmTree::Const { levels, .. }, _) if !self.env.function_slots(path).is_empty() => (
                 Self::signature_at(self.env.logic_types.get(path)?.at(symbolic), levels),
@@ -7923,11 +7918,22 @@ impl Types<'_> {
             spine.push((**a).clone());
             head = f;
         }
+        let levels = match head {
+            c::TmTree::Const { levels, .. } => levels.as_slice(),
+            _ => &[],
+        };
+        let at;
+        let value = if levels.is_empty() {
+            value
+        } else {
+            at = Self::signature_at(value, levels);
+            &at
+        };
         spine.reverse();
         if *opaque {
-            let equation = t_::c(
+            let equation = t_::at_levels(
                 &proverb_core::proof_kernel::unfold::equation_name(path),
-                &[],
+                levels.to_vec(),
             );
             if deciding {
                 return Ok(super::opening::one_layer(self.env, head, value, spine));
@@ -8764,226 +8770,6 @@ impl Types<'_> {
         Ok(renamed)
     }
 
-    fn specialized_lambda(
-        ty: &c::TmTree,
-        value: &c::TmTree,
-        args: &[&c::TmTree],
-    ) -> Option<c::TmTree> {
-        use c::TmTree as T;
-        let (ty, value) = super::holes::instantiate_prefix(ty, value, args)?;
-        Some(T::LetE {
-            ty: Arc::new(ty),
-            value: Arc::new(value),
-            body: Arc::new(T::Bound { i: 0 }),
-        })
-    }
-
-    // Specialize the generic prefix only. A semantic record cannot be passed
-    // to a small universe binder. Re-check the specialized lambda at its
-    // specialized signature, retaining every value and proof application.
-    pub(super) fn specialize_large(&self, term: &mut c::TmTree, fuel: usize) {
-        // Closed signatures have nowhere to put proof requests. Only
-        // calls with a caller scope can allocate them or fail doing so.
-        self.specialize_scoped(term, fuel, &mut None)
-            .expect("closed specialization allocates no proof slots");
-    }
-
-    /// [`Self::specialize_large`], where the proofs that an opened helper
-    /// leaves to the search are asked for at `site`. Says whether every
-    /// caller gets this result, also a later one or one with another site:
-    /// no helper had proofs to ask for, or was still without its definition.
-    fn specialize_scoped(
-        &self,
-        term: &mut c::TmTree,
-        fuel: usize,
-        site: &mut Option<(t::NodeId, &mut Scope)>,
-    ) -> R<bool> {
-        use super::opening::spine;
-        use c::TmTree as T;
-        if fuel == 0 {
-            return Ok(true);
-        }
-        // Opening a wrapper may replace a type argument by a record.
-        // Recompute the inner call's levels from that new prefix.
-        if let Some((name, levels, args)) = spine(term) {
-            let path = name
-                .strip_suffix(".rec")
-                .or_else(|| name.strip_suffix(".mk"))
-                .unwrap_or(name);
-            let slots = if path.ends_with(".interface") {
-                self.env.adt_slots(path)
-            } else {
-                self.env.function_slots(name).to_vec()
-            };
-            if !slots.is_empty()
-                && slots
-                    .iter()
-                    .any(|&i| args.get(i).is_some_and(|a| self.env.large(a)))
-            {
-                let mut raised = levels.to_vec();
-                for (u, &i) in raised.iter_mut().zip(&slots) {
-                    if args.get(i).is_some_and(|a| self.env.large(a)) {
-                        *u = 2.into();
-                    }
-                }
-                if name.ends_with(".interface.rec")
-                    && raised.last() != Some(&0.into())
-                    && let Some(T::Lam { body, .. }) =
-                        args.iter().copied().find(|t| matches!(t, T::Lam { .. }))
-                {
-                    *raised.last_mut().unwrap() = self.env.level_of(body);
-                }
-                *term = t_::apps(t_::at_levels(name, raised), args.into_iter().cloned());
-            }
-        }
-        let mut settled = true;
-        if let Some((name, _, args)) = spine(term) {
-            if let Some(base) = name.strip_suffix(".interface.rec")
-                && let Some(iface) = self
-                    .env
-                    .interfaces
-                    .values()
-                    .find(|i| i.name.strip_suffix(".interface") == Some(base))
-                && args.len() >= iface.params.len() + 3
-            {
-                let n = iface.params.len();
-                let mut receiver = args[n + 2].clone();
-                settled &= self.specialize_scoped(&mut receiver, fuel - 1, &mut None)?;
-                if let Some((ctor, _, fields)) = spine(&receiver)
-                    && ctor.strip_suffix(".mk") == Some(iface.name.as_str())
-                    && fields.len() == n + iface.members.len()
-                {
-                    let mut arm = args[n + 1];
-                    for _ in &iface.members {
-                        let T::Lam { body, .. } = arm else {
-                            return Ok(settled);
-                        };
-                        arm = body;
-                    }
-                    if let T::Bound { i } = arm
-                        && (*i as usize) < iface.members.len()
-                    {
-                        *term = t_::apps(
-                            fields[fields.len() - 1 - *i as usize].clone(),
-                            args[n + 3..].iter().copied().cloned(),
-                        );
-                        return Ok(self.specialize_scoped(term, fuel - 1, site)? && settled);
-                    }
-                }
-            }
-            if self.env.function_slots(name).is_empty()
-                && args.iter().any(|a| self.env.large(a))
-                && self.env.logic_generics.contains_key(name)
-            {
-                let n = self.own_generic_vars(name).len();
-                if n > 0 && args.len() >= n && args[..n].iter().any(|a| self.env.large(a)) {
-                    match self.opened(name, &args[..n], fuel, site)? {
-                        Opened::Kept { settled: always } => settled &= always,
-                        Opened::At {
-                            helper,
-                            settled: always,
-                        } => {
-                            settled &= always;
-                            let mut rest: Vec<_> = args[n..].iter().copied().cloned().collect();
-                            for a in &mut rest {
-                                settled &= self.specialize_scoped(a, fuel - 1, site)?;
-                            }
-                            *term = t_::apps(helper, rest);
-                            return Ok(settled);
-                        }
-                    }
-                }
-            }
-        }
-        // The generic body was lowered with a small carrier. When it
-        // becomes a semantic record, equality and its eliminator must
-        // use the carrier's new universe. Leave the motive level alone.
-        if let T::App { f, a } = term
-            && let T::Const { name, levels } = Arc::make_mut(f)
-            && matches!(
-                (name.as_str(), levels.as_slice()),
-                (
-                    "Eq" | "Eq.refl",
-                    [proverb_core::proof_kernel::Level::Num(1)]
-                ) | ("Eq.rec", [_, proverb_core::proof_kernel::Level::Num(1)])
-            )
-            && self.env.large(a)
-        {
-            *levels.last_mut().unwrap() = 2.into();
-        }
-        match term {
-            T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
-                settled &= self.specialize_scoped(Arc::make_mut(f), fuel, site)?;
-                settled &= self.specialize_scoped(Arc::make_mut(a), fuel, site)?;
-            }
-            T::LetE { ty, value, body } => {
-                settled &= self.specialize_scoped(Arc::make_mut(ty), fuel, site)?;
-                settled &= self.specialize_scoped(Arc::make_mut(value), fuel, site)?;
-                settled &= self.specialize_scoped(Arc::make_mut(body), fuel, site)?;
-            }
-            _ => {}
-        }
-        Ok(settled)
-    }
-
-    /// The generic helper `name` opened at `args`, its generic prefix, of
-    /// which one is large, and specialized with one less than `fuel`. The
-    /// definitions of a corporation open the same few helpers at the same
-    /// arguments many times over, so what every caller gets is kept.
-    fn opened(
-        &self,
-        name: &str,
-        args: &[&c::TmTree],
-        fuel: usize,
-        site: &mut Option<(t::NodeId, &mut Scope)>,
-    ) -> R<Opened> {
-        let Some(def) = self.definition(name) else {
-            return Ok(Opened::Kept { settled: false });
-        };
-        if def.elided || def.opaque || def.recursive || def.fuel.is_some() {
-            return Ok(Opened::Kept { settled: true });
-        }
-        if !def.holes.is_empty() {
-            let Some((node, scope)) = site else {
-                return Ok(Opened::Kept { settled: false });
-            };
-            // Opening a wrapper can expose another helper whose generic
-            // carrier was small at its definition. Rebind its proof
-            // requests in the same caller as the wrapper.
-            let fresh = Self::fresh_proof_slots(*node, scope, &def.holes)?;
-            let (ty, value) = (def.ty.renumber(&fresh), def.value.renumber(&fresh));
-            let Some(mut helper) = Self::specialized_lambda(&ty, &value, args) else {
-                return Ok(Opened::Kept { settled: false });
-            };
-            self.specialize_scoped(&mut helper, fuel - 1, site)?;
-            return Ok(Opened::At {
-                helper,
-                settled: false,
-            });
-        }
-        let key = super::OpenedHelper {
-            name: name.to_string(),
-            args: args.iter().copied().cloned().collect(),
-            fuel,
-        };
-        let known = self.env.opened.0.lock().unwrap().get(&key).cloned();
-        if let Some(helper) = known {
-            return Ok(Opened::At {
-                helper,
-                settled: true,
-            });
-        }
-        let Some(mut helper) = Self::specialized_lambda(&def.ty, &def.value, args) else {
-            return Ok(Opened::Kept { settled: true });
-        };
-        let settled = self.specialize_scoped(&mut helper, fuel - 1, site)?;
-        if settled {
-            let mut opened = self.env.opened.0.lock().unwrap();
-            opened.insert(key, helper.clone());
-        }
-        Ok(Opened::At { helper, settled })
-    }
-
     /// Substitute the callee's universe arguments before substituting
     /// terms. Levels in the actual terms belong to the caller.
     fn signature_at(ty: &c::TmTree, args: &[proverb_core::proof_kernel::Level]) -> c::TmTree {
@@ -9287,7 +9073,7 @@ impl Types<'_> {
         let f = if self.env.funext_fn.as_deref() == Some(path)
             && let [a, b, ..] = args.as_slice()
         {
-            t_::at_levels("funext", [self.env.level_of(a), self.env.level_of(b)])
+            t_::at_levels("funext", [self.scoped_level(a), self.scoped_level(b)])
         } else {
             self.logical_constant(path, &args)
         };
@@ -9303,47 +9089,9 @@ impl Types<'_> {
             ));
         }
         if needs.is_empty() {
-            // the arguments of the call may be what finds a type argument
-            let large = self.env.function_slots(path).is_empty()
-                && args[..generic.len()].iter().any(|a| self.env.large(a));
-            let mut call = if large {
-                let Some(def) = self.definition(path) else {
-                    return unsupported(e.node, "a semantic specialization before its definition");
-                };
-                if !def.holes.is_empty()
-                    && !def.elided
-                    && !def.opaque
-                    && !def.recursive
-                    && def.fuel.is_none()
-                {
-                    // Only a call site has a scope in which to register the
-                    // callee's proof obligations. Keep the complete body and
-                    // signature for the kernel, including every proof argument.
-                    let n = self.own_generic_vars(path).len();
-                    if n == 0 || n > args.len() {
-                        return unsupported(e.node, "an incomplete semantic generic prefix");
-                    }
-                    let renamed = Self::fresh_proof_slots(e.node, s, &def.holes)?;
-                    let prefix: Vec<_> = args[..n].iter().collect();
-                    let Some(lambda) = Self::specialized_lambda(
-                        &def.ty.renumber(&renamed),
-                        &def.value.renumber(&renamed),
-                        &prefix,
-                    ) else {
-                        return unsupported(
-                            e.node,
-                            "a semantic helper without its generic binders",
-                        );
-                    };
-                    Self::call_at(lambda, args.into_iter().skip(n).collect(), result)
-                } else {
-                    Self::call_at(f, args, result)
-                }
-            } else {
-                Self::call_at(f, args, result)
-            };
-            if large {
-                self.specialize_scoped(&mut call, 16, &mut Some((e.node, s)))?;
+            let mut call = Self::call_at(f, args, result);
+            if self.env.funext_fn.as_deref() == Some(path) {
+                self.env.field_levels(&mut call, &self.level_binders());
             }
             return Ok(call);
         }
@@ -11268,7 +11016,11 @@ impl Types<'_> {
         // Over the generic binders: each part closed over all of them at
         // once, and a binder's domain over those before it.
         let mut names: Vec<String> = binders.iter().map(|(x, _)| x.clone()).collect();
-        let close = |t: c::TmTree, names: &[String], construct| {
+        let vars = self.level_binders();
+        let close = |mut t: c::TmTree, names: &[String], construct| {
+            if !vars.is_empty() {
+                self.env.field_levels(&mut t, &vars);
+            }
             super::binding::under(t, names)
                 .ok_or(())
                 .or_else(|_| unsupported(node, construct))
@@ -12106,7 +11858,12 @@ impl super::LogicalAdt {
                 .strip_suffix(".model")
                 .and_then(|owner| env.type_levels.get(owner))
         {
-            for (i, (x, _)) in sig.params.iter().filter(|(_, m)| *m).enumerate() {
+            for (i, (x, _)) in sig
+                .params
+                .iter()
+                .filter(|(x, m)| *m && !sig.fixed_model_params.contains(x))
+                .enumerate()
+            {
                 for (j, n) in [x.clone(), k::model_name(x)].iter().enumerate() {
                     if self.params.contains(n) {
                         levels.push(proverb_core::proof_kernel::Level::param((2 * i + j) as u32));
@@ -12180,15 +11937,6 @@ fn declarable_models(models: &[&super::LogicalAdt], omitted: &BTreeSet<String>) 
     pending.into_iter().map(|n| n == 0).collect()
 }
 
-/// What [`Types::opened`] makes of a call of a generic helper. `settled`
-/// is as in [`Types::specialize_scoped`].
-enum Opened {
-    /// The call names the helper as before.
-    Kept { settled: bool },
-    /// The helper's body at its generic arguments, specialized.
-    At { helper: c::TmTree, settled: bool },
-}
-
 impl super::Env {
     pub(super) fn function_slots(&self, path: &str) -> &[usize] {
         self.type_levels
@@ -12200,7 +11948,6 @@ impl super::Env {
     /// level parameters. A constant parameter has no level argument.
     pub(super) fn adt_slots(&self, path: &str) -> Vec<usize> {
         if let Some(owner) = path.strip_suffix(".model")
-            && (self.enums.contains_key(owner) || self.memory_record(owner))
             && let Some(model) = self.models.get(owner)
             && let Some(sig) = self.type_levels.get(owner)
         {
@@ -12211,7 +11958,10 @@ impl super::Env {
                 .filter_map(|(j, n)| {
                     sig.params
                         .iter()
-                        .any(|(x, m)| *m && (n == x || n == &k::model_name(x)))
+                        .any(|(x, m)| {
+                            *m && !sig.fixed_model_params.contains(x)
+                                && (n == x || n == &k::model_name(x))
+                        })
                         .then_some(j)
                 })
                 .collect();
@@ -12291,10 +12041,19 @@ impl super::Env {
                         .strip_suffix(".rec")
                         .or_else(|| name.strip_suffix(".mk"))
                         .unwrap_or(name);
+                    if name == "Eq.rec"
+                        && let (Some(carrier), Some(level)) = (args.last(), levels.last_mut())
+                    {
+                        *level = self.level_under(carrier, vars);
+                    }
                     let slots = if name == "Eq" || name == "Eq.refl" {
                         vec![0]
                     } else {
-                        self.adt_slots(path)
+                        if !self.function_slots(name).is_empty() {
+                            self.function_slots(name).to_vec()
+                        } else {
+                            self.adt_slots(path)
+                        }
                     };
                     if !slots.is_empty() {
                         args.reverse();
@@ -13223,73 +12982,9 @@ mod model_tests {
 }
 
 #[cfg(test)]
-mod specialization_tests {
+mod proof_slot_tests {
     use super::super::holes;
     use super::*;
-
-    #[test]
-    fn a_wrapper_specializes_its_nested_proof_at_the_larger_carrier() {
-        use super::super::{Env, LogicDef, tests::logical_adt};
-        use c::tree::{app, bound, c, lam, pi, var};
-        let d = logical_adt(false);
-        let mut env = Env::empty(64);
-        env.large_types.insert("Stake".into());
-        let request = 0;
-        for name in ["inner", "wrapper"] {
-            env.logic_generics.insert(
-                name.into(),
-                vec![super::super::LogicGeneric {
-                    name: "T".into(),
-                    r#const: false,
-                    bounds: vec![],
-                }],
-            );
-            let (body, requests) = if name == "inner" {
-                (
-                    c::TmTree::Hole { id: request },
-                    vec![holes::Hole {
-                        id: request,
-                        node: t::NodeId(1),
-                        callee: name.into(),
-                    }],
-                )
-            } else {
-                (app(c("inner", &[]), bound(0)), vec![])
-            };
-            env.logic_fns.insert(
-                name.into(),
-                LogicDef {
-                    ty: pi(var("type"), var("proposition")).into(),
-                    value: lam(var("type"), body).into(),
-                    holes: requests,
-                    proof_sites: None,
-                    adapter: None,
-                    derived: None,
-                    marked: None,
-                    fuel: None,
-                    elided: false,
-                    opaque: false,
-                    constant: false,
-                    parameters: vec!["T".into()],
-                    recursive: false,
-                    level: 1,
-                    signature: vec![],
-                },
-            );
-        }
-        let tys = Types::new(&env, &d);
-        let mut scope = Scope::new(&[], &[], &[]);
-        scope.holes = Some(vec![]);
-        for i in 0..2 {
-            let node = t::NodeId(20 + i);
-            let mut call = app(c("wrapper", &[]), c("Stake", &[]));
-            tys.specialize_scoped(&mut call, 16, &mut Some((node, &mut scope)))
-                .unwrap();
-            let slot = &scope.holes.as_ref().unwrap()[i as usize];
-            assert_eq!((slot.id, slot.node), (i, node));
-            assert!(!call.constants().contains("inner"));
-        }
-    }
 
     #[test]
     fn opening_twice_separates_requests_and_preserves_proof_modes() {
@@ -13314,24 +13009,6 @@ mod specialization_tests {
         }
         let mut body = Scope::in_body(&[], &[], holes::LIMIT);
         assert!(Types::fresh_proof_slots(t::NodeId(2), &mut body, &requests).is_err());
-    }
-
-    #[test]
-    fn specialization_keeps_the_signature_and_open_proof_under_the_value_binder() {
-        use c::tree::{bound, lam, pi, var};
-        let ty = pi(var("type"), pi(bound(0), bound(1)));
-        let hole = c::TmTree::Hole { id: 17 };
-        let value = lam(var("type"), lam(bound(0), hole.clone()));
-        let arg = var("stake");
-        assert_eq!(
-            Types::specialized_lambda(&ty, &value, &[&arg]),
-            Some(c::TmTree::LetE {
-                ty: Arc::new(pi(arg.clone(), arg.clone())),
-                value: Arc::new(lam(arg.clone(), hole)),
-                body: Arc::new(bound(0)),
-            })
-        );
-        assert!(Types::specialized_lambda(&ty, &value, &[&arg, &arg, &arg]).is_none());
     }
 }
 

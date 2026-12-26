@@ -23,9 +23,6 @@ pub(super) struct Rows {
     pub restated: Option<Restated>,
     pub inductives: Vec<Inductive>,
     pub bound: Vec<(String, c::BoundDecl)>,
-    /// Whether it and the rest of its program make such instances together:
-    /// those are rows of no declaration ([`semantic_memory`]).
-    pub shared: bool,
     pub origins: Vec<FnOrigins>,
     /// the primitive operations that its body calls
     pub prims: BTreeMap<String, c::FnSig>,
@@ -169,10 +166,6 @@ impl Rows {
             }
             Elaborated::Nothing => {}
         }
-        rows.shared = env.semantic_access.contains(path)
-            || rows.r#impl.as_ref().is_some_and(|(_, i)| {
-                i.r#trait == "Charter" || env.memory_interface() == Some(&i.r#trait)
-            });
         Ok(rows)
     }
 }

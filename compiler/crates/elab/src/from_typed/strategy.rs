@@ -933,14 +933,19 @@ impl Host<'_, '_> {
     fn opened(&mut self, l: &Context, of: Defines, t: Tm) -> Option<Equation> {
         let Defines { path, arity, opens } = of;
         let (f, args) = mk::spine(self.logic.st, t);
-        if f != path || args.len() != arity || !closed(self.logic.st, t) || !self.logic.covers(l, t)
+        if !same_definition(self.logic.st, f, path)
+            || args.len() != arity
+            || !closed(self.logic.st, t)
+            || !self.logic.covers(l, t)
         {
             return None;
         }
         let at = self.logic.at(l, t)?;
         let (right, proof) = match opens? {
             Opening::Body { value, recursive } => {
-                let layer = self.logic.layer(path, value, &args);
+                let (_, us, _) = spine(self.logic.st, f)?;
+                let value = c::instantiate_levels(self.logic.st, value, &us)?;
+                let layer = self.logic.layer(f, value, &args);
                 if recursive && !layer.taken {
                     return None;
                 }
@@ -1058,7 +1063,9 @@ impl Host<'_, '_> {
                 let may = match &**gives {
                     Gives::Definition(..) => {
                         let (f, args) = mk::spine(logic.st, t);
-                        (gives.defines()).any(|of| f == of.path && args.len() == of.arity)
+                        (gives.defines()).any(|of| {
+                            same_definition(logic.st, f, of.path) && args.len() == of.arity
+                        })
                     }
                     Gives::Lemma(rule) => rule.states.is_some_and(|(_, left, _)| {
                         logic.matches(left, t, &rule.binders, false, &mut vec![])
@@ -1118,7 +1125,10 @@ impl Host<'_, '_> {
             goal = self.rewritten(goal, e, r);
             // the fn's decider at the arguments, or the fn at the decider's
             let (f, args) = mk::spine(self.logic.st, e.left);
-            for of in self.gives(*name)?.defines().filter(|of| of.path != f) {
+            for of in self.gives(*name)?.defines() {
+                if same_definition(self.logic.st, f, of.path) {
+                    continue;
+                }
                 let l = self.goals[goal.0].l.clone();
                 let call = apps(self.logic.st, of.path, &args);
                 if let Some(e) = self.opened(&l, of, call) {
@@ -1720,4 +1730,11 @@ impl Host<'_, '_> {
         self.proofs.push(found);
         Ok(self.made(m, "Proof.mk", vec![], self.proofs.len() - 1))
     }
+}
+
+/// A strategy names a declaration. Each call supplies its own levels.
+fn same_definition(st: &proverb_store::terms::Store, a: Tm, b: Tm) -> bool {
+    a == b
+        || matches!((st.tm_view(a),st.tm_view(b)),
+        (View::Const {name:x,..},View::Const {name:y,..}) if x==y)
 }

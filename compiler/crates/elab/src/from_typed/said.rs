@@ -135,7 +135,6 @@ said! {
         scope_trait_mut,
         bound,
         exists,
-        opened,
     }
 }
 
@@ -181,10 +180,6 @@ impl Env {
                 });
             }
             out
-        }
-        // Any of them may be a helper that was opened, or be named in one.
-        if !names.is_empty() {
-            self.opened = OpenedHelpers::default();
         }
         let mut structs = HashSet::new();
         let mut enums = HashSet::new();

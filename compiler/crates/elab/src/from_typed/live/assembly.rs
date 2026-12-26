@@ -789,7 +789,7 @@ impl Snapshot {
             if let Some(entry) = self.items.get(key) {
                 let rows = entry.rows(&self.env, *key);
                 rows.unfilled.is_empty().then_some(())?;
-                (rows.bound.is_empty() && !rows.shared).then_some(())?;
+                (rows.bound.is_empty()).then_some(())?;
                 changes.leave(rows);
             }
         }
@@ -871,7 +871,6 @@ impl Snapshot {
             };
             let mut rows = entry.rows(&self.env, *key);
             if !rows.bound.is_empty()
-                || rows.shared
                 || !rows.unfilled.definitions.is_empty()
                 || rows.unfilled.decider.is_some()
                 || rows.unfilled.proposition.is_some()
@@ -924,7 +923,7 @@ impl Snapshot {
                 rows.fns.clear();
                 rows.unfilled.signature.clear();
             }
-            if !rows.unfilled.is_empty() || !rows.bound.is_empty() || rows.shared {
+            if !rows.unfilled.is_empty() || !rows.bound.is_empty() {
                 return None;
             }
             // A decider can call it, and may not come to use `classical!`:

@@ -9,6 +9,8 @@ use t::{DeclKind as D, Ty};
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Signature {
     pub params: Vec<(String, bool)>,
+    #[serde(default)]
+    pub fixed_model_params: BTreeSet<String>,
     /// Type arguments of a directly polymorphic logical function, in
     /// declaration order. Separate from the source marks: functions with
     /// dictionaries or contracts still use the older calling convention.
@@ -57,6 +59,14 @@ fn initial(d: &t::TypedDecl) -> Signature {
                 .iter()
                 .filter(|a| a.logical)
                 .map(|a| a.name.clone()),
+        );
+    }
+    if let D::Struct(s) = &d.kind {
+        sig.fixed_model_params.extend(
+            s.type_params
+                .iter()
+                .filter(|p| !p.logical)
+                .map(|p| p.name.clone()),
         );
     }
     let all = matches!(d.kind, D::Struct(_) | D::Enum(_) | D::Prop(_));
@@ -254,7 +264,7 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
         let D::LogicFn(f) = &d.kind else { continue };
         let path = d.path_of(d.path);
         if owner.contains_key(path)
-            || d.lang.is_some()
+            || (d.lang.is_some() && f.attrs.lang.as_deref() != Some("funext"))
             || f.type_params.is_empty()
             || !f.wheres.is_empty()
             || !f
@@ -268,7 +278,7 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
                 .iter()
                 .all(|q| q.logical && q.bounds.is_empty() && !q.r#const)
             || !f.params.iter().all(|p| parametric(d, p.ty))
-            || !parametric(d, f.ret)
+            || (!parametric(d, f.ret) && f.attrs.lang.as_deref() != Some("funext"))
         {
             continue;
         }
@@ -739,10 +749,18 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
             || !f.wheres.is_empty()
             || !f.needs.is_empty()
             || !f.gives.is_empty()
-            || !matches!(d.ty(f.ret), Ty::Proof(_) | Ty::Prop)
-            || f.params
-                .iter()
-                .any(|p| !matches!(d.ty(p.ty), Ty::Param(_) | Ty::Assoc { .. } | Ty::Proof(_)))
+            || !matches!(d.ty(f.ret), Ty::Proof(_) | Ty::Prop | Ty::Snap(_))
+            || f.params.iter().any(|p| match d.ty(p.ty) {
+                Ty::Param(_)
+                | Ty::Assoc { .. }
+                | Ty::Proof(_)
+                | Ty::Bool
+                | Ty::Nat
+                | Ty::Arrow { .. }
+                | Ty::Snap(_) => false,
+                Ty::Adt { args, .. } => args.iter().any(|a| !matches!(d.ty(*a), Ty::Snap(_))),
+                _ => true,
+            })
         {
             continue;
         }

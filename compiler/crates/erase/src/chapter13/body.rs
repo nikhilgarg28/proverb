@@ -2693,11 +2693,6 @@ impl Fx<'_, '_> {
         params: &[Param],
         result: TypeId,
     ) -> Result<Option<StmtId>> {
-        // the copy that is closed over a memory's owner is the same function
-        let name = name
-            .strip_prefix("$semantic.")
-            .and_then(|closed| closed.split_once('.'))
-            .map_or(name, |(_, function)| function);
         let exclusive = match name {
             "foundation::corp::range_slice" => false,
             "foundation::corp::range_slice_mut" => true,

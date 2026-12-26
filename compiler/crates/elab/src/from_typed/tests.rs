@@ -3995,7 +3995,7 @@ fn explicit_usize_bounds_are_checked_before_specialization() {
 }
 
 #[test]
-fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
+fn memory_operations_are_selected_by_the_memory_item() {
     let mut b = B::default();
     let u = b.u32();
     let x = b.local("x", u);
@@ -4009,157 +4009,9 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     };
     f.body = None;
     f.attrs.lang = Some("mem.store".into());
-    let mut e = env(std::slice::from_ref(&d));
+    let e = env(std::slice::from_ref(&d));
     assert!(e.semantic_access.contains(path));
-    e.memory_bound = Some(("lib::Corp".into(), "Stake".into(), "lib::Holding".into()));
-    e.large_types.insert("Record".into());
-    let st = &mut c::new_store();
-    let stake = c::Ty::Logical {
-        ty: trees::prop(st, &c::tree::c("Record", &[])),
-    };
-    let issuer = c::Ty::Named {
-        name: "lib::Ledger".into(),
-        args: vec![],
-        indices: vec![],
-        evidence: Default::default(),
-    };
-    let mut imp = |ty, tr: &str, assoc_tys| c::Impl {
-        name: format!("impl {tr}"),
-        type_params: vec![],
-        indices: vec![],
-        ty,
-        r#trait: tr.into(),
-        witness: c::tree::id(st, &c::tree::var("witness")),
-        args: vec![],
-        trait_indices: vec![],
-        assoc_tys,
-        assoc_evidence: vec![],
-        assoc_binders: vec![],
-        members: vec![],
-        member_evidence: vec![],
-        supers: vec![],
-    };
-    let mut p = c::Program::default();
-    p.impls.push(imp(
-        issuer.clone(),
-        "lib::Corp",
-        vec![("Stake".into(), stake.clone())],
-    ));
-    let charter = imp(stake.clone(), "Charter", vec![]);
-    let mut sig = drop_sig();
-    sig.intrinsic = Some(c::Intrinsic::Mem {
-        op: c::MemOp::Store,
-    });
-    for (name, bound) in [("S", "Charter"), ("K", "lib::Corp")] {
-        let mut q = sig.type_params[0].clone();
-        q.name = name.into();
-        q.bounds.push(c::Bound::new(bound));
-        sig.type_params.push(q);
-    }
-    let index = c::tree::id(st, &c::tree::var("x"));
-    let holding = |name: &str, args| c::Ty::Named {
-        name: name.into(),
-        args,
-        indices: vec![index],
-        evidence: Default::default(),
-    };
-    sig.ret = c::FnResult::Owned {
-        ty: holding(
-            "lib::Holding",
-            vec![
-                c::Ty::Param { name: "S".into() },
-                c::Ty::Param { name: "K".into() },
-            ],
-        ),
-    };
-    sig.needs.push(c::NeedsParam {
-        name: "proof".into(),
-        ty: trees::prop(st, &c::tree::var("S")),
-    });
-    let key = c::tree::var("K::Typed");
-    sig.needs.push(c::NeedsParam {
-        name: "identity".into(),
-        ty: trees::prop(st, &key),
-    });
-    let mut base = c::prelude().clone();
-    base.fns.push((path.into(), sig));
-    assert!(semantic_memory(st, &e, &d, &base, &p).is_empty());
-    p.impls.push(charter);
-    let instances = semantic_memory(st, &e, &d, &base, &p);
-    let [(name, sig)] = instances.as_slice() else {
-        panic!("one instance")
-    };
-    assert_eq!(name, "$semantic.lib::Ledger.lib::store_at");
-    assert_eq!(sig.type_params.len(), 1);
-    assert_eq!(sig.needs.len(), 2);
-    let identity = trees::prop_of(st, &sig.needs[1].ty).unwrap();
-    assert!(matches!(
-        opening::spine(&identity),
-        Some(("Typed.interface.mk", _, _))
-    ));
-    assert_eq!(
-        trees::prop_of(st, &sig.needs[0].ty),
-        Some(c::tree::c("Record", &[]))
-    );
-    assert_eq!(
-        sig.ret,
-        c::FnResult::Owned {
-            ty: holding("lib::Holding", vec![stake, issuer])
-        }
-    );
 }
-
-#[test]
-fn specialized_projection_selects_only_the_matching_issuer_interface() {
-    use c::tree::{apps, bound, c, lam, var};
-    let d = logical_adt(false);
-    let mut env = Env::empty(64);
-    let ty = var("field_type");
-    env.interfaces.insert(
-        "Corp".into(),
-        Interface {
-            name: "Corp.interface".into(),
-            params: vec!["Stake".into()],
-            members: vec![("books".into(), ty.clone()), ("born".into(), ty.clone())],
-            wheres: vec![],
-            supers: vec![],
-            families: BTreeMap::new(),
-            projections: Default::default(),
-            assocs: vec![],
-            defaults: BTreeMap::new(),
-            laws: BTreeSet::new(),
-        },
-    );
-    let tys = Types::new(&env, &d);
-    for (ctor, matches) in [
-        ("Corp.interface.mk", true),
-        ("Other.Corp.interface.mk", false),
-        ("Other.interface.mk", false),
-    ] {
-        let receiver = apps(c(ctor, &[]), [var("Stake"), var("books"), var("born")]);
-        let mut term = apps(
-            c("Corp.interface.rec", &[2]),
-            [
-                var("Stake"),
-                var("motive"),
-                lam(ty.clone(), lam(ty.clone(), bound(1))),
-                receiver,
-                var("view"),
-            ],
-        );
-        let before = term.clone();
-        tys.specialize_large(&mut term, 16);
-        assert_eq!(
-            term,
-            if matches {
-                apps(var("books"), [var("view")])
-            } else {
-                before
-            }
-        );
-    }
-}
-
 #[test]
 fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
     use c::tree::{app, apps, bound, c, pi, var};
@@ -4207,31 +4059,11 @@ fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
     }
 }
 
-/// A session edits a helper: what it was when it was opened is forgotten.
 #[test]
-fn a_withdrawn_declaration_takes_the_opened_helpers_with_it() {
-    let mut env = Env::empty(64);
-    let key = || OpenedHelper {
-        name: "helper".into(),
-        args: vec![c::tree::c("Stake", &[])],
-        fuel: 16,
-    };
-    let opened = |env: &Env| env.opened.0.lock().unwrap().contains_key(&key());
-    let helper = c::tree::c("Nat", &[]);
-    env.opened.0.lock().unwrap().insert(key(), helper);
-    env.withdraw(&[]);
-    assert!(opened(&env));
-    env.withdraw(&["helper".into()]);
-    assert!(!opened(&env));
-}
-
-#[test]
-fn semantic_equality_specializes_only_the_carrier_level() {
+fn equality_takes_the_level_of_its_carrier() {
     use c::tree::{app, c};
-    let d = logical_adt(false);
     let mut env = Env::empty(64);
     env.large_types.insert("Stake".into());
-    let tys = Types::new(&env, &d);
     for (name, levels, raised) in [
         ("Eq", vec![1], vec![2]),
         ("Eq.refl", vec![1], vec![2]),
@@ -4241,7 +4073,7 @@ fn semantic_equality_specializes_only_the_carrier_level() {
     ] {
         for carrier in ["Stake", "Nat"] {
             let mut term = app(c(name, &levels), c(carrier, &[]));
-            tys.specialize_large(&mut term, 16);
+            env.field_levels(&mut term, &[]);
             let expected = if carrier == "Stake" { &raised } else { &levels };
             assert_eq!(term, app(c(name, expected), c(carrier, &[])));
         }
@@ -4610,4 +4442,35 @@ fn a_holding_has_one_model_with_a_level_for_its_stake_but_none_for_its_issuer() 
     assert_eq!(levels, &[Level::param(1)]);
     assert_eq!(args.len(), 2);
     assert_eq!(env.level_of(&term), Level::Num(1));
+}
+
+#[test]
+fn nested_calls_take_their_levels_from_their_own_arguments() {
+    use c::tree::{app, apps, at_levels, c, var};
+    use proverb_core::proof_kernel::Level;
+    let mut env = Env::empty(64);
+    env.type_levels.insert(
+        "wrap".into(),
+        type_levels::Signature {
+            function_slots: vec![1, 0],
+            ..Default::default()
+        },
+    );
+    let stake = var("S");
+    let ordinary = c("Nat", &[]);
+    let proof = app(c("Eq.refl", &[1]), stake.clone());
+    let mut call = apps(c("wrap", &[1, 1]), [stake.clone(), ordinary.clone(), proof]);
+    let u = Level::param(3);
+    env.field_levels(&mut call, &[("S".into(), u.clone())]);
+    assert_eq!(
+        call,
+        apps(
+            at_levels("wrap", [1.into(), u.clone()]),
+            [
+                stake.clone(),
+                ordinary,
+                app(at_levels("Eq.refl", [u]), stake)
+            ]
+        )
+    );
 }
