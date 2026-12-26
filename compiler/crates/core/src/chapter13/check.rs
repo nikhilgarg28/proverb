@@ -9169,13 +9169,18 @@ impl Session {
         replaced.definitions.sort_unstable();
         let differs = |name: &str| names.contains(name);
         let mut logic = LogicRows::default();
+        let mut moved = LogicRows::default();
         for &(table, i) in &rows {
             match table {
-                Table::Inductive if types.get(i).is_some_and(|d| differs(&d.name)) => {
-                    logic.inductives.push(i);
+                Table::Inductive if i < types.len() => {
+                    let differs = differs(&types[i].name);
+                    let to = if differs { &mut logic } else { &mut moved };
+                    to.inductives.push(i);
                 }
-                Table::Definition if i < terms.len() && differs(terms.name(i)) => {
-                    logic.definitions.push(i);
+                Table::Definition if i < terms.len() => {
+                    let differs = differs(terms.name(i));
+                    let to = if differs { &mut logic } else { &mut moved };
+                    to.definitions.push(i);
                 }
                 _ => {}
             }
@@ -9187,13 +9192,16 @@ impl Session {
             assert_eq!(logic, LogicRows::named(types, terms, &differs));
         }
         let differ = logic.definitions.len();
-        let admission = if replaced != LogicRows::default() || logic != LogicRows::default() {
-            let exchange = (old.admission).exchange(st, types, terms, &replaced, &logic);
-            Some(exchange?)
-        } else {
+        let admission = if [&replaced, &logic, &moved]
+            .iter()
+            .all(|rows| **rows == LogicRows::default())
+        {
             None
+        } else {
+            Some((old.admission).exchange(st, types, terms, &replaced, &logic, &moved)?)
         };
         let admitted = admission.as_ref().unwrap_or(&old.admission);
+        debug_assert!(admitted.declares_in_order(types, terms));
         let kept = Some((admitted, p.definitions.len()));
         let (k, logic) = Kernel::new_over(st, p, library, kept, functions);
         if !logic.exact || k.admission_error().is_some() {
