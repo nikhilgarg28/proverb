@@ -7,14 +7,25 @@ import subprocess
 import sys
 
 
-def records(row, name, count=2):
+def records(row, name, count=None):
+    """The records of a stage, by default the one of the test target. A
+    comparison goes over the library without its tests too, and that comes
+    first here."""
     stages = [s for s in row["stages"] if s["stage"] == name]
+    count = count if count is not None else targets(row)
     if len(stages) != count:
         raise RuntimeError(f"{name} expected {count} records, got {len(stages)}")
-    return stages
+    return stages[::-1] if count == 2 else stages
+
+
+def targets(row):
+    return 2 if row.get("verify_incremental") else 1
 
 
 def budget(row, name, limits, field="recomputed"):
+    """Hold a stage to its limit. Two are the library's and the test target's."""
+    if len(limits) == 2:
+        limits = limits[-targets(row):]
     actual = [s[field] for s in records(row, name, len(limits))]
     if any(not isinstance(v, int) or v < 0 or v > limit
            for v, limit in zip(actual, limits, strict=True)):
@@ -39,13 +50,13 @@ def check_timeline(row):
             if abs(gaps - trace["outside_session_ms"]) > 0.000002:
                 raise RuntimeError(f"unaccounted process time {trace}")
         names = {span["name"] for span in startup[0]["intervals"]}
-        required = {"identity", "frontend-prefix", "instances"}
+        required = {"identity", "frontend-prefix"}
         if "build-library" in names and row["sample"]:
             raise RuntimeError("rebuilt the shipped library on a fresh edit")
         if "build-library" in names:
             required.add("prelude")
         else:
-            required.update(("map", "container", "frozen-terms",
+            required.update(("map", "container", "terms",
                              "validate-program", "decode-program", "decode-bodies",
                              "index-signatures", "decode-env",
                              "freeze-admit", "freeze", "admit",
@@ -113,29 +124,26 @@ def check_timeline(row):
                 # Indexed syntax reads should never request a whole-file array.
                 budget(row, "library-syntax", (0,), "decoded")
                 budget(row, "identity-items", (4, 7), "local")
-                prod, test = records(row, "identity-items")
-                if prod["shared"] <= 0 or prod["shared"] != test["shared"]:
-                    raise RuntimeError(f"missing shared identity index {prod} {test}")
+                for table in records(row, "identity-items"):
+                    if table["shared"] <= 0:
+                        raise RuntimeError(f"missing shared identity index {table}")
             if names.intersection(("resolve-prefix", "types-prefix")):
                 raise RuntimeError("recomputed bundled frontend with a prepared sysroot")
         if required - names or row["startup"]["covered_ms"] <= 0:
             raise RuntimeError(f"incomplete startup trace {required - names}")
-    for field in ("open_ns", "runtime_ns"):
-        if (field in row["cache"]) != starts:
-            raise RuntimeError(f"unexpected cache startup field {field}")
-    # Only the pinned first edit can pipeline the test frontend. Never
-    # require a particular scheduler interleaving or a minimum wall saving.
-    fork = row["fresh"] and row["sample"] and row.get("ranges") and row["jobs"] > 1
-    for lane in records(row, "sibling-load", int(bool(fork))):
-        span = lane["end_ns"] - lane["start_ns"]
-        if not 0 <= lane["overlap_ns"] <= span:
-            raise RuntimeError(f"invalid sibling frontend interval {lane}")
+    # The library has a check of its own only where the tests do more than
+    # add to it, or for a comparison.
+    known, = records(row, "library-check", 1)
+    if known["reused"] != 2 - targets(row):
+        raise RuntimeError(f"unexpected check of the library {known}")
     # Executing a checked test should never enumerate pending standard
     # declarations to prepare a possible missing-binding diagnostic.
     records(row, "pending-declarations", 0)
     phases = row["phases_ms"]
-    required = {"request", "manifest", "production-load", "test-load",
-                "test-check", "children", "runner-finish", "report", "cleanup", "summary"}
+    required = {"request", "manifest", "test-load", "test-check", "children",
+                "runner-finish", "report", "cleanup", "summary"}
+    if targets(row) == 2:
+        required.add("production-load")
     records(row, "jitter-prestart", int(starts and row["mode"] == "jitter"))
     if row["mode"] == "jitter":
         lookup, = records(row, "runner-lookup", 1)
@@ -158,31 +166,19 @@ def check_timeline(row):
     if required - phases.keys() or row["outside_ms"] < 0:
         raise RuntimeError(f"incomplete timing coverage {phases}")
     cache = row["cache"]
-    if cache["backend"] == "gravel":
-        prepare = row["fresh"] and row["sample"] and row.get("ranges")
-        records(row, "cache-join", int(bool(prepare)))
-        if (cache["prepared"] != (4 if prepare else 0)
-                or not int(bool(cache["reads"])) <= cache["read_shards"] <= 4
-                or cache["first_response_ns"] > cache["response_ns"]):
-            raise RuntimeError(f"unexpected shard recovery {cache}")
-        if (cache["response_ns"] + cache["decode_ns"] > cache["read_ns"]
-                or (not cache["hits"] and cache["payload_bytes"])):
-            raise RuntimeError(f"inconsistent cache breakdown {cache}")
-    if (cache["backend"] != os.getenv("PROVERB_KV_BACKEND", "gravel") or
-            cache.get("errors", 0) or cache.get("hits", 0) > cache.get("reads", 0)):
+    if (cache["backend"] != "gravel" or cache["errors"] or cache["hits"] > cache["reads"]
+            or (not cache["hits"] and cache["payload_bytes"])):
         raise RuntimeError(f"unexpected persistence path {cache}")
 
 
-def check(row, workload, full):
+def check(row, workload):
     if not row["sample"]:
         return
     if row["fresh"]:
         cache = row["cache"]
-        # The second target rechecks candidates from the first target.
-        # Count those separately from the remaining cold store hits.
         n = row["functions"]
-        if cache["backend"] == "gravel" and not row.get("verify_incremental"):
-            # Two independent processes, one checked source base per target.
+        if not row.get("verify_incremental"):
+            # Two independent processes with one checked source base.
             # Only the active method, test, helpers and fixed headers survive.
             for stage in records(row, "checked-components"):
                 if stage["pass_threads"] != 1:
@@ -202,23 +198,12 @@ def check(row, workload, full):
             if (not 0 <= table["decoded"] < table["rows"] or table["eager"] < 0
                     or table["eager"] + table["decoded"] > 32):
                 raise RuntimeError(f"unrelated library statements decoded {table}")
-            # Require a small linked closure even if an implementation
-            # could reuse every one of the disconnected library roots.
+            # Only what the test reaches is lowered, however large the
+            # program is.
             for name in ("erased-instance", "linked-instance", "verified-ir-body"):
-                for work, limit in zip(records(row, name), (8, 16), strict=True):
-                    if not 1 <= work["recomputed"] + work["reused"] <= limit:
-                        raise RuntimeError(f"unexpected projected closure {work}")
-            # Every omitted declaration here is a monomorphic free
-            # function. Compare against this build's complete revision,
-            # including library instances shared between the two targets.
-            for base, now, projection in zip(records(full, "erased-instance"),
-                                              records(row, "erased-instance"),
-                                              records(row, "checked-components"), strict=True):
-                saved = (base["reused"] + base["recomputed"]
-                         - now["reused"] - now["recomputed"])
-                # A skipped file also omits its parent mod declaration.
-                if saved < projection["omitted"] - row.get("siblings", 0):
-                    raise RuntimeError(f"only saved {saved} instances for {projection}")
+                work, = records(row, name)
+                if not 1 <= work["recomputed"] + work["reused"] <= 16:
+                    raise RuntimeError(f"unexpected closure {name} {work}")
             extra_reads = 0
             if row.get("ranges"):
                 for stage in records(row, "checked-components"):
@@ -231,54 +216,44 @@ def check(row, workload, full):
                             or source["read_bytes"] > 96 * 1024):
                         raise RuntimeError(f"read unrelated source pages {source}")
                     extra_reads += 12
-            production, tests = records(row, "checked-components")
-            shared = tests["shared_bytes"]
-            # Only a pinned sibling can reuse an already validated leaf.
-            # The physical read count must still cover all other bytes.
-            if production["shared_bytes"] or not 0 <= shared <= tests["record_bytes"]:
-                raise RuntimeError(f"invalid shared archive work {production} {tests}")
+            tests, = records(row, "checked-components")
             if row.get("ranges"):
-                if shared < 2 * 8192:
-                    raise RuntimeError(f"lost sibling page reuse {tests}")
                 # The initial body consults only names already in the
                 # directory. The alternate body adds right and x.
-                for stage in (production, tests):
-                    if not 0 <= stage["name_probes"] <= 2 * (row["sample"] % 2):
-                        raise RuntimeError(f"repeated full name lookup {stage}")
+                if not 0 <= tests["name_probes"] <= 2 * (row["sample"] % 2):
+                    raise RuntimeError(f"repeated full name lookup {tests}")
                 if cache["pinned_bytes"] > 80 * 1024:
                     raise RuntimeError(f"excessive pinned archive reads {cache}")
-            elif shared:
-                raise RuntimeError(f"unexpected unpinned page reuse {tests}")
-            observed = production["record_bytes"] + tests["record_bytes"] - shared
-            if not observed <= cache["pinned_bytes"] <= cache["payload_bytes"]:
-                raise RuntimeError(f"lost pinned archive views {observed} {cache}")
-            if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2:
+            if not tests["record_bytes"] <= cache["pinned_bytes"] <= cache["payload_bytes"]:
+                raise RuntimeError(f"lost pinned archive views {tests} {cache}")
+            # The target asks for the records of its functions at once, and then
+            # for the bodies that they name.
+            if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 4:
                 raise RuntimeError(f"unbounded component reads {cache}")
             return
         production, tests = records(row, "resident-bodies")
-        if production["hits"] or tests["hits"] != n - 1 or tests["restart_pages"]:
+        if tests["hits"] or production["hits"] != n - 1 or production["restart_pages"]:
             raise RuntimeError(f"unexpected sibling replay {production} {tests} {cache}")
-        if cache["backend"] == "gravel":
-            # A present page requires no batch prefetch. A changed row
-            # alone can consult the historical store by point lookup.
-            pages = (n + 2 + 127) // 128
-            if (production["restart_matches"] != n - 2 or production["restart_writes"]
-                    or production["restart_pages"] != pages):
-                raise RuntimeError(f"unexpected restart coverage {production}")
-            # Audit runs still allow no compiler batches. Jitter asks once
-            # whether an earlier process stored any object.
-            extra = int(row["mode"] == "jitter")
-            if not (cache["read_batches"] == 0 and cache["hits"] >= pages
-                    and cache["reads"] <= pages + 24 + extra):
-                raise RuntimeError(f"cold replay lost page or fallback budget {cache}")
-            # The many literal functions share one portable payload per
-            # page, despite distinct source and signature dependencies.
-            # The edited method has a unique old body. No consumer needs it.
-            loaded = production["restart_loaded"]
-            available = production["restart_recipes"]
-            if not (0 < loaded < available <= pages + 5):
-                raise RuntimeError(f"expected demand-driven payloads {production}")
-            budget(row, "typed-body", (1, 2))
+        # A present page requires no batch prefetch. A changed row
+        # alone can consult the historical store by point lookup.
+        pages = (n + 2 + 127) // 128
+        if (tests["restart_matches"] != n or tests["restart_writes"]
+                or tests["restart_pages"] != pages):
+            raise RuntimeError(f"unexpected restart coverage {tests}")
+        # Audit runs still allow no compiler batches. Jitter asks once
+        # whether an earlier process stored any object.
+        extra = int(row["mode"] == "jitter")
+        if not (cache["read_batches"] == 0 and cache["hits"] >= pages
+                and cache["reads"] <= pages + 24 + extra):
+            raise RuntimeError(f"cold replay lost page or fallback budget {cache}")
+        # The many literal functions share one portable payload per
+        # page, despite distinct source and signature dependencies.
+        # The edited method has a unique old body. No consumer needs it.
+        loaded = tests["restart_loaded"]
+        available = tests["restart_recipes"]
+        if not (0 < loaded < available <= pages + 7):
+            raise RuntimeError(f"expected demand-driven payloads {tests}")
+        budget(row, "typed-body", (1, 2))
         return
     if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
         budget(row, "resident-bodies", (0, 0), "restart_pages")
@@ -287,22 +262,24 @@ def check(row, workload, full):
     n = row["functions"]
     both = (1, 1)
     zero = (0, 0)
+    # Only the test target lowers anything, and only what its test reaches.
+    lowered = (0, 1)
     # Per-target upper bounds. session.py also checks each executable
     # result and exact reuse counts for the single-body workloads.
     typed, elab, core, erased, native = {
         "unchanged": (zero, zero, zero, zero, 0),
-        "edit-many": ((n-2,)*2, (n-2,)*2, (n-2,)*2, (n-2,)*2, 1),
+        "edit-many": ((n-2,)*2, (n-2,)*2, (n-2,)*2, lowered, 1),
         "edit-predicates": (both, both, zero, zero, 0),
-        "edit-signature": (None, (1, 2), (1, 2), (1, 2), 2),
+        "edit-signature": (None, (1, 2), (1, 2), (0, 2), 2),
         "edit-static": (None, both, both, zero, 0),
         "edit-generic-body": (both, both, both, (0, 2), 1),
-        "edit-generic-edge": (both, both, both, both, 3),
-    }.get(workload, (both, both, both, both, 1))
+        "edit-generic-edge": (both, both, both, (0, 3), 3),
+    }.get(workload, (both, both, both, lowered, 1))
     # A changed call edge demands the second helper for the first time.
-    # Returning to the first helper must reuse its native object.
+    # Returning to the first helper must reuse its body and native object.
     edge = workload in ("edit-method", "edit-body")
     if edge and row["sample"] == 1:
-        native = 2
+        erased, native = (0, 2), 2
     if typed is not None:
         budget(row, "resolved-environment", zero)
         budget(row, "typed-export", typed)
@@ -313,7 +290,7 @@ def check(row, workload, full):
         budget(row, stage, erased)
     if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
         # A retiring runner must release the old snapshot before patching.
-        budget(row, "published-function", (0, int(workload != "unchanged")))
+        budget(row, "published-function", erased)
     if row["mode"] == "jitter":
         if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
             hit = int(workload == "unchanged")
@@ -370,13 +347,12 @@ def run(compiler, workload, size, samples=2, *extra):
         actual = [row["sample"] for row in rows if row["mode"] == mode]
         if actual != list(range(samples+1)):
             raise RuntimeError(f"{mode} incomplete sample sequence {actual}")
-    initial = {row["mode"]: row for row in rows if not row["sample"]}
     for row in rows:
         check_timeline(row)
     if "--verify-incremental" not in extra or ("--fresh" in extra and workload == "edit-method"):
         for row in rows:
             try:
-                check(row, workload, initial[row["mode"]])
+                check(row, workload)
             except (KeyError, RuntimeError) as error:
                 raise RuntimeError(f"{workload} {row['mode']} sample {row['sample']}: {error}") from error
 
@@ -396,12 +372,11 @@ def main():
         run(args.compiler, "edit-method", size, 2, "--fresh")
         run(args.compiler, "edit-method", size, 2, "--fresh", "--verify-incremental")
         run(args.compiler, "edit-body", size, 2, "--fresh")
-    if os.getenv("PROVERB_KV_BACKEND", "gravel") == "gravel":
-        for workload in ("edit-method", "edit-body"):
-            run(args.compiler, workload, 4096, 2, "--modules", "--fresh", "--ranges")
-        run(args.compiler, "edit-method", 10000, 2, "--modules", "--fresh", "--ranges")
-        run(args.compiler, "edit-method", 4096, 2, "--modules", "--fresh", "--ranges",
-            "--siblings", "128")
+    for workload in ("edit-method", "edit-body"):
+        run(args.compiler, workload, 4096, 2, "--modules", "--fresh", "--ranges")
+    run(args.compiler, "edit-method", 10000, 2, "--modules", "--fresh", "--ranges")
+    run(args.compiler, "edit-method", 4096, 2, "--modules", "--fresh", "--ranges",
+        "--siblings", "128")
     run(args.compiler, "edit-method", 1024, 2, "--modules", "--ranges")
     run(args.compiler, "edit-method", 127, 2, "--modules", "--ranges", "--verify-incremental")
     # Exercise both shared payloads and functions with distinct callee

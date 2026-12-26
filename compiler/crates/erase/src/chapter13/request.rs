@@ -13,7 +13,7 @@ use std::collections::HashSet;
 /// as they are met.
 pub struct Erasure<'p> {
     pub(super) cx: Cx<'p>,
-    policy: Policy,
+    pub(super) policy: Policy,
 }
 
 /// Only a root or an import from another lowered item can construct one.
@@ -47,6 +47,29 @@ impl Instance {
     }
 }
 
+/// Concrete functions of a checked program to link it from, with what they
+/// reach. They serve its later revisions too, as long as these have the
+/// functions with the same signatures.
+#[derive(Clone, Default)]
+pub struct Roots(pub(super) std::sync::Arc<[Instance]>);
+
+impl Checked13<'_> {
+    pub fn roots<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> Result<Roots> {
+        let root = |name: &'a str| {
+            let at = self.functions.positions(name).map(|(at, _)| at);
+            let root = at.and_then(|at| Instance::root(name, &self.program.fns[at].1));
+            root.ok_or_else(|| crate::Error {
+                kind: crate::ErrorKind::Rejected,
+                function: Some(name.into()),
+                message: "expected a concrete runtime function as an erasure root".into(),
+                path: vec![],
+            })
+        };
+        let roots = names.into_iter().map(root);
+        Ok(Roots(roots.collect::<Result<_>>()?))
+    }
+}
+
 impl<'p> Erasure<'p> {
     pub fn new(
         checked: &Checked13<'p>,
@@ -59,8 +82,34 @@ impl<'p> Erasure<'p> {
     /// Take from a library that was translated when it was made only what
     /// the program reaches.
     pub fn beside(mut self, library: Option<&c::kernel::LibraryKernel>) -> Self {
-        self.cx.prebuilt = super::link::prebuilt(self.cx.st, self.cx.p, library);
+        self.cx.prebuilt = library
+            .and_then(|library| library.prefix(self.cx.st, self.cx.p))
+            .map_or(0, |library| library.fns.len());
         self
+    }
+
+    /// Without any specialization constraints yet.
+    pub(super) fn with(
+        checked: &Checked13<'p>,
+        target: proverb_target::Target,
+        policy: Policy,
+    ) -> Result<Self> {
+        let width = checked.program.pointer_width;
+        if width.is_some_and(|w| w != target.pointer_width.bits()) {
+            return Err(unsupported(
+                "a program checked for a different pointer width",
+            ));
+        }
+        if checked.program.scalar_align != target.scalar_align {
+            return Err(unsupported(
+                "a program checked for a different alignment of scalars",
+            ));
+        }
+        let functions = checked.functions.clone();
+        let mut cx = Cx::new(checked.st, checked.program, target, functions)?;
+        cx.entries = policy.entries;
+        cx.specialization = policy.specialization;
+        Ok(Self { cx, policy })
     }
 
     /// Live checking supplies the changes of an edit. Return names whose
@@ -73,26 +122,7 @@ impl<'p> Erasure<'p> {
         prior: Option<(body::Constraints, &c::check::Changes)>,
         projected: bool,
     ) -> Result<(Self, HashSet<String>)> {
-        if checked
-            .program
-            .pointer_width
-            .is_some_and(|w| w != target.pointer_width.bits())
-        {
-            return Err(unsupported(
-                "a program checked for a different pointer width",
-            ));
-        }
-        if checked.program.scalar_align != target.scalar_align {
-            return Err(unsupported(
-                "a program checked for a different alignment of scalars",
-            ));
-        }
-        let mut cx = Cx::new(
-            checked.st,
-            checked.program,
-            target,
-            checked.functions.clone(),
-        )?;
+        let Self { mut cx, policy } = Self::with(checked, target, policy)?;
         let mut changed = HashSet::new();
         if policy.specialization != Specialization::AlwaysSpecialize {
             cx.constraints = if let Some((mut graph, edits)) = prior {
@@ -123,37 +153,23 @@ impl<'p> Erasure<'p> {
         })
     }
 
-    /// Link named concrete roots in first-request order and discover their
+    /// Link these roots in their order and discover their
     /// transitive imports together. Repeated roots share a slot. A projection
     /// cannot replace admission or validation of the complete target.
-    pub fn collect_roots<'a>(
-        &self,
-        names: &[&str],
-        schedule: impl Into<c::check::BodySchedule<'a>>,
-    ) -> Result<Program> {
-        let roots = names
-            .iter()
-            .map(|name| {
-                self.root(name)
-                    .map(|r| r.instance)
-                    .ok_or_else(|| crate::Error {
-                        kind: crate::ErrorKind::Rejected,
-                        function: Some((*name).into()),
-                        message: "expected a concrete runtime function as an erasure root".into(),
-                        path: vec![],
-                    })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        self.project(&roots, schedule.into())
+    pub fn collect_roots(&self, roots: &Roots, threads: usize) -> Result<Program> {
+        self.project(&roots.0, threads)
     }
 
-    fn project(&self, roots: &[Instance], schedule: c::check::BodySchedule<'_>) -> Result<Program> {
-        link::link_roots(
-            &self.cx,
-            link::Roots::Selected(roots),
-            self.policy,
-            schedule,
-        )
+    /// From these functions, or from every one that can start a program.
+    pub fn collect_from(&self, only: Option<&Roots>, threads: usize) -> Result<Program> {
+        match only {
+            Some(roots) => self.collect_roots(roots, threads),
+            None => self.collect(threads),
+        }
+    }
+
+    fn project(&self, roots: &[Instance], threads: usize) -> Result<Program> {
+        link::link_roots(&self.cx, link::Roots::Selected(roots), self.policy, threads)
     }
 
     /// The batch consumer. This is also the full erasure validation path.
@@ -176,13 +192,13 @@ impl<'e, 'p> Request<'e, 'p> {
     /// Link this instance at slot zero with just its transitive imports.
     /// This is a projection of a checked revision, not the batch erasure
     /// validation gate. Consumers must still verify the resulting IR.
-    pub fn collect<'a>(&self, schedule: impl Into<c::check::BodySchedule<'a>>) -> Result<Program> {
+    pub fn collect(&self, threads: usize) -> Result<Program> {
         self.plan
-            .project(std::slice::from_ref(&self.instance), schedule.into())
+            .project(std::slice::from_ref(&self.instance), threads)
     }
 
     pub fn lower(&self) -> Result<LocalBody<'e, 'p>> {
-        let body = link::lower_one(&self.plan.cx, self.plan.policy, &self.instance)?;
+        let body = link::lower_one(&self.plan.cx, &self.instance)?;
         Ok(LocalBody {
             plan: self.plan,
             body,
@@ -227,6 +243,12 @@ pub enum DataKey {
         receiver: super::ClosedType,
         bound: Vec<u8>,
     },
+    /// What a member table's entries read their type arguments from.
+    Arguments {
+        receiver: super::ClosedType,
+        bound: Vec<u8>,
+        given: super::data::Given,
+    },
 }
 
 impl DataKey {
@@ -235,9 +257,7 @@ impl DataKey {
         if let Self::Static(name) = self {
             return crate::ir::source_data_symbol(name);
         }
-        let mut hash = blake3::Hasher::new_derive_key("proverb generated data v1");
-        serde_json::to_writer(&mut hash, self).expect("portable storage identity");
-        *hash.finalize().as_bytes()
+        super::digest("proverb generated data v1", self)
     }
 
     pub(super) fn members(
@@ -245,15 +265,33 @@ impl DataKey {
         receiver: super::ClosedType,
         bound: &c::Bound,
     ) -> Result<Self> {
+        let bound = Self::portable(st, bound)?;
+        Ok(Self::Members { receiver, bound })
+    }
+
+    pub(super) fn arguments(
+        st: &proverb_store::terms::Store,
+        receiver: super::ClosedType,
+        bound: &c::Bound,
+        given: super::data::Given,
+    ) -> Result<Self> {
+        let bound = Self::portable(st, bound)?;
+        Ok(Self::Arguments {
+            receiver,
+            bound,
+            given,
+        })
+    }
+
+    fn portable(st: &proverb_store::terms::Store, bound: &c::Bound) -> Result<Vec<u8>> {
         // Use the Core tree encoding, including terms inside types. Keep
         // the revision immutable. The batch linker compares bounds in one
         // store directly and computes this encoding once per linked table.
         let mut local = proverb_store::terms::Store::new();
         let mut bound = bound.clone();
         bound.ids(&mut c::ids::Moved::new(st, &mut local));
-        let bound = c::terms::with_store(&mut local, || serde_json::to_vec(&bound))
-            .map_err(|_| unsupported("a witness bound without a portable representation"))?;
-        Ok(Self::Members { receiver, bound })
+        c::terms::with_store(&mut local, || serde_json::to_vec(&bound))
+            .map_err(|_| unsupported("a witness bound without a portable representation"))
     }
 }
 
@@ -343,7 +381,7 @@ mod tests {
                 c::terms::mk::var(&mut st, "unrelated");
             }
             let mut bound = c::Bound::new("Trait");
-            bound.indices.push(c::terms::mk::nat(&mut st, value));
+            bound.indices = [c::terms::mk::nat(&mut st, value)].into();
             assert_eq!(c::print::bound(&st, &bound), "Trait");
             DataKey::members(&st, RuntimeType::bool().into(), &bound).unwrap()
         };
@@ -357,26 +395,6 @@ mod tests {
             assert_eq!(key(true, 9261), expected);
             assert!(c::terms::as_ids());
         });
-    }
-
-    #[test]
-    fn generated_priorities_do_not_depend_on_display_names() {
-        let plan = c::check::BodySchedule {
-            schedule: 1.into(),
-            identity: &|name| {
-                assert_eq!(name, "f");
-                Some([1; 32])
-            },
-        };
-        assert_eq!(InstanceKey::root("f").scheduling_key(plan), [1; 32]);
-        assert_eq!(
-            InstanceKey::Shared("f".into()).scheduling_key(plan),
-            [1; 32]
-        );
-        let tuple = InstanceKey::SharedTupleGlue(3);
-        let named = InstanceKey::SharedNamedGlue("tuple 3".into(), vec![]);
-        assert_eq!(tuple.scheduling_key(plan), tuple.symbol());
-        assert_ne!(tuple.scheduling_key(plan), named.scheduling_key(plan));
     }
 
     #[test]

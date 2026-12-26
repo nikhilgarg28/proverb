@@ -286,7 +286,7 @@ fn int_width(width: u32, size: bool) -> String {
 fn const_arg(n: &Len) -> String {
     match n {
         Len::Lit { n } => n.to_string(),
-        Len::Param { name } => name.clone(),
+        Len::Param { name } => name.to_string(),
     }
 }
 
@@ -353,7 +353,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
                         .into_iter()
                         .chain(bounds.iter().map(|(i, args)| {
                             if args.is_empty() {
-                                i.clone()
+                                i.to_string()
                             } else {
                                 format!("{i}<{}>", commas(args.iter().map(|x| ty(st, x))))
                             }
@@ -392,7 +392,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             )
         ),
         Ty::Never => "!".into(),
-        Ty::Param { name } => name.clone(),
+        Ty::Param { name } => name.to_string(),
         Ty::Logical { ty: a } => logical_ty(st, a),
     }
 }
@@ -509,7 +509,7 @@ fn larg(st: &Store, a: &LArg) -> String {
 
 fn target(st: &Store, f: &Target) -> String {
     let head = match &f.callee {
-        Callee::Fn { g } => g.clone(),
+        Callee::Fn { g } => g.to_string(),
         Callee::Member {
             r#trait,
             args,
@@ -947,7 +947,7 @@ fn arm(st: &Store, out: &mut String, d: usize, head: &str, body: &Stmt) {
 /// `I`, or `I<T, ..>` with its arguments.
 pub fn bound(st: &Store, b: &Bound) -> String {
     if b.args.is_empty() && b.bindings.is_empty() {
-        b.r#trait.clone()
+        b.r#trait.to_string()
     } else {
         let args = b.args.iter().map(|x| ty(st, x));
         let bindings = b
@@ -976,7 +976,7 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
     let named: Vec<String> = p.bounds.iter().map(|x| bound(st, x)).collect();
     bounds.extend(named.iter().map(String::as_str));
     if bounds.is_empty() {
-        p.name.clone()
+        p.name.to_string()
     } else {
         format!("{}: {}", p.name, bounds.join(" + "))
     }
@@ -1218,7 +1218,7 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
     let mut out = format!(
         "trait {}{}{supers} {{\n",
         t.name,
-        generics(t.params.clone(), vec![])
+        generics(t.params.iter().map(|x| x.to_string()).collect(), vec![])
     );
     line(
         &mut out,
@@ -1297,7 +1297,7 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
 /// bodies are printed last, even when the input fails admission.
 pub fn program(st: &Store, p: &Program) -> String {
     let functions = super::Functions::new(p);
-    let lookup = |n: &str| Some(functions.ordinary_by_name(n)?.body?.1);
+    let lookup = |n: &str| Some(functions.ordinary_by_name(n)?.body?.1.read());
     let mut decls: Vec<String> = Vec::new();
     decls.extend(p.definitions.iter().map(definition));
     decls.extend(p.structs.iter().map(|x| struct_decl(st, x)));
@@ -1313,13 +1313,13 @@ pub fn program(st: &Store, p: &Program) -> String {
     decls.extend(
         functions
             .ordinary()
-            .map(|(n, s, _)| signature(st, "fn", n, s) + &body(st, lookup(n))),
+            .map(|(n, s, _)| signature(st, "fn", n, s) + &body(st, lookup(n).as_deref())),
     );
     decls.extend(
         p.bodies
             .iter()
-            .filter(|(n, _)| functions.ordinary_by_name(n).is_none())
-            .map(|(n, b)| format!("body {n}{}", body(st, Some(b)))),
+            .filter(|row| functions.ordinary_by_name(row.name()).is_none())
+            .map(|row| format!("body {}{}", row.name(), body(st, Some(&row.read())))),
     );
     hashed(&decls.join("\n"))
 }

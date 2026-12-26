@@ -153,8 +153,10 @@ pub struct ResidentBodies {
 
 /// The numbered inputs shared by resolution, checking and export. Body
 /// contents and dependency answers are deliberately outside this record.
+#[derive(Clone)]
 pub(crate) struct Declarations {
     pub positions: std::sync::Arc<crate::revise::PositionIndex>,
+    pub source: proverb_resolve::BodyRevision,
     pub epoch: proverb_resolve::DeclarationEpoch,
     pub prefix: std::sync::Arc<Identities>,
     pub sigs: std::sync::Arc<crate::items::Sigs>,
@@ -271,7 +273,8 @@ impl BodyKeys {
     }
 }
 
-/// A scheduling hint for the consumer of a typed body. This excludes
+/// A hint to the consumer of a typed body that it may be the one of the
+/// revision before, so that lowering it early would be wasted. This excludes
 /// the body's own text and says nothing about elaboration-only reads.
 /// A dropped revision must not keep its serialized trees alive.
 #[derive(Clone)]
@@ -1186,9 +1189,28 @@ impl Revisions {
         identities: std::sync::Arc<Identities>,
         files: &[FileId],
         written: &FastSet<(FileId, u32)>,
+        threads: usize,
     ) -> Option<Vec<usize>> {
         let world = &resolved.world;
         let names = Names::Identities(&identities, world);
+        let known = &self.units.at;
+        let headers = proverb_resolve::in_parallel(files.len(), threads, |i| {
+            let (id, file) = (files[i], world.file(files[i]));
+            let known = &known[id.0 as usize];
+            let stays = |start| known.binary_search_by_key(&start, |at| at.0).is_ok();
+            let roots = file.parsed.tree.root().children();
+            let read = roots.filter(|decl| {
+                let start = decl.index();
+                written.contains(&(id, start)) || !stays(start)
+            });
+            let uses = &resolved.files[id.0 as usize].uses;
+            let headers = read.map(|decl| {
+                let uses = uses_in(uses, decl.index(), decl.declaration_limit());
+                stands_alone(decl).then(|| Header::of(file, decl, &mut HeaderUses(uses), names))
+            });
+            headers.collect::<Option<Vec<_>>>()
+        });
+        let headers: Vec<_> = headers.into_iter().collect::<Option<_>>()?;
         let units = std::sync::Arc::make_mut(&mut self.units);
         let mut history = Hasher::new();
         history.update(b"edited");
@@ -1199,7 +1221,8 @@ impl Revisions {
         };
         let mut named = Vec::new();
         let mut removed = Vec::new();
-        for &id in files {
+        for (&id, headers) in files.iter().zip(headers) {
+            let mut headers = headers.into_iter();
             let file = world.file(id);
             let before = std::mem::take(&mut units.at[id.0 as usize]);
             let mut before = before.into_iter().peekable();
@@ -1219,12 +1242,7 @@ impl Revisions {
                     at.push((start, limit, unit));
                     continue;
                 }
-                if !stands_alone(decl) {
-                    return None;
-                }
-                let uses = &resolved.files[id.0 as usize].uses;
-                let mut uses = HeaderUses(uses_in(uses, start, limit));
-                let header = Header::of(file, decl, &mut uses, names);
+                let header = headers.next().expect("one of each that was read");
                 let identity = identities.of(id, start);
                 note(id, identity, Some(header.key));
                 let unit = match stays {
@@ -1350,7 +1368,19 @@ impl Revisions {
     /// The exporter can read more than the body checker. Preserve all
     /// numbered signatures, syntax positions, resolutions and module layout
     /// across the target. Body spelling is separately validated per hit.
-    pub(crate) fn export_namespace(&self, resolved: &Resolved, sigs: &Sigs) -> Revision {
+    pub(crate) fn export_namespace(
+        &self,
+        resolved: &Resolved,
+        sigs: &Sigs,
+        threads: usize,
+    ) -> Revision {
+        // Those that no earlier revision has read.
+        let files = (0..resolved.world.files.len()).map(|i| FileId(i as u32));
+        let unread = |id: &FileId| self.signature_files[id.0 as usize].get().is_none();
+        let files: Vec<_> = files.filter(|id| !self.is_std(*id) && unread(id)).collect();
+        proverb_resolve::in_parallel(files.len(), threads, |i| {
+            self.signature_content(resolved, files[i]);
+        });
         let mut hash = Hasher::new();
         hash.update(&self.environment());
         for (i, file) in resolved.world.files.iter().enumerate() {
@@ -2401,7 +2431,7 @@ fn signature_payload_borrows_the_existing_postcard_encoding() {
 }
 
 #[test]
-fn scheduling_matches_questions_and_answers_only_while_resident() {
+fn hints_match_questions_and_answers_only_while_resident() {
     use std::sync::Arc;
     let candidate = |content, key, answer| {
         Arc::new(Candidate {

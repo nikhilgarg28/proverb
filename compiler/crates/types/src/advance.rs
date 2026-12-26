@@ -12,13 +12,13 @@ use crate::exposure::Use;
 use crate::identity::{Identities, Identity};
 use crate::keys::Key;
 use crate::record::Dep;
-use crate::replay::{Declarations, Export, Place, ResidentBodies, Revisions};
-use crate::revise::{Changes, Declared, IsGenerated};
+use crate::replay::{Declarations, Export, Place, ResidentBodies, Revisions, SourceCache};
+use crate::revise::{Changes, Declared, IsGenerated, Revised};
 use crate::ty::FastMap;
 use crate::typed_out::{Header, Unsupported};
-use crate::{FnId, Job, Snapshot};
+use crate::{FnId, Job, Snapshot, TypesPrefix};
 use proverb_layered::Pages;
-use proverb_resolve::{BodyRevision, Displacement, FileId, ItemId, Resolved};
+use proverb_resolve::{Declarations as Edit, Displacement, FileId, ItemId, Resolved};
 use proverb_syntax::{Kind, hash::FastSet};
 use std::sync::Arc;
 
@@ -132,85 +132,158 @@ pub(crate) fn header_reads(reads: &[Key]) -> impl Iterator<Item = (&Key, bool)> 
     reads.iter().map(|key| (key, false))
 }
 
+/// What an edit made of the declarations, for the tables of what was
+/// checked to follow.
+struct Followed<'a> {
+    edit: &'a Edit,
+    changes: Changes<'a>,
+    revised: Revised,
+    /// What everything that is gone was filed under.
+    filed: FastMap<(FileId, u32), Identity>,
+}
+
+/// A cache that also answers with what a session keeps, before a check of
+/// the session has begun.
+struct Beside<'a>(&'a dyn SourceCache, &'a ResidentBodies);
+
+impl SourceCache for Beside<'_> {
+    fn resident(&self) -> Option<&ResidentBodies> {
+        Some(self.1)
+    }
+    fn read(
+        &self,
+        stage: &'static str,
+        archive: Identity,
+        slot: Identity,
+        at: [u8; 32],
+    ) -> Option<Vec<u8>> {
+        self.0.read(stage, archive, slot, at)
+    }
+    fn write(
+        &self,
+        stage: &'static str,
+        archive: Identity,
+        slot: Identity,
+        at: [u8; 32],
+        bytes: Vec<u8>,
+    ) {
+        self.0.write(stage, archive, slot, at, bytes);
+    }
+}
+
 impl ResidentBodies {
+    /// Collect every signature of a revision that this could not be taken
+    /// on to. No body is checked. None if the revision has an error.
+    pub fn begin(
+        &mut self,
+        prefix: &TypesPrefix,
+        resolved: &Resolved,
+        threads: usize,
+        target: proverb_target::Target,
+        cache: Option<&dyn SourceCache>,
+    ) -> Option<()> {
+        let (source, epoch) = resolved.body_revision().zip(resolved.declaration_epoch())?;
+        (self.snapshot, self.unchecked, self.namespace) = (None, None, None);
+        self.declarations = None;
+        let mut next = Self::default();
+        let beside = cache.map(|cache| Beside(cache, self));
+        let cache = (beside.as_ref()).map(|cache| (cache as &dyn SourceCache, false));
+        let (std, kept) = (Some(prefix), Some(&mut next));
+        let found = crate::Collected::of(resolved, threads, target, cache, std, kept);
+        self.signatures = next.signatures;
+        self.declarations = Some(found.keep(prefix, resolved, source, epoch)?);
+        Some(())
+    }
+
     /// Take what this keeps on to the next revision, as far as that can be
     /// told without checking any function. Drops the tables that cannot
     /// follow; what each function's check read is still there then.
-    pub fn advance(&mut self, resolved: &Resolved, is_generated: IsGenerated) {
-        let source = resolved.body_revision();
-        let current = |base: &Snapshot| source.is_some_and(|source| source.same(&base.source));
-        if self.snapshot.as_ref().is_some_and(current) {
+    pub fn advance(&mut self, resolved: &Resolved, threads: usize, is_generated: IsGenerated) {
+        let Some(source) = resolved.body_revision() else {
+            self.unchecked = None;
+            return;
+        };
+        if (self.snapshot.as_ref()).is_some_and(|base| source.same(&base.source)) {
             self.unchecked.get_or_insert_default();
             return;
         }
         let pending = self.unchecked.take().unwrap_or_default();
-        let (Some(source), Some(epoch)) = (source, resolved.declaration_epoch()) else {
+        let Some(epoch) = resolved.declaration_epoch() else {
             return;
         };
-        let (Some(saved), Some(base)) = (&self.declarations, &self.snapshot) else {
+        let Some(saved) = &self.declarations else {
             return;
         };
-        if !saved.sigs.diags.is_empty() {
+        if source.same(&saved.source) || !saved.sigs.diags.is_empty() {
             return;
         }
-        let bodies = source.changes_since(&base.source);
+        let bodies = source.changes_since(&saved.source);
+        let edit = source.declarations_since(&saved.source);
         let stays = bodies.is_some() && epoch.same(&saved.epoch);
         if bodies.is_some() && !stays && source.displacement(&saved.epoch).is_none()
-            || bodies.is_none() && source.declarations_since(&base.source).is_none()
+            || bodies.is_none() && edit.is_none()
         {
             return;
         }
-        let (saved, base) = (self.declarations.take(), self.snapshot.take());
-        let (Some(mut saved), Some(mut base)) = (saved, base) else {
+        let Some(mut saved) = self.declarations.take() else {
             return;
         };
-        let next = match bodies {
-            Some(bodies) => {
-                let movement = source.movement().filter(|_| !stays);
-                self.enter(&mut saved, &mut base, pending, bodies, movement, resolved)
-            }
-            None => {
-                let (saved, base) = (&mut saved, &mut base);
-                self.follow(saved, base, pending, source, resolved, is_generated)
-            }
-        };
-        if next.is_none() {
-            self.namespace = None;
-            return;
-        }
+        let known = |base: &Snapshot| base.source.same(&saved.source);
+        let mut base = self.snapshot.take().filter(known);
         if !stays {
             self.namespace = None;
         }
+        // One owner, so that the tables change in place.
+        if let Some(base) = base.as_mut().filter(|_| edit.is_some()) {
+            base.incremental.revisions = Arc::default();
+        }
+        let movement = source.movement();
+        let next = match (bodies, edit) {
+            (Some(bodies), _) => {
+                let movement = movement.filter(|_| !stays);
+                if self.enter(&mut saved, movement, resolved).is_none() {
+                    return;
+                }
+                base.as_mut()
+                    .and_then(|base| base.enter(pending, bodies, movement))
+            }
+            (None, Some(edit)) => {
+                let edit = (edit, movement);
+                let followed = self.follow(&mut saved, edit, resolved, threads, is_generated);
+                let Some(followed) = followed else {
+                    return;
+                };
+                base.as_mut()
+                    .and_then(|base| self.reach(&saved, base, pending, &followed, resolved))
+            }
+            (None, None) => return,
+        };
         saved.epoch = epoch.clone();
-        base.source = source.clone();
-        self.unchecked = next;
+        saved.source = source.clone();
         self.declarations = Some(saved);
-        self.snapshot = Some(base);
+        match (base, next) {
+            (Some(mut base), Some(next)) => {
+                base.source = source.clone();
+                self.snapshot = Some(base);
+                self.unchecked = Some(next);
+            }
+            _ => self.namespace = None,
+        }
     }
 
     /// The declarations are the same, and at most stand somewhere else.
     fn enter(
         &mut self,
         saved: &mut Declarations,
-        base: &mut Snapshot,
-        mut unchecked: Unchecked,
-        bodies: &[(FileId, u32)],
         movement: Option<&Displacement>,
         resolved: &Resolved,
-    ) -> Option<Unchecked> {
+    ) -> Option<()> {
         if let Some(movement) = movement {
             let sigs = Arc::get_mut(&mut saved.sigs)?;
             sigs.project_positions(movement, &saved.positions, resolved)?;
             self.forget_positions(Arc::make_mut(&mut saved.revisions), movement.files());
         }
-        for at in bodies {
-            let index = *base.positions.get(at)?;
-            unchecked.written.push(base.jobs[index]);
-        }
-        unchecked.written.sort_unstable();
-        unchecked.written.dedup();
-        base.displace(&mut unchecked, movement)?;
-        Some(unchecked)
+        Some(())
     }
 
     /// Units contain declaration identities and node ranges only. The
@@ -222,23 +295,19 @@ impl ResidentBodies {
         }
     }
 
-    fn follow(
+    /// Collect again what an edit to declarations changed.
+    fn follow<'a>(
         &mut self,
         saved: &mut Declarations,
-        base: &mut Snapshot,
-        mut unchecked: Unchecked,
-        source: &BodyRevision,
+        (edit, movement): (&'a Edit, Option<&'a Displacement>),
         resolved: &Resolved,
+        threads: usize,
         is_generated: IsGenerated,
-    ) -> Option<Unchecked> {
+    ) -> Option<Followed<'a>> {
         let world = &resolved.world;
-        let edit = source.declarations_since(&base.source)?;
         let sigs = Arc::get_mut(&mut saved.sigs)?;
-        // One owner, so that the tables change in place.
-        base.incremental.revisions = Arc::default();
         sigs.identities = Arc::default();
         let revisions = Arc::make_mut(&mut saved.revisions);
-
         let mut files: Vec<_> = (edit.files.iter().copied())
             .chain((edit.added.iter()).map(|at| at.0))
             .chain((edit.changed.iter()).map(|at| at.0))
@@ -249,25 +318,21 @@ impl ResidentBodies {
         if files.iter().any(fixed) {
             return None;
         }
-        // A function that another one stands in, or that a declaration's
-        // own check read, is left to a whole check.
+        // A function that another one stands in is left to a whole check.
         let node = |(file, node): (FileId, u32)| world.file(file).parsed.tree.node(node);
         for &at in &edit.bodies {
             if node(at).declarations().next().is_some() || revisions.body_declares(at) {
                 return None;
             }
         }
-        let read = |at: &(FileId, u32)| base.read.contains(at);
-        let mut stood = edit.bodies.iter().chain(&edit.changed).chain(&edit.removed);
-        if stood.any(read) {
-            return None;
-        }
 
         // The declarations at the roots of the files that hold these.
         let mut written = FastSet::default();
         let mut gone = Vec::new();
         let mut imports = Vec::new();
-        for &at in edit.changed.iter().chain(&edit.removed) {
+        let changed = edit.changed.iter().map(|at| (*at, true));
+        let removed = edit.removed.iter().map(|at| (*at, false));
+        for (at, stays) in changed.chain(removed) {
             let Place::Unit(unit) = revisions.place(at.0, at.1)? else {
                 return None;
             };
@@ -277,25 +342,28 @@ impl ResidentBodies {
             if kind == Kind::UseItem {
                 imports.push(at.0);
             }
-            if edit.changed.contains(&at) && node(root).kind() != kind {
+            if stays && node(root).kind() != kind {
                 return None;
             }
-            if at == root && edit.removed.contains(&at) {
+            if at == root && !stays {
                 let item = revisions.identities.item_at(at.0, at.1);
                 gone.push(Declared::new(root, kind, item));
             } else {
                 written.insert(root);
             }
         }
-        for &at in &edit.added {
-            let mut root = node(at);
-            while let Some(parent) = root.parent().filter(|parent| parent.index() != 0) {
-                root = parent;
+        // The declarations at the root of the file looked at last.
+        let mut roots: (Option<FileId>, Vec<u32>) = Default::default();
+        for &(file, at) in &edit.added {
+            if roots.0 != Some(file) {
+                let all = world.file(file).parsed.tree.root().children();
+                roots = (Some(file), all.map(|root| root.index()).collect());
             }
-            if root.kind() == Kind::UseItem {
-                imports.push(at.0);
+            let root = roots.1[roots.1.partition_point(|&root| root <= at) - 1];
+            if node((file, root)).kind() == Kind::UseItem {
+                imports.push(file);
             }
-            written.insert((at.0, root.index()));
+            written.insert((file, root));
         }
         let foreign = |d: &Declared| match d.item {
             Some(id) => {
@@ -313,7 +381,7 @@ impl ResidentBodies {
         let ids = Arc::make_mut(&mut identities);
         let mut filed = FastMap::default();
         let went: FastSet<_> = gone.iter().map(|d| (d.file, d.node)).collect();
-        for change in ids.revise(world, &files) {
+        for change in ids.revise(world, &files, threads) {
             // What came or went did so with a declaration at hand.
             let known = match (change.before, change.now) {
                 (Some((identity, _)), None) => {
@@ -334,7 +402,8 @@ impl ResidentBodies {
             }
         }
         let before = revisions.units.len();
-        let units = revisions.revise(resolved, identities.clone(), &files, &written)?;
+        let names = identities.clone();
+        let units = revisions.revise(resolved, names, &files, &written, threads)?;
         if !(imports.iter()).all(|&file| {
             let module = world.file(file).module;
             revisions.same_module_traits(resolved, module)
@@ -364,8 +433,8 @@ impl ResidentBodies {
         }
 
         let changes = Changes {
-            movement: source.movement(),
-            files: &files,
+            movement,
+            files,
             collect,
             gone,
             is_generated,
@@ -376,16 +445,48 @@ impl ResidentBodies {
             Arc::make_mut(&mut saved.positions),
             identities.clone(),
             resolved,
+            threads,
         )?;
-        let touched = files.iter().copied();
+        let touched = changes.files.iter().copied();
         let moved = changes.movement.iter().flat_map(|m| m.files());
         self.forget_positions(revisions, touched.chain(moved));
+        Some(Followed {
+            edit,
+            changes,
+            revised,
+            filed,
+        })
+    }
 
-        // Whose checks and exports the edit can reach.
+    /// Take the tables of what was checked on after the declarations, and
+    /// find whose checks and exports the edit can reach.
+    fn reach(
+        &mut self,
+        saved: &Declarations,
+        base: &mut Snapshot,
+        mut unchecked: Unchecked,
+        followed: &Followed<'_>,
+        resolved: &Resolved,
+    ) -> Option<Unchecked> {
+        let Followed {
+            edit,
+            changes,
+            revised,
+            filed,
+        } = followed;
+        let (world, sigs) = (&resolved.world, &saved.sigs);
+        let identities = &saved.revisions.identities;
+        let node = |(file, node): (FileId, u32)| world.file(file).parsed.tree.node(node);
+        // What a declaration's own check read is left to a whole check.
+        let mut stood = edit.bodies.iter().chain(&edit.changed).chain(&edit.removed);
+        if stood.any(|at| base.read.contains(at)) {
+            return None;
+        }
+
         let index = self.readers.get_mut().expect("no check panicked");
-        let index = index.get_or_insert_with(|| Readers::new(&identities, &self.exports, base));
+        let index = index.get_or_insert_with(|| Readers::new(identities, &self.exports, base));
         let mut keys = vec![Key::Whole];
-        keys.extend(files.iter().map(|&file| Key::File(identities.file(file))));
+        keys.extend((changes.files.iter()).map(|&file| Key::File(identities.file(file))));
         let mut declared = |id: Identity| keys.extend([Key::Fn(id), Key::Item(id), Key::Impl(id)]);
         for d in &changes.collect {
             declared(identities.of(d.file, d.node)?);
@@ -428,11 +529,11 @@ impl ResidentBodies {
         for &(at, id) in &revised.gone {
             let i = id.0 as usize;
             if let Some(export) = self.exports[i].take() {
-                index.remove(&identities, Job::Function(i), export.read());
+                index.remove(identities, Job::Function(i), export.read());
                 self.bytes -= export.entry.wire.bytes.len();
             }
             self.entries[i] = None;
-            base.remove(at, index, &identities)?;
+            base.remove(at, index, identities)?;
             base.expose(id, Vec::new());
             unchecked
                 .gone
@@ -444,7 +545,7 @@ impl ResidentBodies {
             let at = (d.file, d.node);
             if let Some(&job) = base.positions.get(&at) {
                 left.insert(base.jobs[job]);
-                base.remove(at, index, &identities)?;
+                base.remove(at, index, identities)?;
                 unchecked.gone_keys.push(*filed.get(&at)?);
             }
         }
@@ -478,7 +579,7 @@ impl ResidentBodies {
         }
         let locations = &mut base.incremental.locations;
         match Arc::get_mut(locations) {
-            Some(places) => places.revise(&revised),
+            Some(places) => places.revise(revised),
             None => *locations = Default::default(),
         }
 
@@ -515,7 +616,7 @@ impl ResidentBodies {
         to_check.retain(|reader| !known.contains(&reader.job) && lives(&reader.job));
         to_check.sort_unstable_by_key(|reader| (reader.job, reader.checked));
         to_check.dedup_by_key(|reader| reader.job);
-        base.displace(&mut unchecked, source.movement())?;
+        base.displace(&mut unchecked, changes.movement)?;
         base.incremental.revisions = saved.revisions.clone();
         Some(unchecked)
     }
@@ -552,6 +653,23 @@ impl Declared {
 }
 
 impl Snapshot {
+    /// Follow an edit of these bodies, which at most moved the rest.
+    fn enter(
+        &mut self,
+        mut unchecked: Unchecked,
+        bodies: &[(FileId, u32)],
+        movement: Option<&Displacement>,
+    ) -> Option<Unchecked> {
+        for at in bodies {
+            let index = *self.positions.get(at)?;
+            unchecked.written.push(self.jobs[index]);
+        }
+        unchecked.written.sort_unstable();
+        unchecked.written.dedup();
+        self.displace(&mut unchecked, movement)?;
+        Some(unchecked)
+    }
+
     /// Keep what a function has to do with the rule on openings.
     pub fn expose(&mut self, id: FnId, uses: Vec<Use>) {
         if !self.exposures.is(id, &uses) {

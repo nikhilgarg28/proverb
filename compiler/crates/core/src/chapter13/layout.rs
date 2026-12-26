@@ -11,7 +11,7 @@
 
 use super::tree::{apps, c, nat, var};
 use super::typeid;
-use super::{EnumDecl, Len, StructDecl, TmTree as Tm, Ty};
+use super::{EnumDecl, Len, Name, StructDecl, TmTree as Tm, Ty};
 
 /// How deep a type's fields may nest by value (`Kernel.fuel`).
 const DEPTH: u32 = 64;
@@ -34,7 +34,7 @@ pub trait Declarations<'d> {
     fn part(
         &mut self,
         params: &[super::TyParam],
-        types: &[(String, Ty)],
+        types: &[(Name, Ty)],
         es: &[super::Ev],
         t: &Ty,
     ) -> Ty;
@@ -361,7 +361,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
     let rule = Rule(w.d.width());
     let align = w.d.scalar_align();
     // a declaration's parameters, and the types and evidence it is at
-    type At<'t> = (&'t [super::TyParam], &'t [(String, Ty)], &'t [super::Ev]);
+    type At<'t> = (&'t [super::TyParam], &'t [(Name, Ty)], &'t [super::Ev]);
     // the run-time fields in order, at `at` where they are a declaration's;
     // a logical one takes no bytes
     fn fields<'a, 'd, D: Declarations<'d>>(
@@ -413,8 +413,8 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             else {
                 unreachable!("matched above")
             };
-            let types = |ps: &[super::TyParam]| -> Vec<(String, Ty)> {
-                ps.iter().map(|q| q.name.clone()).zip(args).collect()
+            let types = |ps: &[super::TyParam]| -> Vec<(Name, Ty)> {
+                ps.iter().map(|q| q.name).zip(args).collect()
             };
             if let Some(s) = w.d.r#struct(&name) {
                 let types = types(&s.type_params);

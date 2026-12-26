@@ -1431,10 +1431,6 @@ impl Kernel {
                         .filter(|d| !d.opaque && !self.preserve_definitions)
                         .map(|d| d.value)
                 }
-                Node::App(..) if !self.unfold_quotients => match self.native_quotient(value)? {
-                    Some(v) => Some(v),
-                    None => self.whnf_app(value)?,
-                },
                 Node::App(..) => self.whnf_app(value)?,
                 Node::Sort(_) | Node::Lam(..) | Node::Pi(..) | Node::Nat(_) => None,
             };
@@ -1455,8 +1451,7 @@ impl Kernel {
     /// numerals, computed natively, when the admitted definition is the
     /// prelude's (`Admitted::native`): the same value its unfolding reaches,
     /// in one step. `n / 0` is `0` and `n % 0` is `n`.
-    fn native_quotient(&mut self, e: Id) -> Result<Option<Id>> {
-        let (head, args) = self.spine(e);
+    fn native_quotient(&mut self, head: Id, args: &[Id]) -> Result<Option<Id>> {
         let Node::Constant(name, _) = self.node(head) else {
             return Ok(None);
         };
@@ -1494,8 +1489,13 @@ impl Kernel {
     /// a primitive's reduction.
     fn whnf_app(&mut self, value: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(value);
-        let head = self.whnf(head)?;
-        let (mut body, mut taken) = (head, 0);
+        if !self.unfold_quotients
+            && let Some(quotient) = self.native_quotient(head, &args)?
+        {
+            return Ok(Some(quotient));
+        }
+        let function = self.whnf(head)?;
+        let (mut body, mut taken) = (function, 0);
         while taken < args.len()
             && let Node::Lam(_, b) = self.node(body)
         {
@@ -1506,11 +1506,10 @@ impl Kernel {
             let applied = self.instantiate(body, &args[..taken])?;
             return Ok(Some(self.apps(applied, &args[taken..])));
         }
-        let rebuilt = self.apps(head, &args);
-        Ok(match self.reduce_primitive(rebuilt)? {
-            None if rebuilt != value => Some(rebuilt),
-            reduced => reduced,
-        })
+        if function != head {
+            return Ok(Some(self.apps(function, &args)));
+        }
+        self.reduce_primitive(head, &args)
     }
     /// The `t` of `Nat.succ t` and of `Nat.add t n` for a numeral `n`, as
     /// written.
@@ -1687,15 +1686,14 @@ impl Kernel {
         }
         Ok(self.natural_constructor(args[0])?.is_none())
     }
-    fn reduce_primitive(&mut self, e: Id) -> Result<Option<Id>> {
-        let (head, args) = self.spine(e);
+    fn reduce_primitive(&mut self, head: Id, args: &[Id]) -> Result<Option<Id>> {
         let Node::Constant(name, levels) = self.node(head) else {
             return Ok(None);
         };
-        if let Some(reduced) = self.reduce_recursor(head, &name, &args)? {
+        if let Some(reduced) = self.reduce_recursor(head, &name, args)? {
             return Ok(Some(reduced));
         }
-        if let Some(reduced) = self.reduce_projection(&name, &args)? {
+        if let Some(reduced) = self.reduce_projection(&name, args)? {
             return Ok(Some(reduced));
         }
         // Constructor numerals share one canonical representation.
@@ -3739,6 +3737,16 @@ impl CheckedLogicEnv {
         Ok((a, u))
     }
 
+    /// [`Self::infer_sort_id_here`] of a `term` that is known to have a type:
+    /// it is read without checking `term` again ([`Kernel::known_type`]). Of
+    /// any other term the answer means nothing.
+    pub fn known_sort_id_here(&mut self, term: Id) -> Result<(Id, u32)> {
+        self.here([term])?;
+        let a = self.kernel.known_type(term)?;
+        let u = self.kernel.sort_at(a, false)?;
+        Ok((a, u))
+    }
+
     /// The universe the type `ty` is in, under the kept telescope.
     pub fn sort_id_here(&mut self, ty: Id) -> Result<u32> {
         self.here([ty])?;
@@ -3837,15 +3845,23 @@ impl CheckedLogicEnv {
         Ok(equal)
     }
 
-    /// [`Self::first_equal_here`] at interned terms; a candidate that does
-    /// not type check is passed over.
-    pub fn first_equal_ids_here(&mut self, target: Id, candidates: &[Id]) -> Result<Option<usize>> {
+    /// [`Self::first_equal_here`] at interned terms that are all known to
+    /// have a type. They are not checked again, so the answer is only a hint
+    /// for what to prove.
+    pub fn first_known_equal_here(
+        &mut self,
+        target: Id,
+        candidates: &[Id],
+    ) -> Result<Option<usize>> {
         self.here([target])?;
         let (k, telescope) = (&mut self.kernel, &self.telescope);
-        k.infer(target)?;
-        let equal = candidates
-            .iter()
-            .position(|&u| k.stands_under(telescope, u).is_ok() && checked_equal(k, u, target));
+        let ty = k.known_type(target)?;
+        let mut same = |u: Id| {
+            k.stands_under(telescope, u)?;
+            let t = k.known_type(u)?;
+            Ok::<_, String>(k.equal(t, ty)? && k.equal(u, target)?)
+        };
+        let equal = (candidates.iter()).position(|&u| same(u).unwrap_or(false));
         if let Some(i) = equal {
             self.record.equal(k, telescope, candidates[i], target)?;
         }
@@ -4985,7 +5001,7 @@ mod let_tests {
         env.set_telescope(0, &entries).unwrap();
         let target = env.input_here(&five).unwrap();
         let ids = candidates.map(|t| env.input_here(&t).unwrap());
-        let found = env.first_equal_ids_here(target, &ids);
+        let found = env.first_known_equal_here(target, &ids);
         assert_eq!(found.unwrap(), Some(1));
     }
 
@@ -5134,7 +5150,7 @@ mod take_tests {
         assert!(next(&mut env).is_err());
         assert!(env.check_ids_here(open, nat).is_err());
         assert!(env.check_ids_here(x, nat).is_err());
-        assert_eq!(env.first_equal_ids_here(nat, &[open, nat]), Ok(Some(1)));
+        assert_eq!(env.first_known_equal_here(nat, &[open, nat]), Ok(Some(1)));
         env.set_telescope(0, &[(constant("Nat"), None)]).unwrap();
         env.check_ids_here(open, nat).unwrap();
     }

@@ -24,6 +24,9 @@ use std::{
     process::Command,
 };
 
+mod confirmed;
+pub use confirmed::Confirmed;
+
 /// A header that cannot be read, does not compile, or cannot be checked
 /// because there is no C compiler.
 pub const HEADER_UNAVAILABLE: Code = Code(908);
@@ -59,39 +62,66 @@ pub struct Probe {
     claims: Vec<(u32, Span, String, Claim)>,
 }
 
-/// Whether a file has a declaration that C can see, or one of C's.
-pub fn concerns(file: &proverb_resolve::File) -> bool {
-    let mut nodes = file.parsed.tree.all();
-    nodes.any(|n| matches!(n.kind(), K::Extern | K::ForeignBlock))
+/// What of a file concerns C.
+#[derive(Debug, Default, PartialEq)]
+pub struct Concern {
+    /// The nodes of its import blocks.
+    blocks: Vec<u32>,
+    /// Whether it has a declaration with the word `extern`.
+    exports: bool,
+}
+
+impl Concern {
+    pub fn of(file: &proverb_resolve::File) -> Self {
+        let mut concern = Self::default();
+        for node in file.parsed.tree.all() {
+            match node.kind() {
+                K::Extern => concern.exports = true,
+                K::ForeignBlock => concern.blocks.push(node.index()),
+                _ => (),
+            }
+        }
+        concern
+    }
+
+    /// Whether it has a declaration that C can see, or one of C's.
+    pub fn any(&self) -> bool {
+        self.exports || !self.blocks.is_empty()
+    }
+}
+
+/// The items of the files with import blocks, by their nodes.
+fn importing(resolved: &Resolved, concerns: &[&Concern]) -> HashMap<(u32, u32), ItemId> {
+    if concerns.iter().all(|concern| concern.blocks.is_empty()) {
+        return HashMap::new();
+    }
+    let items = resolved.world.items.iter();
+    let items = items.filter(|(_, item)| !concerns[item.file.0 as usize].blocks.is_empty());
+    items
+        .map(|(id, item)| ((item.file.0, item.node), id))
+        .collect()
 }
 
 /// The probes for every import block of the program, and the
 /// declarations no probe can state. A declaration that cannot be stated
-/// is an error, never skipped. `concerned` are the files that [`concerns`]
-/// picks, or more.
+/// is an error, never skipped.
 pub fn probes(
     resolved: &Resolved,
     sigs: &proverb_types::Sigs,
     c: proverb_target::CModel,
-    concerned: &[bool],
+    concerns: &[&Concern],
 ) -> (Vec<Probe>, Vec<(usize, Diagnostic)>) {
     let world = &resolved.world;
-    if !concerned.contains(&true) {
-        return Default::default();
-    }
-    let mut items: HashMap<(u32, u32), ItemId> = HashMap::new();
-    for (id, item) in world.items.iter() {
-        items.insert((item.file.0, item.node), id);
-    }
+    let items = importing(resolved, concerns);
     let mut probes = Vec::new();
     let mut errors = Vec::new();
     for (index, source) in world.files.iter().enumerate() {
         let file = FileId(index as u32);
-        if world.beside_std(file) || !concerned[index] {
+        if world.beside_std(file) {
             continue;
         }
         let tree = &source.parsed.tree;
-        for block in tree.all().filter(|n| n.kind() == K::ForeignBlock) {
+        for block in concerns[index].blocks.iter().map(|&at| tree.node(at)) {
             let (Some(name), Some(list)) = (block.child(K::Str), block.child(K::ItemList)) else {
                 continue;
             };
@@ -633,16 +663,8 @@ pub fn check<C>(probes: &[Probe], compiler: C) -> Result<Vec<(usize, Diagnostic)
 where
     C: Fn(&Path, Option<&Path>) -> Result<Command, String> + Sync,
 {
-    let results: Vec<_> = std::thread::scope(|scope| {
-        let handles: Vec<_> = probes
-            .iter()
-            .map(|probe| {
-                let compiler = &compiler;
-                scope.spawn(move || run(probe, compiler))
-            })
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
+    let probes: Vec<_> = probes.iter().collect();
+    let results = collect(&probes, |probe| run(probe, &compiler, |_| ()));
     let mut out = Vec::new();
     for (probe, result) in probes.iter().zip(results) {
         out.extend(result?.into_iter().map(|d| (probe.file, d)));
@@ -650,9 +672,24 @@ where
     Ok(out)
 }
 
+/// What `f` gives for each probe, all at the same time.
+fn collect<T: Send>(probes: &[&Probe], f: impl Fn(&Probe) -> T + Sync) -> Vec<T> {
+    let f = &f;
+    std::thread::scope(|scope| {
+        let threads = probes.iter().map(|&probe| scope.spawn(move || f(probe)));
+        let threads: Vec<_> = threads.collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    })
+}
+
 static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-fn run<C>(probe: &Probe, compiler: &C) -> Result<Vec<Diagnostic>, String>
+/// `accepted` sees the scratch directory of a probe that has no errors.
+fn run<C>(
+    probe: &Probe,
+    compiler: &C,
+    accepted: impl FnOnce(&Path),
+) -> Result<Vec<Diagnostic>, String>
 where
     C: Fn(&Path, Option<&Path>) -> Result<Command, String>,
 {
@@ -697,6 +734,7 @@ where
             }
         };
         if output.status.success() {
+            accepted(&scratch);
             return Ok(vec![]);
         }
         Ok(diagnostics(probe, &String::from_utf8_lossy(&output.stderr)))
@@ -802,41 +840,37 @@ fn diagnostics(probe: &Probe, stderr: &str) -> Vec<Diagnostic> {
 
 /// Each trusted function of an import block, by its program path, with
 /// the C function it is: a build calls that symbol, and linking finds it.
-/// `concerned` are the files that [`concerns`] picks, or more.
 pub fn imports(
     resolved: &Resolved,
     sigs: &proverb_types::Sigs,
-    concerned: &[bool],
+    concerns: &[&Concern],
 ) -> Vec<(String, String)> {
     let world = &resolved.world;
-    if !concerned.contains(&true) {
-        return vec![];
-    }
+    let items = importing(resolved, concerns);
     let mut out = Vec::new();
-    for (id, item) in world.items.iter() {
-        if world.beside_std(item.file) || !concerned[item.file.0 as usize] {
+    for (index, concern) in concerns.iter().enumerate() {
+        let file = FileId(index as u32);
+        if world.beside_std(file) {
             continue;
         }
-        let tree = &world.file(item.file).parsed.tree;
-        let decl = tree.node(item.node);
-        let imported = decl.kind() == K::FnItem
-            && decl.child(K::TrustedNote).is_some()
-            && tree.all().any(|block| {
-                block.kind() == K::ForeignBlock
-                    && block
-                        .child(K::ItemList)
-                        .is_some_and(|list| list.children().any(|n| n.index() == item.node))
-            });
-        if !imported {
-            continue;
-        }
-        if let Some(f) = sigs.fn_of_item.get(&id)
-            && !sigs.fns[f.0 as usize].logic
+        let tree = &world.file(file).parsed.tree;
+        let lists = concern.blocks.iter().map(|&at| tree.node(at));
+        for decl in lists
+            .filter_map(|block| block.child(K::ItemList))
+            .flat_map(|l| l.children())
         {
-            out.push((
-                proverb_types::typed_out::fn_path(resolved, sigs, *f),
-                item.name.clone(),
-            ));
+            if decl.kind() != K::FnItem || decl.child(K::TrustedNote).is_none() {
+                continue;
+            }
+            if let Some(id) = items.get(&(file.0, decl.index()))
+                && let Some(f) = sigs.fn_of_item.get(id)
+                && !sigs.fns[f.0 as usize].logic
+            {
+                out.push((
+                    proverb_types::typed_out::fn_path(resolved, sigs, *f),
+                    world.item(*id).name.clone(),
+                ));
+            }
         }
     }
     out

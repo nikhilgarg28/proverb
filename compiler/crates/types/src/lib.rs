@@ -27,6 +27,7 @@ mod image;
 pub mod items;
 pub mod keys;
 mod live;
+pub use live::MadeCalls;
 pub mod logical_access;
 mod members;
 mod projection;
@@ -55,9 +56,9 @@ use crate::ty::{FastMap, Store};
 use items::Reader;
 use live::Snapshot;
 use proverb_layered::Pages;
-use proverb_resolve::{FileId, ItemId, Resolved};
+use proverb_resolve::{BodyRevision, DeclarationEpoch, FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Span, hash::FastSet};
-use replay::BodyKeys;
+use replay::{BodyKeys, ResidentBodies};
 use revise::{ReportReads, Row};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -465,10 +466,8 @@ fn declared_props(
 /// successful tree export, even if some jobs produce no tree. Only `key`
 /// is meaningful across revisions.
 #[derive(Clone)]
-pub struct ExportSlot<'a> {
-    calls: &'a [(u32, FnId)],
-    client_key: &'a (dyn Fn(FnId) -> Option<identity::Identity> + Sync),
-    /// Available for resident bodies. Use only to schedule provisional work.
+pub struct ExportSlot {
+    /// Available for resident bodies. Use only for provisional work.
     pub inputs: Option<replay::BodyInputs>,
     /// Present only on a function tree. Valid for this export alone.
     pub signature: Option<typed_out::SignatureEnd>,
@@ -477,30 +476,12 @@ pub struct ExportSlot<'a> {
     pub capacity: usize,
 }
 
-impl ExportSlot<'_> {
-    /// Direct client call sites recorded during typing, including repeats.
-    /// Scheduling hints only. These do not describe all semantic dependencies.
-    pub fn callees(&self) -> impl Iterator<Item = identity::Identity> + '_ {
-        self.calls
-            .iter()
-            .filter_map(|&(_, id)| (self.client_key)(id))
-    }
-}
-
-/// A subscriber to this revision's declaration trees. The callback runs on
-/// the producing worker or on the dispatcher for a validated resident hit.
-/// It may request another item, but must return without waiting for it.
-/// All outputs are provisional until validation
-/// of the complete target, including non-function jobs and Core checking.
-#[derive(Clone, Copy)]
-pub struct ExportRequests<'a> {
-    /// Worker handoff is independent of scheduling. A live build with no
-    /// launch roots keeps the ordinary pass and pays no queue cost.
-    pub priorities: Option<&'a proverb_work::Requests>,
-    /// Register interests after identities are known, before body dispatch.
-    pub indexed: Option<&'a (dyn Fn(&identity::Identities) + Sync)>,
-    pub ready: &'a (dyn Fn(ExportSlot<'_>, &proverb_typed::TypedDecl) + Sync),
-}
+/// A subscriber to this revision's declaration trees. It runs on the
+/// producing worker, or on the dispatcher for a validated resident hit, and
+/// must not wait for another tree. All outputs are provisional until
+/// validation of the complete target, including non-function jobs and Core
+/// checking.
+pub type Ready<'a> = dyn Fn(ExportSlot, &proverb_typed::TypedDecl) + Sync + 'a;
 
 /// Check and export client declarations, replaying validated resident hits.
 /// An implementation owns its associated type values, but each method is a separate job.
@@ -524,27 +505,25 @@ pub fn check_for_export(
     )
 }
 
-impl ExportRequests<'_> {
-    /// Check with the same inputs and ordered result as `check_for_export`.
-    /// Requests affect only the scheduling of the current revision.
-    pub fn check(
-        self,
-        prefix: &TypesPrefix,
-        resolved: &Resolved,
-        threads: usize,
-        target: proverb_target::Target,
-        cache: Option<(&dyn replay::SourceCache, bool)>,
-    ) -> (Checked, SourceReuse) {
-        run(
-            resolved,
-            threads,
-            true,
-            target,
-            cache,
-            Bodies::Export(Some(self)),
-            Some(prefix),
-        )
-    }
+/// As [`check_for_export`], and hand each tree to `ready` as soon as it is
+/// there.
+pub fn check_and_stream(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    target: proverb_target::Target,
+    cache: Option<(&dyn replay::SourceCache, bool)>,
+    ready: &Ready<'_>,
+) -> (Checked, SourceReuse) {
+    run(
+        resolved,
+        threads,
+        true,
+        target,
+        cache,
+        Bodies::Export(Some(ready)),
+        Some(prefix),
+    )
 }
 
 /// Reuse clean declaration shards and body checks. Diagnostics are always
@@ -606,7 +585,7 @@ enum Bodies<'a> {
     All,
     Client,
     Selected(&'a (dyn Fn(&Sigs) -> Vec<FnId> + Sync)),
-    Export(Option<ExportRequests<'a>>),
+    Export(Option<&'a Ready<'a>>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -643,6 +622,90 @@ impl Found {
     }
 }
 
+/// Every signature of a revision.
+struct Collected {
+    sigs: Arc<Sigs>,
+    /// Every declaration's identity: what stored results are filed under
+    /// and what keeps the names of nested functions and implementations
+    /// apart (RFC 0056).
+    identities: Arc<identity::Identities>,
+    /// With a cache, or for a live session.
+    revisions: Option<Arc<replay::Revisions>>,
+    signatures: replay::Reuse,
+    /// Those of these files that are not what the cache said.
+    differ: Vec<FileId>,
+}
+
+impl Collected {
+    /// `kept` is what a live session keeps of this revision.
+    fn of(
+        resolved: &Resolved,
+        threads: usize,
+        target: proverb_target::Target,
+        cache: Option<(&dyn replay::SourceCache, bool)>,
+        prefix: Option<&TypesPrefix>,
+        kept: Option<&mut ResidentBodies>,
+    ) -> Self {
+        let identities = Arc::new(match prefix {
+            Some(p) => {
+                let mut identities = (*p.identities).clone();
+                identities.extend(&resolved.world, threads);
+                identities
+            }
+            None => identity::Identities::new(&resolved.world, threads),
+        });
+        let live = kept.is_some();
+        let revisions = (cache.is_some() || live).then(|| {
+            let library = prefix.map(|p| &p.sources);
+            let ids = identities.clone();
+            let revisions = replay::Revisions::new(resolved, target, ids, library, threads);
+            Arc::new(revisions)
+        });
+        let (mut sigs, signatures, differ) = items::collect_with_cache(
+            resolved,
+            identities.clone(),
+            threads,
+            cache.map(|(cache, _)| cache).zip(revisions.as_deref()),
+            cache.is_some_and(|(_, verify)| verify),
+            prefix.map(|p| &p.merged),
+            kept,
+        );
+        sigs.target = target;
+        if live {
+            sigs.report_reads = ReportReads::kept();
+        }
+        derive(&Reader::new(resolved), &mut sigs);
+        Self {
+            sigs: Arc::new(sigs),
+            identities,
+            revisions,
+            signatures,
+            differ,
+        }
+    }
+
+    /// These for the next revisions of a session.
+    fn keep(
+        &self,
+        prefix: &TypesPrefix,
+        resolved: &Resolved,
+        source: &BodyRevision,
+        epoch: &DeclarationEpoch,
+    ) -> Option<replay::Declarations> {
+        let (fns, impls) = (prefix.end.fns, prefix.end.impls);
+        let positions = revise::PositionIndex::new(&self.sigs, fns, impls, resolved);
+        Some(replay::Declarations {
+            positions: Arc::new(positions),
+            source: source.clone(),
+            epoch: epoch.clone(),
+            prefix: prefix.identities.clone(),
+            sigs: self.sigs.clone(),
+            revisions: self.revisions.clone()?,
+            files: self.signatures.reused + self.signatures.recomputed,
+        })
+    }
+}
+
 fn run(
     resolved: &Resolved,
     threads: usize,
@@ -654,24 +717,22 @@ fn run(
 ) -> (Checked, SourceReuse) {
     // whether a body is left unchecked: one of the standard library's,
     // when the caller reads none of them
-    let stream = match plan {
-        Bodies::Export(stream) => stream,
+    let ready = match plan {
+        Bodies::Export(ready) => ready,
         _ => None,
     };
     let export = matches!(plan, Bodies::Export(_));
     let skipped = |file: FileId| !matches!(plan, Bodies::All) && resolved.world.beside_std(file);
     let verify = cache.is_some_and(|(_, verify)| verify);
     let cache = cache.map(|(cache, _)| cache);
-    // every declaration's identity: what stored results are filed under
-    // and what keeps the names of nested functions and implementations
-    // apart (RFC 0056)
     let prior = cache.and_then(|c| c.resident());
     let mut resident = prior.map(|_| replay::ResidentBodies::default());
     let scope = resolved
         .declaration_epoch()
         .zip(prefix)
+        .zip(resolved.body_revision())
         .filter(|_| export && prior.is_some());
-    let saved = scope.and_then(|(epoch, prefix)| {
+    let saved = scope.and_then(|((epoch, prefix), _)| {
         let saved = prior?.declarations.as_ref()?;
         (!verify
             && epoch.same(&saved.epoch)
@@ -679,78 +740,40 @@ fn run(
             && std::sync::Arc::ptr_eq(&prefix.identities, &saved.prefix))
         .then_some(saved)
     });
-    let identities = match saved {
-        Some(saved) => saved.revisions.identities.clone(),
-        None => std::sync::Arc::new(match prefix {
-            Some(p) => {
-                let mut identities = (*p.identities).clone();
-                identities.extend(&resolved.world, threads);
-                identities
-            }
-            None => identity::Identities::new(&resolved.world, threads),
-        }),
-    };
-    if let Some(indexed) = stream.and_then(|s| s.indexed) {
-        indexed(&identities);
-    }
-    let table = cache.map(|_| match saved {
-        Some(saved) => saved.revisions.clone(),
-        None => std::sync::Arc::new(replay::Revisions::new(
-            resolved,
-            target,
-            identities.clone(),
-            prefix.map(|p| &p.sources),
-            threads,
-        )),
-    });
-    let incremental = cache.zip(table.as_deref());
-    let reader = Reader::new(resolved);
-    let (sigs, signatures, signatures_differ) = if let Some(saved) = saved {
+    let found = if let Some(saved) = saved {
         let next = resident.as_mut().unwrap();
         next.signatures = prior.unwrap().signatures.clone();
         next.signature_hits = saved.files;
         next.declarations_reused = true;
-        (
-            saved.sigs.clone(),
-            replay::Reuse {
+        Collected {
+            sigs: saved.sigs.clone(),
+            identities: saved.revisions.identities.clone(),
+            revisions: Some(saved.revisions.clone()),
+            signatures: replay::Reuse {
                 reused: saved.files,
                 recomputed: 0,
             },
-            Vec::new(),
-        )
-    } else {
-        let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
-            resolved,
-            identities.clone(),
-            threads,
-            incremental,
-            verify,
-            prefix.map(|p| &p.merged),
-            resident.as_mut(),
-        );
-        sigs.target = target;
-        if scope.is_some() {
-            sigs.report_reads = ReportReads::kept();
+            differ: Vec::new(),
         }
-        derive(&reader, &mut sigs);
-        (std::sync::Arc::new(sigs), signatures, signatures_differ)
+    } else {
+        let cache = cache.map(|cache| (cache, verify));
+        Collected::of(resolved, threads, target, cache, prefix, resident.as_mut())
     };
-    if let (Some((epoch, prefix)), Some(next), Some(revisions)) = (scope, &mut resident, &table) {
-        next.declarations = Some(replay::Declarations {
-            positions: saved.map_or_else(
-                || {
-                    let (fns, impls) = (prefix.end.fns, prefix.end.impls);
-                    Arc::new(revise::PositionIndex::new(&sigs, fns, impls, resolved))
-                },
-                |d| d.positions.clone(),
-            ),
-            epoch: epoch.clone(),
-            prefix: prefix.identities.clone(),
-            sigs: sigs.clone(),
-            revisions: revisions.clone(),
-            files: signatures.reused + signatures.recomputed,
-        });
+    if let (Some(((epoch, prefix), source)), Some(next)) = (scope, &mut resident) {
+        next.declarations = match saved {
+            Some(saved) => Some(saved.clone()),
+            None => found.keep(prefix, resolved, source, epoch),
+        };
     }
+    let Collected {
+        sigs,
+        identities,
+        revisions: table,
+        signatures,
+        differ: signatures_differ,
+    } = found;
+    let incremental = cache.zip(table.as_deref());
+    let reader = Reader::new(resolved);
     let foreign = foreign::Values::new(&sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
@@ -772,8 +795,9 @@ fn run(
     });
     // These all read the same sealed signatures. Do not start three
     // separate worker pools or dispatch bodies supplied by the prefix.
-    // Export jobs are sorted by construction. The other variants only occur
-    // in batch mode, which never does a reverse lookup.
+    // Export jobs are in the order of the source, also where a session has
+    // numbered the declarations otherwise. The other variants only occur in
+    // batch mode, which never does a reverse lookup.
     let start = prefix
         .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
         .map_or_else(DeclStart::default, |p| p.end);
@@ -813,6 +837,19 @@ fn run(
                 items.sort_by_key(|id| id.0);
                 jobs.extend(items.into_iter().map(Job::Types));
             }
+            if saved.is_some() {
+                let kind = |job: &Job| match job {
+                    Job::Header(header) => Some(std::mem::discriminant(header)),
+                    _ => None,
+                };
+                for alike in jobs.chunk_by_mut(|a, b| kind(a) == kind(b)) {
+                    alike.sort_by_cached_key(|job| match *job {
+                        Job::Header(header) => header.source(resolved, &sigs),
+                        Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
+                        _ => unreachable!("a job of an export"),
+                    });
+                }
+            }
             Arc::new(jobs)
         },
         |p| p.jobs.clone(),
@@ -832,27 +869,13 @@ fn run(
             .of(file, node)
             .unwrap_or_else(|| identities.file(file))
     };
-    let client_key = |id: FnId| {
-        let i = id.0 as usize;
-        if i < start.fns {
-            return None;
-        }
-        let f = &sigs.fns[i];
-        if skipped(f.file) {
-            return None;
-        }
-        identities.of(f.file, f.node)
-    };
     let notify = |index,
                   tree: &Option<typed_out::SharedTree>,
                   signature,
-                  used: Option<&replay::BodyKeys>,
-                  calls: &[(u32, FnId)]| {
-        if let (Some(stream), Some(Ok(tree))) = (stream, tree) {
-            (stream.ready)(
+                  used: Option<&replay::BodyKeys>| {
+        if let (Some(ready), Some(Ok(tree))) = (ready, tree) {
+            ready(
                 ExportSlot {
-                    calls,
-                    client_key: &client_key,
                     inputs: used.and_then(replay::BodyInputs::of),
                     signature,
                     key: route(index),
@@ -896,7 +919,7 @@ fn run(
             if saved.is_some() {
                 prior?.namespace
             } else {
-                Some(table.export_namespace(resolved, &sigs))
+                Some(table.export_namespace(resolved, &sigs, threads))
             }
         });
     let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
@@ -918,7 +941,7 @@ fn run(
         let used = Some(BodyKeys::Resident(entry.clone(), true));
         let tree = Some(Ok(old.tree.clone()));
         let summary = old.summary();
-        notify(index, &tree, Some(old.end), used.as_ref(), &summary.callees);
+        notify(index, &tree, Some(old.end), used.as_ref());
         Some(Found {
             result: summary,
             status: Some((content, Outcome::Reused)),
@@ -986,7 +1009,7 @@ fn run(
                 result.logical = None;
                 drop(associated);
                 if publish {
-                    notify(index, &tree, None, None, &[]);
+                    notify(index, &tree, None, None);
                 }
                 return Found {
                     result,
@@ -1272,7 +1295,7 @@ fn run(
             result.logical = None;
         }
         if publish {
-            notify(index, &tree, signature, used.as_ref(), &result.callees);
+            notify(index, &tree, signature, used.as_ref());
         }
         let reads = bodyless.map(|mut own| {
             own.extend(exported_reads);
@@ -1544,11 +1567,12 @@ fn run(
             },
         );
     }
-    // Only a cold traversal batches. Keep the sparse dispatcher and live
-    // replay free of group allocation or speculative dependency lookups.
+    // Ask for the results of many functions at a time, unless the session has
+    // most of them: then nearly every group would be asked for in vain.
     const WIDTH: usize = 128;
     let batches = incremental.and_then(|(cache, revisions)| {
-        if prior.is_some_and(|p| !p.entries.is_empty()) || jobs.len() < 2 {
+        let known = prior.map_or(0, |p| p.entries.iter().flatten().count());
+        if jobs.len() < 2 || known * 2 > jobs.len() {
             return None;
         }
         cache.body_reader()?;
@@ -1615,8 +1639,9 @@ fn run(
     let mut body_reuse = replay::Reuse::default();
     if let Some(next) = resident.as_mut() {
         next.entries = vec![None; count].into();
-        next.namespace = namespace
-            .or_else(|| emit.then(|| table.as_ref().unwrap().export_namespace(resolved, &sigs)));
+        next.namespace = namespace.or_else(|| {
+            emit.then(|| (table.as_ref().unwrap()).export_namespace(resolved, &sigs, threads))
+        });
         next.exports = vec![None; count].into();
     }
     let mut revisions = if incremental.is_some() {
@@ -1655,168 +1680,132 @@ fn run(
     let mut exported = export.then(|| Vec::with_capacity(jobs.len()));
     let mut exported_functions = 0;
     let mut reused_exports = 0;
-    let schedule = proverb_work::Schedule {
+    proverb_work::ordered_with_replay(
+        jobs.len(),
         threads,
-        requests: stream.and_then(|s| s.priorities),
-    };
-    // Reuse the declaration indices needed for replay. Binary search
-    // handles holes left by the prefix and filtered declarations.
-    let places_of = std::sync::OnceLock::new();
-    let locate = |key: &identity::Identity, offset: usize| {
-        // Each declaration exports exactly one typed job.
-        if offset != 0 {
-            return None;
-        }
-        let at = identities.locate(key)?;
-        let lookup = current.as_ref()?;
-        let job = if let Some(id) = lookup.function_at(at) {
-            Job::Function(id.0 as usize)
-        } else if let Some(id) = lookup.impl_at(at) {
-            Job::Header(typed_out::Header::Impl(id.0 as usize))
-        } else {
-            let item = identities.item_at(at.0, at.1)?;
-            Job::Header(typed_out::Header::item(resolved, &sigs, item)?)
-        };
-        // A session adds new declarations at the end.
-        let places = || jobs.iter().copied().zip(0..).collect::<FastMap<_, _>>();
-        let places = || (!jobs.is_sorted()).then(places);
-        match places_of.get_or_init(places) {
-            Some(places) => places.get(&job).copied(),
-            None => jobs.binary_search(&job).ok(),
-        }
-    };
-    schedule
-        .ordered_with_replay(
-            jobs.len(),
-            route,
-            if current.is_some() {
-                Some(&locate)
-            } else {
-                None
-            },
-            replay_export,
-            || || &work,
-            |index, found: Found| {
-                let Found {
-                    result: r,
-                    status,
-                    used,
-                    text,
-                    tree,
-                    output,
-                    signature: _,
-                    reads,
-                } = found;
-                if let Some(slot) = job_reads.get_mut(index) {
-                    *slot = reads;
-                }
-                let mut tree = tree;
-                let mut refused = false;
-                if resident.is_some() && !r.diags.is_empty() {
-                    reports.jobs.insert(index, r.diags.clone());
-                    refused = r.diags.iter().any(|(_, d)| !d.is_warning());
-                }
-                if export && refused {
-                    // A session keeps the rest, and checks this again.
-                    failed.push(jobs[index]);
-                    let (_, node) = site(jobs[index]);
-                    tree = Some(Err(typed_out::Unsupported::new(
-                        node,
-                        "a declaration with an error",
-                    )));
-                }
-                for (file, d) in r.diags {
-                    files[file.0 as usize].diags.push(d);
-                }
-                match jobs[index] {
-                    Job::Header(h) => {
-                        let (file, _) = h.source(resolved, &sigs);
-                        reports.header_calls(index, file, r.callees);
-                        if let Some(tree) = tree {
-                            exported.as_mut().unwrap().push((file.0, tree));
-                        }
-                    }
-                    Job::Associated(i, k) => associated[i][k] = r.logical,
-                    Job::Types(item) => {
-                        reports.header_calls(index, resolved.world.item(item).file, r.callees);
-                        if let Some(body) = r.logical {
-                            written_types.insert(item, body);
-                        }
-                    }
-                    Job::ImplHeader(i) => {
-                        reports.header_calls(index, sigs.impls[i].file, r.callees);
-                        if let Some(body) = r.logical {
-                            impl_headers.insert(i, body);
-                        }
-                    }
-                    Job::Function(i) => {
-                        if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) =
-                            (&mut resident, &used)
-                        {
-                            memo.hits += usize::from(*hit);
-                            memo.bytes += entry.wire.bytes.len();
-                            memo.entries[i] = Some(entry.clone());
-                            if let Some((tree, reused)) = output {
-                                memo.retain_export(resolved, i, tree);
-                                reused_exports += usize::from(reused);
-                            }
-                        }
-                        if let (Some(trees), Some(tree)) = (&mut exported, tree) {
-                            trees.push((sigs.fns[i].file.0, tree));
-                            exported_functions += 1;
-                        }
-                        if let (Some(_), Some(current), false) = (&resident, &current, refused) {
-                            match &used {
-                                Some(used) => note_read(current.bodies(used.keys())),
-                                // its reads were noted when it was checked
-                                None if text.is_none() => {}
-                                None => note_read(None),
-                            }
-                        }
-                        body_keys[i] = used;
-                        contents[i] = text;
-                        match status {
-                            Some((_, Outcome::Reused)) => body_reuse.record(true),
-                            Some((_, Outcome::Computed)) => body_reuse.record(false),
-                            Some((_, Outcome::Differs)) => {
-                                body_reuse.record(true);
-                                differs.push(FnId(i as u32));
-                            }
-                            _ => {}
-                        }
-                        if incremental.is_some() {
-                            revisions[i] = status.map(|(key, _)| key);
-                        }
-                        files[sigs.fns[i].file.0 as usize].locals.extend(r.locals);
-                        if !export {
-                            bodies[i] = r.body;
-                            logical[i] = r.logical;
-                        }
-                        exposures.record(FnId(i as u32), r.exposure);
-                        callees[i] = r.callees;
+        replay_export,
+        work,
+        |index, found: Found| {
+            let Found {
+                result: r,
+                status,
+                used,
+                text,
+                tree,
+                output,
+                signature: _,
+                reads,
+            } = found;
+            if let Some(slot) = job_reads.get_mut(index) {
+                *slot = reads;
+            }
+            let mut tree = tree;
+            let mut refused = false;
+            if resident.is_some() && !r.diags.is_empty() {
+                reports.jobs.insert(index, r.diags.clone());
+                refused = r.diags.iter().any(|(_, d)| !d.is_warning());
+            }
+            if export && refused {
+                // A session keeps the rest, and checks this again.
+                failed.push(jobs[index]);
+                let (_, node) = site(jobs[index]);
+                tree = Some(Err(typed_out::Unsupported::new(
+                    node,
+                    "a declaration with an error",
+                )));
+            }
+            for (file, d) in r.diags {
+                files[file.0 as usize].diags.push(d);
+            }
+            match jobs[index] {
+                Job::Header(h) => {
+                    let (file, _) = h.source(resolved, &sigs);
+                    reports.header_calls(index, file, r.callees);
+                    if let Some(tree) = tree {
+                        exported.as_mut().unwrap().push((file.0, tree));
                     }
                 }
-                Ok::<_, std::convert::Infallible>(())
-            },
-        )
-        .unwrap();
+                Job::Associated(i, k) => associated[i][k] = r.logical,
+                Job::Types(item) => {
+                    reports.header_calls(index, resolved.world.item(item).file, r.callees);
+                    if let Some(body) = r.logical {
+                        written_types.insert(item, body);
+                    }
+                }
+                Job::ImplHeader(i) => {
+                    reports.header_calls(index, sigs.impls[i].file, r.callees);
+                    if let Some(body) = r.logical {
+                        impl_headers.insert(i, body);
+                    }
+                }
+                Job::Function(i) => {
+                    if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) =
+                        (&mut resident, &used)
+                    {
+                        memo.hits += usize::from(*hit);
+                        memo.bytes += entry.wire.bytes.len();
+                        memo.entries[i] = Some(entry.clone());
+                        if let Some((tree, reused)) = output {
+                            memo.retain_export(resolved, i, tree);
+                            reused_exports += usize::from(reused);
+                        }
+                    }
+                    if let (Some(trees), Some(tree)) = (&mut exported, tree) {
+                        trees.push((sigs.fns[i].file.0, tree));
+                        exported_functions += 1;
+                    }
+                    if let (Some(_), Some(current), false) = (&resident, &current, refused) {
+                        match &used {
+                            Some(used) => note_read(current.bodies(used.keys())),
+                            // its reads were noted when it was checked
+                            None if text.is_none() => {}
+                            None => note_read(None),
+                        }
+                    }
+                    body_keys[i] = used;
+                    contents[i] = text;
+                    match status {
+                        Some((_, Outcome::Reused)) => body_reuse.record(true),
+                        Some((_, Outcome::Computed)) => body_reuse.record(false),
+                        Some((_, Outcome::Differs)) => {
+                            body_reuse.record(true);
+                            differs.push(FnId(i as u32));
+                        }
+                        _ => {}
+                    }
+                    if incremental.is_some() {
+                        revisions[i] = status.map(|(key, _)| key);
+                    }
+                    files[sigs.fns[i].file.0 as usize].locals.extend(r.locals);
+                    if !export {
+                        bodies[i] = r.body;
+                        logical[i] = r.logical;
+                    }
+                    exposures.record(FnId(i as u32), r.exposure);
+                    callees[i] = r.callees;
+                }
+            }
+            Ok::<_, std::convert::Infallible>(())
+        },
+    )
+    .unwrap();
     if let (Some((cache, _, _, groups)), Some(memo)) = (batches, resident.as_mut()) {
-        for (group, jobs) in groups.into_iter().zip(jobs.chunks(WIDTH)) {
-            let Some(page) = group.into_inner() else {
-                continue;
-            };
+        let written = proverb_resolve::in_parallel(groups.len(), threads, |at| {
+            let start = at * WIDTH;
+            let jobs = &jobs[start..jobs.len().min(start + WIDTH)];
+            let entries = jobs.iter().map(|job| match *job {
+                Job::Function(i) => memo.entries[i].as_deref(),
+                _ => None,
+            });
+            (groups[at].get()).is_some_and(|page| page.publish(cache, entries))
+        });
+        memo.restart_writes += written.into_iter().filter(|written| *written).count();
+        for page in groups.iter().filter_map(|group| group.get()) {
             memo.restart_pages += 1;
             memo.restart_matches += page.matches();
             let (available, loaded) = page.recipe_counts();
             memo.restart_recipes += available;
             memo.restart_loaded += loaded;
-            memo.restart_writes += page.publish(
-                cache,
-                jobs.iter().map(|job| match *job {
-                    Job::Function(i) => memo.entries[i].as_deref(),
-                    _ => None,
-                }),
-            );
         }
     }
     let exposing = exposures.check(resolved, &sigs, &mut files);
@@ -1870,6 +1859,11 @@ fn run(
             contents: contents.into(),
         }),
     };
+    if cfg!(debug_assertions) && saved.is_some() && checked.errors() == 0 {
+        let plan = Bodies::Export(None);
+        let (fresh, _) = run(resolved, threads, locals, target, None, plan, prefix);
+        checked.assert_same(&fresh);
+    }
     if let Some(memo) = &mut resident {
         memo.visited = jobs.len();
         failed.sort_unstable();
@@ -1955,10 +1949,11 @@ impl Checked {
         let exports = |checked: &Self| {
             let trees = checked.exported.iter().flat_map(|trees| trees.iter());
             let tree = |(_, tree): &typed_out::SharedExport| {
-                let tree = tree.as_ref().expect("a program without errors").clone();
-                ((tree.file, tree.node.0), tree)
+                // What the compiler does not support yet has no tree.
+                let tree = tree.as_ref().ok()?.clone();
+                Some(((tree.file, tree.node.0), tree))
             };
-            trees.map(tree).collect::<BTreeMap<_, _>>()
+            trees.filter_map(tree).collect::<BTreeMap<_, _>>()
         };
         let (kept, new) = (exports(self), exports(fresh));
         assert!(kept.keys().eq(new.keys()));
@@ -2167,7 +2162,7 @@ fn declaration_reports(
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
     const PASSES: [Pass; 12] = [
-        classes,
+        erased_signatures,
         growth::check,
         own_clashes,
         coherence::check,
@@ -2180,7 +2175,18 @@ fn declaration_reports(
         births::check,
         contract_permissions,
     ];
-    proverb_resolve::in_parallel(PASSES.len(), threads, |i| PASSES[i](reader, sigs)).concat()
+    // One pass asks the trait solver about every implementation.
+    let impls = sigs.pending_impls();
+    let runs: Vec<_> = impls.chunks(64).collect();
+    let jobs = 1 + runs.len() + PASSES.len();
+    let found = proverb_resolve::in_parallel(jobs, threads, |i| match i.checked_sub(1) {
+        None => classes(reader, sigs),
+        Some(i) => match runs.get(i) {
+            Some(run) => associated_classes(reader, sigs, run),
+            None => PASSES[i - runs.len()](reader, sigs),
+        },
+    });
+    found.concat()
 }
 
 /// What a function's bounds fix through their traits: a bound `W: Words`
@@ -2868,8 +2874,6 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             _ => {}
         }
     }
-    out.extend(associated_classes(reader, sigs));
-    out.extend(erased_signatures(reader, sigs));
     out
 }
 
@@ -3165,9 +3169,13 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 /// An implementation's associated value has the classes its trait declares
 /// (`gen.assoc.discard`): it is `Copy` where the trait asks for `Copy`, and
 /// discardable unless the trait declares it `?Discard`.
-fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+fn associated_classes(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    impls: &[usize],
+) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
-    for i in sigs.pending_impls() {
+    for &i in impls {
         let _row = sigs.report_reads.note(Row::Impl(i));
         let imp = &sigs.impls[i];
         let Some((proverb_resolve::Def::Item(interface), _)) = &imp.interface else {

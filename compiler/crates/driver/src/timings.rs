@@ -1,3 +1,4 @@
+use crate::build_options::Mode;
 use serde_json::{Value, json};
 use std::time::Instant;
 
@@ -34,34 +35,6 @@ impl Timings {
             wall.push((phase, self.started.elapsed().as_nanos() as u64));
         }
     }
-    /// Use the coordinator clock for both lanes. Keep the worker's full
-    /// interval for attribution, but charge only its exposed tail to wall time.
-    pub fn sibling(&self) -> Self {
-        Self {
-            started: self.started,
-            wall: self.wall.as_ref().map(|_| Vec::new()),
-            stages: vec![],
-        }
-    }
-
-    pub fn join_sibling(&mut self, worker: Self) {
-        if let (Some(wall), Some(events)) = (&mut self.wall, worker.wall) {
-            let checked = wall.last().unwrap().1;
-            let mut marks = events.into_iter();
-            let (_, start) = marks.next().unwrap();
-            let mut end = start;
-            for (phase, at) in marks {
-                end = at;
-                wall.push((phase, at.max(checked)));
-            }
-            self.stages.push(json!({
-                "stage":"sibling-load", "ms":0.0, "start_ns":start,
-                "end_ns":end, "overlap_ns":end.min(checked).saturating_sub(start),
-            }));
-        }
-        self.stages.extend(worker.stages);
-    }
-
     pub fn measure<T>(&mut self, stage: &str, f: impl FnOnce() -> T) -> T {
         let started = Instant::now();
         let value = f();
@@ -86,7 +59,7 @@ impl Timings {
         artifact: Option<&std::path::Path>,
     ) -> Value {
         json!({"schema":1, "success":success, "command":format!("{:?}",options.mode).to_lowercase(),
-            "backend":options.backend.name(),"profile":options.profile(),"emit":(options.mode != crate::build_options::Mode::Check).then(||options.emit.name()),"threads":options.threads,
+            "backend":options.backend.name(),"profile":options.profile(),"emit":matches!(options.mode, Mode::Build | Mode::Run).then(||options.emit.name()),"threads":options.threads,
             "host":format!("{}-{}",std::env::consts::ARCH,std::env::consts::OS), "compiler":env!("CARGO_PKG_VERSION"),
             "artifact":artifact.map(|p|p.display().to_string()),"total_ms":self.started.elapsed().as_secs_f64()*1000.0,
             "stages":self.stages})

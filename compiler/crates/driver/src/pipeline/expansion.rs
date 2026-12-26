@@ -44,7 +44,7 @@ struct Expansion {
 
 /// Where each declaration of a file that was rewritten started and where it
 /// starts now, and last where its source ended. The generated items follow.
-type Places = Arc<Vec<(u32, u32)>>;
+pub(super) type Places = Arc<Vec<(u32, u32)>>;
 
 /// What an edit is compared with, to tell that it leaves an expansion alone.
 #[derive(Clone, Default)]
@@ -279,10 +279,11 @@ impl Expansion {
         if !step.files.is_empty() && !wrappers.is_empty() {
             let to = Arc::make_mut(&mut self.to_wrappers).as_mut_slice();
             for (slot, file) in &step.files {
-                to[*slot] = match file {
-                    Some(file) => file.wrappers.clone(),
-                    None => wrappers[*slot].clone(),
-                };
+                // The files of other packages follow, and have none.
+                if let Some((to, source)) = to.get_mut(*slot).zip(wrappers.get(*slot)) {
+                    let rewritten = file.as_ref().map(|file| &file.wrappers);
+                    to.clone_from(rewritten.unwrap_or(source));
+                }
             }
         }
         for (slot, file) in step.files {
@@ -388,12 +389,20 @@ fn same_parse(a: &Parsed, b: &Parsed) -> bool {
 }
 
 impl ExpansionSession {
+    /// Where the last expansion put the declarations of each file, without
+    /// an entry for one that it did not rewrite.
+    pub(super) fn places(&self) -> Vec<Option<Places>> {
+        self.0
+            .as_ref()
+            .map_or_else(Vec::new, |last| last.trace.places.clone())
+    }
+
     /// Expand beside the shipped library, or follow the last expansion.
     pub(super) fn expand(
         &mut self,
         options: &Options,
         prefix: &proverb_sysroot::Prefix,
-        live: Option<Live<'_>>,
+        mut live: Live<'_>,
         inputs: Inputs,
         wrappers: &mut Arc<Vec<FileWrappers>>,
         timings: &mut Timings,
@@ -404,31 +413,18 @@ impl ExpansionSession {
         }
         if let Some(last) = &mut self.0
             && let Some((expanded, open)) =
-                last.advance(options, prefix, live, &inputs, wrappers)?
+                last.advance(options, prefix, live.reborrow(), &inputs, wrappers)?
         {
             timings.reuse("callback-expansion", 1, usize::from(open));
             return Ok(expanded);
         }
         timings.reuse("callback-expansion", 0, 1);
-        let (from, from_wrappers) = (inputs.clone(), wrappers.clone());
-        let mut trace = Trace::default();
-        let bridges = Arc::make_mut(wrappers).as_mut_slice();
-        let expanded = expand_callbacks(options, Some(prefix), inputs, bridges, &mut trace)?;
-        if let Expanded::Ready(to) = &expanded
-            && !requires_expansion(&to.files)
-        {
-            for file in &*from.files {
-                trace.alias(file);
-            }
-            self.0 = Some(Expansion {
-                from,
-                from_wrappers,
-                to: to.clone(),
-                to_wrappers: wrappers.clone(),
-                trace,
-            });
+        let (next, outcome) = Expansion::whole(options, prefix, live, inputs, wrappers)?;
+        wrappers.clone_from(&next.to_wrappers);
+        if outcome.is_complete(&next) {
+            self.0 = Some(next);
         }
-        Ok(expanded)
+        Ok(Expanded::Resolved(outcome))
     }
 }
 
@@ -507,8 +503,42 @@ fn requires_expansion(files: &[Arc<FileInput>]) -> bool {
     files.iter().any(|file| file.parsed.tree.has_callbacks())
 }
 
+/// Expand for a build that keeps nothing for the next one.
+pub(super) fn expand_once(
+    options: &Options,
+    prefix: Option<&proverb_sysroot::Prefix>,
+    inputs: Inputs,
+    wrappers: &mut Arc<Vec<FileWrappers>>,
+) -> Result<Expanded> {
+    let Some(prefix) = prefix else {
+        let wrappers = Arc::make_mut(wrappers).as_mut_slice();
+        return expand_callbacks(options, None, inputs, wrappers, &mut Trace::default());
+    };
+    if !requires_expansion(&inputs.files) {
+        return Ok(Expanded::Ready(inputs));
+    }
+    let live = Live {
+        resolution: &mut ResolutionSession::default(),
+        bodies: &mut ResidentBodies::default(),
+        cache: None,
+        target: options.target,
+        threads: options.threads,
+    };
+    let (next, outcome) = Expansion::whole(options, prefix, live, inputs, wrappers)?;
+    wrappers.clone_from(&next.to_wrappers);
+    // The rounds numbered the declarations as they came. The numbers of such
+    // a build are those that its expanded sources have on their own.
+    Ok(if outcome.is_complete(&next) {
+        Expanded::Ready(next.to)
+    } else {
+        Expanded::Resolved(outcome)
+    })
+}
+
 /// Lower callback literals of packages with manifests to ordinary items,
 /// after adding the library that `--std` names where there is no `prefix`.
+/// This keeps nothing between its rounds. It serves where there is no
+/// prebuilt library, and to check an expansion that does.
 pub(super) fn expand_callbacks(
     options: &Options,
     prefix: Option<&proverb_sysroot::Prefix>,

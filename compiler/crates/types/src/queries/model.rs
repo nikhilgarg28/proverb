@@ -2,7 +2,9 @@
 //! Index equality is structural. Only binders and lexical scope keys enter
 //! the solver, never terms that require evaluating a proof or a body.
 use crate::ty::Kind;
+use proverb_layered::List;
 use proverb_resolve::ItemId;
+use std::sync::Arc;
 
 /// A type or index parameter of the declaration that is asked about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -57,21 +59,22 @@ pub enum Slot {
     Gives(Mode),
 }
 
+/// Copies of a type share its parts.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Param(Param),
-    Apply(Data, Vec<Ty>, Vec<Term>),
+    Apply(Data, List<Ty>, List<Term>),
     /// a trait's associated type, by its member token, with the terms its
     /// own logical parameters stand for
-    Assoc(ItemId, Box<Ty>, Vec<Ty>, Vec<Term>, u32, Vec<Term>),
+    Assoc(ItemId, Arc<Ty>, List<Ty>, List<Term>, u32, List<Term>),
     /// a primitive type, or a const argument: a kind that holds no other type
     Atom(Kind),
-    Ptr(Box<Ty>),
+    Ptr(Arc<Ty>),
     /// its length stands as a type argument does
-    Array(Box<Ty>, Box<Ty>),
-    Slice(Box<Ty>),
-    FnPtr(Vec<(Slot, Ty)>, Box<Ty>),
-    ExternFn(Vec<Ty>, Box<Ty>),
+    Array(Arc<Ty>, Arc<Ty>),
+    Slice(Arc<Ty>),
+    FnPtr(List<(Slot, Ty)>, Arc<Ty>),
+    ExternFn(List<Ty>, Arc<Ty>),
 }
 
 /// The outermost constructor of a type, what a trait's implementations are
@@ -85,6 +88,93 @@ pub enum Head {
     Slice,
     FnPtr(usize),
     ExternFn(usize),
+}
+
+/// `f` of each item, or None if it changes none of them.
+fn changed<T: Clone, E>(
+    items: &[T],
+    mut f: impl FnMut(&T) -> Result<Option<T>, E>,
+) -> Result<Option<List<T>>, E> {
+    for (i, item) in items.iter().enumerate() {
+        let Some(new) = f(item)? else {
+            continue;
+        };
+        let mut all = Vec::with_capacity(items.len());
+        all.extend_from_slice(&items[..i]);
+        all.push(new);
+        for item in &items[i + 1..] {
+            all.push(f(item)?.unwrap_or_else(|| item.clone()));
+        }
+        return Ok(Some(all.into()));
+    }
+    Ok(None)
+}
+
+/// How to change the parts of a type. None leaves a part as it is.
+pub trait Change {
+    type Error;
+    fn ty(&mut self, t: &Ty) -> Result<Option<Ty>, Self::Error>;
+    fn term(&mut self, _: &Term) -> Option<Term> {
+        None
+    }
+    fn types(&mut self, ts: &[Ty]) -> Result<Option<List<Ty>>, Self::Error> {
+        changed(ts, |t| self.ty(t))
+    }
+    fn terms(&mut self, ts: &[Term]) -> Option<List<Term>> {
+        let all = changed(ts, |t| Ok::<_, std::convert::Infallible>(self.term(t)));
+        let Ok(all) = all;
+        all
+    }
+    /// `t` with its immediate parts changed, or None if none of them is.
+    fn parts(&mut self, t: &Ty) -> Result<Option<Ty>, Self::Error> {
+        let or = |new: Option<Ty>, old: &Arc<Ty>| new.map_or_else(|| old.clone(), Arc::new);
+        Ok(match t {
+            Ty::Param(_) | Ty::Atom(_) => None,
+            Ty::Apply(data, ts, is) => match (self.types(ts)?, self.terms(is)) {
+                (None, None) => None,
+                (us, js) => Some(Ty::Apply(
+                    *data,
+                    us.unwrap_or_else(|| ts.clone()),
+                    js.unwrap_or_else(|| is.clone()),
+                )),
+            },
+            Ty::Assoc(id, s, ts, is, member, own) => {
+                match (
+                    self.ty(s)?,
+                    self.types(ts)?,
+                    self.terms(is),
+                    self.terms(own),
+                ) {
+                    (None, None, None, None) => None,
+                    (r, us, js, ks) => Some(Ty::Assoc(
+                        *id,
+                        or(r, s),
+                        us.unwrap_or_else(|| ts.clone()),
+                        js.unwrap_or_else(|| is.clone()),
+                        *member,
+                        ks.unwrap_or_else(|| own.clone()),
+                    )),
+                }
+            }
+            Ty::Ptr(u) => self.ty(u)?.map(|u| Ty::Ptr(Arc::new(u))),
+            Ty::Slice(u) => self.ty(u)?.map(|u| Ty::Slice(Arc::new(u))),
+            Ty::Array(u, n) => match (self.ty(u)?, self.ty(n)?) {
+                (None, None) => None,
+                (v, m) => Some(Ty::Array(or(v, u), or(m, n))),
+            },
+            Ty::FnPtr(ps, r) => {
+                let qs = changed(ps, |(m, t)| Ok(self.ty(t)?.map(|t| (*m, t))))?;
+                match (qs, self.ty(r)?) {
+                    (None, None) => None,
+                    (qs, s) => Some(Ty::FnPtr(qs.unwrap_or_else(|| ps.clone()), or(s, r))),
+                }
+            }
+            Ty::ExternFn(ps, r) => match (self.types(ps)?, self.ty(r)?) {
+                (None, None) => None,
+                (qs, s) => Some(Ty::ExternFn(qs.unwrap_or_else(|| ps.clone()), or(s, r))),
+            },
+        })
+    }
 }
 
 impl Ty {
@@ -113,8 +203,8 @@ pub struct TypeParameter {
 pub struct TraitApplication {
     pub interface: ItemId,
     pub receiver: Ty,
-    pub types: Vec<Ty>,
-    pub indices: Vec<Term>,
+    pub types: List<Ty>,
+    pub indices: List<Term>,
 }
 
 /// An associated type that a trait declares, with its own logical

@@ -24,8 +24,10 @@ adapters.
    parameters compiles once. Its shared body takes every value whose type
    mentions a type parameter by pointer, and takes one witness per type
    parameter and one member table per bound, as extra leading parameters.
-2. **The instance keeps the specialized ABI.** `f<i32>` is still a
-   function with `f<i32>`'s concrete signature (`gen.compile`: same ABI).
+2. **An adapter for the address of an instance.** A call of `f<i32>` calls
+   the shared body directly (2026-12-25 below). `f<i32>` is a function with
+   its concrete signature (`gen.compile`: same ABI) only where one is
+   needed, as for its address.
    It is a small adapter: it stores its by-value arguments in typed slots,
    passes their addresses and the constant witnesses for `i32` to the
    shared body, and returns the result slot by value. A function address
@@ -62,10 +64,11 @@ adapters.
    `diff-run --core` runs every generic program under both policies on
    Lean and all three backends.
 9. **The policy.** Erasure takes a function from an instance to
-   `Shared` or `Specialized`. The adapter of a `Shared` instance and the
-   body of a `Specialized` one have the same name and the same concrete
-   ABI, so callers, function addresses and the backends never see which
-   was chosen. The Lean model takes the same policy as a parameter, and
+   `Shared` or `Specialized`, by the function alone, so that callers know
+   which to call. The adapter of a `Shared` instance and the body of a
+   `Specialized` one have the same name and the same concrete ABI, so
+   function addresses and the backends never see which was chosen. The
+   Lean model takes the same policy as a parameter, and
    `lean-compare erase` runs both of the extreme policies (share every
    instance, specialize every instance).
 
@@ -370,3 +373,30 @@ through a pointer or aborts.
 - The pipeline corpus (`cargo xtask pipeline`) now writes each program with
   its holes filled, so `diff-run --core --corpus target/pipeline-corpus`
   runs them: 18 source programs, 0 disagreements.
+
+### 2026-12-25, owner decision on wrappers
+
+Asked whether to stop generating a wrapper for every type a generic
+function is used at: in a development build of the iterator tests, 67,000
+of 94,000 functions were adapters and thunks. Nikhil chose one wrapper per
+function: development builds call the shared code directly, and trait tables
+carry their type arguments. This replaces points 2 and 9 of the plan. It is
+built in two steps:
+
+1. Done: a call at concrete type arguments, a hold, a thunk and drop glue
+   call the shared body themselves, by the same code as a call in a shared
+   body. A lent tuple whose places lie apart is copied into one tuple for the
+   call, and copied back when lent `&mut`.
+2. Done: a member table carries the type arguments of its implementation, and
+   an entry takes the table, so that one entry serves every type. Two more
+   words of a table lead to blocks of addresses: the records of the type
+   arguments, then the member tables of their bounds, in the order in which
+   shared bodies take them. One block is for the implementation's own
+   functions, the other for the trait's defaults, which take the receiver and
+   the trait's arguments. A word that no entry needs leads back to the table.
+   A default that asks more of its receiver than the trait does, and an
+   implementation whose function is specialized, keep an entry per type.
+
+A program that does nothing but call small functions through nested tables
+runs about 15% slower than with an entry per type, since each entry now reads
+its type arguments (measured on 20 million such calls, x86-64).

@@ -36,6 +36,9 @@ pub struct Initializer {
     /// Ordered, non-overlapping byte offsets of native function pointers.
     /// Each target names a lazy call gate in this revision.
     pub functions: Vec<(u32, String)>,
+    /// The same for pointers to image data, which can lead back here. What
+    /// one points to is placed along with it.
+    pub data: Vec<(u32, String)>,
 }
 
 type Load = Box<dyn FnOnce() -> Result<Vec<u8>> + Send + Sync>;
@@ -51,6 +54,7 @@ impl Initializer {
             size: bytes.len(),
             contents: Contents::Ready(bytes),
             functions,
+            data: Vec::new(),
         }
     }
 
@@ -65,6 +69,7 @@ impl Initializer {
             size,
             align,
             functions: Vec::new(),
+            data: Vec::new(),
             contents: Contents::Pending(std::sync::LazyLock::new(Box::new(load))),
         }
     }
@@ -112,9 +117,15 @@ pub trait Revision: Send + Sync + 'static {
 
     /// Keys share the same namespace as zeroed storage. Readers must
     /// include the layout in their ABI inputs.
-    fn initialized(&self) -> &BTreeMap<String, Initializer> {
-        static EMPTY: BTreeMap<String, Initializer> = BTreeMap::new();
+    fn initialized(&self) -> &BTreeMap<String, Arc<Initializer>> {
+        static EMPTY: BTreeMap<String, Arc<Initializer>> = BTreeMap::new();
         &EMPTY
+    }
+
+    /// One of these. Override it where not all of them are known before
+    /// something reads them.
+    fn initializer(&self, name: &str) -> Result<Option<Arc<Initializer>>> {
+        Ok(self.initialized().get(name).cloned())
     }
 
     /// Whether it has a function of this name. Override it where that takes
@@ -151,8 +162,16 @@ impl Snapshot {
         self.0.zeroed()
     }
 
-    pub(crate) fn initialized(&self) -> &BTreeMap<String, Initializer> {
+    pub(crate) fn initialized(&self) -> &BTreeMap<String, Arc<Initializer>> {
         self.0.initialized()
+    }
+
+    pub(crate) fn initializer(&self, name: &str) -> Result<Option<Arc<Initializer>>> {
+        self.0.initializer(name)
+    }
+
+    pub(crate) fn declares(&self, name: &str) -> Result<bool> {
+        self.0.declares(name)
     }
 
     pub fn get(&self, name: &str) -> Result<Function> {
@@ -184,16 +203,31 @@ impl Snapshot {
         for (name, init) in self.initialized() {
             ensure!(valid_name(name), "invalid image data name");
             allocation_size(init.size, init.align)?;
+            let mut offsets: Vec<_> = (init.functions.iter().chain(&init.data))
+                .map(|&(at, _)| at as usize)
+                .collect();
+            for targets in [&init.functions, &init.data] {
+                let ordered = targets.is_sorted_by_key(|(at, _)| at);
+                ensure!(ordered, "invalid image relocation");
+            }
+            offsets.sort_unstable();
             let mut end = 0;
-            for &(offset, ref name) in &init.functions {
-                let at = offset as usize;
+            for at in offsets {
                 ensure!(
                     at >= end && init.size.saturating_sub(at) >= 8,
                     "invalid image relocation"
                 );
                 end = at + 8;
+            }
+            for (_, name) in &init.functions {
                 ensure!(valid_name(name), "invalid image function name");
                 names.insert(name.as_str());
+            }
+            for (_, name) in &init.data {
+                ensure!(
+                    self.initialized().contains_key(name),
+                    "undeclared image data {name}"
+                );
             }
         }
         names
@@ -202,7 +236,7 @@ impl Snapshot {
     }
 
     pub(crate) fn check_function(&self, name: &str) -> Result<()> {
-        ensure!(self.0.declares(name)?, "missing import jitter_call_{name}");
+        ensure!(self.declares(name)?, "missing import jitter_call_{name}");
         Ok(())
     }
 }
@@ -211,10 +245,10 @@ impl Snapshot {
 mod tests {
     use super::*;
 
-    struct Tables(BTreeMap<String, Initializer>);
+    struct Tables(BTreeMap<String, Arc<Initializer>>);
 
     impl Revision for Tables {
-        fn initialized(&self) -> &BTreeMap<String, Initializer> {
+        fn initialized(&self) -> &BTreeMap<String, Arc<Initializer>> {
             &self.0
         }
         fn resolve(&self, _: &str) -> Result<Option<Function>> {
@@ -234,7 +268,7 @@ mod tests {
             count.fetch_add(1, Ordering::SeqCst);
             Ok(vec![1, 2, 3])
         });
-        let snapshot = Snapshot::from(Tables(BTreeMap::from([("plain".into(), init)])));
+        let snapshot = Snapshot::from(Tables(BTreeMap::from([("plain".into(), init.into())])));
         snapshot.check_storage().unwrap();
         assert!(!snapshot.initialized()["plain"].is_materialized());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -260,7 +294,7 @@ mod tests {
             ("large", 1, 1usize << (usize::BITS - 1)),
         ] {
             let init = Initializer::deferred(size, align, || panic!("unused data was loaded"));
-            let snapshot = Snapshot::from(Tables(BTreeMap::from([(name.into(), init)])));
+            let snapshot = Snapshot::from(Tables(BTreeMap::from([(name.into(), init.into())])));
             assert!(snapshot.check_storage().is_err(), "{name}");
         }
     }
@@ -270,7 +304,7 @@ mod tests {
         for offsets in [vec![17], vec![8, 12], vec![8, 0], vec![u32::MAX]] {
             let mut init = Initializer::deferred(24, 8, || panic!("unused table loaded"));
             init.functions = offsets.into_iter().map(|at| (at, "first".into())).collect();
-            let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init)])));
+            let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init.into())])));
             let error = snapshot.check_storage().unwrap_err();
             assert!(error.to_string().contains("invalid image relocation"));
         }
@@ -287,7 +321,7 @@ mod tests {
                 (16, "first".into()),
             ],
         );
-        let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init)])));
+        let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init.into())])));
         let error = snapshot.check_storage().unwrap_err();
         assert!(error.to_string().contains("jitter_call_missing"));
     }

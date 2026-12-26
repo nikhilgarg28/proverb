@@ -1,93 +1,34 @@
 # jitter-store
 
-This crate can be used without Jitter, LLVM or a language frontend.
-For a custom backend, depend on `jitter-store` with `default-features = false`.
-This leaves the memory and file stores available and omits heed and LMDB.
+Where Jitter keeps compiled functions, and a compiler its other results.
+It can be used without Jitter.
 
-Implement [Store](src/lib.rs) for immutable artifacts. Implement [Kv](src/kv.rs)
-for transactional metadata. Every `Kv` also implements `Store`.
+Implement [Store](src/lib.rs) for immutable records whose key says all that
+their content depends on. [`Memory`](src/lib.rs) and [`Disk`](src/lib.rs)
+do that without further dependencies.
 
-- `read_many` reads a single snapshot, preserving input order, duplicates
-  and misses. Owned values outlive the transaction.
-- `commit` compares an optional guard and applies all puts in order in the
-  same transaction. A false result means no change. A cancelled operation
-  can have committed, so re-read the head before retrying.
-- Keep compilation outside transactions. Include a generation in mutable
-  heads when equal values can recur. Use separate versioned keys for each
-  stage. Validate the dependencies of a cached result before reusing it.
+## Gravel
 
-The default `lmdb` feature supplies [Lmdb](src/lmdb.rs) on 64-bit Unix.
-Open the environment once per process on a private local filesystem and
-share clones. Every process must follow LMDB locking. Never truncate,
-replace or externally edit a live database file or reuse a mapping after
-fork. Child processes request artifacts from the host.
+The `gravel` feature adds [Gravel](src/gravel.rs), a database in one folder.
+See the [pinned source](../../third_party/README.md).
 
-Run `cargo test --locked -p jitter-store` for the LMDB tests. Adapt the
-[conformance tests](tests/kv.rs) to another backend by replacing `open`.
+- One process at a time can have it open. `Gravel::open` waits for the
+  process before it to let go, for as long as the caller says.
+- Four shards, under `gravel-4-v1`, belong to two threads. These read files
+  themselves, which suits a local cache that is mostly in memory. A shard
+  is recovered when it is first used. `Gravel::prepare` does that ahead.
+- If its folder is damaged, or someone deleted a part of it, `Gravel::open`
+  begins a new database there.
+- Every record has a checksum over its key and payload. A damaged one
+  counts as absent in `read_many` and is an error in the other reads.
+  `Gravel::read_pinned` returns a slice of the response instead of a copy.
+- `Gravel::publish` writes records that stand on their own. If it fails,
+  some of them may be there. The log is synced once a second, so a crash
+  can lose the last ones.
+- `Gravel::trim` keeps the database to the budget that it was opened with.
+  It removes whole runs, the one that was read or written longest ago
+  first.
+- `Gravel::shutdown` syncs the logs. After 8,192 or more records it writes
+  them as runs, so that the next process need not replay them.
 
-## Gravel artifacts
-
-Enable the `gravel` feature to use [Gravel](src/gravel.rs). See the
-[pinned source](../../third_party/README.md). Give `Gravel::open` a
-private local cache root and the number of owner threads. It keeps 16
-logical shards under `gravel-v1`. The driver uses `Gravel::open_compact`
-with two owners and four logical shards under `gravel-4-v1`. The compact
-layout accepts one to four owners. Both layouts divide a 64 MiB active
-WAL rotation budget across their shards. A second process cannot open
-the same directory while the first owns it. Per-shard recovery is lazy.
-
-The compact client targets a local development cache with resident data.
-It uses Gravel's `Inline` backend for point and batch reads and for
-recovery reads on first access. The dedicated shard owner reads markers,
-manifest, indices and WAL data directly, saving a queue and wakeup on
-each dependent read. Cold files or long WALs can stall other work on
-that owner.
-The wide client keeps Gravel's automatic backend selection. This choice
-preserves record formats, verification, WAL repair and checkpoints.
-
-The compiler fills its new cache on first use. Existing `gravel-v1`
-directories remain available to earlier binaries. The two layouts share
-neither locks nor records. No files are migrated or deleted.
-
-A caller expecting a wide restore can run `Gravel::prepare` concurrently
-with its first reads. Each owner resolves its existing shards via metadata
-queries. An absent shard stays absent until publication. A failed probe
-leaves retry and errors to the actual read. Join before sampling counters
-or shutting down. The driver opts in on a session's initial explicit
-snapshot edit. This can recover some shards the edit never reads.
-
-Share the handle across workers. Until all shards have seen a read, the
-adapter also hashes keys for first-read accounting. Use `Gravel::read_pinned` to
-retain the validated payload as a slice of the response buffer. This
-view owns a reference to the allocation and can outlive a replacement
-or shutdown. It can keep more memory live than the payload itself.
-The compiler uses it for source archive heads, directories and pages.
-Other compiler reads can request a vector and Jitter receives shared
-bytes. All paths verify the checksum over the key and payload and
-enforce the same size limit.
-
-`Gravel::read_many` routes ordered point reads through Gravel's
-`get_many`. Duplicates keep their input positions. A damaged record
-invalidates its own slot. Transport failure lets the compiler fall back
-to point reads. A batch provides no shared snapshot.
-
-`Gravel::publish` uses `put_many` with independent acknowledgements by
-shard. Each typed entry has its own key and dependency validation. Proof
-plans are hints replayed against current inputs. Native objects have a
-complete artifact key. An absent row costs reuse.
-A failed batch may leave successful rows in the cache. This is a
-`Store` implementation. Guarded writes and atomic multi-key snapshots
-still require a compatible `Kv` implementation.
-
-After draining services call `shutdown` to join owners. Small sessions sync
-the active write-ahead logs. At an average of 2,048 successful row
-publications per logical shard in one owner lifetime (8,192 total for
-the driver, 32,768 for the wider layout), shutdown also flushes open
-shards to immutable runs
-so the next process can skip replaying a bulk build. Request statistics
-resets leave this counter intact. This is a throughput heuristic. It
-does not affect visibility, key validity or the durability contract.
-A crash can lose recent entries. Keep the database out of guest processes.
-Run `cargo test --locked -p jitter-store --features gravel` from `jitter/`
-for lock contention, partial batches, record validation, process exit
-and WAL recovery with a different number of owners.
+Run `cargo test --locked -p jitter-store --features gravel` from `jitter/`.

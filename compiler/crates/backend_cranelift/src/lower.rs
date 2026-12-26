@@ -207,7 +207,7 @@ impl Lower<'_, '_> {
             .expect("verified program uses the slot stack");
         // A separately linked JIT unit reaches the image's globals through
         // the GOT. They can be arbitrarily far from this function.
-        let colocated = self.shared.imports.is_some();
+        let colocated = self.shared.fputs.is_some();
         (
             self.data_address(base, colocated),
             self.data_address(top, colocated),
@@ -655,6 +655,7 @@ impl Lower<'_, '_> {
                     value: self.b.ins().func_addr(types::I64, r),
                 }
             }
+            Operand::Address(_) => unreachable!("only the value of a static has it"),
             Operand::Read(ref p) => {
                 let (ptr, ty) = self.place(p);
                 self.load(ptr, ty)
@@ -748,14 +749,14 @@ impl Lower<'_, '_> {
         self.b.ins().symbol_value(types::I64, global)
     }
     fn abort(&mut self, message: usize) {
-        if let Some(imports) = self.shared.imports {
+        if let Some(fputs) = &self.shared.fputs {
             let addr = self.data_address(self.shared.messages[message].0, true);
             let stderr = self.data_address(self.shared.stderr.unwrap(), false);
             let stream = self
                 .b
                 .ins()
                 .load(types::I64, MemFlagsData::new(), stderr, 0);
-            self.raw_call(&imports.fputs, &[addr, stream]);
+            self.raw_call(fputs, &[addr, stream]);
             self.raw_call(&self.shared.abort, &[]);
         } else {
             let payload = self.b.ins().iconst(types::I64, message as i64);
@@ -1251,10 +1252,8 @@ impl Lower<'_, '_> {
                 }
             }
             proverb_erase::Value::TryAlloc(size, align) => {
-                let imports = self
-                    .shared
-                    .imports
-                    .ok_or("system allocation requires the AOT runtime")?;
+                let aligned_alloc = self.shared.aligned_alloc.as_ref();
+                let aligned_alloc = aligned_alloc.expect("declared for an allocation");
                 let size = self.operand(size).value;
                 let align = self.operand(align).value;
                 let word = self.b.ins().iconst(types::I64, 8);
@@ -1271,7 +1270,7 @@ impl Lower<'_, '_> {
                 let null = self.b.ins().iconst(types::I64, 0);
                 self.b.ins().brif(fits, alloc, &[], done, &[null.into()]);
                 self.b.switch_to_block(alloc);
-                let p = self.raw_call(&imports.aligned_alloc, &[align, n])[0];
+                let p = self.raw_call(aligned_alloc, &[align, n])[0];
                 self.b.ins().jump(done, &[p.into()]);
                 self.b.switch_to_block(done);
                 Value {
@@ -1309,12 +1308,9 @@ impl Lower<'_, '_> {
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
             Stmt::Free(o) => {
-                let imports = self
-                    .shared
-                    .imports
-                    .ok_or("system free requires the AOT runtime")?;
+                let free = self.shared.free.as_ref().expect("declared for a release");
                 let p = self.operand(o).value;
-                self.raw_call(&imports.free, &[p]);
+                self.raw_call(free, &[p]);
             }
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
@@ -1513,8 +1509,7 @@ impl Lower<'_, '_> {
         let value = match &self.shared.bindings[&self.f.name] {
             Binding::AllocU32 => {
                 let size = self.b.ins().iconst(types::I64, 4);
-                let ptr =
-                    self.raw_call(&self.shared.imports.expect("AOT runtime").malloc, &[size])[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1540,10 +1535,7 @@ impl Lower<'_, '_> {
                 self.require(fits, 5);
                 let keep = self.b.ins().bnot(mask);
                 let size = self.b.ins().band(sum, keep);
-                let ptr = self.raw_call(
-                    &self.shared.imports.expect("AOT runtime").aligned_alloc,
-                    &[args[0].value, size],
-                )[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[args[0].value, size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1552,10 +1544,7 @@ impl Lower<'_, '_> {
                 }
             }
             Binding::Free => {
-                self.raw_call(
-                    &self.shared.imports.expect("AOT runtime").free,
-                    &[args[0].value],
-                );
+                self.raw_call(&self.shared.imports[&id], &[args[0].value]);
                 self.operand(&Operand::Unit)
             }
             Binding::External(_) => {
@@ -1571,7 +1560,7 @@ impl Lower<'_, '_> {
                         _ => arg,
                     })
                     .collect::<Vec<_>>();
-                let decl = &self.shared.imports.expect("AOT runtime").external[&id];
+                let decl = &self.shared.imports[&id];
                 let (path, seen) = p.c_value(self.f.result);
                 let value = self.call(decl, seen, &args)?;
                 if path.is_empty() {

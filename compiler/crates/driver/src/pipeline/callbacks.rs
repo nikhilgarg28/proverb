@@ -20,6 +20,13 @@ mod parameters;
 
 type Edit = (u32, Tokens, Tokens);
 
+/// The signature of a function. Its spans can be those of an earlier
+/// revision, and nothing here reads them.
+fn signature(sigs: &Sigs, id: FnId) -> &FnSig {
+    let row = sigs.fns.original(id.0 as usize);
+    row.expect("a function of this revision")
+}
+
 /// The binding or field that holds what the token `n` captures, in items
 /// called `prefix`. A captured receiver and the generated method's receiver
 /// are distinct.
@@ -446,7 +453,7 @@ fn callback(
         global: &sigs.interner,
         local: &enclosing.local,
     };
-    let callee = &sigs.fns[call.function.0 as usize];
+    let callee = signature(sigs, call.function);
     let param = callee.params.get(position)?;
     if callee.logic
         || callee.erase
@@ -467,7 +474,7 @@ fn callback(
     let [method] = sigs.traits.get(&bound.interface)?.methods.as_slice() else {
         return None;
     };
-    let method = &sigs.fns[method.0 as usize];
+    let method = signature(sigs, *method);
     if method.logic
         || method.erase
         || method.written_receiver.is_some()
@@ -813,7 +820,7 @@ fn callback(
                     abort = true;
                 }
                 if let Some(nested) = enclosing.calls.get(&i) {
-                    let target = &sigs.fns[nested.function.0 as usize];
+                    let target = signature(sigs, nested.function);
                     for n in &target.needs {
                         let Some(index) = n.permission else {
                             continue;
@@ -1083,53 +1090,27 @@ pub(super) fn generated(text: &str) -> impl Iterator<Item = &str> {
 /// leaves the names that belong to every other one as they were.
 pub(super) struct Names<'a> {
     resolved: &'a Resolved,
-    /// What tells each function of a file with callbacks from the others of
-    /// its name: what it is a member of, and its place among equals.
-    owners: HashMap<(FileId, u32), String>,
-    /// The words of the package that a new name could repeat, sorted: those
-    /// that a program or an earlier round wrote.
-    taken: Vec<String>,
+    sigs: &'a Sigs,
+    /// The functions of the files with callbacks, by file and node.
+    functions: Vec<(FileId, u32, &'a FnSig)>,
+    /// The words of the package that a new name could repeat, by how they
+    /// begin: those that a program or an earlier round wrote.
+    taken: HashMap<&'a str, Vec<&'a str>>,
 }
 
 impl<'a> Names<'a> {
-    pub(super) fn new(resolved: &'a Resolved, scope: Scope<'_>, sigs: &Sigs) -> Self {
+    pub(super) fn new(resolved: &'a Resolved, scope: Scope<'_>, sigs: &'a Sigs) -> Self {
         let file = |id: FileId| resolved.world.file(id);
-        let mut functions = (scope.functions.iter())
-            .map(|id| &sigs.fns[id.0 as usize])
-            .filter(|f| file(f.file).parsed.tree.has_callbacks())
-            .map(|f| (f.file.0, f.node, f))
+        let files = scope.files.iter().copied();
+        let files: HashSet<_> = files
+            .filter(|&id| file(id).parsed.tree.has_callbacks())
+            .collect();
+        let functions = scope.functions.iter().map(|id| signature(sigs, *id));
+        let mut functions = functions
+            .filter(|f| files.contains(&f.file))
+            .map(|f| (f.file, f.node, f))
             .collect::<Vec<_>>();
         functions.sort_unstable_by_key(|&(file, node, _)| (file, node));
-        let mut heads: HashMap<(FileId, u32), String> = HashMap::new();
-        let mut seen: HashMap<(u32, String, &str), u32> = HashMap::new();
-        let owners = (functions.into_iter())
-            .map(|(id, node, f)| {
-                let owner = match (f.owner, f.trait_owner) {
-                    (Some(id), _) => {
-                        let owner = &sigs.impls[id.0 as usize];
-                        Some((owner.file, owner.node))
-                    }
-                    (None, Some(id)) => {
-                        let owner = resolved.world.item(id);
-                        Some((owner.file, owner.node))
-                    }
-                    (None, None) => None,
-                };
-                let head = owner.map(|(id, node)| {
-                    let head = heads.entry((id, node)).or_insert_with(|| {
-                        let file = file(id);
-                        let node = file.parsed.tree.node(node);
-                        let head = proverb_syntax::identity::head(node, &file.text);
-                        blake3::hash(head.as_bytes()).to_hex()[..8].to_owned()
-                    });
-                    head.clone()
-                });
-                let head = head.unwrap_or_default();
-                let next = seen.entry((id, head.clone(), &f.name)).or_default();
-                *next += 1;
-                ((f.file, node), format!("{head}_{}", *next - 1))
-            })
-            .collect();
         let words = proverb_resolve::in_parallel(scope.files.len(), scope.threads, |i| {
             let id = scope.files[i];
             let text = file(id).text.as_str();
@@ -1138,14 +1119,17 @@ impl<'a> Names<'a> {
             let starts = [0].into_iter().chain(left.iter().map(|s| s.end as usize));
             let ends = left.iter().map(|s| s.start as usize).chain([text.len()]);
             let parts = starts.zip(ends).map(|(start, end)| &text[start..end]);
-            let words: HashSet<_> = parts.flat_map(Invented::words).collect();
-            words.into_iter().map(str::to_owned).collect::<Vec<_>>()
+            let words = parts.flat_map(Invented::words).filter(|w| is_generated(w));
+            words.collect::<Vec<_>>()
         });
-        let mut taken = words.concat();
-        taken.sort_unstable();
+        let mut taken: HashMap<_, Vec<_>> = HashMap::new();
+        for word in words.into_iter().flatten() {
+            taken.entry(beginning(word)).or_default().push(word);
+        }
         Self {
             resolved,
-            owners,
+            sigs,
+            functions,
             taken,
         }
     }
@@ -1161,8 +1145,7 @@ impl<'a> Names<'a> {
     /// package have the same, and none begins with that of another: a name
     /// has its length before it.
     fn site(&self, f: &FnSig, at: u32) -> String {
-        let owner = self.owners.get(&(f.file, f.node));
-        let owner = owner.map_or("_0", String::as_str);
+        let owner = self.owner(f);
         let tree = &self.resolved.world.file(f.file).parsed.tree;
         let kind = tree.node(at).kind();
         let before = tree.node(f.node).subtree();
@@ -1171,15 +1154,46 @@ impl<'a> Names<'a> {
         let (file, kind, len) = (f.file.0, kind as u16, f.name.len());
         format!("{file}_{owner}_{kind}_{nth}_{len}{}", f.name)
     }
+
+    /// What tells a function from the others of its name in the file: what
+    /// it is a member of, and its place among equals.
+    fn owner(&self, f: &FnSig) -> String {
+        let head = |f: &FnSig| {
+            let (id, node) = match (f.owner, f.trait_owner) {
+                (Some(id), _) => {
+                    let owner = &self.sigs.impls[id.0 as usize];
+                    (owner.file, owner.node)
+                }
+                (None, Some(id)) => {
+                    let owner = self.resolved.world.item(id);
+                    (owner.file, owner.node)
+                }
+                (None, None) => return String::new(),
+            };
+            let file = self.resolved.world.file(id);
+            let head = proverb_syntax::identity::head(file.parsed.tree.node(node), &file.text);
+            blake3::hash(head.as_bytes()).to_hex()[..8].to_owned()
+        };
+        let own = head(f);
+        let start = self.functions.partition_point(|&(file, ..)| file < f.file);
+        let before = self.functions[start..].iter();
+        let before = before.take_while(|&&(file, node, _)| (file, node) < (f.file, f.node));
+        let equal = before.filter(|(.., g)| g.name == f.name && head(g) == own);
+        format!("{own}_{}", equal.count())
+    }
 }
 
-/// `name`, or one like it that none of the sorted words begins with.
-fn unused(words: &[String], mut name: String) -> String {
-    let taken = |name: &str| {
-        let next = words.partition_point(|w| w.as_str() < name);
-        words.get(next).is_some_and(|w| w.starts_with(name))
-    };
-    while taken(&name) {
+/// How a generated name begins, up to the number of its file.
+fn beginning(name: &str) -> &str {
+    name.split_once('_')
+        .map_or(name, |(beginning, _)| beginning)
+}
+
+/// `name`, or one like it that none of the words begins with.
+fn unused(words: &HashMap<&str, Vec<&str>>, mut name: String) -> String {
+    // A word that begins with the name also has what comes before its `_`.
+    let words = words.get(beginning(&name)).map_or(&[][..], Vec::as_slice);
+    while words.iter().any(|word| word.starts_with(&name)) {
         name.push('_');
     }
     name
@@ -1188,7 +1202,7 @@ fn unused(words: &[String], mut name: String) -> String {
 /// Each checked body with its signature.
 fn bodies(checked: &Selected) -> impl Iterator<Item = (FnId, &FnSig, &Body)> {
     let bodies = checked.bodies();
-    bodies.map(|(id, body)| (id, &checked.sigs.fns[id.0 as usize], body))
+    bodies.map(|(id, body)| (id, signature(&checked.sigs, id), body))
 }
 
 /// The functions of the files from `first` on.
@@ -1199,20 +1213,20 @@ pub(super) fn functions(sigs: &Sigs, first: usize) -> Vec<FnId> {
 }
 
 /// The functions whose checked bodies `validate` and `lower` read: those
-/// that write a callback or its type, those that take a callback, and those
-/// that name a function declaring one. Every other body waits for the
-/// ordinary check of the expanded package.
+/// that write a callback or its type, those that name a function declaring
+/// one, and those that take a callback, which `validate` reads once. Every
+/// other body waits for the ordinary check of the expanded package.
 pub(super) fn readers(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Vec<FnId> {
     let mut functions: HashMap<FileId, Vec<(usize, FnId)>> = HashMap::new();
     for (at, &id) in scope.functions.iter().enumerate() {
-        let f = &sigs.fns[id.0 as usize];
+        let f = signature(sigs, id);
         if !f.logic && !f.erase {
             functions.entry(f.file).or_default().push((at, id));
         }
     }
     let functions = |file: FileId| {
         let functions = functions.get(&file).into_iter().flatten();
-        functions.map(|&(at, id)| (at, id, &sigs.fns[id.0 as usize]))
+        functions.map(|&(at, id)| (at, id, signature(sigs, id)))
     };
     let tree = |file: FileId| &resolved.world.file(file).parsed.tree;
     let file = |i: usize| scope.files[i];
@@ -1314,7 +1328,7 @@ pub(super) fn lower(
     }
     // One without a body, in a trait or a specification, changes as well.
     for &id in scope.functions {
-        let f = &checked.sigs.fns[id.0 as usize];
+        let f = signature(&checked.sigs, id);
         if f.logic || f.erase || busy.contains(&id) || !parameters::declares(resolved, f) {
             continue;
         }
@@ -1428,15 +1442,23 @@ mod tests {
 
     #[test]
     fn generated_names_avoid_the_words_of_the_package() {
-        let words = ["ProverbFn1", "ProverbFn2Call", "ProverbFn2_", "XProverbFn3"];
-        let words = words.map(str::to_owned);
+        let words = [
+            "ProverbFn1_a",
+            "ProverbFn2_aCall",
+            "ProverbFn2_a_",
+            "ProverbFn3",
+        ];
+        let mut taken: HashMap<_, Vec<_>> = HashMap::new();
+        for word in words {
+            taken.entry(beginning(word)).or_default().push(word);
+        }
         for (name, expected) in [
-            ("ProverbFn0", "ProverbFn0"),
-            ("ProverbFn1", "ProverbFn1_"),
-            ("ProverbFn2", "ProverbFn2__"),
-            ("ProverbFn3", "ProverbFn3"),
+            ("ProverbFn0_a", "ProverbFn0_a"),
+            ("ProverbFn1_a", "ProverbFn1_a_"),
+            ("ProverbFn2_a", "ProverbFn2_a__"),
+            ("ProverbFn3_a", "ProverbFn3_a"),
         ] {
-            assert_eq!(unused(&words, name.into()), expected);
+            assert_eq!(unused(&taken, name.into()), expected);
         }
     }
 }

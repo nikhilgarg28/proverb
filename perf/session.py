@@ -1,10 +1,12 @@
 """Measure development test sessions and validate the result of each edit."""
 import argparse
 import contextlib
+import ctypes
 import json
 import math
 import os
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
@@ -45,18 +47,35 @@ def launch_breakdown(stage, start, complete, wall):
             "completion_gap_ms": (complete - request - wall) / 1e6}
 
 
-def launch(stack, compiler, root, jobs, jitter, sysroot, verify, backend):
-    env = dict(os.environ, PROVERB_KV_DIR=str(root / "kv"))
-    if backend:
-        env["PROVERB_KV_BACKEND"] = backend
+def adopt_daemons():
+    """A command compiles in a daemon that is not its child. Make it ours, so
+    that its work counts among that of our children."""
+    child_subreaper = 36  # PR_SET_CHILD_SUBREAPER of <linux/prctl.h>
+    if sys.platform == "linux" and ctypes.CDLL(None).prctl(child_subreaper, 1, 0, 0, 0):
+        raise RuntimeError("cannot adopt the daemon")
+
+
+def compiling(process, compiler, root, env):
+    """The process that compiles for a command. Older compilers have no daemon."""
+    status = subprocess.run([compiler, "daemon", "status"], cwd=root, env=env,
+                            capture_output=True, text=True).stdout
+    daemon = re.match(r"daemon (\d+) ", status)
+    return int(daemon[1]) if daemon else process.pid
+
+
+def environment(sysroot):
+    env = dict(os.environ, PROVERB_DAEMON_IDLE="0")
     if sysroot is not None:
         env["PROVERB_SYSROOT"] = str(sysroot)
+    return env
+
+
+def launch(stack, compiler, root, jobs, jitter, env, verify):
     log = stack.enter_context((root / "stderr").open("w"))
     args = [compiler, "test", "--session", "--timings", "-j", str(jobs)]
     if verify:
         args.append("--verify-incremental")
-    if jitter:
-        args.append("--jitter")
+    args.append("--jit" if jitter else "--aot")
     process = stack.enter_context(subprocess.Popen(
         args + ["report"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=log, text=True, env=env,
@@ -143,15 +162,21 @@ def mixed_edits(args):
         yield gap + functions + caller + report, values[chosen], None
 
 
+def targets(row, counts):
+    """Of the test target and of the library, the counts that a run has: the
+    library has a check of its own only for a comparison."""
+    return counts if row.get("verify_incremental") else counts[:1]
+
+
 def check_mixed_replay(row):
     # On edits that change only a literal, even a Core store reset
-    # should leave the other typed exports reusable in both targets.
+    # should leave the other typed exports reusable.
     i = row["sample"]
     if i % 4 and i % 7 and i % 13:
         counts = [(s["reused"], s["recomputed"]) for s in row["stages"]
                   if s["stage"] == "typed-export"]
         n = row["functions"]
-        if counts != [(n - 2, 1), (n, 1)]:
+        if counts != targets(row, [(n, 1), (n - 2, 1)]):
             raise RuntimeError(f"sample {i} expected one changed export per target, got {counts}")
 
 
@@ -163,12 +188,12 @@ def check_moving_replay(row):
     n = row["functions"]
     bodies = [(s["visited"], s["relocated_exports"], s["declarations_reused"])
               for s in row["stages"] if s["stage"] == "resident-bodies"]
-    if bodies != [(1, n - 2, True), (1, n, True)]:
+    if bodies != targets(row, [(1, n, True), (1, n - 2, True)]):
         raise RuntimeError(f"sample {row['sample']} unexpected relocation counts {bodies}")
 
 
 def check_leaf_replay(row):
-    """Check both the library and test target, independently of wall time."""
+    """Check what an edit costs, independently of wall time."""
     if not row["sample"]:
         return
     n = row["functions"]
@@ -180,21 +205,31 @@ def check_leaf_replay(row):
     # All helpers live in the second module. Its groups are unchanged.
     groups = ((n - (4 if headers else 3) + 127) // 128 + other_files - 1
               if other_files else roots // 128)
-    for stage, expected in [
+    # No test is in the library as others use it, so nothing of it is lowered.
+    # The first edit is the first to call its helper.
+    calls = row.get("edit_method") or row.get("edit_body")
+    erased = 2 if calls and row["sample"] == 1 else 1
+    # The files of the library without its tests are selected in any case.
+    selected = [
         ("module-revisions", [(other_files, 1), (other_files + 1, 0)]),
         ("selected-source-groups", [(groups, 1)]),
         ("root-projections", [(1, 0), (1, 0)]),
         ("external-projections", [(other_files, 0)] * 2),
+    ]
+    if not row.get("verify_incremental"):
+        selected.append(("compared-files", [(other_files, 1)]))
+    checked = [
         ("interface-revisions", [(1, 0), (1, 0)]),
         ("resolved-environment", [(1, 0), (1, 0)]),
-        ("typed-export", [(n - 2, 1), (n, 1)]),
-        ("elaborated-decl", [(n - 2 + headers, 1), (n + headers, 1)]),
-        ("checked-body", [(n - 2, 1), (n, 1)]),
-        ("erased-instance", [1, 1]),
+        ("typed-export", [(n, 1), (n - 2, 1)]),
+        ("elaborated-decl", [(n + headers, 1), (n - 2 + headers, 1)]),
+        ("checked-body", [(n, 1), (n - 2, 1)]),
+        ("erased-instance", [erased, 0]),
         ("resident-bodies", [(True, True, 1)] * 2),
         ("elaboration-ready", [(True, 1)] * 2),
         ("admission-work", [(True, 1)] * 2),
-    ]:
+    ]
+    for stage, expected in selected + [(stage, targets(row, both)) for stage, both in checked]:
         rows = [s for s in row["stages"] if s["stage"] == stage]
         if stage == "resident-bodies":
             actual = [(s["declarations_reused"], s["sparse"], s["visited"]) for s in rows]
@@ -340,10 +375,11 @@ def edits(args):
         yield source, value, None
 
 
-def measure(args, root, jitter, compiler, sysroot, backend):
+def measure(args, root, jitter, compiler, sysroot):
     (root / "src").mkdir(parents=True)
     (root / "Proverb.toml").write_text('[package]\nname = "suite"\n')
     mode = "jitter" if jitter else "aot"
+    env = environment(sysroot)
     with contextlib.ExitStack() as stack:
         process = None
         for i, (source, value, pos) in enumerate(edits(args)):
@@ -381,12 +417,14 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                 before = child_usage()
             start = clock_ns()
             if process is None:
-                process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental, backend)
+                process = launch(stack, compiler, root, args.jobs, jitter, env, args.verify_incremental)
             row = request(process, 1 if args.fresh else i+1, start, value, jitter, command)
+            if args.fresh or not i:
+                daemon = compiling(process, compiler, root, env)
             if args.check_lazy_llvm and not i:
                 # Check the compiler after a real result. Only the LLVM
                 # backend is to load LLVM.
-                mappings = Path(f"/proc/{process.pid}/maps").read_bytes()
+                mappings = Path(f"/proc/{daemon}/maps").read_bytes()
                 if any(name in mappings for name in (b"/libLLVM-", b"/libLLVM.so")):
                     raise RuntimeError(f"{mode} session loaded LLVM")
             if args.fresh and args.ranges and not i:
@@ -437,7 +475,7 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                 row["call_depth"] = args.call_depth
             if pos is not None:
                 row["predicate_index"] = pos
-            status = Path(f"/proc/{process.pid}/status")
+            status = Path(f"/proc/{daemon}/status")
             if status.is_file():
                 for line in status.read_text().splitlines():
                     if line.startswith("VmHWM:"):
@@ -449,6 +487,8 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                 if process.wait() != 1:
                     raise RuntimeError("driver did not report the expected failing test")
                 row["process_exit_ms"] = (clock_ns()-exiting)/1e6
+                if daemon != process.pid and sys.platform == "linux":
+                    os.waitpid(daemon, 0)
                 if args.fresh:
                     # Exactly one process tree per request. Include waited
                     # children, linker and shutdown. Never subtract across
@@ -474,8 +514,7 @@ def compare(args, root, jitter):
     with contextlib.ExitStack() as stack:
         runs = {}
         for name, (compiler, sysroot) in versions.items():
-            run = measure(args, projects[name], jitter, compiler, sysroot,
-                          args.baseline_backend if name == "baseline" else None)
+            run = measure(args, projects[name], jitter, compiler, sysroot)
             runs[name] = stack.enter_context(contextlib.closing(run))
         for sample in range(args.samples + 1):
             # Alternate the first driver. Never time concurrent requests.
@@ -515,8 +554,6 @@ def main():
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--runner", choices=("aot", "jitter"), help="isolate one runner for paired controls")
     parser.add_argument("--baseline", type=Path, help="alternate edits with this compiler")
-    parser.add_argument("--baseline-backend", choices=["gravel", "lmdb"],
-                        help="select a different KV engine for the baseline process")
     parser.add_argument("--baseline-sysroot", type=Path, help="override PROVERB_SYSROOT for the baseline")
     parser.add_argument("--check-lazy-llvm", action="store_true",
                         help="require on Linux that a Cranelift session does not load LLVM")
@@ -572,8 +609,6 @@ def main():
     args.compiler = args.compiler.resolve(strict=True)
     if args.baseline:
         args.baseline = args.baseline.resolve(strict=True)
-    if args.baseline_backend and not args.baseline:
-        parser.error("--baseline-backend needs --baseline")
     if args.baseline_sysroot:
         if not args.baseline:
             parser.error("--baseline-sysroot requires --baseline")
@@ -600,6 +635,7 @@ def main():
         parser.error("the untaken calls plus four functions must fit in --functions")
     if args.callbacks and (not args.untaken or args.untaken + 6 > args.functions):
         parser.error("--callbacks needs --untaken and room for two extra helpers")
+    adopt_daemons()
     for jitter in ([False, True] if args.runner is None else [args.runner == "jitter"]):
         with tempfile.TemporaryDirectory() as directory:
             compare(args, Path(directory), jitter)

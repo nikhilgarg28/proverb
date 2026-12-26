@@ -294,6 +294,7 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
   | .bool b => pure (scalar (.bool b) 1, .bool)
   | .char c => pure (scalar (.char c) 4, .char)
   | .unit => pure (#[], .unit)
+  | .address _ => stuck "the address of a static outside the value of one"
   | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P), usize P)
   | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P), usize P)
   | .isPointer t => pure (scalar (.bool (isPointer P t)) 1, .bool)
@@ -629,6 +630,9 @@ end
 
 /-- The bytes a static of type `t` starts with. -/
 partial def initImage (P : IProgram) (t : IType) : IInit → M Image
+  | .value (.address x) => do
+    let some l := (← get).statics.lookup x | stuck s!"no static {x}"
+    return scalar (.ptr l.block l.off) (ptrBytes P)
   | .value o => do
     let fr : Frame := { locals := #[], types := #[] }
     return (← operand P fr o).1
@@ -651,12 +655,15 @@ partial def initImage (P : IProgram) (t : IType) : IInit → M Image
     if ts.length != xs.length then stuck "a static with other than its variant's payload"
     enumImage P n v (← (xs.zip ts).mapM fun (x, u) => initImage P u x)
 
-/-- Store every static before the run starts. -/
-def allocStatics (P : IProgram) : M Unit :=
-  P.statics.forM fun (name, t, init) => do
+/-- Store every static before the run starts. One may hold the address of
+another, or its own, so all have their place first. -/
+def allocStatics (P : IProgram) : M Unit := do
+  P.statics.forM fun (name, t, _) => do
     let l ← alloc (← size P t)
-    writeImage l (← initImage P t init)
     modify fun h => { h with statics := h.statics ++ [(name, l)] }
+  P.statics.forM fun (name, t, init) => do
+    let some l := (← get).statics.lookup name | stuck s!"no static {name}"
+    writeImage l (← initImage P t init)
 
 /-- The scalars of a value of type `t`, in order: what `core-run` prints. -/
 partial def cells (P : IProgram) (t : IType) (img : Image) : M (List Cell) := do

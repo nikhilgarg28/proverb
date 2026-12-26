@@ -74,8 +74,9 @@ inductive RTy where
   | const (n : Nat)
   | erased
   /-- The member table of a trait: a function pointer per runtime member,
-  of the shared ABI (`thunkAbi`), then a size and an alignment per
-  associated type. -/
+  of the shared ABI (`thunkAbi`), then a size, an alignment and a drop entry
+  per associated type, then the addresses of the type arguments that its
+  entries run their functions at (`Given`). -/
   | table (trait : String)
   /-- A type record, a type argument's witness in the shared ABI: its size,
   its alignment, its drop `fn(*u8 record, *u8 value)`, whether it is one
@@ -296,6 +297,9 @@ inductive IOperand where
   | sizeOf (t : IType)
   /-- The alignment in bytes of a concrete type, a `u64`. -/
   | alignOf (t : IType)
+  /-- The address of a static, as a byte pointer: only in the value of
+  another static, or of itself. -/
+  | address (name : String)
   /-- Whether a value of a concrete type is one pointer and nothing else
   (`CoreSpec.Layout.isPointer`), a `bool`. -/
   | isPointer (t : IType)
@@ -467,13 +471,19 @@ inductive PlaceL where
 /-- What an instance is (the compiler's `Kind`). -/
 inductive Kind where
   /-- A function at its type arguments: the generic body specialized, or an
-  adapter to the shared body, as the policy says. -/
+  adapter to the shared body, as the policy says. Calls never name an
+  adapter: it is for where a function of the instance's own signature is
+  needed, as for its address. -/
   | inst
   /-- The shared body of a generic function. -/
   | shared
   /-- The entry of the member table of `trait` at the concrete type
   `types[0]` for its `member`th runtime member. -/
   | thunk (trait : String) (member : Nat)
+  /-- The entry of member tables of `trait` for its runtime member `member`,
+  at every type whose implementation runs the shared body of the function
+  the instance names (`commonEntry`). -/
+  | entry (trait member : String)
   /-- The drop glue of the concrete type `types[0]`: a function of one
   `&mut` parameter that ends the value it points to (`core.ctx.drop`). -/
   | glue
@@ -511,6 +521,20 @@ def Table.staticName (P : Kernel.Program) (k : Table) (t : Kernel.Ty) (es : List
   pure <| match k with
     | .members b => s!"{Print.bound b} table for {of}"
     | .record => s!"record for {of}"
+
+/-- The type arguments that an entry which serves many tables finds through
+its own (`Kind.entry`): those of the implementation, for a function of its
+own; the receiver and the trait's arguments, for a default of the trait. -/
+inductive Given where
+  | implementation
+  | receiver
+  deriving BEq, Inhabited
+
+/-- The name of the static with the type arguments that the member table of
+`b` leads to, `of` being its closed type (`shownAt`). -/
+def Given.staticName (b : Kernel.Bound) (of : String) : Given → String
+  | .implementation => s!"{Print.bound b} implementation for {of}"
+  | .receiver => s!"{Print.bound b} receiver for {of}"
 
 /-- The name of the drop entry of the records of types with no cleanup. -/
 def recordDropNone : String := "$drop.none"
@@ -678,6 +702,8 @@ structure Fx where
   /-- The width in bits of the target's pointers and `usize`: the type of
   sizes, offsets and indexes. -/
   word : Nat := 64
+  /-- The functions whose calls run their shared body (`sharesBody`). -/
+  shares : String → List Kernel.Ty → List Kernel.Ev → Bool := fun _ _ _ => false
 
 /-- Why a function cannot be lowered, and the statement of its body it is
 at, located as the checker's `CoreError.path` locates one: `[n]` is the
@@ -859,13 +885,10 @@ def glueParts (p : IPlace) (ts : List Kernel.Ty) (proj : Nat → Proj) :
   pure out
 
 /-- The glue's work on the value at `p`, of the closed type `t` that has
-cleanup (the compiler's `Fx::glue_body`): its `Drop` implementation's
-function, which ends what of the value is left (`core.check.drop-def`);
-else the glue of each field or element that has cleanup, in order; for an
-enum, that of the fields of the variant it holds. -/
+cleanup and no `Drop` implementation (`dropOwn` else; the compiler's
+`Fx::glue_body`): the glue of each field or element that has cleanup, in
+order; for an enum, that of the fields of the variant it holds. -/
 def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
-  if let some (f, args, es) := dropFn P t then
-    return ← glueCall (← callee P f args es) p
   if let .array elem len := t then
     -- Each element's glue, first to last, in a loop over the index.
     let .lit n := len | throw (EraseError.of (unsupported "an unsubstituted const parameter"))
@@ -1018,6 +1041,19 @@ def fitsShared (params : List Kernel.TyParam) (types : List Kernel.Ty)
           d.maybeLinearAssocs.all fun a =>
             !hasDescriptor P (normTy P (.assoc b.trait a (t :: b.args) [] e.toList))
 
+/-- Whether calls of the function `name` at `types` run its one shared body
+(the compiler's `Cx::shares`). A call passes that body what it needs to know
+of the type arguments, so it is another call than one of a specialized
+instance. A function without type parameters has no shared body, and a
+primitive operation no body. An implementation's function also has the type
+parameters of its member, which a member table does not fix. -/
+def sharesBody (policy : Specialization) (forced : List String)
+    (name : String) (types : List Kernel.Ty) (evidence : List Kernel.Ev) : Bool :=
+  match runtimeSig P name with
+  | some sig => !sig.typeParams.isEmpty && sig.intrinsic.isNone && policy.shares P forced name &&
+      fitsShared P (sig.typeParams.take types.length) types evidence
+  | none => false
+
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/
 def traitSubst (I : String) (ts : List Kernel.Ty) : Except String (List (String × Kernel.Ty)) := do
@@ -1057,12 +1093,14 @@ def runtimeMembers (I : String) : Except String (List (String × FnSig KTm KTy))
 def abiRty (t : Kernel.Ty) : Except String RTy :=
   if mentionsParam t then pure bytePtr else rty P t
 
-/-- The function-pointer type of a member-table entry: the shared ABI of
-the member's signature, its receiver `Self` the one dynamic type. -/
-def thunkAbi (sig : FnSig KTm KTy) : Except String RTy := do
+/-- The function-pointer type of an entry of a member table of `I`: the
+table, then the shared ABI of the member's signature, its receiver `Self`
+the one dynamic type. -/
+def thunkAbi (I : String) (sig : FnSig KTm KTy) : Except String RTy := do
+  let mut ps := [(IMode.value, RTy.ptr (.table I))]
   -- A generic member's entry takes its own type parameters as a shared body
   -- does: their records, then their bounds' member tables.
-  let mut ps := sig.typeParams.map fun _ => (IMode.value, bytePtr)
+  ps := ps ++ sig.typeParams.map fun _ => (IMode.value, bytePtr)
   for p in sig.typeParams do
     for b in boundTables P p do
       ps := ps ++ [(IMode.value, .ptr (.table b))]
@@ -1334,13 +1372,13 @@ partial def itype : RTy → RM (Option IType)
       modify fun r => { r with structs := r.structs ++ [(name, [])] }
       let mut fields := []
       for ((_, sig), i) in (← liftM (runtimeMembers P I)).zipIdx do
-        fields := fields ++ [(toString i, ← needed (← itype (← liftM (thunkAbi P sig))))]
+        fields := fields ++ [(toString i, ← needed (← itype (← liftM (thunkAbi P I sig))))]
       let drop ← needed (← itype (.fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])))
       for a in (← liftM (traitDecl P I)).assocs do
         let word := wordIType (← get).word
         fields := fields ++ [(s!"{a}.size", word), (s!"{a}.align", word), (s!"{a}.drop", drop),
           (s!"{a}.pointer", .bool)]
-      setStruct name fields
+      setStruct name (fields ++ [("implementation", .ptr (.int 8 false)), ("receiver", .ptr (.int 8 false))])
     pure (some (.struct name))
   | .const _ => throw (unsupported "a const argument where a type is needed")
   | t@(.record n) => do
@@ -1970,6 +2008,7 @@ partial def groupLeaves (bs : List Bind) (whole : IPlace) : List (IPlace × IPla
 partial def readGroup (bs : List Bind) (t : Kernel.Ty) : LM (Option IOperand) := do
   let rt ← liftE (rty P t)
   if !rt.isRuntime then return none
+  if bs.isEmpty then return some .unit
   let mut ops := []
   for b in bs do
     match b with
@@ -2117,6 +2156,7 @@ partial def operand : Operand KTm KTy → LM (Option IOperand)
     | .whole path t =>
       if (← liftE (rty P t)).isRuntime then pure (some (.read path.ir)) else pure none
     | .group bs t => readGroup P bs t
+    | .split [] _ => pure (some .unit)
     | .split parts t => do
       let rt ← liftE (rty P t)
       let ops := parts.filterMap id |>.map fun p => IOperand.read p.ir
@@ -2730,6 +2770,14 @@ def staticRecord (t : Kernel.Ty) : LM IOperand := do
   emit (.assign ⟨tmp, []⟩ (.pointerCast a it))
   pure (.read ⟨tmp, []⟩)
 
+/-- The record of `t` for a call: a concrete type's static in a body at
+closed types; else as a shared body has it (`record`). -/
+def recordOf (t : Kernel.Ty) : LM IOperand := do
+  if (← getThe Fx).shared.isNone then
+    if mentionsParam t then throwE (unsupported "a trait value")
+    return ← staticRecord P t
+  liftM (record P t)
+
 def boundTable (name I : String) (args : List Kernel.Ty) : LM (Option Nat) := do
   let fx ← getThe Fx
   if let some w := fx.opened.lookup name then return if args.isEmpty then w.tables.lookup I else none
@@ -2748,48 +2796,130 @@ def tableOf (b : Kernel.Bound) (u : Kernel.Ty) (e : Option Kernel.Ev := none) : 
       throwE (unsupported "a bound at a type argument that is not a parameter")
     tableAddress P b u e
 
+/-- What a call of the shared ABI passes: its arguments, and each lent place
+with the part of a tuple made for the call that it gets its value from
+afterwards. -/
+structure SharedArgs where
+  args : List IArg := []
+  putBack : List (IPlace × IPlace) := []
+
+def SharedArgs.push (a : SharedArgs) (o : IOperand) : SharedArgs :=
+  { a with args := a.args ++ [.value o] }
+
+/-- Copy back what a call wrote to the tuples made for it. -/
+def putBackAll (parts : List (IPlace × IPlace)) : LM Unit := do
+  for (part, field) in parts do
+    emit (.assign part (.use (.read field)))
+
 /-- The value of a call of the shared ABI made by `mk` from `args`, for a
 callee whose result is declared `decl` and closed at `ret`: where `decl` is
 generic, the result is written through an address passed last, `dest`
 when the result is dynamic, else a temporary's. -/
-def sharedResult (decl ret : Result KTm KTy) (dest : Option IOperand) (args : List IArg)
+def sharedResult (decl ret : Result KTm KTy) (dest : Option IOperand) (args : SharedArgs)
     (mk : List IArg → IValue) : LM IValue := do
-  let (.owned decl, .owned ty) := (decl, ret) | return mk args
-  if !mentionsParam decl then return mk args
+  let (.owned decl, .owned ty) := (decl, ret)
+    | throwE (unsupported "a value of a call that yields places")
+  let as := args.args
+  if !mentionsParam decl then
+    if args.putBack.isEmpty then return mk as
+    let r ← liftM (temp (← liftE (resultRty P ret)))
+    emit (.assign ⟨r, []⟩ (mk as))
+    putBackAll args.putBack
+    return .use (.read ⟨r, []⟩)
   if mentionsParam ty then
     let some d := dest | throwE (unsupported "a generic result with nowhere to go")
-    return mk (args ++ [.value d])
-  -- A concrete result written through its address.
+    let as := as ++ [.value d]
+    if args.putBack.isEmpty then return mk as
+    let u ← liftM (temp (.tuple []))
+    emit (.assign ⟨u, []⟩ (mk as))
+    putBackAll args.putBack
+    return .use .unit
   let rt ← liftE (rty P ty)
-  let r ← liftM (temp rt)
-  let ptr ← addressOf ⟨.local r, []⟩ rt
-  let a ← byteAddress P ptr
+  let (a, value) ← if rt.isRuntime then do
+      -- A concrete result written through its address.
+      let r ← liftM (temp rt)
+      let ptr ← addressOf ⟨r, []⟩ rt
+      pure (← byteAddress P ptr, IOperand.read ⟨r, []⟩)
+    else pure (← noBytes P, .unit)
   let u ← liftM (temp (.tuple []))
-  emit (.assign ⟨u, []⟩ (mk (args ++ [.value a])))
-  pure (.use (.read ⟨.local r, []⟩))
+  emit (.assign ⟨u, []⟩ (mk (as ++ [.value a])))
+  putBackAll args.putBack
+  pure (.use value)
+
+/-- The parts of a tuple of places that lie apart. -/
+def partsOf : PlaceL → LM (List Bind)
+  | .group bs _ => pure bs
+  | .split ps (.tuple ts ..) => pure ((ps.zip ts).map fun
+    | (some p, t) => .place p t
+    | (none, t) => .erased t)
+  | _ => throwE (unsupported "lending a place that is not whole")
+
+/-- A lent place of a concrete type, as a part of a tuple of places. -/
+def partOf (p : PlaceL) : LM Bind := do
+  match p with
+  | .whole q t => do
+    if (← liftE (rty P t)).isRuntime then pure (.place q t) else pure (.erased t)
+  | .erased t => pure (.erased t)
+  | .group _ t | .split _ t => do pure (.group (← partsOf p) t)
+  | _ => throwE (unsupported "a non-concrete leaf of a borrowed tuple")
+
+def Bind.ty : Bind → Kernel.Ty
+  | .place _ t | .group _ t | .split _ t | .erased t | .dyn _ t => t
+
+/-- One tuple of type `t` with the values of `parts`. Where they are lent
+`&mut`, the call's caller copies them back. -/
+def gather (mode : Mode) (parts : List Bind) (t : Kernel.Ty) (out : SharedArgs) :
+    LM (IPlace × SharedArgs) := do
+  let whole ← match ← readGroup P parts t with
+    | some (.read whole) => pure whole
+    | some o => do
+      let whole : IPlace := ⟨← liftM (temp (.tuple [])), []⟩
+      emit (.assign whole (.use o))
+      pure whole
+    | none => throwE (unsupported "a borrowed tuple without storage")
+  pure (whole, if mode == .mut then { out with putBack := out.putBack ++ groupLeaves parts whole }
+    else out)
+
+/-- Nested tuples of places, without the proofs that their types take. -/
+partial def grouped : Grouped KTm Bind → Bind
+  | .leaf place => place
+  | .node parts _ =>
+    let parts := parts.map grouped
+    .group parts (.tuple (parts.map Bind.ty))
 
 /-- An argument for a parameter declared at type `decl` and closed at `t`,
 of the shared ABI: as `arg` where `decl` is concrete; by address where it
 is generic, a concrete argument spilled to a temporary first when passed
-by value. -/
-def declaredArg (mode : Mode) (decl t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := do
-  if !mentionsParam decl then return ← arg P mode t a
-  if mentionsParam t then return ← sharedArg P mode t a
+by value.
+
+A lent tuple is one place per component, and the shared body takes the
+address of one tuple. Each is copied into a tuple of its own and, where lent
+`&mut`, copied back after the call. -/
+def declaredArg (mode : Mode) (decl t : Kernel.Ty) (a : Arg KTm KTy) (out : SharedArgs) :
+    LM SharedArgs := do
+  if !mentionsParam decl then return { out with args := out.args ++ (← arg P mode t a) }
+  if mentionsParam t then return { out with args := out.args ++ (← sharedArg P mode t a) }
   let rt ← liftE (rty P t)
-  if !rt.isRuntime then return [.value (← noBytes P)]
-  let q ← match a with
+  if !rt.isRuntime then return out.push (← noBytes P)
+  let (q, out) ← match a with
     | .val o => do
       let some v ← operand P o | throwE (unsupported "a value of a generic type with no content")
       let tmp ← liftM (temp rt)
       emit (.assign ⟨tmp, []⟩ (.use v))
-      pure (IPlace.mk (.local tmp) [])
+      pure (IPlace.mk (.local tmp) [], out)
     | .shr p | .mut p => do
       match ← place P p with
-      | .whole q _ => pure q.ir
-      | _ => throwE (unsupported "lending a place that is not whole")
-    | _ => throwE (unsupported "a tuple of places of a generic type")
+      | .whole q _ => pure (q.ir, out)
+      | apart => gather P mode (← partsOf apart) t out
+    | .shrs ps | .muts ps => do
+      gather P mode (← ps.mapM fun p => do partOf P (← place P p)) t out
+    | .group ps shape proofs => do
+      let leaves ← ps.mapM fun p => do partOf P (← place P p)
+      let some (.group parts _) := (groupPlaces shape proofs leaves).map grouped
+        | throwE (unsupported "a tuple of places of another shape")
+      gather P mode parts t out
   let ptr ← addressOf q rt
-  pure [.value (← byteAddress P ptr)]
+  pure (out.push (← byteAddress P ptr))
 
 /-- The end of the dynamic value at the address in `l`, of type `t`
 (`core.ctx.drop`): a call of the drop entry of `t`'s record. -/
@@ -2871,26 +3001,34 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
 records, their bounds' member tables, then the arguments by the declared
 types. Also `sig`'s result closed at `types`. -/
 def sharedFnArgs (sig : FnSig KTm KTy) (types : List Kernel.Ty) (as : List (Arg KTm KTy))
-    (evs : List Kernel.Ev := []) : LM (Result KTm KTy × List IArg) := do
+    (evs : List Kernel.Ev := []) : LM (Result KTm KTy × SharedArgs) := do
   let s ← liftE (bindTypes sig.typeParams types)
   let byParam := evidenceFor sig.typeParams evs
   let scope := (← getThe Fx).scope
   let (params, ret) := closeSigEv P sig sig.typeParams s byParam scope
-  let mut out := []
+  let mut out : SharedArgs := {}
   for t in types do
-    out := out ++ [.value (← liftM (record P t))]
+    out := out.push (← recordOf P t)
   for (p, t) in sig.typeParams.zip types do
     for b in boundRefs P p do
       let e := broughtEv P p ((byParam.lookup p.name).getD []) b
-      out := out ++ [.value (← tableOf P (boundAt P b sig.typeParams s byParam scope) t e)]
+      out := out.push (← tableOf P (boundAt P b sig.typeParams s byParam scope) t e)
   if params.length != as.length then
     throwE (unsupported "a call with the wrong number of arguments")
   -- The shared body's ABI follows the declared types: a parameter of
   -- generic type comes by address, even where this call's argument is of a
   -- concrete type.
   for (((_, _, decl), (_, mode, t)), a) in (sig.params.zip params).zip as do
-    out := out ++ (← declaredArg P mode decl t a)
+    out ← declaredArg P mode decl t a out
   pure (ret, out)
+
+/-- The value of a call of the shared body of `g`, declared `sig`, at
+`types` and the evidence `evs` for its bounds there. -/
+def callSharedFn (g : String) (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evs : List Kernel.Ev)
+    (as : List (Arg KTm KTy)) (dest : Option IOperand) : LM IValue := do
+  let (ret, out) ← sharedFnArgs P sig types as evs
+  let id ← liftM (sharedCallee g)
+  sharedResult P sig.ret ret dest out (.call id)
 
 /-- One place yielded through the shared ABI, as its caller sees it: a
 typed pointer to it, a byte pointer where its type is dynamic for the
@@ -2958,18 +3096,18 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
     let byParam := evidenceFor msig.typeParams own
     let scope := (← getThe Fx).scope
     let (params, ret) := closeSigEv P msig msig.typeParams s byParam scope
-    -- The member's own type arguments: records, then tables.
-    let mut out := []
+    -- The table, then the member's own type arguments: records, then tables.
+    let mut out : SharedArgs := SharedArgs.push {} (.read ⟨table, []⟩)
     for u in types do
-      out := out ++ [IArg.value (← liftM (record P u))]
+      out := out.push (← recordOf P u)
     for (p, u) in msig.typeParams.zip types do
       for b in boundRefs P p do
         let e := broughtEv P p ((byParam.lookup p.name).getD []) b
-        out := out ++ [.value (← tableOf P (boundAt P b msig.typeParams s byParam scope) u e)]
+        out := out.push (← tableOf P (boundAt P b msig.typeParams s byParam scope) u e)
     if params.length != as.length then
       throwE (unsupported "a call with the wrong number of arguments")
     for (((_, _, d), (_, mode, t)), a) in (msig.params.zip params).zip as do
-      out := out ++ (← declaredArg P mode d t a)
+      out ← declaredArg P mode d t a out
     let entry : IOperand := .read ⟨table, [.deref, .field k]⟩
     pure (some (← sharedResult P msig.ret ret dest out (.callPtr entry)))
   | .fn g => do
@@ -2995,13 +3133,15 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       return some (← memDyn P op types sig.ret as dest)
     if sig.intrinsic.isSome then throwE (unsupported "a primitive operation at a type parameter")
     let evs ← f.evidence.mapM fun e => liftM (closeEv P e)
-    let (ret, out) ← sharedFnArgs P sig types as evs
-    let id ← liftM (sharedCallee g)
-    pure (some (← sharedResult P sig.ret ret dest out (.call id)))
+    pure (some (← callSharedFn P g sig types evs as dest))
 
 def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := do
   if let some v ← callShared P f as none then return some v
   let some (g, types, evs, params, ret, i) ← targetEv P f | pure none
+  if (← getThe Fx).shares g types evs then
+    let some sig := sharedSig P g
+      | throwE (unsupported "a call of a function the program does not declare")
+    return some (← callSharedFn P g sig types evs as none)
   -- `drop<T>(move p)` at a concrete `T` (`core.ctx.drop`): a call of `T`'s
   -- drop glue on `p`, or nothing for a type with no cleanup.
   if i == some .drop then
@@ -3305,9 +3445,39 @@ def hold (x : String) (p : Place KTm KTy) : LM Unit := do
     | .dyn l t => pure (.dyn l t)
   setName x b
 
+/-- `hold x = g(..)` by a call of the shared body of `g`, declared `sig`,
+each yielded place bound by the pointer it comes back as. -/
+def holdSharedFn (x g : String) (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evs : List Kernel.Ev)
+    (as : List (Arg KTm KTy)) : LM Unit := do
+  let .places decl := sig.ret | throwE (unsupported "a hold of a call that yields no place")
+  let (ret, callArgs) ← sharedFnArgs P sig types as evs
+  let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
+  let r ← liftM (temp (← liftE (sharedPlacesRty P decl)))
+  let id ← liftM (sharedCallee g)
+  emit (.assign ⟨r, []⟩ (.call id callArgs.args))
+  putBackAll callArgs.putBack
+  let ys ← yielded P r decl comps
+  match ys, comps with
+  | [.typed p], [(_, t)] => setName x (.place ⟨p, [.deref]⟩ t)
+  | [.dyn l], [(_, t)] => setName x (.dyn l t)
+  | [.erased], [(_, t)] => setName x (.erased t)
+  | _, _ => do
+    let whole : Kernel.Ty := .tuple (comps.map (·.2))
+    -- Only a group holds a place of a generic type.
+    if ys.any (· matches .dyn _) then
+      let parts := (ys.zip comps).map fun
+        | (.typed p, (_, t)) => Bind.place ⟨p, [.deref]⟩ t
+        | (.dyn l, (_, t)) => .dyn l t
+        | (.erased, (_, t)) => .erased t
+      setName x (.group parts whole)
+    else
+      let parts := ys.map fun
+        | .typed p => some (Path.mk p [.deref])
+        | _ => none
+      setName x (.split parts whole)
+
 /-- `hold x = f(..)` in a shared body, where `f` is called at dynamic type
-arguments: a call of its shared body, each yielded place bound by the
-pointer it comes back as. False for any other hold. -/
+arguments (`holdSharedFn`). False for any other hold. -/
 def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Bool := do
   if (← getThe Fx).shared.isNone then return false
   let types ← f.types.mapM fun t => liftM (closeTy P t)
@@ -3327,30 +3497,18 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
     emit (.assign ⟨r, []⟩ (.use (← ptrArg P T p)))
     setName x (.dyn r T)
     return true
-  let .places decl := sig.ret | throwE (unsupported "a hold of a call that yields no place")
-  let (ret, callArgs) ← sharedFnArgs P sig types as
-  let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
-  let r ← liftM (temp (← liftE (sharedPlacesRty P decl)))
-  let id ← liftM (sharedCallee g)
-  emit (.assign ⟨r, []⟩ (.call id callArgs))
-  let ys ← yielded P r decl comps
-  match ys, comps with
-  | [.typed p], [(_, t)] => setName x (.place ⟨p, [.deref]⟩ t)
-  | [.dyn l], [(_, t)] => setName x (.dyn l t)
-  | [.erased], [(_, t)] => setName x (.erased t)
-  | _, _ => do
-    let mut parts := []
-    for y in ys do
-      match y with
-      | .typed p => parts := parts ++ [some (Path.mk p [.deref])]
-      | .erased => parts := parts ++ [none]
-      | .dyn _ => throwE (unsupported "a hold of several places of a generic type, shared")
-    setName x (.split parts (.tuple (comps.map (·.2))))
+  let evs ← f.evidence.mapM fun e => liftM (closeEv P e)
+  holdSharedFn P x g sig types evs as
   pure true
 
 def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Unit := do
   if ← holdShared P x f as then return
-  let some (g, _, params, ret, i) ← target P f | throwE (unsupported "an erased accessor")
+  let some (g, types, evs, params, ret, i) ← targetEv P f
+    | throwE (unsupported "an erased accessor")
+  if (← getThe Fx).shares g types evs then
+    let some sig := sharedSig P g
+      | throwE (unsupported "a call of a function the program does not declare")
+    return ← holdSharedFn P x g sig types evs as
   let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
   let as ← args P params as
   let rt ← liftE (resultRty P ret)
@@ -3361,8 +3519,7 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
       | .value p :: _ => pure (IValue.use p)
       | _ => throwE (unsupported "via without its pointer")
     else
-      let some (g, _, _) ← resolve P f | throwE (unsupported "an erased accessor")
-      pure (.call g as)
+      pure (.call (← liftM (callee P g types evs)) as)
   emit (.assign ⟨tmp, []⟩ v)
   match comps with
   | [(_, t)] =>
@@ -3708,11 +3865,6 @@ partial def groupParam (x : String) (m : Mode) (t : Kernel.Ty) : FxM (Bind × Li
   let l ← newLocal x rt
   return (.place ⟨l, []⟩ t, [(l, IMode.ofMode m)])
 
-partial def groupArgs (m : Mode) : Bind → List IArg
-  | .group bs _ => bs.flatMap (groupArgs m)
-  | .place p _ => [lend m p.ir]
-  | _ => []
-
 /-- The IR parameters of core parameter `x` of a concrete type, `x` bound
 to them: none for a logical one, one per runtime component for a lent
 tuple. -/
@@ -3743,18 +3895,19 @@ def bindParam (x : String) (m : Mode) (t : Kernel.Ty) : FxM (List (Nat × IMode)
     modify fun fx => { fx with names := (x, .place ⟨l, []⟩ t) :: fx.names }
     pure [(l, IMode.ofMode m)]
 
-/-- The arguments that pass on parameter `x` of a concrete type as it came. -/
-def paramArg (x : String) (m : Mode) : FxM (List IArg) := do
-  let lend := fun (p : Path) => match m with
-    | .val => IArg.value (.read p.ir)
-    | .shr => IArg.shared p.ir
-    | .mut => IArg.mutable p.ir
-  match (← get).names.lookup x with
-  | some (.place p _) => pure [lend p]
-  | some (b@(.group ..)) => pure (groupArgs m b)
-  | some (.split parts _) => pure ((parts.filterMap id).map lend)
-  | some (.erased _) => pure []
-  | _ => throw (EraseError.of (unsupported "a parameter not bound"))
+/-- The arguments that pass on each parameter as it came. -/
+def ownArgs (params : List (String × Mode × Kernel.Ty)) : List (Arg KTm KTy) :=
+  params.map fun (x, mode, _) =>
+    match mode with
+    | .val => .val (.move (.loc x))
+    | .shr => .shr (.loc x)
+    | .mut => .mut (.loc x)
+
+/-- The value of the closed type `t` whose address is in `l`. -/
+def atAddress (l : Nat) (t : Kernel.Ty) : LM Bind := do
+  let rt ← liftE (rty P t)
+  if !rt.isRuntime then return .erased t
+  pure (.place ⟨← typedPointer P l rt, [.deref]⟩ t)
 
 /-- A number, or the value of an unsigned variable plus a number. Numbers of
 more than 128 bits are left out. -/
@@ -3799,7 +3952,7 @@ def finish (fx : Fx) (name : String) (cAbi : Bool) (params : List (Nat × IMode)
     tables := fx.tables.toList, used := fx.used.toList }
 
 /-- Lower one specialized instance. -/
-def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+def lowerSpecialized (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let some sig := runtimeSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let s ← bindTypes sig.typeParams inst.types
@@ -3818,13 +3971,14 @@ def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered 
       | some b => do pure (some (← block P b))
       | none => pure none
     pure (out, limits, result, body)
-  let ((ps, limits, result, body), fx) ← go.run { types := s, word, params := sig.typeParams, evidence := evs }
+  let ((ps, limits, result, body), fx) ← go.run
+    { types := s, word, shares, params := sig.typeParams, evidence := evs }
   let name := if inst.types.isEmpty then inst.name else inst.key
   pure { finish fx name sig.cAbi ps result body with limits }
 
 /-- The shared body of a generic function: its type parameters stay
 parameters, each given by witnesses and member tables at run time. -/
-def lowerShared (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+def lowerShared (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let some sig := sharedSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let go : FxM (List (Nat × IMode) × RTy × IStmt) := do
@@ -3867,7 +4021,7 @@ def lowerShared (word : Nat) (inst : Instance) : Except EraseError Lowered := do
     let some b := P.bodyOf inst.name | throw (EraseError.of (unsupported "a bodiless generic function, shared"))
     let body ← block P b
     pure (params, result, .block ((← sh).prologue.toList ++ [body]))
-  let ((ps, result, body), fx) ← go.run { types := [], word, scope := sig.typeParams }
+  let ((ps, result, body), fx) ← go.run { types := [], word, shares, scope := sig.typeParams }
   pure (finish fx s!"{inst.name}<shared>" false ps result (some body))
 
 /-- The shared glue of a constructor, `fn(record: *u8, value: *u8)`: the
@@ -3911,240 +4065,301 @@ def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered :
   pure (finish fx inst.key false ps (.tuple []) (some body))
 
 
-/-- A generic function at concrete type arguments, compiled as a call of
-its shared body: the witnesses of its type arguments, the member tables of
-its bounds and the addresses of its arguments of generic type. -/
-def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+/-- A generic function at concrete type arguments, of the instance's own
+signature: a call of its shared body. It stands where the function is not
+called directly, as for its address. -/
+def lowerAdapter (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) :
+    Except EraseError Lowered := do
   let some sig := sharedSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let s ← bindTypes sig.typeParams inst.types
+  let evs := evidenceFor sig.typeParams inst.evidence
   -- its associated types close by the instance's evidence
-  let (closed, closedRet) := closeSigEv P sig sig.typeParams s (evidenceFor sig.typeParams inst.evidence)
+  let (closed, closedRet) := closeSigEv P sig sig.typeParams s evs
   let go : LM (List (Nat × IMode) × RTy) := do
     let mut params := []
     for (x, m, t) in closed do
       params := params ++ (← liftM (bindParam P x m t))
-    let mut args := []
-    for t in inst.types do
-      args := args ++ [IArg.value (← staticRecord P t)]
-    let byParam := evidenceFor sig.typeParams inst.evidence
-    for (p, t) in sig.typeParams.zip inst.types do
-      for b in boundRefs P p do
-        let e := broughtEv P p ((byParam.lookup p.name).getD []) b
-        args := args ++ [.value (← tableAddress P (boundAt P b sig.typeParams s byParam) t e)]
-    -- lent tuples passed whole: each copied into a tuple of its own and,
-    -- where lent `&mut`, copied back after the call
-    let mut putBack : List (IPlace × IPlace) := []
-    for ((x, m, t), (_, _, ct)) in sig.params.zip closed do
-      if !mentionsParam t then
-        args := args ++ (← liftM (paramArg x m))
-        continue
-      let a ← match (← getThe Fx).names.lookup x with
-        | some (.place p _) => do
-          let rt ← liftE (rty P ct)
-          let ptr ← addressOf p.ir rt
-          byteAddress P ptr
-        | some (.erased _) => noBytes P
-        | some (.group bs t) => do
-          let some (.read p) ← readGroup P bs t | throwE (unsupported "a borrowed tuple without storage")
-          if m == .mut then putBack := putBack ++ groupLeaves bs p
-          let ptr ← addressOf p (← liftE (rty P ct))
-          byteAddress P ptr
-        -- A lent tuple arrives one place per component; the shared body
-        -- takes the address of one tuple.
-        | some (.split parts _) => do
-          let rt ← liftE (rty P ct)
-          let .tuple rts .. := rt | throwE (unsupported "a lent tuple of a generic type, shared")
-          let whole ← liftM (temp rt)
-          for (part, i) in parts.zipIdx do
-            if let some q := part then
-              let field : IPlace := ⟨whole, [.field (runtimePosition rts i)]⟩
-              emit (.assign field (.use (.read q.ir)))
-              if m == .mut then putBack := putBack ++ [(q.ir, field)]
-          let ptr ← addressOf ⟨whole, []⟩ rt
-          byteAddress P ptr
-        | _ => throwE (unsupported "a lent tuple of a generic type, shared")
-      args := args ++ [.value a]
     let resultRt ← liftE (resultRty P closedRet)
-    let callee ← liftM (sharedCallee inst.name)
-    if let (.places decl, .places comps) := (sig.ret, closedRet) then
+    if let .places comps := closedRet then
       -- An accessor: the shared body's pointers, typed at this instance's
       -- types.
-      let r ← liftM (temp (← liftE (sharedPlacesRty P decl)))
-      emit (.assign ⟨r, []⟩ (.call callee args))
-      let mut ptrs : List Nat := []
-      for y in ← yielded P r decl comps do
-        match y with
-        | .typed p => ptrs := ptrs ++ [p]
-        | .erased => pure ()
-        | .dyn _ => throwE "erasure: an adapter's types are concrete"
-      let value ← match ptrs with
-        | [one] => pure (IOperand.read ⟨one, []⟩)
-        | _ => do
-          let tmp ← liftM (temp resultRt)
-          emit (.assign ⟨tmp, []⟩ (.struct resultRt.show (ptrs.map fun p => .read ⟨.local p, []⟩)))
-          pure (.read ⟨tmp, []⟩)
-      for (q, field) in putBack do
-        emit (.assign q (.use (.read field)))
-      emit (.ret value)
-      return (params, resultRt)
-    let .owned ret := sig.ret | throwE "erasure: closing keeps a result's form"
-    let .owned retClosed := closedRet | throwE "erasure: closing keeps a result's form"
-    let logicalResult ← if mentionsParam ret then do pure !(← liftE (rty P retClosed)).isRuntime
-      else pure false
-    let retValue ← if logicalResult then do
-        args := args ++ [.value (← noBytes P)]
-        let unit ← liftM (temp (.tuple []))
-        emit (.assign ⟨unit, []⟩ (.call callee args))
-        pure IOperand.unit
-      else if mentionsParam ret then do
-        let r ← liftM (temp resultRt)
-        let ptr ← addressOf ⟨r, []⟩ resultRt
-        args := args ++ [.value (← byteAddress P ptr)]
-        let unit ← liftM (temp (.tuple []))
-        emit (.assign ⟨unit, []⟩ (.call callee args))
-        pure (.read ⟨r, []⟩)
-      else do
-        let r ← liftM (temp resultRt)
-        emit (.assign ⟨r, []⟩ (.call callee args))
-        pure (.read ⟨r, []⟩)
-    for (q, field) in putBack do
-      emit (.assign q (.use (.read field)))
-    emit (.ret retValue)
+      let held := "$held"
+      holdSharedFn P held inst.name sig inst.types inst.evidence (ownArgs sig.params)
+      returnPlaces P (match comps with
+        | [_] => [.loc held]
+        | _ => (List.range comps.length).map fun i => .field (.loc held) (toString i))
+    else
+      let value ← callSharedFn P inst.name sig inst.types inst.evidence (ownArgs sig.params) none
+      let r ← liftM (temp resultRt)
+      emit (.assign ⟨r, []⟩ value)
+      emit (.ret (.read ⟨r, []⟩))
     pure (params, resultRt)
-  let (((ps, result), body), fx) ← (go.run #[]).run { types := s, word }
+  let (((ps, result), body), fx) ← (go.run #[]).run
+    { types := s, word, shares, params := sig.typeParams, evidence := evs }
   pure (finish fx inst.key false ps result (some (.block body.toList)))
+
+/-- The evidence of type parameters for their own bounds: those bounds. -/
+def ownBoundEvs (params : List Kernel.TyParam) : List Kernel.Ev :=
+  params.flatMap fun p => p.bounds.zipIdx.map fun (_, k) => .bound (.param p.name) k []
+
+/-- The table that an entry was read from comes first (`thunkAbi`). -/
+def tableParam (I : String) : LM Nat := liftM (newLocal "table" (.ptr (.table I)))
+
+/-- The record of each type parameter of an entry, and the tables of their
+bounds: (type parameter, trait, type arguments). -/
+structure Witnesses where
+  records : List (String × Nat) := []
+  tables : List ((String × String × List Kernel.Ty) × Nat) := []
+
+/-- The member's own type parameters follow it, as in a shared body: their
+records, then the tables of their bounds, each bound as `at'` gives it. -/
+def witnessParams (own : List Kernel.TyParam) (at' : Kernel.Bound → Kernel.Bound) :
+    LM (List (Nat × IMode) × Witnesses) := do
+  let mut params := []
+  let mut w : Witnesses := {}
+  for p in own do
+    let r ← liftM (newLocal s!"{p.name}.record" bytePtr)
+    params := params ++ [(r, IMode.value)]
+    w := { w with records := w.records ++ [(p.name, r)] }
+  for p in own do
+    for b in boundRefs P p do
+      let l ← liftM (newLocal s!"{p.name}.{b.trait}" (.ptr (.table b.trait)))
+      params := params ++ [(l, IMode.value)]
+      w := { w with tables := w.tables ++ [((p.name, b.trait, (at' b).args), l)] }
+  pure (params, w)
+
+/-- What an entry was called with, for a call of the function behind it,
+whose type parameters stay parameters. -/
+structure Passed where
+  params : List (Nat × IMode)
+  args : List (Arg KTm KTy)
+  binds : List (String × Bind)
+  /-- Where a result that the member declares generic goes. -/
+  out : Option Nat
+  /-- The result of that function. -/
+  ret : Kernel.Ty
+  /-- The runtime result of the entry. -/
+  result : RTy
+
+/-- The values an entry takes. `sig` is the member's signature, and `closed`
+and `closedRet` are that of the function behind it: the entry has the
+member's ABI, and an override may spell a type of it concretely. -/
+def passed (sig : FnSig KTm KTy) (closed : List (String × Mode × Kernel.Ty))
+    (closedRet : Result KTm KTy) : LM Passed := do
+  let mut params := []
+  let mut binds : List (String × Bind) := []
+  for ((x, mode, decl), (_, _, ct)) in sig.params.zip closed do
+    if !mentionsParam decl then
+      params := params ++ (← liftM (bindParam P x mode ct))
+      continue
+    let l ← liftM (newLocal x bytePtr)
+    params := params ++ [(l, IMode.value)]
+    binds := binds ++ [(x, ← if mentionsParam ct then pure (.dyn l ct) else atAddress P l ct)]
+  let (.owned declRet, .owned ret) := (sig.ret, closedRet)
+    | throwE (unsupported "a trait member that returns places, through a bound")
+  let args := ownArgs sig.params
+  if mentionsParam declRet then
+    let l ← liftM (newLocal "out" bytePtr)
+    pure { params := params ++ [(l, .value)], args, binds, out := some l, ret, result := .tuple [] }
+  else pure { params, args, binds, out := none, ret, result := ← liftE (resultRty P closedRet) }
+
+/-- Start an entry with these witnesses. -/
+def beginEntry (result : RTy) (w : Witnesses) : LM Unit := do
+  let mark ← liftM (wordR >>= newLocal "mark")
+  modifyThe Fx fun fx => { fx with
+    shared := some { params := [], records := w.records, tables := w.tables, out := none, mark, result } }
+  liftM (entry (.assign ⟨mark, []⟩ .slotMark))
+
+/-- Pass on what an entry was called with by `call`, given the arguments and
+where a dynamic result goes. -/
+def passOn (p : Passed) (call : List (Arg KTm KTy) → Option IOperand → LM IValue) : LM Unit := do
+  for (x, b) in p.binds do
+    modifyThe Fx fun fx => { fx with names := (x, b) :: fx.names }
+  let value ← match p.out, mentionsParam p.ret with
+    | some o, false => do
+      -- A concrete result, written through the address it came with.
+      let v ← call p.args none
+      let dst ← typedPointer P o (← liftE (rty P p.ret))
+      emit (.assign ⟨.local dst, [.deref]⟩ v)
+      pure none
+    | some o, true => do
+      let v ← call p.args (some (.read ⟨.local o, []⟩))
+      let u ← liftM (temp (.tuple []))
+      emit (.assign ⟨.local u, []⟩ v)
+      pure none
+    | none, _ => do
+      let v ← call p.args none
+      let r ← liftM (temp p.result)
+      emit (.assign ⟨.local r, []⟩ v)
+      pure (some r)
+  emit (.slotRelease (.read ⟨.local (← liftM sh).mark, []⟩))
+  emit (.ret (match value with | some r => .read ⟨.local r, []⟩ | none => .unit))
 
 /-- The entry of a member table for a generic member: its own type
 parameters stay parameters, given by records and tables as in a shared
 body, and the implementation's function is called through its shared body
 at the implementation's arguments and those parameters. -/
-def lowerGenericThunk (word : Nat) (inst : Instance) (I m : String) (sig : FnSig KTm KTy) : Except EraseError Lowered := do
+def lowerGenericThunk (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) (I m : String) (sig : FnSig KTm KTy) : Except EraseError Lowered := do
   let s ← traitSubst P I inst.types
   let lead := (← traitDecl P I).lead
   let evs := evidenceFor lead inst.evidence
   let (closed, closedRet) := closeSigEv P sig lead s evs
   let go : LM (List (Nat × IMode) × RTy × List IStmt) := do
-    let mut params := []
-    let mut records := []
-    let mut tables := []
-    for p in sig.typeParams do
-      let r ← liftM (newLocal s!"{p.name}.record" bytePtr)
-      params := params ++ [(r, IMode.value)]
-      records := records ++ [(p.name, r)]
-    for p in sig.typeParams do
-      for b in boundRefs P p do
-        let l ← liftM (newLocal s!"{p.name}.{b.trait}" (.ptr (.table b.trait)))
-        params := params ++ [(l, IMode.value)]
-        tables := tables ++ [((p.name, b.trait, (boundAt P b lead s evs).args), l)]
-    let mut binds : List (String × Bind) := []
-    for ((x, mode, decl), (_, _, ct)) in sig.params.zip closed do
-      if !mentionsParam decl then
-        params := params ++ (← liftM (bindParam P x mode ct))
-        continue
-      let l ← liftM (newLocal x bytePtr)
-      params := params ++ [(l, IMode.value)]
-      if mentionsParam ct then
-        binds := binds ++ [(x, .dyn l ct)]
-        continue
-      let rt ← liftE (rty P ct)
-      if !rt.isRuntime then
-        binds := binds ++ [(x, .erased ct)]
-        continue
-      let q ← typedPointer P l rt
-      binds := binds ++ [(x, .place ⟨.local q, [.deref]⟩ ct)]
-    let (.owned declRet, .owned ret) := (sig.ret, closedRet)
-      | throwE (unsupported "a trait member that returns places, through a bound")
-    let out ← if mentionsParam declRet then do
-        let l ← liftM (newLocal "out" bytePtr)
-        params := params ++ [(l, IMode.value)]
-        pure (some l)
-      else pure none
-    let result ← if out.isSome then pure (RTy.tuple []) else liftE (resultRty P closedRet)
-    let mark ← liftM (wordR >>= newLocal "mark")
-    modifyThe Fx fun fx => { fx with shared := some { params := [], records, tables, out := none, mark, result } }
-    liftM (entry (.assign ⟨mark, []⟩ .slotMark))
-    for (name, r) in records do
+    let table ← tableParam I
+    let (own, w) ← witnessParams P sig.typeParams (boundAt P · lead s evs)
+    let p ← passed P sig closed closedRet
+    beginEntry p.result w
+    for (name, r) in w.records do
       liftM (loadWitness P name r)
-    for (x, b) in binds do
-      modifyThe Fx fun fx => { fx with names := (x, b) :: fx.names }
-    let own : List Kernel.Ty := sig.typeParams.map fun p => .param p.name
+    let types : List Kernel.Ty := sig.typeParams.map fun p => .param p.name
     -- the member's own type parameters meet their bounds by those bounds
-    let ownEv : List Kernel.Ev := sig.typeParams.flatMap fun p =>
-      p.bounds.zipIdx.map fun (_, k) => .bound (.param p.name) k []
     let some (g, types, evs, _, _, _) ← targetEv P
-        { callee := .member I inst.types m, types := own, evidence := inst.evidence ++ ownEv }
+        { callee := .member I inst.types m, types, evidence := inst.evidence ++ ownBoundEvs sig.typeParams }
       | throwE (unsupported "a runtime member implemented by a logical function")
     let call : Target KTm KTy := { callee := .fn g, types, evidence := evs }
-    let args : List (Arg KTm KTy) := sig.params.map fun (x, mode, _) =>
-      match mode with
-      | .val => .val (.move (.loc x))
-      | .shr => .shr (.loc x)
-      | .mut => .mut (.loc x)
-    let notGeneric := unsupported "a call of a function that is not generic"
-    let value ← match out, mentionsParam ret with
-      | some o, false => do
-        -- A concrete result, written through the address it came with.
-        let some v ← callShared P call args none | throwE notGeneric
-        let dst ← typedPointer P o (← liftE (rty P ret))
-        emit (.assign ⟨.local dst, [.deref]⟩ v)
-        pure none
-      | some o, true => do
-        let some v ← callShared P call args (some (.read ⟨.local o, []⟩)) | throwE notGeneric
-        let u ← liftM (temp (.tuple []))
-        emit (.assign ⟨.local u, []⟩ v)
-        pure none
-      | none, _ => do
-        let some v ← callShared P call args none | throwE notGeneric
-        let r ← liftM (temp result)
-        emit (.assign ⟨.local r, []⟩ v)
-        pure (some r)
-    emit (.slotRelease (.read ⟨.local mark, []⟩))
-    emit (.ret (match value with | some r => .read ⟨.local r, []⟩ | none => .unit))
-    pure (params, result, (← liftM (sh)).prologue.toList)
-  let (((ps, result, prologue), body), fx) ← (go.run #[]).run { types := s, word, params := lead, evidence := evs }
+    passOn P p fun args dest => do
+      let some v ← callShared P call args dest
+        | throwE (unsupported "a call of a function that is not generic")
+      pure v
+    pure ((table, .value) :: own ++ p.params, p.result, (← liftM sh).prologue.toList)
+  let (((ps, result, prologue), body), fx) ← (go.run #[]).run { types := s, word, shares, params := lead, evidence := evs }
+  pure (finish fx inst.key false ps result (some (.block (prologue ++ body.toList))))
+
+/-- Read the records of the type parameters `need`, and the tables of their
+bounds, from the block at this field of the member table (`blockOf`). -/
+def givenWitnesses (table field : Nat) (need : List Kernel.TyParam) : LM Unit := do
+  let scope := (← getThe Fx).scope
+  let bounds := need.flatMap fun p =>
+    (boundRefs P p).map fun b => (p.name, boundAt P b [] [] [] scope)
+  let words := need.length + bounds.length
+  if words == 0 then return
+  let cast (v : IOperand) (pointee : RTy) : FxM Nat := do
+    let it ← typeOf P (.ptr pointee)
+    let l ← temp (.ptr pointee)
+    entry (.assign ⟨l, []⟩ (.pointerCast v it))
+    pure l
+  let block ← liftM (entryRead ⟨table, [.deref, .field field]⟩ bytePtr)
+  let block ← liftM (cast block (.array bytePtr words))
+  let word (i : Nat) := entryRead ⟨block, [.deref, .element (.literal i)]⟩ bytePtr
+  for (p, i) in need.zipIdx do
+    let .read ⟨.local l, _⟩ ← liftM (word i) | throwE "erasure: a word that is not a temporary"
+    liftM (modifySh fun s => { s with records := s.records ++ [(p.name, l)] })
+  for ((p, b), i) in bounds.zipIdx do
+    let l ← liftM (do cast (← word (need.length + i)) (.table b.trait))
+    liftM (modifySh fun s => { s with tables := s.tables ++ [((p, b.trait, b.args), l)] })
+
+/-- What the shared body `g` needs as the member `m` of `I`. -/
+def givenTo (I m g : String) : Except String Given := do
+  pure (if (← traitDecl P I).defaults.lookup m == some g then .receiver else .implementation)
+
+/-- The field of the member tables of `I` that leads to those arguments. -/
+def Given.field (I : String) (need : Given) : Except String Nat := do
+  let records := 4 * (← traitDecl P I).assocs.length
+  pure ((← runtimeMembers P I).length + records + (if need == .receiver then 1 else 0))
+
+/-- The shared body that implements the member `m` of `I` at a receiver of
+evidence `e` and the trait's arguments `args`, if one entry can call it at
+every type of that implementation, and what it needs: a default can ask more of its receiver than the trait
+does, and whether a type meets that is known only there. -/
+def commonEntry (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (I m : String)
+    (args : List Kernel.Ty) (e : Kernel.Ev) : Option (String × Option Given) := do
+  let .impl name types _ reqs := e | none
+  let d ← (traitDecl P I).toOption
+  let (_, msig) ← d.members.find? (·.1 == m)
+  let i ← P.implNamed name
+  let (g, lead, given, evs) ← match i.members.lookup m with
+    | some g => pure (g, i.typeParams, (types.take i.typeParams.length).map (normTy P), reqs)
+    | none => do pure (← d.defaults.lookup m, d.lead, args, [e])
+  let sig ← runtimeSig P g
+  let own := msig.typeParams
+  if sig.typeParams.length != lead.length + own.length || !shares g given evs then none
+  let tables := fun p => (boundRefs P p).map fun b => (b.trait, b.args)
+  let same := fun (a, b) => TyParam.name a == TyParam.name b && tables a == tables b
+  -- Each table is passed on in the place of the same trait's.
+  let fits := fun (a, b) =>
+    let of := (tables a).map (·.1)
+    of.eraseDups.length == of.length && of == (tables b).map (·.1)
+  if ((sig.typeParams.take lead.length).zip lead).all same &&
+      ((sig.typeParams.drop lead.length).zip own).all fits then
+    if lead.isEmpty then pure (g, none) else pure (g, some (← (givenTo P I m g).toOption))
+  else none
+
+/-- What the block of type arguments of the member table of `b` at `t` leads
+to: the records of the types, then the member tables of their bounds, which
+is how the shared bodies take them. `evs` is the evidence of the table. -/
+def blockOf (b : Kernel.Bound) (t : Kernel.Ty) (evs : List Kernel.Ev) (need : Given) :
+    Except String (List (Table × Kernel.Ty × List Kernel.Ev)) := do
+  let (params, types, es) ← match need, evs with
+    | .receiver, _ => do pure ((← traitDecl P b.trait).lead, t :: b.args, evs)
+    | .implementation, .impl name types _ reqs :: _ => do
+      let some i := P.implNamed name
+        | throw (unsupported "a table of an implementation that is not declared")
+      pure (i.typeParams, (types.take i.typeParams.length).map (normTy P), reqs)
+    | .implementation, _ => throw (unsupported "a table without its implementation")
+  let s ← bindTypes' params types
+  let byParam := evidenceFor params es
+  let tables := (params.zip types).flatMap fun (p, u) => (boundRefs P p).map fun r =>
+    let e := broughtEv P p ((byParam.lookup p.name).getD []) r
+    let r := boundAt P r params s byParam
+    -- The table that leads here: its bound may be written with other indices.
+    if need == .receiver && r.trait == b.trait && r.args == b.args then (Table.members b, u, evs)
+    else (.members r, u, e.toList)
+  pure (types.map (Table.record, ·, []) ++ tables)
+
+/-- The entry of member tables that runs the shared body of `inst`'s
+function, at any type: it finds the type arguments of the implementation in
+the table (`Given`). -/
+def lowerEntry (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) (I m : String) :
+    Except EraseError Lowered := do
+  let g := inst.name
+  let some (_, sig) := (← runtimeMembers P I).find? (·.1 == m)
+    | throw (EraseError.of (unsupported "a member its trait does not declare"))
+  let some callee := sharedSig P g
+    | throw (EraseError.of (unsupported "a call of a function the program does not declare"))
+  let lead := callee.typeParams.length - sig.typeParams.length
+  let go : LM (List (Nat × IMode) × RTy × List IStmt) := do
+    let table ← tableParam I
+    let ownBound := fun b => boundAt P b [] [] [] callee.typeParams
+    let (own, w) ← witnessParams P (callee.typeParams.drop lead) ownBound
+    let p ← passed P sig callee.params callee.ret
+    beginEntry p.result w
+    let field ← liftE (do (← givenTo P I m g).field P I)
+    givenWitnesses P table field (callee.typeParams.take lead)
+    for p in callee.typeParams do
+      let some r := (← liftM sh).records.lookup p.name
+        | throwE (unsupported "a type parameter without its record")
+      liftM (loadWitness P p.name r)
+    let types : List Kernel.Ty := callee.typeParams.map fun p => .param p.name
+    passOn P p (callSharedFn P g callee types (ownBoundEvs callee.typeParams))
+    pure ((table, .value) :: own ++ p.params, p.result, (← liftM sh).prologue.toList)
+  let (((ps, result, prologue), body), fx) ←
+    (go.run #[]).run { types := [], word, shares, scope := callee.typeParams }
   pure (finish fx inst.key false ps result (some (.block (prologue ++ body.toList))))
 
 /-- The entry of a member table: member `member` of trait `I` at the
 concrete type `inst.types[0]`, taking and giving values of type `Self` by
 address. -/
-def lowerThunk (word : Nat) (inst : Instance) (I : String) (member : Nat) : Except EraseError Lowered := do
+def lowerThunk (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) (I : String) (member : Nat) : Except EraseError Lowered := do
   let members ← runtimeMembers P I
   let some (m, sig) := members[member]? | throw (EraseError.of (unsupported "a member its trait does not declare"))
-  if !sig.typeParams.isEmpty then return ← lowerGenericThunk P word inst I m sig
+  if !sig.typeParams.isEmpty then return ← lowerGenericThunk P shares word inst I m sig
   let s ← traitSubst P I inst.types
   let lead := (← traitDecl P I).lead
   let evs := evidenceFor lead inst.evidence
   let (closed, closedRet) := closeSigEv P sig lead s evs
   let go : LM (List (Nat × IMode) × RTy) := do
-    let some (g, types, evs, implParams, implRet, intr) ← targetEv P { callee := .member I inst.types m, evidence := inst.evidence }
-      | throwE (unsupported "a runtime member implemented by a logical function")
-    let mut params := []
-    let mut args := []
+    let mut params := [(← tableParam I, IMode.value)]
     for ((x, mode, t), (_, _, ct)) in sig.params.zip closed do
       if !mentionsParam t then
         params := params ++ (← liftM (bindParam P x mode t))
-        args := args ++ (← liftM (paramArg x mode))
         continue
       let l ← liftM (newLocal x bytePtr)
       params := params ++ [(l, IMode.value)]
-      let rt ← liftE (rty P ct)
-      if !rt.isRuntime then continue
-      let p : IPlace := ⟨← typedPointer P l rt, [.deref]⟩
-      let lend (q : IPlace) : IArg := match mode with
-        | .val => IArg.value (.read q)
-        | .shr => .shared q
-        | .mut => .mutable q
-      -- a lent tuple is lent one component at a time (`bindParam`)
-      match mode, ct with
-      | .shr, .tuple elems .. | .mut, .tuple elems .. =>
-        if !elems.isEmpty then
-          args := args ++ (← lendPlaces P mode (.whole ⟨p.root, p.path⟩ ct))
-      | _, _ => args := args ++ [lend p]
+      setName x (← atAddress P l ct)
     let .owned ret := sig.ret | throwE (unsupported "a trait member that returns places, through a bound")
-    let value ← match intr with
-      | some i => intrinsic P i (implParams.map (·.2.2)) implRet args
-      | none => do pure (IValue.call (← liftM (callee P g types evs)) args)
+    let some value ← call P { callee := .member I inst.types m, evidence := inst.evidence } (ownArgs sig.params)
+      | throwE (unsupported "a runtime member implemented by a logical function")
     let retRt ← liftE (resultRty P closedRet)
     if mentionsParam ret then
       let out ← liftM (newLocal "out" bytePtr)
@@ -4158,18 +4373,38 @@ def lowerThunk (word : Nat) (inst : Instance) (I : String) (member : Nat) : Exce
       emit (.assign ⟨r, []⟩ value)
       emit (.ret (.read ⟨r, []⟩))
       pure (params, retRt)
-  let (((ps, result), body), fx) ← (go.run #[]).run { types := s, word, params := lead, evidence := evs }
+  let (((ps, result), body), fx) ← (go.run #[]).run { types := s, word, shares, params := lead, evidence := evs }
   pure (finish fx inst.key false ps result (some (.block body.toList)))
 
+/-- A call of the `Drop` implementation's function `f` on the value at `p`,
+of the closed type `t`: it ends what of the value is left
+(`core.check.drop-def`). -/
+def dropOwn (p : IPlace) (t : Kernel.Ty) (f : String × List Kernel.Ty × List Kernel.Ev) :
+    FxM IStmt := do
+  let (g, types, evidence) := f
+  let go : LM Unit := do
+    let this := "$dropped"
+    setName this (.place ⟨p.root, p.path⟩ t)
+    let some v ← call P { callee := .fn g, types, evidence } [.mut (.loc this)]
+      | throwE (unsupported "a drop with an erased function")
+    let u ← liftM (newLocal s!"$u{(← getThe Fx).locals.size}" (.tuple []))
+    emit (.assign ⟨u, []⟩ v)
+  let ((), out) ← go.run #[]
+  pure (match out.toList with
+    | [one] => one
+    | all => .block all)
+
 /-- The drop glue of a concrete type: `fn(x: &mut T)`, its body
-`glueBody` followed by a return. -/
-def lowerGlue (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+`dropOwn` or `glueBody` followed by a return. -/
+def lowerGlue (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let [t] := inst.types | throw (EraseError.of (unsupported "drop glue of other than one type"))
   let go : FxM (List (Nat × IMode) × IStmt) := do
     let x ← newLocal "x" (← rtyM P t)
-    let work ← glueBody P ⟨x, []⟩ t
+    let work ← match dropFn P t with
+      | some f => dropOwn P ⟨x, []⟩ t f
+      | none => glueBody P ⟨x, []⟩ t
     pure ([(x, IMode.mutable)], .block [work, .ret .unit])
-  let ((ps, body), fx) ← go.run { types := [], word }
+  let ((ps, body), fx) ← go.run { types := [], word, shares }
   pure (finish fx inst.key false ps (.tuple []) (some body))
 
 /-- The drop entry of a concrete type's record, `fn(record: *u8, value:
@@ -4194,17 +4429,17 @@ def lowerRecordDrop (word : Nat) (inst : Instance) : Except EraseError Lowered :
 function at its type arguments is an adapter to its shared body. -/
 def lower (inst : Instance) (policy : Specialization) (forced : List String) (word : Nat) :
     Except EraseError Lowered :=
+  let shares := sharesBody P policy forced
   match inst.kind with
-  | .shared => lowerShared P word inst
-  | .thunk I m => lowerThunk P word inst I m
-  | .glue => lowerGlue P word inst
+  | .shared => lowerShared P shares word inst
+  | .thunk I m => lowerThunk P shares word inst I m
+  | .entry I m => lowerEntry P shares word inst I m
+  | .glue => lowerGlue P shares word inst
   | .recordDrop => lowerRecordDrop P word inst
   | .sharedGlue => lowerSharedGlue P word inst
   | .inst =>
-    let fits := (runtimeSig P inst.name).any fun sig =>
-      fitsShared P (sig.typeParams.take inst.types.length) inst.types inst.evidence
-    if !inst.types.isEmpty && fits && policy.shares P forced inst.name then lowerAdapter P word inst
-    else lowerSpecialized P word inst
+    if shares inst.name inst.types inst.evidence then lowerAdapter P shares word inst
+    else lowerSpecialized P shares word inst
 
 end
 
@@ -4233,9 +4468,12 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
   let forced := forcedSpecialize P
   let mut next := 0
   let mut lowered : Array Lowered := #[]
-  -- The member tables: their static's name, trait and type, and the name
-  -- of the thunk of each runtime member.
-  let mut tables : Array (String × Table × Kernel.Ty × List Kernel.Ev × List String) := #[]
+  let shares := sharesBody P policy forced
+  -- The member tables and records: their static's name, trait and type, the
+  -- name of the entry of each runtime member, and the blocks of type
+  -- arguments that a member table leads to: what each word leads to.
+  let mut tables : Array
+    (String × Table × Kernel.Ty × List Kernel.Ev × List String × List (Given × List String)) := #[]
   -- Each instance is lowered once; `queue` grows as instances ask for more.
   for _ in [0:100000] do
     if h : next < queue.size then
@@ -4245,7 +4483,12 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         | .error e => throw { e with message := s!"{inst.name}: {e.message}" }
       for c in l.callees do
         if !(queue.any (·.key == c.key)) then queue := queue.push c
-      for (k, t, evs) in l.tables do
+      -- A table can lead to others, through a block of type arguments.
+      let mut asked := l.tables.toArray
+      let mut at' := 0
+      while h : at' < asked.size do
+        let (k, t, evs) := asked[at']
+        at' := at' + 1
         let rt ← rty P t
         let name ← k.staticName P t evs
         if tables.any (·.1 == name) then continue
@@ -4254,23 +4497,33 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
           | .record =>
             let inst ← recordDropInst P t rt
             if !(queue.any (·.key == inst.key)) then queue := queue.push inst
-            tables := tables.push (name, k, t, evs, [inst.key])
+            tables := tables.push (name, k, t, evs, [inst.key], [])
             continue
         let I := b.trait
         let mut entries := []
+        let mut need := []
         for ((m, _), k) in (← runtimeMembers P I).zipIdx do
-          let key := s!"{Print.bound b}.{m}<{← shownAt P t evs}><thunk>"
-          if !(queue.any (·.key == key)) then
-            queue := queue.push
-              { name := s!"{Print.bound b}.{m}", types := t :: b.args, key, kind := .thunk I k, evidence := evs }
-          entries := entries ++ [key]
+          let inst : Instance ← match evs.head?.bind (commonEntry P shares I m (t :: b.args)) with
+            | some (g, needs) =>
+              if let some n := needs then if !need.contains n then need := need ++ [n]
+              pure { name := g, types := [], key := s!"{I}.{m}<{g}><entry>", kind := .entry I m }
+            | none =>
+              let name := s!"{Print.bound b}.{m}"
+              pure { name, types := t :: b.args, key := s!"{name}<{← shownAt P t evs}><thunk>", kind := .thunk I k, evidence := evs }
+          if !(queue.any (·.key == inst.key)) then queue := queue.push inst
+          entries := entries ++ [inst.key]
         -- The drop entry of each associated type's record.
         for a in (← traitDecl P I).assocs do
           let aty := normTy P (.assoc I a (t :: b.args) [] evs)
           let inst ← recordDropInst P aty (← rty P aty)
           if !(queue.any (·.key == inst.key)) then queue := queue.push inst
           entries := entries ++ [inst.key]
-        tables := tables.push (name, k, t, evs, entries)
+        let mut blocks := []
+        for g in need do
+          let words ← blockOf P b t evs g
+          asked := asked ++ words.toArray
+          blocks := blocks ++ [(g, ← words.mapM fun (k, t, es) => k.staticName P t es)]
+        tables := tables.push (name, k, t, evs, entries, blocks)
       lowered := lowered.push l
       next := next + 1
     else break
@@ -4301,15 +4554,15 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         if runtime then pure (.parts [full (← datumInit P stored d.init), free]) else pure (.parts [free])
       else datumInit P stored d.init
     statics := statics ++ [(d.name, ty, init)]
-  for (name, k, t, evs, entries) in tables do
-    let conv : RM (IType × IInit) := do
+  for (name, k, t, evs, entries, blocks) in tables do
+    let conv : RM (IType × IInit × List (String × List String)) := do
       let .members b := k | do
         -- `{ size, align, drop, pointer }` (`RTy.record 0`).
         let ty ← needed (← itype P (.record 0))
         let (size, align, pointer) := match ← itype P (← liftM (rty P t)) with
           | some it => (IOperand.sizeOf it, IOperand.alignOf it, IOperand.isPointer it)
           | none => (usizeC word 0, usizeC word 1, .bool false)
-        pure (ty, .parts ([size, align, .function entries[0]!, pointer].map .value))
+        pure (ty, .parts ([size, align, .function entries[0]!, pointer].map .value), [])
       let I := b.trait
       let ty ← needed (← itype P (.table I))
       let assocs := (← liftM (traitDecl P I)).assocs
@@ -4320,10 +4573,17 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         match ← itype P (← liftM (rty P aty)) with
         | some it => init := init ++ [.sizeOf it, .alignOf it, .function drop, .isPointer it]
         | none => init := init ++ [usizeC word 0, usizeC word 1, .function drop, .bool false]
-      pure (ty, .parts (init.map .value))
-    let ((ty, init), r) ← conv.run reg
+      -- What no entry needs leads back to the table itself.
+      let of ← liftM (shownAt P t evs)
+      for g in [Given.implementation, .receiver] do
+        init := init ++ [.address (if (blocks.lookup g).isSome then g.staticName b of else name)]
+      pure (ty, .parts (init.map .value), blocks.map fun (g, words) => (g.staticName b of, words))
+    let ((ty, init, blocks), r) ← conv.run reg
     reg := r
     statics := statics ++ [(name, ty, init)]
+    for (name, words) in blocks do
+      statics := statics ++ [(name, .array (.ptr (.int 8 false)) words.length,
+        .parts (words.map fun w => .value (.address w)))]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
   pure { word, scalarAlign := P.scalarAlign, statics, structs := byName reg.structs, enums := byName reg.enums
          untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, aligned := byName reg.aligned
@@ -4374,6 +4634,7 @@ def IOperand.json : IOperand → Json
   | .unit => "unit"
   | .sizeOf t => tagged "sizeOf" t.json
   | .alignOf t => tagged "alignOf" t.json
+  | .address x => tagged "address" (toJson x)
   | .isPointer t => tagged "isPointer" t.json
 
 /-- The scalars of an initializer and the variants it picks, each in order:

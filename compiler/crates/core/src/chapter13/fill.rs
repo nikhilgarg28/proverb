@@ -39,10 +39,19 @@ pub trait Map {
 }
 
 /// Writing the fills `fs` in, in a store.
-struct Fill<'a> {
-    st: &'a mut Store,
-    snaps: &'a LayeredVec<SnapDecl>,
-    fs: &'a [(u32, Tm)],
+pub(super) struct Fill<'a> {
+    pub st: &'a mut Store,
+    pub snaps: &'a LayeredVec<SnapDecl>,
+    pub fs: &'a [(u32, Tm)],
+}
+
+impl super::ids::Ids for Fill<'_> {
+    fn tm(&mut self, t: Tm) -> Tm {
+        t.fill_values(self.st, self.snaps, self.fs)
+    }
+    fn shape(&mut self, s: super::Shape) -> super::Shape {
+        s
+    }
 }
 
 impl Map for Fill<'_> {

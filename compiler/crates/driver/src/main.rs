@@ -2,18 +2,21 @@ mod build;
 mod build_options;
 mod cache;
 mod core_io;
+#[cfg(unix)]
+mod daemon;
 mod dependency_trust;
+mod exit;
 mod feature_report;
 mod fmt;
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 mod jit;
-#[cfg(feature = "kv")]
 mod kv;
 mod manifest;
 mod native;
 mod package_graph;
 mod pipeline;
 mod restart;
+mod session;
 mod sysroot;
 mod testing;
 mod timings;
@@ -23,8 +26,8 @@ mod toolchain;
 // its syntax, its names and its types; each later stage of the compiler
 // adds a command that prints what that stage makes.
 
+use exit::{ExitCode, Outcome};
 use proverb_syntax::{Source, parse_direct_captures, render_json, render_text};
-use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -49,6 +52,8 @@ usage: proverb <command>
   build / check / run               compile, check through core, or build and execute; use --help
                                      aliases: b / c / r
   explain <code>                     what an error code means and how to fix it
+  daemon status|stop                 every command that compiles does so in a process that
+                                     stays: say how this workspace's does, or end it
 
   resolve, typecheck and elab read the standard library they were built with;
   --std <dir> reads the one in <dir> instead, and with no <path> checks it alone
@@ -67,40 +72,84 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// The pages of `diagnostics/`, by code.
 const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
 
-fn main() -> ExitCode {
-    let status = dispatch(timings::monotonic_ns());
-    #[cfg(feature = "kv")]
-    kv::shutdown();
-    status
-}
-
-fn dispatch(main_ns: Option<u64>) -> ExitCode {
+fn main() -> std::process::ExitCode {
+    let started_ns = timings::monotonic_ns();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     if args == ["--image-worker"] {
         // SAFETY: Jitter execs this private entry with its control socket
         // on stdin, before any runtime, database or compiler threads exist.
-        return match unsafe { jitter::isolate::worker_main() } {
+        let ended = unsafe { jitter::isolate::worker_main() };
+        if let Err(e) = &ended {
+            eprintln!("Jitter image failed: {e:#}");
+        }
+        return Outcome::from(match ended {
             Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("Jitter image failed: {e:#}");
-                ExitCode::FAILURE
-            }
-        };
+            Err(_) => ExitCode::FAILURE,
+        })
+        .finish();
     }
+    let outcome = run(args, started_ns);
+    kv::shutdown();
+    outcome.finish()
+}
+
+#[cfg(unix)]
+fn run(args: Vec<String>, started_ns: Option<u64>) -> Outcome {
+    let session = session::Session::forever();
     match args.first().map(String::as_str) {
+        Some(daemon::DETACH) if args.len() == 2 => daemon::detach(&args[1]).into(),
+        Some(daemon::STAY) if args.len() == 2 => daemon::serve(&args[1]).into(),
+        Some("daemon") => daemon::command(&args[1..]).into(),
+        Some(command) if compiles(command) => daemon::request(args, started_ns),
+        Some("add" | "remove" | "rm" | "update" | "features" | "fmt") => {
+            daemon::prepare(&args);
+            dispatch(&args, started_ns, session)
+        }
+        _ => dispatch(&args, started_ns, session),
+    }
+}
+
+#[cfg(unix)]
+use daemon::abandoned;
+
+#[cfg(not(unix))]
+fn abandoned() -> bool {
+    false
+}
+
+/// A host without Unix sockets has no daemon.
+#[cfg(not(unix))]
+fn run(args: Vec<String>, started_ns: Option<u64>) -> Outcome {
+    dispatch(&args, started_ns, session::Session::forever())
+}
+
+#[cfg(unix)]
+fn compiles(command: &str) -> bool {
+    let builds = matches!(
+        command,
+        "check" | "c" | "build" | "b" | "run" | "r" | "test"
+    );
+    let stages = matches!(command, "resolve" | "typecheck" | "elab" | "std");
+    builds || stages || matches!(command, "erase" | "emit-c" | "emit-header")
+}
+
+/// Do what a command says, in the daemon if it compiles.
+fn dispatch(args: &[String], started_ns: Option<u64>, session: &mut session::Session) -> Outcome {
+    let mut build = |mode| build::command(mode, &args[1..], session);
+    let code = match args.first().map(String::as_str) {
+        Some("check" | "c") => return build(build_options::Mode::Check),
+        Some("build" | "b") => return build(build_options::Mode::Build),
+        Some("run" | "r") => return build(build_options::Mode::Run),
         Some("add") => manifest::edit::command(true, &args[1..]),
         Some("remove" | "rm") => manifest::edit::command(false, &args[1..]),
         Some("update") => update_lock(&args[1..]),
         Some("features") => feature_report::command(&args[1..]),
-        Some("test") => testing::command(&args[1..], main_ns),
+        Some("test") => testing::command(&args[1..], started_ns, session),
         Some("std") => sysroot::command(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
         Some("parse") => parse_files(&args[1..]),
         Some("resolve") => source_command(SourceStage::Resolve, &args[1..]),
-        Some("check" | "c") => build::command(build_options::Mode::Check, &args[1..]),
-        Some("build" | "b") => build::command(build_options::Mode::Build, &args[1..]),
-        Some("run" | "r") => build::command(build_options::Mode::Run, &args[1..]),
         Some("typecheck") => source_command(SourceStage::Typecheck, &args[1..]),
         Some("--help" | "-h") => {
             print!("{USAGE}\n{}", build_options::HELP);
@@ -119,7 +168,8 @@ fn dispatch(main_ns: Option<u64>) -> ExitCode {
             eprint!("{USAGE}");
             ExitCode::from(2)
         }
-    }
+    };
+    code.into()
 }
 
 /// Developer commands over serialized core. The input remains on disk for

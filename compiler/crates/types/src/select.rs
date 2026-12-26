@@ -68,25 +68,38 @@ pub fn provisional_body(resolved: &Resolved, sigs: &Sigs, id: FnId) -> Option<Bo
 }
 
 impl ResidentBodies {
-    /// The tables of the revision that this was last advanced to.
+    /// The declarations of the revision that this was last advanced to.
+    fn declared(&self, resolved: &Resolved) -> Option<&Declarations> {
+        let source = resolved.body_revision()?;
+        let saved = self.declarations.as_ref();
+        saved.filter(|saved| source.same(&saved.source))
+    }
+
+    /// What was checked of that revision, if anything was.
     fn tables(&self, resolved: &Resolved) -> Option<(&Declarations, &Snapshot, &Unchecked)> {
-        let saved = self.declarations.as_ref()?;
+        let saved = self.declared(resolved)?;
         let base = self.snapshot.as_ref()?;
-        let current = resolved.declaration_epoch()?.same(&saved.epoch)
-            && resolved.body_revision()?.same(&base.source);
-        let unchecked = self.unchecked.as_ref()?;
-        current.then_some((saved, base, unchecked))
+        Some((saved, base, self.unchecked.as_ref()?))
     }
 
     /// The signatures of the revision that this was last advanced to.
     pub fn signatures(&self, resolved: &Resolved) -> Option<&Arc<Sigs>> {
-        Some(&self.tables(resolved)?.0.sigs)
+        Some(&self.declared(resolved)?.sigs)
     }
 
     /// The functions of some files, in the order of the source.
     pub fn functions(&self, resolved: &Resolved, files: &[FileId]) -> Option<Vec<FnId>> {
-        let (_, base, _) = self.tables(resolved)?;
+        let saved = self.declared(resolved)?;
         let mut functions = Vec::new();
+        let Some((_, base, _)) = self.tables(resolved) else {
+            let wanted: FastSet<_> = files.iter().copied().collect();
+            let all = saved.sigs.fns.locations();
+            let of_these = all.filter(|(_, (file, _))| wanted.contains(file));
+            let mut found: Vec<_> = of_these.map(|(id, (file, at))| (file.0, at, id)).collect();
+            found.sort_unstable_by_key(|&(file, at, _)| (file, at));
+            functions.extend(found.into_iter().map(|(.., id)| id));
+            return Some(functions);
+        };
         for &file in files {
             let nodes = resolved.world.file(file).parsed.tree.all();
             for node in nodes.filter(|n| n.kind() == Kind::FnItem) {
@@ -142,7 +155,7 @@ impl ResidentBodies {
     /// Check bodies against the signatures of the revision that this was
     /// last advanced to. That revision is still to be checked as a whole.
     pub fn select(&self, resolved: &Resolved, threads: usize, wanted: &[FnId]) -> Option<Selected> {
-        let (saved, ..) = self.tables(resolved)?;
+        let saved = self.declared(resolved)?;
         let foreign = foreign::Values::new(&saved.sigs);
         let cx = body_context(Names::new(resolved), &saved.sigs, &foreign, true);
         let found = proverb_resolve::in_parallel(wanted.len(), threads, |i| {

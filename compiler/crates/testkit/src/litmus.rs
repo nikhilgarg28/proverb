@@ -219,10 +219,14 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
         out.elaboration.push(error(file.0 as usize, &diagnostic));
         return out;
     }
+    let files = resolved.world.files.iter();
+    let concerns: Vec<_> = files.map(proverb_c_headers::Concern::of).collect();
+    let concerns: Vec<_> = concerns.iter().collect();
     // each import block against its header, as `proverb check` does it
     // (`trust.import.check`); these sources are not on disk, so a quoted
     // header is found only on the C compiler's include path
-    let (headers, problems) = proverb_c_headers::probes(&resolved, &checked.sigs, target.c, &all);
+    let (headers, problems) =
+        proverb_c_headers::probes(&resolved, &checked.sigs, target.c, &concerns);
     let problems = if problems.is_empty() {
         proverb_c_headers::check(&headers, |scratch, _| {
             Ok(proverb_c_headers::host_compiler(scratch, None))

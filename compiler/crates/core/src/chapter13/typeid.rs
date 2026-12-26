@@ -8,7 +8,7 @@
 //! dependent tuple, a function pointer or a trait value has none.
 
 use super::tree::{app, apps, bound, c, lam, nat, var};
-use super::{Len, TmTree as Tm, Ty};
+use super::{Len, List, Name, TmTree as Tm, Ty};
 
 /// The trait bound to the prelude's `Typed` (`core.check.bound`).
 pub const TYPED: &str = "Typed";
@@ -20,10 +20,10 @@ pub const STRUCTURE: &str = "typed.structure";
 /// The evidence that `t` is `Typed` by its structure.
 pub fn structure(t: &Ty) -> super::Ev {
     super::Ev::Impl {
-        name: STRUCTURE.to_string(),
-        types: vec![t.clone()],
-        indices: vec![],
-        reqs: vec![],
+        name: STRUCTURE.into(),
+        types: [t.clone()].into_iter().collect(),
+        indices: List::new(),
+        reqs: List::new(),
     }
 }
 
@@ -131,12 +131,12 @@ pub fn typed_by(param: &dyn Fn(&str) -> bool, t: &Ty) -> bool {
 }
 
 /// The type parameters `t` names, each once, in order.
-pub fn params_of(t: &Ty) -> Vec<String> {
-    fn go(t: &Ty, out: &mut Vec<String>) {
+pub fn params_of(t: &Ty) -> Vec<Name> {
+    fn go(t: &Ty, out: &mut Vec<Name>) {
         match t {
             Ty::Param { name } => {
                 if !out.contains(name) {
-                    out.push(name.clone())
+                    out.push(*name)
                 }
             }
             Ty::Named { args, .. } => args.iter().for_each(|u| go(u, out)),

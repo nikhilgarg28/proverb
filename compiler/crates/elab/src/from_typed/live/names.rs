@@ -4,16 +4,17 @@
 //! declaration of such a name leads to.
 use super::*;
 use std::collections::HashSet;
+use t::Name;
 
 type Key = [u8; 32];
 
 /// Which declarations have and which mention each name. An entry can be out
 /// of date, so that a reader looks into the tree; none is missing.
 pub(super) struct Names {
-    declared: FxMap<String, Vec<Key>>,
-    mentions: FxMap<String, Vec<Key>>,
+    declared: FxMap<Name, Vec<Key>>,
+    mentions: FxMap<Name, Vec<Key>>,
     /// how many declarations open the body of each logic fn
-    opened: FxMap<String, u32>,
+    opened: FxMap<Name, u32>,
     /// how many mentions this was built with, and how many came since
     built: usize,
     added: usize,
@@ -80,8 +81,8 @@ impl<'a> Tree<'a> {
         Tree { decl, head }
     }
 
-    pub fn path(&self) -> &'a str {
-        self.decl.path_of(self.decl.path)
+    pub fn path(&self) -> Name {
+        self.decl.name_of(self.decl.path)
     }
 
     /// Its position in the source.
@@ -90,8 +91,8 @@ impl<'a> Tree<'a> {
     }
 
     /// Where the tree names it: in its header or only in a body.
-    fn mentions(&self, name: &str) -> Option<Part> {
-        let at = self.decl.paths.iter().position(|path| path == name)?;
+    fn mentions(&self, name: Name) -> Option<Part> {
+        let at = self.decl.paths.iter().position(|&path| path == name)?;
         Some(if at < self.head {
             Part::Header
         } else {
@@ -100,19 +101,22 @@ impl<'a> Tree<'a> {
     }
 
     /// The names under which others find what this declaration says: its own
-    /// and those of what it declares itself to be about. What meets a bound
-    /// of a type that a snapshot's type names is found by the receiver
-    /// ([`Env::field_witnesses`]). The contracts of an implementation can
-    /// open the logic members of those that meet its supertraits.
-    fn says(&self, env: &Env) -> impl Iterator<Item = &'a str> {
+    /// and those of what it declares itself to be about. A static says
+    /// nothing: a body that names it has its type, and reads its value only
+    /// when Core checks it. What meets a bound of a type that a snapshot's
+    /// type names is found by the receiver ([`Env::field_witnesses`]). The
+    /// contracts of an implementation can open the logic members of those
+    /// that meet its supertraits.
+    fn says(&self, env: &Env) -> impl Iterator<Item = Name> {
         let d = &**self.decl;
-        let path = |&id: &t::PathId| d.path_of(id);
+        let path = |&id: &t::PathId| d.name_of(id);
         let (members, other) = match &d.kind {
             t::DeclKind::Trait(tr) => (&tr.members[..], None),
             t::DeclKind::Impl(i) => {
                 let about = (i.r#trait.as_ref()).is_some_and(|tr| {
                     let tr = path(&tr.r#trait);
-                    tr == MODEL || i.type_params.is_empty() && env.interfaces.contains_key(tr)
+                    tr == *MODEL
+                        || i.type_params.is_empty() && env.interfaces.contains_key(tr.as_str())
                 });
                 let target = match d.ty(i.self_ty) {
                     t::Ty::Adt { path, .. } if about => Some(path),
@@ -129,7 +133,7 @@ impl<'a> Tree<'a> {
             _ => &[],
         };
         let supers = supers.iter().filter_map(move |(_, met)| match met {
-            t::ImplRef::Impl { path, .. } => Some(d.path_of(*path)),
+            t::ImplRef::Impl { path, .. } => Some(d.name_of(*path)),
             _ => None,
         });
         std::iter::once(self.path())
@@ -156,17 +160,17 @@ enum Part {
 #[derive(Default)]
 pub(super) struct Reach {
     /// the names that can say something else now
-    pub names: Vec<String>,
+    pub names: Vec<Name>,
     /// The declarations that say it, which are to be read again. None of
     /// the others can tell a view anything new.
     pub again: Vec<Key>,
     /// the logic fns whose bodies are open to all now
-    opened: HashSet<String>,
+    opened: HashSet<Name>,
 }
 
 impl Reach {
     pub fn opens(&self, name: &str) -> bool {
-        self.opened.contains(name)
+        self.opened.contains(&Name::new(name))
     }
 }
 
@@ -221,19 +225,15 @@ impl Names {
 
     fn open(&mut self, d: &t::TypedDecl, by: i64) {
         for &body in &d.opened_bodies {
-            let count = self.opened.entry(d.path_of(body).to_owned()).or_default();
+            let count = self.opened.entry(d.name_of(body)).or_default();
             *count = u32::try_from(i64::from(*count) + by).expect("openings counted before");
         }
     }
 
     fn declare(&mut self, key: Key, d: &t::TypedDecl) {
-        let path = d.path_of(d.path);
-        match self.declared.get_mut(path) {
-            Some(keys) if keys.contains(&key) => {}
-            Some(keys) => keys.push(key),
-            None => {
-                self.declared.insert(path.to_owned(), vec![key]);
-            }
+        let keys = self.declared.entry(d.name_of(d.path)).or_default();
+        if !keys.contains(&key) {
+            keys.push(key);
         }
     }
 
@@ -244,12 +244,7 @@ impl Names {
                 continue;
             }
             self.added += 1;
-            match self.mentions.get_mut(path) {
-                Some(keys) => keys.push(key),
-                None => {
-                    self.mentions.insert(path.clone(), vec![key]);
-                }
-            }
+            self.mentions.entry(*path).or_default().push(key);
         }
     }
 
@@ -263,12 +258,12 @@ impl Names {
         now: &[(Key, Tree<'a>)],
     ) -> Reach {
         let mut reach = Reach::default();
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen: HashSet<Name> = HashSet::new();
         let mut again: HashSet<Key> = HashSet::new();
-        let mut say = |names: &mut Vec<String>, name: &str| {
+        let mut say = |names: &mut Vec<Name>, name: Name| {
             // A library's declaration says what it said.
-            if self.declared.contains_key(name) && seen.insert(name.to_owned()) {
-                names.push(name.to_owned());
+            if self.declared.contains_key(&name) && seen.insert(name) {
+                names.push(name);
             }
         };
         for tree in before {
@@ -281,23 +276,23 @@ impl Names {
         }
         // A logic fn that some declaration opens, or none any more, says
         // more or less.
-        let mut openings: FxMap<&str, i64> = FxMap::default();
+        let mut openings: FxMap<Name, i64> = FxMap::default();
         for (decl, by) in (before.iter().map(|tree| (tree.decl, -1)))
             .chain(now.iter().map(|(_, tree)| (tree.decl, 1)))
         {
             for &body in &decl.opened_bodies {
-                *openings.entry(decl.path_of(body)).or_default() += by;
+                *openings.entry(decl.name_of(body)).or_default() += by;
             }
         }
-        let count = |name: &str| i64::from(self.opened.get(name).copied().unwrap_or_default());
-        for (&name, by) in &openings {
+        let count = |name: &Name| i64::from(self.opened.get(name).copied().unwrap_or_default());
+        for (name, by) in &openings {
             if (count(name) > 0) != (count(name) + by > 0) {
-                say(&mut reach.names, name);
+                say(&mut reach.names, *name);
             }
         }
 
         let mut next = 0;
-        while let Some(name) = reach.names.get(next).cloned() {
+        while let Some(name) = reach.names.get(next).copied() {
             next += 1;
             let keys = [&self.declared, &self.mentions].map(|by| by.get(&name).into_iter());
             for key in keys.into_iter().flatten().flatten() {
@@ -307,7 +302,7 @@ impl Names {
                 let Some(tree) = trees.get(key) else {
                     continue;
                 };
-                if tree.path() == name || matches!(tree.mentions(&name), Some(Part::Header)) {
+                if tree.path() == name || matches!(tree.mentions(name), Some(Part::Header)) {
                     again.insert(*key);
                     reach.again.push(*key);
                     tree.says(env).for_each(|name| say(&mut reach.names, name));
@@ -315,10 +310,10 @@ impl Names {
             }
         }
         let opened = reach.names.iter().filter(|name| {
-            let by = openings.get(name.as_str()).copied().unwrap_or_default();
+            let by = openings.get(name).copied().unwrap_or_default();
             count(name) + by > 0
         });
-        reach.opened = opened.cloned().collect();
+        reach.opened = opened.copied().collect();
         reach
     }
 
@@ -338,7 +333,7 @@ impl Names {
             let tellers: Vec<_> = keys
                 .flat_map(|key| [trees.get(key), trees.before(key)])
                 .flatten()
-                .filter(|tree| tree.path() == name)
+                .filter(|tree| tree.path() == *name)
                 .collect();
             if tellers.iter().all(Tree::callable) && same(i) {
                 continue;
@@ -346,14 +341,14 @@ impl Names {
             // Most bodies that name a static only load or store it, and say
             // nothing of its value.
             let is_static = |tree: &Tree<'_>| matches!(tree.decl.kind, t::DeclKind::Static { .. });
-            let value = (tellers.iter().all(is_static)).then(|| Read::Static(name.clone()));
+            let value = (tellers.iter().all(is_static)).then(|| Read::Static(name.to_string()));
             let reads = |key: &Key| value.as_ref().is_none_or(|value| trees.read(key, value));
             for key in self.mentions.get(name).into_iter().flatten() {
                 if !again.contains(key)
                     && reads(key)
                     && trees
                         .get(key)
-                        .is_some_and(|tree| tree.mentions(name).is_some())
+                        .is_some_and(|tree| tree.mentions(*name).is_some())
                 {
                     found.insert(*key);
                 }

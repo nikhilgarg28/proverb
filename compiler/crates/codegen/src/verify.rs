@@ -320,8 +320,9 @@ fn verify_program(
             }
             return Ok(());
         }
-        // A static holds closed constants: each scalar in it is a constant
-        // or a function address (a member table of a shared generic body).
+        // A static holds closed constants: each scalar in it is a constant or
+        // the address of a function or static (a member table of a shared
+        // generic body).
         if s.init.iter().any(|o| matches!(o, Operand::Read(_))) {
             return Err(format!(
                 "{}: static initializer is not a closed constant",
@@ -455,6 +456,7 @@ impl Verify<'_> {
                     .ok_or_else(|| format!("unknown function {id}"))?;
                 self.ty(f.pointer_type())
             }
+            Operand::Address(_) => Err("the address of a static outside a static".into()),
             Operand::Read(ref p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),
             Operand::Bool(_) => self.ty(Type::Bool),
@@ -530,7 +532,17 @@ impl Verify<'_> {
             }
             _ => {
                 let o = rest.0.next().ok_or_else(|| differs(s))?;
-                self.expect(self.operand(o)?, t)?;
+                let Operand::Address(id) = *o else {
+                    return self.expect(self.operand(o)?, t);
+                };
+                self.static_ty(id)?;
+                let byte = Type::Integer {
+                    bits: 8,
+                    signed: false,
+                };
+                if !matches!(self.p.types[t.0], Type::Pointer(t) if self.p.types[t.0] == byte) {
+                    return Err("the address of a static is a byte pointer".into());
+                }
             }
         }
         Ok(())

@@ -1,6 +1,6 @@
 //! Report invalid capture lists on the user's literal, before replacing
 //! it with a record. Place overlap and moves still go through Core.
-use super::{K, Node};
+use super::{K, Node, signature};
 use proverb_resolve::{
     Def, FileId, Resolved,
     captures::{self, Error, Mode},
@@ -12,7 +12,7 @@ use proverb_types::{Body, FnId, FnSig, codes, takes_closure};
 pub(crate) fn validate(round: super::Round<'_>) -> Vec<(FileId, Diagnostic)> {
     let sigs = &round.checked.sigs;
     let functions = round.scope.functions.iter();
-    let functions = functions.map(|&id| (id, &sigs.fns[id.0 as usize]));
+    let functions = functions.map(|&id| (id, signature(sigs, id)));
     let functions = functions
         .filter(|(id, f)| f.restates.is_some() || round.checked.body(*id).is_some())
         .collect::<Vec<_>>();
@@ -76,7 +76,7 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
             let Some(args) = tree.node(at).child(K::Args) else {
                 continue;
             };
-            let target = &checked.sigs.fns[call.function.0 as usize];
+            let target = signature(&checked.sigs, call.function);
             if target.logic || target.erase {
                 continue;
             }

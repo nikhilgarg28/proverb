@@ -11,7 +11,6 @@ use crate::identity::{Identities, Identity};
 use crate::record::Dep;
 use crate::replay::{Place, Revision, Revisions};
 use crate::{FnId, ImplId, Sigs};
-use blake3::Hasher;
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::Node;
 use serde::{Deserialize, Serialize};
@@ -124,16 +123,14 @@ fn list_revision(
     keys: &[Key],
     mut answer: impl FnMut(&Key) -> Option<Revision>,
 ) -> Option<Revision> {
-    let mut hash = Hasher::new();
-    hash.update(b"typed dependencies v2");
-    // Postcard enum tag (at most five bytes) and at most one identity.
-    // If a future variant outgrows this buffer, skip caching it.
-    let mut bytes = [0; 5 + size_of::<Identity>()];
+    // Hashed in one piece, which is much faster than key by key.
+    let mut bytes = Vec::with_capacity(32 + keys.len() * 2 * (1 + size_of::<Identity>()));
+    bytes.extend_from_slice(b"typed dependencies v2");
     for key in keys {
-        hash.update(postcard::to_slice(key, &mut bytes).ok()?);
-        hash.update(&answer(key)?);
+        bytes = postcard::to_extend(key, bytes).ok()?;
+        bytes.extend_from_slice(&answer(key)?);
     }
-    Some(*hash.finalize().as_bytes())
+    Some(*blake3::hash(&bytes).as_bytes())
 }
 
 #[test]
@@ -270,7 +267,7 @@ impl<'a> Current<'a> {
     /// (an implementation or trait, for a member) is always a key.
     pub fn keys(&self, deps: &[Dep], file: FileId, decl: Node<'_>) -> Option<Vec<Key>> {
         let own = decl.index()..decl.end_index();
-        let mut keys = Vec::with_capacity(deps.len() + 1);
+        let mut keys: Vec<Key> = Vec::with_capacity(deps.len() + 1);
         for &dep in deps {
             if let Dep::At(at, node) = dep
                 && at == file
@@ -278,7 +275,11 @@ impl<'a> Current<'a> {
             {
                 continue;
             }
-            keys.push(self.key(dep)?);
+            // reads of one declaration's nodes follow each other
+            let key = self.key(dep)?;
+            if keys.last() != Some(&key) {
+                keys.push(key);
+            }
         }
         match self.revisions.place(file, decl.index())? {
             Place::Unit(unit) if self.revisions.units.root[unit as usize] != decl.index() => {

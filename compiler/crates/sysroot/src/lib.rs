@@ -870,7 +870,7 @@ mod tests {
         // when the enclosing body has not been materialized.
         let calls = |bodies: &c::Bodies, i| {
             let mut result = Vec::new();
-            bodies.imports(i, |u| result.push(format!("{u:?}")));
+            bodies.uses(i).visit(|u| result.push(format!("{u:?}")));
             result
         };
         for i in 0..clone.bodies.len() {
@@ -878,8 +878,14 @@ mod tests {
         }
         assert_eq!(clone.bodies.image_work(), (rows, 0));
         let mut fork = clone.clone();
-        fork.bodies[0].0.push_str("_edited");
-        assert_ne!(fork.bodies[0].0, clone.bodies[0].0);
+        fork.bodies.replace(
+            0,
+            &c::Stmt::RetPlaces {
+                ps: vec![],
+                gives: vec![],
+            },
+        );
+        assert_ne!(fork.bodies.row(0), clone.bodies.row(0));
         assert_eq!(clone.definitions[0], library.program.definitions[0]);
         assert_eq!(back.program, library.program);
         assert_eq!(back.program.bodies.image_work(), (rows, rows));

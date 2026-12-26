@@ -10,13 +10,17 @@
 //! keeps every stage's result in memory and patches it, down to the program
 //! that runs the tests. After each edit it must report what a session that
 //! has seen no other revision reports.
+//!
+//! The third test gives one daemon other commands between such edits, and
+//! compares each with a daemon that knows nothing.
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread,
+    time::Duration,
 };
 
-#[cfg(feature = "kv")]
 use serde_json::Value;
 
 /// A small deterministic generator (xorshift64*), so a failing seed and
@@ -53,7 +57,7 @@ struct Function {
 
 /// Parts of a body that lean on more than signatures.
 #[derive(Clone, Copy, PartialEq)]
-#[cfg_attr(not(feature = "kv"), expect(dead_code, reason = "for live sessions"))]
+#[cfg_attr(not(unix), expect(dead_code, reason = "for live sessions"))]
 enum Extra {
     /// the length of a text
     Text(usize),
@@ -65,15 +69,17 @@ enum Extra {
     Closure,
     /// the generic function of its module
     Generic,
-    /// an error in the parser, a name, a type or a proof
+    /// an error in the parser, a name, a type, a proof or the lowering
     Error(usize),
 }
 
-const ERRORS: [&str; 4] = [
+/// `#` stands for the number of the module.
+const ERRORS: [&str; 5] = [
     "let e = ; ",
     "let e = nowhere(1u32); ",
     "let e: u32 = true; ",
     "let e = 4294967295u32 + 1u32; ",
+    "let limit = LIMIT#; let e = peek#(&limit); ",
 ];
 
 #[derive(Clone)]
@@ -88,6 +94,8 @@ struct Impl {
     trait_name: String,
     struct_name: String,
     constant: u32,
+    /// what its own `twice` gives, in place of the trait's default
+    twice: Option<u32>,
 }
 
 /// One module of the package. Every name is unique in the package.
@@ -191,6 +199,7 @@ impl Package {
             trait_name,
             struct_name,
             constant,
+            twice: None,
         });
     }
 
@@ -218,7 +227,7 @@ impl Package {
 
     /// One edit of a package that runs. An error is mended soon, so most
     /// revisions run their tests.
-    #[cfg(feature = "kv")]
+    #[cfg(unix)]
     fn live_edit(&mut self, random: &mut Random) -> String {
         let wrong = |e: &Extra| matches!(e, Extra::Error(_));
         let broken = (self.modules.iter_mut())
@@ -277,7 +286,7 @@ impl Package {
     fn edit(&mut self, random: &mut Random) -> String {
         let functions = self.functions();
         let (m, f) = functions[random.below(functions.len())];
-        match random.below(13) {
+        match random.below(14) {
             0 => {
                 self.modules[m].functions[f].constant += 1;
                 "change a body".into()
@@ -386,6 +395,19 @@ impl Package {
                 module.functions.swap(f, other);
                 "reorder functions".into()
             }
+            12 => {
+                let mut impls: Vec<&mut Impl> =
+                    self.modules.iter_mut().flat_map(|m| &mut m.impls).collect();
+                if impls.is_empty() {
+                    return "nothing".into();
+                }
+                let i = random.below(impls.len());
+                if impls[i].twice.take().is_some() {
+                    return "leave a method to its default".into();
+                }
+                impls[i].twice = Some(random.below(100) as u32);
+                "override a default method".into()
+            }
             _ => {
                 let function = self.modules[m].functions.remove(f);
                 let to = random.below(self.modules.len());
@@ -399,7 +421,9 @@ impl Package {
         self.modules.iter().position(|m| {
             m.functions.iter().any(|f| f.name == name)
                 || m.structs.iter().any(|s| s.name == name)
-                || m.traits.iter().any(|t| t == name)
+                || m.traits
+                    .iter()
+                    .any(|t| t == name || name.strip_prefix("via") == Some(t))
         })
     }
 
@@ -442,7 +466,10 @@ impl Package {
             body += &format!(
                 "static LIMIT{m}: u32 = {};\n\
                  fn same{m}<T: ?Discard>(x: T) -> T {{\n// {}\nx }}\n\
-                 fn apply{m}(f: |u32| -> u32, n: u32) -> u32 {{ f(n) }}\n",
+                 fn apply{m}(f: |u32| -> u32, n: u32) -> u32 {{ f(n) }}\n\
+                 trait At{m} {{ fn at(&self) -> &u32; }}\n\
+                 impl At{m} for u32 {{ fn at(&self) -> &u32 {{ self }} }}\n\
+                 fn peek{m}<T: At{m}>(p: &T) -> u32 {{ p.at() }}\n",
                 module.limit, module.note
             );
         }
@@ -451,7 +478,11 @@ impl Package {
             body += &format!("pub struct {} {{ {} }}\n", s.name, fields.join(", "));
         }
         for t in &module.traits {
-            body += &format!("pub trait {t} {{ fn get(&self) -> u32; }}\n");
+            body += &format!(
+                "pub trait {t} {{ fn get(&self) -> u32; \
+                 fn twice(&self) -> u32 {{ self.get().wrapping_mul(2u32) }} }}\n\
+                 pub fn via{t}<A: {t}>(x: &A) -> u32 {{ x.twice() }}\n"
+            );
         }
         for i in &module.impls {
             import(&i.trait_name);
@@ -462,8 +493,10 @@ impl Package {
             } else {
                 constant
             };
+            let own = |n| format!("fn twice(&self) -> u32 {{ {n}u32 }} ");
+            let own = i.twice.map(own).unwrap_or_default();
             body += &format!(
-                "impl {} for {} {{ fn get(&self) -> u32 {{ {value} }} }}\n",
+                "impl {} for {} {{ fn get(&self) -> u32 {{ {value} }} {own}}}\n",
                 i.trait_name, i.struct_name
             );
         }
@@ -481,10 +514,12 @@ impl Package {
             }
             if let Some(s) = &f.method {
                 import(s);
-                for i in self.modules.iter().flat_map(|m| &m.impls) {
-                    if i.struct_name == *s {
-                        import(&i.trait_name);
-                    }
+                let impls = self.modules.iter().flat_map(|m| &m.impls);
+                for i in impls.filter(|i| i.struct_name == *s) {
+                    import(&i.trait_name);
+                    let via = format!("via{}", i.trait_name);
+                    import(&via);
+                    value = add(value, &format!("{via}(&v)"));
                 }
                 let fields: Vec<String> = (0..self.fields_of(s))
                     .map(|i| format!("f{i}: 2u32"))
@@ -502,7 +537,7 @@ impl Package {
                     }
                     Extra::Generic => format!("same{m}<u32>({}u32)", f.constant),
                     Extra::Error(kind) => {
-                        lets += ERRORS[*kind];
+                        lets += &ERRORS[*kind].replace('#', &m.to_string());
                         continue;
                     }
                 };
@@ -519,7 +554,10 @@ impl Package {
                 let args = vec!["1u32"; f.params.len()].join(", ");
                 add(sum, &format!("{}({args})", f.name))
             });
-            body += &format!("#[test] fn report{m}() -> Result<(), u32> {{ Err({sum}) }}\n");
+            body += &format!(
+                "pub fn total{m}() -> u32 {{ {sum} }}\n\
+                 #[test] fn report{m}() -> Result<(), u32> {{ Err(total{m}()) }}\n"
+            );
         }
         imports.sort();
         let mut text = String::new();
@@ -551,6 +589,13 @@ impl Package {
             .map(|m| format!("pub mod m{m};\n"))
             .collect();
         fs::write(src.join("lib.prvb"), lib).unwrap();
+        if self.runs {
+            let total = (0..self.modules.len()).fold("0u32".into(), |sum: String, m| {
+                format!("{sum}.wrapping_add(edits::m{m}::total{m}())")
+            });
+            let main = format!("fn main() -> u32 {{ {total} }}\n");
+            fs::write(src.join("main.prvb"), main).unwrap();
+        }
         for m in 0..self.modules.len() {
             let path = src.join(format!("m{m}.prvb"));
             let text = self.render(m);
@@ -671,7 +716,6 @@ fn random_edits_check_the_same_as_a_cold_check() {
 /// Drop the byte offsets of a diagnostic, and keep its lines and columns.
 /// The offsets count the text that closures were lowered into. A package
 /// whose first revision has an error stops before that.
-#[cfg(feature = "kv")]
 fn without_offsets(value: &mut Value) {
     match value {
         Value::Object(fields) => {
@@ -685,7 +729,6 @@ fn without_offsets(value: &mut Value) {
 }
 
 /// A `proverb test --session` process over one package.
-#[cfg(feature = "kv")]
 struct Live {
     child: std::process::Child,
     input: Option<std::process::ChildStdin>,
@@ -695,16 +738,14 @@ struct Live {
     read: usize,
 }
 
-#[cfg(feature = "kv")]
 impl Live {
     fn start(root: &Path) -> Self {
         use std::{io::BufRead, process::Stdio};
         let mut child = Command::new(env!("CARGO_BIN_EXE_proverb"))
             .current_dir(root)
             .env("PROVERB_CACHE_DIR", root.join("cache"))
-            .env("PROVERB_KV_DIR", root.join("db"))
-            .args(["test", "--session"])
-            .args(cfg!(feature = "jitter").then_some("--jitter"))
+            .args(["test", "--session", "--lib"])
+            .args(cfg!(jit).then_some("--jit"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(fs::File::create(root.join("log")).unwrap())
@@ -755,7 +796,6 @@ impl Live {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn random_edits_run_the_same_in_a_live_session() {
     let first = setting("PROVERB_EDIT_FIRST", 1);
@@ -805,9 +845,101 @@ fn random_edits_run_the_same_in_a_live_session() {
     assert!(ran > failed, "{ran} ran, {failed} had an error");
 }
 
+/// A package and the daemon that all commands on it share.
+#[cfg(unix)]
+struct Served(PathBuf);
+
+#[cfg(unix)]
+impl Served {
+    /// The exit code of a command, and what it says.
+    fn run(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_proverb"))
+            .current_dir(&self.0)
+            .env("PROVERB_CACHE_DIR", self.0.join("cache"))
+            .env("PROVERB_DAEMON_IDLE", "600")
+            .args(args)
+            .output()
+            .unwrap();
+        let said = |text: &[u8]| {
+            let text = String::from_utf8_lossy(text).replace(self.0.to_str().unwrap(), "<root>");
+            let mut lines: Vec<_> = text.lines().collect();
+            // Tests end in any order.
+            if args[0] == "test" {
+                lines.sort_unstable();
+            }
+            lines.join("\n")
+        };
+        (out.status.code(), said(&out.stdout), said(&out.stderr))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.run(&["daemon", "stop"]);
+        let _ = fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn random_edits_give_the_same_through_one_daemon() {
+    const COMMANDS: &[&[&str]] = &[
+        &["check", "--lib"],
+        &["check", "--bin", "edits"],
+        &["run"],
+        &["run"],
+        &["build", "--lib"],
+        &["test"],
+        &["test", "--lib", "report1"],
+        #[cfg(jit)]
+        &["test", "--jit"],
+        #[cfg(jit)]
+        &["test", "--jit", "--skip", "report0"],
+    ];
+    let first = setting("PROVERB_EDIT_FIRST", 1);
+    let seeds = setting("PROVERB_EDIT_SEEDS", 2);
+    let steps = setting("PROVERB_EDIT_STEPS", 14);
+    let (mut worked, mut failed) = (0, 0);
+    for seed in first..first + seeds {
+        let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ seed);
+        let mut package = Package::new(&mut random, true);
+        let mut log = Vec::new();
+        // Both directories have the same name, as an executable does too.
+        let warm = Served(directory(&format!("{seed}-served")).join("p"));
+        for step in 0..=steps {
+            if step > 0 {
+                log.push(package.live_edit(&mut random));
+            }
+            package.write(&warm.0);
+            let command = COMMANDS[random.below(COMMANDS.len())];
+            log.push(command.join(" "));
+            // The daemon may be ahead, or on its way, or find both together.
+            thread::sleep(Duration::from_millis(random.below(4) as u64 * 15));
+            let actual = warm.run(command);
+            let cold = Served(directory(&format!("{seed}-served-once")).join("p"));
+            package.write(&cold.0);
+            let expected = cold.run(command);
+            if expected.2.contains("error") {
+                failed += 1;
+            } else {
+                worked += 1;
+            }
+            assert_eq!(
+                actual,
+                expected,
+                "seed {seed}, step {step}, {log:?}\n{}",
+                package.text()
+            );
+        }
+    }
+    eprintln!("{worked} commands found no error, {failed} did");
+    assert!(worked > failed, "{worked} found no error, {failed} did");
+}
+
 /// A trait, one below it whose contracts call its logic fn, and a type that
 /// implements both. `OWN`, `LENT` and `BACK` are what its contracts say.
-#[cfg(feature = "kv")]
+#[cfg(jit)]
 const LEAD: &str = r#"
 use foundation::perm::Fungible;
 pub trait Lead {
@@ -843,7 +975,7 @@ impl<U> LeadMut for Hold<U> {
 /// Constants, statics that change, and contracts that open the logic fns of
 /// another implementation: what one declaration says of another here is not
 /// in the signature of a function.
-#[cfg(feature = "kv")]
+#[cfg(jit)]
 #[test]
 fn edits_of_constants_and_contracts_run_the_same_in_a_live_session() {
     const OWN: &str = "unfold!(Self::shows(snap!(self), snap!(r)))";

@@ -31,8 +31,8 @@ use super::names;
 use super::naming::{Naming, Row, Table};
 use super::retyped::{Retyped, Revision};
 use super::{
-    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
-    Stmt, Target, Tm, Ty, TyParam, exactly,
+    Arg, BodyRow, Const, FnResult, FnSig, LArg, List, Listed, LogicalTy, Mode, Name, Operand,
+    Place, Program, RVal, Stmt, Target, Tm, Ty, TyParam, exactly,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, LogicRows};
 
@@ -402,9 +402,33 @@ pub struct BodyFills {
 }
 
 impl BodyFills {
-    fn apply(&self, st: &mut Store, snaps: &LayeredVec<SnapDecl>, body: &mut Stmt) {
+    pub(super) fn apply(&self, st: &mut Store, snaps: &LayeredVec<SnapDecl>, body: &mut Stmt) {
         body.fill(st, snaps, &self.terms);
+        self.add(st, body);
+    }
+
+    /// Write in all but the terms.
+    pub(super) fn add(&self, st: &Store, body: &mut Stmt) {
         body.splice(st, &self.splices, &self.defines);
+    }
+
+    /// Whether more than terms was found: parameters and arguments that the
+    /// body has no place for yet.
+    pub(super) fn adds(&self) -> bool {
+        !self.splices.is_empty() || !self.defines.is_empty()
+    }
+
+    /// Writes the terms, given each id of the body.
+    pub(super) fn writer<'a>(
+        &'a self,
+        st: &'a mut Store,
+        snaps: &'a LayeredVec<SnapDecl>,
+    ) -> impl super::ids::Ids + 'a {
+        super::fill::Fill {
+            st,
+            snaps,
+            fs: &self.terms,
+        }
     }
 
     fn is_empty(&self) -> bool {
@@ -824,7 +848,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             types: fs
                 .type_params
                 .iter()
-                .map(|q| q.name.clone())
+                .map(|q| q.name)
                 .zip(f.types.iter().cloned())
                 .collect(),
             terms: vec![],
@@ -845,7 +869,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             indices.push(t);
         }
         Ok(Target {
-            indices,
+            indices: indices.into(),
             ..f.clone()
         })
     }
@@ -983,10 +1007,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// `ClosedArgs`: `Closed` is a bound, checked where a bound is.
     fn closed_args(&mut self, s: &State, fs: &FnSig, f: &Target) -> Chk<()> {
         need!(
-            fs.type_params
+            fs.type_params.iter().zip(&f.types).all(|(q, t)| !fs
+                .closed
                 .iter()
-                .zip(&f.types)
-                .all(|(q, t)| !fs.closed.contains(&q.name) || Self::ty_closed(self.st, s, t)),
+                .any(|x| q.name == *x)
+                || Self::ty_closed(self.st, s, t)),
             Rule::AnyWitness,
             "the type argument for a Closed parameter is not closed"
         );
@@ -1365,9 +1390,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::CheckEvidence,
             "a call gives the wrong number of pieces of evidence"
         );
-        let sigma: Vec<(String, Ty)> = type_params
+        let sigma: Vec<(Name, Ty)> = type_params
             .iter()
-            .map(|q| q.name.clone())
+            .map(|q| q.name)
             .zip(f.types.iter().cloned())
             .collect();
         let inst = Inst {
@@ -1445,7 +1470,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     (
                         e.0.clone(),
                         k.subst_ty(self.st, &sib, &e.1),
-                        Content::Whole(k.part(self.st, w, &RProj::Field(e.0.clone()))),
+                        Content::Whole(k.part(self.st, w, &RProj::Field(e.0.to_string()))),
                     )
                 })
                 .collect(),
@@ -1786,8 +1811,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 indices,
                 evidence,
             } => {
-                let Some(sig) = k.sig(self.st, &super::Callee::Fn { g: g.clone() }, evidence)
-                else {
+                let Some(sig) = k.sig(
+                    self.st,
+                    &super::Callee::Fn {
+                        g: g.clone().into(),
+                    },
+                    evidence,
+                ) else {
                     fail!(Rule::CheckFnAddress, "no function {g}")
                 };
                 need!(
@@ -1804,7 +1834,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::CheckFnAddress, "the function yields places")
                 };
                 let target = Target {
-                    callee: super::Callee::Fn { g: g.clone() },
+                    callee: super::Callee::Fn {
+                        g: g.clone().into(),
+                    },
                     types: types.clone(),
                     indices: indices.clone(),
                     evidence: evidence.clone(),
@@ -4219,7 +4251,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             (
                                 e.0.clone(),
                                 k.subst_ty(self.st, &sib, &e.1),
-                                Content::Whole(k.part(self.st, &w, &RProj::Field(e.0.clone()))),
+                                Content::Whole(k.part(self.st, &w, &RProj::Field(e.0.to_string()))),
                             )
                         })
                         .collect(),
@@ -4348,7 +4380,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     distinct
                         && bound.iter().all(|y| {
                             !s.has_name(y)
-                                && !s.open_params.contains(y)
+                                && !s.open_params.iter().any(|x| *x == **y)
                                 && !s.opened.iter().any(|o| o.0 == **y)
                         }),
                     Rule::AnyOpen,
@@ -4367,12 +4399,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 let cs: Vec<Ty> = names
                     .iter()
-                    .map(|x| Ty::Param { name: x.clone() })
+                    .map(|x| Ty::Param {
+                        name: x.clone().into(),
+                    })
                     .collect();
                 let ts: Vec<Tm> = lnames.iter().map(|x| var(self.st, x)).collect();
                 need!(
                     names.iter().zip(binders).all(|(x, b)| {
-                        let me = Ty::Param { name: x.clone() };
+                        let me = Ty::Param {
+                            name: x.clone().into(),
+                        };
                         super::any::bounds_at(self.st, &cs, &ts, &b.0)
                             .iter()
                             .all(|bound| k.meets(self.st, &me, bound))
@@ -4406,7 +4442,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         .map(|(x, a)| (x.clone(), a.subst(self.st, &terms))),
                 );
                 s1.opened
-                    .extend(bound.iter().map(|x| ((*x).clone(), t.clone())));
+                    .extend(bound.iter().map(|x| ((*x).into(), t.clone())));
                 self.check_stmt(sig, j, s1, body)
                     .map_err(|e| e.here().child(0))
                     .map(|()| None)
@@ -5312,10 +5348,9 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
         open_params: sig
             .type_params
             .iter()
-            .map(|q| &q.name)
-            .chain(sig.generic.iter().map(|q| &q.0))
-            .filter(|x| !sig.closed.contains(x))
-            .cloned()
+            .map(|q| q.name)
+            .chain(sig.generic.iter().map(|q| Name::new(&q.0)))
+            .filter(|x| !sig.closed.iter().any(|y| y == x))
             .collect(),
         closed_vars: sig.closed.clone().into(),
     }
@@ -5340,8 +5375,8 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
 fn projected_param(
     default: &FnSig,
     param: &str,
-    types: &[(String, Ty)],
-    evs: &[(String, Vec<super::Ev>)],
+    types: &[(Name, Ty)],
+    evs: &[(Name, Vec<super::Ev>)],
     given: Option<&super::Ev>,
 ) -> Option<(Ty, Option<(Ty, super::Bound)>)> {
     if !param.starts_with("$where") {
@@ -5361,18 +5396,18 @@ fn projected_param(
                 let own = lookup(evs, q.name.as_str()).and_then(|es| es.get(k));
                 let proves = (own.is_none() && given.is_some()).then(|| {
                     let bound = super::Bound {
-                        r#trait: b.r#trait.clone(),
-                        args: args.clone(),
-                        indices: vec![],
-                        bindings: vec![],
+                        r#trait: b.r#trait,
+                        args: args.clone().into(),
+                        indices: List::new(),
+                        bindings: List::new(),
                     };
                     (recv.clone(), bound)
                 });
                 let ty = Ty::Assoc {
-                    r#trait: b.r#trait.clone(),
-                    name: name.clone(),
+                    r#trait: b.r#trait,
+                    name: (*name),
                     args: std::iter::once(recv.clone()).chain(args).collect(),
-                    indices: vec![],
+                    indices: List::new(),
                     evidence: super::Evidence(own.or(given).cloned().into_iter().collect()),
                 };
                 value = Some((ty, proves));
@@ -5417,7 +5452,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                     t.name
                 )
             };
-            let Some(fs) = k.sig(st, &super::Callee::Fn { g: f.clone() }, &[]) else {
+            let Some(fs) = k.sig(st, &super::Callee::Fn { g: (*f) }, &[]) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
             let lead = super::kernel::lead(st, t);
@@ -5494,15 +5529,15 @@ fn trait_bounds_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<
                     t.name
                 )
             }
-            if k.bound_closure(st, &s.r#trait).contains(&t.name) {
+            if k.bound_closure(st, &s.r#trait).iter().any(|x| *x == t.name) {
                 fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
             }
         }
         // the dictionaries its interface takes are of its supertraits
         let me = Ty::Param {
-            name: "Self".to_string(),
+            name: "Self".into(),
         };
-        let closure: Vec<String> = t
+        let closure: Vec<Name> = t
             .supers
             .iter()
             .flat_map(|s| k.impls().closure_at(st, &me, s))
@@ -5540,11 +5575,11 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         let Some(t) = declared(&p.traits, &i.r#trait) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
-        let vars: Vec<String> = i
+        let vars: Vec<Name> = i
             .type_params
             .iter()
             .filter(|q| !q.r#const)
-            .map(|q| q.name.clone())
+            .map(|q| q.name)
             .collect();
         let (mut head, mut const_head) = (vec![], vec![]);
         for t in std::iter::once(&i.ty).chain(&i.args) {
@@ -5626,29 +5661,39 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         );
         if !t.supers.is_empty() {
             let under = k.scoped(i.type_params.clone());
-            let mut sigma = vec![("Self".to_string(), i.ty.clone())];
+            let mut sigma = vec![(Name::new("Self"), i.ty.clone())];
             sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             let iota = super::kernel::index_names(&t.indices, &i.trait_indices);
             // the receiver's logical variables become the implementation's
             // type's: a binding may name its snapshot type (`core.ty.assoc`)
-            let terms = under.type_model_terms(st, &sigma, &[]);
+            let asked = super::kernel::Asked::by(|note| {
+                for s in &t.supers {
+                    for u in s.args.iter().chain(s.bindings.iter().map(|(_, u)| u)) {
+                        u.any_term_var(st, note);
+                    }
+                    for x in &s.indices {
+                        x.any_var(st, note);
+                    }
+                }
+            });
+            let terms = under.type_model_terms(st, &sigma, &[], &asked);
             // `Self` meets the trait by this implementation, so an
             // associated type of a trait above it is the one this evidence
             // leads to
             let lead = super::kernel::lead(st, t);
-            let evs = [("Self".to_string(), vec![super::kernel::self_ev(st, i)])];
+            let evs = [(Name::new("Self"), vec![super::kernel::self_ev(st, i)])];
             let at = |st: &mut Store, u: &Ty| {
                 under.impls().subst_ty_ev(st, &sigma, &terms, &evs, &lead, u)
             };
             for (s, e) in t.supers.iter().zip(&i.supers) {
                 let s = super::Bound {
-                    r#trait: s.r#trait.clone(),
+                    r#trait: s.r#trait,
                     args: s.args.iter().map(|u| at(st, u)).collect(),
                     indices: (s.indices.iter())
                         .map(|x| x.subst(st, &terms).subst(st, &iota))
                         .collect(),
                     bindings: (s.bindings.iter())
-                        .map(|(n, u)| (n.clone(), at(st, u)))
+                        .map(|(n, u)| (*n, at(st, u)))
                         .collect(),
                 };
                 if !under.impls().check_evidence(st, e, &i.ty, &s) {
@@ -5772,7 +5817,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 )
             };
             (|st: &mut Store| -> Chk<()> {
-            let Some(mut fs) = k.sig(st, &super::Callee::Fn { g: f.clone() }, &[]) else {
+            let Some(mut fs) = k.sig(st, &super::Callee::Fn { g: (*f) }, &[]) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
             // The function takes the implementation's parameters first, as
@@ -5789,19 +5834,19 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             }
             fs.type_params.drain(..i.type_params.len());
             fs.generic.drain(..i.indices.len());
-            let mut types = vec![("Self".to_string(), i.ty.clone())];
+            let mut types = vec![(Name::new("Self"), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             // The member's own type parameters are compared by position:
             // the function may name them differently.
             // `Self` meets the trait by this implementation, at its own
             // parameters; the member's own parameters by their bounds
             // (`core.check.evidence`)
-            let mut evs = vec![("Self".to_string(), vec![super::kernel::self_ev(st, i)])];
+            let mut evs = vec![(Name::new("Self"), vec![super::kernel::self_ev(st, i)])];
             evs.extend(msig.type_params.iter().zip(&fs.type_params).map(|(u, v)| {
-                (u.name.clone(), super::kernel::bound_evs(v))
+                (u.name, super::kernel::bound_evs(v))
             }));
             let default = lookup(&t.defaults, m.as_str())
-                .and_then(|g| k.sig(st, &super::Callee::Fn { g: g.clone() }, &[]));
+                .and_then(|g| k.sig(st, &super::Callee::Fn { g: (*g) }, &[]));
             // Substitution also selects conditional witnesses, so the
             // implementation's bounds must already be in scope here.
             let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
@@ -5821,7 +5866,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                         value
                     }
                 };
-                types.push((u.name.clone(), value));
+                types.push((u.name, value));
             }
             let mut lead = super::kernel::lead(st, t);
             lead.extend(msig.type_params.iter().cloned());
@@ -7699,9 +7744,9 @@ fn drop_ok(functions: &Functions, (name, ps, drop, plain): Dropped<'_>) -> Chk<(
         return bad("its drop is not a function of the program");
     };
     let this = Ty::Named {
-        name: name.clone(),
+        name: name.clone().into(),
         args: ps.iter().map(TyParam::arg).collect(),
-        indices: vec![],
+        indices: List::new(),
         evidence: super::Evidence(ps.iter().flat_map(super::kernel::bound_evs).collect()),
     };
     let unit =
@@ -7807,49 +7852,21 @@ fn recorded(
 ) -> Chk<(CheckedLogicEnv, crate::proof_kernel::Judgements)> {
     logic.record();
     let mut logic = Some(logic);
-    check_program_bodies(st, p, None, library, 1.into(), None, Some(&mut logic))?;
+    check_program_bodies(st, p, None, library, 1, None, Some(&mut logic))?;
     let logic = logic.expect("a checked program is admitted");
     let judgements = logic.recorded();
     Ok((logic, judgements))
 }
-
-/// Route a source body's proof obligations by its declaration identity.
-/// Elaborators can supply this mapping from their origins. Synthetic or
-/// hand-written Core without a source identity uses its canonical name.
-/// The identity only affects scheduling, never admission or proof reuse.
-#[derive(Clone, Copy)]
-pub struct BodySchedule<'a> {
-    pub schedule: proverb_work::Schedule<'a>,
-    pub identity: &'a dyn Fn(&str) -> Option<[u8; 32]>,
-}
-
-impl BodySchedule<'_> {
-    /// Route a declaration and its runtime instances together. This key
-    /// only schedules work. It never identifies an artifact for reuse.
-    pub fn key(&self, name: &str) -> [u8; 32] {
-        (self.identity)(name).unwrap_or_else(|| *blake3::hash(name.as_bytes()).as_bytes())
-    }
-}
-
-impl From<usize> for BodySchedule<'_> {
-    fn from(threads: usize) -> Self {
-        Self {
-            schedule: threads.into(),
-            identity: &|_| None,
-        }
-    }
-}
-
 /// The same global admission and body obligations as check_program_over.
 /// Only the final independent function judgments may run concurrently.
-pub fn check_parallel<'a>(
+pub fn check_parallel(
     st: &mut Store,
     p: &Program,
     search: Option<&dyn Search>,
     library: Option<&super::kernel::LibraryKernel>,
-    schedule: impl Into<BodySchedule<'a>>,
+    threads: usize,
 ) -> Chk<super::Fills> {
-    let (fills, _) = check_program_bodies(st, p, search, library, schedule.into(), None, None)?;
+    let (fills, _) = check_program_bodies(st, p, search, library, threads, None, None)?;
     Ok(named(p, fills))
 }
 
@@ -7863,8 +7880,7 @@ pub fn check_indexed(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<FunctionPositions> {
-    check_program_bodies(st, p, None, library, threads.into(), None, None)
-        .map(|(_, directory)| directory)
+    check_program_bodies(st, p, None, library, threads, None, None).map(|(_, directory)| directory)
 }
 
 type Indexed = (Answers, FunctionPositions);
@@ -7904,7 +7920,7 @@ pub fn check_and_fill_indexed(
     threads: usize,
 ) -> Chk<FunctionPositions> {
     let (fills, directory) =
-        check_program_bodies(st, p, Some(search), library, threads.into(), None, None)?;
+        check_program_bodies(st, p, Some(search), library, threads, None, None)?;
     apply_fills(st, p, fills, threads);
     Ok(directory)
 }
@@ -7921,26 +7937,22 @@ pub fn check_and_fill_library(
     threads: usize,
     mut logic: Option<CheckedLogicEnv>,
 ) -> Chk<CheckedLogicEnv> {
-    let (fills, _) = check_program_bodies(
-        st,
-        p,
-        Some(search),
-        None,
-        threads.into(),
-        None,
-        Some(&mut logic),
-    )?;
+    let (fills, _) =
+        check_program_bodies(st, p, Some(search), None, threads, None, Some(&mut logic))?;
     apply_fills(st, p, fills, threads);
     Ok(logic.expect("a checked program is admitted"))
 }
 
 fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers, threads: usize) {
-    let ordinary = fills.iter().filter_map(|(slot, _)| slot.ordinary());
-    p.bodies.own(&ordinary.collect::<Vec<_>>(), threads);
     let snaps = p.snaps.clone();
-    for (slot, terms) in fills {
-        terms.apply(st, &snaps, slot.body_mut(p));
+    let mut ordinary = Vec::with_capacity(fills.len());
+    for (slot, found) in fills {
+        match slot.ordinary() {
+            Some(i) => ordinary.push((i, found)),
+            None => slot.edit(p, |body| found.apply(st, &snaps, body)),
+        }
     }
+    p.bodies.fill(st, &snaps, &ordinary, threads);
 }
 
 struct BodyIndex<'a> {
@@ -7953,7 +7965,7 @@ struct BodyIndex<'a> {
 /// member's apart from its trait's too (`Program.check`).
 fn binds_once(outer: &[&str], sig: &FnSig) -> Chk<()> {
     let names: Vec<&str> = (outer.iter().copied())
-        .chain(super::kernel::binders(sig).map(String::as_str))
+        .chain(super::kernel::binders(sig))
         .collect();
     match (names.iter().enumerate()).find(|(i, x)| names[..*i].contains(x)) {
         Some((_, x)) => Err(CoreError::new(
@@ -7966,7 +7978,7 @@ fn binds_once(outer: &[&str], sig: &FnSig) -> Chk<()> {
 
 fn members_bind_once(t: &super::TraitDecl) -> Chk<()> {
     let outer: Vec<&str> = (["Self"].into_iter())
-        .chain(t.params.iter().map(String::as_str))
+        .chain(t.params.iter().map(|x| &**x))
         .chain(t.indices.iter().map(|(x, _)| x.as_str()))
         .collect();
     t.members.iter().try_for_each(|(m, sig)| {
@@ -8197,30 +8209,28 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
 
     /// Supply the unfilled revision each time. On success, write both
     /// retained and fresh solutions into this revision's own body slots.
-    pub fn check_and_fill<'a>(
+    pub fn check_and_fill(
         &mut self,
         st: &mut Store,
         p: &mut Program,
-        schedule: impl Into<BodySchedule<'a>>,
+        threads: usize,
     ) -> Chk<usize> {
-        self.check_and_fill_indexed(st, p, schedule)
+        self.check_and_fill_indexed(st, p, threads)
             .map(|(count, _)| count)
     }
 
-    pub fn check_and_fill_indexed<'a>(
+    pub fn check_and_fill_indexed(
         &mut self,
         st: &mut Store,
         p: &mut Program,
-        schedule: impl Into<BodySchedule<'a>>,
+        threads: usize,
     ) -> Chk<(usize, FunctionPositions)> {
-        let plan = schedule.into();
-        let threads = plan.schedule.threads;
         let (fills, directory) = check_program_bodies(
             st,
             p,
             Some(&self.search),
             self.library,
-            plan,
+            threads,
             Some(&mut self.session),
             None,
         )?;
@@ -8287,23 +8297,17 @@ impl Session {
     /// Recheck the namespace and validate the inputs to retained judgments
     /// on every revision. Only a successful check replaces the snapshot. This entry has
     /// neither an external library prefix nor a proof-search callback.
-    pub fn check<'a>(
-        &mut self,
-        st: &mut Store,
-        p: &Program,
-        schedule: impl Into<BodySchedule<'a>>,
-    ) -> Chk<usize> {
-        self.check_indexed(st, p, schedule).map(|(count, _)| count)
+    pub fn check(&mut self, st: &mut Store, p: &Program, threads: usize) -> Chk<usize> {
+        self.check_indexed(st, p, threads).map(|(count, _)| count)
     }
 
-    pub fn check_indexed<'a>(
+    pub fn check_indexed(
         &mut self,
         st: &mut Store,
         p: &Program,
-        schedule: impl Into<BodySchedule<'a>>,
+        threads: usize,
     ) -> Chk<(usize, FunctionPositions)> {
-        let (_, directory) =
-            check_program_bodies(st, p, None, None, schedule.into(), Some(self), None)?;
+        let (_, directory) = check_program_bodies(st, p, None, None, threads, Some(self), None)?;
         Ok((self.reused, directory))
     }
 }
@@ -8311,8 +8315,8 @@ impl Session {
 impl Snapshot {
     /// Whether the program had this body, under the same name.
     fn has_body(&self, body: &super::functions::Body) -> bool {
-        (self.bodies.get(body.name))
-            .is_some_and(|old| std::ptr::eq(&old.1, body.body) || exactly(|| old.1 == *body.body))
+        let old = self.bodies.get(body.name);
+        old.is_some_and(|old| exactly(|| body.body == *old))
     }
 
     fn capture(
@@ -8345,7 +8349,7 @@ impl Snapshot {
             scope_trait_mut: p.scope_trait_mut.clone(),
         };
         let bodies = p.bodies.shared_after(prefix);
-        let bodies = bodies.map(|body| (body.0.clone(), body)).collect();
+        let bodies = bodies.map(|body| (body.name().to_owned(), body)).collect();
         Self {
             lineage: st.lineage(),
             environment,
@@ -8436,10 +8440,10 @@ pub(super) fn foreign_value(
             indices,
             ..
         } if args.is_empty() && indices.is_empty() => {
-            if let Some(ok) = known.get(name) {
+            if let Some(ok) = known.get(name.as_str()) {
                 return *ok;
             }
-            known.insert(name.clone(), false);
+            known.insert(name.to_string(), false);
             let ok = declared(&p.structs, name).is_some_and(|s| {
                 s.c_abi
                     && s.type_params.is_empty()
@@ -8451,7 +8455,7 @@ pub(super) fn foreign_value(
                     && !s.fields.is_empty()
                     && s.fields.iter().all(|(_, t)| foreign_value(p, t, known))
             });
-            known.insert(name.clone(), ok);
+            known.insert(name.to_string(), ok);
             ok
         }
         _ => false,
@@ -8607,7 +8611,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
     }
     let under = k.scoped(d.type_params.clone());
     let me = Ty::Named {
-        name: d.name.clone(),
+        name: d.name.clone().into(),
         args: d.type_params.iter().map(TyParam::arg).collect(),
         indices: d.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
         evidence: super::Evidence(
@@ -8824,12 +8828,18 @@ impl NamedFunctions {
     }
 
     /// The functions that a row names, one that has them.
-    fn in_row(p: &Program, (table, i): Row) -> Option<Vec<&String>> {
+    fn in_row(p: &Program, (table, i): Row) -> Option<Vec<&str>> {
         Some(match table {
-            Table::Impl => p.impls.get(i)?.members.iter().map(|(_, f)| f).collect(),
-            Table::Struct => p.structs.get(i)?.drop.iter().collect(),
-            Table::Enum => p.enums.get(i)?.drop.iter().collect(),
-            Table::Trait => p.traits.get(i)?.defaults.iter().map(|(_, f)| f).collect(),
+            Table::Impl => p.impls.get(i)?.members.iter().map(|(_, f)| &**f).collect(),
+            Table::Struct => p.structs.get(i)?.drop.as_deref().into_iter().collect(),
+            Table::Enum => p.enums.get(i)?.drop.as_deref().into_iter().collect(),
+            Table::Trait => p
+                .traits
+                .get(i)?
+                .defaults
+                .iter()
+                .map(|(_, f)| &**f)
+                .collect(),
             _ => return None,
         })
     }
@@ -8837,12 +8847,12 @@ impl NamedFunctions {
     fn add(&mut self, p: &Program, row: Row) {
         for function in Self::in_row(p, row).into_iter().flatten() {
             if row.0 == Table::Impl {
-                let impls = self.impls.entry(function.clone()).or_default();
+                let impls = self.impls.entry(function.to_string()).or_default();
                 if let Err(at) = impls.binary_search(&row.1) {
                     impls.insert(at, row.1);
                 }
             } else {
-                *self.others.entry(function.clone()).or_default() += 1;
+                *self.others.entry(function.to_string()).or_default() += 1;
             }
         }
     }
@@ -8900,7 +8910,7 @@ impl Placement {
             bodies.swap_remove(bodies.len() - 1);
         }
         for i in bodies.len()..given.len() {
-            bodies.push(given.shared(i));
+            bodies.push_shared(given.shared(i));
         }
         for &i in &self.checked {
             bodies.set(i, given.shared(i));
@@ -8922,11 +8932,11 @@ impl Session {
         p: &Program,
         search: Option<&dyn Search>,
         library: Option<&super::kernel::LibraryKernel>,
-        plan: BodySchedule<'_>,
+        threads: usize,
     ) -> Option<Chk<Indexed>> {
         // It is about the last revision until the edit is accepted.
         let mut naming = self.runtime.as_mut()?.naming.take();
-        let result = self.replace_rows(st, p, search, library, plan, &mut naming);
+        let result = self.replace_rows(st, p, search, library, threads, &mut naming);
         self.runtime.as_mut()?.naming = naming;
         result
     }
@@ -8937,7 +8947,7 @@ impl Session {
         p: &Program,
         search: Option<&dyn Search>,
         library: Option<&super::kernel::LibraryKernel>,
-        plan: BodySchedule<'_>,
+        threads: usize,
         naming: &mut Option<Naming>,
     ) -> Option<Chk<Indexed>> {
         let base = self.runtime.as_ref()?;
@@ -8973,8 +8983,8 @@ impl Session {
         let signatures = RowChanges::signatures(&base.program.fns, &p.fns);
         let (last, given) = (&base.program.bodies, &p.bodies);
         let stay = |&i: &usize| {
-            let names = last.get(i).zip(given.get(i));
-            names.is_some_and(|(a, b)| a.0 == b.0)
+            let rows = last.get(i).zip(given.get(i));
+            rows.is_some_and(|(a, b)| a.name() == b.name())
         };
         let implemented = retyped.touches(&[Table::Impl]);
         let directory = if signatures.is_empty() && !implemented && edits.iter().all(stay) {
@@ -8996,17 +9006,17 @@ impl Session {
             moved: vec![],
         };
         // Functions whose signature, or lack of one, is another.
-        let mut declared = vec![];
+        let mut declared: Vec<&str> = vec![];
         let mut gone = vec![];
         for &i in &edits {
-            if let Some((name, _)) = last.get(i)
-                && body(name).is_none()
+            if let Some(row) = last.get(i)
+                && body(row.name()).is_none()
             {
-                gone.push(name);
+                gone.push(row.name());
             }
-            if let Some((name, now)) = given.get(i) {
-                match base.body(name) {
-                    Some(b) if exactly(|| last[b].1 == *now) => placed.moved.push((i, b)),
+            if let Some(row) = given.get(i) {
+                match base.body(row.name()) {
+                    Some(b) if exactly(|| last.row(b) == row) => placed.moved.push((i, b)),
                     _ => drop(checks.insert(i, true)),
                 }
             }
@@ -9037,7 +9047,7 @@ impl Session {
                         restated.push(i);
                         base.program.fns.name(i)
                     } else {
-                        &last[i].0
+                        last.name(i)
                     };
                     if let Some(b) = body(name) {
                         checks.entry(b).or_insert(false);
@@ -9066,7 +9076,7 @@ impl Session {
                     match body(name) {
                         Some(b) => drop(checks.entry(b).or_insert(false)),
                         // an erased function's, which has its own table
-                        None if !gone.contains(&name) => return None,
+                        None if !gone.contains(&name.as_str()) => return None,
                         None => {}
                     }
                 }
@@ -9082,11 +9092,7 @@ impl Session {
             .iter()
             .map(|&i| base.program.fns.name(i).as_str())
             .collect();
-        for name in declared
-            .iter()
-            .map(|name| name.as_str())
-            .chain(restating.iter().copied())
-        {
+        for name in declared.iter().chain(&restating).copied() {
             let members = named.impls.get(name).into_iter().flatten();
             rows.extend(members.map(|&i| (Table::Impl, i)));
             if named.others.contains_key(name) {
@@ -9113,14 +9119,14 @@ impl Session {
         let jobs: Vec<_> = (checks.keys())
             .map(|&i| functions.ordinary_job(i))
             .collect();
-        let erased = |name: &String| base.signature(name).is_some_and(|sig| sig.erased);
+        let erased = |name: &str| base.signature(name).is_some_and(|sig| sig.erased);
         let erased = jobs.iter().any(|b| b.sig.erased)
             || retyped.touches(&[Table::Trait, Table::Impl])
             || declared.iter().chain(&gone).any(|name| erased(name));
         if erased {
             let all: Vec<_> = functions.jobs(Some(pinned)).collect();
             let all: Vec<_> = (all.iter().filter(|b| b.sig.erased))
-                .map(|b| (b.name, b.body))
+                .map(|b| (b.name, b.body.read()))
                 .collect();
             erase::erased_acyclic(&p.traits, &p.impls, &all).ok()?;
         }
@@ -9170,10 +9176,9 @@ impl Session {
 
         // What the edit declares has to be right on its own, and so has
         // what leads to a type that differs.
-        let new = |(&i, new): (&usize, &bool)| new.then(|| &p.bodies[i]);
+        let new = |(&i, new): (&usize, &bool)| new.then(|| p.bodies.row(i));
         let functions: std::collections::BTreeSet<_> = (declared.iter().copied())
-            .chain(checks.iter().filter_map(new).map(|b| &b.0))
-            .map(String::as_str)
+            .chain(checks.iter().filter_map(new).map(BodyRow::name))
             .chain(restating)
             .filter_map(|name| directory.positions(name))
             .collect();
@@ -9181,11 +9186,9 @@ impl Session {
         for &(i, _) in &functions {
             super::any::collect(p.fns[i].1.signature_types(), &mut nodes);
         }
-        for (&i, &new) in &checks {
-            if new || !retyped.is_empty() {
-                super::any::stmt_tys(&p.bodies[i].1, &mut nodes);
-            }
-        }
+        let read = (checks.iter()).filter(|&(_, &new)| new || !retyped.is_empty());
+        let read: Vec<_> = read.map(|(&i, _)| p.bodies.read(i)).collect();
+        (read.iter()).for_each(|body| super::any::stmt_tys(body, &mut nodes));
         rows.extend(statics.positions.iter().map(|&i| (Table::Static, i)));
         for &(table, i) in &rows {
             super::any::row_tys(p, table, i, &mut nodes);
@@ -9197,8 +9200,8 @@ impl Session {
         if !statics.is_empty() && !super::any::keyed(p) {
             return None;
         }
-        for (name, body) in checks.iter().filter_map(new) {
-            names::body(name, body).ok()?;
+        for body in checks.iter().filter_map(new) {
+            names::body(body.name(), &body.read()).ok()?;
         }
         let consts = super::consts::Consts::of(p);
         for (&i, &new) in &checks {
@@ -9259,7 +9262,7 @@ impl Session {
 
         let mut reads = Dependencies::default();
         let count = jobs.len();
-        let fills = match check_local(st, k, &impls, jobs, search, plan, Some(&mut reads)) {
+        let fills = match check_local(st, k, &impls, jobs, search, threads, Some(&mut reads)) {
             Ok(fills) => fills,
             Err(e) => return Some(Err(e)),
         };
@@ -9285,7 +9288,7 @@ impl Session {
             old.bodies.remove(name);
             old.solutions.remove(name);
             old.reads.remove(name);
-            bodies_changed.insert(name.clone());
+            bodies_changed.insert(name.to_owned());
         }
         old.reads.extend(reads);
         for (slot, terms) in &fills {
@@ -9363,7 +9366,7 @@ impl Session {
         library: Option<&super::kernel::LibraryKernel>,
         result: &Chk<Indexed>,
     ) {
-        let whole = check_program_bodies(st, p, search, library, 1.into(), None, None);
+        let whole = check_program_bodies(st, p, search, library, 1, None, None);
         let (fills, directory, revised) = match (whole, result) {
             (Ok((fills, whole)), Ok((_, revised))) => (fills, whole, revised),
             (whole, result) => {
@@ -9395,7 +9398,7 @@ fn check_program_bodies(
     p: &Program,
     search: Option<&dyn Search>,
     library: Option<&super::kernel::LibraryKernel>,
-    plan: BodySchedule<'_>,
+    threads: usize,
     mut session: Option<&mut Session>,
     // Going in, logic to start from. Coming out, the program's.
     kept_logic: Option<&mut Option<CheckedLogicEnv>>,
@@ -9410,7 +9413,7 @@ fn check_program_bodies(
         })?),
     };
     if let Some(live) = session.as_deref_mut()
-        && let Some(result) = live.replace_runtime(st, p, search, library, plan)
+        && let Some(result) = live.replace_runtime(st, p, search, library, threads)
     {
         #[cfg(debug_assertions)]
         live.assert_replaced(st, p, search, library, &result);
@@ -9420,7 +9423,6 @@ fn check_program_bodies(
         functions,
         jobs: mut bodies,
     } = function_bodies(p, base)?;
-    let threads = plan.schedule.threads;
     names::none_reserved(&functions, p, base, threads)?;
     super::consts::consts_ok(&functions, st, p, base)?;
     let given = p;
@@ -9506,7 +9508,7 @@ fn check_program_bodies(
         let erased_bodies: Vec<_> = bodies
             .iter()
             .filter(|b| b.sig.erased)
-            .map(|b| (b.name, b.body))
+            .map(|b| (b.name, b.body.read()))
             .collect();
         erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
     }
@@ -9558,7 +9560,7 @@ fn check_program_bodies(
                 }
             }
         }
-        let mut fills = check_local(st, k, &impls, bodies, search, plan, Some(&mut reads))?;
+        let mut fills = check_local(st, k, &impls, bodies, search, threads, Some(&mut reads))?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some((old, delta)) = previous {
@@ -9595,16 +9597,13 @@ fn check_program_bodies(
                 old.lineage = st.lineage();
                 for i in changed {
                     let body = p.bodies.shared(i);
-                    edits.insert(body.0.clone());
-                    old.bodies.insert(body.0.clone(), body);
+                    edits.insert(body.name().to_owned());
+                    old.bodies.insert(body.name().to_owned(), body);
                 }
             }
             if old.bodies.len() != p.bodies.len() - prefix {
-                let live: std::collections::HashSet<_> = p
-                    .bodies
-                    .iter_after(prefix)
-                    .map(|(n, _)| n.as_str())
-                    .collect();
+                let live: std::collections::HashSet<_> =
+                    p.bodies.iter_after(prefix).map(BodyRow::name).collect();
                 old.bodies.retain(|name, _| {
                     if live.contains(name.as_str()) {
                         true
@@ -9662,7 +9661,7 @@ fn check_program_bodies(
         fills.append(&mut replay);
         return Ok((fills, directory));
     }
-    check_local(st, k, &impls, bodies, search, plan, None).map(|fills| (fills, directory))
+    check_local(st, k, &impls, bodies, search, threads, None).map(|fills| (fills, directory))
 }
 
 // Only the outer scheduled check owns the signature log. A search may
@@ -9693,7 +9692,7 @@ fn check_local(
     impls: &[&super::Impl],
     bodies: Vec<Body<'_>>,
     search: Option<&dyn Search>,
-    plan: BodySchedule<'_>,
+    threads: usize,
     mut dependencies: Option<&mut Dependencies>,
 ) -> Chk<Answers> {
     let tracking = dependencies.is_some();
@@ -9705,46 +9704,24 @@ fn check_local(
         }
     };
     let mut out = vec![];
-    let schedule = plan.schedule;
-    let reorder = schedule.requests.is_some() || proverb_work::workers(schedule.threads) > 1;
     let first = impls.len();
-    if reorder && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1 {
+    if proverb_work::workers(threads) > 1
+        && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1
+    {
         use super::ids::{Ids, Moved};
         let parent = std::mem::take(st).seal();
         *st = Store::over_sealed(parent.clone());
         let mut jobs = bodies;
-        // Record dense pending positions during compaction. Library and
-        // replayed judgments own no work. A declaration may own multiple
-        // pending bodies, including generated ones.
-        let mut positions = crate::intern::JobPositions::default();
-        let mut keys = Vec::new();
-        jobs.retain(|b| {
-            if b.checked {
-                return false;
-            }
-            if schedule.requests.is_some() {
-                let key = plan.key(b.name);
-                positions.insert(key, first + keys.len());
-                keys.push(key);
-            }
-            true
-        });
-        let locate = |key: &[u8; 32], offset| positions.get(key, offset);
+        // Library and replayed judgments own no work.
+        jobs.retain(|b| !b.checked);
         let jobs = &jobs;
         let shared = &parent;
         // Each worker copies the admitted logic once. Its cached
         // judgments and telescope never leave its own term store.
         let logic = k.shared();
-        let result = schedule.ordered_with_index(
+        let result = proverb_work::ordered_with(
             first + jobs.len(),
-            |i| match i.checked_sub(first) {
-                None => plan.key(impl_owner(impls[i])),
-                Some(i) => keys
-                    .get(i)
-                    .copied()
-                    .unwrap_or_else(|| plan.key(jobs[i].name)),
-            },
-            Some(&locate),
+            threads,
             || {
                 let worker = logic.worker();
                 move || {
@@ -9766,9 +9743,10 @@ fn check_local(
                             return Ok(None);
                         };
                         let job = &jobs[i];
-                        kernel.rescope(super::any::fn_scope(&mut local, job.sig, job.body));
+                        let body = &*job.body.read();
+                        kernel.rescope(super::any::fn_scope(&mut local, job.sig, body));
                         let BodyResult { mut fills, reads } =
-                            check_job(&kernel, &mut local, job.name, job.sig, job.body, search)?;
+                            check_job(&kernel, &mut local, job.name, job.sig, body, search)?;
                         if fills.is_empty() {
                             return Ok(Some((reads, None)));
                         }
@@ -9830,8 +9808,9 @@ fn check_local(
         if checked {
             continue;
         }
-        k.rescope(super::any::fn_scope(st, sig, body));
-        match check_job(&k, st, name, sig, body, search) {
+        let body = body.read();
+        k.rescope(super::any::fn_scope(st, sig, &body));
+        match check_job(&k, st, name, sig, &body, search) {
             Ok(BodyResult { fills, reads }) => {
                 record(name, reads);
                 if !fills.is_empty() {
@@ -9894,7 +9873,7 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
             elem: Box::new(put_indices(elem, vs)),
         },
         Ty::Tuple { elems, proofs } => Ty::Tuple {
-            elems: each(elems, vs),
+            elems: each(elems, vs).into(),
             proofs: proofs.clone(),
         },
         Ty::Named {
@@ -9905,8 +9884,8 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
         } => {
             let args = each(args, vs);
             Ty::Named {
-                name: name.clone(),
-                args,
+                name: *name,
+                args: args.into(),
                 indices: indices.iter().map(|i| vs.next().unwrap_or(*i)).collect(),
                 evidence: Default::default(),
             }
@@ -9920,9 +9899,9 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
         } => {
             let args = each(args, vs);
             Ty::Assoc {
-                r#trait: r#trait.clone(),
-                name: name.clone(),
-                args,
+                r#trait: *r#trait,
+                name: *name,
+                args: args.into(),
                 indices: indices.iter().map(|i| vs.next().unwrap_or(*i)).collect(),
                 evidence: Default::default(),
             }
@@ -9931,14 +9910,14 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
             let params = each(params, vs);
             Ty::FnPtr {
                 modes: modes.clone(),
-                params,
+                params: params.into(),
                 ret: Box::new(put_indices(ret, vs)),
             }
         }
         Ty::ExternFn { params, ret } => {
             let params = each(params, vs);
             Ty::ExternFn {
-                params,
+                params: params.into(),
                 ret: Box::new(put_indices(ret, vs)),
             }
         }

@@ -32,39 +32,26 @@ proverb-c-headers = { path = "../c_headers" }
 serde_json = { version = "1", features = ["unbounded_depth"] }
 serde = { version = "1", features = ["derive"] }
 blake3 = "1"
+object = { version = "0.40", default-features = false, features = ["read_core", "std", "elf", "macho", "pe"] }
 toml = "1.2.3"
 toml_edit = "0.25.21"
 semver = "1"
 glob = "0.3"
 proverb-backend-llvm = { path = "../backend_llvm" }
 mimalloc = { version = "3.7.3", default-features = false }
+anyhow = "1"
+async-trait = "0.1"
+jitter-store = { path = "../../../jitter/store", features = ["gravel"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
 
 [dev-dependencies]
 proverb-testkit = { path = "../testkit" }
 
-[features]
-kv = ["dep:jitter-store", "dep:tokio"]
-jitter = ["kv", "dep:jitter", "dep:anyhow"]
+# Compiles into memory. What needs it is under `cfg(jit)`, which build.rs sets
+# for the same systems.
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+libc = "0.2"
+jitter = { path = "../../../jitter" }
 
-[dependencies.jitter-store]
-features = ["gravel"]
-path = "../../../jitter/store"
-optional = true
-
-[dependencies.jitter]
-path = "../../../jitter"
-optional = true
-
-[dependencies.tokio]
-version = "1"
-features = ["rt-multi-thread", "time", "net"]
-optional = true
-
-[dependencies.anyhow]
-version = "1"
-optional = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
-rayon-core = "1"
-blake3 = { version = "1", features = ["mmap", "rayon"] }
-rustix = { version = "1", features = ["event", "process", "time"] }
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["event", "fs", "net", "param", "process", "stdio", "time"] }

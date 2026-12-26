@@ -24,7 +24,7 @@ pub fn compare_with(
         let main = checked::host_root(p, &main);
         let (_, sig) = p.fns.iter().find(|(n, _)| *n == main).expect("root main");
         assert!(!sig.c_abi && !sig.erased && sig.intrinsic.is_none());
-        assert!(p.bodies.iter().any(|(n, _)| *n == main));
+        assert!(p.bodies.names().any(|n| n == main));
         proverb_codegen::validate_entry_roots(sig, "a test entry").unwrap();
         for policy in [
             Specialization::AlwaysShare,

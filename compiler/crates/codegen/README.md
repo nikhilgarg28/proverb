@@ -52,11 +52,11 @@ Names used by the runtime and bulk-copy libcalls (`memcpy`, `memmove`,
 `memset`) are reserved at publication. An exported definition must not
 interpose on a helper that generated code relies upon.
 
-Executable emission takes an `Entry` token. `EntrySource13::new` selects it
-from `Checked13` before any obligations can disappear. Erasure
-returns an `Executable` owning immutable runtime IR and the selected index;
-its token cannot be constructed independently or reused with a clone of the
-IR. All backends check this association before generating a launcher.
+Executable emission takes an `Entry` token. `CheckedMain::new` selects the
+function from `Checked13` before any obligations can disappear, and
+`CheckedMain::of` finds it in the verified program that this was erased to. The
+token holds that very program, so it is of no use with a clone of the IR. All
+backends check this association before generating a launcher.
 The original signature must be an ordinary definition returning unit or
 u32 without arguments, logical parameters or permission results. The launcher
 grants only the requested root permissions, each once and by value, to main or a test entry. Both
@@ -132,6 +132,12 @@ only the Boolean is live. Assertions, explicit aborts and arithmetic failures
 call the isolated image's non-returning `jitter_abort` with an index into
 the backend's diagnostic table. The child reports the index before
 aborting. The driver reconstructs the same stderr message as AOT.
+
+A selected function that the program has no body of is a unit too, which
+holds its binding: it calls the allocator, or the function of the C library
+that an import names. The binding is part of its fingerprint, and its callers
+do not depend on it. A test image offers only the allocator, so there a
+function of the C library selects AOT, as does a function that C can call.
 
 A fixed-size array qualifies when its element qualifies and the shared
 native layout can represent its full size. The local type records its

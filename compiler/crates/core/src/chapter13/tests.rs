@@ -871,8 +871,8 @@ fn moving_a_signature_preserves_associated_bindings() {
     let subject = Ty::Assoc {
         r#trait: "Family".into(),
         name: "Item".into(),
-        args: vec![Ty::Param { name: "T".into() }],
-        indices: vec![index],
+        args: [Ty::Param { name: "T".into() }].into(),
+        indices: [index].into(),
         evidence: Default::default(),
     };
     sig.type_params.push(TyParam {
@@ -880,14 +880,15 @@ fn moving_a_signature_preserves_associated_bindings() {
         r#const: false,
         bounds: vec![Bound {
             r#trait: "Family".into(),
-            args: vec![],
-            indices: vec![index],
+            args: super::List::new(),
+            indices: [index].into(),
             bindings: vec![(
                 "Item".into(),
                 Ty::Logical {
                     ty: LogicalTy::Ty { r#type: model },
                 },
-            )],
+            )]
+            .into(),
         }],
         maybe_linear: false,
         copy: false,
@@ -1195,7 +1196,7 @@ fn an_erased_function_takes_only_phantom_values() {
         if decl == runtime {
             // `make` builds `S` from a unit, which no longer fits
             p.fns.retain(|f| f.0 != "make");
-            p.bodies.retain(|b| b.0 != "make");
+            p.bodies.retain(|row| row.name() != "make");
         }
         let r = super::check::check_program(&mut st, &p);
         match want {
@@ -1696,15 +1697,14 @@ fn an_unused_tuple_parameter_checks_its_proof_positions() {
         tup["tuple"]["proofs"] = serde_json::json!(positions);
         let mut p = tuple_program_at(&mut st, false, "a", true, "Tag", tup);
         p.fns.retain(|(name, _)| name != "make");
-        p.bodies.retain(|(name, _)| name != "make");
-        let (_, body) = p
-            .bodies
-            .iter_mut()
-            .find(|(name, _)| name == "take")
-            .unwrap();
-        *body = from_json(
-            &mut st,
-            serde_json::json!({"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}),
+        p.bodies.retain(|row| row.name() != "make");
+        let at = p.bodies.position("take").unwrap();
+        p.bodies.replace(
+            at,
+            &from_json(
+                &mut st,
+                serde_json::json!({"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}),
+            ),
         );
         let result = super::check::check_program(&mut st, &p);
         assert_eq!(
@@ -1724,7 +1724,7 @@ fn a_dependent_tuple_result_is_checked_without_a_constructor() {
         let mut p = tuple_program_at(&mut st, true, "a", true, "Tag", tup);
         p.fns.retain(|(name, _)| name != "take");
         p.bodies
-            .retain(|(name, _)| name != "take" && name != "make");
+            .retain(|row| row.name() != "take" && row.name() != "make");
         let result = super::check::check_program(&mut st, &p);
         assert_eq!(
             result.as_ref().err().map(|e| &e.rule),
@@ -1747,8 +1747,8 @@ fn a_dependent_tuple_literal_checks_its_proof_positions() {
         // Exercise the constructor even when admission would reject the signature.
         let k = super::kernel::Kernel::new(&mut st, &p);
         let (_, sig) = p.fns.iter().find(|(n, _)| n == "make").unwrap();
-        let (_, body) = p.bodies.iter().find(|(n, _)| n == "make").unwrap();
-        let result = super::check::check_fn(&k, &mut st, sig, body);
+        let body = p.bodies.find("make").unwrap().read();
+        let result = super::check::check_fn(&k, &mut st, sig, &body);
         assert_eq!(
             result.as_ref().err().map(|e| &e.rule),
             Some(&super::error::Rule::TypesTupleDependent),
@@ -1876,10 +1876,10 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
             copy: false,
             r#const: false,
             bounds: vec![Bound {
-                r#trait: tr.name.clone(),
-                args: vec![],
-                indices: vec![],
-                bindings,
+                r#trait: tr.name.clone().into(),
+                args: super::List::new(),
+                indices: super::List::new(),
+                bindings: bindings.into(),
             }],
         }]);
         let context = scoped.scope_context(st);
@@ -1924,8 +1924,8 @@ fn a_dictionary_names_a_supertraits_associated_type() {
     let interface = mk::var(st, "interface");
     let at = |name: &str, bindings| Bound {
         r#trait: name.into(),
-        args: vec![],
-        indices: vec![],
+        args: vec![].into(),
+        indices: vec![].into(),
         bindings,
     };
     program.traits.push(TraitDecl {
@@ -1935,13 +1935,13 @@ fn a_dictionary_names_a_supertraits_associated_type() {
     let key = |recv: &str| Ty::Assoc {
         r#trait: "Base".into(),
         name: "Key".into(),
-        args: vec![Ty::Param { name: recv.into() }],
-        indices: vec![],
+        args: vec![Ty::Param { name: recv.into() }].into(),
+        indices: vec![].into(),
         evidence: Default::default(),
     };
     program.traits.push(TraitDecl {
         name: "Sub".into(),
-        ..decl(interface, "key", vec![at("Base", vec![])])
+        ..decl(interface, "key", vec![at("Base", vec![].into())])
     });
     let k = Kernel::new(st, &program).scoped(vec![TyParam {
         phantom: false,
@@ -1949,7 +1949,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         r#const: false,
         maybe_linear: false,
         copy: false,
-        bounds: vec![at("Sub", vec![("key".into(), key("T"))])],
+        bounds: vec![at("Sub", vec![("key".into(), key("T"))].into())],
     }]);
     let context = k.scope_context(st);
     let place = |x: &str| context.iter().position(|(y, _)| y == x).unwrap();
@@ -2035,8 +2035,8 @@ fn field_indices_instantiate_the_model_function_of_the_argument() {
         let want = k.model_fn(&mut st, &argument);
         let grant = Ty::Named {
             name: "Grant".into(),
-            args: vec![argument],
-            indices: vec![],
+            args: vec![argument].into(),
+            indices: vec![].into(),
             evidence: Default::default(),
         };
         let snapshot = k.image(&mut st, &grant);
@@ -2053,7 +2053,7 @@ fn field_indices_instantiate_the_model_function_of_the_argument() {
             let Ty::Named { indices, .. } = &fields[0].1 else {
                 panic!()
             };
-            assert_eq!(indices, &[want]);
+            assert_eq!(indices[..], [want]);
         }
     }
 }
@@ -2077,7 +2077,7 @@ fn moving_a_trait_remaps_the_supertrait_dictionary() {
     }
     decl.ids(&mut Moved::new(&from, &mut into));
     let bound = &decl.super_dicts[0];
-    assert_eq!(bound.indices, [mk::var(&mut into, "location")]);
+    assert_eq!(bound.indices[..], [mk::var(&mut into, "location")]);
     assert_eq!(
         bound.bindings[0].1,
         super::Ty::Logical {

@@ -1,2 +1,7 @@
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# A test or a measurement that leaves a compiler running would hand its state
+# to the next one, and keep the memory. With 0 it ends with its command.
+[env]
+PROVERB_DAEMON_IDLE = "0"

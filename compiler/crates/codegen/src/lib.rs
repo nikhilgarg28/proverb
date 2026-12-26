@@ -2,19 +2,19 @@
 mod entry;
 mod foreign;
 pub mod native_layout;
-pub use entry::{Entry, EntrySource13, Executable, validate_entry_roots};
+pub use entry::{CheckedMain, Entry, validate_entry_roots};
 mod unit;
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 pub use unit::{
-    ImageData, ImageDataKey, ImageDefinition, Unit, UnitCatalog, UnitPlan, UnitRequest,
-    image_symbol,
+    ImageData, ImageDataKey, ImageDefinition, Layouts, Unit, UnitCatalog, UnitPlan, UnitRequest,
+    image_symbol, unit_symbol,
 };
 pub use verify::verify;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Binding {
     AllocU32,
     InitU32,
@@ -50,6 +50,15 @@ impl Options {
             .collect(),
             threads: 0,
         }
+    }
+
+    /// These functions as well are C functions of these names, which the
+    /// linker finds (`trust.import`).
+    pub fn with_imports(mut self, imports: &[(String, String)]) -> Self {
+        let imports = imports.iter().cloned();
+        let imports = imports.map(|(function, symbol)| (function, Binding::External(symbol)));
+        self.bindings.extend(imports);
+        self
     }
 }
 pub type Result<T> = std::result::Result<T, String>;
@@ -109,6 +118,17 @@ impl Exports {
                 program.functions[*slot].linkage = Linkage::Export(name.clone());
             }
         }
+    }
+
+    /// The functions that only one of the two publishes, or each under a name
+    /// of its own. None if they publish other structs.
+    fn differences<'a>(&'a self, other: &'a Self) -> Option<impl Iterator<Item = usize>> {
+        let of = |a: &'a Self, b: &'a Self| {
+            let differs =
+                move |(slot, name): &(&usize, &String)| b.functions.get(slot) != Some(name);
+            a.functions.iter().filter(differs).map(|(&slot, _)| slot)
+        };
+        (self.structs == other.structs).then(|| of(self, other).chain(of(other, self)))
     }
 
     /// Give what these published the linkage that it has in `ir`.
@@ -256,12 +276,12 @@ impl VerifiedProgram {
             let same = |old: &Arc<Exports>| Arc::ptr_eq(old, &exports) || *old == exports;
             let renamed = !old.exports.as_ref().is_some_and(same);
             reused_foreign = !renamed && verify::stable_interface(delta, ir, Some(&exports));
-            // An importer sees the names that a declaration is published
-            // under. A cached plan has none of the new ones.
-            if renamed {
-                drop(old.plans);
-            } else {
+            let before = old.exports.as_deref();
+            if let Some(changed) = before.and_then(|old| old.differences(&exports)) {
                 plans = old.plans.after_patch(delta, ir);
+                if renamed {
+                    plans.republish(changed);
+                }
             }
             reuse = Arc::try_unwrap(old.program).ok().map(|mut program| {
                 if let Some(old) = old.exports.filter(|_| renamed) {
@@ -374,6 +394,10 @@ impl VerifiedProgram {
             };
             (i, name.as_str())
         })
+    }
+
+    pub fn program(&self) -> &Arc<Program> {
+        &self.program
     }
 
     pub fn interface(&self) -> Interface<'_> {
@@ -498,13 +522,23 @@ impl Selection {
                         todo.push(id);
                     }
                     Reference::Static(id) => {
-                        // A dictionary stores addresses of methods and drop glue.
-                        // Their bodies may themselves reference further tables.
-                        if statics.as_mut().unwrap().insert(id) {
+                        // A dictionary stores addresses of methods, drop glue
+                        // and other dictionaries. The methods' bodies may
+                        // themselves reference further tables.
+                        let statics = statics.as_mut().unwrap();
+                        let mut data = vec![id];
+                        while let Some(id) = data.pop() {
+                            if !statics.insert(id) {
+                                continue;
+                            }
                             for operand in &program.statics[id].init {
-                                if let Operand::Function(g) = operand {
-                                    called.insert(*g);
-                                    todo.push(*g);
+                                match operand {
+                                    Operand::Function(g) => {
+                                        called.insert(*g);
+                                        todo.push(*g);
+                                    }
+                                    Operand::Address(id) => data.push(*id),
+                                    _ => {}
                                 }
                             }
                         }
@@ -563,6 +597,14 @@ impl<'p> Prepared<'p> {
     ) -> std::result::Result<Self, PreparationError> {
         let interface =
             Interface::new(program, options.threads).map_err(PreparationError::Invalid)?;
+        Self::for_all(interface, options)
+    }
+
+    /// Every function and all data of a verified program.
+    pub fn for_all(
+        interface: Interface<'p>,
+        options: &'p Options,
+    ) -> std::result::Result<Self, PreparationError> {
         Self::prepare(interface, options, None)
     }
 

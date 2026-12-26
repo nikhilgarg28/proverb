@@ -1184,8 +1184,8 @@ impl Types<'_> {
             t::Ty::Adt { path, .. }
                 if {
                     let p = self.d.path_of(*path);
-                    self.env.adts.0.iter().any(|d| d.name == p)
-                        || self.env.adts.1.iter().any(|d| d.name == p)
+                    declared(&self.env.adts.0, p).is_some()
+                        || declared(&self.env.adts.1, p).is_some()
                 } =>
             {
                 Sort::Other(ty)
@@ -1320,8 +1320,8 @@ impl Types<'_> {
                     && !self.env.bound.contains_key(self.d.path_of(*path))
                     && {
                         let p = self.d.path_of(*path);
-                        self.env.adts.0.iter().any(|d| d.name == p)
-                            || self.env.adts.1.iter().any(|d| d.name == p)
+                        declared(&self.env.adts.0, p).is_some()
+                            || declared(&self.env.adts.1, p).is_some()
                     } =>
             {
                 self.snapshot_type(node, ty)
@@ -6542,7 +6542,7 @@ impl Types<'_> {
             .map(|d| &d.type_params)
             .or_else(|| Some(&enums.iter().find(|d| d.name == name)?.type_params))?;
         let terms = self.parameter_terms(params, &shapes, given);
-        let names = params.iter().map(|q| q.name.clone());
+        let names = params.iter().map(|q| q.name.to_string());
         Some(ParamsAt {
             name: name.to_string(),
             shapes: names.zip(shapes).collect(),
@@ -6563,7 +6563,7 @@ impl Types<'_> {
                 let found = of.terms.iter().find(|(x, _)| *x == reader)?;
                 Some(OwnPart::Reader(found.1.clone()))
             }
-            c::Ty::Named { name, .. } if self.env.own_models.contains_key(name) => {
+            c::Ty::Named { name, .. } if self.env.own_models.contains_key(name.as_str()) => {
                 let f = self.own_reader(node, &of.name, u, &sub, &of.terms)?;
                 Some(OwnPart::Reader(f))
             }
@@ -6703,7 +6703,7 @@ impl Types<'_> {
         let mut terms: Vec<(String, c::TmTree)> = params
             .iter()
             .zip(args)
-            .map(|(q, a)| (q.name.clone(), shape_type(a.clone())))
+            .map(|(q, a)| (q.name.to_string(), shape_type(a.clone())))
             .collect();
         for (q, arg) in params.iter().zip(models) {
             terms.extend(
@@ -6904,7 +6904,7 @@ impl Types<'_> {
                         continue;
                     }
                     if n == super::RECEIVER_SNAPSHOT {
-                        uses.insert(q.name.clone());
+                        uses.insert(q.name.to_string());
                         continue;
                     }
                     let x = k::assoc_name(&q.name, &slot, n);
@@ -6921,7 +6921,7 @@ impl Types<'_> {
                             r#trait, name: n, ..
                         } => {
                             uses.insert(match n == super::RECEIVER_SNAPSHOT {
-                                true => q.name.clone(),
+                                true => q.name.to_string(),
                                 false => k::model_name(&k::assoc_name(&q.name, r#trait, n)),
                             });
                         }
@@ -6981,7 +6981,9 @@ impl Types<'_> {
             c::Ty::Float { width } => scalar(t_::int_ty(*width, false)),
             c::Ty::Param { name } => match sub.iter().find(|(p, _)| p == name) {
                 Some((_, s)) => Ok((*s).clone()),
-                None => scalar(c::TmTree::Var { x: name.clone() }),
+                None => scalar(c::TmTree::Var {
+                    x: name.to_string(),
+                }),
             },
             c::Ty::Ptr { .. } => scalar(t_::c("Ptr", &[])),
             c::Ty::Tuple { elems, .. } => {
@@ -7102,18 +7104,18 @@ impl Types<'_> {
                     .collect::<R<Vec<_>>>()?;
                 Some(shape_type(t_::positional("()", parts)))
             }
-            c::Ty::Named { name, .. } if self.env.awaited.contains(name) => {
+            c::Ty::Named { name, .. } if self.env.awaited.contains(name.as_str()) => {
                 return unsupported(node, "a type before its model is made");
             }
             c::Ty::Named { name, args, .. } => {
-                if let Some(own) = self.env.own_models.get(name) {
-                    let Some(d) = self.env.adts.0.iter().find(|d| d.name == *name) else {
+                if let Some(own) = self.env.own_models.get(name.as_str()) {
+                    let Some(d) = declared(&self.env.adts.0, name) else {
                         return unsupported(node, "a struct's own model before its declaration");
                     };
                     let mut sigma = vec![];
                     for (q, a) in d.type_params.iter().zip(args) {
                         let snapshot = self.core_shape(node, owner, a, sub, terms)?;
-                        sigma.push((q.name.clone(), shape_type(snapshot)));
+                        sigma.push((q.name.to_string(), shape_type(snapshot)));
                         if q.r#const {
                             continue;
                         }
@@ -7122,7 +7124,7 @@ impl Types<'_> {
                     }
                     return Ok(Some(own.ty.subst(&sigma)));
                 }
-                let Some(adt) = self.env.models.get(name) else {
+                let Some(adt) = self.env.models.get(name.as_str()) else {
                     return Ok(None);
                 };
                 let mut params = vec![];
@@ -7239,7 +7241,7 @@ impl Types<'_> {
         let c::Ty::Named { name, args, .. } = u else {
             return None;
         };
-        let own = self.env.own_models.get(name)?;
+        let own = self.env.own_models.get(name.as_str())?;
         let shapes = args
             .iter()
             .map(|a| self.core_shape(node, owner, a, sub, terms))
@@ -7320,7 +7322,7 @@ impl Types<'_> {
                     s: s.clone(),
                 })
             }
-            c::Ty::Named { name, .. } if self.env.own_models.contains_key(name) => {
+            c::Ty::Named { name, .. } if self.env.own_models.contains_key(name.as_str()) => {
                 let f = self.own_reader(node, owner, u, sub, terms)?;
                 Some(t_::app(f, at))
             }
@@ -12382,7 +12384,9 @@ impl Types<'_> {
         let target = || Box::new(c::Ty::Never);
         Ok(match self.d.ty(a) {
             t::Ty::Param(n) if self.logic_generic(n) => LOGICAL,
-            t::Ty::Param(n) => c::Ty::Param { name: n.clone() },
+            t::Ty::Param(n) => c::Ty::Param {
+                name: n.clone().into(),
+            },
             t::Ty::Assoc { r#trait, .. } if self.d.path_of(*r#trait) == super::MODEL => LOGICAL,
             t::Ty::Assoc {
                 r#trait,
@@ -12403,14 +12407,14 @@ impl Types<'_> {
                 let slot = k::slot_trait(tr, self.bound_index(node, p, tr, &args[1..])?);
                 let name = k::assoc_name(p, &slot, name);
                 if indices.is_empty() {
-                    return Ok(c::Ty::Param { name });
+                    return Ok(c::Ty::Param { name: name.into() });
                 }
                 let at = self.index_tms(node, indices)?;
                 let layout = t_::apps(t_::var(&k::layout_name(&name)), at);
                 let mut indexed = indexed.borrow_mut();
                 let name = format!("{name}#{}", indexed.len());
                 indexed.push((name.clone(), layout));
-                c::Ty::Param { name }
+                c::Ty::Param { name: name.into() }
             }
             t::Ty::Int(i) => {
                 let (width, signed) = self.int(*i);
@@ -12441,8 +12445,8 @@ impl Types<'_> {
             }
             t::Ty::Adt { path, args, .. } => c::Ty::Named {
                 name: self.runtime_name(node, *path, args)?,
-                args: all(args)?,
-                indices: vec![],
+                args: all(args)?.into(),
+                indices: vec![].into(),
                 // no layout depends on what meets a bound
                 evidence: Default::default(),
             },
@@ -12477,7 +12481,9 @@ impl Types<'_> {
 pub(super) fn core_len(len: &t::LenKey) -> c::Len {
     match len {
         t::LenKey::Lit(n) => c::Len::Lit { n: *n },
-        t::LenKey::Param(x) => c::Len::Param { name: x.clone() },
+        t::LenKey::Param(x) => c::Len::Param {
+            name: x.clone().into(),
+        },
     }
 }
 

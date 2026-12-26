@@ -11,10 +11,9 @@
 use proverb_core::chapter13::kernel::TypesOnly;
 use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::terms::{Terms, View};
-use proverb_core::chapter13::{self as c, Len, LogicalTy, Ty, TyParam};
-use proverb_core::intern::{Interned, Interner, Name};
+use proverb_core::chapter13::{self as c, Len, List, LogicalTy, Ty, TyParam};
+use proverb_core::intern::{FxSet, Interned, Interner, Name};
 use std::borrow::Cow;
-use std::collections::HashSet;
 use std::fmt;
 use std::ops::Deref;
 
@@ -441,7 +440,7 @@ impl fmt::Display for RTy {
 }
 
 /// The type parameters of the item being lowered, bound to closed types.
-pub(crate) type Subst = Vec<(String, Ty)>;
+pub(crate) type Subst = Vec<(Name, Ty)>;
 
 pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
     if params.len() != args.len() {
@@ -449,14 +448,42 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
     }
     Ok(params
         .iter()
-        .map(|p| p.name.clone())
+        .map(|p| p.name)
         .zip(args.iter().cloned())
         .collect())
 }
 
 /// The evidence for the bounds of each type parameter of the item being
 /// lowered, at the type [`Subst`] gives it (`core.check.evidence`).
-pub(crate) type EvSubst = Vec<(String, Vec<c::Ev>)>;
+pub(crate) type EvSubst = Vec<(c::Name, Vec<c::Ev>)>;
+
+/// Whether a type has no part that replacing type parameters or normalizing
+/// can change: a parameter, an associated type or a trait value type.
+fn concrete(t: &Ty) -> bool {
+    match t {
+        Ty::Int { .. } | Ty::Bool | Ty::Char | Ty::Float { .. } | Ty::Str | Ty::Never => true,
+        Ty::Ptr { target: t } | Ty::Slice { elem: t } => concrete(t),
+        Ty::Array { elem, len } => len.param().is_none() && concrete(elem),
+        Ty::Tuple { elems, .. } => elems.iter().all(concrete),
+        Ty::Named { args, evidence, .. } => {
+            args.iter().all(concrete) && evidence.0.iter().all(concrete_evidence)
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            params.iter().all(concrete) && concrete(ret)
+        }
+        Ty::Const { arg } => arg.param().is_none(),
+        Ty::Assoc { .. } | Ty::Param { .. } | Ty::Logical { .. } | Ty::Any { .. } => false,
+    }
+}
+
+fn concrete_evidence(e: &c::Ev) -> bool {
+    match e {
+        c::Ev::Impl { types, reqs, .. } => {
+            types.iter().all(concrete) && reqs.iter().all(concrete_evidence)
+        }
+        c::Ev::Bound { .. } => false,
+    }
+}
 
 impl<'p> Cx<'p> {
     /// `t` with the type parameters of `s` replaced and every associated type
@@ -468,6 +495,10 @@ impl<'p> Cx<'p> {
     /// [`Cx::close`] under the type parameters `scope`, whose bounds may
     /// fix their associated types.
     pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
+        if concrete(t) {
+            debug_assert!(c::exactly(|| *t == self.norm(&t.subst_types(s), scope, &[])));
+            return t.clone();
+        }
         self.norm(&t.subst_types(s), scope, &[])
     }
 
@@ -487,6 +518,12 @@ impl<'p> Cx<'p> {
         params: &[c::TyParam],
         scope: &[c::TyParam],
     ) -> Ty {
+        if concrete(t) {
+            debug_assert!(c::exactly(|| {
+                *t == self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
+            }));
+            return t.clone();
+        }
         self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
     }
 
@@ -526,7 +563,7 @@ impl<'p> Cx<'p> {
                 indices,
                 reqs,
             } => Some(c::Ev::Impl {
-                name: name.clone(),
+                name: *name,
                 types: types
                     .iter()
                     .map(|t| self.close_ev(t, s, evs, params, &[]))
@@ -535,7 +572,8 @@ impl<'p> Cx<'p> {
                 reqs: reqs
                     .iter()
                     .map(|r| self.subst_ev(s, evs, params, r))
-                    .collect::<Option<Vec<_>>>()?,
+                    .collect::<Option<Vec<_>>>()?
+                    .into(),
             }),
             c::Ev::Bound {
                 recv: Ty::Param { name: a },
@@ -588,10 +626,10 @@ impl<'p> Cx<'p> {
                     .find_map(|e| {
                         let (m, si, _) = self.named_impl(e)?;
                         let b = c::Bound {
-                            r#trait: m.r#trait.clone(),
+                            r#trait: m.r#trait.clone().into(),
                             args: m.args.iter().map(|u| u.subst_types(&si)).collect(),
-                            indices: vec![],
-                            bindings: vec![],
+                            indices: List::new(),
+                            bindings: List::new(),
                         };
                         let mut at =
                             |_: &mut _, c: &c::Bound| c.r#trait == *j && c.args[..] == js[..];
@@ -628,7 +666,7 @@ impl<'p> Cx<'p> {
         let s = m
             .type_params
             .iter()
-            .map(|q| q.name.clone())
+            .map(|q| q.name)
             .zip(types.iter().cloned())
             .collect();
         let evs = c::kernel::evidence_for(&m.type_params, reqs);
@@ -663,9 +701,7 @@ impl<'p> Cx<'p> {
     /// evidence for its declared bounds: along the first path of
     /// supertraits to it (Erase.lean `broughtEv`).
     pub(crate) fn brought_ev(&self, p: &c::TyParam, es: &[c::Ev], b: &c::Bound) -> Option<c::Ev> {
-        let me = Ty::Param {
-            name: p.name.clone(),
-        };
+        let me = Ty::Param { name: p.name };
         let at = |_: &mut _, c: &c::Bound| {
             c.r#trait == b.r#trait && super::own_bound(self, c, &[]).args == b.args
         };
@@ -701,7 +737,7 @@ impl<'p> Cx<'p> {
                 elem: Box::new(self.norm(elem, scope, seen)),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(elems),
+                elems: all(elems).into(),
                 proofs: proofs.clone(),
             },
             Ty::Named {
@@ -710,18 +746,18 @@ impl<'p> Cx<'p> {
                 indices,
                 evidence,
             } => Ty::Named {
-                name: name.clone(),
-                args: all(args),
+                name: *name,
+                args: all(args).into(),
                 indices: indices.clone(),
                 evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
-                params: all(params),
+                params: all(params).into(),
                 ret: Box::new(self.norm(ret, scope, seen)),
             },
             Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(params),
+                params: all(params).into(),
                 ret: Box::new(self.norm(ret, scope, seen)),
             },
             Ty::Assoc {
@@ -733,9 +769,9 @@ impl<'p> Cx<'p> {
             } => {
                 let ts = all(args);
                 let kept = Ty::Assoc {
-                    r#trait: r#trait.clone(),
-                    name: name.clone(),
-                    args: ts.clone(),
+                    r#trait: *r#trait,
+                    name: *name,
+                    args: ts.clone().into(),
                     indices: indices.clone(),
                     evidence: evidence.clone(),
                 };
@@ -973,7 +1009,7 @@ impl<'p> Cx<'p> {
         let may = |u: &Ty| {
             matches!(u, Ty::Assoc { .. })
                 || matches!(u, Ty::Named { name, .. }
-                    if self.may_misalign().contains(name.as_str()))
+                    if self.may_misalign().contains(name))
         };
         if !any_component(t, &may) {
             return false;
@@ -1013,32 +1049,32 @@ impl<'p> Cx<'p> {
     /// arguments, whatever those are: a struct aligned to a parameter or to
     /// no alignment, and all that name one. Most functions name none, so
     /// their types are not expanded.
-    fn may_misalign(&self) -> &HashSet<&'p str> {
+    fn may_misalign(&self) -> &FxSet<Name> {
         self.may_misalign.get_or_init(|| {
-            let mut found: HashSet<&'p str> = (self.p.structs.iter())
+            let mut found: FxSet<Name> = (self.p.structs.iter())
                 .filter(|d| match d.align {
                     Some(Len::Lit { n }) => proverb_target::alignment(n).is_none(),
                     Some(Len::Param { .. }) => true,
                     None => false,
                 })
-                .map(|d| d.name.as_str())
+                .map(|d| Name::from(&d.name))
                 .collect();
             let mut before = 0;
             while before != found.len() {
                 before = found.len();
                 let names = |t: &Ty| {
                     any_component(t, &|u| match u {
-                        Ty::Named { name, .. } => found.contains(name.as_str()),
+                        Ty::Named { name, .. } => found.contains(name),
                         Ty::Assoc { .. } => true,
                         _ => false,
                     })
                 };
                 let structs = (self.p.structs.iter())
                     .filter(|d| d.fields.iter().any(|(_, t)| names(t)))
-                    .map(|d| d.name.as_str());
+                    .map(|d| Name::from(&d.name));
                 let enums = (self.p.enums.iter())
                     .filter(|d| d.variants.iter().any(|(_, ts)| ts.iter().any(names)))
-                    .map(|d| d.name.as_str());
+                    .map(|d| Name::from(&d.name));
                 let more: Vec<_> = structs.chain(enums).collect();
                 found.extend(more);
             }

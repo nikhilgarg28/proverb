@@ -114,6 +114,7 @@ impl Canon<'_> {
         Ok(match *o {
             Operand::Read(ref p) => tagged("read", self.place(p)?),
             Operand::Function(f) => tagged("function", json!(self.p.functions[f].name)),
+            Operand::Address(s) => tagged("address", json!(self.p.statics[s].name)),
             Operand::U32(n) => tagged("u32", json!(n)),
             Operand::Integer {
                 bits,

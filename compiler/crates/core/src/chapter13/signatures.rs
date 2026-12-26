@@ -471,8 +471,8 @@ mod tests {
             "f".into(),
             signature(Ty::Named {
                 name: "T".into(),
-                args: vec![],
-                indices: vec![term],
+                args: crate::chapter13::List::new(),
+                indices: [term].into(),
                 evidence: Default::default(),
             }),
         )]

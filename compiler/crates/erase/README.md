@@ -76,9 +76,6 @@ shared bodies, thunks and cleanup routines even if their display names
 coincide. A specialized function and its adapter implement one symbol.
 Thunks use trait and method names, the runtime receiver and the exact
 type arguments used in dispatch, even if an argument itself erases. A key alone gives no assurance that the defining inputs match.
-For priority requests, `InstanceKey::scheduling_key` groups specializations
-and adapters with the originating declaration. Thunks and cleanup routines
-use their generated symbols directly.
 
 The local function's types, constructor indices, calls and static operands
 address its own tables. A data slot describes a named static, member table
@@ -113,6 +110,16 @@ and record drop glue. Reading a table does not lower the functions it
 names. The batch collector consumes the same initializers and relocates
 them into its single data address space. Exact bounds distinguish member
 tables even when their rendered names coincide.
+
+A driver asks for table entries only for members that some body calls
+through a table (`Entries::Called`). A shared body calls a member directly,
+without the table, when the trait has a default for it, no implementation in
+the program names another function, and the default's shared body can be
+given every table it asks for. `std` has many such defaults on iterators.
+Without this rule each iterator type of the program gets its own adapter for
+each of them. A session records which defaults a body asked about. It lowers
+the body again when an implementation starts or stops overriding one, or
+when an edit changes whether the default can be shared.
 
 ### Trait values
 

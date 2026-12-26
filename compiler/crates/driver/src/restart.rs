@@ -847,7 +847,7 @@ mod tests {
         let key = [1; 32];
         let mut parts = archive::pack(key, record, [0; 32]);
         let head = parts.pop()?.1;
-        let input = Archive::open(key, &head, None, None, move |id| {
+        let input = Archive::open(key, &head, None, move |id| {
             parts
                 .iter()
                 .find(|(k, _)| *k == id)
@@ -912,7 +912,7 @@ mod tests {
         let key = [7; 32];
         let mut parts = archive::pack(key, &data, [0; 32]);
         let head = parts.pop().unwrap().1;
-        let archive = Archive::open(key, &head, None, None, move |id| {
+        let archive = Archive::open(key, &head, None, move |id| {
             parts
                 .iter()
                 .find(|(k, _)| *k == id)
@@ -943,7 +943,7 @@ mod tests {
         let key = [3; 32];
         let mut parts = archive::pack(key, &builder.record(&[], None, true).unwrap(), [0; 32]);
         let head = parts.pop().unwrap().1;
-        let archive = Archive::open(key, &head, None, None, move |id| {
+        let archive = Archive::open(key, &head, None, move |id| {
             parts
                 .iter()
                 .find(|(k, _)| *k == id)

@@ -3,7 +3,7 @@
 use super::Follow;
 use super::types::{Head, Id, List, NONE, Sym, Types};
 use crate::chapter13::{
-    self as c, AnyBinder, Callee, Intrinsic, Len, Operand, RVal, Stmt, Ty, TyParam, erase,
+    self as c, AnyBinder, Callee, Intrinsic, Len, Name, Operand, RVal, Stmt, Ty, TyParam, erase,
 };
 use crate::intern::FxSet;
 use std::sync::Arc;
@@ -127,11 +127,11 @@ impl<'a> Names<'a> {
 
 /// The type parameters that a trait's members are written over.
 fn lead(t: &c::TraitDecl) -> impl Iterator<Item = &str> {
-    std::iter::once("Self").chain(t.params.iter().map(String::as_str))
+    std::iter::once("Self").chain(t.params.iter().map(|x| &**x))
 }
 
 impl<'p> Follow<'p> {
-    fn list(&mut self, ts: &'p [Ty], names: &Names<'_>) -> List {
+    fn list(&mut self, ts: &[Ty], names: &Names<'_>) -> List {
         let ts: Vec<Id> = ts.iter().map(|t| self.ty(t, names)).collect();
         self.kept.types.list(&ts)
     }
@@ -149,7 +149,7 @@ impl<'p> Follow<'p> {
         self.kept.types.leaf(head)
     }
 
-    fn ty(&mut self, t: &'p Ty, names: &Names<'_>) -> Id {
+    fn ty(&mut self, t: &Ty, names: &Names<'_>) -> Id {
         let types = &mut self.kept.types;
         let leaf = |types: &mut Types, name: &str| {
             let s = types.sym(name);
@@ -237,14 +237,14 @@ impl<'p> Follow<'p> {
         self.kept.types.make(head, parts)
     }
 
-    fn signature(&mut self, params: &'p [Ty], ret: &'p Ty, names: &Names<'_>) -> List {
+    fn signature(&mut self, params: &[Ty], ret: &Ty, names: &Names<'_>) -> List {
         let mut parts: Vec<Id> = params.iter().map(|t| self.ty(t, names)).collect();
         parts.push(self.ty(ret, names));
         self.kept.types.list(&parts)
     }
 
     /// The form of a trait value type, without the types it mentions.
-    fn binders(&mut self, binders: &'p [AnyBinder], logicals: usize) -> Sym {
+    fn binders(&mut self, binders: &[AnyBinder], logicals: usize) -> Sym {
         let types = &mut self.kept.types;
         let form = Binders(
             binders
@@ -260,7 +260,7 @@ impl<'p> Follow<'p> {
         s
     }
 
-    fn bound(&mut self, b: &'p c::Bound, names: &Names<'_>) -> Bound {
+    fn bound(&mut self, b: &c::Bound, names: &Names<'_>) -> Bound {
         let args = self.list(&b.args, names);
         let fixed = b
             .bindings
@@ -274,7 +274,7 @@ impl<'p> Follow<'p> {
         }
     }
 
-    fn params(&mut self, params: &'p [TyParam], names: &Names<'_>) -> Params {
+    fn params(&mut self, params: &[TyParam], names: &Names<'_>) -> Params {
         params
             .iter()
             .map(|p| Param {
@@ -286,18 +286,18 @@ impl<'p> Follow<'p> {
             .collect()
     }
 
-    pub(super) fn function_params(&mut self, sig: &'p c::FnSig) -> Params {
+    pub(super) fn function_params(&mut self, sig: &c::FnSig) -> Params {
         self.params(&sig.type_params, &Names::of(&sig.type_params))
     }
 
     /// What the body number `at`, of `name`, asks for, whether or not it can
     /// run.
-    pub(super) fn body(&mut self, name: &str, params: &'p [TyParam], at: usize) -> Body {
-        let p = self.p;
+    pub(super) fn body(&mut self, name: &str, params: &[TyParam], at: usize) -> Body {
+        let uses = self.p.bodies.uses(at);
         let mut names = Names::of(params);
         let mut out = Body::default();
         let mut seen: FxSet<Need> = FxSet::default();
-        p.bodies.asks(at, |ask| match ask {
+        uses.asks(|ask| match ask {
             Ask::Opens { ty, types } => {
                 let ty = self.ty(ty, &names);
                 let unknown = types
@@ -324,8 +324,8 @@ impl<'p> Follow<'p> {
     /// Where the body `body` first asks for its need number `at`.
     pub(super) fn place_of(
         &mut self,
-        params: &'p [TyParam],
-        body: &'p Stmt,
+        params: &[TyParam],
+        body: &Stmt,
         at: usize,
     ) -> Option<Vec<u32>> {
         let mut names = Names::of(params);
@@ -346,7 +346,7 @@ impl<'p> Follow<'p> {
         found
     }
 
-    fn need(&mut self, ask: InstanceUse<'p>, names: &Names<'_>) -> Option<Need> {
+    fn need(&mut self, ask: InstanceUse<'_>, names: &Names<'_>) -> Option<Need> {
         Some(match ask {
             InstanceUse::Call(target) => {
                 let types = &target.types;
@@ -379,7 +379,7 @@ impl<'p> Follow<'p> {
         })
     }
 
-    pub(super) fn read_trait(&mut self, t: &'p c::TraitDecl) -> Trait {
+    pub(super) fn read_trait(&mut self, t: &c::TraitDecl) -> Trait {
         let names = Names(lead(t).collect());
         let own: Vec<Id> = (0..names.0.len() as u32)
             .map(|i| self.kept.types.leaf(Head::Param(i)))
@@ -438,7 +438,7 @@ impl<'p> Follow<'p> {
             .iter()
             .map(|(n, b)| (self.kept.types.sym(n), self.bound(b, &names)))
             .collect();
-        let mut all = |ns: &[String]| ns.iter().map(|n| self.kept.types.sym(n)).collect();
+        let mut all = |ns: &[Name]| ns.iter().map(|n| self.kept.types.sym(n)).collect();
         Trait {
             brings,
             params: t.params.len(),
@@ -452,7 +452,7 @@ impl<'p> Follow<'p> {
     }
 
     /// Each member with its function, if a program runs that as one.
-    fn named(&mut self, members: &[(String, String)]) -> Vec<(Sym, Option<FnId>)> {
+    fn named(&mut self, members: &[(Name, Name)]) -> Vec<(Sym, Option<FnId>)> {
         members
             .iter()
             .map(|(m, g)| {
@@ -466,11 +466,11 @@ impl<'p> Follow<'p> {
     }
 
     /// The type `t` of a declaration with the type parameters `params`.
-    pub(super) fn over(&mut self, t: &'p Ty, params: &'p [TyParam]) -> Id {
+    pub(super) fn over(&mut self, t: &Ty, params: &[TyParam]) -> Id {
         self.ty(t, &Names::of(params))
     }
 
-    pub(super) fn read_implementation(&mut self, i: &'p c::Impl) -> Implementation {
+    pub(super) fn read_implementation(&mut self, i: &c::Impl) -> Implementation {
         let names = Names::of(&i.type_params);
         let head: Vec<Id> = std::iter::once(&i.ty)
             .chain(&i.args)
@@ -567,7 +567,7 @@ impl<'p> Follow<'p> {
             }
         };
         let names = Names::of(params);
-        let mut field = |f: &mut Self, t: &'p Ty| {
+        let mut field = |f: &mut Self, t: &Ty| {
             let t = f.ty(t, &names);
             if !out.fields.contains(&t) {
                 out.fields.push(t);

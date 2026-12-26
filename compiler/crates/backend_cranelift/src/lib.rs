@@ -15,8 +15,8 @@ use cranelift_module::{
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use layout::Layout;
-use proverb_codegen::{Binding, Options, Prepared, Result};
-use proverb_erase::{Linkage, Program, Type, TypeId, map_items};
+use proverb_codegen::{Binding, Options, Prepared, Reference, Result};
+use proverb_erase::{Linkage, Program, Stmt, Type, TypeId, map_items};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -87,19 +87,18 @@ struct Job {
     decl: Decl,
     kind: Kind,
 }
-struct Imports {
-    fputs: Decl,
-    malloc: Decl,
-    aligned_alloc: Decl,
-    free: Decl,
-    external: BTreeMap<usize, Decl>,
-}
 struct Shared<'a> {
     p: &'a Program,
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     functions: &'a Declared<Decl>,
-    imports: Option<&'a Imports>,
+    /// The C function that each function without a body calls, if any.
+    imports: &'a HashMap<usize, Decl>,
+    /// Of the C library, where a body here takes or returns system memory.
+    aligned_alloc: Option<Decl>,
+    free: Option<Decl>,
+    /// Writes a message to `stderr`. A unit reports it to its host instead.
+    fputs: Option<Decl>,
     abort: Decl,
     wide_div_rem: Option<[Decl; 4]>,
     messages: &'a [(DataId, usize)],
@@ -424,7 +423,7 @@ impl UnitBackend {
 /// Plain imports can wait until first link to allocate their payload.
 pub fn check_image_data(
     data: &proverb_codegen::ImageData,
-    relocate: impl FnMut(u32, usize) -> Result<()>,
+    relocate: impl FnMut(u32, Reference) -> Result<()>,
 ) -> Result<()> {
     write_static(
         data.program(),
@@ -450,7 +449,7 @@ fn static_bytes<'a>(
     p: &Program,
     s: &proverb_erase::Static,
     lookup: impl Fn(TypeId) -> Option<&'a Layout>,
-    relocate: impl FnMut(u32, usize) -> Result<()>,
+    relocate: impl FnMut(u32, Reference) -> Result<()>,
 ) -> Result<Vec<u8>> {
     let size = lookup(s.ty).ok_or("missing native static layout")?.size;
     let mut bytes = vec![0; size as usize];
@@ -464,7 +463,7 @@ fn write_static<'a>(
     p: &Program,
     s: &proverb_erase::Static,
     lookup: impl Fn(TypeId) -> Option<&'a Layout>,
-    mut relocate: impl FnMut(u32, usize) -> Result<()>,
+    mut relocate: impl FnMut(u32, Reference) -> Result<()>,
     mut write: impl FnMut(usize, &[u8]),
 ) -> Result<()> {
     let layout_of = |ty| lookup(ty).ok_or("missing native static layout");
@@ -485,8 +484,14 @@ fn write_static<'a>(
         {
             return Err("native static word exceeds its layout".into());
         }
-        if let proverb_erase::Operand::Function(callee) = value {
-            return relocate(offset, *callee);
+        match value {
+            proverb_erase::Operand::Function(id) => {
+                return relocate(offset, Reference::Function(*id));
+            }
+            proverb_erase::Operand::Address(id) => {
+                return relocate(offset, Reference::Static(*id));
+            }
+            _ => {}
         }
         let bits = match value {
             proverb_erase::Operand::U32(n) => u128::from(*n),
@@ -526,10 +531,16 @@ fn emit_input(
         return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
     }
     let started = Instant::now();
-    let local_options = Options::default();
+    let mut local_options = Options::default();
     let (p, options, prepared, lazy) = match input {
         Input::Aot(a) => (a.program(), a.options(), Some(a), None),
-        Input::Unit(u, names, report) => (u.program(), &local_options, None, Some((names, report))),
+        Input::Unit(u, names, report) => {
+            if let Some(binding) = u.binding() {
+                let name = u.program().functions[0].name.clone();
+                local_options.bindings.insert(name, binding.clone());
+            }
+            (u.program(), &local_options, None, Some((names, report)))
+        }
     };
     if p.target
         .is_some_and(|t| t != proverb_target::Target::host())
@@ -677,7 +688,11 @@ fn emit_input(
             kind: Kind::Report(0),
         });
     }
-    let mut imported = |name: &str, args: &[ir::Type], result: Option<ir::Type>| -> Result<Decl> {
+    let imported = |module: &mut ObjectModule,
+                    name: &str,
+                    args: &[ir::Type],
+                    result: Option<ir::Type>|
+     -> Result<Decl> {
         let mut sig = module.make_signature();
         sig.params
             .extend(args.iter().copied().map(ir::AbiParam::new));
@@ -688,49 +703,69 @@ fn emit_input(
             result: result.map_or(abi::Pass::Void, abi::Pass::Scalar),
             sret: false,
         };
-        declare(&mut module, name, abi, NativeLinkage::Import)
+        declare(module, name, abi, NativeLinkage::Import)
     };
     use ir::types::{I32, I64, I128};
     let abort = if prepared.is_some() {
-        imported("abort", &[], None)?
+        imported(&mut module, "abort", &[], None)?
     } else {
-        imported("jitter_abort", &[I64], None)?
+        imported(&mut module, "jitter_abort", &[I64], None)?
     };
     let wide_div_rem = if whole.wide {
         Some([
-            imported("__udivti3", &[I128, I128], Some(I128))?,
-            imported("__divti3", &[I128, I128], Some(I128))?,
-            imported("__umodti3", &[I128, I128], Some(I128))?,
-            imported("__modti3", &[I128, I128], Some(I128))?,
+            imported(&mut module, "__udivti3", &[I128, I128], Some(I128))?,
+            imported(&mut module, "__divti3", &[I128, I128], Some(I128))?,
+            imported(&mut module, "__umodti3", &[I128, I128], Some(I128))?,
+            imported(&mut module, "__modti3", &[I128, I128], Some(I128))?,
         ])
     } else {
         None
     };
-    let (imports, stderr, messages) = if prepared.is_some() {
-        let mut imports = Imports {
-            fputs: imported("fputs", &[I64, I64], Some(I32))?,
-            malloc: imported("malloc", &[I64], Some(I64))?,
-            free: imported("free", &[I64], None)?,
-            aligned_alloc: imported("aligned_alloc", &[I64, I64], Some(I64))?,
-            external: BTreeMap::new(),
-        };
-        for &id in &function_ids {
-            let f = &p.functions[id];
-            if defines(id)
-                && f.body.is_none()
-                && let Some(Binding::External(name)) = options.bindings.get(&f.name)
-            {
-                imports.external.insert(
-                    id,
-                    declare(
-                        &mut module,
-                        name,
-                        Abi::c(p, f, layouts)?,
-                        NativeLinkage::Import,
-                    )?,
-                );
-            }
+    let fputs = match prepared {
+        Some(_) => Some(imported(&mut module, "fputs", &[I64, I64], Some(I32))?),
+        None => None,
+    };
+    let bodies = || (function_ids.iter()).filter(|&&id| defines(id));
+    let statements = || bodies().flat_map(|&id| &p.functions[id].statements);
+    let allocates = |s: &Stmt| matches!(s, Stmt::Assign(_, proverb_erase::Value::TryAlloc(..)));
+    let aligned_alloc = match statements().any(allocates) {
+        true => Some(imported(
+            &mut module,
+            "aligned_alloc",
+            &[I64, I64],
+            Some(I64),
+        )?),
+        false => None,
+    };
+    let free = match statements().any(|s| matches!(s, Stmt::Free(_))) {
+        true => Some(imported(&mut module, "free", &[I64], None)?),
+        false => None,
+    };
+    let mut imports = HashMap::new();
+    for &id in &function_ids {
+        let f = &p.functions[id];
+        if !defines(id) || f.body.is_some() {
+            continue;
         }
+        let decl = match &options.bindings[&f.name] {
+            Binding::AllocU32 => imported(&mut module, "malloc", &[I64], Some(I64))?,
+            Binding::AlignedAlloc => {
+                imported(&mut module, "aligned_alloc", &[I64, I64], Some(I64))?
+            }
+            Binding::Free => imported(&mut module, "free", &[I64], None)?,
+            Binding::InitU32 | Binding::ReadU32 | Binding::TakeU32 => continue,
+            Binding::External(name) => {
+                let name = match lazy {
+                    Some(_) => format!("jitter_outside_{name}"),
+                    None => name.clone(),
+                };
+                let abi = Abi::c(p, f, layouts)?;
+                declare(&mut module, &name, abi, NativeLinkage::Import)?
+            }
+        };
+        imports.insert(id, decl);
+    }
+    let (stderr, messages) = if prepared.is_some() {
         let stderr = module
             .declare_data("stderr", NativeLinkage::Import, false, false)
             .map_err(|e| e.to_string())?;
@@ -750,9 +785,9 @@ fn emit_input(
             module.define_data(id, &data).map_err(|e| e.to_string())?;
             messages.push((id, message.len()));
         }
-        (Some(imports), Some(stderr), messages)
+        (Some(stderr), messages)
     } else {
-        (None, None, Vec::new())
+        (None, Vec::new())
     };
     let mut statics = Declared(Vec::with_capacity(static_ids.len()));
     for index in static_ids {
@@ -789,26 +824,42 @@ fn emit_input(
         }
         .map_err(|e| e.to_string())?;
         statics.0.push((index, (id, defines_statics)));
-        if !defines_statics {
+    }
+    // A static can hold the address of any other one.
+    for (index, (id, defined)) in &statics.0 {
+        if !defined {
             continue;
         }
+        let s = &p.statics[*index];
+        let layout = &layouts[s.ty.0];
         let mut data = DataDescription::new();
         let bytes = static_bytes(
             p,
             s,
             |ty| layouts.get(ty.0),
-            |at, callee| {
-                let decl = functions
-                    .get(callee)
-                    .ok_or("a static refers to a function that is not compiled")?;
-                let func = module.declare_func_in_data(decl.id, &mut data);
-                data.write_function_addr(at, func);
+            |at, address| {
+                match address {
+                    Reference::Function(callee) => {
+                        let decl = functions
+                            .get(callee)
+                            .ok_or("a static refers to a function that is not compiled")?;
+                        let func = module.declare_func_in_data(decl.id, &mut data);
+                        data.write_function_addr(at, func);
+                    }
+                    Reference::Static(other) => {
+                        let (id, _) = statics
+                            .get(other)
+                            .ok_or("a static refers to one without storage")?;
+                        let other = module.declare_data_in_data(*id, &mut data);
+                        data.write_data_addr(at, other, 0);
+                    }
+                }
                 Ok(())
             },
         )?;
         data.define(bytes.into_boxed_slice());
         data.set_align(u64::from(layout.align));
-        module.define_data(id, &data).map_err(|e| e.to_string())?;
+        module.define_data(*id, &data).map_err(|e| e.to_string())?;
     }
     // The slot stack (W5 of issues/witness-table-dictionaries.md): one region
     // for the program until the language has threads, its top an offset.
@@ -851,7 +902,10 @@ fn emit_input(
         type_ids: &whole.type_ids,
         layouts,
         functions: &functions,
-        imports: imports.as_ref(),
+        imports: &imports,
+        aligned_alloc,
+        free,
+        fputs,
         abort,
         wide_div_rem,
         messages: &messages,
