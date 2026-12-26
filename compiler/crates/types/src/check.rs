@@ -14,6 +14,7 @@ use crate::queries::ScopeEntry;
 mod by;
 pub(crate) mod chain;
 mod decided;
+pub(crate) mod deref;
 pub(crate) use decided::decider_site;
 mod patterns;
 pub(crate) mod props;
@@ -40,7 +41,10 @@ use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
 pub(crate) fn written_call_args(n: Node<'_>) -> Option<Node<'_>> {
     if n.kind() == K::MethodCall {
         n.child(K::GenericArgs)
-    } else if matches!(n.kind(), K::BinExpr | K::PrefixExpr | K::AssignExpr) {
+    } else if matches!(
+        n.kind(),
+        K::BinExpr | K::PrefixExpr | K::AssignExpr | K::DerefExpr
+    ) {
         None // An operand's type arguments belong to the operand.
     } else {
         n.children().find(|n| is_expr(n.kind())).and_then(|callee| {
@@ -319,7 +323,9 @@ pub(crate) fn block_tail(block: Node<'_>) -> Option<Node<'_>> {
 /// passed at an exit, not a call's own.
 pub(crate) fn is_entries_after_value(e: Node<'_>) -> bool {
     e.kind() == K::WithPerms
-        && first_expr(e).is_some_and(|v| !matches!(v.kind(), K::CallExpr | K::MethodCall))
+        && first_expr(e).is_some_and(|v| {
+            !matches!(v.kind(), K::CallExpr | K::MethodCall | K::DerefExpr)
+        })
 }
 
 /// What a body's check found.
@@ -718,6 +724,9 @@ struct Fcx<'c, 'r> {
     for_iterator: Option<Ty>,
     /// The place under assignment or an explicit exclusive loan.
     mutable_place: Option<u32>,
+    /// Each step to the value that another leads to, by the expression that
+    /// writes it or leaves it out (`ops.deref`).
+    steps: deref::Steps,
     /// Each selection of a field of a `Ref` or `RefMut`, with that struct:
     /// the place it names cannot change ([`Self::written_reference`]).
     reference_fields: Vec<(u32, ItemId)>,
@@ -1118,6 +1127,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             named_call: None,
             for_iterator: None,
             mutable_place: None,
+            steps: FastMap::default(),
             reference_fields: Vec::new(),
             exit_tails: Vec::new(),
             return_tails: Vec::new(),
@@ -2601,6 +2611,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
             d = self.int_help(d, n, from, to);
         }
+        if let Some(help) = self.suggest_steps(n, found, exp.ty) {
+            d = d.help(help);
+        }
         self.report(d);
     }
 
@@ -2643,6 +2656,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 | K::CallExpr
                 | K::MethodCall
                 | K::IndexExpr
+                | K::DerefExpr
                 | K::ParenExpr
                 | K::Lit
         );
@@ -5804,14 +5818,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(place) = first_expr(c) else {
                     return (self.error_ty(), self.error_ty());
                 };
-                if c.child(K::Mut).is_some() {
-                    self.require_mutable(place, "entered by `using &mut`");
-                }
                 place
             }
             _ => c,
         };
-        let ty = self.check(c, None);
+        let ty = self.check_place(c, None, written == Some(true));
+        if written == Some(true) {
+            self.require_mutable(c, "entered by `using &mut`");
+        }
         self.absorb(ty);
         self.settle_numbers(ty);
         let ty = self.zonk(ty);
@@ -6452,8 +6466,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.locals.get(&local.decl).map(|l| (local.decl, l))
     }
 
-    /// The fields a place selects from its root, outermost last; an index
-    /// selects an unknown part, so the path stops before it.
+    /// The fields a place selects from its root, outermost last; an index or
+    /// a step selects an unknown part, so the path stops before it.
     fn field_path(&self, mut e: Node<'r>) -> Vec<String> {
         let mut path = Vec::new();
         loop {
@@ -6466,8 +6480,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     {
                         path.push(tok.text(self.text).to_string());
                     }
+                    if self.steps.contains_key(&e.index()) {
+                        path.clear();
+                    }
                 }
-                K::IndexExpr => path.clear(),
+                K::IndexExpr | K::DerefExpr => path.clear(),
                 K::MethodCall if self.is_element(e) => path.clear(),
                 K::ParenExpr | K::WithPerms | K::ByExpr => {}
                 _ => break,
@@ -6486,10 +6503,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn place_base(&self, mut base: Node<'r>) -> Node<'r> {
-        while (matches!(
-            base.kind(),
-            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::WithPerms | K::ByExpr
-        ) || self.is_element(base))
+        while self.leads_through(base)
             && let Some(inner) = first_expr(base)
         {
             base = inner;
@@ -6513,9 +6527,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// place holds: `f(x)` in `f(x).lend()`, or the expression itself.
     fn temporary_root(&self, e: Node<'r>) -> Option<Node<'r>> {
         match e.kind() {
-            K::ParenExpr | K::WithPerms | K::ByExpr | K::FieldExpr | K::IndexExpr => {
-                self.temporary_root(first_expr(e)?)
-            }
+            K::ParenExpr
+            | K::WithPerms
+            | K::ByExpr
+            | K::FieldExpr
+            | K::IndexExpr
+            | K::DerefExpr => self.temporary_root(first_expr(e)?),
             _ if !self.is_place(e) => Some(e),
             K::MethodCall => self.temporary_root(first_expr(e)?),
             _ => None,
@@ -6527,6 +6544,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// or one this stage knows nothing of. What a method call selects is
     /// known once the expression is checked.
     fn is_place(&self, e: Node<'r>) -> bool {
+        // a step yields a place, also from a value (`ops.deref`)
+        if e.kind() != K::MethodCall && self.steps.contains_key(&e.index()) {
+            return true;
+        }
         match e.kind() {
             K::Lit => e.child(K::Str).is_some_and(|token| {
                 let text = token.text(self.text);
@@ -6534,13 +6555,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }),
             K::PathExpr => true,
             // a part of a value is a value (`values.place.fresh`)
-            K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
+            K::FieldExpr | K::IndexExpr | K::DerefExpr => {
+                first_expr(e).is_some_and(|i| self.is_place(i))
+            }
             // `e # (p)` is `e`, given what it needs
             K::ParenExpr | K::WithPerms => first_expr(e).is_some_and(|i| self.is_place(i)),
             // `(xs[i] by h)` is the place `xs[i]` (`ops.by.place`); after
             // another place, `by` is reported as owing nothing
             K::ByExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
-            K::PrefixExpr => e.child(K::Star).is_some(),
             K::CallExpr => {
                 self.called(e).is_none_or(|f| f.ret_mode != Mode::Val)
                     && self.selected_mode(e) != Some(Mode::Val)
@@ -6681,6 +6703,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// rooted in a local declared `mut`, or in a parameter or alias held
     /// by `&mut`.
     fn require_mutable(&mut self, e: Node<'r>, doing: &str) {
+        self.require_mutable_through(None, e, doing);
+    }
+
+    /// `own`: the call of a method that takes `&mut self` and leaves out a
+    /// step before its receiver `e` (`ops.deref.dot`).
+    fn require_mutable_through(&mut self, own: Option<Node<'r>>, e: Node<'r>, doing: &str) {
         let mut place = e;
         while matches!(place.kind(), K::ParenExpr | K::WithPerms | K::ByExpr)
             && let Some(inner) = first_expr(place)
@@ -6698,6 +6726,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let base = self.place_base(place);
         if self.written_static(base, doing) || self.written_reference(place, doing) {
+            return;
+        }
+        let steps: Vec<_> = own.into_iter().chain(self.steps_to(place)).collect();
+        if !self.change_steps(&steps, base, doing) {
             return;
         }
         if self.selected_mode(base) == Some(Mode::Shr) {
@@ -6785,7 +6817,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // individually, including each component of a tuple.
         let giving = result && n.kind() == K::WithPerms && self.return_tails.contains(&n.index());
         let outer_place = self.mutable_place;
-        if result && self.f.ret_mode == Mode::Mut && n.kind() == K::IndexExpr {
+        if result
+            && self.f.ret_mode == Mode::Mut
+            && matches!(n.kind(), K::IndexExpr | K::DerefExpr)
+        {
             self.mutable_place = Some(n.index());
         }
         let t = self.check_inner(n, exp);
@@ -6819,6 +6854,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     | K::ChainExpr
                     | K::PrefixExpr
                     | K::CastExpr
+                    | K::DerefExpr
             )
             && !matches!(self.kind(t), Kind::Error | Kind::Never)
         {
@@ -7260,7 +7296,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // A projection of an owned call result still points into the temporary.
         // Resolve the call before consulting the selected declaration's mode.
         let base = self.place_base(place);
-        if !self.is_place(base) {
+        if self.steps_to(place).is_empty() && !self.is_place(base) {
             self.report(
                 Diagnostic::new(
                     codes::NOT_A_PLACE,
@@ -7445,6 +7481,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::MethodCall => self.method_call(n),
             K::FieldExpr => self.field(n),
             K::IndexExpr => self.index(n),
+            K::DerefExpr => self.deref(n),
             K::BinExpr => self.binary(n),
             K::ChainExpr => self.chain(n),
             K::PrefixExpr => self.prefix(n),
@@ -9882,7 +9919,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let implementation = &self.cx.sigs.impls[owner.0 as usize];
         let substitutions = self.fresh_args(implementation.generics.len());
         let self_ty = self.tys.subst(implementation.self_ty, &substitutions);
-        if let Some(actual) = receiver.map(|r| r.0).or(owner_type) {
+        if let Some(actual) = owner_type.or(receiver.map(|r| r.0)) {
             self.unify(self_ty, actual);
         }
         let application = std::iter::once(self_ty)
@@ -9994,7 +10031,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if let Some((Mode::Mut, _)) = f.receiver
                 && n.kind() != K::IndexExpr
             {
-                self.require_mutable(rnode, "borrowed by `&mut`");
+                let own = (n.kind() == K::MethodCall && self.steps.contains_key(&n.index()))
+                    .then_some(n);
+                self.require_mutable_through(own, rnode, "borrowed by `&mut`");
             }
         }
         // A known receiver can determine method arguments before defaults
@@ -11535,6 +11574,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unchecked_args(&args);
         };
         let name = name_tok.text(self.text).to_string();
+        let rty = match self.method_of_step(n, recv, rty, &name) {
+            deref::Dot::Of(ty) => ty,
+            deref::Dot::Written(fid, _, at, _) if !at.is_empty() => {
+                return self.call_signature(n, fid, name_tok, &args, Some((rty, recv)), Some(&at));
+            }
+            deref::Dot::Written(fid, owner, _, target) => {
+                self.spec_closed_member(name_tok, fid, owner);
+                return self.call_selected_on(
+                    n,
+                    fid,
+                    owner,
+                    name_tok,
+                    &args,
+                    Some((rty, recv)),
+                    Some(target),
+                );
+            }
+            deref::Dot::Error => {
+                self.unchecked_args(&args);
+                return self.error_ty();
+            }
+        };
         // A floating snapshot is the full IEEE word. Keep its bound so
         // a codec may return Snap<u32> or Snap<u64> without a new proof.
         if let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
@@ -11939,6 +12000,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let name = name_tok.text(self.text).to_string();
+        let Some(bty) = self.field_of_step(n, base, bty, &name) else {
+            return self.error_ty();
+        };
+        // the value whose field it is, where a type names another field
+        let owner = if self.steps.contains_key(&n.index()) {
+            deref::step_site(n)
+        } else {
+            base
+        };
         let shown = self.show(bty);
         // a field of a structural model is the field's model
         let (bkind, model) = match self.model_view(bty) {
@@ -12004,7 +12074,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 .position(|g| std::ptr::eq(g, f))
                                 .unwrap_or(0);
                             let fty = s.tys.subst(f.ty, &args);
-                            s.mk(Kind::FieldOf(base.index(), j as u32, fty))
+                            s.mk(Kind::FieldOf(owner.index(), j as u32, fty))
                         });
                         let ty = self.tys.subst_fields(ty, &values);
                         if let Some(view) = model {
@@ -12036,6 +12106,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         if self.find_method_quiet(id, &name) {
                             d = d.help(format!("`{name}` is a method: call it, `{name}(..)`"));
                         }
+                        if let Some(help) = self.second_step(n, &name) {
+                            d = d.help(help);
+                        }
                         self.report(d);
                         self.error_ty()
                     }
@@ -12051,7 +12124,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let mut values = Vec::with_capacity(parts.len());
                         for (j, &part) in parts.iter().enumerate() {
                             let ty = self.tys.open_tuple(&[part], &values)[0];
-                            values.push(self.mk(Kind::FieldOf(base.index(), j as u32, ty)));
+                            values.push(self.mk(Kind::FieldOf(owner.index(), j as u32, ty)));
                         }
                         self.tys.open_tuple(&[t], &values)[0]
                     }
@@ -12149,6 +12222,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let mutable = self.mutable_place == Some(n.index());
         let bty = self.check_place(base, None, mutable);
+        let Some(bty) = self.index_of_step(n, (base, idx), bty) else {
+            return self.error_ty();
+        };
         // Element brackets are accessor calls. Bounds on abstract
         // receivers supply their index type, as with method syntax.
         if !self.logic && idx.kind() != K::RangeExpr {
@@ -12949,31 +13025,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                 }
             }
-            // `*r`: through `Deref`, which is the library's
-            // (`ops.deref`); a built-in type implements none
             _ => {
-                let t = self.check(e, None);
-                if matches!(
-                    self.kind(t),
-                    Kind::Int(_)
-                        | Kind::Float(_)
-                        | Kind::Bool
-                        | Kind::Char
-                        | Kind::Str
-                        | Kind::Tuple(_)
-                        | Kind::Array(..)
-                        | Kind::Slice(_)
-                ) {
-                    self.no_operator(
-                        "*",
-                        span,
-                        t,
-                        "`*` reads through a type that implements `Deref`; a parameter or local taken by `&` or `&mut` is itself the place, written by its name",
-                    );
-                    return self.error_ty();
-                }
-                self.absorb(t);
-                self.unknown()
+                self.check(e, None);
+                self.error_ty()
             }
         }
     }
@@ -13065,7 +13119,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let assigned = self.check(r, Some(&exp));
             if !self.lending_blocks.is_empty() {
                 let mut root = l;
-                while matches!(root.kind(), K::FieldExpr | K::ParenExpr | K::IndexExpr)
+                while matches!(
+                    root.kind(),
+                    K::FieldExpr | K::ParenExpr | K::IndexExpr | K::DerefExpr
+                )
                     && let Some(base) = first_expr(root)
                 {
                     root = base;
@@ -14139,7 +14196,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// nothing of it (`ops.pat.modes`, `ops.pat.linear`).
     fn held_mode(&self, scrut: Option<Node<'r>>, mode: Mode) -> Mode {
         match scrut {
-            Some(s) if mode == Mode::Val && self.is_place(s) => {
+            // the place that a step yields is no part of the local's
+            Some(s) if mode == Mode::Val && self.is_place(s) && self.steps_to(s).is_empty() => {
                 self.root(s).map_or(Mode::Val, |(_, l)| l.mode)
             }
             _ => mode,

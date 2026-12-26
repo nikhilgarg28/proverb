@@ -124,6 +124,9 @@ structure BSt where
   guarded : Array (Nat × List String) := #[]
   /-- the places about to be changed, whose elements `IndexMut` finds -/
   changedPlaces : Std.HashSet Nat := {}
+  /-- each step to the value that a value leads to (`ops.deref`), by the
+  expression that writes it or leaves it out: the types it goes from and to -/
+  steps : Std.HashMap Nat (Ty × Ty) := {}
   /-- the last call checked and the function it calls -/
   lastCall : Option (Nat × FnSig) := none
   /-- each `unfold!` of the body, by its call and the function it calls,
@@ -1686,6 +1689,15 @@ partial def positionalDropped (subs : Array Nat) (parts : List Ty) : B (Option N
   return none
 end
 
+/-- Whether a declaration bounds its type parameter by `Copy`. -/
+def copyBound (w : World) (file : Nat) (g : Generic) : Bool :=
+  let tf := w.files[file]!
+  g.boundNodes.any fun b =>
+    ((tf.src.child b "PathType").bind (fun p => (segments tf.src p).1.back?)).any fun tok =>
+      match tf.names[tok]? with
+      | some (.builtin _ "Copy") | some (.planned _ "Copy") => true
+      | _ => false
+
 /-- Whether values of a type are copied rather than moved. -/
 partial def copyTy (t : Ty) : B Bool := do
   match ← shallow t with
@@ -1696,16 +1708,11 @@ partial def copyTy (t : Ty) : B Bool := do
   | .param i =>
     let cx ← read
     let some g := (← scope).generics[i]? | return false
-    let tf := cx.w.files[(← scope).file]!
-    return g.copyClass || g.boundNodes.any fun b =>
-      ((tf.src.child b "PathType").bind (fun p => (segments tf.src p).1.back?)).any fun tok =>
-        match tf.names[tok]? with
-        | some (.builtin _ "Copy") | some (.planned _ "Copy") => true
-        | _ => false
+    return g.copyClass || copyBound cx.w (← scope).file g
   | _ => return false
 
-/-- The fields a place selects from its root, outermost last; an index
-selects an unknown part, so the path stops before it. -/
+/-- The fields a place selects from its root, outermost last; an index or a
+step selects an unknown part, so the path stops before it. -/
 partial def placePath (f : SFile) (e : Nat) (acc : List String := []) : List String :=
   match f.kind e with
   | "FieldExpr" =>
@@ -1715,7 +1722,7 @@ partial def placePath (f : SFile) (e : Nat) (acc : List String := []) : List Str
     match (f.nodes e)[0]? with
     | some i => placePath f i acc
     | none => acc
-  | "IndexExpr" =>
+  | "IndexExpr" | "DerefExpr" =>
     match (f.nodes e)[0]? with
     | some i => placePath f i []
     | none => []
@@ -1933,9 +1940,19 @@ def signaturePropositions (f : SFile) (names : Std.HashMap Nat RDef) (decl : Nat
     else acc ++ propositionsIn f names c
 
 partial def resultBase (f : SFile) (n : Nat) : Nat :=
-  if ["FieldExpr", "IndexExpr", "ParenExpr", "WithPerms", "ByExpr"].contains (f.kind n) then
+  if ["FieldExpr", "IndexExpr", "DerefExpr", "ParenExpr", "WithPerms", "ByExpr"].contains (f.kind n) then
     resultBase f (f.nodes n)[0]!
   else n
+
+/-- The steps on the way to a place (`ops.deref`), the last one first. -/
+partial def stepsTo (place : Nat) : B (List Nat) := do
+  let f ← file
+  if !["FieldExpr", "IndexExpr", "DerefExpr", "ParenExpr", "WithPerms", "ByExpr"].contains (f.kind place) then
+    return []
+  let rest ← match (f.nodes place)[0]? with
+    | some inner => stepsTo inner
+    | none => pure []
+  return if (← get).steps.contains place then place :: rest else rest
 
 /-- What checking found an expression to be, the latest record. -/
 def recorded (n : Nat) : B (Option Ty) := do
@@ -2002,7 +2019,11 @@ def byOwes (target : Nat) : B Nat := do
     | _, _ => return 1
   | "IndexExpr" =>
     let some base := parts[0]? | return 1
-    match ← recorded base with
+    -- a step before the index leads to what is indexed (`ops.deref.index`)
+    let indexed ← match (← get).steps[target]? with
+      | some (_, t) => pure (some (← shallow t))
+      | none => recorded base
+    match indexed with
     | some (.array ..) | some (.slice _) =>
       let whole := parts[1]?.any fun i => f.kind i == "RangeExpr" && (f.nodes i).isEmpty
       return (if whole then 1 else 0)
@@ -2010,14 +2031,16 @@ def byOwes (target : Nat) : B Nat := do
     | _ => return 2
   | _ => return 1
 
-/-- `ops.by.operands`: whether an operand has a name in logic. -/
-partial def byNamed (f : SFile) (n : Nat) : Bool :=
+/-- `ops.by.operands`: whether an operand has a name in logic. The place
+that a step yields has none (`ops.deref.index`). -/
+partial def byNamed (f : SFile) (steps : Std.HashMap Nat (Ty × Ty)) (n : Nat) : Bool :=
+  !steps.contains n &&
   match f.kind n with
   | "PathExpr" | "Lit" => true
-  | "CastExpr" => byNamed f (f.nodes n)[0]!
+  | "CastExpr" => byNamed f steps (f.nodes n)[0]!
   | "ParenExpr" | "FieldExpr" | "IndexExpr" | "BinExpr" | "RangeExpr" | "PrefixExpr" =>
-    (f.nodes n).all (byNamed f)
-  | "ByExpr" => byNamed f (f.nodes n)[0]!
+    (f.nodes n).all (byNamed f steps)
+  | "ByExpr" => byNamed f steps (f.nodes n)[0]!
   | _ => false
 
 /-- The operands of a comparison chain, and each link's operator with its
@@ -2128,6 +2151,56 @@ partial def knownExactly : Ty → Bool
   | .array e _ | .slice e => knownExactly e
   | _ => false
 
+/-- The parts of a type that inference left open (`gen.infer.known`). -/
+partial def openParts : Ty → List Nat
+  | .var i => [i]
+  | .tuple ts | .adt _ ts => ts.flatMap openParts
+  | .slice t | .ptr t | .snap t | .lent t _ => openParts t
+  | .array a b | .arrow a b => openParts a ++ openParts b
+  | .fnPtr ps r _ => ps.flatMap openParts ++ openParts r
+  | _ => []
+
+/-- What `x.*` is for an `x` of some type (`ops.deref`). -/
+inductive Lead where
+  /-- the place that this member of `Deref` yields, the trait at these types -/
+  | to (member : Nat) (application : Array Ty)
+  /-- the type does not implement `Deref` -/
+  | none
+  /-- which `Deref` it implements depends on a type that is not known yet -/
+  | undetermined
+  /-- the type is not known here, or an error is reported -/
+  | unknown
+
+/-- The parameters of the implementation head `head` at which it is
+`actual`, and whether it is whatever the open types of `actual` are. -/
+partial def headAt (head actual : Ty) (at_ : Std.HashMap Nat Ty := {}) : Option (Std.HashMap Nat Ty × Bool) :=
+  let all (hs ts : List Ty) : Option (Std.HashMap Nat Ty × Bool) := do
+    guard (hs.length == ts.length)
+    let mut out := (at_, true)
+    for (h, t) in hs.zip ts do
+      let (at_, settled) ← headAt h t out.1
+      out := (at_, out.2 && settled)
+    return out
+  match head, actual with
+  | .param i, t => match at_[i]? with
+    | some u => if u == t then some (at_, true)
+      else if openParts u != [] || openParts t != [] then some (at_, false) else none
+    | none => some (at_.insert i t, true)
+  | _, .var _ => some (at_, false)
+  | .adt k hs, .adt k' ts => if k == k' then all hs ts else none
+  | .tuple hs, .tuple ts => all hs ts
+  | .array h n, .array t m => all [h, n] [t, m]
+  | .slice h, .slice t | .ptr h, .ptr t | .snap h, .snap t => headAt h t at_
+  | h, t => if h == t then some (at_, true) else none
+
+/-- Whether every parameter of a type is one that `at_` gives. -/
+partial def paramsIn (at_ : Std.HashMap Nat Ty) : Ty → Bool
+  | .param i => at_.contains i
+  | .adt _ ts | .tuple ts | .assoc _ _ ts => ts.all (paramsIn at_)
+  | .array t n => paramsIn at_ t && paramsIn at_ n
+  | .slice t | .ptr t | .snap t => paramsIn at_ t
+  | _ => true
+
 /-- The forms that are no operation, so a `let` with `#` has nothing to name
 there, whatever a call inside them gives (`fn.contract.explicit`,
 `values.place.fresh.known`). -/
@@ -2150,7 +2223,8 @@ partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
     | none => pure t
   if res && (← read).sig.retMode != .val && t != .never && t != .error then
     if ["PathExpr", "CallExpr", "MethodCall", "FieldExpr", "IndexExpr", "WithPerms", "Lit",
-        "StructExpr", "ArrayExpr", "RepeatExpr", "BinExpr", "ChainExpr", "PrefixExpr", "CastExpr"].contains ((← file).kind n) then
+        "StructExpr", "ArrayExpr", "RepeatExpr", "BinExpr", "ChainExpr", "PrefixExpr", "CastExpr",
+        "DerefExpr"].contains ((← file).kind n) then
       checkYieldedPlace n ((← read).sig.retMode == .mut)
   -- what is expected of an expression whose type is not known takes that
   if t == .unknown then
@@ -2392,10 +2466,30 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let t ← fieldOf n
     expect n t exp
     return t
+  | "DerefExpr" =>
+    let from_ ← expr parts[0]! none
+    let mark := (f.child n "DotStar").getD n
+    if (← get).logic then
+      -- a type's own logic fn names its value (`ops.deref.logic`)
+      report "P0230" n
+      return .error
+    match ← leadOf from_ with
+    | .to member application =>
+      let t ← stepTo n from_ member application
+      expect n t exp
+      return t
+    | .none =>
+      report "P0206" mark
+      return .error
+    | .undetermined =>
+      report "P0334" parts[0]!
+      return .error
+    | .unknown => return (if from_ == .error then .error else .unknown)
   | "StructExpr" => structLit n exp
   | "IndexExpr" =>
     let base ← expr parts[0]! none
     let i := parts[1]!
+    let base ← indexedType n base (f.kind i == "RangeExpr")
     -- in logical code an array, a slice or std's `List` is indexed by a
     -- `Nat`, as `List`'s `get` (`logic.index`)
     let w := (← read).w
@@ -3964,6 +4058,158 @@ partial def boundedOperator (n : Nat) (op : String) (pre : Bool) (a : Ty) (other
     modify fun st => {st with requirements := st.requirements.push (n, sig, vs)}
   return some (sig.ret.subst vs)
 
+/-- What a type leads to by `Deref`, or by `DerefMut` where `iface` says so
+(`ops.deref`): a type parameter by its bounds, any other type by an
+implementation. -/
+partial def leadOf (t : Ty) (iface : String := "Deref") (name : String := "deref") : B Lead := do
+  let w := (← read).w
+  let t ← zonk (← resolvedType t)
+  match t with
+  | .unknown | .error | .never => return .unknown
+  | .var i => return (if (← get).vkinds[i]! == .any then .undetermined else .none)
+  | .param _ | .assoc .. =>
+    let bound := (← boundMembers t name).find? fun (_, b) => isOpsTrait w b.key iface
+    match bound with
+    | some (m, b) => return .to m (#[b.receiver] ++ b.arguments)
+    | none => return .none
+  | _ =>
+    let mut found := false
+    for inst in w.instances do
+      match headAt inst.application.receiver t with
+      | none => continue
+      | some (_, settled) =>
+        if !isOpsTrait w inst.application.key iface then continue
+        if !settled then return .undetermined
+        found := true
+    let some (_, members) := w.traitMembers.toList.find? (isOpsTrait w ·.1 iface) | return .none
+    let some m := members.find? (w.fns[·]!.name == name) | return .none
+    return (if found then .to m #[t] else .none)
+
+/-- The step from a value of the type `from_`, which `n` writes or leaves
+out, by the member of `Deref` that `leadOf` found: the type of the place
+that it yields. -/
+partial def stepTo (n : Nat) (from_ : Ty) (member : Nat) (application : Array Ty) : B Ty := do
+  let sig := (← read).w.fns[member]!
+  let vs ← genericArguments n sig none
+  for (v, t) in vs.toList.zip application.toList do
+    let _ ← unify v t
+  let t ← resolvedType (sig.ret.subst vs)
+  modify fun st => { st with
+    requirements := st.requirements.push (n, sig, vs)
+    steps := st.steps.insert n (from_, t)
+    lastCall := some (n, sig) }
+  return t
+
+/-- Whether a place is changed through the step `n`, which then takes
+`DerefMut` (`ops.deref`). -/
+partial def stepChanges (n : Nat) : B Bool := do
+  let some (from_, _) := (← get).steps[n]? | return true
+  match ← leadOf from_ "DerefMut" "deref_mut" with
+  | .to member application =>
+    let sig := (← read).w.fns[member]!
+    let vs ← genericArguments n sig none
+    for (v, t) in vs.toList.zip application.toList do
+      let _ ← unify v t
+    modify fun st => { st with requirements := st.requirements.push (n, sig, vs) }
+    return true
+  | .none =>
+    let f ← file
+    report "P0206" (((f.child n "DotStar").orElse fun _ => f.child n "Dot").getD n)
+    return false
+  | _ => return true
+
+/-- What `x[i]` indexes (`ops.deref.index`): `x` of the type `base` if that
+is an array or a slice, or has an `Index`; else what it leads to. A range is
+a part of an array or a slice only. -/
+partial def indexedType (n : Nat) (base : Ty) (range : Bool) : B Ty := do
+  if (← get).logic then return base
+  let w := (← read).w
+  let base ← zonk (← resolvedType base)
+  let own ← match base with
+    | .adt .. => pure (w.instances.any fun inst =>
+        isOpsTrait w inst.application.key "Index" && (headAt inst.application.receiver base).isSome)
+    | .param _ | .assoc .. => pure ((← boundMembers base "index").any fun (_, b) => isOpsTrait w b.key "Index")
+    | _ => return base
+  if own && !range then return base
+  match ← leadOf base with
+  | .to member application => stepTo n base member application
+  | .undetermined =>
+    report "P0334" ((← file).nodes n)[0]!
+    return .error
+  | _ => return base
+
+/-- Whether a type has a field that is visible here. -/
+partial def hasField (t : Ty) (name : String) : B Bool := do
+  let c ← read
+  match t with
+  | .tuple ts => return (name.toNat? >>= (ts[·]?)).isSome
+  | .adt k _ =>
+    let some a := c.w.adts[k]? | return true
+    return a.fields.any fun fl => fl.name == name && visibleFrom c.w fl.vis a.file c.fi
+  | .param _ | .assoc .. => return false
+  | _ => return true
+
+/-- Whether the bounds of a method, or of the implementation that gives it,
+hold for a receiver of the type `t`. What is not known counts as held: the
+call then reports it. -/
+partial def methodHolds (t : Ty) (choice : Nat × Option Nat) : B Bool := do
+  let w := (← read).w
+  let sig := w.fns[choice.1]!
+  let fails := fun (classes : List (Ty × Bool × Bool)) (required : Array TraitApplication) => do
+    match Queries.checkRequirements w (← scope) (← bounds) classes required with
+    | .ok (some _) => return true
+    | _ => return false
+  if let some j := choice.2 then
+    let goal := w.instances[j]!.application
+    return !goal.arguments.isEmpty || !(← fails [] #[{ goal with receiver := t }])
+  let some owner := sig.owner | return true
+  let some (at_, true) := headAt owner t | return true
+  for i in [:sig.generics.size] do
+    let g := sig.generics[i]!
+    let some t := at_[i]? | continue
+    if g.kind != .type then continue
+    let copy := g.copyClass || copyBound w sig.file g
+    if ← fails [(t, copy, !genericMaybeLinear w.files[sig.file]! g)] #[] then return false
+  let vs := (Array.range sig.generics.size).map fun i => (at_[i]?).getD (.var 0)
+  for b in sig.bounds do
+    if !([b.receiver] ++ b.arguments.toList).all (paramsIn at_) then continue
+    let goal := { b with receiver := b.receiver.subst vs, arguments := b.arguments.map (·.subst vs) }
+    if ← fails [] #[goal] then return false
+  return true
+
+/-- Whether a type has a method that can be called on a value of it here:
+visible, and with bounds that hold (`ops.deref.dot`). -/
+partial def hasMethod (t : Ty) (name : String) : B Bool := do
+  let c ← read
+  if ["lend", "lend_mut", "acquire", "release"].contains name then return true
+  let usable := fun (choice : Nat × Option Nat) => do
+    let sig := c.w.fns[choice.1]!
+    if sig.receiver.isNone || !visibleFrom c.w sig.vis sig.visFile c.fi then return false
+    methodHolds t choice
+  match t with
+  | .param _ | .assoc .. =>
+    if (← boundMembers t name).any fun (i, _) => c.w.fns[i]!.receiver.isSome then return true
+    (← concreteMembers t name #[] #[]).anyM usable
+  | .adt key _ =>
+    if unknownTraitMaySupply c.w t then return true
+    (← concreteMembers t name ((c.w.methods[key]?).getD #[]) ((c.w.ifaceMethods[key]?).getD #[])).anyM usable
+  | _ => return true
+
+/-- The method `name` that a receiver written `self: Ref<k, Self>` makes a
+method of `Ref` (`ops.deref.dot`), for a receiver of the type `t`. -/
+partial def writtenMethod (t : Ty) (name : String) : B (Option Nat) := do
+  let c ← read
+  let .adt key _ := t | return none
+  for i in [:c.w.fns.size] do
+    let sig := c.w.fns[i]!
+    if sig.name != name || sig.receiver.isNone || sig.logic then continue
+    let some written := sig.writtenReceiver | continue
+    let .adt head _ := written | continue
+    if head != key || !visibleFrom c.w sig.vis sig.visFile c.fi then continue
+    -- `Self` stands for the type of the implementation in it
+    if (headAt written t).isSome then return some i
+  return none
+
 /-- `v[i]` on a type that is neither an array nor a slice: a call of its
 `Index` or, where the place is changed, `IndexMut` accessor, by a `usize`
 or by what a type parameter's bound says (`ops.index.trait`). -/
@@ -3998,7 +4244,7 @@ their elements are found by `IndexMut` (`ops.index.trait`). -/
 partial def changesPlace (place : Nat) : B Unit := do
   let f ← file
   modify fun st => { st with changedPlaces := st.changedPlaces.insert place }
-  if ["FieldExpr", "IndexExpr", "ParenExpr"].contains (f.kind place) then
+  if ["FieldExpr", "IndexExpr", "DerefExpr", "ParenExpr"].contains (f.kind place) then
     if let some inner := (f.nodes place)[0]? then changesPlace inner
 
 /-- Whether an operator on integers is defined on a type: and on `bool`
@@ -4129,15 +4375,6 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     expect n .logicInt exp
     return .logicInt
   match op with
-  | "*" =>
-    -- through `Deref`, the library's (`ops.deref`): a built-in type
-    -- implements none
-    let t ← expr inner none
-    match ← shallow t with
-    | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array _ _ | .slice _ =>
-      report "P0206" n
-      return .error
-    | _ => return .unknown
   | "-" =>
     -- a negative number is one literal
     let t ← if f.kind inner == "Lit" then literal inner exp true else expr inner none
@@ -4212,9 +4449,11 @@ partial def placeRoot (n : Nat) : B (Option (Option Nat)) := do
       | .unresolved => return some none
       | _ => return none
     | none => return none
-  | "FieldExpr" | "IndexExpr" => placeRoot (f.nodes n)[0]!
+  -- a step yields a place, also from a value (`ops.deref`)
+  | "FieldExpr" | "IndexExpr" | "DerefExpr" =>
+    let root ← placeRoot (f.nodes n)[0]!
+    return (if (← get).steps.contains n then some root.join else root)
   | "ParenExpr" | "WithPerms" | "ByExpr" => placeRoot (f.nodes n)[0]!
-  | "PrefixExpr" => return some none
   -- what a method call selects is known once it is checked
   | "MethodCall" => return (if (← get).resultModes[n]? == some .val then none else some none)
   | "CallExpr" =>
@@ -4244,7 +4483,6 @@ partial def borrowableResult (n : Nat) : B Bool := do
     | none => return (← placeRoot n).isSome
   | "Lit" => return (f.child n "Str").any fun tok =>
       (f.text tok).startsWith "\"" || (f.text tok).startsWith "r\""
-  | "PrefixExpr" => return f.has n "Star"
   | _ => return false
 
 /-- One component of a tuple of places an accessor yields, in the mode its
@@ -4268,7 +4506,7 @@ partial def yieldedComponent (p : Nat) (exp : Option Ty) (mode : Mode) : B Ty :=
 
 partial def checkYieldedPlace (place : Nat) (mutable : Bool) : B Unit := do
   let base := resultBase (← file) place
-  if !(← borrowableResult base) then report "P0220" place
+  if (← stepsTo place).isEmpty && !(← borrowableResult base) then report "P0220" place
   else if mutable then
     if (← get).resultModes[base]? == some .shr then report "P0210" place
     else changeable place place
@@ -4281,11 +4519,12 @@ partial def isPlaceExpr (e : Nat) : B Bool := do
       (f.text t).startsWith "\"" || (f.text t).startsWith "r\""
   | "PathExpr" => return true
   -- a part of a value is a value (`values.place.fresh`)
-  | "FieldExpr" | "IndexExpr" | "ParenExpr" | "WithPerms" | "ByExpr" =>
+  | "FieldExpr" | "IndexExpr" | "DerefExpr" | "ParenExpr" | "WithPerms" | "ByExpr" =>
+    -- and a step yields a place, also from a value (`ops.deref`)
+    if (← get).steps.contains e then return true
     match (f.nodes e)[0]? with
     | some i => isPlaceExpr i
     | none => return false
-  | "PrefixExpr" => return f.has e "Star"
   | "CallExpr" | "MethodCall" => return (← placeRoot e).isSome
   | _ => return false
 
@@ -4294,6 +4533,14 @@ through `mut` or `&mut` (`values.local`, `P0210`). -/
 partial def changeable (place : Nat) (at_ : Nat) : B Unit := do
   let f ← file
   if f.kind place == "Lit" && (f.child place "Str").isSome then
+    report "P0210" place
+    return
+  let steps ← stepsTo place
+  for step in steps do
+    if !(← stepChanges step) then return
+  -- the place behind a constant is one behind a copy of it (`ops.deref`)
+  let base := resultBase f place
+  if !steps.isEmpty && f.kind base == "PathExpr" && (← placeRoot base).isNone then
     report "P0210" place
     return
   match ← placeRoot place with
@@ -4321,7 +4568,9 @@ partial def byCheck (e : Nat) (p : Option Nat) : B Unit := do
       if owes == 0 then
         let operands := if f.kind target == "CastExpr" then #[(f.nodes target)[0]!]
           else if f.kind target == "ProveExpr" then #[] else f.nodes target
-        if let some bad := operands.find? (fun o => !byNamed f o) then report "P0324" bad
+        let steps := (← get).steps
+        if steps.contains target then report "P0324" operands[0]!
+        else if let some bad := operands.find? (fun o => !byNamed f steps o) then report "P0324" bad
 
 partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
@@ -4361,9 +4610,9 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
       (.shr, g)
     else (.val, g)
   if written != m then report "P0202" g
-  if written == .mut && m == .mut then changeable inner g
   if written == .mut then changesPlace inner
   let t ← expr inner exp
+  if written == .mut && m == .mut then changeable inner g
   -- only a place is borrowed (`P0220`)
   if f.kind g == "RefExpr" && !(← isPlaceExpr inner) then report "P0220" inner
   return t
@@ -4433,8 +4682,8 @@ partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
           if f.kind g == "RefExpr" then (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
           else (.val, g)
         if given != m then report "P0202" g
-        if given == .mut && m == .mut then changeable inner g
         let _ ← expr inner (some (.tuple []))
+        if given == .mut && m == .mut then changeable inner g
         continue
     -- any other typed entry takes a value or a borrow of its type, at
     -- the call's type arguments (`fn.contract.entries`); `_` is left to
@@ -5116,7 +5365,7 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
     | .array .. | .slice _ => expect recv owner (some (selfTy.subst vs))
     | _ => let _ ← unify (selfTy.subst vs) owner
   if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
-  if let some (.mut, _) := sig.receiver then changeable recv recv
+  if let some (.mut, _) := sig.receiver then changedReceiver n recv
   args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
   if !sig.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}
@@ -5124,13 +5373,44 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
   expect n result exp
   return result
 
+/-- The receiver of the call `n` of a method that takes `&mut self`, and
+the step that the call leaves out before it. -/
+partial def changedReceiver (n recv : Nat) : B Unit := do
+  if (← get).steps.contains n then
+    if !(← stepChanges n) then return
+    let f ← file
+    let base := resultBase f recv
+    if f.kind base == "PathExpr" && (← placeRoot base).isNone then
+      report "P0210" recv
+      return
+  changeable recv recv
+
+/-- `x.m(..)` (`ops.deref.dot`): the method of the type of `x`, else a
+method whose receiver is written with that type, else the method of what `x`
+leads to. -/
 partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
-  let w := (← read).w
   let recv := (f.nodes n)[0]!
   let rt ← expr recv none
-  let rt ← resolvedType rt
+  let rt ← zonk (← resolvedType rt)
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
+  if (← get).logic || (← hasMethod rt name) then return ← methodOn n recv rt name exp
+  if let some i := ← writtenMethod rt name then return ← concreteCall n recv rt (i, none) exp
+  match ← leadOf rt with
+  | .to member application =>
+    let t ← stepTo n rt member application
+    methodOn n recv t name exp
+  | .undetermined =>
+    report "P0334" recv
+    unknownArgs n
+    return .error
+  | _ => methodOn n recv rt name exp
+
+/-- `x.m(..)` with `m` a method of the type `rt`, that of `x` or of what it
+leads to. -/
+partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) : B Ty := do
+  let f ← file
+  let w := (← read).w
   -- A snapshot can select an inherent logical member whose explicit
   -- receiver is itself a snapshot. Never unwrap it as a runtime owner.
   if (← get).logic then
@@ -5217,7 +5497,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     for (v,t) in vs.toList.zip (bound.receiver :: bound.arguments.toList) do
       let _ ← unify v t
     if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
-    if let some (.mut, _) := sig.receiver then changeable recv recv
+    if let some (.mut, _) := sig.receiver then changedReceiver n recv
     args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
     if !sig.generics.isEmpty then
       modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}
@@ -5306,6 +5586,19 @@ partial def fieldOf (n : Nat) : B Ty := do
   let rt ← resolvedType rt
   let some tok := (f.children n).find? (fun c => f.kind c == "Ident" || f.kind c == "Int") | return .error
   let name := f.text tok
+  let rt ← zonk rt
+  -- the type's own field, else that of what it leads to (`ops.deref.dot`)
+  if !(← get).logic && !(← hasField rt name) then
+    match ← leadOf rt with
+    | .to member application => return ← fieldAt (← stepTo n rt member application) name tok
+    | .undetermined =>
+      report "P0334" recv
+      return .error
+    | _ => pure ()
+  fieldAt rt name tok
+
+/-- The field `name`, written at `tok`, of a type. -/
+partial def fieldAt (rt : Ty) (name : String) (tok : Nat) : B Ty := do
   -- a field of a structural model is the field's model
   let view ← modelView rt
   let rt ← match view with
@@ -6335,15 +6628,6 @@ partial def holeTypeHasError : Ty → Bool
   | .fnPtr ps r _ => ps.any holeTypeHasError || holeTypeHasError r
   | .any bs body => bs.any holeTypeHasError || holeTypeHasError body
   | _ => false
-
-/-- The parts of a type that inference left open (`gen.infer.known`). -/
-partial def openParts : Ty → List Nat
-  | .var i => [i]
-  | .tuple ts | .adt _ ts => ts.flatMap openParts
-  | .slice t | .ptr t | .snap t | .lent t _ => openParts t
-  | .array a b | .arrow a b => openParts a ++ openParts b
-  | .fnPtr ps r _ => ps.flatMap openParts ++ openParts r
-  | _ => []
 
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
