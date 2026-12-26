@@ -58,6 +58,16 @@ private def object (w : World) (key : String) : Option Adt := do
 end it (`foreign.own`). -/
 def ownsForeign (w : World) (key : String) : Bool := isLang w (.item key) "foreign"
 
+/-- std's `CStr`, text as C writes it, which crosses only behind `&`
+(`foreign.borrow.text`). -/
+private def cText (w : World) : Ty → Bool
+  | .adt key _ => isLang w (.item key) "c.str"
+  | _ => false
+
+/-- A `Foreign` of anything but a text, which nobody ends (`foreign.own.cross`). -/
+private def heldForeign (w : World) (key : String) (args : List Ty) : Bool :=
+  ownsForeign w key && !args.any (cText w)
+
 /-- std's `Box` of a plain value or of an object, which C holds as one pointer
 (`foreign.own.cross`). -/
 private def boxedObject (w : World) (key : String) : List Ty → Bool
@@ -70,10 +80,10 @@ private def boxedObject (w : World) (key : String) : List Ty → Bool
 either or of an address, null for `None` (`foreign.value`,
 `foreign.own.cross`). -/
 private def pointer (w : World) : Ty → Bool
-  | .adt key args => ownsForeign w key || boxedObject w key args ||
+  | .adt key args => heldForeign w key args || boxedObject w key args ||
       isLang w (.item key) "option" && match args with
       | [.ptr _] => true
-      | [.adt key args] => ownsForeign w key || boxedObject w key args
+      | [.adt key args] => heldForeign w key args || boxedObject w key args
       | _ => false
   | _ => false
 
@@ -84,6 +94,8 @@ private def crosses (w : World) : Mode → Ty → Bool
   | .val, t => pointer w t || value w t
   | .shr, .str => true
   | _, .slice t => value w t
+  | .mut, .adt key args => !cText w (.adt key args) &&
+      (value w (.adt key args) || (args.isEmpty && (object w key).isSome))
   | _, .adt key args => value w (.adt key args) || (args.isEmpty && (object w key).isSome)
   | _, t => value w t
 
@@ -178,7 +190,7 @@ def mayStandForObject (w : World) (s : FnSig) (i : Nat) : Bool :=
 partial def isPlain (w : World) : Ty → Bool
   | .int _ | .float _ | .bool | .char | .ptr _ => true
   | .tuple ts => ts.all (isPlain w)
-  | .array t _ => isPlain w t
+  | .array t _ | .slice t => isPlain w t
   | .adt key _ => (w.adts[key]?).any fun a => w.files[a.file]!.src.has a.node "Extern"
   | _ => false
 
@@ -397,7 +409,7 @@ def foreignPermissions (w : World) (sc : TyScope) (s : FnSig) : Array Nat := Id.
     (w.lang.get? "start").any (w.fnOf[·]?.any fun i => w.fns[i]!.node == s.node && w.fns[i]!.file == s.file)
   then return #[]
   let roots := ["root.abort", "root.heap", "root.globals"]
-  let given := holdsSealed w s.file ("mem.fresh" :: "share" :: "foreign" :: roots) []
+  let given := holdsSealed w s.file ("mem.fresh" :: "share" :: "foreign" :: "c.str" :: roots) []
   let changed := holdsSealed w s.file ("share" :: roots) []
   let name := (f.child s.node "Ident").getD s.node
   let written := (f.child s.node "Ret").bind fun n =>

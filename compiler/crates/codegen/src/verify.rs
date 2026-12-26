@@ -646,8 +646,8 @@ impl Verify<'_> {
                         }
                         t
                     }
-                    Type::Slice(t) => t,
-                    _ => return Err("range requires an array or slice".into()),
+                    Type::Slice(t) | Type::Pointer(t) => t,
+                    _ => return Err("range requires an array, a slice or a pointer".into()),
                 };
                 if let (Index::Literal(a), Index::Literal(b)) = (lo, hi)
                     && a > b

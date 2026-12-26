@@ -21,6 +21,7 @@ use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 const FRESH: &str = "mem.fresh";
 const SHARE: &str = "share";
 const FOREIGN: &str = "foreign";
+const C_STR: &str = "c.str";
 /// The origin of a `MemBlock`'s bytes, which no allocator takes back.
 const INLINE: &str = "mem.inline_origin";
 /// The function that names an allocator.
@@ -44,7 +45,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             .collect(),
         found: FastMap::default(),
     };
-    let mut given = sealed(&[FRESH, SHARE, FOREIGN]);
+    let mut given = sealed(&[FRESH, SHARE, FOREIGN, C_STR]);
     let mut changed = sealed(&[SHARE]);
     let fresh = world.lang_item(FRESH).and_then(|id| {
         let inline = world.lang_item(INLINE);

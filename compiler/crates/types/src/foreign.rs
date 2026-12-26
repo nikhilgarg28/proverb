@@ -18,7 +18,7 @@ fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diag
             .help("remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values")
     } else {
         d.note("the rule applies to every defined extern function; no validation checks are inserted")
-            .help("C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
+            .help("C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
     }
 }
 pub(crate) struct Values<'a> {
@@ -115,6 +115,8 @@ impl<'a> Values<'a> {
             ));
         }
         match (mode, kind) {
+            // text as C writes it (`foreign.borrow.text`)
+            (Mode::Mut, _) if self.c_text(t) => Err("a `CStr` crosses only behind `&`".into()),
             // one pointer, null for `None`
             (Mode::Val, Kind::Adt(id, args))
                 if self.reader.resolved().world.is_lang(id, "option")
@@ -132,13 +134,18 @@ impl<'a> Values<'a> {
             (Mode::Val, Kind::Adt(id, args)) if Some(id) == self.sigs.box_adt => {
                 self.boxed(interner.global_list(args)[0])
             }
-            (Mode::Val, Kind::Adt(id, _)) => match self.sigs.adts.get(&id) {
+            (Mode::Val, Kind::Adt(id, args)) => match self.sigs.adts.get(&id) {
                 Some(d) if object(d) => Err(format!(
                     "`{}` crosses only behind a pointer: it is not declared `extern`",
                     d.name
                 )),
                 // the pointer that it holds (`foreign.own.cross`)
-                _ if Some(id) == self.sigs.foreign_adt => Ok(()),
+                _ if Some(id) == self.sigs.foreign_adt => {
+                    match self.c_text(interner.global_list(args)[0]) {
+                        true => Err("a `CStr` crosses only behind `&`".into()),
+                        false => Ok(()),
+                    }
+                }
                 _ => self.cached_adt(id),
             },
             (Mode::Val, _) => self.cached_value(t),
@@ -159,6 +166,10 @@ impl<'a> Values<'a> {
             },
             _ => self.cached_value(t),
         }
+    }
+    /// std's `CStr`.
+    fn c_text(&self, t: Ty) -> bool {
+        c_text(self.reader.resolved(), self.sigs, t)
     }
     /// What crosses as a result: also an `Option` or a `Result` that is not one
     /// pointer, as a struct (`foreign.result`).
@@ -540,6 +551,12 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
     out
 }
 
+/// Whether `t` is std's `CStr`, text that C calls a `const char *`
+/// (`foreign.borrow.text`).
+pub fn c_text(resolved: &proverb_resolve::Resolved, sigs: &Sigs, t: Ty) -> bool {
+    matches!(sigs.interner.global_kind(t), Kind::Adt(id, _) if resolved.world.is_lang(id, "c.str"))
+}
+
 /// The struct that the generated header declares for an `Option` or a `Result`
 /// (`foreign.result`).
 pub struct ResultStruct {
@@ -552,6 +569,10 @@ pub struct ResultStruct {
 /// The names that the generated header gives to results.
 pub struct ViewNames<'a>(Values<'a>);
 impl<'a> ViewNames<'a> {
+    /// Whether `t` is std's `CStr`.
+    pub fn c_text(&self, t: Ty) -> bool {
+        self.0.c_text(t)
+    }
     pub fn new(resolved: &'a proverb_resolve::Resolved, sigs: &'a Sigs) -> Self {
         Self(Values::new(Reader::new(resolved), sigs))
     }

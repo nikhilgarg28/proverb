@@ -32,7 +32,7 @@ pub mod record;
 mod recursive;
 pub mod replay;
 mod specs;
-pub use foreign::{ResultStruct, ViewNames};
+pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;

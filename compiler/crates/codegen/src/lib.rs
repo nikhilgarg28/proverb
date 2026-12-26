@@ -45,6 +45,8 @@ impl Options {
                 ("take", Binding::TakeU32),
                 ("free", Binding::Free),
                 ("aligned_alloc", Binding::AlignedAlloc),
+                // what std itself imports from the C library
+                ("std::ffi::strlen", Binding::External("strlen".into())),
             ]
             .into_iter()
             .map(|(n, b)| (n.to_string(), b))

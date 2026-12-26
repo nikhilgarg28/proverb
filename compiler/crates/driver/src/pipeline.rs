@@ -195,7 +195,14 @@ fn referenced_import(resolved: &proverb_resolve::Resolved) -> Option<(usize, Spa
     resolved
         .files
         .iter()
-        .flat_map(|file| &file.uses)
+        .enumerate()
+        // what std itself imports counts where a program uses it
+        .filter(|(i, _)| {
+            !resolved
+                .world
+                .beside_std(proverb_resolve::FileId(*i as u32))
+        })
+        .flat_map(|(_, file)| &file.uses)
         .find_map(|use_| {
             let proverb_resolve::Def::Item(id) = use_.def else {
                 return None;
@@ -274,6 +281,7 @@ fn export_signature(
     let of = |mode, ty| match sigs.interner.global_kind(ty) {
         _ if mode == proverb_types::Mode::Val => c_value(sigs, names, option, ty),
         Kind::Str => CType::Text,
+        _ if names.c_text(ty) => CType::Text,
         Kind::Slice(element) => c_value(sigs, names, option, element),
         Kind::Adt(id, _) => match sigs.adts.get(&id) {
             Some(d) if !d.foreign => CType::Object(d.name.clone()),

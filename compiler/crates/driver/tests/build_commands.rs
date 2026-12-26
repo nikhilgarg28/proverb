@@ -4668,8 +4668,11 @@ fn a_claim_about_a_foreign_struct_is_reported_and_needs_approval() {
     let report: Value =
         serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
     let claims = report["claims"].as_array().unwrap();
-    assert_eq!(claims.len(), 1, "{claims:?}");
-    let claim = &claims[0];
+    // the one that std makes comes first
+    let [of_std, claim] = claims.as_slice() else {
+        panic!("{claims:?}")
+    };
+    assert_eq!(of_std["name"], "CStr");
     assert_eq!(claim["name"], "list");
     assert_eq!(claim["kind"], "any-thread");
     assert_eq!(
@@ -12693,12 +12696,10 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "imported-struct-with-an-array.accept.json",
         "right-from-an-export.reject.json",
     ];
-    // `extern enum`, `CStr`
+    // floats across the boundary, and literals of bytes
     let results = [
-        "c-string-lent-to-be-changed.reject.json",
         "c-string-with-a-zero-inside.reject.json",
         "enum-with-tag.accept.json",
-        "extern-tests-a-condition.accept.json",
         "plain-values.accept.json",
     ];
     // borrows in the types of callbacks, and callbacks of generic functions
@@ -12756,7 +12757,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        80
+        82
     );
 }
 

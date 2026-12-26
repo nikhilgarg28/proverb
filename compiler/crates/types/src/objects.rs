@@ -329,7 +329,7 @@ fn plain(sigs: &Sigs, t: Ty) -> bool {
     match sigs.interner.kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Std(Std::Ptr, _) => true,
         Kind::Tuple(l) => (0..sigs.interner.len(l)).all(|i| plain(sigs, sigs.interner.at(l, i))),
-        Kind::Array(e, _) => plain(sigs, e),
+        Kind::Array(e, _) | Kind::Slice(e) => plain(sigs, e),
         Kind::Adt(id, _) => sigs.adts.get(&id).is_some_and(|d| d.foreign),
         _ => false,
     }

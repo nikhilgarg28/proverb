@@ -2058,7 +2058,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   -- the language items std marks
   for tf in files do
     if !tf.standard then continue
-    for n in tf.src.nodes 0 do
+    for n in fileDecls tf.src 0 do
       if let some item := tf.src.langAttr n then
         w := { w with lang := w.lang.insert item (keyOf tf n) }
   -- the kinds of declarations first, for reading types

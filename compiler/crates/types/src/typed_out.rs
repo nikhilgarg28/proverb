@@ -191,6 +191,8 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
                     | "ref_mut.freeze"
                     | "foreign.get"
                     | "foreign.get_mut"
+                    | "c.str.from_bytes"
+                    | "c.str.first_bytes"
             )
         {
             return format!("${item}");

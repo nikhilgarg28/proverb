@@ -371,6 +371,52 @@ int main(int argc, char **argv) {
     }
 }
 
+/// Text as C writes it (`foreign.borrow.text`): one pointer to its first byte.
+const C_TEXT: &str = r#"
+use std::ffi::{CStr, c_string};
+
+fn size(b: &[u8]) -> usize { b.len() }
+fn first(b: &[u8]) -> u8 { if b.len() > 0 { b[0] } else { 1 } }
+
+// counts the zero too
+pub extern fn text_size(s: &CStr) -> usize { size(&s.to_bytes()) }
+pub extern fn text_first(s: &CStr) -> u8 { first(&s.to_bytes()) }
+pub extern fn text_same(s: &CStr) -> &CStr { s }
+pub extern fn text_again(s: &CStr) -> &CStr { CStr::from_bytes(&s.to_bytes()) }
+"#;
+
+#[test]
+fn c_strings_cross_as_one_pointer() {
+    let ir = compile(C_TEXT, 1);
+    for backend in ["c", "cranelift", "llvm"] {
+        let build = Build::new();
+        if backend != "c" {
+            build.native_library(&ir, backend == "llvm");
+        } else {
+            build.library(&ir);
+        }
+        build.caller(
+            r#"#include "library.h"
+int main(void) {
+  // not UTF-8, and more after the zero
+  const char text[] = "a\xff\0rest";
+  if (text_size(text) != 3 || text_size("") != 1) return 1;
+  if (text_first(text) != 'a' || text_first("") != 0) return 2;
+  if (text_same(text) != text || text_again(text) != text) return 3;
+  return 0;
+}
+"#,
+        );
+        let header = fs::read_to_string(build.0.join("library.h")).unwrap();
+        for line in [
+            "size_t text_size(const char *s);",
+            "const char *text_same(const char *s);",
+        ] {
+            assert!(header.contains(line), "{line}\n{header}");
+        }
+    }
+}
+
 /// What a C caller gets back (`foreign.borrow.result`), and Proverb objects
 /// that it holds without looking inside (`foreign.object`).
 const LENT_BACK: &str = r#"
@@ -876,7 +922,7 @@ pub extern fn answer() -> u32 { if wide() == 18446744073709551616u128 { 42 } els
     for private in ["pv_i128", "pv_u128", "PROVERB_FORCE_PORTABLE_INT128"] {
         assert!(!header.contains(private), "{header}");
     }
-    let c = proverb_backend_c::emit(&ir, &proverb_backend_c::Options::default()).unwrap();
+    let c = proverb_backend_c::emit(&ir, &proverb_backend_c::Options::model_memory()).unwrap();
     let c = format!(
         r#"
 #undef __SIZEOF_INT128__
@@ -895,7 +941,7 @@ int main(void) {{ puts(answer() == 42 ? "correct" : "incorrect"); return 0; }}
         .unwrap();
     wide.body = None;
     wide.statements.clear();
-    let mut options = proverb_backend_c::Options::default();
+    let mut options = proverb_backend_c::Options::model_memory();
     options.bindings.insert(
         "example::wide".into(),
         proverb_backend_c::Binding::External("host_wide".into()),
