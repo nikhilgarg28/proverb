@@ -73,8 +73,8 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[c_abi]
-fn external(a: &mut Foreign<list>) -> (result: val Foreign<list>) {
-    return (move a)
+fn external(a0: &mut Foreign<list>) -> (result: val bool) {
+    return (true)
 }
 
 fn main() -> (result: val bool) {

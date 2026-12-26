@@ -1275,8 +1275,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     .array (readTy w sc parts[0]! busy) ((parts[1]?.map (constArg w sc)).getD .unknown)
   | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
   -- `fn(P1, .., Pn) -> R` (`fn.pointer`): a parameter keeps its mode, and
-  -- the result is `()` when it is not written; a C function takes its
-  -- parameters by value (`trust.abi.definition`)
+  -- the result is `()` when it is not written
   | "FnType" => Id.run do
     let ext := f.has n "Extern"
     let mut params : List Ty := []
@@ -1287,7 +1286,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
       if k == "Arrow" then afterArrow := true
       else if !isType k then pure ()
       else if afterArrow then result := readTy w sc c busy
-      else if k == "RefType" && !ext then
+      else if k == "RefType" then
         let inner := ((f.nodes c)[0]?).map (readTy w sc · busy) |>.getD .unknown
         params := params ++ [.lent inner (f.has c "Mut")]
       else params := params ++ [readTy w sc c busy]

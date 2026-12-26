@@ -3761,9 +3761,9 @@ def foreignCases : List TraitCase :=
   let list : StructDecl :=
     { name := "list", foreign := true, fields := [(foreignRest, .logical (.ty (c "Nat")))] }
   let ownOf (t : Ty) : Ty := .named "Foreign" [t] [] []
-  let held (name : String) (mode : Mode) (t : Ty) (owner := own) (expect := "core.check.foreign") :
+  let held (name : String) (t : Ty) (owner := own) (expect := "core.check.foreign") :
       TraitCase :=
-    { case_ name { params := [("a", mode, ownOf t)], ret := .owned (ownOf t), cAbi := true } pair expect
+    { case_ name { params := [("a", .val, ownOf t)], ret := .owned (ownOf t), cAbi := true } pair expect
         (.ret (.move (loc "a")) []) with structs := pair :: owner :: list :: rights }
   -- a box of an object of Proverb: a pointer, facts and rights
   let box : StructDecl :=
@@ -3850,20 +3850,21 @@ def foreignCases : List TraitCase :=
     case_ "a slice of objects" (taking [(.shr, .slice table)]),
     case_ "an object with a type argument" (taking [(.shr, .named "Generic" [.bool] [] [])]) pair "ok",
     case_ "a borrowed `Phantom` value" (taking [(.shr, named "Claim")]),
-    held "an owned foreign object, taken and given back" .val (named "list") own "ok",
-    held "an owned plain value of C, taken and given back" .val wire own "ok",
-    held "an owned Proverb object" .val table,
-    held "an owned integer" .val u8,
-    held "the owner of a foreign object, borrowed" .mut (named "list"),
-    held "an owner that may be forgotten" .val (named "list") { own with linear := false },
-    held "an owner that anyone can build" .val (named "list") { own with sealed := none },
-    held "an owner with more at run time" .val (named "list")
+    held "an owned foreign object, taken and given back" (named "list") own "ok",
+    held "an owned plain value of C, taken and given back" wire own "ok",
+    held "an owned Proverb object" table,
+    held "an owned integer" u8,
+    { case_ "the owner of a foreign object, of which C has the address"
+        (taking [(.mut, ownOf (named "list"))]) pair "ok" with structs := pair :: own :: list :: rights },
+    held "an owner that may be forgotten" (named "list") { own with linear := false },
+    held "an owner that anyone can build" (named "list") { own with sealed := none },
+    held "an owner with more at run time" (named "list")
       { own with fields := own.fields ++ [("more", .bool)] },
     boxed "a box of an object, taken and given back" table box "ok",
     boxed "a box of a plain value" wire box "ok",
     boxed "a box of an integer" u8 box "ok",
     boxed "a box of a slice" (.slice u8),
-    boxed "a box of a tuple" (.tuple [table]),
+    boxed "a box of a tuple" (.tuple [table]) box "ok",
     boxed "a box of a right" (named "Abort"),
     boxed "a box that may be forgotten" table { box with linear := false },
     boxed "a box that anyone can build" table { box with sealed := none },
@@ -3884,7 +3885,7 @@ def foreignCases : List TraitCase :=
     orNull "a pointer beside another payload" (.ptr u8)
       { maybe with variants := [("Some", [.param "T", .bool]), ("None", [])] },
     orNull "a union with a pointer" (.ptr u8) { maybe with union := true },
-    orNull "a borrow of an address that may be null" (.ptr u8) (mode := .shr),
+    orNull "a borrow of an address that may be null" (.ptr u8) maybe "ok" .shr,
     tagged "an integer returned that may be missing" u8 maybe "ok",
     tagged "a missing value inside one that may be missing" (.named "Maybe" [u8] [] []) maybe "ok",
     tagged "nothing returned, which may be missing" (.tuple []) maybe "ok",

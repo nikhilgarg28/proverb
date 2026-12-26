@@ -6120,10 +6120,14 @@ def anyWitnesses (w : World) : B Unit := do
       if !(← unify (← resolvedType p) v) then report "P0225" n
 
 /-- Each argument for a parameter bounded `Closed` mentions no open name
-(`gen.any.closed`). -/
+(`gen.any.closed`). So does each for an `extern fn` whose address is taken,
+which is compiled for each choice (`foreign.callback.generic`). -/
 def closedArguments (n : Nat) (callee : FnSig) (arguments : Array Ty) : B Unit := do
+  let df := (← read).w.files[callee.file]!.src
+  let address := (← file).kind n != "CallExpr" &&
+    (df.has callee.node "Extern" || isImported df callee.node)
   for (g, a) in callee.generics.zip arguments do
-    if g.closed && !(← openNames a).isEmpty then report "P0225" n
+    if (g.closed || address) && !(← openNames a).isEmpty then report "P0225" n
 
 namespace Founded
 
