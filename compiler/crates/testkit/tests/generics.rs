@@ -255,7 +255,7 @@ fn qualification_selects_trait_arguments_and_keeps_the_public_contract() {
         }
         fn main() -> u32 {
             let n = Number { };
-            <Number as Family<bool>>::keep(&n, true);
+            let _ = <Number as Family<bool>>::keep(&n, true);
             <Number as Family<u32>>::keep(&n, select(&n))
         }
     "#,
