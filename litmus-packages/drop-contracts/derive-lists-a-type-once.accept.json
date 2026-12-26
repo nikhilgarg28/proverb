@@ -1,0 +1,13 @@
+{
+  "question": "Does a derived Drop list each type once, whatever the fields are?",
+  "spec": [
+    "values.drop.derive"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::Malloc;\n\n#[derive(Drop)]\npub struct Tree { name: Vec<u8, Malloc>, kids: Vec<Tree, Malloc>, next: Option<Box<Tree, Malloc>> }\nfn with_malloc<T: ?Discard + Drop<NeedsMut = Malloc, Gives = ()>>(x: T) needs(&T::Needs, &mut Malloc) {}\npub fn cut(t: Tree) needs(&mut Malloc) { with_malloc(t); }\n"
+  }
+}

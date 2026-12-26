@@ -1,0 +1,13 @@
+{
+  "question": "Is an abstract component of a mutable tuple discharged by the same type held by the caller?",
+  "spec": [
+    "perm.tuple.parts"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\npub trait Source {\n    type Needs: ?Discard + Fungible;\n    type NeedsMut: ?Discard + Fungible;\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut);\n}\n\npub struct Pair<A, B> { a: A, b: B }\nimpl<A: Source, B: Source> Source for Pair<A, B> {\n    type Needs = (A::Needs, B::Needs);\n    type NeedsMut = (A::NeedsMut, B::NeedsMut);\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut) { self.a.next().wrapping_add(self.b.next()) }\n}\n"
+  }
+}

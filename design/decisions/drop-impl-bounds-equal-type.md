@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** RFC
 - **Audit:** (front-end check missing)
+- **Superseded by:** [An implementation of `Drop` may bound a parameter by `Drop`](drop-impls-may-bound-a-parameter-by-drop.md)

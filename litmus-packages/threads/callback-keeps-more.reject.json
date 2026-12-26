@@ -1,0 +1,17 @@
+{
+  "question": "Can a callback own more than its type says?",
+  "spec": [
+    "types.owner.hidden"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::Invoke;\nuse std::sync::{Arc, Mutex};\n\nfn touch(log: &Arc<Mutex<u32>>) {}\n\ntype Plain = Any<|F: Invoke<()>| -> Box<F, Malloc>>;\n\nfn make(log: Arc<Mutex<u32>>) -> Plain needs(&Heap, &Abort) {\n    Plain(Box::new([log] || touch(&log)).or_abort())\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Keeps"
+  }
+}

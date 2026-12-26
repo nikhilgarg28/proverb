@@ -1,0 +1,57 @@
+exit: 1
+warning[W0003]: `wrong` is never used
+ --> src/main.prvb:7:13
+  |
+7 |         let wrong: u32 = true;
+  |             ^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+7 |         let _wrong: u32 = true;
+
+error[P0200]: expected `u32`, found `bool`
+ --> src/main.prvb:7:26
+  |
+7 |         let wrong: u32 = true;
+  |                    --- annotated as `u32`
+  |                          ^^^^ this is `bool`
+
+error[P0200]: expected `u32`, found `bool`
+  --> src/main.prvb:10:32
+   |
+10 |     let b: u32 = apply([a] |x| x == a, "one"); let c: u32 = 'c';
+   |                        -------------- the function returns `u32`
+   |                                ^^^^^^ this is `bool`
+
+error[P0200]: expected `u32`, found `str`
+  --> src/main.prvb:10:40
+   |
+ 1 | fn apply(f: |u32| -> u32, n: u32) -> u32 { f(n) }
+   |                              --- the parameter `n` is `u32`
+...
+10 |     let b: u32 = apply([a] |x| x == a, "one"); let c: u32 = 'c';
+   |                                        ^^^^^ this is `str`
+
+error[P0200]: expected `u32`, found `char`
+  --> src/main.prvb:10:61
+   |
+10 |     let b: u32 = apply([a] |x| x == a, "one"); let c: u32 = 'c';
+   |                                                       --- annotated as `u32`
+   |                                                             ^^^ this is `char`
+
+error[P0200]: expected `u32`, found `bool`
+  --> src/main.prvb:12:55
+   |
+ 3 | fn add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }
+   |                   --- the parameter `b` is `u32`
+...
+12 |     let _d = apply([a, b] |x| apply([a, x] |y| add(a, y == x), x).wrapping_add(b), c);
+   |                                                       ^^^^^^ this is `bool`
+
+error[P0200]: expected `bool`, found `u32`
+  --> src/main.prvb:13:20
+   |
+13 |     let _e: bool = 5u32;
+   |             ---- annotated as `bool`
+   |                    ^^^^ this is `u32`
+
+1 warning
