@@ -1,0 +1,20 @@
+# When may a `Relaxed` step take a claim?
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** atomics whose steps are proved (step 3 of RFC 0134's build)
+- **Rules:** `mach.atomic.step`
+
+## Question
+
+Is [RFC 0160](../design/rfcs/0160-relaxed-steps-that-take.md) accepted? RFC 0134 lets a step take a claim without an
+acquire if the claim "says nothing new". A thread that does so twice can race with another one. RFC 0160 asks instead
+that the step could take the same claim whatever deposit lay there.
+
+**Recommendation:** accept it. `Arc::clone` stays `Relaxed`, and the theorem that a checked program has no race is
+proved with the new clause. The alternative is to allow no such step at all, which makes `Arc::clone` slower on ARM.
+
+## Log
+
+- 2026-12-26: found while proving RFC 0134's rules in the Lean model. The counterexample and the theorem are in
+  the model's pull request.
