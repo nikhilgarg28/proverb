@@ -1,0 +1,16 @@
+{
+  "question": "May constants of one implementation use each other, and a constant of another implementation?",
+  "spec": [
+    "const.eval.order",
+    "core.check.const.item"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Shape { const SIDES: u32; const CORNERS: u32; }\nstruct Square {}\nstruct Cube {}\nimpl Shape for Square { const CORNERS: u32 = Self::SIDES; const SIDES: u32 = 4; }\nimpl Shape for Cube { const SIDES: u32 = 6; const CORNERS: u32 = <Square as Shape>::CORNERS * 2; }\nfn main() -> (r: u32) gives(@(r === 8)) { Cube::CORNERS }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}
