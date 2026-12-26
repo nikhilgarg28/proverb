@@ -6600,7 +6600,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let same = ours.len() == theirs.len()
                     && ours.iter().zip(&theirs).all(|(a, b)| match (a.ty, b.ty) {
                         (Some(s), Some(t)) => self.resolved_type(s) == self.resolved_type(t),
-                        _ => a.entry == b.entry,
+                        // elaboration compares what they prove
+                        _ => true,
                     });
                 if !same {
                     *stays = Some(Stays::Differ);

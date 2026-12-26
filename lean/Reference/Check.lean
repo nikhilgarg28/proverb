@@ -3650,7 +3650,8 @@ partial def passedOn (e : Nat) : B (List Passed) := do
         (ours.zip theirs).allM fun (a, b) => do
           match a.ty, b.ty with
           | some s, some t => return (← resolvedType s) == (← resolvedType t)
-          | _, _ => return a.file == b.file && a.entry == b.entry
+          -- the reference does not read what proofs prove
+          | _, _ => return true
       if !same then kept := kept.filter (·.ty.isNone != proofs)
   return kept
 

@@ -1,0 +1,73 @@
+// A `let` names a proof that every branch of an `if` or a `match` gives. It
+// is about the value of the whole form (`fn.contract.tail.branches`).
+use std::perm::Abort;
+
+fn same(n: u32) -> (r: u32) gives(@(r === n)) { n }
+fn also(n: u32) -> (r: u32) gives(@(r === n)) { n }
+fn stamp(n: u32) -> (r: u32) needs(a: Abort) gives(@(r === n), Abort) { n # (_, a) }
+fn bounds(n: u32) -> (r: u32) gives(@(r <= n), @(r <= 9)) { if n < 9 { n } else { 9 } }
+
+// two functions, a block, a branch that returns, and forms inside a branch
+fn nested(c: bool, d: bool, n: u32) -> (s: u32) gives(@(s === n)) {
+    let r # h = if c {
+        same(n)
+    } else if d {
+        let _k = 3u32;
+        also(n)
+    } else {
+        match n { 0 => same(n), 1 => { return same(n); } _ => same(n) }
+    };
+    r # (h)
+}
+
+// one branch finishes, and the form is used in a loop
+fn alone(c: bool, n: u32) -> (s: u32) gives(@(s === n)) {
+    let r # h = if c { return same(n); } else { same(n) };
+    r # (h)
+}
+fn looped(n: u32) -> u32 {
+    let mut i = 0u32;
+    while i < n {
+        let r # h = if i == 1 { same(i) } else { also(i) };
+        prove!(r === i) by h;
+        i = i.wrapping_add(1);
+    }
+    i
+}
+
+// a branch may write what the proof does not speak of
+fn written(o: Option<u32>, n: u32) -> u32 {
+    let mut m = 1u32;
+    let r # h = if let Some(k) = o { m = k; same(n) } else { same(n) };
+    prove!(r === n) by h;
+    r ^ m
+}
+
+// beside a permission, the value dropped, some names left out, a pointer
+fn beside(c: bool, n: u32) -> u32 needs(a: Abort) {
+    let r # (h, b) = if c { stamp(n) # (a) } else { stamp(n) # (a) };
+    prove!(r === n) by h;
+    let _ # (_, d) = if c { stamp(3) # (b) } else { stamp(3) # (b) };
+    let s = if c { stamp(4) # (d) } else { stamp(4) # (d) };
+    prove!(s === 4);
+    let t # (_, k) = match c { true => bounds(n), false => bounds(n) };
+    prove!(t <= 9) by k;
+    r ^ t
+}
+fn digit(n: u32) -> (r: u32) gives(@(r < 10)) { n % 10 }
+fn pointed(c: bool, p: fn(u32) -> (r: u32) gives(@(r < 10))) -> u32 {
+    let r # h = if c { p(12) } else { digit(13) };
+    prove!(r < 10) by h;
+    r
+}
+
+fn main() -> u32 needs(a: Abort) {
+    if nested(true, true, 4) != 4 || nested(false, true, 5) != 5 { return 1; }
+    if nested(false, false, 1) != 1 || nested(false, false, 7) != 7 { return 2; }
+    if alone(true, 2) != 2 || alone(false, 3) != 3 { return 3; }
+    if looped(4) != 4 { return 4; }
+    if written(Some(4), 3) != 7 || written(None, 3) != 2 { return 5; }
+    if pointed(true, digit) != 2 || pointed(false, digit) != 3 { return 6; }
+    if beside(true, 12) != 5 { return 7; }
+    42
+}

@@ -631,6 +631,10 @@ fn mixed_results_return_only_the_data_at_runtime() {
             "pointer-proofs",
             include_str!("../../elab/tests/pointer-proofs.prvb"),
         ),
+        (
+            "proofs-named-after-branches",
+            include_str!("../../elab/tests/proofs-named-after-branches.prvb"),
+        ),
     ] {
         let failures = run_source(name, source, 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));

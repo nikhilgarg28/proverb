@@ -36,6 +36,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const PLACEHOLDER: &str = "$common";
 
+/// What the names begin with that a join gives to the value of the form it
+/// ends, where a `let` names proofs about it.
+pub(super) const FORM_VALUE: &str = "value";
+
+fn is_form_value(x: &str) -> bool {
+    (x.strip_prefix('$')).is_some_and(|x| x.starts_with(FORM_VALUE))
+}
+
 /// Leave a join point's (or a loop exit's) parameters `params` a
 /// placeholder for its common facts, hole `id`: the parameter `$common{id}`
 /// whose type is the hole. Its facts become `$common{id}.0`, `.1`, ...;
@@ -184,17 +192,30 @@ fn common_values(st: &mut Store, join: &c::check::CommonJoin<'_>) -> Vec<(String
 
 /// How the facts of one arrival read in the join's terms: each listed
 /// place's content, a variable not in scope after the join, as the
-/// variable naming the place there, and each primitive result named only
-/// on that path as its definition.
+/// variable naming the place there, as is a part of such a variable (the
+/// value of a call that gives a permission too), and each primitive result
+/// named only on that path as its definition.
 struct Reading {
     renamed: Vec<(String, c::Tm)>,
+    parts: Vec<(c::Tm, c::Tm)>,
     defined: Vec<(String, c::Tm)>,
 }
 
 impl Reading {
     fn of(st: &mut Store, join: &c::check::CommonJoin<'_>, e: &c::check::CommonEdge<'_>) -> Self {
         let mut renamed: Vec<(String, c::Tm)> = vec![];
+        let mut parts = vec![];
         for (t, v) in e.contents {
+            let mut whole = *t;
+            while let View::Field { t, .. } = st.tm_view(whole) {
+                whole = t;
+            }
+            if whole != *t
+                && let View::Var { x } = st.tm_view(whole)
+                && !(join.visible)(st.name(x))
+            {
+                parts.push((*t, mk::var(st, v)));
+            }
             if let View::Var { x } = st.tm_view(*t) {
                 let x = st.name(x).to_owned();
                 if !(join.visible)(&x) && !renamed.iter().any(|r| r.0 == x) {
@@ -204,11 +225,21 @@ impl Reading {
             }
         }
         let defined = definitions(e, &renamed);
-        Reading { renamed, defined }
+        Reading {
+            renamed,
+            parts,
+            defined,
+        }
     }
 
     fn read(&self, st: &mut Store, t: c::Tm) -> c::Tm {
         let t = read_through(st, t, &self.defined);
+        let t = match self.parts.is_empty() {
+            true => t,
+            false => super::term::replace(st, t, &|_, _| false, &mut |_, part, _| {
+                self.parts.iter().find(|p| p.0 == part).map(|p| p.1)
+            }),
+        };
         t.subst(st, &self.renamed)
     }
 }
@@ -279,7 +310,53 @@ pub(super) fn common(
     if others.is_empty() {
         Carried::add(k, st, join, reading, known, &mut facts);
     }
-    c::check::Common { defined, facts }
+    let named = named_proofs(st, join);
+    c::check::Common {
+        named,
+        defined,
+        facts,
+    }
+}
+
+/// What each proof that a `let` names after a form with branches proves
+/// there (`fn.contract.tail.branches`): the one proposition that all
+/// arrivals prove, read with the form's value in place of the branch's. It
+/// speaks of no other place that a branch writes.
+fn named_proofs(st: &mut Store, join: &c::check::CommonJoin<'_>) -> Vec<Option<c::Tm>> {
+    let count = join.edges.first().map_or(0, |e| e.named.len());
+    if count == 0 {
+        return vec![];
+    }
+    let readings: Vec<_> = (join.edges.iter())
+        .map(|e| Reading::of(st, join, e))
+        .collect();
+    let written = |x: &str| join.listed.iter().any(|(v, _)| v == x) && !is_form_value(x);
+    (0..count)
+        .map(|i| {
+            let mut shared = None;
+            for (e, reading) in join.edges.iter().zip(&readings) {
+                let View::Var { x } = st.tm_view(e.named[i]) else {
+                    return None;
+                };
+                let x = st.name(x);
+                let (_, ty) = e.logic.iter().rev().find(|(y, _)| y == x)?;
+                // a proof that is a part of a value is defined as that part
+                let ty = match ty {
+                    c::LogicalTy::Defined { r#type, .. } => r#type,
+                    ty => ty,
+                };
+                let c::LogicalTy::Ty { r#type: prop } = *ty else {
+                    return None;
+                };
+                let prop = reading.read(st, prop);
+                if shared.is_some_and(|p| p != prop) || prop.any_var(st, &written) {
+                    return None;
+                }
+                shared = Some(prop);
+            }
+            shared
+        })
+        .collect()
 }
 
 /// The names in scope at the join statement, as arrival `e` sees them.

@@ -253,7 +253,9 @@ pub struct Give {
 
 /// An entry that the block, `if`, `match` or `using` at `form` hands on
 /// (`fn.contract.tail`): the local `local`, in scope where the form stands,
-/// takes what each path through the form gives.
+/// takes what each path through the form gives. A proof is taken at the end
+/// of a form with branches, and `from` has one local for each branch that
+/// reaches it: a call's, or that of a form that the branch ends in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PassedOn {
     pub form: NodeId,
