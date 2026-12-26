@@ -832,6 +832,32 @@ fn private_items_keep_distinct_paths_across_file_and_worker_order() {
     assert_eq!(paths(&reordered, 4), original);
 }
 
+/// A type's own `measure` hides the compiler's only where it may be named
+/// (`types.snapshot.size`).
+#[test]
+fn a_private_measure_of_another_module_is_not_in_the_way() {
+    let program = |vis| {
+        format!(
+            "// file: shop/shelf.prvb
+            pub struct Shelf {{ pub width: u32 }}
+            impl Shelf {{ {vis} fn measure(&self) -> u32 {{ self.width }} }}
+            // file: main.prvb
+            use std::logical::Snap;
+            use shop::Shelf;
+            logic fn number(s: Snap<Shelf>) -> Nat {{ Shelf::measure(s) }}
+            fn main() {{}}"
+        )
+        .replace("            // file", "// file")
+    };
+    let errors = |vis| {
+        let resolved = resolve(PackageSource::from_example(&program(vis)));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        check_with_locals(&resolved, 1).errors()
+    };
+    assert_eq!(errors(""), 0);
+    assert_ne!(errors("pub"), 0);
+}
+
 #[test]
 fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
     use proverb_types::identity::Identities;

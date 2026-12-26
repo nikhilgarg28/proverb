@@ -126,27 +126,6 @@ logic fn of_handle(h: Snap<Handle<u8>>) -> @(Handle::measure(h) === Handle::meas
     _
 }
 
-mod shop {
-    pub struct Shelf {
-        pub width: u32,
-    }
-
-    impl Shelf {
-        fn measure(&self) -> u32 {
-            self.width
-        }
-    }
-}
-
-struct Shop {
-    shelf: shop::Shelf,
-}
-
-// `Shelf`'s own `measure` is private, so here the name is the compiler's.
-logic fn of_shop(s: Snap<Shop>) -> @(Shop::measure(s) === 1 + shop::Shelf::measure(s.shelf)) {
-    Shop::measure_eq(s)
-}
-
 #[derive(Logical)]
 enum Pile<A: Logical> {
     Empty,
