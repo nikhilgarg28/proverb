@@ -1420,6 +1420,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::CheckEvidence,
             "the evidence for a type argument's bound does not prove it"
         );
+        // a type parameter brings the exact type of its argument
+        need!(
+            f.types.iter().all(|t| self.k.has_exact(self.st, l, t)),
+            Rule::TypeExact,
+            "a type argument names records"
+        );
         need!(
             type_params
                 .iter()
@@ -7717,6 +7723,27 @@ fn struct_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> C
     Ok(())
 }
 
+/// `core.type.exact`: a parameter that a struct's declaration says is a proof
+/// has a proposition for its type. An exact type says nothing about it.
+fn proof_indices_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    let under = k.scoped(d.type_params.clone());
+    for (i, (x, a)) in d.indices.iter().enumerate() {
+        if !d.proof_indices.contains(x) {
+            continue;
+        }
+        let prop = LogicalTy::Ty {
+            r#type: mk::sort(st, 0),
+        };
+        let proves = super::exact::as_term(st, a)
+            .is_some_and(|a| under.check(st, &d.indices[..i], &a, &prop).is_ok());
+        if !proves {
+            let detail = format!("its parameter {x} is no proof");
+            return Err(CoreError::new(Rule::TypeExact, detail).in_decl(&d.name));
+        }
+    }
+    Ok(())
+}
+
 /// `types.class.phantom`: an enum declared `Phantom` has at most one variant
 /// (two need a tag at run time), whose payloads are Phantom under its own
 /// type parameters.
@@ -8633,6 +8660,9 @@ fn declaration_checks(
     p.structs
         .iter()
         .try_for_each(|d| struct_phantom_ok(k, st, d))?;
+    p.structs
+        .iter()
+        .try_for_each(|d| proof_indices_ok(k, st, d))?;
     p.enums.iter().try_for_each(|d| enum_phantom_ok(k, st, d))?;
     let mut proved = 0;
     for (index, row) in k.functions().admission() {
@@ -8691,6 +8721,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
         xs.push(mk::var(st, &super::kernel::model_name(&a.name)));
         xs.push(mk::var(st, &super::kernel::model_fn_name(&a.name)));
         xs.push(mk::var(st, &super::kernel::layout_name(&a.name)));
+        xs.push(mk::var(st, &super::kernel::exact_name(&a.name)));
     }
     xs.push(mk::var(st, "s"));
     let f = super::kernel::c(st, &o.r#fn, &[]);
@@ -8714,6 +8745,7 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     drop_ok(k.functions(), dropped_struct(d))?;
     params_ok(&d.name, &d.type_params)?;
     struct_phantom_ok(k, st, d)?;
+    proof_indices_ok(k, st, d)?;
     own_model_ok(k, st, d)
 }
 

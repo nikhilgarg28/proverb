@@ -19,6 +19,7 @@
 
 use super::props::{Recursion, Smaller};
 use super::telescope::Telescope;
+use super::used_params::Used;
 use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
@@ -848,7 +849,7 @@ fn branch(ty: &c::TmTree, c: c::TmTree, level: u32, then: c::TmTree, els: c::TmT
 
 /// The type of the values of a shape (`Shape.asType`): a scalar's type,
 /// or the shape's own type.
-fn shape_type(s: c::ShapeTree) -> c::TmTree {
+pub(super) fn shape_type(s: c::ShapeTree) -> c::TmTree {
     match s {
         c::ShapeTree::Scalar { r#type } | c::ShapeTree::Proof { prop: r#type } => {
             Arc::unwrap_or_clone(r#type)
@@ -3850,7 +3851,13 @@ impl Types<'_> {
 
     // Compare source types before taking logical images (both u32 and u64
     // model as Nat). Number applications in declaration order as Core does.
-    fn bound_index(&self, node: t::NodeId, a: &str, tr: &str, args: &[t::TyId]) -> R<usize> {
+    pub(super) fn bound_index(
+        &self,
+        node: t::NodeId,
+        a: &str,
+        tr: &str,
+        args: &[t::TyId],
+    ) -> R<usize> {
         let mut seen: Vec<&[t::TyId]> = vec![];
         for b in self
             .scope_params()
@@ -3950,7 +3957,13 @@ impl Types<'_> {
 
     /// The type a bound `a: tr<args..>` binds its member `<a as tr>::n` to,
     /// if any.
-    fn assoc_binding(&self, a: &str, tr: &str, args: &[t::TyId], n: &str) -> Option<t::TyId> {
+    pub(super) fn assoc_binding(
+        &self,
+        a: &str,
+        tr: &str,
+        args: &[t::TyId],
+        n: &str,
+    ) -> Option<t::TyId> {
         self.scope_params()
             .iter()
             .filter(|q| q.name == a)
@@ -4274,10 +4287,10 @@ impl Types<'_> {
                 out.extend(const_vars(a));
                 continue;
             }
-            // an implementation's run-time parameter: its four variables
+            // an implementation's run-time parameter: its five variables
             // (`Env::runtime_params`)
             if runtime.is_some_and(|r| r.contains(a)) {
-                out.extend(super::used_params::taken(used, a, type_vars(a)));
+                out.extend(super::used_params::of_param(used, a).taken(type_vars(a)));
                 continue;
             }
             out.push(k::model_name(a));
@@ -4311,7 +4324,7 @@ impl Types<'_> {
                     let x = k::assoc_name(a, &k::slot_trait(tr, index), n);
                     if runtime_a {
                         // hidden snapshot types are no binders of a
-                        // run-time parameter's; an associated type has four
+                        // run-time parameter's; an associated type has five
                         if n.starts_with('$') {
                             continue;
                         }
@@ -4631,45 +4644,28 @@ impl Types<'_> {
         }
     }
 
-    /// The four terms of the associated type `n` of the implementation
-    /// `path` at the arguments `args` ([`Env::assoc_terms`]), as
-    /// [`Self::witness_selected`] instantiates its witness.
+    /// The five terms of the associated type `n` of the implementation
+    /// `path` selected at the type `at` with the arguments `args`
+    /// ([`Env::assoc_terms`]), as [`Self::witness_selected`] instantiates its
+    /// witness.
+    #[expect(clippy::too_many_arguments)]
     fn assoc_terms_selected(
         &self,
         node: t::NodeId,
         path: &str,
+        at: t::TyId,
         args: &[t::TyId],
         impls: &[t::ImplRef],
         interface: Option<&str>,
         n: &str,
-    ) -> R<[c::TmTree; 4]> {
-        let Some(terms) = self
-            .env
-            .assoc_terms
-            .get(path)
-            .and_then(|ts| ts.iter().find(|(m, _)| m == n))
-        else {
+    ) -> R<[c::TmTree; 5]> {
+        let found = self.env.assoc_terms.get(path);
+        let Some((_, terms)) = found.and_then(|ts| ts.iter().find(|(m, _)| m == n)) else {
             return unsupported(node, "an implementation without an associated type");
         };
-        let terms = terms.1.clone();
-        if args.is_empty() {
-            return Ok(terms);
-        }
-        let callee = t::Callee {
-            agree: vec![],
-            outputs: vec![],
-            item: self.d.path,
-            types: args.to_vec(),
-            logical: vec![],
-            impls: impls.to_vec(),
-        };
-        let vals = self.generic_args(node, path, &callee, interface)?;
-        let vars = self.own_generic_vars(path);
-        if vars.len() != vals.len() {
-            return unsupported(node, "a generic implementation at these arguments");
-        }
-        let inst: Vec<(String, c::TmTree)> = vars.into_iter().zip(vals).collect();
-        Ok(terms.map(|u| super::holes::subst_under(&u, &inst)))
+        let terms = terms.each_ref();
+        let out = self.at_selected(node, path, &[at], args, impls, interface, &terms)?;
+        Ok(out.try_into().expect("a term for each"))
     }
 
     /// What meets a trait's `where` bound `w` at an implementation
@@ -6522,16 +6518,18 @@ impl Types<'_> {
                     return ArgTerms::Const { fits: Some(fits) };
                 }
                 match self.type_arg_terms(node, *a) {
-                    Ok([_, model, reader, layout]) => ArgTerms::Type {
+                    Ok([_, model, reader, layout, exact]) => ArgTerms::Type {
                         model: Some(model),
                         reader: Some(reader),
                         layout: Some(layout),
+                        exact: super::exact::known(node, exact).ok(),
                         dicts,
                     },
                     Err(_) => ArgTerms::Type {
                         model: self.image(node, *a).ok(),
                         reader: None,
                         layout: self.layout(node, *a).ok(),
+                        exact: super::exact::known(node, self.exact_type(node, *a)).ok(),
                         dicts,
                     },
                 }
@@ -6977,7 +6975,7 @@ impl Types<'_> {
 
     /// The shape of a field's Core type, its declaration's type parameters
     /// standing for the shapes in `sub`.
-    fn core_shape(
+    pub(super) fn core_shape(
         &self,
         node: t::NodeId,
         owner: &str,
@@ -7211,6 +7209,7 @@ impl Types<'_> {
                         model: lookup(k::model_name(name)),
                         reader: lookup(k::model_fn_name(name)),
                         layout,
+                        exact: lookup(k::exact_name(name)),
                         dicts: bounds
                             .filter_map(|(x, t)| {
                                 let of = x.strip_prefix(name.as_str())?.strip_prefix("::")?;
@@ -7250,6 +7249,7 @@ impl Types<'_> {
                     model,
                     reader,
                     layout,
+                    exact: self.exact_field(node, owner, a, terms),
                     dicts: vec![],
                 }
             })
@@ -9412,8 +9412,15 @@ impl Types<'_> {
                         "a call that leaves an implementation's parameter to be found",
                     );
                 }
-                let terms = self.arg_terms(node, *u)?;
-                out.extend(super::used_params::taken(used, &g.name, terms));
+                self.stored(node, *u, path)?;
+                let used = super::used_params::of_param(used, &g.name);
+                let terms = match used {
+                    Used::All => self.arg_terms(node, *u)?,
+                    _ => self.arg_values(node, *u)?,
+                };
+                for term in used.taken(terms) {
+                    out.push(super::exact::known(node, term)?);
+                }
                 continue;
             }
             out.push(match self.d.ty(*u) {
@@ -9441,7 +9448,7 @@ impl Types<'_> {
                                 path, args, impls, ..
                             } => {
                                 let p = self.d.path_of(*path);
-                                self.assoc_terms_selected(node, p, args, impls, interface, n)?
+                                self.assoc_terms_selected(node, p, *u, args, impls, interface, n)?
                             }
                             t::ImplRef::Bound(by, ty) => {
                                 let Some(a) = self.bound_param(*ty) else {
@@ -9490,7 +9497,7 @@ impl Types<'_> {
                         .collect::<Vec<_>>()
                 };
                 // a run-time parameter's open associated types: their
-                // four terms each, and no binder for a hidden snapshot type
+                // five terms each, and no binder for a hidden snapshot type
                 let open: Vec<&String> = iface
                     .assocs
                     .iter()
@@ -9505,9 +9512,9 @@ impl Types<'_> {
                             self.witness_selected(node, p, &[*u], args, impls, interface)?;
                         if runtime_name {
                             for n in &open {
-                                out.extend(
-                                    self.assoc_terms_selected(node, p, args, impls, interface, n)?,
-                                );
+                                out.extend(self.assoc_terms_selected(
+                                    node, p, *u, args, impls, interface, n,
+                                )?);
                             }
                         } else {
                             out.extend(free(assocs));
@@ -9594,7 +9601,7 @@ impl Types<'_> {
                 })
                 .collect());
         }
-        // an implementation's run-time parameters: each one's four
+        // an implementation's run-time parameters: each one's five
         // variables (`Env::runtime_params`)
         let runtime = self.env.runtime_params.get(self.d.path_of(self.d.path));
         let used = self.env.used_params.get(self.d.path_of(self.d.path));
@@ -9606,7 +9613,7 @@ impl Types<'_> {
                 out.extend(const_var_binders(self.env.pointer_width, &q.name));
             } else if is_runtime(q) {
                 let vars = type_var_binders(self.env.pointer_width, &q.name);
-                out.extend(super::used_params::taken(used, &q.name, vars));
+                out.extend(super::used_params::of_param(used, &q.name).taken(vars));
             } else {
                 out.push((q.name.clone(), c::TmTree::Sort { u: 1 }));
             }
@@ -9702,7 +9709,7 @@ impl Types<'_> {
                         );
                     }
                     let x = k::assoc_name(&q.name, &k::slot_trait(tr, index), n);
-                    // a run-time parameter's associated type: its four
+                    // a run-time parameter's associated type: its five
                     // variables, as Core's scope gives them
                     if runtime_q {
                         out.extend(type_var_binders(self.env.pointer_width, &x));
@@ -10887,14 +10894,20 @@ impl Types<'_> {
             _ if let Some(d) = &derived => d.value.clone(),
             // the prelude's definition at this fn's own generic binders
             (None, Some(item)) if item == "typed.record.mk" => {
-                // The constructor takes the small snapshot type followed by
-                // its value, copy flag and byte width. The kernel checks the
-                // application against the declared dependent telescope.
-                let (c::TmTree::Const { name, .. }, [(param, _)]) = (&ret, binders.as_slice())
+                // The constructor takes the type's exact type and its snapshot
+                // type, followed by a snapshot, the copy flag and the byte
+                // width. The kernel checks the application against the
+                // declared dependent telescope.
+                let (c::TmTree::Const { name, .. }, [(snapshot, _), .., (exact, _)]) =
+                    (&ret, binders.as_slice())
                 else {
                     return unsupported(node, "the typed record constructor signature");
                 };
-                t_::app(t_::c(&format!("{name}.mk"), &[]), t_::var(param))
+                let exact = t_::app(t_::var(exact), t_::unit_ty());
+                t_::apps(
+                    t_::c(&format!("{name}.mk"), &[]),
+                    [exact, t_::var(snapshot)],
+                )
             }
             // Expose the same checked List.rec term used by element_models.
             // Under xs and f, the cons step binds x, tail and the result.
@@ -11684,14 +11697,15 @@ impl Types<'_> {
 }
 
 /// The logical variables of the run-time type variable `a`
-/// (`Kernel.typeVarContext`): its snapshot type, model type, model function
-/// and layout.
-pub(super) fn type_vars(a: &str) -> [String; 4] {
+/// (`Kernel.typeVarContext`): its snapshot type, model type, model function,
+/// layout and exact type.
+pub(super) fn type_vars(a: &str) -> [String; 5] {
     [
         a.to_string(),
         k::model_name(a),
         k::model_fn_name(a),
         k::layout_name(a),
+        k::exact_name(a),
     ]
 }
 
@@ -11719,16 +11733,17 @@ pub(super) fn const_terms(w: u32, n: &c::Len) -> [c::TmTree; 2] {
 }
 
 /// [`type_vars`] as binders, each with its type at the pointer width `w`.
-fn type_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 4] {
+fn type_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 5] {
     let var = |x: &str| c::TmTree::Var { x: x.to_string() };
     let sort = c::TmTree::Sort { u: 1 };
-    let [snapshot, model, reader, layout] = type_vars(a);
+    let [snapshot, model, reader, layout, exact] = type_vars(a);
     let read = pi(var(&snapshot), var(&model));
     [
         (snapshot, sort.clone()),
-        (model, sort),
+        (model, sort.clone()),
         (reader, read),
         (layout, layout::layout_type(w)),
+        (exact, pi(sort, t_::c("ExactType", &[]))),
     ]
 }
 
@@ -12223,11 +12238,12 @@ impl Types<'_> {
     /// enum: `mk` for a struct, else each variant, with its fields' types.
     pub(super) fn logical_ctors(&self) -> Option<R<Vec<super::LogicalCtor>>> {
         if self.d.lang.as_deref() == Some("typed.record") {
-            // The private seal hides a dependent pair. The copy flag and
-            // footprint are visible, the dependent payload stays private.
+            // The private seal hides which type the record is of (`mach.type`)
+            // and a snapshot of it. The copy flag and footprint are visible.
             return Some(Ok(vec![(
                 "mk".into(),
                 vec![
+                    ("$exact".into(), t_::c("ExactType", &[])),
                     ("$type".into(), c::TmTree::Sort { u: 1 }),
                     ("$snapshot".into(), t_::var(&field_var("$type"))),
                     ("copyable".into(), t_::bool_ty()),
@@ -12331,10 +12347,10 @@ impl Types<'_> {
         Ok(own.ty.subst(&sigma))
     }
 
-    /// The four terms of a bound's associated type that the caller's own
+    /// The five terms of a bound's associated type that the caller's own
     /// bound leaves open, from the term its dictionary passes for it: a
     /// run-time parameter's model variable or a logic fn's parameter.
-    fn assoc_terms_of_bound(&self, node: t::NodeId, u: c::TmTree) -> R<[c::TmTree; 4]> {
+    fn assoc_terms_of_bound(&self, node: t::NodeId, u: c::TmTree) -> R<[c::TmTree; 5]> {
         let var = |x: String| c::TmTree::Var { x };
         let c::TmTree::Var { x } = &u else {
             return unsupported(node, "a bound fixing an associated type a call leaves open");
@@ -12346,7 +12362,9 @@ impl Types<'_> {
             domain: Arc::new(u.clone()),
             body: Arc::new(c::TmTree::Bound { i: 0 }),
         };
-        Ok([u.clone(), u, id, layout::logical(self.env.pointer_width)])
+        let exact = self.exact_of_logic(node, &u);
+        let layout = layout::logical(self.env.pointer_width);
+        Ok([u.clone(), u, id, layout, exact])
     }
 
     /// Refuses a type whose model may still come (`Env::awaited`), which
@@ -12368,7 +12386,7 @@ impl Types<'_> {
     }
 
     /// What the argument `a` gives its parameter's logical variables: a type
-    /// argument's four terms ([`Self::type_arg_terms`]), a const argument's
+    /// argument's five terms ([`Self::type_arg_terms`]), a const argument's
     /// two ([`const_terms`]).
     pub(super) fn arg_terms(&self, node: t::NodeId, a: t::TyId) -> R<Vec<c::TmTree>> {
         Ok(match self.d.ty(a) {
@@ -12377,11 +12395,27 @@ impl Types<'_> {
         })
     }
 
-    /// A type argument's snapshot type, model type, model function and
-    /// layout, as Core instantiates a type parameter's four variables
-    /// (`Kernel.typeVarTerms`). A logic fn's own type parameter stands
-    /// for its model: it is the first three, its function the identity.
-    pub(super) fn type_arg_terms(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 4]> {
+    /// [`Self::arg_terms`] without a type argument's exact type.
+    fn arg_values(&self, node: t::NodeId, a: t::TyId) -> R<Vec<c::TmTree>> {
+        Ok(match self.d.ty(a) {
+            t::Ty::Const(n) => const_terms(self.env.pointer_width, &core_len(n)).to_vec(),
+            _ => self.type_arg_values(node, a)?.to_vec(),
+        })
+    }
+
+    /// A type argument's snapshot type, model type, model function, layout
+    /// and exact type, as Core instantiates a type parameter's five variables
+    /// (`Kernel.typeVarTerms`). The last has unknown parts where it is not
+    /// known ([`super::exact::known`]): few callees take it.
+    pub(super) fn type_arg_terms(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 5]> {
+        let [snapshot, model, reader, layout] = self.type_arg_values(node, a)?;
+        Ok([snapshot, model, reader, layout, self.exact_type(node, a)])
+    }
+
+    /// The first four of [`Self::type_arg_terms`]. A logic fn's own type
+    /// parameter stands for its model: it is the first three, its function the
+    /// identity.
+    fn type_arg_values(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 4]> {
         let var = |x: String| c::TmTree::Var { x };
         if let t::Ty::Param(n) = self.d.ty(a) {
             if self.logic_generic(n) {
@@ -12396,11 +12430,12 @@ impl Types<'_> {
                     layout::logical(self.env.pointer_width),
                 ]);
             }
-            return Ok(type_vars(n).map(var));
+            let [snapshot, model, reader, layout, _] = type_vars(n).map(var);
+            return Ok([snapshot, model, reader, layout]);
         }
         self.model_made(node, a)?;
         let snapshot = self.snapshot_type(node, a)?;
-        // a run-time parameter's open associated type: the four variables
+        // a run-time parameter's open associated type: the variables
         // Core's scope gives it (`Kernel.scopeContext`). Its model,
         // `ModelOf<T>`, is one variable: a logical type, its own model.
         if let (t::Ty::Assoc { r#trait, args, .. }, c::TmTree::Var { x }) =
@@ -12408,7 +12443,8 @@ impl Types<'_> {
             && self.d.path_of(*r#trait) != super::MODEL
             && matches!(args.first().map(|u| self.d.ty(*u)), Some(t::Ty::Param(p)) if !self.logic_generic(p))
         {
-            return Ok(type_vars(x).map(var));
+            let [snapshot, model, reader, layout, _] = type_vars(x).map(var);
+            return Ok([snapshot, model, reader, layout]);
         }
         let layout = self.layout(node, a)?;
         let model = self
@@ -12993,6 +13029,7 @@ enum ArgTerms {
         model: Option<c::TmTree>,
         reader: Option<c::TmTree>,
         layout: Option<c::TmTree>,
+        exact: Option<c::TmTree>,
         dicts: Vec<(String, c::TmTree)>,
     },
     /// the proof that a const argument fits `usize`
@@ -13007,11 +13044,13 @@ impl ArgTerms {
                 model,
                 reader,
                 layout,
+                exact,
                 ..
             } => vec![
                 (k::model_name(q), model.as_ref()),
                 (k::model_fn_name(q), reader.as_ref()),
                 (k::layout_name(q), layout.as_ref()),
+                (k::exact_name(q), exact.as_ref()),
             ],
             ArgTerms::Const { fits } => vec![(k::fits_var(q), fits.as_ref())],
         }

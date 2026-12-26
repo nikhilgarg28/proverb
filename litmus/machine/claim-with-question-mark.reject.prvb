@@ -1,0 +1,14 @@
+//~ question: Does `?` work on a `Result` with a claim to a stake of the Heap?
+//~ spec: mach.type.arg
+//~ rfc: 0166
+
+use foundation::corp::Holding;
+use std::heap::HeapStake;
+use std::perm::Heap;
+
+fn pass<x: HeapStake>(claim: Result<Holding<HeapStake, Heap, x>, u32>)
+-> Result<Holding<HeapStake, Heap, x>, u32> {
+    Ok(claim?) //~ error[P0336]: `Holding<HeapStake, Heap, x>` has an argument that holds typed records
+}
+
+fn main() -> u32 { 0 }
