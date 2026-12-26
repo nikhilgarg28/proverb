@@ -19,3 +19,5 @@ rules. Are they the ones that were meant? The recommendation is to accept.
 ## Log
 
 - 2026-12-26: opened, with the owner's choice of the form. RFC 0153 drafted.
+- 2026-12-26: a first adversarial review found nothing unsound in the two arguments, and seven gaps in the
+  wording and the examples, which are repaired.

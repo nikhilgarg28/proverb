@@ -1,6 +1,6 @@
 # RFC 0153: Parts of registers and addresses as arguments in the core
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/asm-parts-core.md
 - **Supersedes:** none
 
@@ -55,6 +55,10 @@ trusted "Intel SDM, MOV" fn mov32(d: &mut Gpr, s: u32) gives(@(final!(d) === Set
 An input needs no mark. Its type gives the size, so `{s}` with `s: u32` is `ecx`, a constant, or four bytes
 of memory.
 
+On aarch64 the smallest name is 32 bits wide. `add w0, w0, w1` with a `u8` in `w1` would add bits that the
+contract does not speak of, and the assembler would not object, so the rule says which instructions may
+have a parameter that small.
+
 ### An address
 
 `lea` computes a sum and reads no memory. Its parameter has a type of its own, so that
@@ -73,7 +77,7 @@ sum is the address of the place it borrows.
 
 ### Left out
 
-Reads as an `i32`, a `bool` or a `char`, and parts of vector registers. They need the bytes of a value
+Inputs read as an `i32`, an `i64`, a `bool` or a `char`, and vector and mask registers with their texts. They need the bytes of a value
 (`transmute.value`), which the build does not have. A block can already give a smaller unsigned number
 as its result, which needs no new form.
 
@@ -81,10 +85,10 @@ as its result, which needs no new form.
 
 | Rule | Examples |
 |---|---|
-| `core.asm.part` | `litmus-packages/asm-code/read-narrower.accept.json`, `litmus-packages/asm-code/read-what-fits.accept.json`, `litmus-packages/asm-code/part-into-its-own-register.accept.json`, `litmus-packages/asm-code/number-may-not-fit.reject.json` |
+| `core.asm.part` | `litmus-packages/asm-code/read-narrower.accept.json`, `litmus-packages/asm-code/read-what-fits.accept.json`, `litmus-packages/asm-code/part-into-its-own-register.accept.json`, `litmus-packages/asm-code/read-drops-by-itself.reject.json` |
 | `core.asm.addr` | `litmus-packages/asm-code/address-computed.accept.json`, `litmus-packages/asm-code/address-is-no-number.reject.json`, `litmus-packages/asm-code/address-of-an-unset-register.reject.json` |
 | `asm.instr.text` | `litmus-packages/asm-code/read-narrower.accept.json`, `litmus-packages/asm-code/upper-half-is-cleared.accept.json`, `litmus-packages/asm-code/bytes-above-are-unknown.reject.json` |
-| `core.asm.part.code` | `litmus-packages/asm-code/read-narrower.accept.json`, `litmus-packages/asm-code/number-may-not-fit.reject.json` |
+| `core.asm.part.code` | `litmus-packages/asm-code/read-narrower.accept.json`, `litmus-packages/asm-code/read-drops-by-itself.reject.json` |
 | `asm.mem.address.number` | `litmus-packages/asm-code/address-computed.accept.json`, `litmus-packages/asm-code/address-is-no-number.reject.json` |
 
 ## Interactions
@@ -120,4 +124,7 @@ upper half. Jasmin gives each instruction a size and truncates its inputs by rul
 ## Unresolved questions
 
 [The issue](../../issues/asm-parts-core.md) asks whether these rules are what the owner meant. Nothing here
-is built, and the examples have not been run.
+is built, and the examples have not been run. One adversarial review, by reading and with small assembler
+files, found nothing false that the two arguments could prove. It found the case of aarch64 above, two
+kinds of input that the first draft refused without saying so, and an example that did not test its rule.
+All are repaired in this text.
