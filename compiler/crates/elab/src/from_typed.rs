@@ -5496,9 +5496,9 @@ fn fill_definitions(
         uses.extend(d.def.value.constants());
         items.push(order::Item::new([d.name.as_str()], uses));
     }
-    let impls: Vec<&c::Impl> = p.impls.iter().collect();
-    let groups = laws::law_groups(st, &impls);
-    laws::order_after_laws(&mut items, &groups);
+    // the search program has the library's definitions, not these
+    let relations = k.view().relations(|p| laws::relations(st, p, &ready));
+    laws::order_after_laws(&mut items, &relations);
     // a decider brings its proof and its lemmas, all admitted at its turn
     let read: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
     for (d, uses) in deciders.iter().zip(&read) {
@@ -20529,19 +20529,30 @@ impl<'a> Body<'a> {
         self.next_id += 1;
         let proof = self.id(&c::TmTree::Hole { id });
         let at = mem::replace(&mut self.at, col.pat.node);
-        let sub = if col.by_value {
+        // A `Copy` union is copied out where no pattern names a part of its
+        // place: `select` by value tells what the value is, `select` of a
+        // place only that its payload can be used.
+        let copied = self.copy(&ty);
+        let named =
+            |row: &Row<'_>| (row.cols.iter()).any(|c| c.place == col.place && binds_alias(c.pat));
+        let sub = if col.by_value || copied && !rows.iter().any(named) {
             let binds: Vec<String> = (0..n).map(|_| self.fresh("p")).collect();
             let h = self.fresh("h");
+            let p = col.place.clone();
             self.push(Frame::SelectVal {
-                o: c::Operand::Move {
-                    p: col.place.clone(),
+                o: if copied {
+                    c::Operand::Copy { p }
+                } else {
+                    c::Operand::Move { p }
                 },
                 v: v.clone(),
                 proof,
                 h,
                 binds: binds.clone(),
             });
-            if let c::Place::Loc { x } = &col.place {
+            if let c::Place::Loc { x } = &col.place
+                && !copied
+            {
                 self.seg.flow.whole.remove(x);
             }
             // What the arm leaves of the payload is dropped as it ends
