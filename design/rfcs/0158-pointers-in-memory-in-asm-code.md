@@ -1,6 +1,6 @@
 # RFC 0158: Pointers in memory in asm code
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/asm-pointers-core.md
 - **Supersedes:** none
 
@@ -94,7 +94,7 @@ each backend.
 | Modules, compilation and caching | None. |
 | C interoperability | None. |
 | Diagnostics | `rax.ptr(q)` without a proof names the fact that is missing, `rax === Set(q.addr())`. |
-| Trust model and Lean model | The Lean core gains both forms. Newly trusted: that the eight bytes of a `Ptr` in memory are its address, that those of `None` are 0, and that each backend keeps the two promises in `core.asm.ptr.code`. On acceptance `trusted.backend` in the trust list is widened to these. The interpreter of the erased program holds a pointer as a block and an offset, so it does not run these forms, as it runs no asm code. |
+| Trust model and Lean model | The Lean core gains both forms. Newly trusted: that the eight bytes of a `Ptr` in memory are its address, that those of `None` are 0, and that each backend keeps the two promises in `core.asm.ptr.code`. `trusted.backend` in the trust list names them. The interpreter of the erased program holds a pointer as a block and an offset, so it does not run these forms, as it runs no asm code. |
 
 ## Alternatives
 

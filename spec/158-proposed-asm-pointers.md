@@ -1,7 +1,8 @@
 # 158. Proposed: pointers in memory and in registers (RFC 0158)
 
-**Every rule in this chapter is proposed by
-[RFC 0158](../design/rfcs/0158-pointers-in-memory-in-asm-code.md), and none is accepted yet.**
+**Every rule in this chapter is from
+[RFC 0158](../design/rfcs/0158-pointers-in-memory-in-asm-code.md), which the owner accepted on 2026-12-26.
+It is not implemented on main yet.**
 [Chapter 121](121-proposed-asm-code.md) says what loading a pointer and `rax.ptr(p)` mean in source. This
 chapter says how the core writes them. [Chapter 149](149-proposed-asm-borrowed-memory.md) already has the
 way from a pointer to a register, `addr q` as an input of a block.
