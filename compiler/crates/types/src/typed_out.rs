@@ -31,8 +31,7 @@ mod logic;
 mod passed_on;
 mod pointers;
 mod props;
-
-pub use admission::declaration_errors;
+pub use admission::{DeclarationSession, declaration_errors};
 use logic::Evidence;
 use passed_on::Passing;
 
@@ -107,7 +106,7 @@ pub enum SourceProblem {
 }
 
 impl Unsupported {
-    fn new(node: u32, what: impl Into<String>) -> Self {
+    pub(crate) fn new(node: u32, what: impl Into<String>) -> Self {
         Self {
             node,
             what: what.into(),
@@ -674,7 +673,7 @@ struct Emit<'a> {
     /// ([`Self::expected_parts_ty`]).
     proofs_at: Option<Node<'a>>,
     file: FileId,
-    text: &'a str,
+    text: &'a proverb_syntax::SourceText,
     view: View<'a>,
     paths: Vec<String>,
     path_index: FastMap<String, u32>,
@@ -2636,8 +2635,8 @@ impl<'a> Emit<'a> {
             if g.kind == GenericKind::Const && !g.counts {
                 return unsupported(decl, "a const parameter of another type than `usize`");
             }
-            let default = match self.sigs.defaults.get(&(self.file, g.decl)) {
-                Some(&ty) => Some(self.ty(decl, ty)?),
+            let default = match self.sigs.default_of(self.file, g) {
+                Some(ty) => Some(self.ty(decl, ty)?),
                 None => None,
             };
             type_params.push(t::TyParam {
@@ -4446,10 +4445,9 @@ impl<'a> Emit<'a> {
     }
 
     fn def_at(&self, tok: Node<'_>) -> Option<Def> {
-        let uses = &self.resolved.files[self.file.0 as usize].uses;
-        uses.binary_search_by_key(&tok.index(), |u| u.at)
-            .ok()
-            .map(|i| uses[i].def)
+        self.resolved.files[self.file.0 as usize]
+            .uses
+            .def(tok.index())
     }
 
     // ---- expressions -------------------------------------------------
@@ -4687,7 +4685,7 @@ impl<'a> Emit<'a> {
     }
 
     /// What a one-segment path means, given its file's resolved names.
-    fn def_of_path_in(&self, n: Node<'_>, uses: &[proverb_resolve::Use]) -> Option<Def> {
+    fn def_of_path_in(&self, n: Node<'_>, uses: &proverb_resolve::Uses) -> Option<Def> {
         let segs: Vec<Node<'_>> = n.children().filter(|c| c.kind() == K::PathSeg).collect();
         if segs.len() != 1 {
             return None;
@@ -4695,9 +4693,7 @@ impl<'a> Emit<'a> {
         let tok = segs[0]
             .children()
             .find(|c| matches!(c.kind(), K::Ident | K::SelfLower | K::SelfUpper))?;
-        uses.binary_search_by_key(&tok.index(), |u| u.at)
-            .ok()
-            .map(|i| uses[i].def)
+        uses.def(tok.index())
     }
 
     fn node_expr(&mut self, n: Node<'_>, ty: t::TyId, kind: t::ExprKind) -> t::Expr {
@@ -8321,16 +8317,21 @@ fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
 }
 
 pub type Export = (u32, Result<t::TypedDecl, Unsupported>);
-pub type SharedExport = (u32, Result<std::sync::Arc<t::TypedDecl>, Unsupported>);
+pub type SharedTree = Result<std::sync::Arc<t::TypedDecl>, Unsupported>;
+pub type SharedExport = (u32, SharedTree);
 
 /// Transfer the worker output without deep-copying a retained tree.
 pub fn into_shared(resolved: &Resolved, mut checked: crate::Checked) -> Vec<SharedExport> {
-    checked.exported.take().unwrap_or_else(|| {
-        emit_all(resolved, &checked)
-            .into_iter()
-            .map(|(file, tree)| (file, tree.map(std::sync::Arc::new)))
-            .collect()
-    })
+    checked
+        .exported
+        .take()
+        .map(|trees| trees.iter().cloned().collect())
+        .unwrap_or_else(|| {
+            emit_all(resolved, &checked)
+                .into_iter()
+                .map(|(file, tree)| (file, tree.map(std::sync::Arc::new)))
+                .collect()
+        })
 }
 
 /// Take the ordered trees without visiting the declarations again.
@@ -8340,7 +8341,8 @@ pub fn into_trees(resolved: &Resolved, mut checked: crate::Checked) -> Vec<Expor
         .take()
         .map(|trees| {
             trees
-                .into_iter()
+                .iter()
+                .cloned()
                 .map(|(f, t)| (f, t.map(std::sync::Arc::unwrap_or_clone)))
                 .collect()
         })
@@ -8358,17 +8360,19 @@ pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t:
             .map(|(f, t)| (*f, t.as_deref().cloned().map_err(Clone::clone)))
             .collect();
     }
-    emit_where(resolved, checked, |file| !resolved.world.beside_std(file))
-        .into_iter()
-        .map(|(file, _, tree)| (file, tree))
-        .collect()
+    emit_where(resolved, checked, 1, |file| {
+        !resolved.world.beside_std(file)
+    })
+    .into_iter()
+    .map(|(file, _, tree)| (file, tree))
+    .collect()
 }
 
 /// The typed trees of the standard library's declarations, in the order
 /// of [`emit_all`]. The standard library is checked once, as a package of
 /// its own, and joined with each program after.
 pub fn emit_std(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
-    emit_std_named(resolved, checked)
+    emit_std_named(resolved, checked, 1)
         .into_iter()
         .map(|(file, _, tree)| (file, tree))
         .collect()
@@ -8377,12 +8381,15 @@ pub fn emit_std(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t:
 /// [`emit_std`], with each declaration's name, which a declaration that
 /// has no tree also has: its kind (`type`, `trait`, `impl` or `fn`) and
 /// its canonical path. The kind tells an inherent `impl` from its type,
-/// which share a path.
+/// which share a path. `threads` is a worker count (0 uses every core).
 pub fn emit_std_named(
     resolved: &Resolved,
     checked: &crate::Checked,
+    threads: usize,
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
-    emit_where(resolved, checked, |file| resolved.world.beside_std(file))
+    emit_where(resolved, checked, threads, |file| {
+        resolved.world.beside_std(file)
+    })
 }
 
 /// The type arguments a struct or an enum is applied to, where the types
@@ -8460,7 +8467,7 @@ fn emit_static(
 
 /// A declaration whose tree can be completed without any function
 /// body. Variant order is the publication order shared with batch export.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Header {
     Adt(ItemId),
     Static(ItemId),
@@ -8550,11 +8557,10 @@ pub(super) fn headers(
             out.push(Header::Impl(i));
         }
     }
-    for (i, item) in world.items.iter().enumerate().skip(start.items) {
+    for (id, item) in world.items.iter_from(start.items) {
         if !wanted(item.file) {
             continue;
         }
-        let id = ItemId(i as u32);
         if let Some(header) = Header::item(resolved, sigs, id) {
             out.push(header);
         }
@@ -8619,29 +8625,34 @@ pub(super) fn function(
     emit_function(resolved, sigs, &Body::default(), id)
 }
 
+/// The declarations of the files `wanted`, in source order. `threads`
+/// workers write the functions (0 uses every core); the result does not
+/// depend on how many.
 fn emit_where(
     resolved: &Resolved,
     checked: &crate::Checked,
+    threads: usize,
     wanted: impl Fn(FileId) -> bool,
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
     let sigs = &checked.sigs;
     let mut out = non_functions(resolved, checked, &wanted);
-    for (i, f) in sigs.fns.iter().enumerate() {
-        if f.restated_by.is_some() || !wanted(f.file) {
-            continue;
-        }
-        let id = FnId(i as u32);
+    let fns: Vec<_> = (sigs.fns.numbered())
+        .filter(|(_, f)| f.restated_by.is_none() && wanted(f.file))
+        .collect();
+    out.extend(proverb_work::map_items(fns.len(), threads, |k| {
+        let (id, f) = fns[k];
+        let i = id.0 as usize;
         let body = checked
             .bodies
             .get(i)
             .and_then(Option::as_ref)
             .or_else(|| checked.logical.get(i).and_then(Option::as_ref));
-        out.push((
+        (
             f.file.0,
             format!("fn {}", fn_path(resolved, sigs, id)),
             function(resolved, sigs, id, body).map(|(tree, _)| tree),
-        ));
-    }
+        )
+    }));
     out
 }
 

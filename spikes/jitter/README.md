@@ -2,7 +2,9 @@
 
 **Can a checked program start executing before all its functions have native code?** Yes, in this prototype. Jitter resolves the bodies that a run reaches, caches relocatable objects across commands and shares linked code across isolated tests. The benefit depends on how much code is shared and how expensive it is to validate the program before execution.
 
-Start with [the vision and compiler interface](VISION.md). This directory is an independent spike. Nothing in the Proverb build depends on it. The [standalone engine](../../jitter/README.md) and its storage crate live at the repository root. This CLI runs a small unary language. The [earlier Cranelift experiment](studies/proverb-jit/README.md) runs a subset of actual Proverb, and the [compiler study](studies/pipeline/report.md) measures the existing AOT driver.
+> The engine has changed since. It no longer uses LLVM's ORC, promotes code or prefetches, and its interface is another one. Everything here describes and needs the engine of commit `87d1ce765`, so check that out to build this directory or to repeat a measurement.
+
+Start with [the vision and compiler interface](VISION.md). This directory is an independent spike. Nothing in the Proverb build depends on it. The standalone engine and its storage crate live at the repository root. This CLI runs a small unary language. The [earlier Cranelift experiment](studies/proverb-jit/README.md) runs a subset of actual Proverb, and the [compiler study](studies/pipeline/report.md) measures the existing AOT driver.
 
 | For a review of… | Start here |
 | --- | --- |
@@ -130,11 +132,11 @@ let events = log.take();
 | [src/engine.rs](../../jitter/src/engine.rs) | Shard ownership, priority, coalescing, limits, shutdown |
 | [src/timing.rs](../../jitter/src/timing.rs) | Per-request timings and stage counters |
 | [src/store.rs](../../jitter/store/src/lib.rs) | Artifact store, bounded memory and legacy file records |
-| [src/orc.rs](../../jitter/src/orc.rs) | Application thread, ORC callbacks, lazy reexports, cleanup |
+| `src/orc.rs` | Application thread, ORC callbacks, lazy reexports, cleanup |
 | [src/isolate](../../jitter/src/isolate) | Image preparation, process control, lazy object transport and cancellation |
 | [src/watch.rs](src/watch.rs) | File watcher and selective warming |
 | [src/demo.rs](../../jitter/src/demo.rs) | Fixture compiler and serialized IR |
-| [src/demo/llvm.rs](../../jitter/src/demo/llvm.rs) | Example synchronous LLVM object generator |
+| `src/demo/llvm.rs` | Example synchronous LLVM object generator |
 | [tests](tests) | Execution, cache, failure and concurrency regressions |
 
 ## Check

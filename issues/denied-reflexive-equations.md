@@ -1,7 +1,8 @@
 # Is `!(a === a)` a contradiction for `_`?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [the decision](../design/decisions/write-unreachable-in-an-impossible-arm.md): (b), written `unreachable(_)`
 - **Rules:** `logic.hole.goal`, `logic.hole.fact`, `logic.match.refine`
 
 ## Question
@@ -40,3 +41,14 @@ denied equation in scope, and only where nothing else proved the goal.
 
 ### 2026-12-24
 Found while converting proofs that used `rewrite` (RFC 0120).
+
+### 2026-12-26
+Closed: an arm that the facts rule out is written `unreachable(_)`, and `_` alone
+stays refused there. The question was wrong in one point: `unreachable(h(_))` is
+not needed. The goal of the inner `_` is `False`, and `h` proves it from
+`E::B === E::B`, so `unreachable(_)` is accepted in both arms above today.
+
+Also tried: a search that uses a fact and its denial only for the goal `False`. It
+refuses 4 of 3,367 example programs and the lemma `lex_total` in `std::tuple`,
+where the contradiction is under a premise of the goal (`p ==> s` from `!p`) and
+there is no arm to write `unreachable` in. It is not proposed.

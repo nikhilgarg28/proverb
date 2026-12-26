@@ -159,8 +159,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("Cell", "mem", Standing::Family),
     ("range_at", "mem", Standing::Function),
     ("range_at_mut", "mem", Standing::Function),
-    ("range_slice", "mem", Standing::Function),
-    ("range_slice_mut", "mem", Standing::Function),
     ("move_range", "mem", Standing::Function),
     ("offset", "mem", Standing::Function),
     ("cast", "mem", Standing::Function),

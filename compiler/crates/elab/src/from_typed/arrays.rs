@@ -12,13 +12,13 @@
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::{self as k, array_list, array_range, list_len, list_ty};
-use proverb_core::chapter13::terms::{ShapeView, Terms, View, mk};
+use proverb_core::chapter13::terms::{ShapeView, Terms, TmIds, View, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store};
 
 use super::term::{
-    Along, Tm, app, args_of, each, has_loose, head_const, konst, lacks, lets, occurs, plain_parts,
-    replace, spine, tm, under,
+    Along, Sought, Tm, args_of, arity, each, has_loose, head_const, konst, lets, occurs,
+    plain_parts, replace, spine, split_last, tm, under,
 };
 
 /// The list of an array's snapshot `x`, as [`array_list`] builds it: the
@@ -204,14 +204,14 @@ fn index_numeral(st: &Store, t: Tm) -> Option<u128> {
         .and_then(|[_, _, pair]| args_of(st, pair, "PSigma.mk"))
         .map_or(t, |[_, _, n, _]| n);
     match st.tm_view(t) {
-        View::Nat { n } => st.name(n).parse().ok(),
+        View::Nat { n } => st.digits(n).parse().ok(),
         _ => None,
     }
 }
 
 /// The function [`k::list_map`] applies to each element, from its `cons`
 /// case `fun x r ih => cons M (f x) ih`.
-fn mapped_fn(st: &Store, cons: Tm) -> Option<Tm> {
+fn mapped_fn(st: &mut Store, cons: Tm) -> Option<Tm> {
     let mut body = cons;
     for _ in 0..3 {
         let View::Lam { body: inner, .. } = st.tm_view(body) else {
@@ -220,7 +220,7 @@ fn mapped_fn(st: &Store, cons: Tm) -> Option<Tm> {
         body = inner;
     }
     let [_, fx, _] = args_of(st, body, "List.Cons")?;
-    let (f, x) = app(st, fx)?;
+    let (f, x) = split_last(st, fx)?;
     (st.tm_view(x) == View::Bound { i: 2 }).then_some(f)
 }
 
@@ -277,7 +277,7 @@ impl AtLengths {
         goal: Tm,
     ) -> Option<AtLengths> {
         let written = konst(st, WRITTEN);
-        if lacks(st, goal.0, written) {
+        if Sought::new(st, written).is_not_in(st, goal.0) {
             return None;
         }
         Self::of(kern, st, l, goal)
@@ -320,11 +320,17 @@ impl AtLengths {
 /// `t` it is under. The condition of `forall j, j < len(xs) ==> P(xs[j])`
 /// stays: it is the proof that `xs[j]` holds, which must be about `len(xs)`.
 fn put(st: &mut Store, t: Tm, target: Tm, by: impl Fn(&mut Store, u32) -> Tm) -> Tm {
-    fn go(st: &mut Store, t: Tm, target: Tm, by: &dyn Fn(&mut Store, u32) -> Tm, over: u32) -> Tm {
+    fn go(
+        st: &mut Store,
+        t: Tm,
+        (target, sought): (Tm, &Sought),
+        by: &dyn Fn(&mut Store, u32) -> Tm,
+        over: u32,
+    ) -> Tm {
         replace(
             st,
             t,
-            &|st, id| lacks(st, id, target),
+            &|st, id| sought.is_not_in(st, id),
             &mut |st, u, under| {
                 let under = over + under;
                 if u == target {
@@ -338,10 +344,10 @@ fn put(st: &mut Store, t: Tm, target: Tm, by: impl Fn(&mut Store, u32) -> Tm) ->
                     View::Lam { domain, body } => (domain, body, false),
                     _ => return None,
                 };
-                if lacks(st, domain.0, target) || !held_in(st, body) {
+                if sought.is_not_in(st, domain.0) || !held_in(st, body) {
                     return None;
                 }
-                let body = go(st, body, target, by, under + 1);
+                let body = go(st, body, (target, sought), by, under + 1);
                 Some(match pi {
                     true => mk::pi(st, domain, body),
                     false => mk::lam(st, domain, body),
@@ -349,7 +355,8 @@ fn put(st: &mut Store, t: Tm, target: Tm, by: impl Fn(&mut Store, u32) -> Tm) ->
             },
         )
     }
-    go(st, t, target, &by, 0)
+    let sought = Sought::new(st, target);
+    go(st, t, (target, &sought), &by, 0)
 }
 
 /// Whether a term in `body` that [`fixes_its_parts`] names the binder that
@@ -371,10 +378,10 @@ fn held_in(st: &mut Store, body: Tm) -> bool {
 }
 
 /// The parts of `t` in which a length may be replaced.
-fn parts(st: &Store, t: Tm) -> Vec<Tm> {
+fn parts(st: &Store, t: Tm) -> TmIds {
     match st.tm_view(t) {
-        View::LetE { ty, value, body } => vec![ty, value, body],
-        _ if fixes_its_parts(st, t) => vec![],
+        View::LetE { ty, value, body } => TmIds::from_slice(&[ty, value, body]),
+        _ if fixes_its_parts(st, t) => TmIds::new(),
         _ => plain_parts(st, t),
     }
 }
@@ -398,7 +405,7 @@ fn find(
     // a length is a constant applied to an element type and a list
     let mut lengths = vec![];
     each(st, t, parts, &mut |t| {
-        if app(st, t).is_some_and(|(f, _)| app(st, f).is_some())
+        if arity(st, t) >= 2
             && head_const(st, t).is_some()
             && !has_loose(st, t)
             && !kept.contains(&t)
@@ -422,9 +429,12 @@ fn known_lengths(st: &mut Store, ts: &[Tm]) -> Vec<Along> {
         args_of(st, t, "List.length").filter(|_| !has_loose(st, t))
     }
     // what a term must hold to have such a length in it
-    let needs = [konst(st, WRITTEN), konst(st, "List.length")];
-    fn go(st: &Store, id: Id, needs: &[Tm; 2], seen: &mut FxMap<Id, ()>, out: &mut Vec<Tm>) {
-        if needs.iter().any(|c| lacks(st, id, *c)) || seen.insert(id, ()).is_some() {
+    let needs = [WRITTEN, "List.length"].map(|c| {
+        let c = konst(st, c);
+        Sought::new(st, c)
+    });
+    fn go(st: &Store, id: Id, needs: &[Sought; 2], seen: &mut FxMap<Id, ()>, out: &mut Vec<Tm>) {
+        if needs.iter().any(|c| c.is_not_in(st, id)) || seen.insert(id, ()).is_some() {
             return;
         }
         if c::terms::is_tm(st, id) {
@@ -507,9 +517,10 @@ impl Measured {
         goal: Tm,
     ) -> Option<Measured> {
         let written = konst(st, WRITTEN);
+        let written = Sought::new(st, written);
         let mut read = vec![];
         let mut note = |st: &Store, t: Tm| {
-            if !lacks(st, t.0, written) {
+            if !written.is_not_in(st, t.0) {
                 read.push(t);
             }
         };

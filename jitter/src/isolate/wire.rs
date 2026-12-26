@@ -1,132 +1,186 @@
-//! One private duplex stream per test. Metadata is length-prefixed JSON.
-//! Objects follow their reply header as raw bytes.
-use crate::Timing;
-use rustix::net::*;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{
-    io::{self, IoSlice, IoSliceMut, Read, Write},
-    mem::MaybeUninit,
-    os::fd::{AsFd, OwnedFd},
+//! What the compiler, its worker and the processes that run tests send each
+//! other. Every message is one packet of a few words, as both ends are the
+//! same executable, and can bring descriptors.
+use rustix::{
+    event::{PollFd, PollFlags, poll},
+    net::*,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use std::{
+    io::{self, IoSlice, IoSliceMut},
+    mem::MaybeUninit,
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
+    time::Instant,
+};
 
-#[derive(Serialize, Deserialize)]
-pub(super) struct Init {
-    pub factory: bool,
-    pub roots: Vec<String>,
-    pub timed: bool,
-    pub memory_bytes: u64,
-}
-#[derive(Serialize, Deserialize)]
-pub(super) struct Call {
-    pub entry: String,
-    pub arg: u64,
-    pub promote: bool,
-}
-#[derive(Serialize, Deserialize)]
-pub(super) enum Outcome {
+/// What a run says, with one word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Event {
+    /// It called a function that has no address yet, and waits for one.
+    Need(u32),
     Return(u64),
     Abort(u64),
 }
-#[derive(Serialize, Deserialize)]
-pub(super) enum Event {
-    Need(String),
-    Data(String),
-    Ready,
-    Done {
-        value: Result<Outcome, String>,
-        loaded: Vec<String>,
-        events: Vec<Timing>,
-    },
-}
-#[derive(Serialize, Deserialize)]
-pub(super) struct Header {
-    pub size: usize,
-    pub stage: Option<Timing>,
-    pub error: Option<String>,
+
+impl Event {
+    pub fn words(self) -> [u64; 2] {
+        match self {
+            Self::Need(function) => [0, function.into()],
+            Self::Return(value) => [1, value],
+            Self::Abort(payload) => [2, payload],
+        }
+    }
+
+    pub fn read([kind, value]: [u64; 2]) -> io::Result<Self> {
+        match kind {
+            0 => (u32::try_from(value).map(Self::Need)).map_err(|_| invalid()),
+            1 => Ok(Self::Return(value)),
+            2 => Ok(Self::Abort(value)),
+            _ => Err(invalid()),
+        }
+    }
 }
 
-pub(super) const MAX: usize = 64 * 1024 * 1024;
-fn check(n: usize) -> io::Result<()> {
-    if n > MAX {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "oversized image message",
-        ));
-    }
-    Ok(())
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "unexpected message")
 }
 
-pub(super) fn send(stream: &mut impl Write, v: &impl Serialize) -> io::Result<()> {
-    let bytes = serde_json::to_vec(v)?;
-    check(bytes.len())?;
-    stream.write_all(&(bytes.len() as u32).to_le_bytes())?;
-    stream.write_all(&bytes)
-}
-pub(super) fn recv<T: DeserializeOwned>(stream: &mut impl Read) -> io::Result<T> {
-    let mut len = [0; 4];
-    stream.read_exact(&mut len)?;
-    let n = u32::from_le_bytes(len) as usize;
-    check(n)?;
-    let mut bytes = vec![0; n];
-    stream.read_exact(&mut bytes)?;
-    Ok(serde_json::from_slice(&bytes)?)
-}
-pub(super) async fn write(
-    stream: &mut tokio::net::UnixStream,
-    v: &impl Serialize,
-) -> io::Result<()> {
-    let bytes = serde_json::to_vec(v)?;
-    check(bytes.len())?;
-    stream.write_u32_le(bytes.len() as u32).await?;
-    stream.write_all(&bytes).await
-}
-pub(super) async fn read<T: DeserializeOwned>(
-    stream: &mut tokio::net::UnixStream,
-) -> io::Result<T> {
-    let n = stream.read_u32_le().await? as usize;
-    check(n)?;
-    let mut bytes = vec![0; n];
-    stream.read_exact(&mut bytes).await?;
-    Ok(serde_json::from_slice(&bytes)?)
+const MOST_WORDS: usize = 16;
+const MOST_FDS: usize = 2;
+
+/// One end of a connection. Packets of several threads do not mix.
+pub(super) struct Socket(OwnedFd);
+
+impl From<OwnedFd> for Socket {
+    fn from(fd: OwnedFd) -> Self {
+        Self(fd)
+    }
 }
 
-// A single byte associates exactly one descriptor with each launch, even
-// when many tasks concurrently send to the same template control socket.
-pub(super) const IMAGE: u8 = 4;
-pub(super) const FORK: u8 = 1;
-pub(super) const PROMOTE: u8 = 2;
-pub(super) const PID: u8 = 3;
-pub(super) fn pass(sock: &impl AsFd, fd: &impl AsFd, tag: u8) -> io::Result<()> {
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-    let mut buf = SendAncillaryBuffer::new(&mut space);
-    let fds = [fd.as_fd()];
-    if !buf.push(SendAncillaryMessage::ScmRights(&fds)) {
-        return Err(io::Error::other("descriptor buffer full"));
+impl From<Socket> for OwnedFd {
+    fn from(socket: Socket) -> Self {
+        socket.0
     }
-    let n = sendmsg(sock, &[IoSlice::new(&[tag])], &mut buf, SendFlags::NOSIGNAL)?;
-    if n != 1 {
-        return Err(io::Error::other("descriptor send failed"));
-    }
-    Ok(())
 }
-pub(super) fn receive(sock: &impl AsFd) -> io::Result<(u8, OwnedFd)> {
-    let mut tag = [0];
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-    let mut buf = RecvAncillaryBuffer::new(&mut space);
-    let msg = recvmsg(
-        sock,
-        &mut [IoSliceMut::new(&mut tag)],
-        &mut buf,
-        RecvFlags::CMSG_CLOEXEC,
-    )?;
-    if msg.bytes == 0 {
-        return Err(io::ErrorKind::UnexpectedEof.into());
+
+impl AsFd for Socket {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
     }
-    if let Some(RecvAncillaryMessage::ScmRights(mut fds)) = buf.drain().next()
-        && let Some(fd) = fds.next()
-    {
-        return Ok((tag[0], fd));
+}
+
+impl Socket {
+    pub fn pair() -> io::Result<(Self, Self)> {
+        let flags = SocketFlags::CLOEXEC;
+        let (a, b) = socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, flags, None)?;
+        Ok((Self(a), Self(b)))
     }
-    Err(io::Error::other("missing descriptor"))
+
+    pub fn send(&self, words: &[u64], fds: &[BorrowedFd]) -> io::Result<()> {
+        let mut packet = [0; MOST_WORDS * 8];
+        for (to, word) in packet.chunks_exact_mut(8).zip(words) {
+            to.copy_from_slice(&word.to_le_bytes());
+        }
+        let packet = &packet[..words.len() * 8];
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST_FDS))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        if !fds.is_empty() && !control.push(SendAncillaryMessage::ScmRights(fds)) {
+            return Err(io::Error::other("too many descriptors for a message"));
+        }
+        let flags = SendFlags::NOSIGNAL;
+        rustix::io::retry_on_intr(|| {
+            sendmsg(&self.0, &[IoSlice::new(packet)], &mut control, flags)
+        })?;
+        Ok(())
+    }
+
+    /// Wait for a message of `W` words and `F` descriptors.
+    pub fn recv<const W: usize, const F: usize>(&self) -> io::Result<([u64; W], [OwnedFd; F])> {
+        let mut packet = [0; MOST_WORDS * 8];
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST_FDS))];
+        let mut control = RecvAncillaryBuffer::new(&mut space);
+        let flags = RecvFlags::CMSG_CLOEXEC;
+        let got = rustix::io::retry_on_intr(|| {
+            recvmsg(
+                &self.0,
+                &mut [IoSliceMut::new(&mut packet)],
+                &mut control,
+                flags,
+            )
+        })?;
+        if got.bytes == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let mut fds = Vec::new();
+        for message in control.drain() {
+            if let RecvAncillaryMessage::ScmRights(more) = message {
+                fds.extend(more);
+            }
+        }
+        let (words, _) = packet.as_chunks();
+        match fds.try_into() {
+            Ok(fds) if got.bytes == W * 8 => {
+                Ok((std::array::from_fn(|i| u64::from_le_bytes(words[i])), fds))
+            }
+            _ => Err(invalid()),
+        }
+    }
+
+    /// Whether there is a message, or the other end is gone, before that
+    /// time.
+    pub fn wait(&self, deadline: Instant) -> io::Result<bool> {
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let left = left.try_into().map_err(io::Error::other)?;
+            match poll(&mut [PollFd::new(&self.0, PollFlags::IN)], Some(&left)) {
+                Ok(ready) => return Ok(ready > 0),
+                Err(rustix::io::Errno::INTR) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn messages_keep_their_words_descriptors_and_ends() {
+        let (a, b) = Socket::pair().unwrap();
+        assert!(!b.wait(Instant::now()).unwrap());
+        let events = [
+            Event::Need(u32::MAX),
+            Event::Return(u64::MAX),
+            Event::Abort(3),
+        ];
+        for event in events {
+            a.send(&event.words(), &[]).unwrap();
+        }
+        let (c, d) = Socket::pair().unwrap();
+        a.send(&[7], &[c.as_fd(), a.as_fd()]).unwrap();
+        for event in events {
+            assert!(b.wait(Instant::now()).unwrap());
+            let (words, []) = b.recv().unwrap();
+            assert_eq!(Event::read(words).unwrap(), event);
+        }
+        let ([word], [e, _a]) = b.recv().unwrap();
+        assert_eq!(word, 7);
+        drop(c);
+        Socket::from(e).send(&[8], &[]).unwrap();
+        assert_eq!(d.recv::<1, 0>().unwrap().0, [8]);
+        assert!(d.recv::<1, 0>().is_err(), "the other end is gone");
+
+        a.send(&[1, 2], &[]).unwrap();
+        assert!(b.recv::<1, 0>().is_err(), "a longer message");
+        a.send(&[1], &[]).unwrap();
+        assert!(
+            b.recv::<1, 1>().is_err(),
+            "a message without its descriptor"
+        );
+        let started = Instant::now();
+        assert!(!b.wait(started + Duration::from_millis(10)).unwrap());
+        assert!(started.elapsed() >= Duration::from_millis(10));
+        assert!(Event::read([0, 1 << 32]).is_err() && Event::read([3, 0]).is_err());
+    }
 }

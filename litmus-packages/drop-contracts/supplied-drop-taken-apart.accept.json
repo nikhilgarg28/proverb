@@ -1,0 +1,13 @@
+{
+  "question": "May a value whose `drop` the compiler supplies be matched by value and taken apart?",
+  "spec": [
+    "values.drop.contract"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::Malloc;\n\n#[derive(Drop)]\npub struct Tree { name: Vec<u8, Malloc>, kids: Vec<Tree, Malloc> }\n\npub fn or_else(m: Option<Vec<u8, Malloc>>, other: Vec<u8, Malloc>) -> Vec<u8, Malloc> needs(&mut Malloc) {\n    match m { Some(v) => v, None => other }\n}\npub fn first(pair: (Vec<u8, Malloc>, u32)) -> Vec<u8, Malloc> { let (v, n) = pair; v }\npub fn name(t: Tree) -> Vec<u8, Malloc> needs(&mut Malloc) { t.name }\n"
+  }
+}

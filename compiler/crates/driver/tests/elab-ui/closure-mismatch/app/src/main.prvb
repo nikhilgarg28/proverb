@@ -1,0 +1,45 @@
+fn apply(f: |u32| -> u32, n: u32) -> u32 { f(n) }
+
+fn through(f: fn(u32) -> u32) -> u32 { f(1u32) }
+
+fn made<R>(f: |u32| -> R) -> R { f(1u32) }
+
+fn same(n: u32) -> u32 { n }
+
+trait Step { fn step(&self, n: u32) -> u32; }
+
+fn walk<S: Step>(s: S) -> u32 { s.step(1u32) }
+
+struct Tally { n: u32 }
+
+// A closure that takes another number of arguments than it is called with.
+fn counts() {
+    let mut k = 1u32;
+    let _a = apply([] |x, y| x, 1u32);
+    // the parameters that carry a borrowed capture are not counted
+    let _b = apply([&mut k] |x, y| { k = x; x }, 1u32);
+    let _c = through([] || 1u32);
+    let _d = walk([] |x, y| x);
+    let _e = Option::Some(1u32).is_some() && (1u32..3u32).iter().any([] |x, y| true);
+    let later = [&mut k] |x, y| { k = x; x };
+    let _f = apply(later, 1u32);
+    let _g: |u32| -> u32 = [] || 1u32;
+}
+
+// A value where a closure is expected.
+fn values<T>(t: T) {
+    let _a = apply(3u32, 1u32);
+    let _b = made(Option::Some(3u32));
+    let _c = made(t);
+    let _d: |u32| -> u32 = 3u32;
+}
+
+// A closure where a value is expected.
+fn closures() -> u32 {
+    let _a = same([] |x| x);
+    let _b = Tally { n: [] |x| x };
+    let _c: Option<u32> = [] |x| x;
+    [] |x| x
+}
+
+fn main() -> i32 { 0i32 }

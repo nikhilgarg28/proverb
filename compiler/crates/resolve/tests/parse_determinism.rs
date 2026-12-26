@@ -46,7 +46,10 @@ fn corpus() -> Vec<PackageSource> {
             name: format!("corpus{i}"),
             standard: false,
             shown_under: String::new(),
-            files: chunk.to_vec(),
+            files: chunk
+                .iter()
+                .map(|(n, t)| (n.clone(), t.clone().into()))
+                .collect(),
         })
         .collect()
 }
@@ -87,8 +90,9 @@ fn parsing_on_one_thread_and_on_many_gives_the_same_trees() {
 /// own, agrees with itself run in order.
 #[test]
 fn module_parsing_on_one_thread_and_on_many_gives_the_same_trees() {
-    let files: Vec<(String, String)> = corpus().into_iter().flat_map(|p| p.files).collect();
-    let print = |(path, text): &(String, String)| {
+    let files: Vec<(String, proverb_syntax::SourceText)> =
+        corpus().into_iter().flat_map(|p| p.files).collect();
+    let print = |(path, text): &(String, proverb_syntax::SourceText)| {
         let parsed = proverb_syntax::parse_module(text);
         format!("{path}\n{}{:?}", parsed.tree.dump(text), parsed.diags)
     };

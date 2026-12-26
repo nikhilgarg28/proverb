@@ -112,7 +112,7 @@ logic fn value_of_state<T: ?Discard>(c: Snap<Full<T>>, v: Snap<T>, e: @(c === fu
     c.value === v
 ) {
     let found = full_is<T>(v);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 fn unseal<T: ?Discard, a: Loc>(c: Claim<Heap, Loc, Full<T>, a>, v: Snap<T>) -> (
@@ -154,7 +154,7 @@ logic fn same_loc(x: Loc, y: Loc, z: Loc, e: @(x === y), h: @(y === z)) -> @(x =
 }
 
 logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 struct Box<T: ?Discard, A: ?Discard + Allocator> {
@@ -458,8 +458,7 @@ fn convert_box<
     let dst = snap!(y);
     let out = storage.fill<U>(y);
     let after: @(Box::value(snap!(out)) === dst) = _;
-    let kept: @(U::encoded(Box::value(snap!(out))) === T::encoded(old)) = prove!(_)
-        by |g: Goal| g.search(names!());
+    let kept: @(U::encoded(Box::value(snap!(out))) === T::encoded(old)) = prove!(_) by search;
     out
 }
 

@@ -18,7 +18,12 @@ namespace Proverb.ProofLibrary
 open Lean Proverb.ProofKernel Proverb.ProofKernel.Store
 
 /-- A term by its id in the store. -/
-abbrev Id := Nat
+abbrev Id := UInt32
+
+instance : FromJson Id where
+  fromJson? j := do
+    let n : Nat ← fromJson? j
+    if n < 2 ^ 32 then pure n.toUInt32 else throw s!"{n} is no id"
 
 structure Ctor where
   name : String
@@ -91,22 +96,38 @@ abbrev Translate := StateT Seen (Except String)
 
 partial def expression (s : Store) (names : Names) (id : Id) : Translate Expr := do
   if let some e := (← get).terms.find? id then return e
-  let some n := s.nodes[id]? | throw s!"the store has no term {id}"
-  let sub (i : UInt32) := expression s names i.toNat
+  unless s.has .term id do throw s!"the store has no term {id}"
+  let other {α} : Translate α := throw s!"the term {id} is not a kernel term"
+  let constant (c : Option (String × List Nat)) : Translate Expr := do
+    let some (name, levels) := c | other
+    if let some e := (← get).same.find? name then return e
+    names.constant name levels
   let e ←
-    if n.tag == tagSort then pure (.sort (level n.a.toNat))
-    else if n.tag == tagBound then pure (.bvar n.a.toNat)
-    else if n.tag == tagConstant then
-      let name := s.names[n.a.toNat]!
-      if let some e := (← get).same.find? name then pure e
-      else names.constant name (s.lists[n.b.toNat]!.toList.map (·.toNat))
-    else if n.tag == tagApp then pure (.app (← sub n.a) (← sub n.b))
-    else if n.tag == tagLam then pure (.lam `x (← sub n.a) (← sub n.b) .default)
-    else if n.tag == tagPi then pure (.forallE `x (← sub n.a) (← sub n.b) .default)
-    else if n.tag == tagLetE then
-      pure (.letE `x (← sub n.a) (← sub n.b) (← sub n.c) false)
-    else if n.tag == tagNat then natural s.names[n.a.toNat]!
-    else throw s!"the term {id} is not a kernel term"
+    if kindOf id == tagSort then pure (.sort (level (payload id).toNat))
+    else if kindOf id == tagBound then pure (.bvar (payload id).toNat)
+    else if kindOf id == tagConstant then constant (nearConstant s id)
+    else if kindOf id == tagNat then
+      let some digits := digitsOf s id | other
+      natural digits
+    else do
+      let some n := s.byId.get? id | other
+      if n.tag == tagFarConstant then
+        constant (constantOf s n.operands[0]! n.operands[1]!)
+      else if kindOf n.tag > tagLetE then other
+      else
+        let parts ← n.operands.toList.mapM (expression s names)
+        if n.tag == tagLam then
+          let [d, b] := parts | other
+          pure (.lam `x d b .default)
+        else if n.tag == tagPi then
+          let [d, b] := parts | other
+          pure (.forallE `x d b .default)
+        else if n.tag == tagLetE then
+          let [t, v, b] := parts | other
+          pure (.letE `x t v b false)
+        else
+          let f :: args := parts | other
+          pure (args.foldl .app f)
   modify fun s => { s with terms := s.terms.insert id e }
   return e
 

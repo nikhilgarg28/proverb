@@ -8,10 +8,10 @@ fn main() {
     let mut b = 0u32;
     let c = true;
     set((&mut a, &mut b));
-    read((&a, &c));
+    let _ = read((&a, &c));
     set((&mut a, &mut b, &mut a));
     set((&mut a, &mut c));
-    read((&a, &b));
+    let _ = read((&a, &b));
     one((&mut a, &mut b));
     set((&a, &b));
     let kept = (&a, &b);

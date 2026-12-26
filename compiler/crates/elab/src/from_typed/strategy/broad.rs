@@ -15,7 +15,7 @@
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{Terms, View, any_var, instantiate, mk};
+use proverb_core::chapter13::terms::{Terms, TmIds, View, any_var, instantiate, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
@@ -25,15 +25,13 @@ use super::super::decisions;
 use super::super::linear::prove as linear;
 use super::super::search::{constructors_differ, injections_of, prop, prop_of};
 use super::super::term::{
-    Along, At, Tm, abstract_term, app, args_of, beta_head, bind_var, bool_eq, bool_value, each,
-    eq_at, equation, head, head_const, is_const, konst, negation, occurs, pi, plain_parts, spine,
-    tm,
+    Along, At, Tm, abstract_term, after, args_of, arity, beta_head, bind_var, bool_eq, bool_value,
+    each, eq_at, equation, head, head_const, is_const, konst, negation, occurs, pi, plain_parts,
+    spine, tm,
 };
 use super::fields::types_of_pairs;
 use super::run::{Machine, R};
-use super::term::{
-    Binder, Context, Logic, apps, arguments, arity, closed, conditional, replaced, within,
-};
+use super::term::{Binder, Context, Logic, apps, arguments, closed, conditional, replaced, within};
 use super::{Defines, Equation, Fact, Gives, GoalId, Host, condition};
 
 /// Rounds of saturation between two case splits.
@@ -312,34 +310,41 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         if let Some(u) = done.get(&t) {
             return *u;
         }
-        let mut go = |s: &mut Self, t| s.spelled_in(spellings, t, done);
         let u = match self.st().tm_view(t) {
             View::Var { .. } => match self.named.get(&t) {
-                Some(&d) => go(self, d),
+                Some(&d) => self.spelled_in(spellings, d, done),
                 None => t,
             },
-            View::App { f, a } => {
-                let proof = self.logic().holds_proof(t);
-                let f = go(self, f);
-                let a = if proof { a } else { go(self, a) };
-                let u = mk::app(self.st(), f, a);
-                if self.logic().holds_proof(u) && closed(self.st(), u) {
-                    let written = self.logic().written(u);
-                    *spellings.entry(written).or_insert(u)
-                } else {
-                    u
+            View::App { f, args } => {
+                let args = self.st().args_items(args);
+                let (mut u, mut given) = (self.spelled_in(spellings, f, done), TmIds::new());
+                for (i, a) in args.into_iter().enumerate() {
+                    if !self.logic().is_proof(f, i) {
+                        given.push(self.spelled_in(spellings, a, done));
+                        continue;
+                    }
+                    // what the call is up to here may be a call elsewhere
+                    given.push(a);
+                    u = apps(self.st(), u, &std::mem::take(&mut given));
+                    if closed(self.st(), u) {
+                        let written = self.logic().written(u);
+                        u = *spellings.entry(written).or_insert(u);
+                    }
                 }
+                apps(self.st(), u, &given)
             }
             View::IsBool { t, value } => {
-                let t = go(self, t);
+                let t = self.spelled_in(spellings, t, done);
                 mk::is_bool(self.st(), t, value)
             }
             View::Lam { domain, body } => {
-                let (domain, body) = (go(self, domain), go(self, body));
+                let domain = self.spelled_in(spellings, domain, done);
+                let body = self.spelled_in(spellings, body, done);
                 mk::lam(self.st(), domain, body)
             }
             View::Pi { domain, body } => {
-                let (domain, body) = (go(self, domain), go(self, body));
+                let domain = self.spelled_in(spellings, domain, done);
+                let body = self.spelled_in(spellings, body, done);
                 mk::pi(self.st(), domain, body)
             }
             _ => t,
@@ -356,7 +361,12 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         }
         let found = match self.st().tm_view(t) {
             View::Var { .. } => self.named.contains_key(&t),
-            View::App { f, a } => self.logic().holds_proof(t) || self.spells(f) || self.spells(a),
+            View::App { f, args } => {
+                let args = self.st().args_items(args);
+                self.logic().holds_proof(t)
+                    || self.spells(f)
+                    || args.into_iter().any(|a| self.spells(a))
+            }
             View::IsBool { t, .. } => self.spells(t),
             View::Lam { domain, body } | View::Pi { domain, body } => {
                 self.spells(domain) || self.spells(body)
@@ -748,16 +758,13 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     /// How the definition `name` opens `t`, if it is a call of that.
     fn opens_call(&mut self, name: usize, t: Tm) -> Option<ToOpen> {
         let gives = self.host.gives(name).ok()?;
-        let st = &*self.host.logic.st;
-        let f = head(st, t);
+        let st = &mut *self.host.logic.st;
+        let (f, args) = mk::spine(st, t);
         let of = gives.defines().find(|of| of.path == f)?;
         of.opens?;
         // a call that gives a function may be applied at once
-        let mut call = t;
-        for _ in of.arity..arity(st, call) {
-            (call, _) = app(st, call)?;
-        }
-        (arity(st, call) == of.arity).then_some(ToOpen { call, of })
+        let call = apps(st, f, args.get(..of.arity)?);
+        Some(ToOpen { call, of })
     }
 
     fn opened(&mut self, b: &Branch, open: ToOpen) -> Option<Equation> {
@@ -1112,7 +1119,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             }
         }
         ground.retain(|(t, sort)| *sort != Sort::Literal || read.contains_key(t));
-        let calls: Vec<(Tm, Vec<Tm>)> = ground
+        let calls: Vec<(Tm, TmIds)> = ground
             .iter()
             .map(|(t, _)| mk::spine(self.st(), *t))
             .collect();
@@ -1995,10 +2002,9 @@ fn prop_equations(st: &Store, b: &Branch) -> Vec<Equation> {
 /// program, or of one that a variable or a field holds, or the read of an
 /// element, `xs[i]`. Not of another one of the logic or of arithmetic.
 fn is_call(st: &Store, t: Tm) -> bool {
-    if app(st, t).is_none() {
+    let View::App { f: of, .. } = st.tm_view(t) else {
         return false;
-    }
-    let of = head(st, t);
+    };
     match st.tm_view(of) {
         View::Const { name, .. } => match st.name(name) {
             "PSigma.fst" => of_field(st, t),
@@ -2019,14 +2025,9 @@ fn is_value(st: &Store, t: Tm) -> bool {
 }
 
 /// Whether `t` calls what a field holds, as in `(s.f)(x)`.
-fn of_field(st: &Store, mut t: Tm) -> bool {
-    while let Some((f, _)) = app(st, t) {
-        t = f;
-        if is_field(st, t) {
-            return true;
-        }
-    }
-    false
+fn of_field(st: &Store, t: Tm) -> bool {
+    let (f, args) = mk::spine(st, t);
+    (1..args.len()).any(|n| reads_field(st, f, &args[..n]))
 }
 
 /// Whether `t` is written as a constructor of its type `ty`.
@@ -2049,11 +2050,23 @@ fn stays(st: &Store, t: Tm, ty: Tm) -> bool {
 /// or a projection where `s` is a tuple. A `match` on an enum has another arm
 /// where this has the motive.
 fn is_field(st: &Store, t: Tm) -> bool {
-    if args_of::<3>(st, t, "PSigma.fst").is_some() {
-        return true;
+    let (f, args) = mk::spine(st, t);
+    reads_field(st, f, &args)
+}
+
+/// [`is_field`] of `f(args)`.
+fn reads_field(st: &Store, f: Tm, args: &[Tm]) -> bool {
+    let Some(name) = mk::as_const(st, f) else {
+        return false;
+    };
+    if name == "PSigma.fst" {
+        return args.len() == 3;
     }
-    let of = app(st, t).and_then(|(f, _)| app(st, f));
-    let Some((f, mut arm)) = of else {
+    let (Some(ty), &[ref params @ .., motive, mut arm, _]) = (name.strip_suffix(".rec"), args)
+    else {
+        return false;
+    };
+    let View::Lam { domain, .. } = st.tm_view(motive) else {
         return false;
     };
     let mut fields = 0;
@@ -2061,17 +2074,9 @@ fn is_field(st: &Store, t: Tm) -> bool {
         arm = body;
         fields += 1;
     }
-    let Some((f, motive)) = app(st, f) else {
-        return false;
-    };
-    let View::Lam { domain, .. } = st.tm_view(motive) else {
-        return false;
-    };
-    let ty = head_const(st, f).and_then(|name| name.strip_suffix(".rec"));
     matches!(st.tm_view(arm), View::Bound { i } if i < fields)
-        && ty.is_some()
-        && ty == head_const(st, domain)
-        && arguments(st, f).len() == arguments(st, domain).len()
+        && head_const(st, domain) == Some(ty)
+        && arity(st, domain) == params.len()
 }
 
 /// Whether `x` stands in `t` outside the arguments of another call.
@@ -2079,10 +2084,12 @@ fn shows(st: &Store, t: Tm, x: Tm) -> bool {
     t == x || !is_call(st, t) && in_parts(st, t, x)
 }
 
-/// Whether `x` is what `t` applies, or stands in an argument outside those
-/// of another call.
+/// Whether `x` is what `t` applies, as `f(a)` in `f(a, b)`, or stands in an
+/// argument outside those of another call.
 fn in_parts(st: &Store, t: Tm, x: Tm) -> bool {
-    app(st, t).is_some_and(|(f, a)| f == x || shows(st, a, x) || in_parts(st, f, x))
+    let (f, args) = mk::spine(st, t);
+    let applied = !args.is_empty() && f == x || after(st, t, x).is_some();
+    applied || args.into_iter().any(|a| shows(st, a, x))
 }
 
 /// The choices of calls among `all` that together name each of `vars`: at
@@ -2123,7 +2130,7 @@ fn together(st: &Store, vars: &[Tm], all: &[Tm]) -> Vec<Vec<Tm>> {
 fn matched(st: &Store, t: Tm) -> Vec<Tm> {
     let mut out = vec![];
     let parts = |st: &Store, t| match st.tm_view(t) {
-        View::IsBool { t, .. } => vec![t],
+        View::IsBool { t, .. } => TmIds::from_slice(&[t]),
         _ => plain_parts(st, t),
     };
     each(st, t, parts, &mut |t| {
