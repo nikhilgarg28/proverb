@@ -15,7 +15,7 @@ is written. It starts once PRs 836 and 840 to 843 are on main. They change
 that they leave: a constant with its list of levels in its id, and calls stored whole.
 
 **Where to start.** Read [the RFC](../design/rfcs/0159-type-levels.md), then
-[chapter 159](../spec/159-proposed-type-levels.md), which has the exact rules, then
+[chapter 5](../spec/05-logic.md) and [chapter 13](../spec/13-core.md), which have the exact rules, then
 [Hand-off notes](#hand-off-notes) below. The first two pull requests are steps 1 and 2.
 
 ## Steps

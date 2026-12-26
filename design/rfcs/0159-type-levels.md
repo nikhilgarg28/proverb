@@ -19,10 +19,9 @@ such types are "never generic arguments" and never in std's containers. That
 decision names this step as one that may come later.
 
 The owner accepted it on 2026-12-26. That authorizes the rules of
-[chapter 159](../../spec/159-proposed-type-levels.md) and the build that
+[chapter 5](../../spec/05-logic.md) and [chapter 13](../../spec/13-core.md) and the build that
 [type-levels-build](../../issues/type-levels-build.md) plans. It does not take up
-containers over any Corp (RFC 0157), which stay paused. Nothing of the build
-exists. A trial kernel was written and measured, and the numbers below are its
+containers over any Corp (RFC 0157), which stay paused. The measurements below are from the trial kernel
 ([spikes/type-levels](../../spikes/type-levels/README.md)).
 
 ## Motivation
