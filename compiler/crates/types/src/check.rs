@@ -2037,8 +2037,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // model); a projection whose implementation is known exactly,
             // as for `direct_evidence`, still has that implementation's value
             Err(_) => {
-                let result =
-                    crate::projection::direct(self.cx.sigs, &mut self.tys, self.f.owner, t);
+                let (reader, sigs) = (&self.cx.reader, self.cx.sigs);
+                let t = crate::queries::normalize_by_others(reader, sigs, &mut self.tys, &self.f, t)
+                    .unwrap_or(t);
+                let result = crate::projection::direct(sigs, &mut self.tys, self.f.owner, t);
                 self.normalizations.insert(written, result);
                 result
             }

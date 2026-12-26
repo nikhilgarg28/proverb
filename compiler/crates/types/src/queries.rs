@@ -1547,13 +1547,48 @@ pub(crate) fn normalize(
     if rejected(sigs, store, t) {
         return Ok(store.mk(Kind::Error));
     }
+    normal_form(reader, sigs, store, scope, &scope.bounds, t)
+}
+
+fn normal_form(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    scope: &FnSig,
+    bounds: &[TraitApplication],
+    t: Ty,
+) -> Result<Ty> {
     let trait_scope = scope.trait_owner.is_some();
     let mut b = Builder::new(reader, sigs, &*store);
     let input = b.encode(t, trait_scope)?;
-    let context = b.function_scope(scope, &scope.bounds)?;
+    let context = b.function_scope(scope, bounds)?;
     b.finish()?;
     let result = Environment::new(&b.program).normalize(&context, &input)?;
     decode(store, sigs, &result, trait_scope)
+}
+
+/// [`normalize`] in a function with bounds of which the solver cannot
+/// represent some: by the others.
+pub(crate) fn normalize_by_others(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    scope: &FnSig,
+    t: Ty,
+) -> Result<Ty> {
+    let trait_scope = scope.trait_owner.is_some();
+    let represented = |bound: &&TraitApplication| {
+        let mut b = Builder::new(reader, sigs, &*store);
+        b.application(bound, trait_scope).is_ok() && b.finish().is_ok()
+    };
+    let bounds: Vec<TraitApplication> = (scope.bounds.iter())
+        .filter(represented)
+        .cloned()
+        .collect();
+    if bounds.len() == scope.bounds.len() {
+        return Err("every bound is represented".into());
+    }
+    normal_form(reader, sigs, store, scope, &bounds, t)
 }
 
 /// Recover ordinary implementation arguments from this receiver, without
