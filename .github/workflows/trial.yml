@@ -4,12 +4,20 @@ on:
     branches: [claude/stderr-trial]
 permissions: {}
 jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          curl --retry 8 --retry-all-errors --retry-delay 5 -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/q2.c
+          sw_vers; uname -m; ulimit -c 0
+          cc -O1 -w q2.c -o q2 && ./q2
   windows:
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
       - shell: bash
         run: |
-          curl --retry 8 --retry-all-errors --retry-delay 5 -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/exitwin.c
+          curl --retry 8 --retry-all-errors --retry-delay 5 -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/qwin.c
           cmd //c ver
-          gcc -O1 -w exitwin.c -o exitwin.exe && ./exitwin.exe
+          gcc -O1 -w qwin.c -o qwin.exe && ./qwin.exe
