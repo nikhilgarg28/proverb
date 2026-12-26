@@ -192,12 +192,11 @@ No choice is open. [The issue](../../issues/static-in-the-core.md) asks whether 
 
 What has run, on branches that are not on main:
 
-- The first part, on the branch `claude/static-handles`: the Lean model accepts and refuses its programs as
-  they are marked, and the compiler's checker agrees with it.
-- The first part's branch still has the earlier draft's type of its own for a handle in proofs. It changes to this text
-  once RFC 0166 is built.
+- The first part, on the branch `claude/static-core`: the Lean model accepts and refuses its programs as they are
+  marked, and the compiler's checker agrees with it.
 - The second, on the branch `claude/deref-steps`, with the examples in `litmus/ops-assign-order` as marked.
-- The examples in `litmus/core-static` with the source form of `Static<T>`, on the branch `claude/static-type`.
+- The examples in `litmus/core-static` ran with the source form of `Static<T>`, on the branch `claude/static-type`. That
+  branch still has an earlier draft's rule for the order of statics.
 
 The build has three steps: the core and the backends, then the order of assignments with RFC 0148's `x.*`, then the
 source form of `Static<T>` as RFC 0052 has it.
