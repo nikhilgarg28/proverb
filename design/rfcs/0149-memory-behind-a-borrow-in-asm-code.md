@@ -55,10 +55,21 @@ where `base` is a logic function of `foundation::bytes` of which nothing is know
 
 ### The pointer of a place
 
-`x.ptr()` in a contract or a body stands for a logical variable that goes with the name `x`, as
-`final!(x)` does. It exists for parameters by `&` and `&mut` that are in memory, for locals, and for
-statics. A call binds the callee's to the pointer of the place that is lent, if the callee's signature
-mentions it. Otherwise it is a fresh one, since the call may pass a copy.
+`xs.ptr()` in source goes with the name `xs`, as `final!(xs)` does, and is no function of its value. The
+core names it where it is used, by a statement:
+
+```
+let p, h0 = address xs;      // p: Ptr<u64>, 0 < p.addr(), ...
+let q, h1 = address xs[i];   // q.addr() === p.addr() + i * 8, 0 < q.addr(), ...
+mov(&mut rax, mem xs[i] at rdi + rcx * 8 # ..);
+```
+
+So the core needs one logic function on pointers, `addr`, and nothing about locations or allocations,
+which are declared in `foundation`. The compiler writes the statements, so a source program never does,
+and a function that speaks of no address has nothing added.
+
+A contract that mentions `xs.ptr()` mentions the parameter's pointer, `ptr xs`. A call puts the pointer
+named for the place that it lends there, and then has to lend that place and no copy.
 
 At run time `xs.ptr()` stands in the inputs of a block only. There it is the address of the place.
 
@@ -66,23 +77,13 @@ At run time `xs.ptr()` stands in the inputs of a block only. There it is the add
 
 `mem p at t # h`, `mem &p at t # h` and `mem &mut p at t # h` differ from the forms of RFC 0142 in where
 `p` may be: it may also be behind a borrow. `t` is the sum that the operand's registers and constants
-make, and `h` proves that `t` equals the address of `p`. What the call reads, writes and learns is as in
+make, and `h` proves that `t` equals the address of `p`, modulo 2^64 as the processor adds. What the call reads, writes and learns is as in
 RFC 0142.
 
-### The address of a part
+### Offsets
 
-Most operands name a part, such as `xs[i]`. The core gets its address by a statement of its own:
-
-```
-let q, h = address xs[i];    // q: Ptr<u64>
-                             // h: q.addr() === (ptr xs).addr() + i * 8, 0 < q.addr(), ...
-mov(&mut rax, mem &xs[i] at rdi + rcx * 8 # ..h..);
-```
-
-So the core needs one logic function on pointers, `addr`, and nothing about locations or allocations,
-which are declared in `foundation`. `h` also has the facts of `asm.mem.address` about range and
-alignment. The compiler writes the statement where a proof uses the address, so a source program never
-does, and a function that speaks of no address has nothing added.
+The offset of a field is a term that the target's layout gives. It computes for `struct P { a: u8, b: u32 }`,
+and stays unknown where a type parameter's size decides it. Nothing about it is assumed.
 
 ## Rules
 
@@ -90,7 +91,8 @@ does, and a function that speaks of no address has nothing added.
 |---|---|
 | `mem.addr` | `litmus-packages/asm-code/usize-from-memory.accept.json`, `litmus-packages/asm-code/address-as-pointer.reject.json` |
 | `core.place.ptr` | `litmus-packages/asm-code/address-of-a-lent-place.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/equal-values-two-addresses.reject.json`, `litmus-packages/asm-code/address-of-a-tuple-parameter.reject.json` |
-| `core.place.ptr.part` | `litmus-packages/asm-code/aligned-by-its-type.accept.json`, `litmus-packages/asm-code/unaligned.reject.json`, `litmus-packages/asm-code/array-of-no-known-length-may-be-unaligned.reject.json` |
+| `core.place.offset` | `litmus-packages/asm-code/field-of-any-layout-is-aligned.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json` |
+| `core.place.ptr.param` | `litmus-packages/asm-code/aligned-by-its-type.accept.json`, `litmus-packages/asm-code/unaligned.reject.json`, `litmus-packages/asm-code/array-of-no-known-length-may-be-unaligned.reject.json` |
 | `core.rval.ptr` | `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-of-a-value.reject.json` |
 | `core.asm.mem.at` | `litmus-packages/asm-code/stores-into-one-slice.accept.json`, `litmus-packages/asm-code/wrong-address.reject.json`, `litmus-packages/asm-code/out-of-bounds.reject.json`, `litmus-packages/asm-code/store-through-shared.reject.json` |
 
