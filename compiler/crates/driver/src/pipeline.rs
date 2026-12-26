@@ -702,6 +702,7 @@ fn read_manifest_sources(
                     return load(&mut fresh, &mut FileSystem::new(parse));
                 };
                 let package = &dir.canonicalize()?;
+                files.look(options.threads);
                 let sources = &mut PackageFiles { files, package, parse };
                 let rows = load(&mut live.session, sources)?;
                 if !options.verify_incremental {
