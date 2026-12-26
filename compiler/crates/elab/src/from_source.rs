@@ -18,8 +18,9 @@ use crate::from_typed::{
 pub enum ForeignDecl<'a> {
     /// Its path, its C name and its signature.
     Function(String, String, &'a proverb_types::FnSig),
-    /// Its path, its C name if it has one, and its declaration.
-    Struct(String, Option<String>, &'a proverb_types::AdtSig),
+    /// The path of a struct or enum, its C name if it has one, and its
+    /// declaration.
+    Type(String, Option<String>, &'a proverb_types::AdtSig),
     /// Its C name and its target.
     Alias(String, c::Ty, proverb_types::Ty),
 }
@@ -80,21 +81,25 @@ pub fn foreign_declarations<'a>(
                     ));
                 }
             }
-            ItemKind::Struct => {
+            ItemKind::Struct | ItemKind::Enum => {
                 let Some(adt) = sigs.adts.get(&id).filter(|a| a.foreign) else {
                     continue;
                 };
-                if let Some(f) = adt
-                    .fields
-                    .iter()
-                    .find(|f| matches!(kind(f.ty), Kind::Float(_)))
-                {
+                let float = |ty| matches!(kind(ty), Kind::Float(_));
+                if let Some(f) = adt.fields.iter().find(|f| float(f.ty)) {
                     return Err(unsupported(
                         f.span,
                         "this field uses a float in an extern layout",
                     ));
                 }
-                emit(ForeignDecl::Struct(
+                let mut payloads = adt.variants.iter().flat_map(|v| &v.payload);
+                if payloads.any(|ty| float(*ty)) {
+                    return Err(unsupported(
+                        item.name_span,
+                        "a payload of this enum is a float",
+                    ));
+                }
+                emit(ForeignDecl::Type(
                     item_path(resolved, sigs, id),
                     public.then(|| item.name.clone()),
                     adt,

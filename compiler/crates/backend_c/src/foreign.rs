@@ -22,6 +22,11 @@ fn abi_type(p: &Program, t: TypeId) -> String {
         Type::Pointer(to) if crosses(p, to) => pointer(&abi_type(p, to)),
         // C does not see what it points to
         Type::Pointer(_) => "void *".into(),
+        Type::Enum(e) => match (&p.enums[e].linkage, p.enums[e].tag) {
+            (Linkage::Export(n), _) => n.clone(),
+            (_, Some(tag)) if !p.has_payload(e) => abi_type(p, tag),
+            _ => c_type(t),
+        },
         Type::Struct(s) => {
             if let Linkage::Export(n) = &p.structs[s].linkage {
                 n.clone()
@@ -38,9 +43,75 @@ pub(super) fn declared_type(p: &Program, t: TypeId, declares: &CType) -> String 
         (Type::Integer { signed: true, .. }, CType::Size) => "ptrdiff_t".into(),
         (_, CType::Size) => "size_t".into(),
         (Type::Pointer(to), CType::Pointer(of)) => pointer(&declared_type(p, *to, of)),
+        (_, CType::Tag(name)) => name.clone(),
         (_, CType::Object(name)) => format!("struct {name}"),
         (_, CType::Result(of)) => of.name.clone(),
         _ => abi_type(p, t),
+    }
+}
+/// The type of the field `i` of the struct or enum `owner`.
+pub(super) fn field_type(
+    p: &Program,
+    header: Option<&Header>,
+    owner: &str,
+    i: usize,
+    t: TypeId,
+) -> String {
+    match header.and_then(|h| h.fields.get(owner)?.get(i)) {
+        None | Some(CType::Plain) => c_type(t),
+        Some(of) => declared_type(p, t, of),
+    }
+}
+/// How the header defines an `extern enum` with payloads: as a struct of its tag
+/// and a union, which has a member for each variant that has a payload. One
+/// without payloads is its tag, which `type_aliases` names.
+pub(super) fn tagged_enum(p: &Program, id: usize, header: &Header, out: &mut String) {
+    let d = &p.enums[id];
+    let (Some(tag), true) = (d.tag, p.has_payload(id)) else {
+        return;
+    };
+    writeln!(
+        out,
+        "struct pv_e{id} {{\n  {} tag;\n  union {{",
+        abi_type(p, tag)
+    )
+    .unwrap();
+    let mut at = 0;
+    for v in &d.variants {
+        let fields: Vec<_> = v
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(i, t)| field_type(p, Some(header), &d.name, at + i, *t))
+            .collect();
+        at += fields.len();
+        let member = proverb_codegen::c_member(&v.name);
+        match &fields[..] {
+            [] => (),
+            [one] => writeln!(out, "    {};", beside(one, &member)).unwrap(),
+            _ => {
+                out.push_str("    struct {");
+                for (i, ty) in fields.iter().enumerate() {
+                    write!(out, " {};", beside(ty, &format!("_{i}"))).unwrap();
+                }
+                writeln!(out, " }} {member};").unwrap();
+            }
+        }
+    }
+    out.push_str("  };\n};\n");
+}
+/// The tags of the published enums, by the names of their variants
+/// (`foreign.names`).
+fn tags(p: &Program, out: &mut String) {
+    for d in &p.enums {
+        let Linkage::Export(name) = &d.linkage else {
+            continue;
+        };
+        let tags = d.variants.iter().enumerate();
+        let tags: Vec<_> = tags
+            .map(|(i, v)| format!("{name}_{} = {i}", v.name))
+            .collect();
+        writeln!(out, "enum {{ {} }};", tags.join(", ")).unwrap();
     }
 }
 /// A type that has a C type of its own in the header.
@@ -49,6 +120,7 @@ fn crosses(p: &Program, t: TypeId) -> bool {
         Type::U32 | Type::Bool | Type::Char | Type::Pointer(_) => true,
         Type::Integer { bits, .. } => bits <= 64,
         Type::Struct(s) => !p.structs[s].linkage.is_internal(),
+        Type::Enum(e) => !p.enums[e].linkage.is_internal(),
         _ => false,
     }
 }
@@ -214,6 +286,17 @@ pub(super) fn passed(p: &Program, f: &Function) -> String {
         .collect();
     args.join(", ")
 }
+pub(super) fn enum_aliases(p: &Program, out: &mut String) {
+    for (id, d) in p.enums.iter().enumerate() {
+        if let (Linkage::Export(name), Some(tag)) = (&d.linkage, d.tag) {
+            let of = match p.has_payload(id) {
+                true => format!("struct pv_e{id}"),
+                false => abi_type(p, tag),
+            };
+            writeln!(out, "typedef {of} {name};").unwrap();
+        }
+    }
+}
 pub(super) fn type_aliases(p: &Program, out: &mut String) {
     for (id, d) in p.structs.iter().enumerate() {
         if let Linkage::Export(name) = &d.linkage {
@@ -333,6 +416,11 @@ fn mark(p: &Program, t: TypeId, used: &mut [bool]) {
                 mark(p, f.ty, used);
             }
         }
+        Type::Enum(e) => {
+            for t in p.enums[e].variants.iter().flat_map(|v| &v.fields) {
+                mark(p, *t, used);
+            }
+        }
         Type::Pointer(to) if crosses(p, to) => mark(p, to, used),
         _ => {}
     }
@@ -423,13 +511,14 @@ fn built_in_result(p: &Program, t: TypeId, of: &CResult) -> bool {
         .zip(&of.members)
         .all(|(t, (_, of))| match of {
             CType::Result(of) => built_in_result(p, t, of),
+            CType::Tag(_) => false,
             _ => of.objects().is_empty() && built_in(p, t),
         })
 }
 /// Whether a type's C name contains built-in types only (`foreign.names`).
 fn built_in(p: &Program, t: TypeId) -> bool {
     match p.types[t.0] {
-        Type::Struct(_) => false,
+        Type::Struct(_) | Type::Enum(_) => false,
         Type::Pointer(to) => !crosses(p, to) || built_in(p, to),
         _ => true,
     }
@@ -481,7 +570,11 @@ fn tag(p: &Program) -> Option<u64> {
             }
         }
     }
-    for (name, _) in &p.type_exports {
+    let enums = p.enums.iter().filter_map(|d| match &d.linkage {
+        Linkage::Export(name) => Some(name),
+        _ => None,
+    });
+    for name in p.type_exports.iter().map(|(name, _)| name).chain(enums) {
         any = true;
         for b in name.bytes().chain([0]) {
             hash = (hash ^ u64::from(b)).wrapping_mul(0x100000001b3);
@@ -533,13 +626,14 @@ pub fn header(p: &Program) -> Result<String> {
 pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<String> {
     let p = interface.program();
     let mut used = vec![false; p.types.len()];
-    for (s, d) in p.structs.iter().enumerate() {
-        if matches!(d.linkage, Linkage::Export(_)) {
-            for (i, t) in p.types.iter().enumerate() {
-                if *t == Type::Struct(s) {
-                    mark(p, TypeId(i), &mut used);
-                }
-            }
+    for (i, t) in p.types.iter().enumerate() {
+        let linkage = match t {
+            Type::Struct(s) => &p.structs[*s].linkage,
+            Type::Enum(e) => &p.enums[*e].linkage,
+            _ => continue,
+        };
+        if matches!(linkage, Linkage::Export(_)) {
+            mark(p, TypeId(i), &mut used);
         }
     }
     for f in &p.functions {
@@ -575,6 +669,8 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
             writeln!(out, "typedef struct pv_s{s} pv_s{s};").unwrap();
         }
     }
+    enum_aliases(p, &mut out);
+    tags(p, &mut out);
     for (i, selected) in used.iter().enumerate() {
         if *selected {
             writeln!(
@@ -582,6 +678,10 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
                 "typedef {} {};",
                 match p.types[i] {
                     Type::Pointer(to) if !crosses(p, to) => "void *".into(),
+                    Type::Enum(e) => match (p.enums[e].tag, p.has_payload(e)) {
+                        (Some(tag), false) => abi_type(p, tag),
+                        _ => format!("struct pv_e{e}"),
+                    },
                     _ => representation(p, TypeId(i)),
                 },
                 c_type(TypeId(i))

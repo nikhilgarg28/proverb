@@ -3317,6 +3317,7 @@ fn elaborate_with_reads(
                 name,
                 type_params: tys.ty_params(st, d.node, &e.type_params)?,
                 variants,
+                tag: e.tag.map(|i| tys.int_ty(i)),
                 plain: !e.linear && !e.drops,
                 linear: e.linear,
                 copy: e.copy,
@@ -7732,15 +7733,7 @@ impl Types<'_> {
         s: Option<&mut logic::Scope>,
     ) -> R<c::Ty> {
         Ok(match self.d.ty(id) {
-            t::Ty::Int(i) => {
-                let (width, signed) = self.int(*i);
-                let size = matches!(i, t::IntTy::Isize | t::IntTy::Usize);
-                c::Ty::Int {
-                    width,
-                    signed,
-                    size,
-                }
-            }
+            t::Ty::Int(i) => self.int_ty(*i),
             t::Ty::Bool => c::Ty::Bool,
             t::Ty::Char => c::Ty::Char,
             t::Ty::Float { width } => c::Ty::Float { width: *width },
@@ -8006,6 +7999,16 @@ impl Types<'_> {
         }
         s.leave_components(outer);
         Ok(c::Ty::Tuple { elems, proofs })
+    }
+
+    fn int_ty(&self, i: t::IntTy) -> c::Ty {
+        let (width, signed) = self.int(i);
+        let size = matches!(i, t::IntTy::Isize | t::IntTy::Usize);
+        c::Ty::Int {
+            width,
+            signed,
+            size,
+        }
     }
 
     fn int(&self, i: t::IntTy) -> (u32, bool) {

@@ -378,24 +378,28 @@ impl<'a, 'p> Types<'a, 'p> {
         for (name, export) in &foreign.structs {
             // Publication chooses the external name, never the layout.
             // Core files may supply this map independently of the source.
-            if !self
-                .cx
-                .structs
-                .get(name.as_str())
-                .is_some_and(|s| s.c_abi && s.type_params.is_empty() && s.indices.is_empty())
+            let tagged = self.cx.enums.get(name.as_str());
+            if !tagged.is_some_and(|e| e.tag.is_some())
+                && !self
+                    .cx
+                    .structs
+                    .get(name.as_str())
+                    .is_some_and(|s| s.c_abi && s.type_params.is_empty() && s.indices.is_empty())
             {
                 return Err(unsupported(
-                    "an exported layout without an extern struct declaration",
+                    "an exported layout without an extern declaration of its type",
                 ));
             }
             let id = self.runtime(&RTy::Named {
                 name: name.clone(),
                 args: vec![],
             })?;
-            let Type::Struct(s) = self.program.types[id.0] else {
-                return Err(unsupported("an extern layout without a runtime struct"));
+            let linkage = match self.program.types[id.0] {
+                Type::Struct(s) => &mut self.program.structs[s].linkage,
+                Type::Enum(e) => &mut self.program.enums[e].linkage,
+                _ => return Err(unsupported("an extern layout without a runtime type")),
             };
-            self.program.structs[s].linkage = export
+            *linkage = export
                 .clone()
                 .map_or(crate::Linkage::C, crate::Linkage::Export);
         }
@@ -609,6 +613,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     linkage: crate::Linkage::Internal,
                     variants: vec![],
                     untagged: true,
+                    tag: None,
                 });
                 let mut variants = vec![];
                 for (name, held) in super::body::result::payloads(self.cx, of)? {
@@ -733,13 +738,22 @@ impl<'a, 'p> Types<'a, 'p> {
                 }
                 let e = self.program.enums.len();
                 let id = self.reserve(t, Type::Enum(e));
-                let untagged = self.cx.enums.get(name.as_str()).is_some_and(|d| d.union);
+                let decl = self.cx.enums.get(name.as_str());
+                let tag = decl.and_then(|d| d.tag.as_ref());
                 self.program.enums.push(Enum {
                     name: t.to_string(),
-                    linkage: crate::Linkage::Internal,
+                    linkage: match tag {
+                        Some(_) => crate::Linkage::C,
+                        None => crate::Linkage::Internal,
+                    },
                     variants: vec![],
-                    untagged,
+                    untagged: decl.is_some_and(|d| d.union),
+                    tag: None,
                 });
+                if let Some(tag) = tag {
+                    let tag = self.runtime(&self.cx.rty(tag)?)?;
+                    self.program.enums[e].tag = Some(tag);
+                }
                 let mut variants = vec![];
                 for (v, payload) in self.cx.enum_variants(&ty)? {
                     let mut fields = vec![];

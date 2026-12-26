@@ -254,18 +254,21 @@ partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat
   | T@(.named n _ _ _) => do
     if let some vs := variantsOf P T then
       let ls ← vs.mapM fun v => bytesTuple P v.2
+      let declared := (P.enums.find? (·.name == n)).bind (·.tag)
       -- one pointer or nothing: the pointer, null for nothing
       if let ([a, b], [x, y]) := (vs, ls) then
-        if !(P.enums.any fun d => d.name == n && d.union) then
+        if declared.isNone && !(P.enums.any fun d => d.name == n && d.union) then
           if (y.1 == 0 && (← isPointer P a.2)) || (x.1 == 0 && (← isPointer P b.2)) then
             return (P.usize / 8, P.usize / 8)
       let size := ls.foldl (fun k l => max k l.1) 0
       let align := ls.foldl (fun k l => max k l.2) 1
       if P.enums.any (fun d => d.name == n && d.union) then
         return (alignUp size align, align)
-      if size == 0 then return (4, 4)
-      let start := alignUp 4 align
-      let al := max 4 align
+      -- an `extern enum` names the type of its tag (`layout.repr.tag`)
+      let (tag, tagAlign) ← declared.elim (pure (4, 4)) (bytesOf P)
+      if size == 0 then return (tag, tagAlign)
+      let start := alignUp tag align
+      let al := max tagAlign align
       return (alignUp (start + size) al, al)
     match fieldsOf P T with
     | some fs =>

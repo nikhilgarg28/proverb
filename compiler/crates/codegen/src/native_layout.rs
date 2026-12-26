@@ -201,7 +201,7 @@ fn scalars(
         Type::Enum(e) => {
             // An enum stored as a pointer has no tag (`Program::nullable`).
             if !p.enums[e].untagged && null.is_none() {
-                part(at, 4, false);
+                part(at, p.tag_bits(e) / 8, false);
             }
             for (v, offsets) in p.enums[e].variants.iter().zip(variants) {
                 // LLVM clears the fields together where the tag is set apart.
@@ -342,7 +342,9 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
             l
         }
         Type::Enum(e) => {
-            let mut l = Layout::scalar(4);
+            let bits = p.tag_bits(e);
+            let tag = bits / 8;
+            let mut l = Layout::aligned(tag, p.scalar_align().int(bits));
             let mut union_size = 0;
             let mut union_align = 1;
             for v in &p.enums[e].variants {
@@ -362,7 +364,7 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
                 l.align = union_align;
                 l.size = align(union_size, union_align)?;
             } else if union_size != 0 {
-                let payload = align(4, union_align)?;
+                let payload = align(tag, union_align)?;
                 l.align = l.align.max(union_align);
                 l.size = align(
                     payload
@@ -501,6 +503,7 @@ mod tests {
             name: "E".into(),
             linkage: Linkage::Internal,
             untagged,
+            tag: None,
             variants: variants
                 .iter()
                 .map(|fields| proverb_erase::Variant {
@@ -670,6 +673,7 @@ mod tests {
                         })
                         .collect(),
                     untagged,
+                    tag: None,
                 }],
                 ..Program::default()
             };

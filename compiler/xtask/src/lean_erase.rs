@@ -105,6 +105,7 @@ impl Canon<'_> {
                 Proj::Field(f) => tagged("field", json!(f)),
                 Proj::Element(i) => tagged("element", Self::index(i)),
                 Proj::Payload { variant, field } => tagged("payload", json!([variant, field])),
+                Proj::Tag => unreachable!("no body reads a tag as a place"),
             })
             .collect::<Vec<_>>();
         Ok(json!({ key: root, "path": path }))
@@ -334,6 +335,11 @@ impl Canon<'_> {
             .map(|e| e.name.as_str())
             .collect();
         untagged.sort_unstable();
+        // the integers that store the tags of the `extern enum`s, by name
+        let mut tags: Vec<(&str, J)> = (self.p.enums.iter())
+            .filter_map(|e| Some((e.name.as_str(), self.ty(e.tag?))))
+            .collect();
+        tags.sort_unstable_by_key(|(name, _)| *name);
         // the declared alignments, by the name of the struct
         let mut aligned: Vec<(&str, u64)> = (self.p.structs.iter())
             .filter_map(|s| Some((s.name.as_str(), s.align?)))
@@ -344,6 +350,7 @@ impl Canon<'_> {
             "structs": structs.into_values().collect::<Vec<_>>(),
             "enums": enums.into_values().collect::<Vec<_>>(),
             "untagged": untagged,
+            "tags": tags,
             "aligned": aligned,
             "functions": functions.into_values().collect::<Vec<_>>(),
         }))
@@ -634,7 +641,7 @@ mod tests {
             serde_json::to_vec(&empty).unwrap(),
         )
         .unwrap();
-        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "aligned":[]});
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "aligned":[]});
         let answer =
             |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
         for name in ["first", "second"] {

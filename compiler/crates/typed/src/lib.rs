@@ -417,6 +417,9 @@ pub struct StructDecl {
 pub struct EnumDecl {
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<FieldDecl>)>,
+    /// The type of an `extern enum`'s tag (`layout.repr.tag`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<IntTy>,
     pub logical: bool,
     /// Declared `Copy`, as for a struct.
     #[serde(default)]

@@ -437,6 +437,15 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 .iter()
                 .map(|(_, ts)| fields(w, depth, ts, Some(at)))
                 .collect::<Option<Vec<_>>>()?;
+            // a struct of C: the tag, then the union of the payloads
+            // (`layout.repr.tag`)
+            if let Some(tag) = &e.tag {
+                let tag = of(w, depth, tag.clone())?;
+                let payloads = variants
+                    .into_iter()
+                    .fold(Parts::NONE, |p, l| rule.variant(p, l));
+                return Some(rule.r#struct([tag, rule.whole(payloads)]));
+            }
             if !e.union && variants.len() == 2 {
                 let b = variants.pop().expect("two variants");
                 let a = variants.pop().expect("two variants");

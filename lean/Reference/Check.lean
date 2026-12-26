@@ -8249,6 +8249,25 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         st.locals.toArray.map (fun (d, l) =>
           (d, "local " ++ (if l.mutable then "mut " else "") ++ l.mode.text ++ l.ty.text))
       out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
+  -- `#[repr(u8)]` and `#[repr(C, u8)]`: a type of at most 64 bits that numbers
+  -- the variants of an `extern enum`, with `C` if a payload has bytes
+  -- (`layout.repr.tag`)
+  for (_, a) in w.adts.toList do
+    if skipped a.file || a.kind != "EnumItem" then continue
+    let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+    let g := w.files[si]!.src
+    let some (c, tag) := g.declaredTag decl | continue
+    let written := g.text tag
+    let signed := written.startsWith "i"
+    if !intNames.contains written then continue
+    let bits := width written w.pointerBits
+    let f := w.files[a.file]!.src
+    let payload := (f.child a.node "VariantList").any fun l => (f.nodes l).any fun v =>
+      (f.child v "TupleType").any fun tt => (f.nodes tt).any (!logicalTy w a.file ·)
+    let tags := 2 ^ (if signed then bits - 1 else bits)
+    if !f.has a.node "Extern" || bits > 64 || a.variants.isEmpty || a.variants.size > tags ||
+        (payload && !c) then
+      out := out.modify si fun r => { r with errors := r.errors.push ("P0296", g.line tag) }
   -- each field's type is an application its declarations admit, a later
   -- field taking an earlier one as a logical argument (`types.param.index`)
   for (_, a) in w.adts.toList do

@@ -1265,6 +1265,10 @@ structure EnumDecl where
   /-- A union (`types.union`): its tag is logical, so it has no `case`
   (`core.check.select`) and holds no tag at run time. -/
   union : Bool := false
+  /-- The type of an `extern enum`'s tag, an integer (`layout.repr.tag`): a
+  value is a struct of C of the tag and a union of the payloads. Any other enum
+  has a tag of the compiler's choice, or none. -/
+  tag : Option Ty := none
   /-- Declared `Phantom` (`types.class.phantom`): at most one variant, whose
   payloads are Phantom (`types.class.phantom`). -/
   phantom : Bool := false
@@ -2666,6 +2670,9 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
         let variants := d.variants.map fun v => struct (all (v.2.map fun t => P.partTyAt d.typeParams args es t))
         let parts := variants.foldl (fun p t => apps (c "Layout.variant") [max, p, t]) noParts
         if d.union then whole parts else
+        -- a struct of C: the tag, then the union of the payloads
+        -- (`layout.repr.tag`)
+        if let some tag := d.tag then struct [go (depth - 1) tag, whole parts] else
         match variants with
         | [a, b] => apps (c "Layout.either") [max, a, b]
         | _ => apps (c "Layout.tagged") [max, parts]
@@ -4608,7 +4615,11 @@ private def foreignValue (P : Program) : Nat → Ty → Bool
     | some s => s.cAbi && s.typeParams.isEmpty && s.indices.isEmpty &&
         s.copy && s.plain && !s.linear && s.drop.isNone && !s.fields.isEmpty &&
         s.fields.all fun (_, t) => foreignValue P fuel t
-    | none => false
+    -- an `extern enum` (`foreign.value.enum`)
+    | none => match P.enums.find? (·.name == name) with
+      | some e => e.tag.isSome && e.copy &&
+          e.variants.all fun (_, ts) => ts.all (foreignValue P fuel)
+      | none => false
   | _, _ => false
 
 /-- A right that foreign code may lend (`foreign.roots`): a `Phantom` struct
@@ -4664,13 +4675,13 @@ private def foreignOwner (P : Program) (T : Ty) : Bool := boxed T || match T wit
   | .named name [T] [] _ => P.structs.any (fun s => s.name == name && ownsForeign s) &&
     match T with
     | .named object .. => P.structs.any (fun s => s.name == object && s.foreign) ||
-        foreignValue P P.structs.length T
+        foreignValue P (P.structs.length + P.enums.length) T
     | _ => false
   | _ => false
 where
   boxed : Ty → Bool
     | .named name (T :: _) [] _ => P.structs.any (fun s => s.name == name && ownsObject P s) &&
-        (foreignValue P P.structs.length T || foreignObject P T && !isForeignObject P T)
+        (foreignValue P (P.structs.length + P.enums.length) T || foreignObject P T && !isForeignObject P T)
     | _ => false
 
 /-- What crosses by value as one pointer, which may be null for an enum such as
@@ -4678,7 +4689,8 @@ where
 (`foreign.value`, `foreign.own.cross`). -/
 private def foreignPointer (P : Program) (T : Ty) : Bool := foreignOwner P T || match T with
   | .named n ts [] es =>
-    match (P.enums.find? fun e => e.name == n && !e.union).bind fun e =>
+    -- one with a tag of its own stores it always (`layout.repr.tag`)
+    match (P.enums.find? fun e => e.name == n && !e.union && e.tag.isNone).bind fun e =>
         e.variantsAt P (image P) (modelImage P) (modelFn P) ts es with
     | some [(_, []), (_, [held])] | some [(_, [held]), (_, [])] =>
         foreignOwner P held || (held matches .ptr _)
@@ -4689,7 +4701,7 @@ private def foreignPointer (P : Program) (T : Ty) : Bool := foreignOwner P T || 
 one value of a type parameter, such as `Option` and `Result`. Without cleanup of
 its own, nothing is lost when its parts go into a struct of C. -/
 def isTagged (e : EnumDecl) : Bool :=
-  !e.union && !e.linear && e.drop.isNone && e.variants.length == 2 &&
+  !e.union && e.tag.isNone && !e.linear && e.drop.isNone && e.variants.length == 2 &&
     e.variants.all fun (_, held) => match held with
       | [] => true
       | [.param x] => e.typeParams.any (·.name == x)
@@ -4699,7 +4711,7 @@ def isTagged (e : EnumDecl) : Bool :=
 argument is `()`, a plain value, one pointer, or such an enum again. -/
 private def foreignTagged (P : Program) : Ty → Bool
   | .named n ts [] _ => P.enums.any (fun e => e.name == n && isTagged e) &&
-      ts.all fun T => T == .tuple [] || foreignValue P P.structs.length T ||
+      ts.all fun T => T == .tuple [] || foreignValue P (P.structs.length + P.enums.length) T ||
         foreignPointer P T || foreignTagged P T
   | _ => false
 
@@ -4804,7 +4816,7 @@ def decls (P : Program) : Decls KTm KTy where
   scopeExit := scopeMember P "exit"
   exitOf f k := scopeExitOf P f k
   usize := P.usize
-  complete T := foreignValue P P.structs.length T = true
+  complete T := foreignValue P (P.structs.length + P.enums.length) T = true
   lendable T := foreignRight P T = true
   object T := foreignObject P T = true
   owner T := foreignPointer P T = true
@@ -4834,7 +4846,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   destructible := canDestruct P
   linear := isLinearStruct P
   dropImpl := hasDropImpl P
-  complete := foreignValue P P.structs.length
+  complete := foreignValue P (P.structs.length + P.enums.length)
   lendable := foreignRight P
   object := foreignObject P
   owner := foreignPointer P
@@ -5844,6 +5856,16 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "types.class.phantom", detail := "an enum declared Phantom has more than one variant" }
     if d.phantom && !d.variants.all (·.2.all (isPhantom { P with scope := d.typeParams } ·)) then
       throw { decl := d.name, rule := "types.class.phantom", detail := "a payload of a type declared Phantom has a runtime representation" }
+  -- `layout.repr.tag`: an integer of at most 64 bits that numbers the variants
+  -- of an enum without parameters.
+  for d in P.enums do
+    if let some tag := d.tag then
+      let numbers := match tag with
+        | .int w signed _ => [8, 16, 32, 64].contains w &&
+            decide (d.variants.length ≤ 2 ^ (w - if signed then 1 else 0))
+        | _ => false
+      if !numbers || d.variants.isEmpty || !d.typeParams.isEmpty || d.union || d.phantom then
+        throw { decl := d.name, rule := "core.check.foreign", detail := "a declared tag is an integer that numbers the variants of an enum" }
   for d in P.enums do
     if d.linear && d.plain then
       throw { decl := d.name, rule := "core.check.drop-def", detail := "a linear enum cannot be plain" }

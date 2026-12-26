@@ -127,6 +127,9 @@ pub struct AdtSig {
     /// The const argument of `#[repr(align(n))]` (`layout.repr.align`).
     #[serde(default)]
     pub align: Option<Ty>,
+    /// The type of the tag of an `extern enum` (`layout.repr.tag`).
+    #[serde(default)]
+    pub tag: Option<IntTy>,
     /// declared `: Copy`, `: !Discard`, `: Logical`
     pub copy: bool,
     pub not_discard: bool,
@@ -2079,6 +2082,61 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             );
         }
         align
+    }
+
+    /// The type of the tag of the enum `name` (`layout.repr.tag`). `foreign`
+    /// is an `extern enum`, `variants` their number, and `bytes` says that some
+    /// payload has bytes, as far as its declaration tells.
+    fn declared_tag(
+        &mut self,
+        name: &str,
+        foreign: bool,
+        variants: usize,
+        bytes: bool,
+        tag: proverb_syntax::DeclaredTag<'r>,
+    ) -> Option<IntTy> {
+        let written = tag.ty.text(self.reader.text(self.file));
+        let span = tag.ty.span();
+        let wrong =
+            |message: String, label: &str| Diagnostic::new(codes::REPR, message, span, label);
+        let ty = IntTy::from_name(written)?;
+        let bits = ty.bits(self.target);
+        let most = bits - u32::from(ty.signed());
+        let diag = if !foreign {
+            wrong(
+                format!("`{name}` is not an `extern enum`"),
+                "only an `extern enum` can choose the type of its tag so far",
+            )
+            .help("remove the attribute, or declare the enum with `extern`")
+        } else if bits > 64 {
+            wrong(format!("a tag cannot be a `{written}`"), "over 64 bits")
+        } else if variants == 0 {
+            wrong(
+                format!("`{name}` has no variant"),
+                "there is no value to store a tag of",
+            )
+            .help("remove the attribute")
+        } else if most < usize::BITS && variants - 1 >> most != 0 {
+            wrong(
+                format!("`{name}` has more variants than `{written}` has tags"),
+                "too small",
+            )
+            .help("name a larger type")
+        } else if bytes && !tag.c {
+            wrong(
+                format!("a variant of `{name}` has a payload"),
+                "says where the tag is, and not where the payloads are",
+            )
+            .fix(
+                "lay the payloads out as C does",
+                Span::new(span.start, span.start),
+                "C, ",
+            )
+        } else {
+            return Some(ty);
+        };
+        self.diags.push((self.file, diag));
+        None
     }
 
     pub(crate) fn logical_argument(&mut self, arg: Node<'r>) -> Ty {
@@ -4390,6 +4448,7 @@ fn collect_file(
         let class_decl = reader.node(class_file, class_node);
         derive_arguments(&reader, class_file, class_decl, &mut sigs.diags);
         let align = proverb_syntax::declared_align(class_decl);
+        let tag = proverb_syntax::declared_tag(class_decl, reader.text(class_file));
         let spec_generics = (align.is_some() && class_file != file)
             .then(|| read_generics(&reader, class_file, class_decl, &[]));
         let args: Vec<Ty> = (0..generics.len() as u32)
@@ -4425,6 +4484,7 @@ fn collect_file(
         let logical_tys = logical_tys(&mut lower, file, &generics);
         let mut fields = Vec::new();
         let mut variants = Vec::new();
+        let mut payload_bytes = false;
         for c in decl.children() {
             match c.kind() {
                 K::FieldList => {
@@ -4489,7 +4549,14 @@ fn collect_file(
                             Some(t) => t
                                 .children()
                                 .filter(|x| !x.is_token())
-                                .map(|x| lower.ty(x))
+                                .map(|x| {
+                                    let ty = lower.ty(x);
+                                    let written = x.unparenthesized_type();
+                                    payload_bytes |=
+                                        !(logical_type_node(lower.reader, file, written)
+                                            || logical_param(lower.interner.kind(ty), &generics));
+                                    ty
+                                })
                                 .collect(),
                             None => Vec::new(),
                         };
@@ -4536,6 +4603,11 @@ fn collect_file(
             let bytes = !logical && !phantom && fields.iter().any(|f| !f.logical);
             lower.declared_align(&item.name, foreign, bytes, n)
         });
+        let tag = tag.and_then(|tag| {
+            let foreign = decl.child(K::Extern).is_some();
+            lower.file = class_file;
+            lower.declared_tag(&item.name, foreign, variants.len(), payload_bytes, tag)
+        });
         let foreign_object = crate::objects::imported(decl)
             && (fields.is_empty()
                 || fields
@@ -4558,6 +4630,7 @@ fn collect_file(
                 fields,
                 variants,
                 align,
+                tag,
                 copy,
                 not_discard,
                 logical,

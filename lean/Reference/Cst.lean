@@ -107,6 +107,17 @@ def text (f : SFile) (i : Nat) : String :=
   let e := f.elems[i]!
   String.fromUTF8! (f.bytes.extract e.start e.stop)
 
+/-- The type that an enum names for its tag, and whether `C` is before it, in
+`#[repr(u8)]` and `#[repr(C, u8)]` (`layout.repr.tag`). -/
+def declaredTag (f : SFile) (n : Nat) : Option (Bool × Nat) :=
+  ((f.nodes n).filter (f.kind · == "Attr")).findSome? fun a =>
+    match ((f.children a).filter (f.kind · == "Ident")).toList with
+    | word :: rest => if f.text word != "repr" then none else match rest with
+      | [_, ty] => some (true, ty)
+      | [ty] => some (false, ty)
+      | _ => none
+    | [] => none
+
 /-- The line, from 1, of an element's start. -/
 def line (f : SFile) (i : Nat) : Nat := Id.run do
   let pos := f.elems[i]!.start

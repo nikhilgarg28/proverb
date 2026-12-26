@@ -70,6 +70,27 @@ pub fn identifier(s: &str) -> bool {
         ]
         .contains(&s)
 }
+/// What C calls the payload of a variant in the union of an `extern enum`: the
+/// variant's name in snake case, as `Result` has `ok` and `err`.
+pub fn member(variant: &str) -> String {
+    let mut out = String::new();
+    let mut before = None;
+    let mut letters = variant.chars().peekable();
+    while let Some(c) = letters.next() {
+        let starts = c.is_ascii_uppercase()
+            && before.is_some_and(|b: char| {
+                b != '_'
+                    && (!b.is_ascii_uppercase()
+                        || letters.peek().is_some_and(char::is_ascii_lowercase))
+            });
+        if starts {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+        before = Some(c);
+    }
+    out
+}
 /// Qualification uses retained source properties as well as runtime fields.
 /// A removed logical field cannot turn an ineligible type into a C value.
 fn admitted(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
@@ -89,6 +110,14 @@ fn admitted(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
                 && !d.has_erased_fields
                 && !d.fields.is_empty()
                 && d.fields.iter().all(|f| admitted(p, f.ty, seen))
+        }
+        Type::Enum(e) => {
+            let d = &p.enums[e];
+            !d.linkage.is_internal()
+                && d.tag.is_some()
+                && d.variants
+                    .iter()
+                    .all(|v| v.fields.iter().all(|t| admitted(p, *t, seen)))
         }
         _ => false,
     };
@@ -165,11 +194,14 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
             ));
         }
     }
-    for d in &p.enums {
-        if !d.linkage.is_internal() {
+    for (i, t) in p.types.iter().enumerate() {
+        if let Type::Enum(e) = t
+            && !p.enums[*e].linkage.is_internal()
+            && !admitted(p, TypeId(i), &mut values)
+        {
             return Err(format!(
-                "{}: extern enum representation is not supported",
-                d.name
+                "{}: extern type is not a conservative C value type",
+                p.enums[*e].name
             ));
         }
     }
@@ -202,6 +234,7 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
         .structs
         .iter()
         .map(|d| &d.linkage)
+        .chain(p.enums.iter().map(|d| &d.linkage))
         .chain(p.functions.iter().map(|f| &f.linkage))
         .filter_map(|l| match l {
             Linkage::Export(n) => Some(n),
@@ -216,6 +249,28 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
         }
         if !names.insert(name) {
             return Err(format!("{name}: foreign export name is duplicated"));
+        }
+    }
+    for d in &p.enums {
+        let Linkage::Export(name) = &d.linkage else {
+            continue;
+        };
+        for v in &d.variants {
+            let constant = format!("{name}_{}", v.name);
+            if !identifier(&constant) || names.contains(&constant) {
+                return Err(format!(
+                    "{constant}: foreign name is not an available C identifier"
+                ));
+            }
+        }
+        let payloads = d.variants.iter().filter(|v| !v.fields.is_empty());
+        let mut members = BTreeSet::new();
+        for member in payloads.map(|v| member(&v.name)) {
+            if member == "tag" || !identifier(&member) || !members.insert(member.clone()) {
+                return Err(format!(
+                    "{name}: payload {member} is not a unique available C identifier"
+                ));
+            }
         }
     }
     for signature in p.header.functions.values() {

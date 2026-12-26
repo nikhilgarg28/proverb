@@ -26,8 +26,8 @@ use std::borrow::Cow;
 type TT = super::TmTree;
 use super::kernel::{EnumAt, Inst, Kernel, covers, field_name, final_name, lookup};
 use super::{
-    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
-    Stmt, Target, Tm, Ty, TyParam,
+    Arg, Const, EnumDecl, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program,
+    RVal, Stmt, Target, Tm, Ty, TyParam,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv};
 
@@ -7559,6 +7559,26 @@ fn phantom_decls_ok(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
             );
         }
     }
+    // `layout.repr.tag`: an integer of at most 64 bits that counts the variants
+    // of an enum without parameters
+    for d in &p.enums {
+        let Some(tag) = &d.tag else { continue };
+        let counts = match tag {
+            Ty::Int { width, signed, .. } => {
+                matches!(width, 8 | 16 | 32 | 64)
+                    && u128::try_from(d.variants.len())
+                        .is_ok_and(|n| n <= 1 << (width - u32::from(*signed)))
+            }
+            _ => false,
+        };
+        if !counts || d.variants.is_empty() || !d.type_params.is_empty() || d.union || d.phantom {
+            return Err(CoreError::new(
+                Rule::CheckForeign,
+                "a declared tag is an integer that numbers the variants of an enum",
+            )
+            .in_decl(&d.name));
+        }
+    }
     for d in p.enums.iter().filter(|d| d.phantom) {
         if d.union || d.variants.len() > 1 {
             return bad(
@@ -8238,7 +8258,14 @@ pub(super) fn foreign_value(
                 return *ok;
             }
             known.insert(name.clone(), false);
-            let ok = p.structs.iter().find(|s| &s.name == name).is_some_and(|s| {
+            // an `extern enum` (`foreign.value.enum`)
+            let tagged = |e: &&EnumDecl| &e.name == name && e.tag.is_some();
+            let ok = p.enums.iter().find(tagged).is_some_and(|e| {
+                e.copy
+                    && e.variants
+                        .iter()
+                        .all(|(_, ts)| ts.iter().all(|t| foreign_value(p, t, known)))
+            }) || p.structs.iter().find(|s| &s.name == name).is_some_and(|s| {
                 s.c_abi
                     && s.type_params.is_empty()
                     && s.indices.is_empty()
@@ -8358,7 +8385,9 @@ fn foreign_pointer(
     let Ty::Named { name, indices, .. } = t else {
         return false;
     };
-    if !indices.is_empty() || !k.program.enums.iter().any(|e| &e.name == name) {
+    // one with a tag of its own stores it always (`layout.repr.tag`)
+    let nullable = |e: &EnumDecl| &e.name == name && e.tag.is_none();
+    if !indices.is_empty() || !k.program.enums.iter().any(nullable) {
         return false;
     }
     match k.variants(st, t).as_deref() {

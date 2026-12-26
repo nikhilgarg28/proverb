@@ -23,5 +23,18 @@ enum Choice { One }
 #[repr(align(8))]
 fn call() {}
 
+#[repr(C, u8)]
+extern enum Tagged { One(u8) }
+
+#[repr(u8)]
+struct Tag { n: u32 }
+
+#[repr(u8)]
+#[repr(u16)]
+extern enum TwoTags { One }
+
+#[repr(C, f32)]
+extern enum NoInteger { One }
+
 #[cfg_attr(test, repr(align(8)))]
 struct Conditional { n: u32 }

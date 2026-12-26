@@ -231,6 +231,9 @@ fn c_value(
             members,
         }));
     }
+    if let Some(name) = names.tag(ty) {
+        return CType::Tag(name.into());
+    }
     match sigs.interner.global_kind(ty) {
         Kind::Int(IntTy::Usize | IntTy::Isize) => CType::Size,
         Kind::Std(proverb_types::Std::Ptr, to) => {
@@ -272,7 +275,7 @@ fn export_signature(
         Kind::Slice(element) => c_value(sigs, names, option, element),
         Kind::Adt(id, _) => match sigs.adts.get(&id) {
             Some(d) if !d.foreign => CType::Object(d.name.clone()),
-            _ => CType::Plain,
+            _ => c_value(sigs, names, option, ty),
         },
         _ => c_value(sigs, names, option, ty),
     };
@@ -315,11 +318,11 @@ fn foreign_interface(
             out.header.functions.insert(name.clone(), signature);
             out.functions.insert(path, name);
         }
-        ForeignDecl::Struct(path, name, d) => {
-            let fields = d
-                .fields
-                .iter()
-                .map(|f| c_value(sigs, &names, option, f.ty))
+        ForeignDecl::Type(path, name, d) => {
+            let payloads = d.variants.iter().flat_map(|v| &v.payload);
+            let fields = d.fields.iter().map(|f| &f.ty).chain(payloads);
+            let fields = fields
+                .map(|ty| c_value(sigs, &names, option, *ty))
                 .collect();
             out.header.fields.insert(path.clone(), fields);
             out.structs.push((path, name));
