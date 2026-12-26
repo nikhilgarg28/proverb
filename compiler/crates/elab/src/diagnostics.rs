@@ -288,7 +288,9 @@ fn single_name<'a>(n: Node<'a>, text: &'a str) -> Option<&'a str> {
 /// names are compared as they are written.
 fn stale_proof(tree: &Tree, text: &str, at: Node<'_>) -> Option<Diagnostic> {
     let name = |n| single_name(n, text);
-    let before = |i: u32| (0..i).rev().map(|i| tree.node(i));
+    let mut around = std::iter::successors(Some(at), |n| n.parent());
+    let owner = around.find(|n| n.kind() == Kind::FnItem)?;
+    let before = |i: u32| (owner.index()..i).rev().map(|i| tree.node(i));
     for used in at.subtree().filter(|n| n.kind() == Kind::PathExpr) {
         let Some(proof) = name(used) else {
             continue;
@@ -298,7 +300,6 @@ fn stale_proof(tree: &Tree, text: &str, at: Node<'_>) -> Option<Diagnostic> {
             names.next().is_some_and(|c| c.text(text) == proof)
         };
         let declared = before(at.index())
-            .take_while(|n| n.kind() != Kind::FnItem)
             .filter(|n| n.proof_annotation().is_some())
             .find(declares);
         let Some(declared) = declared else {
