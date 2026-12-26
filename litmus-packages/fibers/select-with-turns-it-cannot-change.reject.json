@@ -1,0 +1,17 @@
+{
+  "question": "Can `select` use a `Turns` that is lent for reading only?",
+  "spec": [
+    "select.turns"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\nuse std::task::{First, Turns};\n\nfn next(turns: &Turns, a: &mut Receiver<u32>, b: &mut Receiver<u32>) -> Result<First<Option<u32>, Option<u32>>, Stop>\n    needs(&mut Suspend)\n{\n    turns.select((&mut a, &mut b))\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "turns"
+  }
+}

@@ -200,7 +200,8 @@ fn declared(
         // a root taken otherwise than once by value leaves `main` itself the
         // entry, which entry validation rejects
         .and_then(|s| {
-            proverb_elab::entry::host_entry(&program, &main, s)
+            let functions = proverb_elab::entry::Functions::of(&program);
+            proverb_elab::entry::host_entry(&functions, &main, s, false)
                 .ok()
                 .flatten()
         })

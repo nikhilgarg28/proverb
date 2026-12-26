@@ -276,6 +276,84 @@ fn temporary_layers_preserve_offsets_without_adopting_sibling_ids() {
     assert_ne!(output.constant("other", &[2]), other);
 }
 
+/// However often a store is sealed, few layers are left, and they hold
+/// and find what a layer for each would.
+#[test]
+fn sealing_keeps_ids_and_few_layers() {
+    let mut lib = Store::new();
+    sample(&mut lib);
+    let mut merged = Store::over_sealed(Arc::new(Store::read(&lib.write()).unwrap()));
+    let mut flat = Store::new();
+    sample(&mut flat);
+    let make = |st: &mut Store, round: u32| -> Vec<Id> {
+        let make = |i: u32| {
+            let f = st.constant(&format!("f{round}"), &[i]);
+            // too large for an id, so that each is a name
+            let x = st.nat(&format!(
+                "{}",
+                1_000_000_000_000 + u64::from(i * round % 50)
+            ));
+            st.app(f, x)
+        };
+        (0..round * 7 % 23).map(make).collect()
+    };
+    let mut lineages = vec![merged.lineage()];
+    let mut held = vec![];
+    for round in 0..200 {
+        assert_eq!(make(&mut merged, round), make(&mut flat, round));
+        let sealed = merged.seal();
+        // what a snapshot holds is copied and not taken
+        if round % 3 == 0 {
+            held.push((sealed.clone(), sealed.write()));
+        }
+        merged = Store::over_sealed(sealed);
+        let now = merged.lineage();
+        for old in &lineages {
+            assert!(grown(old, &now));
+            assert_eq!(kept(old, &now), now[old.len() - 1].counts);
+        }
+        lineages.push(now);
+    }
+    assert_eq!(merged.lineage().len(), 202);
+    let layers = merged.below.sealed.len();
+    assert!(layers <= 6, "{layers} layers");
+    assert_eq!(merged.write(), flat.write());
+    assert!(merged.nodes().eq(flat.nodes()));
+    assert!((flat.nodes()).all(|id| merged.info(id) == flat.info(id)));
+    for round in 0..200 {
+        assert_eq!(make(&mut merged, round), make(&mut flat, round));
+    }
+    assert_eq!(merged.counts(), flat.counts());
+    for (store, written) in held {
+        assert_eq!(store.write(), written);
+    }
+}
+
+/// What a term names is found also where the name is in its id.
+#[test]
+fn a_terms_names_are_all_found() {
+    let mut s = Store::new();
+    let core = core_sample(&mut s);
+    let whole = sample(&mut s);
+    let whole = s.app(whole, core);
+    for i in 0..node::NEAR_LISTS {
+        s.list(&[i, i]);
+    }
+    let far = s.constant("far", &[2]);
+    let whole = s.app(whole, far);
+    let (mut seen, mut names) = (vec![], vec![]);
+    let mut enter = |id: Id| {
+        let new = !seen.contains(&id);
+        seen.push(id);
+        new
+    };
+    s.names_in(whole, &mut enter, &mut |name| names.push(name.to_string()));
+    names.sort();
+    names.dedup();
+    // not `v`, which is a variable
+    assert_eq!(names, ["Eq", "Nat", "Nat.succ", "Point", "far", "x"]);
+}
+
 #[test]
 fn lineages_say_what_ids_keep_their_meaning() {
     let made = |s: &mut Store, n: &str| {

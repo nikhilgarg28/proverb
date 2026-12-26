@@ -1,0 +1,14 @@
+//~ question: Is what a `for` knows of its variable unknown after a `break`, even of a copy?
+//~ rfc: 0155
+//~ spec: logic.facts.exits
+
+fn first_below(m: u32) {
+    let mut at = 0;
+    for i in 0..10 {
+        if i < m { at = i; break; }
+    } else {
+        return;
+    }
+    prove!(at < m);
+    prove!(at < 10); //~ error[P0312]: cannot prove `(at < 10)`
+}

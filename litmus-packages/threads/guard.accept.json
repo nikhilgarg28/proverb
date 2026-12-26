@@ -1,0 +1,17 @@
+{
+  "question": "Can a lock be held over a wait by code that says it may deadlock?",
+  "spec": [
+    "perm.root.deadlock",
+    "std.lock.guard"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Mutex, Receiver, Stop};\n\nfn add(total: &Mutex<u32>, inbox: &mut Receiver<u32>) -> Result<(), Stop> needs(&mut Suspend, &Deadlock) {\n    using<k> total.lend() as total {\n        let mut guard = total.acquire();\n        let got = inbox.recv();\n        if let Ok(n) = got { guard.* = n; }\n        guard.release();\n        got.map(|_| ())\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0134: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

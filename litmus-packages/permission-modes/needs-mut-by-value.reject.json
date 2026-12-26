@@ -1,0 +1,18 @@
+{
+  "question": "May generic code take a permission of a type that the implementation chooses by value?",
+  "spec": [
+    "gen.trait.perm.modes",
+    "perm.merged"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\npub trait Source {\n    type Needs: ?Discard + Fungible;\n    type NeedsMut: ?Discard + Fungible;\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut);\n}\n\npub fn keep<S: Source>(s: &S, n: S::NeedsMut) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "unsized"
+  }
+}

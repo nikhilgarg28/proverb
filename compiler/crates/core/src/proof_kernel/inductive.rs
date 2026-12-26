@@ -29,6 +29,7 @@
 
 use super::memo::Reach;
 use super::{Context, Counts, Definition, HashMap, Id, Kernel, Node, Result, Values};
+use crate::layered::LayeredVec;
 use crate::shared::SharedTerm;
 use proverb_store::terms::{Ids, Sym};
 use serde::{Deserialize, Serialize};
@@ -80,7 +81,10 @@ pub(super) struct Places<'d> {
 
 impl<'d> Places<'d> {
     /// Those of `definitions` and of the `inductives` declared with them.
-    pub(super) fn new(definitions: &'d [Arc<Definition>], inductives: &'d [Inductive]) -> Self {
+    pub(super) fn new(
+        definitions: &'d LayeredVec<Arc<Definition>>,
+        inductives: impl Iterator<Item = &'d Inductive>,
+    ) -> Self {
         let definitions = definitions.iter().map(|d| d.name.as_str());
         let mut places = Self {
             of: definitions.zip(1..).collect(),
@@ -169,18 +173,26 @@ struct Recursive {
 }
 
 impl Reach for Admitted {
-    fn within(&self, kept: Counts) -> bool {
-        let is = |t: &Id| t.within(kept);
-        let ctor = |c: &AdmittedCtor| {
-            let mut recursive = c.recursive.iter().flatten().flat_map(|r| &r.at);
-            c.fields.iter().all(is) && c.at.iter().all(is) && recursive.all(is)
+    fn reach(&self) -> Counts {
+        let fields = |c: &AdmittedCtor| {
+            let recursive = c.recursive.iter().flatten().flat_map(|r| &r.at);
+            reach(c.fields.iter().chain(&c.at).chain(recursive))
         };
-        let aux = |a: &Aux| is(&a.major) && a.args.iter().all(is) && a.ctors.iter().all(ctor);
-        self.param_types.iter().all(is)
-            && self.indices().iter().all(is)
-            && self.ctors.iter().all(ctor)
-            && self.aux.iter().all(aux)
+        let own = reach(self.param_types.iter().chain(self.indices()));
+        let aux = |a: &Aux| {
+            let args = reach(a.args.iter().chain([&a.major]));
+            a.ctors.iter().map(fields).fold(args, Counts::max)
+        };
+        let ctors = self.ctors.iter().map(fields);
+        ctors.chain(self.aux.iter().map(aux)).fold(own, Counts::max)
     }
+}
+
+/// How much of a store holds all of `terms`.
+fn reach<'a>(terms: impl Iterator<Item = &'a Id>) -> Counts {
+    terms
+        .map(|t| t.reach())
+        .fold(Counts::default(), Counts::max)
 }
 
 impl Admitted {
@@ -511,20 +523,7 @@ impl Kernel {
 
     /// Whether an admitted inductive declaration is a proposition.
     pub(super) fn is_prop(&self, t: &str) -> bool {
-        self.inductives.get(t).is_some_and(|a| a.is_prop())
-    }
-
-    /// Admit, in order, those of `inductives` that follow the definition
-    /// `after`, or precede every definition.
-    pub(super) fn admit_inductives_after(
-        &mut self,
-        inductives: &[Inductive],
-        after: Option<&str>,
-    ) -> Result<()> {
-        inductives
-            .iter()
-            .filter(|i| i.after.as_deref() == after)
-            .try_for_each(|i| self.admit_inductive(i))
+        self.inductives.get(t).is_some_and(|i| i.is_prop())
     }
 
     /// Whether `n` is an admitted definition.
@@ -550,16 +549,6 @@ impl Kernel {
             let declaration = self.inductive_of(n).unwrap_or(n);
             (places.of.get(declaration)).is_some_and(|at| *at > place)
         })
-    }
-
-    /// Take out an admitted inductive declaration, from a kernel that has
-    /// checked nothing with it.
-    pub(super) fn forget_inductive(&mut self, i: &Inductive) {
-        self.inductives.remove(&i.name);
-        self.inductive_types.remove(&i.name);
-        for c in &i.ctors {
-            self.ctor_of.remove(&c.name);
-        }
     }
 
     /// Check and add an inductive declaration (RFC 0031, RFC 0070).
@@ -638,6 +627,16 @@ impl Kernel {
             }),
         );
         Ok(())
+    }
+
+    /// Take an admitted type away. Nothing that stays may name it, and no
+    /// table may hold anything worked out while it was there.
+    pub(super) fn withdraw_inductive(&mut self, i: &Inductive) {
+        self.inductive_types.remove(&i.name);
+        self.inductives.remove(&i.name);
+        for c in &i.ctors {
+            self.ctor_of.remove(&c.name);
+        }
     }
 
     /// The type's constructors and the auxiliary types of its nested
