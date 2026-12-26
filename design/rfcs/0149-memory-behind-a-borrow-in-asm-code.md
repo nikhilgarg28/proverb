@@ -93,7 +93,8 @@ reads, writes and learns is as in RFC 0142.
 
 RFC 0142 lets a backend load a block's places before the block and store them after it. That would be
 wrong next to an address, since `s[0]` and `rdi.index(rcx, 8).mem(&s[i])` may be the same bytes. So a
-variable that a block also reaches by its address stays in memory for the whole block.
+variable whose address is used anywhere at run time has one home in memory, and its value is there
+whenever an instruction may reach it. Other variables stay as free as before.
 
 ### Offsets
 
@@ -106,6 +107,9 @@ own address, `[rdi = p.word.ptr()]`, and a constant distance between two fields 
 - Memory behind a `Grant`, which the heap's pointers use. Slices and references into the heap work, since
   they are borrows. The operand for a `Grant` needs a way for the core to know that `g.get(p)` lends the
   place at `p`.
+- `lea` of a variable or of stack data declared in the block. A variable declared before the block can give
+  its address as an input.
+- The address of what a pattern finds in an enum, and of an element of a parameter in a signature.
 - A static as the base of an address, and the forms of aarch64 that change the base register.
 - Reading a place as another type, such as 16 bytes of a `[u8]` as one vector (`transmute.value`).
 
@@ -116,10 +120,11 @@ own address, `[rdi = p.word.ptr()]`, and a constant distance between two fields 
 | `mem.addr` | `litmus-packages/asm-code/usize-from-memory.accept.json`, `litmus-packages/asm-code/address-as-pointer.reject.json` |
 | `core.place.ptr` | `litmus-packages/asm-code/address-of-a-lent-place.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/equal-values-two-addresses.reject.json`, `litmus-packages/asm-code/address-of-a-tuple-parameter.reject.json`, `litmus-packages/asm-code/address-of-an-index-that-changed.reject.json`, `litmus-packages/asm-code/address-of-a-lent-part-stays.accept.json` |
 | `core.place.offset` | `litmus-packages/asm-code/field-of-any-layout-is-aligned.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/alignment-of-a-part.reject.json` |
-| `core.place.ptr.param` | `litmus-packages/asm-code/aligned-by-its-type.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/array-of-no-known-length-may-be-unaligned.reject.json` |
+| `core.place.ptr.param` | `litmus-packages/asm-code/aligned-by-its-type.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/array-of-no-known-length-may-be-unaligned.reject.json`, `litmus-packages/asm-code/address-of-two-places-as-one.reject.json` |
+| `core.place.home` | `litmus-packages/asm-code/variable-by-address-and-by-name.accept.json`, `litmus-packages/asm-code/store-by-address-changes-a-variable.reject.json` |
 | `core.rval.addr` | `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-of-a-value.reject.json` |
 | `core.asm.mem.at` | `litmus-packages/asm-code/stores-into-one-slice.accept.json`, `litmus-packages/asm-code/wrong-address.reject.json`, `litmus-packages/asm-code/out-of-bounds.reject.json`, `litmus-packages/asm-code/store-through-shared.reject.json`, `litmus-packages/asm-code/second-place-of-a-tuple-parameter.reject.json` |
-| `core.asm.mem.together` | `litmus-packages/asm-code/stack-data-any-index.accept.json`, `litmus-packages/asm-code/store-by-address-changes-stack-data.reject.json` |
+| `core.asm.mem.together` | `litmus-packages/asm-code/variable-by-address-and-by-name.accept.json`, `litmus-packages/asm-code/store-by-address-changes-a-variable.reject.json` |
 | `asm.mem.wrap` | `litmus-packages/asm-code/equal-locations-equal-addresses.accept.json`, `litmus-packages/asm-code/element-address-may-wrap.reject.json` |
 
 ## Interactions
