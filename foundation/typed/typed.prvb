@@ -1130,9 +1130,13 @@ pub logic fn after_store_tags(m: Mem, a: Loc, fresh: Rec) -> @(
 }
 
 // A write reaches records of its own block only.
-pub logic fn hits_inside(a: Loc, size: Nat, b: Loc, width: Nat, h: @(store_hits(a, size, b, width) === true)) -> @(
-    a.addr().blk === b.addr().blk
-) {
+pub logic fn hits_inside(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    h: @(store_hits(a, size, b, width) === true),
+) -> @(a.addr().blk === b.addr().blk) {
     if s: same(a, b) {
         let e = same_eq(a, b, _);
         congr(e, |l: Loc| l.addr().blk)
@@ -1145,6 +1149,59 @@ pub logic fn hits_inside(a: Loc, size: Nat, b: Loc, width: Nat, h: @(store_hits(
                 by |g: Goal| g.simplify(names!(store_hits)).check();
             unreachable(_)
         }
+    }
+}
+
+// A write that ends before a place leaves the record there.
+pub logic fn misses_later(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    d: @(a !== b),
+    o: @(a.addr().off + size <= b.addr().off),
+) -> @(store_hits(a, size, b, width) === false) {
+    if h: store_hits(a, size, b, width) {
+        let n = same_other(a, b, d);
+        let e = hits_inside(a, size, b, width, _);
+        let c: @(a.addr.blk === b.addr.blk) = e;
+        let v: @(overlaps(a.addr.off, size, b.addr.off, width) === true) = prove!(_)
+            by |g: Goal| g.search(names!(store_hits));
+        let i = overlap_is(a.addr.off, size, b.addr.off, width, v);
+        let o2: @(a.addr.off + size <= b.addr.off) = o;
+        unreachable(_)
+    } else {
+        _
+    }
+}
+
+// A write that starts after a record leaves it. A record of no bytes counts
+// as one, unless the write has none either.
+pub logic fn misses_earlier(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    d: @(a !== b),
+    o: @(size === 0 || (width !== 0 && b.addr().off + width <= a.addr().off)),
+) -> @(store_hits(a, size, b, width) === false) {
+    if h: store_hits(a, size, b, width) {
+        let n = same_other(a, b, d);
+        let e = hits_inside(a, size, b, width, _);
+        let c: @(a.addr.blk === b.addr.blk) = e;
+        let v: @(overlaps(a.addr.off, size, b.addr.off, width) === true) = prove!(_)
+            by |g: Goal| g.search(names!(store_hits));
+        let i = overlap_is(a.addr.off, size, b.addr.off, width, v);
+        let o2: @(size === 0 || (width !== 0 && b.addr.off + width <= a.addr.off)) = o;
+        match o2 {
+            Or::Left @ z => unreachable(_),
+            Or::Right @ w => {
+                let s = span_some(width, _);
+                unreachable(_)
+            },
+        }
+    } else {
+        _
     }
 }
 
