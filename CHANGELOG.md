@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### Only a test proves a CPU feature (RFC 0171, proposed)
+
+- `has_popcnt()` is the one way to learn that the CPU has `popcnt`. It is the constant `true` where the program is built
+  only for CPUs that have it. Before, proofs knew the feature in such a build without a call (`asm.arch.has`).
+
 ### A memory cell records the exact type of its value (RFC 0166, accepted, not built)
 
 - The record of a stored value also says which type it was stored with, logical arguments included (`mach.type`). This
