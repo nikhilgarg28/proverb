@@ -409,6 +409,7 @@ when it is out of date.
 | [Struct fields kept at joins (`v.f === t`); scrutinee rebuilt through arm facts](struct-fields-kept-at-joins.md) | 2026-12-16 06:08Z, 06:09Z | ch14 | D106 |
 | [Syntactic (Paterson-style) impl termination; no size-change; no built-in exceptions](syntactic-impl-termination.md) | 2026-12-09 22:29Z | ch44 | D38 |
 | [Term store passed as its own `&mut Store`; the kernel keeps only logic; lowering never sees a kernel](term-store-passed-explicitly.md) | 2026-12-12 05:28Z | compiler | D58 |
+| [A term's id says what kind of term it is, a small term is its id, and a call is one node with all its arguments](terms-carry-their-kind-in-the-id.md) | 2026-12-25 21:49Z | compiler: the term store, std's stored file | — |
 | [The wait below all others needs `&Deadlock` beside `&mut Suspend`, so a lock written outside std shows it; a C function that may wait lists `&mut Suspend`](the-lowest-wait-needs-deadlock.md) | 2026-12-26 00:18Z | `suspend.primitive`, `suspend.foreign` (proposed) | — |
 | [`Thread<R>` and `ScopedThread<k, R>` are two types with a function each to start one, and `spawn` is an ordinary function](thread-handles-are-two-types.md) | 2026-12-25 22:05Z | `thread.start`, `thread.scoped` (proposed) | — |
 | [A static of type `ThreadLocal<T>` has one value for each thread](thread-locals-are-a-type-of-static.md) | 2026-12-25 22:44Z | `static.thread` (proposed) | — |
