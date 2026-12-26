@@ -3282,14 +3282,6 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     let base := match own with
       | some (.adt key _) => .item key
       | _ => named
-    let some c := w.inherentConsts.find? (fun c => c.base == base && c.name == f.text last) | do
-      let .item key := base | return .unknown
-      let fi := (← read).fi
-      let members := ((w.methods[key]?).getD #[]).filter (w.fns[·]!.name == f.text last)
-      if members.any (reaches w fi) then return .unknown
-      let some (params, ret) ← measureOf key own last | return .unknown
-      return params.foldr .arrow ret
-    checkVisibility c.vis c.file last
     let segment := ((f.nodes n).filter (f.kind · == "PathSeg")).pop.back?
     let written ← match own, segment.bind (f.child · "GenericArgs"), base with
       | some t, _, _ => pure (some t)
@@ -3298,6 +3290,16 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
         pure (some (Ty.adt key ((argNodes f args).mapIdx fun i a =>
           readTraitArgument w sc generics[i]? a).toList))
       | _, _, _ => pure none
+    let some c := w.inherentConsts.find? (fun c => c.base == base && c.name == f.text last) | do
+      let .item key := base | return .unknown
+      let fi := (← read).fi
+      let members := ((w.methods[key]?).getD #[]).filter (w.fns[·]!.name == f.text last)
+      if members.any (reaches w fi) then return .unknown
+      let some (of, params, ret) ← measureOf key written last | return .unknown
+      -- which type it is about, for the stages after this one
+      record qualifier of
+      return params.foldr .arrow ret
+    checkVisibility c.vis c.file last
     if let some actual := written then
       if !receiverMayMatch w c.head actual then
         report "P0203" n
@@ -4590,7 +4592,7 @@ partial def pastPrivate (key name : String) (found : Array Nat) : B (Array Nat) 
 /-- The measure `name` of the type `key`, unless a member of its own has the
 name; an equation about a struct is visible where its fields are. -/
 partial def measureOf (key : String) (written : Option Ty) (last : Nat) :
-    B (Option (Array Ty × Ty)) := do
+    B (Option (Ty × Array Ty × Ty)) := do
   let cx ← read
   let some a := cx.w.adts[key]? | return none
   let logical := hasClass cx.w a.file a.node "Logical"
@@ -4601,7 +4603,7 @@ partial def measureOf (key : String) (written : Option Ty) (last : Nat) :
   let t ← match written with
     | some t => pure t
     | none => pure (Ty.adt key (← a.generics.toList.mapM fun _ => fresh))
-  return some (← measureSignature a t m)
+  return some (t, ← measureSignature a t m)
 
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
@@ -4953,7 +4955,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
             return ← callSig n w.fns[i]! true exp #[receiver]
           if candidates.isEmpty then
             if let .adt key _ := receiver then
-              if let some (params, ret) ← measureOf key (some receiver) last then
+              if let some (_, params, ret) ← measureOf key (some receiver) last then
                 -- which type it is about, for the stages after this one
                 record callee receiver
                 args n (params.map fun t => (.val, t))
@@ -5031,7 +5033,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
                 checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
                 return ← callSig n w.fns[i]! true exp #[receiver]
               -- the measure of its values (`types.logical.size`)
-              if let some (params, ret) ← measureOf key (some receiver) last then
+              if let some (_, params, ret) ← measureOf key (some receiver) last then
                 -- which type it is about, for the stages after this one
                 record callee receiver
                 args n (params.map fun t => (.val, t))
