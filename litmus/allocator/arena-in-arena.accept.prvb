@@ -1,0 +1,36 @@
+//~ question: May an arena take its pages from another arena, which has all of them back when it ends?
+//~ spec: mem.alloc.arena
+//~ rfc: 0152
+
+use std::alloc::{Allocator, Arena};
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+fn sum_to<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+    let mut list: Vec<u32, A> = Vec::new();
+    let mut n: u32 = 0;
+    while n < count {
+        if list.try_push(n).is_err() { break; }
+        n = n + 1;
+    }
+    let mut sum: u32 = 0;
+    while let Some(x) = list.pop() { sum = sum.wrapping_add(x); }
+    list.clear();
+    list.deinit();
+    sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let (k, outer) = Arena::new(Malloc {});
+    let (j, inner) = Arena::new(outer);
+    let mut inner = inner;
+    let sum = sum_to<Arena<j, Arena<k, Malloc>>>(300);
+    if !inner.is_unused() { abort() }
+    let outer = inner.finish();
+    if !outer.is_unused() { abort() }
+    let _malloc = outer.finish();
+    sum
+}
+
+//~ run: main() => 44850
