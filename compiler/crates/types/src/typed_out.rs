@@ -8248,7 +8248,7 @@ pub fn emit_adt(
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
-                derived_drop: false,
+                derived_drop: adt.derives_drop,
                 phantom: adt.phantom,
                 sealed: sealed_scope(resolved, adt).map(|path| path.join("::")),
             })
@@ -8275,7 +8275,7 @@ pub fn emit_adt(
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
-                derived_drop: false,
+                derived_drop: adt.derives_drop,
                 union: adt.kind == crate::items::AdtKind::Union,
                 phantom: adt.phantom,
             })

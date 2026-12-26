@@ -5,7 +5,7 @@ use std::logical::{DecidableEq, Equiv, ExactEquiv, False, ModelOf, PartialEquiv,
 use std::proof::Goal;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
-#[derive(Literal, Model(derive(DecidableEq)))]
+#[derive(Drop, Literal, Model(derive(DecidableEq)))]
 pub enum Result<T: ?Discard, E: ?Discard> {
     Ok(T),
     Err(E),
@@ -395,6 +395,7 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>> 
 
 // What `?` on an `Err(e)` passes on: `e`, wrapped so that only a carrier
 // of the same family takes it (`ops.try.standard`).
+#[derive(Drop)]
 pub struct ResultResidual<E: ?Discard> {
     pub error: E,
 }

@@ -89,6 +89,24 @@ impl<'a> Declaration<'a> {
         )
     }
 
+    /// The implementation of `path`, the trait `Drop`, which lets the fields
+    /// go. `Needs`, `NeedsMut` and the bounds on parameters follow from the
+    /// types of the fields, which are not known here: the type checker works
+    /// them out (`values.drop.derive`).
+    pub(super) fn drop(&self, path: &Tokens, receiver: &Tokens) -> Tokens {
+        let Self { decl, text, params } = self;
+        let constraints = decl
+            .child(K::WhereClause)
+            .map(|n| Tokens::capture(n, text))
+            .unwrap_or_default();
+        quote!(
+            "impl" [generic_list(params, text, Some(&|_| None))] [path] "for" [receiver] [constraints] "{"
+            "type Gives = ();"
+            "fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) { }"
+            "}"
+        )
+    }
+
     /// The implementation of `path`, the trait `Fungible`
     /// (`fn.contract.entries`). For `struct Page<n: Nat> { body: Entry, at: Nat, p: @(at === n) }`:
     ///

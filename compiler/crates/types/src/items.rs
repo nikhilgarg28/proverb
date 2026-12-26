@@ -137,6 +137,10 @@ pub struct AdtSig {
     /// May be constructed for an omitted contract entry.
     #[serde(default)]
     pub ambient: bool,
+    /// `#[derive(Drop)]`: its implementation of `Drop` is worked out from its
+    /// fields (`values.drop.derive`)
+    #[serde(default)]
+    pub derives_drop: bool,
     /// `foundation::perm::Merged` (`perm.merged`).
     #[serde(default)]
     pub merged: bool,
@@ -3659,6 +3663,8 @@ pub(crate) struct DeclaredClass {
     pub phantom: bool,
     /// May be constructed for an omitted contract entry.
     pub ambient: bool,
+    /// `#[derive(Drop)]` (`values.drop.derive`)
+    pub derives_drop: bool,
     /// `#[derive(Literal)]` (`types.class.literal`)
     pub literal: bool,
     pub span: Option<Span>,
@@ -3697,6 +3703,7 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> DeclaredClass {
             Some("Logical") => class.logical = true,
             Some("Phantom") => class.phantom = true,
             Some("Ambient") if !bang => class.ambient = true,
+            Some("Drop") if !bang => class.derives_drop = true,
             Some("Literal") if !bang => class.literal = true,
             _ => {}
         }
@@ -4179,12 +4186,13 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
     }
+    sigs.drop_trait = resolved.world.lang_item("drop");
+    crate::dropping::derive(&mut sigs, resolved);
     inherit_bounds(&mut sigs, resolved);
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.typed_trait = resolved.world.lang_item("typed");
     runtime_parameters_in_logic(&mut sigs);
     sigs.list_adt = resolved.world.lang_item("list");
-    sigs.drop_trait = resolved.world.lang_item("drop");
     sigs.unreachable = resolved.world.lang_item("unreachable");
     sigs
 }
@@ -4685,6 +4693,7 @@ fn data(
         logical,
         phantom,
         ambient,
+        derives_drop,
         literal,
         span: class_span,
     } = declared_class(reader, id);
@@ -4859,6 +4868,7 @@ fn data(
             logical,
             phantom,
             ambient,
+            derives_drop,
             merged: reader.is_lang(id, "perm.merged"),
             literal,
             class_span: class_span.unwrap_or(item.name_span),
