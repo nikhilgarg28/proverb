@@ -181,24 +181,40 @@ impl Order<'_> {
         self.s.inductives.push(i);
     }
 
+    /// Places the logical type `i` with those of its group, which stand side
+    /// by side.
     fn inductive(&mut self, st: &mut Store, path: &mut Vec<String>, i: Inductive) {
         if self.s.done.contains(&i.name) || path.contains(&i.name) {
             return;
         }
-        path.push(i.name.clone());
-        self.want(st, path, &named(&i));
-        path.pop();
-        if !self.s.done.contains(&i.name) {
-            // one that comes before every definition stays there, unless it
-            // names what has come after one
-            let uses = named(&i);
-            let first =
-                (self.s.inductives.iter()).all(|j| j.after.is_none() || !uses.contains(&*j.name));
-            if i.after.is_none() && self.s.definitions.is_empty() && first {
-                self.s.done.insert(i.name.clone());
-                self.s.inductives.push(i);
+        let group: Vec<Inductive> = match i.group.is_empty() {
+            true => vec![i],
+            false => (i.group.iter())
+                .filter_map(|name| self.inductives.get(name).cloned())
+                .collect(),
+        };
+        let member = |c: &str| group.iter().any(|m| m.name == c);
+        let mut uses: BTreeSet<&str> = group.iter().flat_map(named).collect();
+        uses.retain(|c| !member(c));
+        let before = path.len();
+        path.extend(group.iter().map(|m| m.name.clone()));
+        self.want(st, path, &uses);
+        path.truncate(before);
+        if group.iter().any(|m| self.s.done.contains(&m.name)) {
+            return;
+        }
+        // one that comes before every definition stays there, unless it names
+        // what has come after one
+        let first =
+            (self.s.inductives.iter()).all(|j| j.after.is_none() || !uses.contains(&*j.name));
+        let stays =
+            self.s.definitions.is_empty() && first && group.iter().all(|m| m.after.is_none());
+        for m in group.clone() {
+            if stays {
+                self.s.done.insert(m.name.clone());
+                self.s.inductives.push(m);
             } else {
-                self.push(i);
+                self.push(m);
             }
         }
     }

@@ -1721,7 +1721,22 @@ def groupFactCases : List TraitCase :=
   let even := shapeOf "Even" [U8]
   let maybeOdd := shapeOf "Maybe" [.shapeTy (heldOf (shapeOf "Odd" [U8]))]
   let maybeEven := shapeOf "Maybe" [.shapeTy (heldOf even)]
-  [syntaxCase (one "Expr") [(U8, ofExpr (lit 7), byte 7), (U8, ofExpr block, byte 1), (U8, ofExpr x, ofExpr x)]
+  -- two logical types of a group, the second of which needs a snapshot type:
+  -- that one goes before both, which stay side by side
+  let together := ["FirstM", "SecondM"]
+  let logical (n : String) (ctors : List ProofKernel.Ctor) : ProofKernel.Inductive :=
+    { name := n, params := 0, type := .sort 1, group := together, ctors := ctors, after := some (fitsName 8 false) }
+  let ctor (n : String) (fields : List KTerm) (T : String) : ProofKernel.Ctor :=
+    { name := n, type := fields.foldr .pi (.constant T []) }
+  let leaf : KTm := .app (c "FirstM.leaf") (.nat 3)
+  let logicalPair : TraitCase :=
+    { (case (one "Left") [(c "FirstM", leaf, leaf)] "ok" "a logical group that needs a snapshot type"
+        [row "Left" []]) with
+      inductives :=
+        [logical "FirstM" [ctor "FirstM.leaf" [.constant "Nat" []] "FirstM", ctor "FirstM.node" [.constant "SecondM" []] "FirstM"],
+         logical "SecondM" [ctor "SecondM.mk" [.constant "Left.snap" [], .constant "FirstM" []] "SecondM"]] }
+  [logicalPair,
+   syntaxCase (one "Expr") [(U8, ofExpr (lit 7), byte 7), (U8, ofExpr block, byte 1), (U8, ofExpr x, ofExpr x)]
      "ok" "a match on the first type of a group",
    syntaxCase (one "Statement")
      [(U8, ofStatement (.variant statement "Empty" .nil), byte 2), (U8, ofStatement (.variant statement "Eval" (.ofList [v "e"])), byte 3),

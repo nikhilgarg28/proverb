@@ -3830,9 +3830,14 @@ private partial def want (P : Program) (path : List String) (names : List String
       | some i => if i.after.all s.done.contains && !s.done.contains i.name then ind P path i s else s
       | none => s
 private partial def ind (P : Program) (path : List String) (i : ProofKernel.Inductive) (s : Sequence) : Sequence :=
-  if path.contains i.name then s else
-  let s := want P (i.name :: path) (constantsOf i.type ++ i.ctors.flatMap (constantsOf ·.type)) s
-  if s.done.contains i.name then s else s.push i
+  if path.contains i.name || s.done.contains i.name then s else
+  -- its group stands side by side
+  let group := if i.group.isEmpty then [i]
+    else i.group.filterMap fun n => P.inductives.find? (·.name == n)
+  let types := group.map (·.name)
+  let names := group.flatMap fun m => constantsOf m.type ++ m.ctors.flatMap (constantsOf ·.type)
+  let s := want P (types ++ path) (names.filter (!types.contains ·)) s
+  if types.any s.done.contains then s else group.foldl (·.push ·) s
 private partial def snap (P : Program) (path : List String) (d : SnapDecl) (s : Sequence) : Sequence :=
   if s.done.contains d.type || s.banned.contains d.name then s else
   let refused (s : Sequence) : Sequence := { s with banned := s.banned ++ d.members }
