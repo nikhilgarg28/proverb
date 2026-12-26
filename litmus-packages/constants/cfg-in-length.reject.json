@@ -1,0 +1,16 @@
+{
+  "question": "Is `cfg!` rejected inside an array length of a signature, where a constant is the way?",
+  "spec": [
+    "types.arg.const"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const SLOTS: usize = if cfg!(debug_assertions) { 4 } else { 8 };\nfn named(x: [u8; SLOTS]) {}\nfn written(x: [u8; if cfg!(debug_assertions) { 4 } else { 8 }]) {}\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "configuration cannot change a signature"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Is an implementation rejected that writes out `shows` of `Deref` at other values than the trait does?",
+  "spec": [
+    "gen.trait.contract.restate"
+  ],
+  "rfc": "0148",
+  "issue": "issues/deref.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::logical::Snap;\nuse std::ops::{Deref, DerefMut};\n\nstruct Gauge { id: u32, level: u32 }\nimpl Deref for Gauge {\n    type Target = u32;\n    type Needs = ();\n    logic fn shows(p: Snap<Self>, v: Snap<u32>) -> Prop { v === p.level }\n    fn deref(&self) -> (r: &u32)\n        needs(&Self::Needs)\n        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))\n    { self.level }\n}\nimpl DerefMut for Gauge {\n    fn deref_mut(&mut self) -> (r: &mut u32)\n        needs(&<Self as Deref>::Needs)\n        gives(\n            @(unfold!(<Self as Deref>::shows(snap!(self), snap!(r)))),\n            @(unfold!(<Self as Deref>::shows(snap!(self), snap!(final!(r))))),\n        )\n    { self.level }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "does not match the trait declaration"
+  }
+}
