@@ -530,24 +530,61 @@ foundation/corp/corp.prvb:
   1524:15 i: I
   1524:21 a: Loc
   1524:29 v: Snap<T>
-  1586:5 x: Snap<G>
-  1587:5 i: I
-  1588:5 a: Loc
-  1589:5 v: Snap<T>
-  1590:5 ok: @(..)
-  1603:5 x: Snap<G>
-  1604:5 i: I
-  1605:5 a: Loc
-  1606:5 old: Snap<T>
-  1607:5 next: Snap<T> -> Snap<G>
-  1608:5 good: @(..)
-  1608:21 v: Snap<T>
-  1609:5 ok: @(..)
-  1610:17 v: Snap<T>
-  1614:9 opened: @(..)
-  1615:10 v: Snap<T>
-  1616:17 g: @(..)
-  1617:17 w: @(..)
+  1612:3 x: Snap<G>
+  1612:15 i: I
+  1612:21 a: Loc
+  1612:29 old: List<Snap<T>>
+  1612:49 next: List<Snap<T>> -> Nat -> Snap<G>
+  1613:13 ws: List<Snap<T>>
+  1617:29 j: Nat
+  1618:33 b: @(..)
+  1619:37 w: @(..)
+  1668:5 x: Snap<G>
+  1669:5 i: I
+  1670:5 a: Loc
+  1671:5 old: List<Snap<T>>
+  1672:5 next: List<Snap<T>> -> Nat -> Snap<G>
+  1673:5 start: @(..)
+  1673:22 ws: List<Snap<T>>
+  1674:5 good: @(..)
+  1675:17 ws: List<Snap<T>>
+  1676:46 j: Nat
+  1678:5 ok: @(..)
+  1679:17 ws: List<Snap<T>>
+  1681:29 j: Nat
+  1682:29 b: @(..)
+  1683:33 w: @(..)
+  1694:9 opened: @(..)
+  1695:10 ws: List<Snap<T>>
+  1695:14 size: _
+  1696:17 first: @(..)
+  1697:17 steps: @(..)
+  1698:25 j: Nat
+  1699:29 b: @(..)
+  1700:33 w: @(..)
+  1711:18 j: _
+  1711:21 b: _
+  1711:24 w: _
+  1712:25 g: @(..)
+  1713:25 k: @(..)
+  1743:5 x: Snap<G>
+  1744:5 i: I
+  1745:5 a: Loc
+  1746:5 v: Snap<T>
+  1747:5 ok: @(..)
+  1760:5 x: Snap<G>
+  1761:5 i: I
+  1762:5 a: Loc
+  1763:5 old: Snap<T>
+  1764:5 next: Snap<T> -> Snap<G>
+  1765:5 good: @(..)
+  1765:21 v: Snap<T>
+  1766:5 ok: @(..)
+  1767:17 v: Snap<T>
+  1771:9 opened: @(..)
+  1772:10 v: Snap<T>
+  1773:17 g: @(..)
+  1774:17 w: @(..)
 foundation/logical/mod.prvb:
   29:20 a: Nat
   29:28 b: Nat
