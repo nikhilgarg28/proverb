@@ -7157,6 +7157,72 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The call `op_assign(&mut x, e)` of `x op= e`, with `e` bound to a
+    /// local before `x` is reached (`ops.deref`), where reaching `x` takes
+    /// more than naming a part of a local.
+    fn right_side_first(
+        &mut self,
+        n: Node<'a>,
+        value: Node<'a>,
+        mut call: t::ExprKind,
+    ) -> R<t::ExprKind> {
+        let t::ExprKind::Call { args, .. } = &mut call else {
+            return Ok(call);
+        };
+        let [place, rhs] = args.as_mut_slice() else {
+            return Ok(call);
+        };
+        let mut at = &*place;
+        while let t::ExprKind::Borrow { place: base, .. } | t::ExprKind::Field { base, .. } =
+            &at.kind
+        {
+            at = base;
+        }
+        if matches!(at.kind, t::ExprKind::Local(_)) || matches!(rhs.kind, t::ExprKind::Lit(_)) {
+            return Ok(call);
+        }
+        let Some(&ty) = self.body.exprs.get(&value.index()) else {
+            return unsupported(value, "an operand the compiler could not type");
+        };
+        let node = t::NodeId(value.index());
+        let local = t::LocalId(self.locals.len() as u32);
+        self.locals.push(t::LocalDecl {
+            name: "$rhs".to_string(),
+            ty: rhs.ty,
+            mutable: false,
+            node,
+        });
+        let place = Box::new(self.node_expr(value, rhs.ty, t::ExprKind::Local(local)));
+        let mode = if self.is_copy(ty) {
+            t::UseMode::Copy
+        } else {
+            t::UseMode::Move
+        };
+        let read = self.node_expr(value, rhs.ty, t::ExprKind::Use { mode, place });
+        let pat = t::Pat {
+            node,
+            ty: rhs.ty,
+            kind: t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            },
+        };
+        let bound = t::Stmt::Let {
+            name: None,
+            pat,
+            init: Some(std::mem::replace(rhs, read)),
+            els: None,
+        };
+        let ty = self.expr_ty(n)?;
+        Ok(t::ExprKind::Block(t::Block {
+            node: t::NodeId(n.index()),
+            ty,
+            stmts: vec![bound],
+            tail: Some(Box::new(self.node_expr(n, ty, call))),
+        }))
+    }
+
     fn assign(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let mut sides = n.children().filter(|c| !c.is_token());
         let (Some(place), Some(value)) = (sides.next(), sides.next()) else {
@@ -7172,7 +7238,8 @@ impl<'a> Emit<'a> {
         if op != "=" && self.body.calls.contains_key(&n.index()) {
             // `x op= e` on a type that is not built in: its `OpAssign`
             // member, with `&mut x` (`ops.trait.assign`)
-            return self.operator_member_call(n, &[place, value]);
+            let call = self.operator_member_call(n, &[place, value])?;
+            return self.right_side_first(n, value, call);
         }
         let target = Box::new(self.expr(place)?);
         let rhs = Box::new(self.value(value)?);
