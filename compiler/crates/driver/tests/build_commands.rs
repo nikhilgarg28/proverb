@@ -12097,6 +12097,129 @@ fn main() -> u32 {
     }
 }
 
+#[test]
+fn asm_blocks_for_riscv64_are_built_as_c() {
+    let w = Workspace::new();
+    let target = "--target=riscv64gc-unknown-linux-gnu";
+    w.write(
+        "main.prvb",
+        r#"use foundation::arch::riscv64::{
+    A0, A1, Has, Zba, addw, andi, bnez, ld, mul, remu, sd, sh3add, sltu, subi,
+};
+
+fn power(b: u64, n: u64) -> u64 needs(@(0 < n)) {
+    asm riscv64 [a0 = 1, a1 = n, a2 = b] {
+        'next: needs(@(matches!(a0, A0::Set(_))), @(matches!(a1, A1::Set(_))));
+        mul(&mut a0, a0, a2);
+        subi(&mut a1, a1, 1);
+        bnez(a1, 'next);
+        a0.get()
+    }
+}
+
+fn less(a: u64, b: u64) -> u64 {
+    asm riscv64 [a0 = a, a1 = b] {
+        sltu(&mut a0, a0, a1);
+        a0.get()
+    }
+}
+
+fn remainder(a: u64, b: u64) -> (r: u64) {
+    asm riscv64 [a0 = a, a1 = b] {
+        remu(&mut a0, a0, a1);
+        a0.get()
+    }
+}
+
+fn element(base: u64, i: u64) -> u64 needs(@Has(Zba)) {
+    asm riscv64 [a0 = base, a1 = i] {
+        sh3add(&mut a0, a1, a0);
+        a0.get()
+    }
+}
+
+// The largest `u32` and 1: 0, with its sign above.
+fn wraps(a: u64) -> u64 {
+    asm riscv64 [a0 = a, a1 = 4294967295] {
+        addw(&mut a0, a0.u32(), a1.u32());
+        andi(&mut a0, a0, 18446744073709551614);
+        a0.get()
+    }
+}
+
+fn second(xs: &[u64; 2]) -> (r: u64) gives(@(r === xs[1])) {
+    asm riscv64 [a0 = xs.ptr()] {
+        ld(&mut a1, a0.at(8).mem(&xs[1]));
+        a1.get()
+    }
+}
+
+fn kept(a: u64) -> u64 {
+    asm riscv64 [a0 = a] {
+        let mut s: u64;
+        sd(&mut s, a0);
+        ld(&mut s2, s);
+        s2.get()
+    }
+}
+
+fn main() -> u32 {
+    let xs: [u64; 2] = [7, 9];
+    let ok = power(3, 5) == 243 && less(18446744073709551615, 1) == 0 && less(1, 18446744073709551615) == 1
+        && remainder(100, 7) == 2 && remainder(100, 0) == 100 && wraps(0) == 18446744073709551614
+        && second(&xs) == 9 && kept(77) == 77;
+    if ok { 42 } else { 1 }
+}
+"#,
+    );
+    let out = w.run(&["build", "main.prvb", target, "--emit=c", "--output=main.c"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let c = fs::read_to_string(w.0.join("main.c")).unwrap();
+    for line in [
+        r#""20001:\n" "mul a0, a0, a2\n" "addi a1, a1, -1\n" "bnez a1, 20001b\n""#,
+        // constants are written with their sign
+        r#""addw a0, a0, a1\n" "andi a0, a0, -2\n""#,
+        r#""ld a1, 8(a0)\n""#,
+        r#""sd a0, 0(t6)\n" "ld s2, 0(t6)\n""#,
+    ] {
+        assert!(c.contains(line), "{line}");
+    }
+
+    let errors = [
+        (
+            "ld(&mut a1, a0.at(2048).mem(&xs[1]))",
+            "2048 does not fit in an address",
+        ),
+        (
+            "ld(&mut a1, a0.index(a2, 8).mem(&xs[1]))",
+            "an address has no register to add here",
+        ),
+        ("ld(&mut s0, a0.mem(&xs[0]))", "asm code that uses `s0`"),
+    ];
+    for (line, message) in errors {
+        let source = format!(
+            "use foundation::arch::riscv64::ld;
+
+fn f(xs: &[u64; 2]) {{
+    asm riscv64 [a0 = xs.ptr(), a2 = 1] {{ {line}; }}
+}}
+
+fn main() {{ f(&[1, 2]) }}
+"
+        );
+        w.write("wrong.prvb", &source);
+        let out = w.run(&[
+            "build",
+            "wrong.prvb",
+            target,
+            "--emit=c",
+            "--output=wrong.c",
+        ]);
+        assert!(!out.status.success(), "{line}");
+        assert!(text(&out).contains(message), "{}", text(&out));
+    }
+}
+
 /// Instructions that not every CPU has, with the proof that this one does
 /// passed on by the caller (`asm.arch.has`).
 #[test]

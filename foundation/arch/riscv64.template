@@ -1,0 +1,734 @@
+//# The registers and instructions of riscv64. `compiler/xtask/src/archgen.rs` says
+//# what the lines with `#` mean; `cargo xtask std` writes `riscv64.prvb`.
+#table registers Name
+Ra
+T0
+T1
+T2
+T3
+T4
+T5
+T6
+A0
+A1
+A2
+A3
+A4
+A5
+A6
+A7
+S0
+S1
+S2
+S3
+S4
+S5
+S6
+S7
+S8
+S9
+S10
+S11
+#end
+//# The two widths of arithmetic: the instructions on 32 bits end in `w`, read the
+//# lower half of a register, and write their result with its sign above it.
+#table wide S W T
+'' | 64 | get
+w  | 32 | u32
+#end
+#let written
+        @(matches!(final!(d), Gpr::Set(_))),
+#if $W = 32
+        @(final!(d).u32() < 2147483648 ==> final!(d).get() === final!(d).u32()),
+        @(2147483648 <= final!(d).u32() ==> final!(d).get() === final!(d).u32() + 18446744069414584320),
+#end
+#end
+#let two
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+#end
+// Registers and instructions of riscv64 (RFCs 0121 and 0172).
+//
+// The registers have the names of the calling convention. There are no flags. An
+// instruction on 4 bytes ends in `w`: it reads the lower half of a register, and
+// writes its result with the sign of the result in the upper half.
+
+use foundation::arch::{Mem, Operand, num};
+pub use foundation::arch::{
+    adjacent, consecutive, mem_aligned, no_constant, no_memory, only_constant, only_memory,
+    only_register, signed, swap16, swap32, swap64,
+};
+use foundation::logical::{bit, bit_and, bit_or, bit_xor, pow};
+
+// One empty struct for each register, so each has a type of its own.
+pub mod names {
+#each registers
+    pub struct $Name {}
+
+#end
+}
+
+// The structs that name a general register.
+pub trait General {}
+
+#each registers
+impl General for names::$Name {}
+
+#end
+#[derive(Copy)]
+pub union Gpr<R: General> {
+    Unset,
+    Set(u64),
+}
+
+// What a register holds in logical code. Of one that is `Unset` nothing is
+// known.
+impl<R: General> Gpr<R> {
+    pub logic fn get(self) -> Nat {
+        match self {
+            Gpr::Set(v) => v,
+            Gpr::Unset => unset_number(),
+        }
+    }
+
+    // The lowest 4, 2 and 1 bytes.
+    pub logic fn u32(self) -> Nat {
+        self.get() % 4294967296
+    }
+
+    pub logic fn u16(self) -> Nat {
+        self.get() % 65536
+    }
+
+    pub logic fn u8(self) -> Nat {
+        self.get() % 256
+    }
+}
+
+// No program can look into it.
+logic fn unset_number() -> Nat {
+    0
+}
+
+#each registers
+pub type $Name = Gpr<names::$Name>;
+
+#end
+// What only some CPUs have. `Has(f)` says that the one which runs the program has
+// it, and that the operating system supports it.
+#[derive(Logical)]
+pub enum Feature {
+    Zba,
+    Zbb,
+    Zbs,
+}
+
+pub use self::Feature::{Zba, Zbb, Zbs};
+
+// The CPU that runs the program has `f`, and the operating system supports
+// it. It is the same during the whole run.
+pub prop Has(f: Feature);
+
+// A constant of 12 bits, whose highest fills those above. The numbers from 2^64 -
+// 2048 on are the negative ones.
+#each wide
+pub logic fn imm12_$W(o: Operand) -> Prop {
+    match o {
+        Operand::Constant(c) => c < 2048 || $POW - 2048 <= c,
+        _ => false,
+    }
+}
+
+// How far a value of $W bits is shifted, as a constant.
+pub logic fn shift$W(o: Operand) -> Prop {
+    match o {
+        Operand::Constant(c) => c < $W,
+        _ => false,
+    }
+}
+
+#end
+// `d = s`.
+#[instruction("mv {d}, {s}")]
+pub trusted "RISC-V ISA, ADDI"
+fn mv<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(@(unfold!(only_register(operand!(s)))))
+    gives(@(final!(d) === Gpr::Set(s)));
+
+// `d = s`, a constant of 12 bits.
+#[instruction("li {d}, {s}")]
+pub trusted "RISC-V ISA, ADDI"
+fn li<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(@(unfold!(imm12_64(operand!(s)))))
+    gives(@(final!(d) === Gpr::Set(s)));
+
+// `d` is the constant `s` at bits 12 to 31, with its highest bit in those above.
+#[instruction("lui {d}, {s}")]
+pub trusted "RISC-V ISA, LUI"
+fn lui<D: General>(d: &mut Gpr<D>, s: u32)
+    needs(@(s < 1048576), @(unfold!(only_constant(operand!(s)))))
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(s < 524288 ==> final!(d).get() === s * 4096),
+        @(524288 <= s ==> final!(d).get() === s * 4096 + 18446744069414584320),
+    );
+
+#table loads Name F Bytes
+ld  | 64 | 8
+lwu | 32 | 4
+lhu | 16 | 2
+lbu | 8  | 1
+#end
+#each loads
+// `d = s` from memory, with 0 in the bits above.
+#[instruction("$Name {d}, {s}")]
+pub trusted "RISC-V ISA"
+fn $Name<D: General>(d: &mut Gpr<D>, s: u$F)
+    needs(
+        @(unfold!(only_memory(operand!(s)))),
+        @(unfold!(mem_aligned(operand!(s), $Bytes))),
+    )
+    gives(@(final!(d) === Gpr::Set(s)));
+
+#end
+#table stores Name F Bytes
+sd | 64 | 8
+sw | 32 | 4
+sh | 16 | 2
+sb | 8  | 1
+#end
+#each stores
+// `d = s` in memory.
+#[instruction("$Name {s}, {d}")]
+pub trusted "RISC-V ISA"
+fn $Name(d: &mut Mem<u$F>, s: u$F)
+    needs(
+        @(unfold!(only_register(operand!(s)))),
+        @(unfold!(mem_aligned(operand!(d), $Bytes))),
+    )
+    gives(@(final!(d) === Mem::Set(s)));
+
+#end
+//# from F bits, whose values with highest bit 1 start at Half; the bits above are
+//# then 1, which adds Ones
+#table extend Name Op Kind Has F Bytes Half Ones
+lb     | lb     | memory   | none | 8  | 1 | 128        | 18446744073709551360
+lh     | lh     | memory   | none | 16 | 2 | 32768      | 18446744073709486080
+lw     | lw     | memory   | none | 32 | 4 | 2147483648 | 18446744069414584320
+sext_w | sext.w | register | none | 32 | 1 | 2147483648 | 18446744069414584320
+sext_b | sext.b | register | Zbb  | 8  | 1 | 128        | 18446744073709551360
+sext_h | sext.h | register | Zbb  | 16 | 1 | 32768      | 18446744073709486080
+#end
+#each extend
+// `d = s`, with the highest bit of `s` in all the bits above it.
+#[instruction("$Op {d}, {s}")]
+pub trusted "RISC-V ISA"
+fn $Name<D: General>(d: &mut Gpr<D>, s: u$F)
+    needs(
+#if $Has = Zbb
+        @Has(Zbb),
+#end
+        @(unfold!(only_$Kind(operand!(s)))),
+#if $Kind = memory
+        @(unfold!(mem_aligned(operand!(s), $Bytes))),
+#end
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(s < $Half ==> final!(d).get() === s),
+        @($Half <= s ==> final!(d).get() === s + $Ones),
+    );
+
+#end
+#table zeros Name Text F
+zext_b | "andi {d}, {s}, 255" | 8
+zext_h | "zext.h {d}, {s}"    | 16
+zext_w | "zext.w {d}, {s}"    | 32
+#end
+#each zeros
+// `d = s`, the lowest $F bits of a register.
+#[instruction($Text)]
+pub trusted "RISC-V ISA"
+fn $Name<D: General>(d: &mut Gpr<D>, s: u$F)
+    needs(
+#if $F = 16
+        @Has(Zbb),
+#end
+#if $F = 32
+        @Has(Zba),
+#end
+        @(unfold!(only_register(operand!(s)))),
+    )
+    gives(@(final!(d) === Gpr::Set(s)));
+
+#end
+#table arith Name Note Is
+add | a + b     | (a + b) % $POW
+sub | a - b     | (a + ($POW - b)) % $POW
+mul | a * b     | a * b % $POW
+#end
+#each arith
+#each wide
+// `d = $Note`, in $W bits.
+#[instruction("$Name$S {d}, {a}, {b}")]
+pub trusted "RISC-V ISA"
+fn $Name$S<D: General>(d: &mut Gpr<D>, a: u$W, b: u$W)
+    needs(
+#use two
+    )
+    gives(
+#use written
+        @(final!(d).$T() === $Is),
+    );
+
+#end
+#end
+#each wide
+// `d = a + b`, a constant. One above the middle counts as negative.
+#[instruction("addi$S {d}, {a}, {b}")]
+pub trusted "RISC-V ISA"
+fn addi$S<D: General>(d: &mut Gpr<D>, a: u$W, b: u$W)
+    needs(@(unfold!(only_register(operand!(a)))), @(unfold!(imm12_$W(operand!(b)))))
+    gives(
+#use written
+        @(final!(d).$T() === (a + b) % $POW),
+    );
+
+// `d = a - b`, a constant from 1 to 2048.
+#[instruction("addi$S {d}, {a}, -{b}")]
+pub trusted "RISC-V ISA"
+fn subi$S<D: General>(d: &mut Gpr<D>, a: u$W, b: u$W)
+    needs(
+        @(0 < b),
+        @(b <= 2048),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_constant(operand!(b)))),
+    )
+    gives(
+#use written
+        @(final!(d).$T() === (a + ($POW - b)) % $POW),
+    );
+
+// `d = 0 - s`, in $W bits.
+#[instruction("neg$S {d}, {s}")]
+pub trusted "RISC-V ISA, SUB"
+fn neg$S<D: General>(d: &mut Gpr<D>, s: u$W)
+    needs(@(unfold!(only_register(operand!(s)))))
+    gives(
+#use written
+        @(final!(d).$T() === ($POW - s) % $POW),
+    );
+
+// `d = a / b`, rounded down, and all bits 1 where `b` is 0.
+#[instruction("divu$S {d}, {a}, {b}")]
+pub trusted "RISC-V ISA, DIVU"
+fn divu$S<D: General>(d: &mut Gpr<D>, a: u$W, b: u$W)
+    needs(
+#use two
+    )
+    gives(
+#use written
+        @(0 < b ==> final!(d).$T() === a / b),
+        @(b === 0 ==> final!(d).$T() === $MAX),
+    );
+
+// `d = a % b`, and `a` where `b` is 0.
+#[instruction("remu$S {d}, {a}, {b}")]
+pub trusted "RISC-V ISA, REMU"
+fn remu$S<D: General>(d: &mut Gpr<D>, a: u$W, b: u$W)
+    needs(
+#use two
+    )
+    gives(
+#use written
+        @(0 < b ==> final!(d).$T() === a % b),
+        @(b === 0 ==> final!(d).$T() === a),
+    );
+
+#end
+//# shifts by a register and by a constant
+#table amounts I Kind
+'' | register
+i  | constant
+#end
+#each wide
+#each amounts
+#if $Kind = register
+// `a` shifted left by the lowest bits of `by`.
+#end
+#if $Kind = constant
+// `a` shifted left by `by` bits, a constant.
+#end
+#[instruction("sll$I$S {d}, {a}, {by}")]
+pub trusted "RISC-V ISA, SLL"
+fn sll$I$S<D: General>(d: &mut Gpr<D>, a: u$W, by: u$W)
+    needs(
+        @(unfold!(only_register(operand!(a)))),
+#if $Kind = register
+        @(unfold!(only_register(operand!(by)))),
+#end
+#if $Kind = constant
+        @(unfold!(shift$W(operand!(by)))),
+#end
+    )
+    gives(
+#use written
+        @(final!(d).$T() === a * pow(2, by % $W) % $POW),
+    );
+
+// `a` shifted right, with 0 in the bits above.
+#[instruction("srl$I$S {d}, {a}, {by}")]
+pub trusted "RISC-V ISA, SRL"
+fn srl$I$S<D: General>(d: &mut Gpr<D>, a: u$W, by: u$W)
+    needs(
+        @(unfold!(only_register(operand!(a)))),
+#if $Kind = register
+        @(unfold!(only_register(operand!(by)))),
+#end
+#if $Kind = constant
+        @(unfold!(shift$W(operand!(by)))),
+#end
+    )
+    gives(
+#use written
+        @(final!(d).$T() === a / pow(2, by % $W)),
+    );
+
+// `a` shifted right, with its highest bit in the bits above.
+#[instruction("sra$I$S {d}, {a}, {by}")]
+pub trusted "RISC-V ISA, SRA"
+fn sra$I$S<D: General>(d: &mut Gpr<D>, a: u$W, by: u$W)
+    needs(
+        @(unfold!(only_register(operand!(a)))),
+#if $Kind = register
+        @(unfold!(only_register(operand!(by)))),
+#end
+#if $Kind = constant
+        @(unfold!(shift$W(operand!(by)))),
+#end
+    )
+    gives(
+#use written
+        @(a < $HALF ==> final!(d).$T() === a / pow(2, by % $W)),
+        @($HALF <= a ==> final!(d).$T() === $MAX - ($MAX - a) / pow(2, by % $W)),
+    );
+
+// `a` rotated right.
+#[instruction("ror$I$S {d}, {a}, {by}")]
+pub trusted "RISC-V ISA, ROR"
+fn ror$I$S<D: General>(d: &mut Gpr<D>, a: u$W, by: u$W)
+    needs(
+        @Has(Zbb),
+        @(unfold!(only_register(operand!(a)))),
+#if $Kind = register
+        @(unfold!(only_register(operand!(by)))),
+#end
+#if $Kind = constant
+        @(unfold!(shift$W(operand!(by)))),
+#end
+    )
+    gives(
+#use written
+        @(final!(d).$T() === a / pow(2, by % $W) + a * pow(2, $W - by % $W) % $POW),
+    );
+
+#end
+// `a` rotated left.
+#[instruction("rol$S {d}, {a}, {by}")]
+pub trusted "RISC-V ISA, ROL"
+fn rol$S<D: General>(d: &mut Gpr<D>, a: u$W, by: u$W)
+    needs(
+        @Has(Zbb),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(by)))),
+    )
+    gives(
+#use written
+        @(final!(d).$T() === a * pow(2, by % $W) % $POW + a / pow(2, $W - by % $W)),
+    );
+
+// How many 0 bits `s` has above its highest 1, and $W if it is 0.
+#[instruction("clz$S {d}, {s}")]
+pub trusted "RISC-V ISA, CLZ"
+fn clz$S<D: General>(d: &mut Gpr<D>, s: u$W)
+    needs(@Has(Zbb), @(unfold!(only_register(operand!(s)))))
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() <= $W),
+        @(s === 0 ==> final!(d).get() === $W),
+        @(0 < s ==> final!(d).get() < $W),
+        @(s < pow(2, $W - final!(d).get())),
+        @(0 < s ==> pow(2, $W - final!(d).get()) <= 2 * s),
+    );
+
+// How many 0 bits `s` has below its lowest 1, and $W if it is 0.
+#[instruction("ctz$S {d}, {s}")]
+pub trusted "RISC-V ISA, CTZ"
+fn ctz$S<D: General>(d: &mut Gpr<D>, s: u$W)
+    needs(@Has(Zbb), @(unfold!(only_register(operand!(s)))))
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() <= $W),
+        @(s === 0 ==> final!(d).get() === $W),
+        @(0 < s ==> final!(d).get() < $W),
+        @(0 < s ==> s % pow(2, final!(d).get()) === 0),
+        @(0 < s ==> bit(s, final!(d).get())),
+    );
+
+// How many bits of `s` are 1.
+#[instruction("cpop$S {d}, {s}")]
+pub trusted "RISC-V ISA, CPOP"
+fn cpop$S<D: General>(d: &mut Gpr<D>, s: u$W)
+    needs(@Has(Zbb), @(unfold!(only_register(operand!(s)))))
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() <= $W),
+        @(s === 0 ==> final!(d).get() === 0),
+        @(0 < s ==> 0 < final!(d).get()),
+    );
+
+#end
+// The high half of the product of `a` and `b`.
+#[instruction("mulhu {d}, {a}, {b}")]
+pub trusted "RISC-V ISA, MULHU"
+fn mulhu<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+#use two
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() === a * b / 18446744073709551616),
+    );
+
+// The bytes of `s` in the opposite order.
+#[instruction("rev8 {d}, {s}")]
+pub trusted "RISC-V ISA, REV8"
+fn rev8<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(@Has(Zbb), @(unfold!(only_register(operand!(s)))))
+    gives(@(matches!(final!(d), Gpr::Set(_))), @(final!(d).get() === swap64(s)));
+
+#table bitwise Name Manual Imm Of
+and | AND | yes | bit_and(a, b)
+or  | OR  | yes | bit_or(a, b)
+xor | XOR | yes | bit_xor(a, b)
+#end
+#each bitwise
+// `d` is `$Of`.
+#[instruction("$Name {d}, {a}, {b}")]
+pub trusted "RISC-V ISA, $Manual"
+fn $Name<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+#use two
+    )
+    gives(@(matches!(final!(d), Gpr::Set(_))), @(final!(d).get() === $Of));
+
+// The same with a constant.
+#[instruction("${Name}i {d}, {a}, {b}")]
+pub trusted "RISC-V ISA, ${Manual}I"
+fn ${Name}i<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(@(unfold!(only_register(operand!(a)))), @(unfold!(imm12_64(operand!(b)))))
+    gives(@(matches!(final!(d), Gpr::Set(_))), @(final!(d).get() === $Of));
+
+#end
+#table negated Name Manual Of
+andn | ANDN | bit_and(a, 18446744073709551615 - b)
+orn  | ORN  | bit_or(a, 18446744073709551615 - b)
+xnor | XNOR | bit_xor(a, 18446744073709551615 - b)
+#end
+#each negated
+// `$Of`, with each bit of `b` the other way round.
+#[instruction("$Name {d}, {a}, {b}")]
+pub trusted "RISC-V ISA, $Manual"
+fn $Name<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        @Has(Zbb),
+#use two
+    )
+    gives(@(matches!(final!(d), Gpr::Set(_))), @(final!(d).get() === $Of));
+
+#end
+// Each bit of `s` the other way round.
+#[instruction("not {d}, {s}")]
+pub trusted "RISC-V ISA, XORI"
+fn not<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(@(unfold!(only_register(operand!(s)))))
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() + s === 18446744073709551615),
+    );
+
+#table compares Name Of Imm Then Else Note
+sltu  | sltu | register | a < b                         | b <= a                         | `a < b`
+sltiu | sltu | constant | a < b                         | b <= a                         | `a < b`, a constant
+slt   | slt  | register | signed(a, 64) < signed(b, 64) | signed(b, 64) <= signed(a, 64) | `a < b` as numbers with a sign
+slti  | slt  | constant | signed(a, 64) < signed(b, 64) | signed(b, 64) <= signed(a, 64) | `a < b` as numbers with a sign, a constant
+#end
+#each compares
+// 1 if $Note, and 0 if not.
+#[instruction("$Name {d}, {a}, {b}")]
+pub trusted "RISC-V ISA"
+fn $Name<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        @(unfold!(only_register(operand!(a)))),
+#if $Imm = register
+        @(unfold!(only_register(operand!(b)))),
+#end
+#if $Imm = constant
+        @(unfold!(imm12_64(operand!(b)))),
+#end
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @($Then ==> final!(d).get() === 1),
+        @($Else ==> final!(d).get() === 0),
+    );
+
+#end
+#table zero_tests Name Then Else Note
+seqz | s === 0 | 0 < s   | `s` is 0
+snez | 0 < s   | s === 0 | `s` is not 0
+#end
+#each zero_tests
+// 1 if $Note, and 0 if not.
+#[instruction("$Name {d}, {s}")]
+pub trusted "RISC-V ISA"
+fn $Name<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(@(unfold!(only_register(operand!(s)))))
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @($Then ==> final!(d).get() === 1),
+        @($Else ==> final!(d).get() === 0),
+    );
+
+#end
+#table choices Name Le A B
+minu | a <= b                         | a | b
+maxu | a <= b                         | b | a
+min  | signed(a, 64) <= signed(b, 64) | a | b
+max  | signed(a, 64) <= signed(b, 64) | b | a
+#end
+#each choices
+// `d = $A` if `$Le`, and `d = $B` if not.
+#[instruction("$Name {d}, {a}, {b}")]
+pub trusted "RISC-V ISA"
+fn $Name<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        @Has(Zbb),
+#use two
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @($Le ==> final!(d).get() === $A),
+        @(!($Le) ==> final!(d).get() === $B),
+    );
+
+#end
+#table scaled Name Op W By
+sh1add    | sh1add    | 64 | 2
+sh2add    | sh2add    | 64 | 4
+sh3add    | sh3add    | 64 | 8
+add_uw    | add.uw    | 32 | 1
+sh1add_uw | sh1add.uw | 32 | 2
+sh2add_uw | sh2add.uw | 32 | 4
+sh3add_uw | sh3add.uw | 32 | 8
+#end
+#each scaled
+// `d = a * $By + b`, for the address of an element.
+#[instruction("$Op {d}, {a}, {b}")]
+pub trusted "RISC-V ISA"
+fn $Name<D: General>(d: &mut Gpr<D>, a: u$W, b: u64)
+    needs(
+        @Has(Zba),
+#use two
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() === (a * $By + b) % 18446744073709551616),
+    );
+
+#end
+#table bits Name Note Is
+bset | becomes 1           | bit_or(a, pow(2, n % 64))
+bclr | becomes 0           | bit_and(a, bit_xor(18446744073709551615, pow(2, n % 64)))
+binv | becomes the other   | bit_xor(a, pow(2, n % 64))
+bext | of `a` is the result | a / pow(2, n % 64) % 2
+#end
+#each bits
+#each amounts
+#if $Kind = register
+// Bit `n` $Note, counted by the lowest bits of a register.
+#end
+#if $Kind = constant
+// Bit `n` $Note, a constant.
+#end
+#[instruction("$Name$I {d}, {a}, {n}")]
+pub trusted "RISC-V ISA"
+fn $Name$I<D: General>(d: &mut Gpr<D>, a: u64, n: u64)
+    needs(
+        @Has(Zbs),
+        @(unfold!(only_register(operand!(a)))),
+#if $Kind = register
+        @(unfold!(only_register(operand!(n)))),
+#end
+#if $Kind = constant
+        @(unfold!(shift64(operand!(n)))),
+#end
+    )
+    gives(@(matches!(final!(d), Gpr::Set(_))), @(final!(d).get() === $Is));
+
+#end
+#end
+#[instruction("nop")]
+pub trusted "RISC-V ISA, NOP"
+fn nop();
+
+// A label of the asm code that a jump goes to (RFC 0121 `asm.jump`). Only an
+// instruction takes one.
+pub struct Label {
+    addr: u64,
+}
+
+// The result of a jump says whether it jumps: `true` on the way into its label,
+// `false` at the next statement.
+#[instruction("j {to}")]
+pub trusted "RISC-V ISA, JAL"
+fn j(to: Label) -> !;
+
+#table branches Name Then Else Note
+beq  | a === b                        | a !== b                        | `a` and `b` are equal
+bne  | a !== b                        | a === b                        | `a` and `b` are not equal
+bltu | a < b                          | b <= a                         | `a < b`
+bgeu | b <= a                         | a < b                          | `b <= a`
+bgtu | b < a                          | a <= b                         | `b < a`
+bleu | a <= b                         | b < a                          | `a <= b`
+blt  | signed(a, 64) < signed(b, 64)  | signed(b, 64) <= signed(a, 64) | `a < b`, as numbers with a sign
+bge  | signed(b, 64) <= signed(a, 64) | signed(a, 64) < signed(b, 64)  | `b <= a`, as numbers with a sign
+bgt  | signed(b, 64) < signed(a, 64)  | signed(a, 64) <= signed(b, 64) | `b < a`, as numbers with a sign
+ble  | signed(a, 64) <= signed(b, 64) | signed(b, 64) < signed(a, 64)  | `a <= b`, as numbers with a sign
+#end
+#each branches
+// Jumps if $Note.
+#[instruction("$Name {a}, {b}, {to}")]
+pub trusted "RISC-V ISA"
+fn $Name(a: u64, b: u64, to: Label) -> (taken: bool)
+    needs(
+#use two
+    )
+    gives(@(taken ==> $Then), @(!taken ==> $Else));
+
+#end
+#table zero_branches Name Then Else Note
+beqz | a === 0                  | 0 < a                    | `a` is 0
+bnez | 0 < a                    | a === 0                  | `a` is not 0
+bltz | 9223372036854775808 <= a | a < 9223372036854775808  | `a` is negative, as a number with a sign
+bgez | a < 9223372036854775808  | 9223372036854775808 <= a | `a` is not negative, as a number with a sign
+#end
+#each zero_branches
+// Jumps if $Note.
+#[instruction("$Name {a}, {to}")]
+pub trusted "RISC-V ISA"
+fn $Name(a: u64, to: Label) -> (taken: bool)
+    needs(@(unfold!(only_register(operand!(a)))))
+    gives(@(taken ==> $Then), @(!taken ==> $Else));
+
+#end

@@ -3711,6 +3711,9 @@ def endAsm (gone : List String) : LM Unit := do
     let changed := b.changed.contains x
     let output ← if changed && !gone.contains x then some <$> registerPayload P x else pure none
     if input.isSome || changed then
+      -- compilers keep the frame pointer to themselves
+      if ["rbp", "x29", "s0"].contains r.name then
+        throwE (unsupported s!"asm code that uses `{r.name}`")
       registers := registers ++ [{ name := r.name, input, output, changed }]
   emit (.asm b.arch (← asmLines b) registers b.memory)
   for l in b.ended.eraseDups do emit (.endE l)

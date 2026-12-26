@@ -739,6 +739,12 @@ impl<'p> Fx<'_, 'p> {
                 false => None,
             };
             if input.is_some() || changed {
+                // LLVM and Cranelift can't give the frame pointer up, and C
+                // compilers crash on it or lose what they keep in it
+                if ["rbp", "x29", "s0"].contains(&&*register.name) {
+                    let what = format!("asm code that uses `{}`", register.name);
+                    return Err(unsupported(&what));
+                }
                 registers.push(AsmRegister {
                     name: register.name.clone(),
                     input,
