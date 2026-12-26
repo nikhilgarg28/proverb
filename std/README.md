@@ -10,7 +10,9 @@ blocked APIs and the recommended next modules.
 ## Source layout
 
 Declare a single-file module in [lib.prvb](lib.prvb) and put its contents
-in `std/<module>.prvb`. The generator keeps `prim.template` and
+in `std/<module>.prvb`. `cargo xtask std` writes the explicit integer
+pairs in [convert/int.prvb](convert/int.prvb).
+The generator keeps `prim.template` and
 `range.template` beside their generated files. The two blocks of
 `std::iter`, `std::ascii` and `std::num` share a directory each and have
 explicit paths in the crate root.
@@ -36,7 +38,9 @@ explicit paths in the crate root.
 | [`mem`](mem.prvb) | Layout queries, replacement, exchange and conversions through a shared representation |
 | [`heap`](heap/heap.prvb), [`alloc`](alloc.prvb) | Typed cells and runs, allocation, carving and return |
 | [`boxed`](boxed.prvb), [`vec`](vec.prvb) | Linear containers, mutable access and storage reuse |
-| `text`, `hash`, `fmt` | Planned modules |
+| [`convert`](convert.prvb) | Owned and checked conversions, identity and borrowed slice views |
+| [`hash`](hash.prvb) | Logical event traces, streaming hashers and a deterministic builder |
+| `text`, `fmt` | Planned modules |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by
 `mod.std.builtin`. What the other modules will declare waits on the

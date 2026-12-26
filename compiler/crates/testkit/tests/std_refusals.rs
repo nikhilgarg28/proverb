@@ -135,3 +135,11 @@ fn unmarked(s: &[u32]) {
     .map(|(name, problem)| (name.to_string(), problem.map(str::to_string)));
     assert_eq!(found, expected);
 }
+
+#[test]
+fn hash_must_feed_the_declared_trace() {
+    let program = include_str!("std-refusals/hash.prvb");
+    if let Some(failure) = wrong(program) {
+        panic!("inconsistent hash implementation {failure}");
+    }
+}

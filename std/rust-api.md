@@ -92,12 +92,43 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 | [Box](boxed.prvb) | Explicit allocation, extraction, reuse and equal-layout mapping | Mapping across incompatible layouts needs a fallible allocation path. Pinning requires a movement guarantee. |
 | mem, alloc, heap and arena | Layout by type or borrowed value, replace, take, swap, representation conversions and typed grants | Raw reconstruction requires provenance, initialization and allocator evidence. |
 | ffi and any | Target-specific C aliases and existential trait values | C strings need termination and lifetime proofs. Rust-style runtime type identification and downcasting need a type identity design. |
-| fmt, text and hash | Reserved names | The modules still need implementations. See the priorities below. |
+| [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Some pointer-width pairs and automatic reverse implementations |
+| [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher and DefaultBuilder | Signed values, tuples, container implementations, text and randomized builders |
+| fmt and text | Reserved names | The modules still need implementations. See the priorities below. |
 | test | Test reports, expect and termination | Rich assertion messages depend on formatting. |
 
 Proverb-specific modules for proofs, logical models, permissions, lifetime
 keys, loans, inline storage, memory blocks and mutable statics support these
 APIs. They have no direct module-for-module Rust equivalent.
+
+## Conversions and hashing
+
+Import the conversion traits from `std::convert`. All 100 ordered pairs
+of fixed-width integers support `TryFrom` and `TryInto`. Including size
+types, the generated table has 123 checked pairs. Its 55 infallible
+pairs also have `From` and `Into`. These counts include identity pairs.
+A failed range check returns `TryFromIntError`. An infallible pair has
+error type `Infallible`. Conversions requiring different bounds on
+32-bit and 64-bit machines still need target specialization.
+
+Proverb disallows general blanket implementations. For a custom
+`From<T>` implementation on U, use `std::convert::into<T, U>(value)`.
+The corresponding `try_into` helper uses `TryFrom<T>`. Arrays and Vec
+implement `AsRef<[T]>` and `AsMut<[T]>` for borrowed slice access.
+
+`Hash::trace` describes an ordered list of unsigned words.
+`Hash::hash` must leave the hasher in the state computed by feeding
+that trace. The `same_trace` lemma proves consistency for models with
+`ExactEquiv`. For a coarser equality relation, require a separate proof
+before using that type as a key. Unsigned integers, bool, Option and
+Result implement Hash. The high word of a u128 comes first, and the
+variant tag precedes the payload. `hash_slice` streams items without
+a length prefix. Frame variable-length fields before combining them.
+
+`DefaultBuilder` starts each stream at zero. The polynomial accumulator
+is deterministic and intended for trusted data. It offers no defense
+against deliberate collisions. The [client](../compiler/crates/testkit/tests/source-runs/convert-hash.prvb)
+uses a custom conversion and compares streaming and one-shot hashing.
 
 ## Where a literal port would break a guarantee
 
@@ -124,13 +155,11 @@ APIs. They have no direct module-for-module Rust equivalent.
 2. **fmt**. Write to a caller-provided sink. Start with integers, booleans,
    text and Debug for Option and Result. This supports useful diagnostics
    without requiring a heap for every message.
-3. **hash**. Define Hash and a streaming hasher with an equality consistency
-   law. Start with integers, slices and text so keys have tested contracts.
-4. **collections**. Start with a Vec-backed binary heap using Ord, then
-   maps and sets once the hashing and allocator contracts are in place.
+3. **collections**. Start with a Vec-backed binary heap using Ord. Maps
+   and sets need growth contracts and an appropriate choice of hasher.
 
 I/O is also valuable, but the [runtime and I/O decision](../issues/runtimes-io-and-simulation.md)
-is still open. The first four priorities can advance without a host driver.
+is still open. These three priorities can advance without a host driver.
 
 ## Checking the comparison
 

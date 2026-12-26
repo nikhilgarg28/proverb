@@ -8105,6 +8105,372 @@ std/boxed.prvb:
 std/clone.prvb:
   7:29 dest: T, held by `&mut`
   7:43 source: T, held by `&`
+std/convert.prvb:
+  2:30 x: T
+  2:40 y: T
+  40:16 self: [T; N], held by `&`
+  46:20 self: [T; N], held by `&mut`
+  52:16 self: Vec<T, A>, held by `&`
+  58:20 self: Vec<T, A>, held by `&mut`
+  65:49 value: T
+  69:56 value: T
+std/convert/int.prvb:
+  6:13 value: u8
+  12:13 self: u8
+  20:17 value: u8
+  28:17 self: u8
+  34:13 value: u8
+  40:13 self: u8
+  48:17 value: u8
+  56:17 self: u8
+  62:13 value: u8
+  68:13 self: u8
+  76:17 value: u8
+  84:17 self: u8
+  90:13 value: u8
+  96:13 self: u8
+  104:17 value: u8
+  112:17 self: u8
+  118:13 value: u8
+  124:13 self: u8
+  132:17 value: u8
+  140:17 self: u8
+  146:13 value: u8
+  152:13 self: u8
+  160:17 value: u8
+  168:17 self: u8
+  176:17 value: u8
+  188:17 self: u8
+  194:13 value: u8
+  200:13 self: u8
+  208:17 value: u8
+  216:17 self: u8
+  222:13 value: u8
+  228:13 self: u8
+  236:17 value: u8
+  244:17 self: u8
+  250:13 value: u8
+  256:13 self: u8
+  264:17 value: u8
+  272:17 self: u8
+  278:13 value: u8
+  284:13 self: u8
+  292:17 value: u8
+  300:17 self: u8
+  306:13 value: u8
+  312:13 self: u8
+  320:17 value: u8
+  328:17 self: u8
+  336:17 value: u16
+  348:17 self: u16
+  354:13 value: u16
+  360:13 self: u16
+  368:17 value: u16
+  376:17 self: u16
+  382:13 value: u16
+  388:13 self: u16
+  396:17 value: u16
+  404:17 self: u16
+  410:13 value: u16
+  416:13 self: u16
+  424:17 value: u16
+  432:17 self: u16
+  438:13 value: u16
+  444:13 self: u16
+  452:17 value: u16
+  460:17 self: u16
+  466:13 value: u16
+  472:13 self: u16
+  480:17 value: u16
+  488:17 self: u16
+  496:17 value: u16
+  508:17 self: u16
+  516:17 value: u16
+  528:17 self: u16
+  534:13 value: u16
+  540:13 self: u16
+  548:17 value: u16
+  556:17 self: u16
+  562:13 value: u16
+  568:13 self: u16
+  576:17 value: u16
+  584:17 self: u16
+  590:13 value: u16
+  596:13 self: u16
+  604:17 value: u16
+  612:17 self: u16
+  618:13 value: u16
+  624:13 self: u16
+  632:17 value: u16
+  640:17 self: u16
+  648:17 value: u32
+  660:17 self: u32
+  668:17 value: u32
+  680:17 self: u32
+  686:13 value: u32
+  692:13 self: u32
+  700:17 value: u32
+  708:17 self: u32
+  714:13 value: u32
+  720:13 self: u32
+  728:17 value: u32
+  736:17 self: u32
+  742:13 value: u32
+  748:13 self: u32
+  756:17 value: u32
+  764:17 self: u32
+  770:13 value: u32
+  776:13 self: u32
+  784:17 value: u32
+  792:17 self: u32
+  800:17 value: u32
+  812:17 self: u32
+  820:17 value: u32
+  832:17 self: u32
+  840:17 value: u32
+  852:17 self: u32
+  858:13 value: u32
+  864:13 self: u32
+  872:17 value: u32
+  880:17 self: u32
+  886:13 value: u32
+  892:13 self: u32
+  900:17 value: u32
+  908:17 self: u32
+  916:17 value: u64
+  928:17 self: u64
+  936:17 value: u64
+  948:17 self: u64
+  956:17 value: u64
+  968:17 self: u64
+  974:13 value: u64
+  980:13 self: u64
+  988:17 value: u64
+  996:17 self: u64
+  1002:13 value: u64
+  1008:13 self: u64
+  1016:17 value: u64
+  1024:17 self: u64
+  1032:17 value: u64
+  1044:17 self: u64
+  1052:17 value: u64
+  1064:17 self: u64
+  1072:17 value: u64
+  1084:17 self: u64
+  1092:17 value: u64
+  1104:17 self: u64
+  1110:13 value: u64
+  1116:13 self: u64
+  1124:17 value: u64
+  1132:17 self: u64
+  1140:17 value: u128
+  1152:17 self: u128
+  1160:17 value: u128
+  1172:17 self: u128
+  1180:17 value: u128
+  1192:17 self: u128
+  1200:17 value: u128
+  1212:17 self: u128
+  1218:13 value: u128
+  1224:13 self: u128
+  1232:17 value: u128
+  1240:17 self: u128
+  1248:17 value: u128
+  1260:17 self: u128
+  1268:17 value: u128
+  1280:17 self: u128
+  1288:17 value: u128
+  1300:17 self: u128
+  1308:17 value: u128
+  1320:17 self: u128
+  1328:17 value: u128
+  1340:17 self: u128
+  1348:17 value: usize
+  1360:17 self: usize
+  1368:17 value: usize
+  1380:17 self: usize
+  1386:13 value: usize
+  1392:13 self: usize
+  1400:17 value: usize
+  1408:17 self: usize
+  1414:13 value: usize
+  1420:13 self: usize
+  1428:17 value: usize
+  1436:17 self: usize
+  1442:13 value: usize
+  1448:13 self: usize
+  1456:17 value: usize
+  1464:17 self: usize
+  1472:17 value: usize
+  1484:17 self: usize
+  1492:17 value: usize
+  1504:17 self: usize
+  1510:13 value: usize
+  1516:13 self: usize
+  1524:17 value: usize
+  1532:17 self: usize
+  1540:17 value: i8
+  1552:17 self: i8
+  1560:17 value: i8
+  1572:17 self: i8
+  1580:17 value: i8
+  1592:17 self: i8
+  1600:17 value: i8
+  1612:17 self: i8
+  1620:17 value: i8
+  1632:17 self: i8
+  1638:13 value: i8
+  1644:13 self: i8
+  1652:17 value: i8
+  1660:17 self: i8
+  1666:13 value: i8
+  1672:13 self: i8
+  1680:17 value: i8
+  1688:17 self: i8
+  1694:13 value: i8
+  1700:13 self: i8
+  1708:17 value: i8
+  1716:17 self: i8
+  1722:13 value: i8
+  1728:13 self: i8
+  1736:17 value: i8
+  1744:17 self: i8
+  1750:13 value: i8
+  1756:13 self: i8
+  1764:17 value: i8
+  1772:17 self: i8
+  1778:13 value: i8
+  1784:13 self: i8
+  1792:17 value: i8
+  1800:17 self: i8
+  1808:17 value: i16
+  1820:17 self: i16
+  1828:17 value: i16
+  1840:17 self: i16
+  1848:17 value: i16
+  1860:17 self: i16
+  1868:17 value: i16
+  1880:17 self: i16
+  1888:17 value: i16
+  1900:17 self: i16
+  1908:17 value: i16
+  1920:17 self: i16
+  1926:13 value: i16
+  1932:13 self: i16
+  1940:17 value: i16
+  1948:17 self: i16
+  1954:13 value: i16
+  1960:13 self: i16
+  1968:17 value: i16
+  1976:17 self: i16
+  1982:13 value: i16
+  1988:13 self: i16
+  1996:17 value: i16
+  2004:17 self: i16
+  2010:13 value: i16
+  2016:13 self: i16
+  2024:17 value: i16
+  2032:17 self: i16
+  2038:13 value: i16
+  2044:13 self: i16
+  2052:17 value: i16
+  2060:17 self: i16
+  2068:17 value: i32
+  2080:17 self: i32
+  2088:17 value: i32
+  2100:17 self: i32
+  2108:17 value: i32
+  2120:17 self: i32
+  2128:17 value: i32
+  2140:17 self: i32
+  2148:17 value: i32
+  2160:17 self: i32
+  2168:17 value: i32
+  2180:17 self: i32
+  2188:17 value: i32
+  2200:17 self: i32
+  2206:13 value: i32
+  2212:13 self: i32
+  2220:17 value: i32
+  2228:17 self: i32
+  2234:13 value: i32
+  2240:13 self: i32
+  2248:17 value: i32
+  2256:17 self: i32
+  2262:13 value: i32
+  2268:13 self: i32
+  2276:17 value: i32
+  2284:17 self: i32
+  2290:13 value: i32
+  2296:13 self: i32
+  2304:17 value: i32
+  2312:17 self: i32
+  2320:17 value: i64
+  2332:17 self: i64
+  2340:17 value: i64
+  2352:17 self: i64
+  2360:17 value: i64
+  2372:17 self: i64
+  2380:17 value: i64
+  2392:17 self: i64
+  2400:17 value: i64
+  2412:17 self: i64
+  2420:17 value: i64
+  2432:17 self: i64
+  2440:17 value: i64
+  2452:17 self: i64
+  2460:17 value: i64
+  2472:17 self: i64
+  2478:13 value: i64
+  2484:13 self: i64
+  2492:17 value: i64
+  2500:17 self: i64
+  2506:13 value: i64
+  2512:13 self: i64
+  2520:17 value: i64
+  2528:17 self: i64
+  2536:17 value: i128
+  2548:17 self: i128
+  2556:17 value: i128
+  2568:17 self: i128
+  2576:17 value: i128
+  2588:17 self: i128
+  2596:17 value: i128
+  2608:17 self: i128
+  2616:17 value: i128
+  2628:17 self: i128
+  2636:17 value: i128
+  2648:17 self: i128
+  2656:17 value: i128
+  2668:17 self: i128
+  2676:17 value: i128
+  2688:17 self: i128
+  2696:17 value: i128
+  2708:17 self: i128
+  2714:13 value: i128
+  2720:13 self: i128
+  2728:17 value: i128
+  2736:17 self: i128
+  2744:17 value: isize
+  2756:17 self: isize
+  2764:17 value: isize
+  2776:17 self: isize
+  2784:17 value: isize
+  2796:17 self: isize
+  2804:17 value: isize
+  2816:17 self: isize
+  2822:13 value: isize
+  2828:13 self: isize
+  2836:17 value: isize
+  2844:17 self: isize
+  2850:13 value: isize
+  2856:13 self: isize
+  2864:17 value: isize
+  2872:17 self: isize
+  2878:13 value: isize
+  2884:13 self: isize
+  2892:17 value: isize
+  2900:17 self: isize
 std/cmp.prvb:
   19:18 self: Ordering
   19:28 r: bool
@@ -9436,6 +9802,100 @@ std/tuple.prvb:
   4958:17 decided: @(..)
   5036:9 greater: @(..)
   5037:17 decided: @(..)
+std/hash.prvb:
+  13:22 self: Self, held by `&mut`
+  13:28 word: u8
+  17:23 self: Self, held by `&mut`
+  17:29 word: u16
+  21:23 self: Self, held by `&mut`
+  21:29 word: u32
+  25:25 self: Self, held by `&mut`
+  25:31 word: usize
+  29:19 self: Self, held by `&mut`
+  29:25 bytes: [u8], held by `&`
+  30:17 i: usize
+  38:30 state: <H as Model>::M
+  38:49 events: List<Nat>
+  41:20 word: Nat
+  41:26 rest: List<Nat>
+  47:30 data: [Self], held by `&`
+  47:45 state: H, held by `&mut`
+  48:17 i: usize
+  62:20 x: Nat
+  66:25 self: u64, held by `&`
+  66:31 state: H, held by `&mut`
+  78:27 self: Self, held by `&`
+  78:33 value: T
+  79:17 state: <Self as BuildHasher>::Output
+  92:22 r: DefaultHasher
+  98:19 s: <DefaultHasher as Model>::M
+  98:37 word: Nat
+  102:23 self: DefaultHasher, held by `&mut`
+  102:29 word: u64
+  103:13 next: u128
+  107:21 s: <DefaultHasher as Model>::M
+  111:16 self: DefaultHasher, held by `&`
+  111:26 r: u64
+  121:22 self: DefaultBuilder, held by `&`
+  128:34 a: <T as Model>::M
+  128:49 b: <T as Model>::M
+  128:64 h: @(..)
+  133:9 e: @(..)
+  138:20 x: bool
+  146:25 self: bool, held by `&`
+  146:31 state: H, held by `&mut`
+  157:31 s: <H as Model>::M
+  157:46 tag: Nat
+  157:56 xs: List<Nat>
+  160:19 g: Goal
+  164:5 a: <H as Model>::M
+  165:5 b: <H as Model>::M
+  166:5 c: <H as Model>::M
+  167:5 tag: Nat
+  168:5 xs: List<Nat>
+  169:5 h: @(..)
+  170:5 k: @(..)
+  172:9 e: @(..)
+  172:37 s: <H as Model>::M
+  176:31 state: H, held by `&mut`
+  176:46 tag: u64
+  176:56 v: T, held by `&`
+  179:9 a: <H as Model>::M
+  181:9 b: <H as Model>::M
+  183:9 _eq: @(..)
+  187:20 x: <Option<T> as Model>::M
+  190:18 v: <T as Model>::M
+  194:25 self: Option<T>, held by `&`
+  194:31 state: H, held by `&mut`
+  199:18 v: T, held by `&`
+  205:20 x: <Result<T, E> as Model>::M
+  207:16 v: <T as Model>::M
+  208:17 e: <E as Model>::M
+  212:25 self: Result<T, E>, held by `&`
+  212:31 state: H, held by `&mut`
+  216:16 v: T, held by `&`
+  217:17 e: E, held by `&`
+  223:20 x: Nat
+  227:25 self: u8, held by `&`
+  227:31 state: H, held by `&mut`
+  235:20 x: Nat
+  239:25 self: u16, held by `&`
+  239:31 state: H, held by `&mut`
+  247:20 x: Nat
+  251:25 self: u32, held by `&`
+  251:31 state: H, held by `&mut`
+  259:20 x: Nat
+  263:25 self: usize, held by `&`
+  263:31 state: H, held by `&mut`
+  271:20 x: Nat
+  275:25 self: u128, held by `&`
+  275:31 state: H, held by `&mut`
+  278:13 high: u64
+  279:13 low: u64
+  280:13 a: <H as Model>::M
+  282:13 b: <H as Model>::M
+  284:13 l: Nat
+  285:13 _e: @(..)
 std/iter/api.prvb:
   43:22 self: Self
   47:14 self: Self

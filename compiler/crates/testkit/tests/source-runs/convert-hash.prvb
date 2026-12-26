@@ -1,0 +1,26 @@
+//~ exit 42
+use std::convert::{From, TryFrom, into};
+use std::hash::{BuildHasher, DefaultBuilder, DefaultHasher, Hasher};
+
+struct Key {
+    id: u32,
+}
+
+impl From<u8> for Key {
+    fn from(value: u8) -> Self {
+        Key { id: u32::from(value) }
+    }
+}
+
+fn main() -> u32 {
+    let key = into<u8, Key>(41u8);
+    let mut state = DefaultHasher::new();
+    key.id.hash(&mut state);
+    let builder = DefaultBuilder {};
+    if u8::try_from(256u32).is_err() && state.finish() == 42
+        && builder.hash_one(key.id) == state.finish() {
+        42
+    } else {
+        1
+    }
+}
