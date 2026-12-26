@@ -68,9 +68,10 @@ Measured with a build that prints each such statement and changes nothing else:
 | Programs in `examples/` | 23 | 0 |
 | Programs that the compiler's tests run | 209 | 1 |
 | Examples in `litmus/` | 2,455 | 46 |
+| Packages in `litmus-packages/` | 2,227 | 4 |
 
 A function with another error is not counted, so a few rejected examples may be
-missing. 43 of the 46 examples change: they get `let _ =`, or a name that begins with `_`
+missing. The 4 packages and 43 of the 46 examples change: they get `let _ =`, or a name that begins with `_`
 where the statement was to move a variable. Each keeps its verdict. The other
 three ignore a linear value and stay as they are.
 
