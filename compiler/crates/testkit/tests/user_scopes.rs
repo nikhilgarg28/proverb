@@ -174,7 +174,10 @@ fn a_block_holds_its_permission_again_at_every_exit() {
             "P0316",
         ),
         // what was used up is not there to be read with
-        ("let _ = eat<t>(go); let v = read<t>(&x); issue<t>(); v", "P0224"),
+        (
+            "let _ = eat<t>(go); let v = read<t>(&x); issue<t>(); v",
+            "P0224",
+        ),
     ] {
         rejected(
             &program(&format!(
