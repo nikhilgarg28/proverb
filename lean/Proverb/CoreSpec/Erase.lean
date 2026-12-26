@@ -317,6 +317,8 @@ inductive IValue where
   | nullPtr
   /-- A pointer as a pointer of another type. -/
   | pointerCast (o : IOperand) (t : IType)
+  /-- The address in a pointer, a `u64` (`core.rval.addr`). -/
+  | pointerAddress (o : IOperand)
   deriving Inhabited
 
 /-- A register of an asm block (`asm.block`): where its value is loaded from
@@ -330,11 +332,15 @@ structure IRegister where
   changed : Bool
   deriving Inhabited
 
-/-- A place that the lines of an asm block read in memory, and may write
-(`core.asm.mem`). The line of an instruction has `{n}` for the place `n`. -/
-structure IMemory where
-  place : IPlace
-  written : Bool
+/-- An operand in memory of an asm block. The line of an instruction has
+`{n}` for the operand `n`. -/
+inductive IMemory where
+  /-- A place that the lines read, and may write (`core.asm.mem`). -/
+  | place (place : IPlace) (written : Bool)
+  /-- The memory at an address as the assembler writes it, for a value of
+  the type (`core.asm.mem.at`). A block with one may read and write any
+  memory whose address the program has taken. -/
+  | address (text : String) (type : IType)
   deriving Inhabited
 
 inductive IStmt where
@@ -543,6 +549,20 @@ def placeArmsTargets {Tm LT : Type} : List (String × Stmt Tm LT) → List (Targ
   | (_, b) :: r => bodyTargets b ++ placeArmsTargets r
 end
 
+/-- Whether the body takes the address of `q` at run time (`core.rval.addr`). -/
+partial def usesAddress {Tm LT : Type} (q : String) : Stmt Tm LT → Bool
+  | .assign _ (.addr r) s => r == q || usesAddress q s
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s
+  | .address _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s
+  | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s
+  | .openAny _ _ _ _ s | .asm _ _ _ s | .endAsm _ s => usesAddress q s
+  | .case _ _ arms => arms.any fun a => usesAddress q a.2.2
+  | .casePlace _ _ _ arms => arms.any fun a => usesAddress q a.2
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s | .branch _ _ b s => usesAddress q b || usesAddress q s
+  | .labels ls s => ls.any (fun l => usesAddress q l.2) || usesAddress q s
+  | .goto _ a => usesAddress q a
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => false
+
 /-- Whether an instance of the generic function `name` goes through its
 shared body. A function in `forced` (`forcedSpecialize`) is compiled once
 per argument whatever the policy. -/
@@ -686,6 +706,9 @@ structure Fx where
   /-- The width in bits of the target's pointers and `usize`: the type of
   sizes, offsets and indexes. -/
   word : Nat := 64
+  /-- The pointers whose addresses the program uses at run time, each with
+  the local that holds it (`core.rval.addr`). -/
+  pointers : List (String × Nat) := []
   /-- The asm block that the statement is in. -/
   asm : Option AsmBlock := none
 
@@ -3008,7 +3031,9 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     match ← operand P o with
     | some o => pure (some (.arrayRepeat o))
     | none => throwE (unsupported "an array of logical values")
-  | .addr _ => throwE (unsupported "the address of a place")
+  | .addr q => do
+    let some l := (← getThe Fx).pointers.lookup q | throwE (unsupported "the address of a place")
+    pure (some (.pointerAddress (.read ⟨l, []⟩)))
   | .len p => do
     let .whole path source ← place P p
       | throwE (unsupported "the length of a place that is not whole")
@@ -3370,6 +3395,58 @@ def registerPayload (x : String) : LM IPlace := do
     | throwE (unsupported "a register that holds nothing")
   pure path.ir
 
+/-- The type of a place, whatever its indices are. -/
+def typeAt (p : Place KTm KTy) : LM Kernel.Ty := do
+  let rec go : Place KTm KTy → LM Kernel.Ty
+    | .elemAt p _ _ => do
+      match ← go p with
+      | .array U _ | .slice U => pure U
+      | .str => pure (.int 8 false false)
+      | _ => throwE (unsupported "an element of a place that has none")
+    | .field p f => do
+      let some fs := Kernel.fieldsOf P (← go p) | throwE (unsupported "a field of a place that has none")
+      let some U := fs.lookup f | throwE (unsupported s!"no field {f}")
+      pure U
+    | p => do
+      match ← place P p with
+      | .whole _ t => pure t
+      | _ => throwE (unsupported "an operand in memory that is not whole")
+  go p
+
+/-- An address as the assembler of `arch` writes it (`core.asm.mem.at`). -/
+def addressText (arch : String) (a : MemAddr KTm KTy) : LM String := do
+  let name : Operand KTm KTy → LM String
+    | .copy p => do
+      let some x := p.registerRoot | throwE (unsupported "a part of an address that is no register")
+      pure (← registerOf P x).name
+    | _ => throwE (unsupported "a part of an address that is no register")
+  let b ← name a.base
+  let i ← a.index.mapM fun (o, k) => do pure (← name o, k)
+  match arch, i with
+  | "x86_64", i =>
+    if let some (_, 16) := i then throwE (unsupported "a scale of 16 on x86-64")
+    let index := (i.map fun (x, k) => s!" + {x}*{k}").getD ""
+    let sign := if a.disp < 0 then "-" else "+"
+    pure s!"[{b}{index}{if a.disp == 0 then "" else s!" {sign} {a.disp.natAbs}"}]"
+  | "aarch64", none => pure (if a.disp == 0 then s!"[{b}]" else s!"[{b}, #{a.disp}]")
+  | "aarch64", some (x, k) =>
+    if a.disp != 0 then throwE (unsupported "an index and a constant in one address on aarch64")
+    pure (if k == 1 then s!"[{b}, {x}]" else s!"[{b}, {x}, lsl #{Nat.log2 k}]")
+  | _, _ => throwE (unsupported "an address of this architecture")
+
+/-- Name the address of the place `p`, which the program uses at run time,
+for the pointer `q`. A slice's is that of its elements. -/
+def namePointer (q : String) (p : Place KTm KTy) : LM Unit := do
+  if (← getThe Fx).asm.isSome then throwE (unsupported "an address taken in asm code")
+  let .whole path t ← place P p | throwE (unsupported "the address of a place that is not whole")
+  let (path, t) ← match t with
+    | .slice U | .array U _ => pure (path.then (.element (.literal 0)), U)
+    | .str => pure (path.then (.element (.literal 0)), .int 8 false false)
+    | t => pure (path, t)
+  let l ← liftM (temp (.ptr (← liftE (rty P t))))
+  emit (.assign ⟨l, []⟩ (.address path.ir))
+  modifyThe Fx fun fx => { fx with pointers := (q, l) :: fx.pointers }
+
 /-- An operand as the assembler writes it: a register's name, or a constant
 in decimal (`asm.operand`), or a place in memory by its number
 (`IMemory`). -/
@@ -3388,18 +3465,31 @@ def asmOperand : Arg KTm KTy → LM String
     let .whole path _ ← place P p | throwE (unsupported "an operand in memory that is not whole")
     let some b := (← getThe Fx).asm | throwE (unsupported "an operand in memory outside asm code")
     let written := m == .mut
-    match b.memory.findIdx? (·.place == path.ir) with
+    let same := fun | .place p _ => p == path.ir | .address .. => false
+    match b.memory.findIdx? same with
     | some n =>
-      let memory := b.memory.modify n fun e => { e with written := e.written || written }
+      let memory := b.memory.modify n fun
+        | .place p w => .place p (w || written)
+        | m => m
       modifyThe Fx fun fx => { fx with asm := some { b with memory } }
       pure s!"\{{n}}"
     | none =>
       -- a part of a listed place would be an operand of its own
-      if b.memory.any fun e => e.place.partOf path.ir || path.ir.partOf e.place then
+      let overlaps := fun
+        | .place p _ => p.partOf path.ir || path.ir.partOf p
+        | .address .. => false
+      if b.memory.any overlaps then
         throwE (unsupported "a place in memory and a part of it in one block")
-      let memory := b.memory ++ [{ place := path.ir, written }]
+      let memory := b.memory ++ [.place path.ir written]
       modifyThe Fx fun fx => { fx with asm := some { b with memory } }
       pure s!"\{{b.memory.length}}"
+  | .memAt _ p a => do
+    let some b := (← getThe Fx).asm | throwE (unsupported "an operand in memory outside asm code")
+    let t ← typeAt P p
+    let text ← addressText P b.arch a
+    let memory := b.memory ++ [.address text (← liftM (typeOf P (← liftE (rty P t))))]
+    modifyThe Fx fun fx => { fx with asm := some { b with memory } }
+    pure s!"\{{b.memory.length}}"
   | _ => throwE (unsupported "an operand of an instruction")
 
 /-- The number of the label at place `n`, which the assembler reads as a
@@ -3544,7 +3634,10 @@ partial def step : Stmt KTm KTy → LM Unit
           return (← next rest)
     assign P p r; next rest
   | .letE _ _ _ rest | .bind _ _ rest | .unpack _ rest | .destruct _ rest
-  | .pack _ _ rest | .select _ _ _ _ rest | .address _ _ _ rest | .clear _ rest => next rest
+  | .pack _ _ rest | .select _ _ _ _ rest | .clear _ rest => next rest
+  | .address q _ p rest => do
+    if usesAddress q rest then namePointer P q p
+    next rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
     next rest
@@ -4489,6 +4582,10 @@ def IArg.json : IArg → Json
   | .shared p => tagged "shared" p.json
   | .mutable p => tagged "mutable" p.json
 
+def IMemory.json : IMemory → Json
+  | .place p written => tagged "place" (arr [p.json, toJson written])
+  | .address text t => tagged "address" (arr [toJson text, t.json])
+
 def IValue.json : IValue → Json
   | .use o => tagged "use" o.json
   | .call f as => tagged "call" (arr [toJson f, arr (as.map IArg.json)])
@@ -4517,6 +4614,7 @@ def IValue.json : IValue → Json
   | .isNull p => tagged "isNull" p.json
   | .nullPtr => "nullPtr"
   | .pointerCast o t => tagged "pointerCast" (arr [o.json, t.json])
+  | .pointerAddress o => tagged "pointerAddress" o.json
 
 partial def IStmt.json : IStmt → Json
   | .block ss => tagged "block" (arr (ss.map IStmt.json))
@@ -4541,7 +4639,7 @@ partial def IStmt.json : IStmt → Json
   | .asm arch lines registers memory => tagged "asm" (arr [toJson arch, toJson lines,
       arr (registers.map fun r => arr [toJson r.name, (r.input.map IPlace.json).getD .null,
         (r.output.map IPlace.json).getD .null, toJson r.changed]),
-      arr (memory.map fun m => arr [m.place.json, toJson m.written])])
+      arr (memory.map IMemory.json)])
 
 def IProgram.json (p : IProgram) : Json :=
   Json.mkObj [

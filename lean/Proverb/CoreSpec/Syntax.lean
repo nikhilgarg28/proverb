@@ -324,6 +324,12 @@ inductive RVal (Tm LT : Type) where
   one of the proofs, in order. -/
   | transport (o : Operand Tm LT) (ty : CTy Tm LT) (proofs : List Tm)
 
+/-- The place is found at run time: no index in it is a logical term. -/
+def Place.located {Tm LT : Type} : Place Tm LT → Bool
+  | .loc _ | .stat _ => true
+  | .elemAt .. => false
+  | .field p _ | .payload p _ | .anyPayload p | .elem p _ _ | .range p _ _ _ => p.located
+
 /-- What a label of asm code says of itself (`asm.label`). `order` is its place
 among the labels of the block in the text, from 1. The locals `gone` hold
 nothing after it, `listed` hold a new value, and every other place is as at

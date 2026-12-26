@@ -855,6 +855,9 @@ structure State (Tm LT : Type) where
   /-- The pointers named for places, in the order in which they were named
   (`core.place.ptr`), each place through no hold of a path (`State.home`). -/
   ptrs : List (RPlace Tm × String) := []
+  /-- Those of the pointers whose place was written with run-time indices
+  alone, so that it has an address at run time (`core.rval.addr`). -/
+  located : List String := []
   /-- The names bound by the enclosing `open`s, type and logical, each with
   the trait value type of the place it was opened from (`core.any.open`). -/
   opened : List (String × CTy Tm LT) := []

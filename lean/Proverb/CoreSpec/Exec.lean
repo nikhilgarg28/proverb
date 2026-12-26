@@ -1218,6 +1218,7 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
       holds := base.holds
       logic := base.logic ++ typed ++ shapeVars ++ params
       ptrs := base.ptrs
+      located := base.located
       known := base.known.filter fun e =>
         match e.1.root with
         | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
@@ -1434,6 +1435,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     pure (.array T n, K.repeated T t n, S1)
   | .addr q => do
     need (S.ptrs.any (·.2 == q)) (err "core.rval.addr" s!"{q} is named for no place")
+    need (S.located.contains q) (err "core.rval.addr" s!"{q} is named for a place with an index that is no value")
     let some t := K.virtual (K.var q) | throw (err "core.rval.addr" "a pointer has no address")
     pure (.int 64 false false, t, S)
   | .len p => do
@@ -1932,7 +1934,9 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         (named.map fun e => (e.1, e.2.map (·.map Prod.fst)))
         (named.flatMap fun e => (e.2.getD []).flatMap Prod.snd)
       | throw (err "core.place.ptr" "the size of the place is not known")
-    inRest <| checkStmt sig J { S.addLogic [(q, Q), (h, A)] with ptrs := S.ptrs ++ [(rp, q)] } s
+    inRest <| checkStmt sig J { S.addLogic [(q, Q), (h, A)] with
+      ptrs := S.ptrs ++ [(rp, q)]
+      located := if p.located then q :: S.located else S.located } s
   | .selectVal o v pr h xs s => do
     let (T, t, S1) ← operand K D O S o
     let some vs := D.union T | throw (err "core.check.select" "not a union")

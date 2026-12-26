@@ -475,6 +475,7 @@ def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
         holds := base.holds
         logic := base.logic ++ typed ++ shapeVars ++ params
         ptrs := base.ptrs
+        located := base.located
         known := base.known.filter fun e =>
           match e.1.root with
           | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
@@ -688,7 +689,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       RValOk S (.len p) (.int D.usize false true) (K.len T t) S
   /-- `core.rval.addr`: no use of the place. -/
   | addr {S q rp t} :
-      (rp, q) ∈ S.ptrs → K.virtual (K.var q) = some t →
+      (rp, q) ∈ S.ptrs → q ∈ S.located → K.virtual (K.var q) = some t →
       RValOk S (.addr q) (.int 64 false false) t S
   /-- `core.check.replace`: `o` first, then the whole place it replaces;
   the old content is the value, and nothing is dropped. -/
@@ -1244,7 +1245,9 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       WaysOk K D S (S.home rp) R S.ptrs named →
       K.addressFacts T c.asWhole (K.var q) (named.map fun e => (e.1, e.2.map (·.map Prod.fst)))
         (named.flatMap fun e => (e.2.getD []).flatMap Prod.snd) = some A →
-      Checks J { S.addLogic [(q, Q), (h, A)] with ptrs := S.ptrs ++ [(S.home rp, q)] } s →
+      Checks J { S.addLogic [(q, Q), (h, A)] with
+        ptrs := S.ptrs ++ [(S.home rp, q)]
+        located := if p.located then q :: S.located else S.located } s →
       Checks J S (.address q h p s)
   /-- `core.check.select`, by value: the union is moved whole, as by a
   `case` arm with a binder list, and its runtime payload is the new locals;

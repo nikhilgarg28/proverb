@@ -114,7 +114,9 @@ instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
     | [x, v, t] => pure { place := ← Lean.fromJson? x, var := ← Lean.fromJson? v, value := some (← Lean.fromJson? t) }
     | _ => throw "a listed place is not a pair or a triple"
 
-deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
+deriving instance ToJson, FromJson for Place, Operand
+deriving instance ToJson, FromJson for MemAddr
+deriving instance ToJson, FromJson for Arg, LArg, Callee,
   Target, RVal
 
 /-- A tuple with no type and no logical components (not a dependent tuple,

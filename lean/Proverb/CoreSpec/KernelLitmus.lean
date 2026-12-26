@@ -5183,6 +5183,8 @@ def asmCases : List TraitCase :=
       "an element by the address of its array" "ok",
     behind (.address "q" "a" (.loc "xs") (.address "r" "b" (el 2) (element 1 "r")))
       "the address of another element" "core.asm.mem.at",
+    behind (.address "r" "b" (el 1) (setAddr "r" done))
+      "the run-time address of a place with an index that is a term" "core.rval.addr",
     behind (.address "q" "a" (.loc "xs") (.address "r" "b" (el 4) done))
       "the address of an element out of bounds" "core.check.element",
     behind (.address "q" "a" (.loc "xs") (.var "i" word (.assign (loc "i") (.use (.copy (el 1))) done)))
