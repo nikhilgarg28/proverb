@@ -2,6 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
+- **Closed by:** the owner's decision of 2026-12-26 (PR #791)
 - **Blocks:** removing its exception from the source rejection test
 - **Rules:** `mem.containers`, `types.snapshot.recursive`
 
