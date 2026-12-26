@@ -209,8 +209,9 @@ Trusted functions are different. Nobody checks a body for them, so a mark that
 says "any type" is itself trusted. `Share` in `foundation::perm` has six, and their
 parameter is bounded by `Charter`, so they come to hold for the Heap's stakes too.
 The Lean proofs behind them (`trusted.deeds`, `lean/Proverb/Ledger.lean`) are written
-for one level. They don't use that, and step 1 of the build states them for every
-level before the marks change anything. The trusted functions of `foundation::corp`
+for one level. They don't depend on that: the file passes Lean unchanged but for the
+lines that name the stakes' type. Step 1 of the build makes that change, before any
+mark exists. The trusted functions of `foundation::corp`
 already have a second copy for the Heap.
 
 ### What the core checks
@@ -363,5 +364,5 @@ recommended answers are what this text says:
 3. When does the build start?
 
 The build is planned in [type-levels-build](../../issues/type-levels-build.md), in
-seven steps with a measured exit for each. It starts after PRs 836 and 839 to 843,
-which change the same kernel files.
+seven steps with a measured exit for each. It starts after PRs 836 and 840 to
+843, which change the same kernel files.

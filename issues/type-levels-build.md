@@ -10,7 +10,7 @@
 hold typed memory's records, and the hand-made second copies are gone.
 
 This waits for the owner's decision in [type-levels](type-levels.md), and then for
-PRs 836 and 839 to 843. They change `proof_kernel.rs`, `inductive.rs` and the term
+PRs 836 and 840 to 843. They change `proof_kernel.rs`, `inductive.rs` and the term
 store. The plan is for the kernel that they leave: a constant with its list of
 levels in its id, and calls stored whole.
 
