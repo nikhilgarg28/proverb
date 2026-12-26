@@ -500,7 +500,7 @@ impl Writer<'_> {
         self.line_out("#endif");
     }
 
-    /// What an `Own` or a `Box` owns, also where it stands in an `Option`, and
+    /// What a `Foreign` or a `Box` owns, also where it stands in an `Option`, and
     /// where that is written.
     fn owned<'t>(&self, at: Option<Node<'t>>, ty: Ty) -> Option<(Option<Node<'t>>, Ty)> {
         let interner = &self.sigs.interner;
@@ -511,7 +511,7 @@ impl Writer<'_> {
             *interner.global_list(args).first()?,
             at.and_then(type_argument),
         );
-        if [self.sigs.own_adt, self.sigs.box_adt].contains(&Some(id)) {
+        if [self.sigs.foreign_adt, self.sigs.box_adt].contains(&Some(id)) {
             return Some((at, held));
         }
         let world = &self.resolved.world;

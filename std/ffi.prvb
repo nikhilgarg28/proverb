@@ -50,16 +50,16 @@ pub enum c_void {}
 
 // The right to use one object that foreign code made, and the duty to have
 // foreign code end it (`foreign.own`). No function here makes one or ends one:
-// an `Own` comes from foreign code and is given back to it.
-#[attr(Lang { item: "own" })]
+// a `Foreign` comes from foreign code and is given back to it.
+#[attr(Lang { item: "foreign" })]
 #[derive(!Discard)]
-pub struct Own<T: ?Discard> {
+pub struct Foreign<T: ?Discard> {
     pointer: Ptr<T>,
     now: ModelOf<T>,
 }
 
-// The model of an `Own` is that of its object as it is now.
-impl<T: ?Discard> Model for Own<T> {
+// The model of a `Foreign` is that of its object as it is now.
+impl<T: ?Discard> Model for Foreign<T> {
     type M = ModelOf<T>;
 
     logic fn model(s: Snap<Self>) -> ModelOf<T> {
@@ -67,18 +67,18 @@ impl<T: ?Discard> Model for Own<T> {
     }
 }
 
-impl<T: ?Discard> Own<T> {
+impl<T: ?Discard> Foreign<T> {
     // The object as it is now.
     pub logic fn value(self) -> ModelOf<T> {
         self
     }
 
-    #[attr(Lang { item: "own.get" })]
-    pub trusted "nothing else leads to the object, so it stays as it is while the Own is lent"
+    #[attr(Lang { item: "foreign.get" })]
+    pub trusted "nothing else leads to the object, so it stays as it is while the Foreign is lent"
     fn get(&self) -> (place: &T) gives(@(place === self.value()));
 
-    #[attr(Lang { item: "own.get_mut" })]
-    pub trusted "nothing else leads to the object, and the Own holds what it is when the loan ends"
+    #[attr(Lang { item: "foreign.get_mut" })]
+    pub trusted "nothing else leads to the object, and the Foreign holds what it is when the loan ends"
     fn get_mut(&mut self) -> (place: &mut T)
         gives(@(place === self.value()), @(final!(self).value() === final!(place)));
 }
