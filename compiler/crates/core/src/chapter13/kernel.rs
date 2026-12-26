@@ -1955,14 +1955,17 @@ pub fn static_mut_value(
         .into_iter()
         .map(|(s, unwritten)| match unwritten {
             Some(v) => TmTree::Variant {
-                s,
+                s: std::sync::Arc::new(s),
                 v,
                 values: vec![],
             },
             None => super::tree::c(&static_key(x), &[]),
         })
         .collect();
-    TmTree::Record { s, values }
+    TmTree::Record {
+        s: std::sync::Arc::new(s),
+        values,
+    }
 }
 
 /// A checked library image and its admitted environment. The image is
