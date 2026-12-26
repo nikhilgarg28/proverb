@@ -1,0 +1,16 @@
+{
+  "question": "May the number of lanes be a const parameter?",
+  "spec": [
+    "tile.index"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn load<const N: usize>(xs: &[u8], i: usize) -> [u8; N] needs(@(i + N <= xs.len())) {\n    tile [k < N] { xs[i + k] }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

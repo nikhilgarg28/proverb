@@ -1,0 +1,20 @@
+{
+  "question": "Is the first index of a block the outer one of its array?",
+  "spec": [
+    "tile.value"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn turn(m: &[[u32; 8]; 4]) -> [[u32; 4]; 8] {\n    tile [i < 4, j < 8] { m[i][j] }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `[[u32; 4]; 8]`, found `[[u32; 8]; 4]`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "May the number of lanes come from the CPU feature, and `for_cpu!` choose it?",
+  "spec": [
+    "lanes.width",
+    "tile.index",
+    "fn.features"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lanes::{Has, Vectors, any};\nfn starts_with_group<F: Vectors<u8>>(xs: &[u8], b: u8) -> bool needs(@Has(F)) {\n    if xs.len() < F::LANES { return false; }\n    let hit = tile [k < F::LANES] { xs[k] == b };\n    any(&hit)\n}\nfn starts(xs: &[u8], b: u8) -> bool { for_cpu!(F => starts_with_group<F>(&xs, b)) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

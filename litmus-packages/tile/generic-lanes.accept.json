@@ -1,0 +1,16 @@
+{
+  "question": "May generic code make a tile of any lane type?",
+  "spec": [
+    "lanes.type"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::lanes::Lane;\nfn pick<T: Lane, const N: usize>(m: &[bool; N], a: &[T; N], b: &[T; N]) -> [T; N] {\n    tile [k < N] { let x = a[k]; let y = b[k]; if m[k] { x } else { y } }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

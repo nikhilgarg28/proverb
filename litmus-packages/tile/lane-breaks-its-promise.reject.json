@@ -1,0 +1,21 @@
+{
+  "question": "Must a lane prove what the block gives?",
+  "spec": [
+    "tile.facts",
+    "core.tile.check"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn low(xs: &[u8; 32]) -> [u8; 32] {\n    tile [k < 32] -> (r: u8) gives(@(r < 16)) { xs[k] % 17 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove `r < 16`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "May a function that needs a CPU feature be called after a test for it?",
+  "spec": [
+    "fn.features",
+    "tile.code"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{Avx2, Has, has_avx2};\nfn add_avx2(a: &[u32; 8], b: &[u32; 8]) -> [u32; 8] needs(@Has(Avx2)) {\n    tile [k < 8] { a[k].wrapping_add(b[k]) }\n}\nfn add(a: &[u32; 8], b: &[u32; 8]) -> [u32; 8] {\n    if has_avx2() { add_avx2(&a, &b) } else { tile [k < 8] { a[k].wrapping_add(b[k]) } }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

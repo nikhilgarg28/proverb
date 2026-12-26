@@ -1,0 +1,20 @@
+{
+  "question": "May the lanes read one field of each struct in a slice?",
+  "spec": [
+    "tile.read"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Point { x: u32, y: u32, z: u32, w: u32, v: u32 }\nfn xs(ps: &[Point], i: usize) -> [u32; 8] needs(@(i + 8 <= ps.len())) {\n    tile [k < 8] { ps[i + k].x }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "each lane would read its own place in memory"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

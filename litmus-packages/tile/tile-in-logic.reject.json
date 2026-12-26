@@ -1,0 +1,20 @@
+{
+  "question": "May logical code have a `tile` block?",
+  "spec": [
+    "syntax.tile"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn zeros() -> [u8; 4] { tile [k < 4] { 0u8 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a `tile` block runs, so it cannot stand in logical code"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

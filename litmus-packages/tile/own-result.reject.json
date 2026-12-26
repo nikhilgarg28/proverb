@@ -1,0 +1,20 @@
+{
+  "question": "May a lane read the value of the lane before it?",
+  "spec": [
+    "tile.value"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn running(a: &[u32; 8]) -> [u32; 8] {\n    let out = tile [k < 8] { if k > 0 { out[k - 1].wrapping_add(a[k]) } else { a[k] } };\n    out\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`out` has no value until every lane has ended"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

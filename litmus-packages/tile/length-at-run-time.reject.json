@@ -1,0 +1,20 @@
+{
+  "question": "May the number of lanes be known only at run time?",
+  "spec": [
+    "tile.index"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn copy(xs: &[u8], n: usize) needs(@(n <= xs.len())) {\n    let _v = tile [k < n] { xs[k] };\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the number of lanes must be known when the program is compiled"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

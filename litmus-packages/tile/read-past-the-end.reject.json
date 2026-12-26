@@ -1,0 +1,20 @@
+{
+  "question": "May a slice be read under a test that differs from lane to lane?",
+  "spec": [
+    "tile.reach"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn tail(xs: &[u8], i: usize) -> [u8; 32] needs(@(i <= xs.len())) {\n    tile [k < 32] { if k < xs.len() - i { xs[i + k] } else { 0 } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a vector load reads for all lanes"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

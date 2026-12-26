@@ -1,0 +1,18 @@
+{
+  "question": "May a local be called `tile`?",
+  "spec": [
+    "syntax.tile",
+    "syntax.lex.names"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u32 {\n    let tile = 1u32;\n    tile\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`tile` is a keyword"
+  }
+}

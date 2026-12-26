@@ -1,0 +1,17 @@
+{
+  "question": "May a program make its own type a lane type?",
+  "spec": [
+    "lanes.type"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::lanes::Lane;\nstruct Celsius { degrees: u32 }\nimpl Lane for Celsius {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Lane` cannot be implemented here"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "May the lanes read every fourth element?",
+  "spec": [
+    "tile.read"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn red(rgba: &[u8], i: usize) -> [u8; 16] needs(@(i + 64 <= rgba.len())) {\n    tile [k < 16] { rgba[i + 4 * k] }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

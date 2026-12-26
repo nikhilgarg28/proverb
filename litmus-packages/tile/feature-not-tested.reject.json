@@ -1,0 +1,20 @@
+{
+  "question": "May a function that needs a CPU feature be called without a proof of it?",
+  "spec": [
+    "fn.features"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{Avx2, Has};\nfn add_avx2(a: &[u32; 8], b: &[u32; 8]) -> [u32; 8] needs(@Has(Avx2)) {\n    tile [k < 8] { a[k].wrapping_add(b[k]) }\n}\nfn add(a: &[u32; 8], b: &[u32; 8]) -> [u32; 8] { add_avx2(&a, &b) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing here proves `Has(Avx2)`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

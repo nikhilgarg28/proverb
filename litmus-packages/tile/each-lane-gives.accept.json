@@ -1,0 +1,18 @@
+{
+  "question": "Does the code after a tile know what every lane gives?",
+  "spec": [
+    "tile.facts",
+    "syntax.tile",
+    "core.tile.check"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn low_digit(xs: &[u8; 32], digits: &[u8; 16]) -> u8 {\n    let low = tile [k < 32] -> (r: u8) gives(@(r < 16)) { xs[k] % 16 };\n    digits[low[3] as usize]\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

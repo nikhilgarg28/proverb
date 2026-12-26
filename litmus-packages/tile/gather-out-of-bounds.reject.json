@@ -1,0 +1,17 @@
+{
+  "question": "Does `gather` need a proof that every index is in bounds?",
+  "spec": [
+    "lanes.fn"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lanes::gather;\nfn pick(big: &[u32], idx: &[usize; 8]) -> [u32; 8] { gather(&big, &idx) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

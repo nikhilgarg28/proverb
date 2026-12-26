@@ -1,0 +1,17 @@
+{
+  "question": "Does `last` prove that no lane before it matched?",
+  "spec": [
+    "lanes.fn"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lanes::last;\nfn find(hit: &[bool; 32]) -> (r: Option<usize>)\n    gives(@(forall |j: Nat| forall |q: Nat| r === Option::Some(j) ==> q < j ==> !hit[q]))\n{\n    last(&hit)\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

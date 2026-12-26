@@ -1,0 +1,16 @@
+{
+  "question": "May a lane read the input of the lane before it?",
+  "spec": [
+    "tile.read"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn diff(xs: &[u8], i: usize) -> [u8; 32] needs(@(1 <= i), @(i + 32 <= xs.len())) {\n    tile [k < 32] { xs[i + k].wrapping_sub(xs[i + k - 1]) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

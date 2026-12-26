@@ -1,0 +1,21 @@
+{
+  "question": "May a lane change a variable outside the block?",
+  "spec": [
+    "tile.body",
+    "core.tile.check"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn total(xs: &[u32; 8]) -> u32 {\n    let mut sum = 0u32;\n    let _v = tile [k < 8] { sum = sum.wrapping_add(xs[k]); xs[k] };\n    sum\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a lane cannot change `sum`, which is outside the block"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

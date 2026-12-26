@@ -1,0 +1,21 @@
+{
+  "question": "May a lane give a pair?",
+  "spec": [
+    "tile.body",
+    "lanes.type"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn both(a: &[u32; 8]) -> [(u32, u32); 8] {\n    tile [k < 8] { (a[k], a[k]) }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a lane gives a number or a `bool`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Is a loop in a `#[tile]` function an error where it is written?",
+  "spec": [
+    "tile.fn",
+    "tile.body"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[tile]\nfn last_digit(x: u32) -> u32 {\n    let mut y = x;\n    while y > 9 { y = y / 10; }\n    y\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a `#[tile]` function cannot have a loop"
+  }
+}

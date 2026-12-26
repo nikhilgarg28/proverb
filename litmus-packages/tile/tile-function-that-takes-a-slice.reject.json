@@ -1,0 +1,17 @@
+{
+  "question": "May a `#[tile]` function take a slice?",
+  "spec": [
+    "tile.fn"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[tile]\nfn at(xs: &[u8], i: usize) -> u8 needs(@(i < xs.len())) { xs[i] }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a `#[tile]` function takes numbers and `bool`s"
+  }
+}

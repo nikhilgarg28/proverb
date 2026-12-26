@@ -1,0 +1,21 @@
+{
+  "question": "Is a `tile` block an expression whose value is an array with one element per lane?",
+  "spec": [
+    "syntax.tile",
+    "syntax.stmt",
+    "tile.value",
+    "tile.index",
+    "core.tile.syntax",
+    "core.tile.check"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn add(a: &[u32; 8], b: &[u32; 8]) -> [u32; 8] {\n    tile [k < 8] { a[k].wrapping_add(b[k]) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

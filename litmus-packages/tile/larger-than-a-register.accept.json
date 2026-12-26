@@ -1,0 +1,17 @@
+{
+  "question": "May a tile have more lanes than a register?",
+  "spec": [
+    "tile.code",
+    "tile.index"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn scale(xs: &[u32], i: usize) -> [u32; 4096] needs(@(i + 4096 <= xs.len())) {\n    tile [k < 4096] { xs[i + k].wrapping_mul(3) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

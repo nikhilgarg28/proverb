@@ -1,0 +1,17 @@
+{
+  "question": "May a slice be read under a test that is the same in every lane?",
+  "spec": [
+    "tile.reach",
+    "tile.read"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn load_or_zero(xs: &[u8], i: usize, on: bool) -> [u8; 32] needs(@(on ==> i + 32 <= xs.len())) {\n    tile [k < 32] { if on { xs[i + k] } else { 0 } }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

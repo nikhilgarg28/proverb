@@ -1,0 +1,19 @@
+{
+  "question": "Does a block with two indexes give an array of rows?",
+  "spec": [
+    "syntax.tile",
+    "tile.value",
+    "tile.read",
+    "core.tile.syntax"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn step(acc: &[[u32; 8]; 4], a: &[[u32; 16]; 4], b: &[[u32; 8]; 16], t: usize) -> [[u32; 8]; 4]\n    needs(@(t < 16))\n{\n    tile [i < 4, j < 8] { acc[i][j].wrapping_add(a[i][t].wrapping_mul(b[t][j])) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

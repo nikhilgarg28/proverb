@@ -1,0 +1,16 @@
+{
+  "question": "May the lanes read an array by columns?",
+  "spec": [
+    "tile.read"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn transpose(m: &[[u32; 8]; 8]) -> [[u32; 8]; 8] {\n    tile [i < 8, j < 8] { m[j][i] }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

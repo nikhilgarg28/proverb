@@ -1,0 +1,16 @@
+{
+  "question": "Does `first` prove which lane was the first to match?",
+  "spec": [
+    "lanes.fn"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lanes::first;\nfn find(xs: &[u8; 32], b: u8) -> (r: Option<usize>)\n    gives(@(forall |j: Nat| r === Option::Some(j) ==> j < 32 && xs[j] === b))\n{\n    let hit = tile [k < 32] -> (h: bool) gives(@(h ==> xs[k] === b)) { xs[k] == b };\n    first(&hit)\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

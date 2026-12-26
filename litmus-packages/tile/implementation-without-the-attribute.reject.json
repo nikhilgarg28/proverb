@@ -1,0 +1,17 @@
+{
+  "question": "Must an implementation repeat the `#[tile]` of the trait's method?",
+  "spec": [
+    "tile.fn"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Mix: Lane { #[tile] fn mix(self, other: Self) -> Self; }\nimpl Mix for u32 { fn mix(self, other: u32) -> u32 { self ^ other } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`mix` has `#[tile]` in the trait"
+  }
+}

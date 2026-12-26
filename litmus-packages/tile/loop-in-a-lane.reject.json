@@ -1,0 +1,20 @@
+{
+  "question": "May a lane have a loop?",
+  "spec": [
+    "tile.body"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn bits(xs: &[u32; 8]) -> [u32; 8] {\n    tile [k < 8] {\n        let mut x = xs[k];\n        while x > 9 { x = x / 10; }\n        x\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a lane cannot have a loop"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

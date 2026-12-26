@@ -1,0 +1,20 @@
+{
+  "question": "May a lane divide by a number that only the running program knows?",
+  "spec": [
+    "tile.body"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn ratio(a: &[u32; 8], b: &[u32; 8]) -> [u32; 8] needs(@(forall |k: Nat| k < 8 ==> b[k] > 0)) {\n    tile [k < 8] { a[k] / b[k] }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a lane divides integers only by a constant"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

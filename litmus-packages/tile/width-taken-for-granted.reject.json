@@ -1,0 +1,20 @@
+{
+  "question": "Is the number of lanes of a feature that is a parameter known to be 32?",
+  "spec": [
+    "lanes.width"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lanes::{Has, Vectors};\nfn load<F: Vectors<u8>>(xs: &[u8]) -> [u8; 32] needs(@Has(F), @(F::LANES <= xs.len())) {\n    tile [k < F::LANES] { xs[k] }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `[u8; 32]`, found `[u8; F::LANES]`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

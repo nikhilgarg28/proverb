@@ -1,0 +1,20 @@
+{
+  "question": "May each lane read its own place in a slice?",
+  "spec": [
+    "tile.read"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn pick(big: &[u32], idx: &[usize; 8]) -> [u32; 8]\n    needs(@(forall |k: Nat| k < 8 ==> idx[k] < big.len()))\n{\n    tile [k < 8] { big[idx[k]] }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "each lane would read its own place in memory"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

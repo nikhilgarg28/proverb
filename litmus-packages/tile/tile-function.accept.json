@@ -1,0 +1,17 @@
+{
+  "question": "May a tile call a function with `#[tile]`, and other code call it too?",
+  "spec": [
+    "tile.fn",
+    "syntax.attr"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[tile]\nfn upper(c: u8) -> u8 { if c >= 97 && c <= 122 { c - 32 } else { c } }\n\nfn all_upper(xs: &[u8; 32]) -> [u8; 32] { tile [k < 32] { upper(xs[k]) } }\nfn one_upper(c: u8) -> u8 { upper(c) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "May each lane look up its own index in a table of 16?",
+  "spec": [
+    "tile.read"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn hex(xs: &[u8; 16], digits: &[u8; 16]) -> [u8; 16] {\n    tile [k < 16] { digits[(xs[k] % 16) as usize] }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

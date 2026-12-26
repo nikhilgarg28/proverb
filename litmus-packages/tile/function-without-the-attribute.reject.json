@@ -1,0 +1,20 @@
+{
+  "question": "May a tile call a function of the same package that has no `#[tile]`?",
+  "spec": [
+    "tile.fn"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn upper(c: u8) -> u8 { if c >= 97 && c <= 122 { c - 32 } else { c } }\n\nfn all_upper(xs: &[u8; 32]) -> [u8; 32] { tile [k < 32] { upper(xs[k]) } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a tile can call only functions with `#[tile]`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

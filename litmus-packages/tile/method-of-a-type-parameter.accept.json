@@ -1,0 +1,17 @@
+{
+  "question": "May a tile call a method on a type parameter if the trait marks it?",
+  "spec": [
+    "tile.fn",
+    "lanes.type"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Mix: Lane { #[tile] fn mix(self, other: Self) -> Self; }\nimpl Mix for u32 { #[tile] fn mix(self, other: u32) -> u32 { self ^ other } }\n\nfn mix_all<T: Mix, const N: usize>(a: &[T; N], b: &[T; N]) -> [T; N] {\n    tile [k < N] { a[k].mix(b[k]) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}

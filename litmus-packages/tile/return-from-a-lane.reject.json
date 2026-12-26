@@ -1,0 +1,20 @@
+{
+  "question": "May a lane leave the function?",
+  "spec": [
+    "tile.body"
+  ],
+  "rfc": "0167",
+  "issue": "issues/tiles.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn has_zero(xs: &[u8; 32]) -> bool {\n    let _v = tile [k < 32] { if xs[k] == 0 { return true; } xs[k] };\n    false\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a lane cannot leave the block"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 tiles are not parsed yet; this is paper source."
+  }
+}
