@@ -5790,6 +5790,14 @@ fn index_and_range_need_bounds_proofs() {
             "fn f(a: &[u32], i: usize, j: usize) -> u32 needs(@(i < a.len())) { let x = a[i]; let y = a[j]; x + y }",
             "a[j]",
         ),
+        (
+            "fn f(a: &[u32], i: usize, x: u32) -> u32 { if x < 3 && a[i] < 5 { 1 } else { 2 } }",
+            "a[i]",
+        ),
+        (
+            "fn f(a: &[u32], i: usize) -> u32 { if h: a[i] < 5 { 1 } else { 2 } }",
+            "a[i]",
+        ),
     ] {
         w.write("main.prvb", source);
         let out = w.run(&["check", "main.prvb"]);

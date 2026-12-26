@@ -9784,6 +9784,8 @@ struct Need {
     /// The name that the term has for the proof.
     name: String,
     prop: c::TmTree,
+    /// The hole that its proof is, and the expression that left it.
+    left: Option<(u32, t::NodeId)>,
     /// The proof, which leaves to the search what is still to be found.
     proof: c::TmTree,
 }
@@ -18289,6 +18291,7 @@ impl<'a> Body<'a> {
                 let mut ids = BTreeMap::new();
                 read.needs.push(Need {
                     name: fact.name,
+                    left: None,
                     prop: self.renumber_now(&fact.ty, &mut ids),
                     proof: self.renumber_now(&fact.value, &mut ids),
                 });
@@ -18344,8 +18347,9 @@ impl<'a> Body<'a> {
         let mut term = read(&self.tys, &mut s)?;
         let openings = mem::take(&mut s.openings);
         let needs = s.prerequisites.take().unwrap_or_default().into_iter();
-        let needs = needs.map(|(id, prop)| Need {
+        let needs = needs.map(|(id, node, prop)| Need {
             name: logic::need(id),
+            left: Some((id, node)),
             prop,
             proof: c::TmTree::Hole { id },
         });
@@ -18377,7 +18381,21 @@ impl<'a> Body<'a> {
     /// those of `known`, which gets them.
     fn quotients(&mut self, t: &c::TmTree, known: &mut Vec<(c::Tm, c::Tm)>) {
         let written = self.id(t);
-        for (a, m) in quotient::quotients(self.st, written) {
+        self.quotients_in(written, known, &|_| false);
+    }
+
+    /// [`Self::quotients`] of `t`, without those of a value that a name which
+    /// stands only for something in `t`, as `free` says, has a part in.
+    fn quotients_in(
+        &mut self,
+        t: c::Tm,
+        known: &mut Vec<(c::Tm, c::Tm)>,
+        free: &dyn Fn(&str) -> bool,
+    ) {
+        for (a, m) in quotient::quotients(self.st, t) {
+            if [a, m].iter().any(|t| c::terms::any_var(self.st, *t, free)) {
+                continue;
+            }
             // the same places have the same values: only their numbers differ
             let at = (term::by_place(self.st, a), term::by_place(self.st, m));
             if known.contains(&at) {
