@@ -3434,6 +3434,7 @@ def partName (arch name : String) (b : Nat) : Option String :=
     | 64 => some name
     | 32 => some ("w" ++ (name.drop 1).toString)
     | _ => none
+  | "riscv64" => if b == 64 then some name else none
   | _ => none
 
 /-- An operand as the text of an instruction may name it: `{x}`, and, for a
@@ -3511,6 +3512,7 @@ def addressText (arch : String) (a : AddrSum KTm KTy) : LM String := do
   | "aarch64", some (x, k) =>
     if a.disp != 0 then throwE (unsupported "an index and a constant in one address on aarch64")
     pure (if k == 1 then s!"[{b}, {x}]" else s!"[{b}, {x}, lsl #{Nat.log2 k}]")
+  | "riscv64", none => pure s!"{a.disp}({b})"
   | _, _ => throwE (unsupported "an address of this architecture")
 
 /-- Name the address of the place `p`, which the program uses at run time,
@@ -3570,14 +3572,26 @@ def asmOperand (home : Bool) : Arg KTm KTy → LM Written
     let r ← registerOf P x
     let .int b _ _ := U | throwE (unsupported "a part of a register")
     -- on aarch64 the parts of 8 and 16 bits are named as those of 32
-    let some text := partName r.arch r.name (if r.arch == "aarch64" then max b 32 else b)
+    -- and on riscv64 no part has a name of its own
+    let bits := match r.arch with | "aarch64" => max b 32 | "riscv64" => 64 | _ => b
+    let some text := partName r.arch r.name bits
       | throwE (unsupported "a part of a register")
     pure { text }
   | .addr a => do
     let some b := (← getThe Fx).asm | throwE (unsupported "an address outside asm code")
     pure { text := ← addressText P b.arch a }
   | .val (.const c) => do
-    match ← liftE (constant c) with
+    let c ← liftE (constant c)
+    -- the sign of a constant fills the bits above the 12 that an instruction
+    -- of riscv64 has
+    if ((← getThe Fx).asm.map AsmBlock.arch) == some "riscv64" then
+      let signed (b : Nat) (n : Int) : LM Written :=
+        pure { text := toString (if 2 * n < 2 ^ b then n else n - 2 ^ b) }
+      return ← match c with
+        | .u32 n => signed 32 n
+        | .integer b false n => signed b n
+        | _ => throwE (unsupported "an operand of an instruction")
+    match c with
     | .u32 n | .char n => pure { text := toString n }
     | .integer _ _ n => pure { text := toString n }
     | .bool b => pure { text := if b then "1" else "0" }

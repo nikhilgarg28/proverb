@@ -14,6 +14,7 @@
 
 mod aarch64;
 mod contract;
+mod riscv64;
 mod x86_64;
 
 use contract::{Contracts, Scope, Source, Value};
@@ -55,7 +56,7 @@ struct Arch {
     emulator: Option<&'static str>,
 }
 
-const ARCHES: [Arch; 2] = [x86_64::ARCH, aarch64::ARCH];
+const ARCHES: [Arch; 3] = [x86_64::ARCH, aarch64::ARCH, riscv64::ARCH];
 
 /// General registers and flags, in the order of the architecture's lists, and
 /// what is in memory at the two operands there.

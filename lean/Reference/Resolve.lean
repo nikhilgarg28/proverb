@@ -653,7 +653,7 @@ end World
 
 /-! ## The names of asm code (`asm.arch`, `asm.reg`) -/
 
-def asmArches : List String := ["x86_64", "aarch64"]
+def asmArches : List String := ["x86_64", "aarch64", "riscv64"]
 
 def numbered (letters : String) (from_ count : Nat) : List String :=
   (List.range count).map fun i => letters ++ toString (from_ + i)
@@ -667,11 +667,13 @@ def registers : String → List String
   | "aarch64" =>
     -- without `x18`, which platforms reserve
     "flags" :: numbered "x" 0 18 ++ numbered "x" 19 12 ++ numbered "v" 0 32
+  | "riscv64" => "ra" :: numbered "t" 0 7 ++ numbered "a" 0 8 ++ numbered "s" 0 12
   | _ => []
 
 def stackPointers : String → List String
   | "x86_64" => ["rsp", "esp"]
   | "aarch64" => ["sp", "wsp"]
+  | "riscv64" => ["sp"]
   | _ => []
 
 /-- A name that reads as a register and is none for this architecture. -/

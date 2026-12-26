@@ -23,7 +23,19 @@ fn address_registers(arch: &str) -> &'static [&'static str] {
             "x4", "x3", "x2", "x1", "x0", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26",
             "x27", "x28",
         ],
+        "riscv64" => &[
+            "t6", "t5", "t4", "t3", "t2", "t1", "t0", "a7", "a6", "a5", "a4", "a3", "a2", "a1",
+            "a0", "ra", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+        ],
         _ => &[],
+    }
+}
+
+/// The address in a register, as the lines have it.
+fn address(arch: &str, register: &str) -> String {
+    match arch {
+        "riscv64" => format!("0({register})"),
+        _ => format!("[{register}]"),
     }
 }
 
@@ -92,11 +104,21 @@ impl Emit<'_> {
                 false => inputs.push(format!("\"m\"({place})")),
             }
             let size = layouts[self.p.place_ty(self.f, p).0].size;
-            operands.push(address_operand(&asm.arch, &format!("[{register}]"), size));
+            operands.push(address_operand(
+                &asm.arch,
+                &address(&asm.arch, register),
+                size,
+            ));
         }
-        let x86 = asm.arch == "x86_64";
-        let before = x86.then_some(".intel_syntax noprefix");
-        let after = x86.then_some(".att_syntax prefix");
+        let (before, after) = match asm.arch.as_str() {
+            "x86_64" => (Some(".intel_syntax noprefix"), Some(".att_syntax prefix")),
+            // The contracts say which extensions the CPU has to have.
+            "riscv64" => (
+                Some(".option push\n.option arch, +zba, +zbb, +zbs"),
+                Some(".option pop"),
+            ),
+            _ => (None, None),
+        };
         let lines = before
             .into_iter()
             .map(str::to_owned)

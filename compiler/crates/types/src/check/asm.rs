@@ -96,6 +96,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn store_name(&self) -> &'static str {
         match self.asm_arch {
             Some("aarch64") => "str",
+            Some("riscv64") => "sd",
             _ => "mov_mem",
         }
     }

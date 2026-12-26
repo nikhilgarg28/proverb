@@ -4043,14 +4043,20 @@ partial def addressOf (base : Nat) (steps : List Nat) (holds : Ty) : B Unit := d
           read := false
           report "P0299" by_
     | _, _ => report "P0299" (named call)
+  if !read then return
+  let refuse := report "P0299" ((steps.getLast?.map named).getD base)
+  -- what a riscv64 load or store has room for
+  if (← get).asmArch == "riscv64" then
+    if scale.isSome || !within (-2048) offset 2048 then refuse
+    return
   -- what an aarch64 load or store has room for
-  if !arm || !read then return
+  if !arm then return
   let .int name := ← shallow holds | return
   let size : Int := (((intBits name).getD 64) / 8 : Nat)
   let room := match scale with
     | some k => offset == 0 && (k == 1 || k == size)
     | none => within (-256) offset 256 || (offset % size == 0 && within 0 offset (4096 * size))
-  if !room then report "P0299" ((steps.getLast?.map named).getD base)
+  if !room then refuse
 
 /-- A memory operand for a parameter of mode `m` and type `exp`. -/
 partial def memoryArgument (g : Nat) (m : Mode) (exp : Option Ty)
