@@ -230,15 +230,17 @@ fn c_value(
         Kind::Adt(id, held) if Some(id) == option => {
             c_value(sigs, option, sigs.interner.global_list(held)[0])
         }
-        Kind::Adt(id, object) if Some(id) == sigs.foreign_adt || Some(id) == sigs.box_adt => match sigs
-            .interner
-            .global_kind(sigs.interner.global_list(object)[0])
-        {
-            Kind::Adt(id, _) if let Some(d) = sigs.adts.get(&id).filter(|d| !d.foreign) => {
-                CType::Pointer(Box::new(CType::Object(d.name.clone())))
+        Kind::Adt(id, object) if Some(id) == sigs.foreign_adt || Some(id) == sigs.box_adt => {
+            match sigs
+                .interner
+                .global_kind(sigs.interner.global_list(object)[0])
+            {
+                Kind::Adt(id, _) if let Some(d) = sigs.adts.get(&id).filter(|d| !d.foreign) => {
+                    CType::Pointer(Box::new(CType::Object(d.name.clone())))
+                }
+                _ => CType::Plain,
             }
-            _ => CType::Plain,
-        },
+        }
         _ => CType::Plain,
     }
 }
