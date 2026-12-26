@@ -55,5 +55,6 @@ is	primitive operations, unicode scalar round trip 1114111
 is	primitive operations, unicode scalar round trip 55295
 is	primitive operations, unicode scalar round trip 57344
 put	sequence contents, an element written through by a call
+same	static muts, a static's key is itself
 takes_true	holes, a hole in a call's index is the fact in scope
 takes_true	kernel proofs, an index filled with the fact in scope

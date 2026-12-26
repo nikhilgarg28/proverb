@@ -1,6 +1,10 @@
 //! The instances a program needs (`gen.recursion`): a program is rejected if
 //! it needs a generic function at a type that nests more than 128 deep.
 //!
+//! It is also rejected if an instance hands out the bytes of a mem block that
+//! has none, or whose alignment no block has (`mem.block.uninit`). What hands
+//! them out proves that there are some, for blocks of every size.
+//!
 //! Every instance is followed, as `CoreSpec.Instances` does in the model:
 //! from each runtime function at unknown types, and from each default method
 //! for each implementation that inherits it. Types share their parts, so a
@@ -38,12 +42,13 @@ const INSTANCES: u32 = 1_000_000;
 
 /// Why a program is rejected.
 #[derive(Debug)]
-pub struct TooDeep {
-    /// The function whose need nests too deep.
+pub struct Rejected {
+    /// The function whose need is refused.
     pub function: String,
     pub limit: Limit,
     pub detail: String,
-    /// What asks for what, from that need back to where the program starts.
+    /// What asks for what, from that need back to where the program starts;
+    /// for a mem block, back to the function that says which block it is.
     pub steps: Vec<Step>,
 }
 
@@ -53,9 +58,18 @@ pub enum Limit {
     Nesting,
     /// A function is needed more often than any program needs one.
     Instances,
+    /// The bytes of a mem block that no program may have are handed out.
+    Block(BadBlock),
 }
 
-/// One need on the way to a type that nests too deep.
+/// What is wrong with a mem block (`mem.block.uninit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BadBlock {
+    NoBytes,
+    Alignment(u64),
+}
+
+/// One need on the way to the one that is refused.
 #[derive(Debug)]
 pub struct Step {
     pub function: String,
@@ -76,22 +90,34 @@ pub enum Needs {
         name: String,
         types: Vec<String>,
     },
+    /// The bytes of a mem block of the type `name<types>`.
+    Bytes {
+        name: String,
+        types: Vec<String>,
+    },
     /// The members of a type that a trait value hides, or that is passed to
     /// a member of a hidden type.
     Members,
 }
 
-impl TooDeep {
+impl Rejected {
     pub fn error(self) -> CoreError {
-        let mut e = CoreError::new(Rule::GenRecursion, self.detail);
+        let rule = match self.limit {
+            Limit::Nesting | Limit::Instances => Rule::GenRecursion,
+            Limit::Block(_) => Rule::MemBlockUninit,
+        };
+        let mut e = CoreError::new(rule, self.detail);
         e.decl = self.function;
         e
     }
 }
 
-/// `gen.recursion` for a whole program, its library included.
-pub fn check(p: &Program) -> Option<TooDeep> {
-    Instances::default().check(p, Library::Follow).too_deep
+/// The rules this check is of.
+pub const RULES: [Rule; 2] = [Rule::GenRecursion, Rule::MemBlockUninit];
+
+/// The check of a whole program, its library included.
+pub fn check(p: &Program) -> Option<Rejected> {
+    Instances::default().check(p, Library::Follow).rejected
 }
 
 /// Whether to follow what the functions of the library need when nothing in
@@ -110,7 +136,7 @@ pub enum Library {
 pub struct Instances(Option<Box<Kept>>);
 
 pub struct Checked {
-    pub too_deep: Option<TooDeep>,
+    pub rejected: Option<Rejected>,
     /// Whether results of an earlier check were used.
     pub kept: bool,
     /// How many instances were followed.
@@ -131,14 +157,14 @@ impl Instances {
         if let Some(kept) = self.0.take().filter(|k| k.serves(p, library)) {
             let mut follow = Follow::new(p, *kept, NESTING, INSTANCES);
             if follow.revise() {
-                let too_deep = follow.run().err();
+                let rejected = follow.run().err();
                 let followed = follow.followed;
                 // What is kept may be more than the program needs. Only a
                 // check from the start may refuse it.
-                if too_deep.is_none() && !follow.kept.stale() {
+                if rejected.is_none() && !follow.kept.stale() {
                     self.0 = Some(Box::new(follow.kept));
                     return Checked {
-                        too_deep,
+                        rejected,
                         kept: true,
                         followed,
                     };
@@ -146,14 +172,14 @@ impl Instances {
             }
         }
         let mut follow = Follow::start(p, library, NESTING, INSTANCES);
-        let too_deep = follow.run().err();
+        let rejected = follow.run().err();
         let followed = follow.followed;
-        if too_deep.is_none() {
+        if rejected.is_none() {
             follow.kept.fresh = follow.kept.instances.len();
             self.0 = Some(Box::new(follow.kept));
         }
         Checked {
-            too_deep,
+            rejected,
             kept: false,
             followed,
         }
@@ -189,6 +215,8 @@ struct Function {
 enum Kind {
     Runs,
     Drop,
+    /// A step that hands out the bytes of a mem block.
+    Lends,
 }
 
 #[derive(Clone, Copy)]
@@ -317,7 +345,15 @@ impl<'p> Follow<'p> {
         }
     }
 
+    /// A check that follows what every program needs.
     fn start(p: &'p Program, library: Library, depth: u32, many: u32) -> Self {
+        let mut follow = Self::empty(p, library, depth, many);
+        follow.roots();
+        follow
+    }
+
+    /// A check that has nothing to follow yet.
+    fn empty(p: &'p Program, library: Library, depth: u32, many: u32) -> Self {
         let mut types = Types::default();
         let scope_trait = p.scope_trait.as_deref().map(|t| types.sym(t));
         let none: Arc<[Unknown]> = Arc::new([]);
@@ -370,7 +406,6 @@ impl<'p> Follow<'p> {
             let list = follow.kept.by_head.entry((r#trait, head)).or_default();
             list.push(i as u32);
         }
-        follow.roots();
         follow
     }
 
@@ -467,7 +502,7 @@ impl<'p> Follow<'p> {
         true
     }
 
-    fn run(&mut self) -> Result<(), TooDeep> {
+    fn run(&mut self) -> Result<(), Rejected> {
         self.run_all().map_err(|refused| self.explain(refused))
     }
 
@@ -519,6 +554,7 @@ impl<'p> Follow<'p> {
             scope = self.open(ty, &o.unknown, scope);
             env.extend(&o.unknown);
         }
+        let mut lent = None;
         for (n, need) in body.needs.iter().enumerate() {
             self.need = n as u32;
             match *need {
@@ -535,6 +571,14 @@ impl<'p> Follow<'p> {
                     let args = self.close_list(args, &env, scope);
                     let types = self.close_list(types, &env, scope);
                     self.member(r#trait, args, name, types, scope);
+                }
+                Need::Bytes(g, types) => {
+                    let types = self.close_list(types, &env, scope);
+                    if lent.is_none()
+                        && let Some(bad) = self.bad_block(types)
+                    {
+                        lent = Some((n as u32, g, types, bad));
+                    }
                 }
                 Need::End(types) => {
                     let types = self.close_list(types, &env, scope);
@@ -573,6 +617,20 @@ impl<'p> Follow<'p> {
             let what = "passes the members of".to_string();
             return Err(deep(self, i.function, n, None, what));
         }
+        if let Some((n, g, types, bad)) = lent {
+            let what = match bad {
+                BadBlock::NoBytes => "that has no bytes",
+                BadBlock::Alignment(_) => "whose alignment is not a power of two of at most 2^28",
+            };
+            let (f, g_name) = (self.name(i.function), self.name(g));
+            return Err(Refused {
+                by: Some((at, n)),
+                function: i.function,
+                limit: Limit::Block(bad),
+                detail: format!("{f} calls {g_name} on a mem block {what}"),
+                needs: Some((g, types)),
+            });
+        }
         for &(function, types, scope, n) in asked.iter().rev() {
             if !self.kept.seen.contains(&(function, types, scope)) {
                 self.todo.push(Instance {
@@ -589,6 +647,34 @@ impl<'p> Follow<'p> {
         Ok(())
     }
 
+    /// What is wrong with a mem block of the size and alignment `types`, as
+    /// far as they are known.
+    fn bad_block(&self, types: List) -> Option<BadBlock> {
+        let known = |t: &Id| match self.kept.types.node(*t).head {
+            Head::Const(n) => Some(n),
+            _ => None,
+        };
+        let [size, align] = &self.kept.types.parts(types)[..] else {
+            return None;
+        };
+        if known(size) == Some(0) {
+            return Some(BadBlock::NoBytes);
+        }
+        known(align)
+            .filter(|&n| proverb_target::alignment(n).is_none())
+            .map(BadBlock::Alignment)
+    }
+
+    /// Whether `function` hands out the bytes of a mem block it may not have,
+    /// whatever its own type parameters are.
+    fn lends_bad_block(&self, function: &str) -> bool {
+        let mut alone = Follow::empty(self.p, self.kept.library, self.depth, self.many);
+        alone.at_unknown(function);
+        alone.start_with_asked();
+        let refused = alone.run_all().err();
+        refused.is_some_and(|r| matches!(r.limit, Limit::Block(_)))
+    }
+
     fn too_deep(&self, types: List) -> bool {
         let parts = self.kept.types.parts(types);
         parts.iter().any(|&t| self.nests_too_deep(t))
@@ -602,7 +688,7 @@ impl<'p> Follow<'p> {
         self.kept.types.name(self.kept.functions[f as usize].name)
     }
 
-    fn explain(&mut self, r: Refused) -> TooDeep {
+    fn explain(&mut self, r: Refused) -> Rejected {
         /// Enough of the way back to tell what repeats.
         const STEPS: usize = 1000;
         let mut steps = vec![];
@@ -624,7 +710,11 @@ impl<'p> Follow<'p> {
             });
             (by, needs) = (i.by, Some((i.function, i.types)));
         }
-        TooDeep {
+        if let Limit::Block(_) = r.limit {
+            let says = steps.iter().position(|s| self.lends_bad_block(&s.function));
+            steps.truncate(says.map_or(steps.len(), |i| i + 1));
+        }
+        Rejected {
             function: self.name(r.function).to_string(),
             limit: r.limit,
             detail: r.detail,
@@ -635,16 +725,26 @@ impl<'p> Follow<'p> {
     fn needs(&self, g: FnId, types: List) -> Needs {
         let types = self.kept.types.parts(types).iter();
         let types: Vec<_> = types.map(|&t| self.kept.types.show(t, 4)).collect();
-        // the `drop` of an implementation has the type's own parameters
-        if let Some((at, _)) = self.kept.functions[g as usize].at
+        let function = &self.kept.functions[g as usize];
+        if let Some((at, _)) = function.at
             && let sig = &self.p.fns[at as usize].1
-            && sig.drop_def
-            && let Some((_, (_, c::Ty::Named { name, .. }))) = sig.params.first()
+            && let Some((_, (_, first))) = sig.params.first()
         {
-            return Needs::Drop {
-                name: name.clone(),
-                types,
+            // a block is given by its place or by a pointer to it
+            let first = match first {
+                c::Ty::Ptr { target } if function.callable == Some(Kind::Lends) => target,
+                ty => ty,
             };
+            if let c::Ty::Named { name, .. } = first {
+                let name = name.clone();
+                if function.callable == Some(Kind::Lends) {
+                    return Needs::Bytes { name, types };
+                }
+                // the `drop` of an implementation has the type's own parameters
+                if sig.drop_def {
+                    return Needs::Drop { name, types };
+                }
+            }
         }
         Needs::Function {
             name: self.name(g).to_string(),
@@ -668,6 +768,7 @@ impl<'p> Follow<'p> {
         Some(match self.kept.functions[f as usize].callable? {
             Kind::Runs => Callable::Function(f),
             Kind::Drop => Callable::Drop,
+            Kind::Lends => Callable::Lends(f),
         })
     }
 
@@ -1619,6 +1720,8 @@ fn kind(sig: &c::FnSig) -> Option<Kind> {
         Some(Kind::Runs)
     } else if Callable::ends(sig) {
         Some(Kind::Drop)
+    } else if Callable::lends(sig) {
+        Some(Kind::Lends)
     } else {
         None
     }
