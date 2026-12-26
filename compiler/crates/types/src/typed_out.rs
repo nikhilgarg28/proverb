@@ -1777,25 +1777,12 @@ impl<'a> Emit<'a> {
     }
 
     fn is_copy(&self, ty: Ty) -> bool {
-        match self.view.kind(ty) {
-            Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Never => true,
-            Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => true,
-            Kind::Nat | Kind::LogicInt | Kind::Prop => true,
-            Kind::Tuple(l) => self.view.list(l).iter().all(|t| self.is_copy(*t)),
-            Kind::Array(elem, _) => self.is_copy(elem),
-            Kind::Adt(item, _) => self.sigs.adts.get(&item).is_some_and(|a| a.copy),
-            // a type a pattern opened (after the declaration's own
-            // generics) is not `Copy`: a binder's `Copy` bound is not built
-            Kind::Param(i) => self.generics.get(i as usize).is_some_and(|g| g.copy),
-            Kind::Associated(..) if self.projected_copy.contains(&ty) => true,
-            // an abstract associated type declared `type Out: Copy`
-            Kind::Associated(tr, token, ..) => self
-                .sigs
-                .traits
-                .get(&tr)
-                .is_some_and(|t| t.associated.iter().any(|a| a.token == token && a.copy)),
-            _ => false,
-        }
+        let scope = crate::Scope {
+            generics: self.generics,
+            projected: self.projected_copy,
+            equalities: self.equalities,
+        };
+        crate::is_copy(self.view, self.sigs, scope, ty)
     }
 
     // ---- the declaration ---------------------------------------------

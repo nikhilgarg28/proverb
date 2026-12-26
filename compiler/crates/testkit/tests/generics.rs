@@ -607,6 +607,94 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
     assert!(report.all().any(|d| d.code == "P0224"));
 }
 
+/// `types.class.copy.param`: an associated type that a bound fixes has the
+/// class of the type it is fixed to, alone and as an argument.
+#[test]
+fn a_fixed_associated_type_is_copied_as_its_type_is() {
+    let source = r#"
+        trait Source { type Item; fn next(&mut self) -> Option<Self::Item>; }
+        fn alone<S: Source<Item = u32>>(m: S::Item) -> (S::Item, u32) { (m, m) }
+        fn dropped<S: Source<Item = u32>>(m: S::Item) { }
+        fn once<S: Source<Item = u32>>(m: Option<S::Item>) -> Option<S::Item> { m }
+        fn twice<S: Source<Item = u32>>(s: &mut S) -> (Option<u32>, Option<S::Item>) {
+            let m = s.next();
+            (m, m)
+        }
+        fn through<S: Source, T: Source<Item = S::Item>>(m: Option<T::Item>) -> Option<S::Item> { m }
+        fn main() {}
+    "#;
+    accepted(source);
+    let moved = |source: &str| {
+        let report = proverb_testkit::litmus::report(source);
+        assert!(report.all().any(|d| d.code == "P0310"), "{source}");
+    };
+    // the same uses, of a type that is moved
+    moved(
+        r#"
+        struct Big { n: u32 }
+        trait Source { type Item; }
+        fn twice<S: Source<Item = Big>>(m: Option<S::Item>) -> (Option<Big>, Option<Big>) { (m, m) }
+        fn main() {}
+    "#,
+    );
+    // The outer option is moved, though both layers are declared `Copy`.
+    moved(
+        r#"
+        fn twice<T>(m: Option<Option<T>>) -> (Option<Option<T>>, Option<Option<T>>) { (m, m) }
+        fn main() {}
+    "#,
+    );
+}
+
+#[test]
+fn a_generic_type_asks_for_what_its_parts_ask_for() {
+    // through two declarations, and past a part whose class is not known
+    let source = |bound: &str, last: &str| {
+        format!(
+            r#"
+            struct Kept {{ n: u32 }}
+            trait Source {{ type Item; }}
+            #[derive(Copy)] struct Inner<S: Source, T> {{ a: S::Item, b: Option<T> }}
+            #[derive(Copy)] struct Outer<S: Source, T> {{ a: Inner<S, u32>, b: (u32, T) }}
+            fn twice<S: Source{bound}>(m: Outer<S, {last}>) -> (Outer<S, {last}>, Outer<S, {last}>) {{ (m, m) }}
+            fn main() {{}}
+        "#
+        )
+    };
+    accepted(&source("<Item = u32>", "u64"));
+    for (bound, last) in [
+        ("", "u64"),
+        ("<Item = Kept>", "u64"),
+        ("<Item = u32>", "Kept"),
+    ] {
+        let report = proverb_testkit::litmus::report(&source(bound, last));
+        assert!(report.all().any(|d| d.code == "P0310"), "{bound} {last}");
+    }
+}
+
+#[test]
+fn a_copy_type_that_contains_itself_is_reported() {
+    for source in [
+        "#[derive(Copy)] struct A { a: A } fn main() {}",
+        "#[derive(Copy)] struct A<T> { a: Option<A<T>>, b: T } fn main() {}",
+        "#[derive(Copy)] struct A<T> { a: B<T> } #[derive(Copy)] struct B<T> { b: A<T> } fn main() {}",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        assert!(report.all().any(|d| d.code == "P0248"), "{source}");
+    }
+}
+
+#[test]
+fn nested_copy_types_are_checked_once_each() {
+    // walked field by field, the last type has 2^40 parts
+    let mut source = "#[derive(Copy)] struct S0<T> { a: T }\n".to_string();
+    for i in 1..=40 {
+        let part = i - 1;
+        source += &format!("#[derive(Copy)] struct S{i}<T> {{ a: S{part}<T>, b: S{part}<T> }}\n");
+    }
+    accepted(&(source + "fn main() {}"));
+}
+
 #[test]
 fn explicit_permissions_are_reserved_before_implicit_lookup() {
     let source = r#"
