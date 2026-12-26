@@ -5,24 +5,51 @@ pub fn identity<T: ?Discard>(x: T) -> (y: T) gives(@(snap!(y) === snap!(x))) {
 
 pub enum Infallible {}
 
-pub trait From<T: ?Discard> {
-    fn from(value: T) -> Self;
+use std::logical::ModelOf;
+use std::ops::Assurance;
+
+pub trait TryFrom<T: ?Discard + Model>: Model {
+    logic fn fits(x: ModelOf<T>) -> Prop;
+
+    logic fn preserves(x: ModelOf<T>, y: ModelOf<Self>) -> Prop;
+
+    fn try_from(value: T) -> (r: Option<Self>)
+        gives(
+            @(match r {
+                Some(y) => Self::fits(value) && Self::preserves(value, y),
+                None => !Self::fits(value),
+            }),
+        );
+
+    fn narrow<A: Assurance>(value: T) -> (r: Self)
+        needs(&A::Token, bound: @(A::bound(Self::fits(value))))
+        gives(@(Self::fits(value)), @(Self::preserves(value, r)));
 }
 
-pub trait Into<T: ?Discard> {
-    fn into(self) -> T;
+pub trait TryInto<T: ?Discard + Model>: Model {
+    logic fn fits_into(x: ModelOf<Self>) -> Prop;
+
+    logic fn preserves_into(x: ModelOf<Self>, y: ModelOf<T>) -> Prop;
+
+    fn try_into(self) -> (r: Option<T>)
+        gives(
+            @(match r {
+                Some(y) => Self::fits_into(self) && Self::preserves_into(self, y),
+                None => !Self::fits_into(self),
+            }),
+        );
 }
 
-pub trait TryFrom<T: ?Discard> {
-    type Error;
+pub trait From<T: ?Discard + Model>: Model {
+    logic fn converts(x: ModelOf<T>, y: ModelOf<Self>) -> Prop;
 
-    fn try_from(value: T) -> Result<Self, Self::Error>;
+    fn from(value: T) -> (r: Self) gives(@(Self::converts(value, r)));
 }
 
-pub trait TryInto<T: ?Discard> {
-    type Error;
+pub trait Into<T: ?Discard + Model>: Model {
+    logic fn converts_into(x: ModelOf<Self>, y: ModelOf<T>) -> Prop;
 
-    fn try_into(self) -> Result<T, Self::Error>;
+    fn into(self) -> (r: T) gives(@(Self::converts_into(self, r)));
 }
 
 pub trait AsRef<T: ?Discard> {
@@ -32,9 +59,6 @@ pub trait AsRef<T: ?Discard> {
 pub trait AsMut<T: ?Discard> {
     fn as_mut(&mut self) -> &mut T;
 }
-
-#[derive(Copy)]
-pub struct TryFromIntError {}
 
 impl<T: ?Discard, const N: usize> AsRef<[T]> for [T; N] {
     fn as_ref(&self) -> &[T] {
@@ -62,14 +86,20 @@ impl<T: ?Discard, A: ?Discard + std::alloc::Allocator> AsMut<[T]> for std::vec::
 
 // Free functions derive the reverse direction for any destination that
 // implements From or TryFrom. Method syntax requires an explicit pair.
-pub fn into<T: ?Discard, U: ?Discard + From<T>>(value: T) -> U {
+pub fn into<T: ?Discard + Model, U: ?Discard + From<T>>(value: T) -> (r: U)
+    gives(@(U::converts(value, r)))
+{
     U::from(value)
 }
 
-pub fn try_into<T: ?Discard, U: ?Discard + TryFrom<T>>(value: T) -> Result<
-    U,
-    <U as TryFrom<T>>::Error,
-> {
+pub fn try_into<T: ?Discard + Model, U: ?Discard + TryFrom<T>>(value: T) -> (r: Option<U>)
+    gives(
+        @(match r {
+            Some(y) => U::fits(value) && U::preserves(value, y),
+            None => !U::fits(value),
+        }),
+    )
+{
     U::try_from(value)
 }
 

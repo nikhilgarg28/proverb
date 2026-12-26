@@ -92,7 +92,7 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 | [Box](boxed.prvb) | Explicit allocation, extraction, reuse and equal-layout mapping | Mapping across incompatible layouts needs a fallible allocation path. Pinning requires a movement guarantee. |
 | mem, alloc, heap and arena | Layout by type or borrowed value, replace, take, swap, representation conversions and typed grants | Raw reconstruction requires provenance, initialization and allocator evidence. |
 | ffi and any | Target-specific C aliases and existential trait values | C strings need termination and lifetime proofs. Rust-style runtime type identification and downcasting need a type identity design. |
-| [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Some pointer-width pairs and automatic reverse implementations |
+| [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Automatic reverse implementations for user types |
 | [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher and DefaultBuilder | Signed values, tuples, container implementations, text and randomized builders |
 | fmt and text | Reserved names | The modules still need implementations. See the priorities below. |
 | test | Test reports, expect and termination | Rich assertion messages depend on formatting. |
@@ -103,32 +103,55 @@ APIs. They have no direct module-for-module Rust equivalent.
 
 ## Conversions and hashing
 
-Import the conversion traits from `std::convert`. All 100 ordered pairs
-of fixed-width integers support `TryFrom` and `TryInto`. Including size
-types, the generated table has 123 checked pairs. Its 55 infallible
-pairs also have `From` and `Into`. These counts include identity pairs.
-A failed range check returns `TryFromIntError`. An infallible pair has
-error type `Infallible`. Conversions requiring different bounds on
-32-bit and 64-bit machines still need target specialization.
+Import the conversion traits from `std::convert`. All 144 ordered integer
+pairs support `TryFrom` and `TryInto`, including identity. The 55 pairs
+that preserve every input on both supported pointer widths also have
+`From` and `Into`. The generated bounds follow the compilation target.
 
-Proverb disallows general blanket implementations. For a custom
-`From<T>` implementation on U, use `std::convert::into<T, U>(value)`.
-The corresponding `try_into` helper uses `TryFrom<T>`. Arrays and Vec
-implement `AsRef<[T]>` and `AsMut<[T]>` for borrowed slice access.
+| Conversion | Contract |
+|---|---|
+| `u32::from(x)` for a byte | The result has the same value. No proof or permission is needed. |
+| `x as u8` | The caller must establish that x fits. A preceding test can supply the proof. |
+| `u8::narrow<Proved>(x)` | Requires the fit proof through `Assurance`. |
+| `u8::narrow<Asserted>(x)` | Requires `&Abort` and aborts if x does not fit. |
+| `u8::try_from(x)` | Returns `Some` with the converted value exactly when x fits, otherwise `None`. |
+| `u8::truncate(x)` | Keeps the low eight bits, even when x does not fit. |
 
-`Hash::trace` describes an ordered list of unsigned words.
-`Hash::hash` must leave the hasher in the state computed by feeding
-that trace. The `same_trace` lemma proves consistency for models with
-`ExactEquiv`. For a coarser equality relation, require a separate proof
-before using that type as a key. Unsigned integers, bool, Option and
-Result implement Hash. The high word of a u128 comes first, and the
-variant tag precedes the payload. `hash_slice` streams items without
-a length prefix. Frame variable-length fields before combining them.
+Both assurances use the same `try_from` implementation. Use `as` for a
+proved cast without a runtime test. Signed-to-unsigned pairs check the
+range before calling `truncate`. The core exposes the resulting bit
+equation for that operation. It currently supplies no value equation for
+a proved cast from signed to unsigned.
+
+Generic code can use the destination's `fits` and `preserves` predicates
+on the two models. `From` declares its own `converts` relation. Proverb
+disallows general blanket implementations. The free functions `into` and
+`try_into` use the destination trait and carry its guarantees to the
+caller. Reverse methods require explicit implementations. Arrays and
+Vec implement `AsRef<[T]>` and `AsMut<[T]>` for borrowed slice access.
+
+### Hash laws
+
+`Hash` requires `Eq`. Every implementation proves `same_trace` from
+model equivalence. This matters for a key whose equality ignores a field.
+The [client](../compiler/crates/testkit/tests/source-runs/convert-hash.prvb)
+hashes such a key. Option and Result use the payload's proof and
+prefix its trace with the variant tag.
+
+* `trace` describes an ordered list of unsigned words. `hash` must leave
+  the hasher in the state computed by `feed` from that list.
+* Each integer write implements `step`. A byte write feeds the bytes in
+  order. `hash_slice` applies each element's trace in order without a
+  length prefix. Frame variable-length fields before combining them.
+* `finish` observes `digest` without changing the state. Equal traces from
+  the same initial state imply equal digests. Collisions are permitted.
+* `BuildHasher<H>` fixes the initial state as a function of the builder
+  model. The generic `std::hash::hash_one` and `DefaultBuilder::hash_one`
+  return the digest of the key's trace from that initial state.
 
 `DefaultBuilder` starts each stream at zero. The polynomial accumulator
 is deterministic and intended for trusted data. It offers no defense
-against deliberate collisions. The [client](../compiler/crates/testkit/tests/source-runs/convert-hash.prvb)
-uses a custom conversion and compares streaming and one-shot hashing.
+against deliberate collisions.
 
 ## Where a literal port would break a guarantee
 

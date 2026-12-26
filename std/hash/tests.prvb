@@ -54,3 +54,17 @@ fn writes_resume_and_wrap() -> TestResult {
     c.write_u64(18446744073709551615u64);
     expect(a.finish() == b.finish() && c.finish() == 0)
 }
+
+#[test]
+fn empty_and_split_streams() -> TestResult {
+    let data = [7u8, 8, 9];
+    let mut h = DefaultHasher::new();
+    h.write(&data[0..0]);
+    let empty = h.finish();
+    h.write(&data[0..1]);
+    h.write(&data[1..3]);
+    let mut whole = DefaultHasher::new();
+    whole.write(&data[..]);
+    u8::hash_slice(&data[0..0], &mut whole);
+    expect(empty == 0 && h.finish() == whole.finish())
+}

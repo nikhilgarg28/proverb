@@ -1,17 +1,67 @@
 use std::hash::{Hasher, feed};
-use std::logical::{List, ModelOf};
+use std::logical::{List, ModelOf, PartialEquiv, Equiv};
+use std::proof::Goal;
 
-struct Key {}
+struct Key {
+    id: u32,
+    ignored: u32,
+}
+
+impl PartialEquiv for ModelOf<Key> {
+    logic fn equiv(a: Self, b: Self) -> Prop {
+        a.id === b.id
+    }
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, h: @(a == b), k: @(b == c)) -> @(a == c) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
+}
+
+impl Equiv for ModelOf<Key> {
+    logic fn refl(a: Self) -> @(a == a) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
+}
+
+trait IdLaw {
+    logic fn by_id(a: ModelOf<Key>, b: ModelOf<Key>) -> @((a == b) <==> (a.id === b.id));
+}
+
+impl IdLaw for ModelOf<Key> {
+    logic fn by_id(a: ModelOf<Key>, b: ModelOf<Key>) -> @((a == b) <==> (a.id === b.id)) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+    }
+}
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        let _rule = <ModelOf<Key> as IdLaw>::by_id(model!(self), model!(other));
+        self.id == other.id
+    }
+}
+
+impl Eq for Key {}
 
 impl Hash for Key {
     logic fn trace(x: ModelOf<Self>) -> List<Nat> {
-        List::Cons(0, List::Nil)
+        List::Cons(x.id, List::Nil)
+    }
+
+    logic fn same_trace(a: ModelOf<Self>, b: ModelOf<Self>, eq: @(a == b)) -> @(
+        Self::trace(a) === Self::trace(b)
+    ) {
+        let _same = <ModelOf<Key> as IdLaw>::by_id(a, b);
+        prove!(_) by |g: Goal| g.search(names!(Self::trace))
     }
 
     fn hash<H: Hasher>(&self, state: &mut H)
         gives(@(final!(state) === feed<H>(state, unfold!(Self::trace(self)))))
     { //~ error[P0312]
-        state.write_u64(1);
+        state.write_u32(self.ignored);
     }
 }
 

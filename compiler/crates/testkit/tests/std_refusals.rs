@@ -143,3 +143,23 @@ fn hash_must_feed_the_declared_trace() {
         panic!("inconsistent hash implementation {failure}");
     }
 }
+
+#[test]
+fn equivalent_keys_cannot_trace_an_ignored_field() {
+    // The write now agrees with the trace. Only the equality law should fail.
+    let program = include_str!("std-refusals/hash.prvb")
+        .replace(" //~ error[P0312]", "")
+        .replace("List::Cons(x.id,", "List::Cons(x.ignored,")
+        .replace(
+            "g.search(names!(Self::trace))",
+            "g.search(names!(Self::trace)) //~ error[P0312]",
+        );
+    if let Some(failure) = wrong(&program) {
+        panic!("hash of ignored field {failure}");
+    }
+}
+
+#[test]
+fn narrowing_needs_the_bound_or_abort_authority() {
+    each_is_refused("convert.prvb");
+}

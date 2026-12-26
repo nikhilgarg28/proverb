@@ -1,5 +1,6 @@
 // Events are unsigned words. A trace is the ordered list of words written.
-use std::logical::{List, ModelOf, ExactEquiv};
+use std::proof::Goal;
+use std::logical::{length, drop_list, drop_zero, congr, sym, trans, List, ModelOf, ExactEquiv};
 
 pub trait Hasher: Model {
     logic fn step(state: ModelOf<Self>, word: Nat) -> ModelOf<Self>;
@@ -26,16 +27,46 @@ pub trait Hasher: Model {
         self.write_u64(word as u64);
     }
 
-    fn write(&mut self, bytes: &[u8]) {
+    fn write(&mut self, bytes: &[u8]) gives(@(final!(self) === feed<Self>(self, bytes))) {
+        let before: ModelOf<Self> = model!(self);
+        let whole: List<Nat> =
+            std::logical::project(
+                std::logical::snapshots<u8>(snap!(bytes)),
+                |x: Snap<u8>| u8::model(x),
+            );
         let mut i = 0usize;
+        let mut bound: @(i <= bytes.len()) = _;
+        let mut rest: @(feed<Self>(self, drop_list<Nat>(i, bytes)) === feed<Self>(before, bytes)) =
+            congr(drop_zero(whole), |xs: List<Nat>| feed<Self>(before, xs));
         while i < bytes.len() {
+            std::num::rest_opens<u8>(&bytes, i);
+            let split: @(
+                drop_list<Nat>(i, bytes) === List::Cons(bytes[i], drop_list<Nat>(i + 1, bytes))
+            ) = _;
+            let old: ModelOf<Self> = model!(self);
             self.write_u64(bytes[i] as u64);
-            i = i + 1;
+            let next =
+                advance<Self>(
+                    old,
+                    model!(self),
+                    feed<Self>(before, whole),
+                    model!(bytes[i]),
+                    drop_list<Nat>(model!(i), whole),
+                    drop_list<Nat>(model!(i) + 1, whole),
+                    rest,
+                    split,
+                    _,
+                );
+            i += 1;
+            bound = _;
+            rest = _;
         }
+        std::num::at_end<u8>(&bytes, i);
+        let end = feed_end<Self>(model!(self), drop_list<Nat>(model!(i), whole), _);
     }
 }
 
-pub logic fn feed<H: Hasher>(state: ModelOf<H>, events: List<Nat>) -> ModelOf<H> {
+pub logic fn feed<H: ?Discard + Hasher>(state: ModelOf<H>, events: List<Nat>) -> ModelOf<H> {
     match events {
         List::Nil => state,
         List::Cons(word, rest) => feed<H>(H::step(state, word), rest),
@@ -43,22 +74,71 @@ pub logic fn feed<H: Hasher>(state: ModelOf<H>, events: List<Nat>) -> ModelOf<H>
 }
 
 // hash_slice feeds consecutive items. A container must frame its own length.
-pub trait Hash: Model {
-    fn hash_slice<H: Hasher>(data: &[Self], state: &mut H) {
-        let mut i = 0usize;
-        while i < data.len() {
-            data[i].hash(&mut state);
-            i = i + 1;
-        }
-    }
-
+// Model equivalence may ignore part of a key. Equal keys must feed the
+// exact same sequence, regardless of how a particular hasher mixes it.
+pub trait Hash: Eq where ModelOf<Self>: std::logical::Equiv {
     logic fn trace(x: ModelOf<Self>) -> List<Nat>;
+
+    logic fn same_trace(a: ModelOf<Self>, b: ModelOf<Self>, eq: @(a == b)) -> @(
+        Self::trace(a) === Self::trace(b)
+    );
+
+    fn hash_slice<H: Hasher>(data: &[Self], state: &mut H)
+        gives(@(final!(state) === items<Self, H>(state, data)))
+    {
+        let before: ModelOf<H> = model!(state);
+        let whole: List<ModelOf<Self>> =
+            std::logical::project(
+                std::logical::snapshots<Self>(snap!(data)),
+                |x: Snap<Self>| Self::model(x),
+            );
+        let mut i = 0usize;
+        let mut bound: @(i <= data.len()) = _;
+        let mut rest: @(
+            items<Self, H>(state, drop_list<ModelOf<Self>>(i, data))
+                === items<Self, H>(before, data)
+        ) =
+            congr(drop_zero(whole), |xs: List<ModelOf<Self>>| items<Self, H>(before, xs));
+        while i < data.len() {
+            std::num::rest_opens<Self>(&data, i);
+            let split: @(
+                drop_list<ModelOf<Self>>(i, data)
+                    === List::Cons(data[i], drop_list<ModelOf<Self>>(i + 1, data))
+            ) = _;
+            let old: ModelOf<H> = model!(state);
+            data[i].hash(&mut state);
+            let next =
+                advance_item<Self, H>(
+                    old,
+                    model!(state),
+                    items<Self, H>(before, whole),
+                    model!(data[i]),
+                    drop_list<ModelOf<Self>>(model!(i), whole),
+                    drop_list<ModelOf<Self>>(model!(i) + 1, whole),
+                    rest,
+                    split,
+                    _,
+                );
+            i += 1;
+            bound = _;
+            rest = _;
+        }
+        std::num::at_end<Self>(&data, i);
+        let end = items_end<Self, H>(model!(state), drop_list<ModelOf<Self>>(model!(i), whole), _);
+    }
 
     fn hash<H: Hasher>(&self, state: &mut H)
         gives(@(final!(state) === feed<H>(state, Self::trace(self))));
 }
 
 impl Hash for u64 {
+    logic fn same_trace(a: ModelOf<Self>, b: ModelOf<Self>, eq: @(a == b)) -> @(
+        Self::trace(a) === Self::trace(b)
+    ) {
+        let e = <ModelOf<Self> as ExactEquiv>::exact(a, b, eq);
+        _
+    }
+
     logic fn trace(x: Nat) -> List<Nat> {
         List::Cons(x, List::Nil)
     }
@@ -70,16 +150,26 @@ impl Hash for u64 {
     }
 }
 
-pub trait BuildHasher {
-    type Output: Hasher;
+pub trait BuildHasher<H: Hasher>: Model {
 
-    fn build_hasher(&self) -> Self::Output;
+    logic fn initial(builder: ModelOf<Self>) -> ModelOf<H>;
 
-    fn hash_one<T: Hash>(&self, value: T) -> u64 {
-        let mut state = self.build_hasher();
-        value.hash(&mut state);
-        Hasher::finish(&state)
-    }
+    fn build_hasher(&self) -> (h: H) gives(@(h === Self::initial(self)));
+
+}
+
+// The builder and the input determine the result, even across separate streams.
+pub fn hash_one<H: Hasher, B: BuildHasher<H>, T: Hash>(builder: &B, value: T) -> (r: u64)
+    gives(@(r === <H as Hasher>::digest(feed<H>(B::initial(builder), T::trace(value)))))
+{
+    let mut state = builder.build_hasher();
+    let init: @(state === B::initial(builder)) = _;
+    let started = std::logical::congr(init, |s: ModelOf<H>| feed<H>(s, T::trace(value)));
+    value.hash(&mut state);
+    let r = state.finish();
+    let e: @(state === feed<H>(B::initial(builder), T::trace(value))) = _;
+    let q = std::logical::congr(e, |s: ModelOf<H>| H::digest(s));
+    r
 }
 
 // Deterministic polynomial accumulation modulo 2^64. Use for trusted inputs
@@ -115,26 +205,25 @@ impl Hasher for DefaultHasher {
 
 pub struct DefaultBuilder {}
 
-impl BuildHasher for DefaultBuilder {
-    type Output = DefaultHasher;
+impl BuildHasher<DefaultHasher> for DefaultBuilder {
 
-    fn build_hasher(&self) -> DefaultHasher {
+    logic fn initial(builder: ModelOf<Self>) -> ModelOf<DefaultHasher> {
+        DefaultHasher { state: 0 }
+    }
+
+    fn build_hasher(&self) -> (h: DefaultHasher) gives(@(h === unfold!(Self::initial(self)))) {
         DefaultHasher::new()
     }
 }
 
-// Equality of models gives identical traces. For keys whose equality
-// identifies distinct models, a separate consistency proof is needed.
-pub logic fn same_trace<T: Hash>(a: ModelOf<T>, b: ModelOf<T>, h: @(a == b)) -> @(
-    T::trace(a) === T::trace(b)
-)
-where ModelOf<T>: ExactEquiv
-{
-    let e = std::logical::exact(h);
-    prove!(_) by search
-}
-
 impl Hash for bool {
+    logic fn same_trace(a: ModelOf<Self>, b: ModelOf<Self>, eq: @(a == b)) -> @(
+        Self::trace(a) === Self::trace(b)
+    ) {
+        let e = <ModelOf<Self> as ExactEquiv>::exact(a, b, eq);
+        _
+    }
+
     logic fn trace(x: bool) -> List<Nat> {
         if x {
             List::Cons(1, List::Nil)
@@ -154,7 +243,7 @@ impl Hash for bool {
     }
 }
 
-logic fn feed_cons<H: Hasher>(s: ModelOf<H>, tag: Nat, xs: List<Nat>) -> @(
+logic fn feed_cons<H: ?Discard + Hasher>(s: ModelOf<H>, tag: Nat, xs: List<Nat>) -> @(
     feed<H>(s, List::Cons(tag, xs)) === feed<H>(H::step(s, tag), xs)
 ) {
     prove!(_) by |g: std::proof::Goal| g.open(names!(feed)).check()
@@ -184,6 +273,25 @@ fn tagged<T: Hash, H: Hasher>(state: &mut H, tag: u64, v: &T)
 }
 
 impl<T: Hash> Hash for Option<T> {
+    logic fn same_trace(a: ModelOf<Self>, b: ModelOf<Self>, eq: @(a == b)) -> @(
+        Self::trace(a) === Self::trace(b)
+    ) {
+        match a {
+            None => match b {
+                None => _,
+                Some(y) => unreachable(eq),
+            },
+            Some(x) => match b {
+                None => unreachable(eq),
+                Some(y) => {
+                    let k: @(x == y) = eq;
+                    let e = T::same_trace(x, y, k);
+                    prove!(_) by |g: Goal| g.search(names!(Self::trace))
+                },
+            },
+        }
+    }
+
     logic fn trace(x: ModelOf<Self>) -> List<Nat> {
         match x {
             None => List::Cons(0, List::Nil),
@@ -202,6 +310,29 @@ impl<T: Hash> Hash for Option<T> {
 }
 
 impl<T: Hash, E: Hash> Hash for Result<T, E> {
+    logic fn same_trace(a: ModelOf<Self>, b: ModelOf<Self>, eq: @(a == b)) -> @(
+        Self::trace(a) === Self::trace(b)
+    ) {
+        match a {
+            Ok(x) => match b {
+                Ok(y) => {
+                    let k: @(x == y) = eq;
+                    let e = T::same_trace(x, y, k);
+                    prove!(_) by |g: Goal| g.search(names!(Self::trace))
+                },
+                Err(y) => unreachable(eq),
+            },
+            Err(x) => match b {
+                Ok(y) => unreachable(eq),
+                Err(y) => {
+                    let k: @(x == y) = eq;
+                    let e = E::same_trace(x, y, k);
+                    prove!(_) by |g: Goal| g.search(names!(Self::trace))
+                },
+            },
+        }
+    }
+
     logic fn trace(x: ModelOf<Self>) -> List<Nat> {
         match x {
             Ok(v) => List::Cons(0, T::trace(v)),
@@ -220,6 +351,13 @@ impl<T: Hash, E: Hash> Hash for Result<T, E> {
 }
 
 impl Hash for u8 {
+    logic fn same_trace(a: ModelOf<Self>, b: ModelOf<Self>, eq: @(a == b)) -> @(
+        Self::trace(a) === Self::trace(b)
+    ) {
+        let e = <ModelOf<Self> as ExactEquiv>::exact(a, b, eq);
+        _
+    }
+
     logic fn trace(x: Nat) -> List<Nat> {
         List::Cons(x, List::Nil)
     }
@@ -232,6 +370,13 @@ impl Hash for u8 {
 }
 
 impl Hash for u16 {
+    logic fn same_trace(a: ModelOf<Self>, b: ModelOf<Self>, eq: @(a == b)) -> @(
+        Self::trace(a) === Self::trace(b)
+    ) {
+        let e = <ModelOf<Self> as ExactEquiv>::exact(a, b, eq);
+        _
+    }
+
     logic fn trace(x: Nat) -> List<Nat> {
         List::Cons(x, List::Nil)
     }
@@ -244,6 +389,13 @@ impl Hash for u16 {
 }
 
 impl Hash for u32 {
+    logic fn same_trace(a: ModelOf<Self>, b: ModelOf<Self>, eq: @(a == b)) -> @(
+        Self::trace(a) === Self::trace(b)
+    ) {
+        let e = <ModelOf<Self> as ExactEquiv>::exact(a, b, eq);
+        _
+    }
+
     logic fn trace(x: Nat) -> List<Nat> {
         List::Cons(x, List::Nil)
     }
@@ -256,6 +408,13 @@ impl Hash for u32 {
 }
 
 impl Hash for usize {
+    logic fn same_trace(a: ModelOf<Self>, b: ModelOf<Self>, eq: @(a == b)) -> @(
+        Self::trace(a) === Self::trace(b)
+    ) {
+        let e = <ModelOf<Self> as ExactEquiv>::exact(a, b, eq);
+        _
+    }
+
     logic fn trace(x: Nat) -> List<Nat> {
         List::Cons(x, List::Nil)
     }
@@ -268,6 +427,13 @@ impl Hash for usize {
 }
 
 impl Hash for u128 {
+    logic fn same_trace(a: ModelOf<Self>, b: ModelOf<Self>, eq: @(a == b)) -> @(
+        Self::trace(a) === Self::trace(b)
+    ) {
+        let e = <ModelOf<Self> as ExactEquiv>::exact(a, b, eq);
+        _
+    }
+
     logic fn trace(x: Nat) -> List<Nat> {
         List::Cons(x / 18446744073709551616, List::Cons(x % 18446744073709551616, List::Nil))
     }
@@ -288,3 +454,94 @@ impl Hash for u128 {
 
 #[cfg(test)]
 mod tests;
+
+logic fn feed_end<H: ?Discard + Hasher>(s: ModelOf<H>, xs: List<Nat>, h: @(length(xs) === 0)) -> @(
+    feed<H>(s, xs) === s
+) {
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| g.open(names!(feed)).check(),
+        List::Cons(x, rest) => {
+            let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+            unreachable(_)
+        },
+    }
+}
+
+logic fn advance<H: ?Discard + Hasher>(
+    a: ModelOf<H>,
+    b: ModelOf<H>,
+    done: ModelOf<H>,
+    x: Nat,
+    xs: List<Nat>,
+    ys: List<Nat>,
+    h: @(feed<H>(a, xs) === done),
+    split: @(xs === List::Cons(x, ys)),
+    step: @(b === H::step(a, x)),
+) -> @(feed<H>(b, ys) === done) {
+    let l = congr(split, |v: List<Nat>| feed<H>(a, v));
+    let r = congr(step, |s: ModelOf<H>| feed<H>(s, ys));
+    trans(r, trans(sym(feed_cons<H>(a, x, ys)), trans(sym(l), h)))
+}
+
+// Feed each item starting where its predecessor left off.
+pub logic fn items<T: ?Discard + Hash, H: Hasher>(s: ModelOf<H>, xs: List<ModelOf<T>>) -> ModelOf<
+    H,
+> {
+    match xs {
+        List::Nil => s,
+        List::Cons(x, rest) => items<T, H>(feed<H>(s, T::trace(x)), rest),
+    }
+}
+
+logic fn items_cons<T: ?Discard + Hash, H: Hasher>(
+    s: ModelOf<H>,
+    x: ModelOf<T>,
+    xs: List<ModelOf<T>>,
+) -> @(items<T, H>(s, List::Cons(x, xs)) === items<T, H>(feed<H>(s, T::trace(x)), xs)) {
+    prove!(_) by |g: Goal| g.open(names!(items)).check()
+}
+
+logic fn items_end<T: ?Discard + Hash, H: Hasher>(
+    s: ModelOf<H>,
+    xs: List<ModelOf<T>>,
+    h: @(length(xs) === 0),
+) -> @(items<T, H>(s, xs) === s) {
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| g.open(names!(items)).check(),
+        List::Cons(x, rest) => {
+            let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+            unreachable(_)
+        },
+    }
+}
+
+logic fn advance_item<T: ?Discard + Hash, H: Hasher>(
+    a: ModelOf<H>,
+    b: ModelOf<H>,
+    done: ModelOf<H>,
+    x: ModelOf<T>,
+    xs: List<ModelOf<T>>,
+    ys: List<ModelOf<T>>,
+    h: @(items<T, H>(a, xs) === done),
+    split: @(xs === List::Cons(x, ys)),
+    step: @(b === feed<H>(a, T::trace(x))),
+) -> @(items<T, H>(b, ys) === done) {
+    let l = congr(split, |v: List<ModelOf<T>>| items<T, H>(a, v));
+    let r = congr(step, |s: ModelOf<H>| items<T, H>(s, ys));
+    trans(r, trans(sym(items_cons<T, H>(a, x, ys)), trans(sym(l), h)))
+}
+
+impl DefaultBuilder {
+    pub fn hash_one<T: Hash>(&self, value: T) -> (r: u64)
+        gives(
+            @(
+                r
+                    === DefaultHasher::digest(
+                        feed<DefaultHasher>(Self::initial(self), T::trace(value)),
+                    )
+            ),
+        )
+    {
+        hash_one<DefaultHasher, Self, T>(&self, value)
+    }
+}

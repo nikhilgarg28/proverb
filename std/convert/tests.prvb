@@ -1,20 +1,23 @@
+use std::ops::Truncate;
 use std::convert::{From, Into, TryFrom, TryInto, AsRef, AsMut};
 use std::test::{TestResult, expect};
 
 #[test]
 fn integer_range() -> TestResult {
     let a: u32 = 12u8.into();
-    let b: Result<u8, std::convert::TryFromIntError> = 256u32.try_into();
-    expect(a == 12 && u32::from(1u8) == 1 && u8::try_from(255u32).unwrap_or(0) == 255 && b.is_err())
+    let b: Option<u8> = 256u32.try_into();
+    expect(
+        a == 12 && u32::from(1u8) == 1 && u8::try_from(255u32).unwrap_or(0) == 255 && b.is_none(),
+    )
 }
 
 #[test]
 fn signed_bounds() -> TestResult {
     expect(
-        i8::try_from(-129i16).is_err() && i8::try_from(-128i16).unwrap_or(0) == -128
+        i8::try_from(-129i16).is_none() && i8::try_from(-128i16).unwrap_or(0) == -128
             && i8::try_from(127u32).unwrap_or(0) == 127
-            && i8::try_from(128u32).is_err()
-            && u8::try_from(-1i32).is_err()
+            && i8::try_from(128u32).is_none()
+            && u8::try_from(-1i32).is_none()
             && u8::try_from(0i32).unwrap_or(1) == 0,
     )
 }
@@ -25,8 +28,8 @@ fn wide_and_identity() -> TestResult {
     let x = std::convert::try_into<i128, u8>(n);
     expect(
         x.unwrap_or(0) == 42 && std::convert::identity(13u32) == 13 && u128::from(7u128) == 7
-            && u32::try_from(1u8).is_ok()
-            && u16::try_from(65536usize).is_err(),
+            && u32::try_from(1u8).is_some()
+            && u16::try_from(65536usize).is_none(),
     )
 }
 
@@ -39,4 +42,24 @@ fn array_views_share_storage() -> TestResult {
     }
     let s = &AsRef<[u32]>::as_ref(&a);
     expect(s.len() == 2 && a[0] == 2 && a[1] == 1)
+}
+
+fn small(x: u32) -> (r: u8) needs(@(x <= 255)) gives(@(r === x)) {
+    u8::narrow<std::ops::Proved>(x)
+}
+
+#[test]
+fn narrow_and_truncate() -> TestResult {
+    expect(small(255) == 255 && u8::truncate(256u32) == 0 && u8::try_from(256u32).is_none())
+}
+
+#[test]
+fn size_pairs() -> TestResult {
+    expect(
+        usize::try_from(-1i32).is_none()
+            && isize::try_from(2147483647u64).unwrap_or(0) == 2147483647
+            && u128::try_from(17isize).unwrap_or(0) == 17
+            && i32::try_from(2147483648usize).is_none()
+            && usize::try_from(18446744073709551616u128).is_none(),
+    )
 }

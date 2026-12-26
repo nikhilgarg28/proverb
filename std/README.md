@@ -11,7 +11,8 @@ blocked APIs and the recommended next modules.
 
 Declare a single-file module in [lib.prvb](lib.prvb) and put its contents
 in `std/<module>.prvb`. `cargo xtask std` writes the explicit integer
-pairs in [convert/int.prvb](convert/int.prvb).
+pairs in [convert/int.prvb](convert/int.prvb). The compiler specializes
+that file for 32-bit targets only when its source matches the shipped copy.
 The generator keeps `prim.template` and
 `range.template` beside their generated files. The two blocks of
 `std::iter`, `std::ascii` and `std::num` share a directory each and have
