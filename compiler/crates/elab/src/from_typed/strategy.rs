@@ -493,7 +493,7 @@ impl Host<'_, '_> {
     /// `t` in the context `l`, as the kernel writes it: a variable counts
     /// those of `l` after it, and one of the type parameters all of `l`.
     fn lowered(&mut self, l: &[(String, c::LogicalTy)], t: Tm) -> R<Term> {
-        let l = [self.logic.outer.as_slice(), l].concat();
+        let l = [&*self.logic.outer, l].concat();
         let lowered = self.logic.k.lowered_in(self.logic.st, &l, t);
         lowered.map_err(|_| Stop::Broken("a strategy of this form"))
     }
