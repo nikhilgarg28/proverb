@@ -1,0 +1,18 @@
+{
+  "question": "Is an instance to which the type's `Drop` does not apply linear, even if all its fields are `Discard`?",
+  "spec": [
+    "values.drop.discard",
+    "values.drop.param"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\npub struct Ticket { id: u32 }\npub struct Socket<T: ?Discard> { fd: i32, peer: Ptr<T> }\nimpl<T: ?Discard + Drop<Gives = ()>> Drop for Socket<T> {\n    type Needs = Globals;\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\npub fn lose(s: Socket<Ticket>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot be discarded"
+  }
+}
