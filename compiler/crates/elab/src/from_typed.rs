@@ -6323,7 +6323,7 @@ fn fill_sig(
     match &sig.ret {
         c::FnResult::Owned { ty } => l.push((sig.result.clone(), k.snap(st, ty))),
         // Returned places have the value they are lent with and a final one.
-        c::FnResult::Places { components } => {
+        c::FnResult::Places { components, value } => {
             let ty = match components.as_slice() {
                 [(_, ty)] => ty.clone(),
                 _ => c::Ty::tuple(components.iter().map(|(_, ty)| ty.clone()).collect()),
@@ -6331,6 +6331,9 @@ fn fill_sig(
             let snap = k.snap(st, &ty);
             l.push((sig.result.clone(), snap.clone()));
             l.push((c::kernel::final_name(&sig.result), snap));
+            if let Some(ty) = value {
+                l.push((c::kernel::value_name(&sig.result), k.snap(st, ty)));
+            }
         }
     }
     for (x, (m, ty)) in &sig.params {
