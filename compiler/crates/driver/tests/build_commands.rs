@@ -12014,6 +12014,120 @@ fn main() -> u32 {
     }
 }
 
+/// The low part of a register and an address as inputs of instructions
+/// (`core.asm.part`, `core.asm.addr`), and a register that an instruction
+/// names by its smaller name (`asm.instr.text`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_computes_with_parts_of_registers_and_addresses() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{lea, mov32, mov32_mem, mov8, mov8_mem, movzx8, add32, setb, cmp, shl_cl};
+fn half(x: u64) -> (r: u32)
+    gives(@(r === x % 4294967296))
+{
+    asm x86_64 [rcx = x] {
+        mov32(&mut rax, rcx.u32());
+        rax.u32()
+    }
+}
+fn same(x: u64) -> (r: u64)
+    needs(@(x < 4294967296))
+    gives(@(r === x))
+{
+    asm x86_64 [r9 = x] {
+        mov32(&mut rax, r9);
+        rax.get()
+    }
+}
+fn own(x: u64) -> (r: u64)
+    gives(@(r === x % 4294967296))
+{
+    asm x86_64 [r10 = x] {
+        mov32(&mut r10, r10.u32());
+        r10.get()
+    }
+}
+fn sum(a: u64, b: u64) -> (r: u64)
+    needs(@(a + b * 4 + 8 < 18446744073709551616))
+    gives(@(r === a + b * 4 + 8))
+{
+    asm x86_64 [rdi = a, rcx = b] {
+        lea(&mut rax, rdi.index(rcx, 4).at(8));
+        rax.get()
+    }
+}
+fn wraps() -> (r: u64)
+    gives(@(r === 0))
+{
+    asm x86_64 [rax = 4294967295] {
+        add32(&mut rax, 1);
+        rax.get()
+    }
+}
+fn below(a: u64, b: u64) -> (r: u8)
+{
+    asm x86_64 [rsi = a, r11 = b] {
+        cmp(rsi, r11);
+        setb(&mut r8);
+        r8.u8()
+    }
+}
+fn bytes(x: u64) -> (r: u64) {
+    asm x86_64 [rdi = x, rsi = 258] {
+        mov8(&mut rdi, rsi.u8());
+        movzx8(&mut rdx, rdi.u8());
+        lea(&mut rax, rdi.index(rdx, 1).at(-2));
+        lea(&mut rax, rax);
+        rax.get()
+    }
+}
+fn stored(x: u64) -> (r: u32) {
+    let mut w: u32 = 0;
+    let mut b: u8 = 0;
+    asm x86_64 [rdi = x] {
+        mov32_mem(&mut w, rdi.u32());
+        mov8_mem(&mut b, rdi.u8());
+        mov32(&mut rax, w);
+        add32(&mut rax, 1);
+        mov32_mem(&mut w, rax);
+        movzx8(&mut rax, b);
+    }
+    w
+}
+fn shifted(x: u64, n: u32) -> (r: u64, m: u32)
+    gives(@(m === n))
+{
+    asm x86_64 [rax = x, rcx = n as u64] {
+        shl_cl(&mut rax);
+        (rax.get(), rcx.u32())
+    }
+}
+fn main() -> u32 {
+    if half(4294967303) != 7 { return 1; }
+    if same(9) != 9 { return 2; }
+    if own(4294967303) != 7 { return 3; }
+    if sum(100, 3) != 120 { return 4; }
+    if wraps() != 0 { return 5; }
+    if below(1, 2) != 1 { return 6; }
+    if below(2, 1) != 0 { return 7; }
+    if bytes(1024) != 1026 { return 8; }
+    if stored(4294967303) != 8 { return 9; }
+    let (r, m) = shifted(5, 3);
+    if r != 40 { return 10; }
+    if m != 3 { return 11; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let backend = format!("--backend={backend}");
+        let out = w.run(&["run", "main.prvb", &backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+}
+
 /// A block may stand in a branch and in a loop, whose other path or next turn
 /// has none of its registers. A variable that only one way into a label writes
 /// has no value there. A part of a variable of a generic type is at another

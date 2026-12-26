@@ -5,6 +5,7 @@ use super::{Emit, R, Unsupported, unsupported};
 use crate::asm_flow::{Flow, Step};
 use crate::check::asm::register_variant;
 use crate::check::asm_jump::{label_needs, label_parameter};
+use crate::check::asm_memory::Operand;
 use crate::check::{exprs, first_expr};
 use crate::items::{FnSig, Sigs};
 use crate::ty::{IntTy, Kind, Ty};
@@ -173,6 +174,10 @@ impl<'a> Emit<'a> {
             let ty = self.ty(a, formal)?;
             let kind = t::ExprKind::Sum(Box::new(address));
             return Ok(Some(self.node_expr(a, ty, kind)));
+        }
+        // `rdi.mem(&x)` calls a method of a register too, and reads memory
+        if Operand::of(a, self.text).is_some() {
+            return Ok(None);
         }
         // a register alone gives all of its number, and a read some bits
         let alone = a.kind() == K::PathExpr;

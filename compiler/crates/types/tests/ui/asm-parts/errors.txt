@@ -1,0 +1,44 @@
+error[P0200]: expected `u32`, found `u8`
+  --> app/main.prvb:17:25
+   |
+17 |         mov32(&mut rax, rcx.u8());
+   |                         ^^^^^^^^ this is `u8`
+help: write `rcx.u32()`
+
+error[P0200]: expected `u64`, found `u32`
+  --> app/main.prvb:18:23
+   |
+18 |         mov(&mut rax, rcx.u32());
+   |                       ^^^^^^^^^ this is `u32`
+help: write `rcx`, the whole register
+
+error[P0200]: expected `u8`, found `u16`
+  --> app/main.prvb:19:24
+   |
+19 |         mov8(&mut rax, rcx.u16());
+   |                        ^^^^^^^^^ this is `u16`
+help: write `rcx.u8()`
+
+error[P0299]: `lea` takes an address, and reads no memory
+  --> app/main.prvb:29:23
+   |
+29 |         lea(&mut rax, rdi.mem(&xs[0]));
+   |                       ^^^^^^^^^^^^^^^ memory
+help: leave out `.mem(..)`
+
+error[P0299]: an index counts in steps of 1, 2, 4 or 8 bytes, not `3`
+  --> app/main.prvb:30:38
+   |
+30 |         lea(&mut rax, rdi.index(rcx, 3));
+   |                                      ^ no part of an address
+
+error[P0200]: expected `Address`, found `{integer}`
+   --> app/main.prvb:31:23
+    |
+ 31 |         lea(&mut rax, 8);
+    |                       ^ this is `{integer}`
+   ::: foundation/arch/x86_64.prvb:229:39
+    |
+229 | fn lea<D: General>(d: &mut Gpr<D>, a: Address)
+    |                                       ------- the parameter `a` is `Address`
+

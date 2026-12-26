@@ -8,8 +8,8 @@
 ## Goal
 
 Blocks with general registers, labels and jumps run from source, with proofs, through every
-backend. Of the 102 examples in `litmus-packages/asm-code` that are to be accepted, 43 are. Most
-others need what is not built: parts of registers as inputs, vectors, aliases of registers,
+backend. Of the 102 examples in `litmus-packages/asm-code` that are to be accepted, 48 are. Most
+others need what is not built: vectors, aliases of registers,
 `flags` in source, `if cfg!`, label tables and more instructions. This issue is about what is built
 and falls short of a rule or an example.
 
@@ -62,10 +62,13 @@ and falls short of a rule or an example.
      is refused with P0200.
    - Cranelift builds refuse a block that names a variable and also reaches it by its address, with
      P0901. They copy a named variable into the block, so the two would not be one place.
-9. **Parts of registers** (`asm.reg.read`). `u32()`, `u16()`, `u8()` and `usize()` read a register where
-   its value leaves a block, and the first three also in logical code. As an input of an instruction the
-   core has no form for them (`core.asm.code`), so there is no `mov32` yet. Reads as a signed number, a
-   `bool` or a `char` are not built.
+9. **Parts of registers and addresses as inputs** (`asm.reg.read`, `core.asm.part`, `core.asm.addr`, the
+   build of RFC 0153). `u32()`, `u16()`, `u8()` and `usize()` read a register where its value leaves a
+   block, and as an input of an instruction; the first three also in logical code. `lea` takes an address.
+   - Reads as a signed number, a `bool` or a `char` are not built, and neither are operands in memory of
+     those types, of a `usize` or of a pointer.
+   - `movzx8` and the other instructions without a form for a constant accept one, and the assembler
+     refuses the line. That goes with `operand!`, as in 1.
 
 ## Verification
 
@@ -95,3 +98,7 @@ Loads and stores through an address run in every backend. What is missing is in 
 
 ### 2026-12-26, parts of registers
 A block gives the low part of a register. `zero` and `neg` are declared. What is missing is in 9.
+
+### 2026-12-26, parts and addresses as inputs
+`mov32(&mut rax, rcx.u32())` and `lea(&mut rax, rdi.index(rcx, 8).at(16))` run in every backend. What is
+missing is in 9.

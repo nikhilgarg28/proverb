@@ -3826,6 +3826,13 @@ partial def asmMemory (t : Ty) : B (Option Ty) := do
   if tf.standard && tf.src.dirs == ["arch"] && adt.name == "Mem" then return args.head?
   return none
 
+/-- Whether an instruction's parameter takes an address as a number
+(`core.asm.addr`). -/
+partial def takesAddress (t : Ty) : B Bool := do
+  let some (adt, _) ← adtOf t | return false
+  let tf := (← read).w.files[adt.file]!
+  return tf.standard && tf.src.dirs == ["arch"] && adt.name == "Address"
+
 partial def namesRegister (n : Nat) : B Bool := do
   let f ← file
   if f.kind n != "PathExpr" then return false
@@ -3978,6 +3985,11 @@ partial def memoryArgument (g : Nat) (m : Mode) (exp : Option Ty)
   let (base, steps, lent) := operand
   if f.kind g == "RefExpr" then report "P0299" g
   let formal := exp.getD .unknown
+  if ← takesAddress formal then
+    addressOf base steps formal
+    let call := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
+    if (← methodName call) == "mem" then report "P0299" g
+    return formal
   let memory ← asmMemory formal
   if m != .val && memory.isNone then
     report "P0200" g
@@ -4915,6 +4927,11 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
     if ← namesRegister g then
       let register ← expr g none
       let held := (← registerHolds register).getD .error
+      -- its whole number, as a smaller integer or as an address
+      let whole := match ← shallow t with
+        | .int name => ["u8", "u16", "u32", "usize"].contains name
+        | _ => false
+      if held == .int "u64" && (whole || (← takesAddress t)) then return t
       expect g held (some t)
       return held
     let operands := ["PathExpr", "Lit", "FieldExpr", "IndexExpr", "RefExpr", "LabelExpr"]

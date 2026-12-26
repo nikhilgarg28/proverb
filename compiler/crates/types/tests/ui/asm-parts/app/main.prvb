@@ -1,0 +1,36 @@
+use foundation::arch::x86_64::{lea, mov, mov8, mov32};
+
+fn parts(x: u64, i: u64) -> u64 {
+    asm x86_64 [rcx = x, rdi = i] {
+        mov32(&mut rax, rcx.u32());
+        mov32(&mut rax, rcx);
+        mov8(&mut rax, 7);
+        lea(&mut rax, rdi);
+        lea(&mut rax, rdi.index(rcx, 8).at(16));
+        rax.get()
+    }
+}
+
+// a part of another size
+fn sizes(x: u64) -> u64 {
+    asm x86_64 [rcx = x] {
+        mov32(&mut rax, rcx.u8());
+        mov(&mut rax, rcx.u32());
+        mov8(&mut rax, rcx.u16());
+        rax.get()
+    }
+}
+
+// `lea` computes an address, and reads nothing there
+fn addresses(xs: &[u64], x: u64) -> u64
+    needs(@(0 < xs.len()))
+{
+    asm x86_64 [rdi = xs.ptr(), rcx = x] {
+        lea(&mut rax, rdi.mem(&xs[0]));
+        lea(&mut rax, rdi.index(rcx, 3));
+        lea(&mut rax, 8);
+        rax.get()
+    }
+}
+
+fn main() {}

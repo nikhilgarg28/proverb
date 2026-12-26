@@ -120,9 +120,9 @@ error[P0200]: expected `Label`, found `{integer}`
     |
 149 |     asm x86_64 { jmp(1); }
     |                      ^ this is `{integer}`
-   ::: foundation/arch/x86_64.prvb:486:12
+   ::: foundation/arch/x86_64.prvb:581:12
     |
-486 | fn jmp(to: Label) -> !;
+581 | fn jmp(to: Label) -> !;
     |            ----- the parameter `to` is `Label`
 
 error[P0200]: expected `u64`, found `Label`
@@ -130,9 +130,9 @@ error[P0200]: expected `u64`, found `Label`
     |
 154 |         mov(&mut rax, 'end);
     |                       ^^^^ this is `Label`
-   ::: foundation/arch/x86_64.prvb:192:39
+   ::: foundation/arch/x86_64.prvb:193:39
     |
-192 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
+193 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
     |                                       --- the parameter `s` is `u64`
 
 error[P0299]: only an instruction takes a `Label`
