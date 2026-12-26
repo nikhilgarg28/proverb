@@ -136,7 +136,16 @@ r[elab.join]
 At a merge after an `if` or `match`, each place written in some branch is
 listed in the join point, and each kept binding assigned in some branch is
 a logical parameter. A fact known in only one branch is not available
-after the merge unless it is passed.
+after the merge unless it is passed. A loop lists in the same way each
+place that its body writes.
+
+A write to a field lists that field and not the local it is part of: `x.f`
+for a write to `x.f`, to an element of `x.f` or to the payload of its
+variant. A field below another listed one is not listed itself. The local
+`x` is listed where a branch writes all of it, where it is not whole at the
+statement, and where the type of a sibling mentions a field on the way to
+the one written. So a field that no branch writes keeps its value and what
+is known of it.
 
 A plain local that is available on only some paths is merged as
 unavailable under `values.open.join`; it is not given a whole content

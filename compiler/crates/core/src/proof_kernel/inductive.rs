@@ -226,6 +226,9 @@ impl Kernel {
                 self.mentions(m, a) || self.mentions(m, b)
             }
             Node::Let(a, b, c) => self.mentions(m, a) || self.mentions(m, b) || self.mentions(m, c),
+            Node::Local(_, ty, value) => {
+                self.mentions(m, ty) || value.is_some_and(|v| self.mentions(m, v))
+            }
             Node::Sort(_) | Node::Bound(_) | Node::Nat(_) => false,
         };
         m.known.insert(t, found);
@@ -412,12 +415,7 @@ impl Kernel {
     /// Eta for structures: whether `a`, reduced, and `b` are equal because
     /// `a` is the constructor at the fields of `b`, or the structure has no
     /// fields; none where `a` is no such value.
-    pub(super) fn structure_eta(
-        &mut self,
-        context: &mut Context,
-        a: Id,
-        b: Id,
-    ) -> Result<Option<bool>> {
+    pub(super) fn structure_eta(&mut self, a: Id, b: Id) -> Result<Option<bool>> {
         let (head, args) = self.spine(a);
         let Node::Constant(c, _) = self.node(head) else {
             return Ok(None);
@@ -430,12 +428,12 @@ impl Kernel {
         if !s.is_structure() || args.len() != n + s.ctors[0].fields.len() {
             return Ok(None);
         }
-        let (at, bt) = (self.known_type(context, a)?, self.known_type(context, b)?);
-        if !self.equal(context, at, bt)? {
+        let (at, bt) = (self.known_type(a)?, self.known_type(b)?);
+        if !self.equal(at, bt)? {
             return Ok(Some(false));
         }
         for (x, y) in (args[n..].iter()).zip(self.projections(&t, &args[..n], b)) {
-            if !self.equal(context, *x, y)? {
+            if !self.equal(*x, y)? {
                 return Ok(Some(false));
             }
         }
@@ -449,12 +447,7 @@ impl Kernel {
     }
 
     /// The projection `name` at a structure's constructor is that field.
-    pub(super) fn reduce_projection(
-        &mut self,
-        context: &mut Context,
-        name: &str,
-        args: &[Id],
-    ) -> Result<Option<Id>> {
+    pub(super) fn reduce_projection(&mut self, name: &str, args: &[Id]) -> Result<Option<Id>> {
         let Some((t, i)) = self.projection_of(name) else {
             return Ok(None);
         };
@@ -464,7 +457,7 @@ impl Kernel {
         let Some(&value) = args.get(n) else {
             return Ok(None);
         };
-        let value = self.whnf(context, value)?;
+        let value = self.whnf(value)?;
         let (head, fields) = self.spine(value);
         let made = matches!(self.node(head), Node::Constant(c, _) if *c == ctor);
         if !made || fields.len() != count {
@@ -557,7 +550,7 @@ impl Kernel {
             }
         }
         let ty = self.input_shared(&i.r#type)?;
-        self.sort_of(&mut Context::default(), ty)?;
+        self.sort_of(ty)?;
         let Some((param_types, sort)) = self.telescope(ty, i.params) else {
             return Err("an inductive type has fewer parameters than it declares".into());
         };
@@ -631,7 +624,7 @@ impl Kernel {
         let mut own = vec![];
         for c in &i.ctors {
             let ty = self.input_shared(&c.r#type)?;
-            self.sort_of(&mut Context::default(), ty)?;
+            self.sort_of(ty)?;
             let Some((ps, rest)) = self.telescope(ty, n) else {
                 return Err(format!(
                     "the constructor {} does not take the parameters",
@@ -653,11 +646,13 @@ impl Kernel {
             // Each field's universe.
             let mut context = Context::default();
             for p in param_types {
-                self.bind(&mut context, *p);
+                let p = self.open(&context, *p)?;
+                self.bind(&mut context, p, None)?;
             }
             for &f in &fields {
+                let ty = self.open(&context, f)?;
                 // a proposition may quantify over anything
-                if self.sort_of(&mut context, f)? > level && prop.is_none() {
+                if self.sort_of(ty)? > level && prop.is_none() {
                     return Err(format!(
                         "a field of {} exceeds its declared universe",
                         c.name
@@ -668,7 +663,7 @@ impl Kernel {
                 if level == 2 && self.mentions(&mut m, f) {
                     return Err("recursive large records are unsupported".into());
                 }
-                self.bind(&mut context, f);
+                self.bind(&mut context, ty, None)?;
             }
             own.push((c.name.clone(), fields, at));
         }
@@ -1035,7 +1030,6 @@ impl Kernel {
     /// declared proposition's recursor makes a proof, and is left as it is.
     pub(super) fn reduce_recursor(
         &mut self,
-        context: &mut Context,
         head: Id,
         name: &str,
         args: &[Id],
@@ -1055,7 +1049,7 @@ impl Kernel {
         if args.len() <= major_at {
             return Ok(None);
         }
-        let major = self.whnf(context, args[major_at])?;
+        let major = self.whnf(args[major_at])?;
         let (ctor, fields) = self.spine(major);
         let known = |k: &Self, c: Id| matches!(k.node(c), Node::Constant(c, _) if k.ctor_of.contains_key(&*c));
         if a.is_structure() && !self.preserve_definitions && !known(self, ctor) {
@@ -1130,7 +1124,7 @@ impl Kernel {
                 if !matches!(self.node(f), Node::Pi(..)) {
                     // that of a pair's second component is a function at
                     // the first
-                    f = self.whnf(context, f)?;
+                    f = self.whnf(f)?;
                 }
                 for _ in 0..ar {
                     let Node::Pi(d, b) = self.node(f) else {
@@ -1139,11 +1133,9 @@ impl Kernel {
                     domains.push(d);
                     f = b;
                 }
-                let mut xs = vec![];
-                for x in fixed {
-                    xs.push(self.shift(*x, ar, 0)?);
-                }
-                let mut applied = self.shift(field, ar, 0)?;
+                // none of these names a binder, so they are the same below
+                let mut xs = fixed.to_vec();
+                let mut applied = field;
                 for i in 0..ar {
                     let v = self.intern(Node::Bound(ar - 1 - i));
                     applied = self.app(applied, v);
