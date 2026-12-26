@@ -13,8 +13,8 @@ use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
-    AnyBinder, Bound, FnResult, FnSig, Form, Len, LogicalTy, Mode, Program, Shape, Stmt, Tm, Ty, TyParam,
-    any_binder, any_binder_depth, any_binder_in, any_logical,
+    AnyBinder, Bound, FnResult, FnSig, Form, Len, LogicalTy, Mode, Program, Shape, Stmt, Tm, Ty,
+    TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
 };
 use crate::proof_kernel::{Definition, Term};
 use proverb_store::terms::{Store, Sym};
@@ -216,7 +216,10 @@ fn form_key(st: &Store, f: &Form) -> String {
         Form::Model { ty } => format!("(model {})", ty_key(st, ty)),
         Form::Itself { ty } => format!("(self {})", ty_key(st, ty)),
         Form::Parts { forms } => {
-            let forms: String = forms.iter().map(|f| format!(" {}", form_key(st, f))).collect();
+            let forms: String = forms
+                .iter()
+                .map(|f| format!(" {}", form_key(st, f)))
+                .collect();
             format!("(parts{forms})")
         }
     }

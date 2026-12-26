@@ -21,7 +21,7 @@ pub trait Declarations {
     /// `t` with its associated types resolved where they are known.
     fn normal(&self, st: &mut Store, t: &Ty) -> Ty;
     /// The form `f` with what `Snap` and `ModelOf` do at known types done
-    /// ([`super::kernel::Impls::norm_form`]).
+    /// ([`super::form::normal`]).
     fn normal_form(&self, st: &mut Store, f: &Form) -> Form;
     /// The type variable that the associated type `t` of a type parameter is
     /// ([`super::kernel::assoc_name`]).
@@ -311,22 +311,20 @@ impl<D: Declarations> Walk<'_, D> {
     /// The exact type of a form that [`Declarations::normal_form`] gives
     /// (`core.type.logical`).
     fn form(&mut self, around: &Around, f: &Form) -> Tm {
-        let (n, x, t) = match f {
+        if let Some(of) = form_variable(self.d, self.st, f) {
+            return apps(self.st, of, [around.holds]);
+        }
+        let (n, t) = match f {
             Form::Plain => return self.name(0),
             Form::Parts { forms } => {
                 let is: Vec<Tm> = forms.iter().map(|f| self.form(around, f)).collect();
                 let head = self.name(4);
                 return self.apply(head, is);
             }
-            Form::Snap { ty } => (1, ExactAs::Snap, ty),
-            Form::Model { ty } => (2, ExactAs::Model, ty),
-            Form::Itself { ty } => (3, ExactAs::Argument, ty),
+            Form::Snap { ty } => (1, ty),
+            Form::Model { ty } => (2, ty),
+            Form::Itself { ty } => (3, ty),
         };
-        // at a type that is not known yet it is a variable
-        if let Some((a, indices)) = variable(self.d, self.st, t) {
-            let of = mk::var(self.st, &x.name(&a));
-            return apps(self.st, of, indices.iter().copied().chain([around.holds]));
-        }
         let (head, of) = (self.name(n), self.of(around, t));
         self.apply(head, [of])
     }
@@ -451,6 +449,20 @@ fn variable<'t>(d: &impl Declarations, st: &mut Store, t: &'t Ty) -> Option<(Str
     }
 }
 
+/// The variable that the exact type of the form `f` is where the type in it is
+/// not known yet, a function as [`exact_of`]'s is.
+fn form_variable(d: &impl Declarations, st: &mut Store, f: &Form) -> Option<Tm> {
+    let (x, t) = match f {
+        Form::Plain | Form::Parts { .. } => return None,
+        Form::Snap { ty } => (ExactAs::Snap, ty),
+        Form::Model { ty } => (ExactAs::Model, ty),
+        Form::Itself { ty } => (ExactAs::Argument, ty),
+    };
+    let (a, indices) = variable(d, st, t)?;
+    let of = mk::var(st, &x.name(&a));
+    Some(apps(st, of, indices.iter().copied()))
+}
+
 /// The exact type of `t`, a function of the type that holds the parts of the
 /// tuple types around it, of which `t` mentions none (`Kernel.exactTerm`).
 /// `unnamed` stands for that of an associated type of another, which no
@@ -470,13 +482,29 @@ pub fn exact_of(d: &impl Declarations, st: &mut Store, t: &Ty, unnamed: Option<T
 
 /// The exact type of the form `f`, as [`exact_of`] gives a type's
 /// (`core.type.logical`, `Kernel.exactForm`).
-pub fn exact_form(d: &impl Declarations, st: &mut Store, f: &Form) -> Tm {
+fn exact_form(d: &impl Declarations, st: &mut Store, f: &Form) -> Tm {
     let f = &d.normal_form(st, f);
+    // as in [`exact_of`]: a variable is that function itself
+    if let Some(x) = form_variable(d, st, f) {
+        return x;
+    }
     let around = Around::of(mk::var(st, OUTER));
     let unnamed = None;
     let of = Walk { d, st, unnamed }.form(&around, f);
     let types = mk::sort(st, 1);
     lam_name(st, OUTER, types, of)
+}
+
+/// The exact type that `x` says, at the type `t` (`Kernel.exactTerms`).
+pub fn exact_as(d: &impl Declarations, st: &mut Store, x: ExactAs, t: &Ty) -> Tm {
+    let ty = Box::new(t.clone());
+    let form = match x {
+        ExactAs::Itself => return exact_of(d, st, t, None),
+        ExactAs::Snap => Form::Snap { ty },
+        ExactAs::Model => Form::Model { ty },
+        ExactAs::Argument => Form::Itself { ty },
+    };
+    exact_form(d, st, &form)
 }
 
 /// Whether nothing in `t` can keep it from having an exact type, by its form

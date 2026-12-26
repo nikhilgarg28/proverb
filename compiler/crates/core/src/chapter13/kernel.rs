@@ -18,8 +18,8 @@ use super::lower::{Memo, Scope, TypeDecls, changes_meaning, lower_id, lower_ty_i
 use super::snaps::SnapDecl;
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
-    Bound, Callee, Const, EnumDecl, Ev, Form, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm,
-    Ty, TyParam, exactly,
+    Bound, Callee, Const, EnumDecl, Ev, Form, Integer, Len, LogicalTy, Program, Shape, StructDecl,
+    Tm, Ty, TyParam, exactly, form,
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{
@@ -39,7 +39,7 @@ impl super::exact::Declarations for Kernel<'_> {
     }
 
     fn normal_form(&self, st: &mut Store, f: &Form) -> Form {
-        self.impls().norm_form(st, f, &[])
+        form::normal(&self.impls(), st, f, &[])
     }
 
     fn assoc_var(&self, st: &mut Store, t: &Ty) -> Option<String> {
@@ -1670,7 +1670,7 @@ pub fn exact_name(a: &str) -> String {
 
 /// What an exact type is of, at a type `T` (`Kernel.exactNames`). At a type
 /// parameter each is a variable, since what the last three come to depends on
-/// what the parameter is ([`Impls::norm_form`]).
+/// what the parameter is ([`form::normal`]).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExactAs {
     /// Of `T`.
@@ -1862,7 +1862,7 @@ fn bound_indices(st: &mut Store, n: usize) -> Vec<Tm> {
 const FUEL: u32 = 64;
 
 /// No element of a tuple type names another.
-fn apart(st: &Store, elems: &[Ty], proofs: &[usize]) -> bool {
+pub(super) fn apart(st: &Store, elems: &[Ty], proofs: &[usize]) -> bool {
     proofs.is_empty() && !elems.iter().any(|t| t.names_element(st))
 }
 
@@ -4543,7 +4543,7 @@ impl<'p> Impls<'p, '_> {
             },
             Ty::Logical { ty, form } => Ty::Logical {
                 ty: ty.clone(),
-                form: self.norm_form(st, form, seen),
+                form: form::normal(self, st, form, seen),
             },
             Ty::Assoc {
                 r#trait,
@@ -4593,106 +4593,6 @@ impl<'p> Impls<'p, '_> {
         }
     }
 
-    /// The form of a type of the logic with everything done that `Snap` and
-    /// `ModelOf` do at a type that is known (`types.logical.snapshot`,
-    /// `types.logical.model.structural`): two types of the logic are one type
-    /// if they are one to proofs and their forms are one here
-    /// (`core.type.logical`, `Kernel.normForm`). `seen` also bounds how often
-    /// a struct's own model names another's.
-    pub(super) fn norm_form(&self, st: &mut Store, f: &Form, seen: &[Ty]) -> Form {
-        let ty = |t: Ty| Box::new(t);
-        let each = |st: &mut Store, ts: &[Ty], of: fn(Box<Ty>) -> Form| Form::Parts {
-            forms: (ts.iter())
-                .map(|t| self.norm_form(st, &of(ty(t.clone())), seen))
-                .collect(),
-        };
-        match f {
-            Form::Plain => Form::Plain,
-            Form::Parts { forms } => Form::Parts {
-                forms: (forms.iter())
-                    .map(|f| self.norm_form(st, f, seen))
-                    .collect(),
-            },
-            Form::Itself { ty: t } => match self.norm_in(st, t, seen) {
-                Ty::Logical { form, .. } => form,
-                Ty::Bool => Form::Plain,
-                Ty::Tuple { elems, proofs } if apart(st, &elems, &proofs) => {
-                    each(st, &elems, |ty| Form::Itself { ty })
-                }
-                t => Form::Itself { ty: ty(t) },
-            },
-            Form::Snap { ty: t } => match self.norm_in(st, t, seen) {
-                Ty::Logical { form, .. } => form,
-                Ty::Bool => Form::Plain,
-                // `usize` is the integer type of its width to proofs
-                Ty::Int { width, signed, .. } => {
-                    let size = false;
-                    Form::Snap {
-                        ty: ty(Ty::Int {
-                            width,
-                            signed,
-                            size,
-                        }),
-                    }
-                }
-                t => Form::Snap { ty: ty(t) },
-            },
-            Form::Model { ty: t } => match self.norm_in(st, t, seen) {
-                Ty::Logical { form, .. } => form,
-                Ty::Int { .. } | Ty::Char | Ty::Bool => Form::Plain,
-                t @ Ty::Ptr { .. } => Form::Itself { ty: ty(t) },
-                Ty::Tuple { elems, proofs } if apart(st, &elems, &proofs) => {
-                    each(st, &elems, |ty| Form::Model { ty })
-                }
-                Ty::Array { elem, .. } | Ty::Slice { elem } => {
-                    each(st, &[*elem], |ty| Form::Model { ty })
-                }
-                t => match self.own_form(st, &t) {
-                    Some(Form::Plain) => Form::Plain,
-                    Some(f) if seen.len() < 64 => {
-                        let seen: Vec<Ty> = seen.iter().cloned().chain([t]).collect();
-                        self.norm_form(st, &f, &seen)
-                    }
-                    _ => Form::Model { ty: ty(t) },
-                },
-            },
-        }
-    }
-
-    /// The form of the model that the struct `t` declares itself, none for
-    /// any other type.
-    fn own_form(&self, st: &mut Store, t: &Ty) -> Option<Form> {
-        let Ty::Named {
-            name,
-            args,
-            evidence,
-            ..
-        } = t
-        else {
-            return None;
-        };
-        let d = declared(&self.program.structs, name)?;
-        let form = &d.own.as_ref()?.form;
-        if *form == Form::Plain {
-            return Some(Form::Plain);
-        }
-        let k = self.shapes();
-        let types: Vec<(String, Ty)> = (d.type_params.iter().map(|a| a.name.clone()))
-            .zip(args.iter().cloned())
-            .collect();
-        let evs = evidence_for(&d.type_params, &evidence.0);
-        let params = &d.type_params;
-        let terms = k.type_terms(st, Walk::TOP, &types, params, Wanted::All, &evs);
-        let of = Ty::Logical {
-            ty: LogicalTy::None,
-            form: form.clone(),
-        };
-        match k.decl_ty_at(st, params, &types, &evs, &terms, &of) {
-            Ty::Logical { form, .. } => Some(form),
-            _ => None,
-        }
-    }
-
     /// The type a bound in scope on the type parameter `recv` fixes its
     /// associated type `I<args>::name` to, through the supertraits the
     /// bound brings (`Kernel.fixedBy`).
@@ -4728,6 +4628,44 @@ impl<'p> Impls<'p, '_> {
                 None
             }
         })
+    }
+}
+
+impl form::Types for Impls<'_, '_> {
+    fn normal(&self, st: &mut Store, t: &Ty, seen: &[Ty]) -> Ty {
+        self.norm_in(st, t, seen)
+    }
+
+    fn own_form(&self, st: &mut Store, t: &Ty) -> Option<Form> {
+        let Ty::Named {
+            name,
+            args,
+            evidence,
+            ..
+        } = t
+        else {
+            return None;
+        };
+        let d = declared(&self.program.structs, name)?;
+        let form = &d.own.as_ref()?.form;
+        if *form == Form::Plain {
+            return Some(Form::Plain);
+        }
+        let k = self.shapes();
+        let types: Vec<(String, Ty)> = (d.type_params.iter().map(|a| a.name.clone()))
+            .zip(args.iter().cloned())
+            .collect();
+        let evs = evidence_for(&d.type_params, &evidence.0);
+        let params = &d.type_params;
+        let terms = k.type_terms(st, Walk::TOP, &types, params, Wanted::All, &evs);
+        let of = Ty::Logical {
+            ty: LogicalTy::None,
+            form: form.clone(),
+        };
+        match k.decl_ty_at(st, params, &types, &evs, &terms, &of) {
+            Ty::Logical { form, .. } => Some(form),
+            _ => None,
+        }
     }
 }
 
@@ -5728,17 +5666,7 @@ impl<'p> Kernel<'p> {
 
     /// The exact type that `x` says, at `t` (`Kernel.exactTerms`).
     pub fn exact_as(&self, st: &mut Store, x: ExactAs, t: &Ty) -> Tm {
-        let ty = || Box::new(t.clone());
-        let form = match x {
-            ExactAs::Itself => None,
-            ExactAs::Snap => Some(Form::Snap { ty: ty() }),
-            ExactAs::Model => Some(Form::Model { ty: ty() }),
-            ExactAs::Argument => Some(Form::Itself { ty: ty() }),
-        };
-        let find = |st: &mut Store| match form {
-            None => super::exact::exact_of(self, st, t, None),
-            Some(form) => super::exact::exact_form(self, st, &form),
-        };
+        let find = |st: &mut Store| super::exact::exact_as(self, st, x, t);
         self.once(st, |k| &mut k.exacts, x, t, find)
     }
 

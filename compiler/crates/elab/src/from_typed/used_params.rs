@@ -1,7 +1,8 @@
 //! How much a logic fn uses of its run-time type parameters.
 //!
-//! Core gives a run-time type parameter `T` five variables: its snapshot
-//! type, its model type, its model function, its layout and its exact type. A
+//! Core gives a run-time type parameter `T` eight variables: its snapshot
+//! type, its model type, its model function, its layout, its exact type, and
+//! those of `Snap<T>`, `ModelOf<T>` and `T` as arguments (`k::ExactAs`). A
 //! logic fn takes those that it uses. `Ptr<T>::loc` is about an address and
 //! uses none, `layout_size<T>` uses the layout, and only what is about records
 //! in memory, as a `Box<T>` is, uses the exact type. So neither `@(ptr.loc() === a)` nor
@@ -17,6 +18,7 @@
 
 use super::visit::Visit;
 use super::{BTreeMap, BTreeSet, t};
+use proverb_core::chapter13::kernel::ExactAs;
 
 /// How much is used of a type parameter, each more than the one before.
 #[derive(
@@ -25,12 +27,23 @@ use super::{BTreeMap, BTreeSet, t};
 pub enum Used {
     Nothing,
     Layout,
-    /// All but its exact type.
+    /// All but its exact types.
     Values,
+    /// These and its own exact type.
+    Exact,
     All,
 }
 
 impl Used {
+    /// The exact types that it takes.
+    pub(super) fn exact(self) -> &'static [ExactAs] {
+        match self {
+            Used::All => &ExactAs::ALL,
+            Used::Exact => &[ExactAs::Itself],
+            _ => &[],
+        }
+    }
+
     /// Of `vars`, one for each of the variables of a type parameter
     /// (`logic::type_vars`), those that a logic fn that uses this much takes.
     pub(super) fn taken<T>(self, vars: impl IntoIterator<Item = T>) -> impl Iterator<Item = T> {
@@ -38,7 +51,8 @@ impl Used {
             Used::Nothing => (0, 0),
             Used::Layout => (3, 4),
             Used::Values => (0, 4),
-            Used::All => (0, 5),
+            Used::Exact => (0, 5),
+            Used::All => (0, 8),
         };
         vars.into_iter().take(to).skip(from)
     }
@@ -48,15 +62,35 @@ impl Used {
 /// does not use all.
 pub type UsedParams = BTreeMap<String, Used>;
 
-/// Whether the snapshot type of a declared type names the exact type of its
+/// Whether the snapshot type of a declared type names the exact types of its
 /// argument at a type parameter. Its fields' proofs may be about records.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Exact {
     Unused,
     /// Only where the argument is no type parameter: that it meets the
     /// parameter's bounds is shown by an implementation at all of its parts.
     Bounds,
+    /// Its own exact type.
     Used,
+    /// Also those of the types of the logic made from it.
+    Logic,
+}
+
+impl Exact {
+    /// Whether it is named whatever the argument is.
+    pub(super) fn always(self) -> bool {
+        self >= Exact::Used
+    }
+
+    /// Whether the exact type that `x` says is named, whatever the argument is.
+    pub(super) fn names(self, x: ExactAs) -> bool {
+        match x {
+            ExactAs::Itself => self.always(),
+            _ => self == Exact::Logic,
+        }
+    }
 }
 
 /// [`Exact`] for each type parameter of a declared type, in order.
@@ -84,6 +118,9 @@ pub(super) trait Known {
     /// Whether the type at a path has its own `Model` implementation, which
     /// takes all of its parameters.
     fn own_model(&self, path: &str) -> bool;
+
+    /// Whether the type at a path is of the logic.
+    fn logical(&self, path: &str) -> bool;
 }
 
 /// What each of `fns` uses of its run-time type parameters, for those that
@@ -152,7 +189,8 @@ pub(super) fn of(
 
 fn exact(q: &t::TyParam, used: Used) -> Exact {
     match used {
-        Used::All => Exact::Used,
+        Used::All => Exact::Logic,
+        Used::Exact => Exact::Used,
         _ if q.bounds.is_empty() => Exact::Unused,
         _ => Exact::Bounds,
     }
@@ -279,19 +317,33 @@ impl<'a, K: Known> Walk<'a, K> {
             // whether it has bounds matters only for an argument that is no
             // type parameter, of which this says more than is used
             Some(own) => match own.get(i) {
-                Some(Used::All) | None => Exact::Used,
+                Some(Used::All) | None => Exact::Logic,
+                Some(Used::Exact) => Exact::Used,
                 Some(_) => Exact::Bounds,
             },
             None => self.known.of_type(path, i),
         };
-        let all = match exact {
-            Exact::Used => true,
-            Exact::Bounds => !matches!(self.d.ty(u), t::Ty::Param(_)),
-            Exact::Unused => false,
+        let least = match exact {
+            Exact::Logic => Used::All,
+            Exact::Used => Used::Exact,
+            Exact::Bounds if !matches!(self.d.ty(u), t::Ty::Param(_)) => Used::All,
+            Exact::Bounds | Exact::Unused => Used::Values,
         };
-        match all && how == Used::Values {
+        match how {
+            Used::Nothing | Used::Layout => how,
+            // how it stands in a type of the logic is part of that one's
+            // exact type (`core.type.logical`)
+            Used::Exact if self.known.logical(path) => Used::All,
+            _ => how.max(least),
+        }
+    }
+
+    /// How much of `T` the exact type of `Snap<T>` uses, or that of a function
+    /// type of the logic with `T` in it, where `how` much of the whole is used.
+    fn in_logic(how: Used) -> Used {
+        match how >= Used::Exact {
             true => Used::All,
-            false => how,
+            false => Used::Values,
         }
     }
 
@@ -342,7 +394,7 @@ impl<'a, K: Known> Walk<'a, K> {
             }
             // The logic has one type of pointers, whatever they point at
             // (`core.check.snapshot.ptr`). Their exact types differ.
-            t::Ty::Ptr(u) if how == Used::All => self.of_type(*u, how),
+            t::Ty::Ptr(u) if how >= Used::Exact => self.of_type(*u, how),
             t::Ty::Ptr(_) => {}
             t::Ty::Int(_)
             | t::Ty::Bool
@@ -359,8 +411,12 @@ impl<'a, K: Known> Walk<'a, K> {
             }
             t::Ty::Array { elem, .. } => self.of_type(*elem, how),
             t::Ty::Slice(u) => self.of_type(*u, how.max(Used::Values)),
-            t::Ty::Snap(u) => self.ty(*u),
-            t::Ty::Arrow { param, ret } => self.tys(&[*param, *ret]),
+            t::Ty::Snap(u) => self.of_type(*u, Self::in_logic(how)),
+            t::Ty::Arrow { param, ret } => {
+                [*param, *ret]
+                    .iter()
+                    .for_each(|u| self.of_type(*u, Self::in_logic(how)));
+            }
             t::Ty::Adt {
                 path,
                 args,
@@ -373,9 +429,10 @@ impl<'a, K: Known> Walk<'a, K> {
                 }
                 self.terms(indices);
             }
+            // `ModelOf<T>` among them
             t::Ty::Assoc { args, indices, .. } => {
                 args.iter()
-                    .for_each(|u| self.of_type(*u, how.max(Used::Values)));
+                    .for_each(|u| self.of_type(*u, Self::in_logic(how)));
                 self.terms(indices);
             }
             t::Ty::Proof(p) => self.expr(self.d.term(*p)),

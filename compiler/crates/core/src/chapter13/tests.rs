@@ -882,10 +882,7 @@ fn moving_a_signature_preserves_associated_bindings() {
             r#trait: "Family".into(),
             args: vec![],
             indices: vec![index],
-            bindings: vec![(
-                "Item".into(),
-                Ty::logical(LogicalTy::Ty { r#type: model }),
-            )],
+            bindings: vec![("Item".into(), Ty::logical(LogicalTy::Ty { r#type: model }))],
         }],
         maybe_linear: false,
         copy: false,
