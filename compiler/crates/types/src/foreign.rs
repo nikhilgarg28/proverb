@@ -100,6 +100,55 @@ impl<'a> Values<'a> {
     fn show(&self, t: Ty) -> String {
         crate::show(&self.reader, self.sigs, &[], t)
     }
+    /// What a callback takes or returns, where C has a `void *` for a borrow, a
+    /// `Box` or a `Foreign`, whatever it points to (`foreign.callback.type`).
+    fn crosses_unnamed(&self, mode: Mode, t: Ty) -> Result<(), String> {
+        let interner = &self.sigs.interner;
+        let held = match interner.global_kind(t) {
+            Kind::Adt(id, args)
+                if mode == Mode::Val && self.reader.resolved().world.is_lang(id, "option") =>
+            {
+                interner.global_list(args)[0]
+            }
+            _ => t,
+        };
+        match (mode, interner.global_kind(held)) {
+            // an address and nothing of what lies there
+            (Mode::Val, Kind::Adt(id, _)) if Some(id) == self.sigs.box_adt => return Ok(()),
+            (Mode::Val, Kind::FnPtr(params, ret, true)) => {
+                for &p in interner.global_list(params) {
+                    let (mode, p) = match interner.global_kind(p) {
+                        Kind::Lent(p, true) => (Mode::Mut, p),
+                        Kind::Lent(p, false) => (Mode::Shr, p),
+                        _ => (Mode::Val, p),
+                    };
+                    self.crosses_unnamed(mode, p)?;
+                }
+                return match self.unit(ret) {
+                    true => Ok(()),
+                    false => self.crosses_unnamed(Mode::Val, ret),
+                };
+            }
+            (Mode::Val, Kind::Param(_)) => {
+                return Err("a type parameter crosses only behind a pointer".into());
+            }
+            (Mode::Shr | Mode::Mut, Kind::Param(_) | Kind::Tuple(_) | Kind::Array(..)) => {
+                return Ok(());
+            }
+            (Mode::Shr | Mode::Mut, Kind::Adt(id, _))
+                if !self.c_text(t)
+                    && self
+                        .sigs
+                        .adts
+                        .get(&id)
+                        .is_some_and(|d| !d.phantom && !d.logical && d.kind != AdtKind::Union) =>
+            {
+                return Ok(());
+            }
+            _ => {}
+        }
+        self.crosses(mode, t)
+    }
     /// What crosses in a mode, as a parameter (`foreign.borrow`) or a result
     /// (`foreign.borrow.result`), and `foreign.value.phantom` in every mode.
     fn crosses(&self, mode: Mode, t: Ty) -> Result<(), String> {
@@ -148,6 +197,9 @@ impl<'a> Values<'a> {
                 }
                 _ => self.cached_adt(id),
             },
+            (Mode::Val, Kind::FnPtr(_, _, true)) => {
+                Err("the generated header has no type for a function pointer yet".into())
+            }
             (Mode::Val, _) => self.cached_value(t),
             (Mode::Shr, Kind::Str) => Ok(()),
             (Mode::Mut, Kind::Str) => Err("a text crosses only behind `&`".into()),
@@ -216,7 +268,7 @@ impl<'a> Values<'a> {
     /// A type of which one pointer that is not null is all that runs.
     fn pointer(&self, t: Ty) -> bool {
         match self.sigs.interner.global_kind(t) {
-            Kind::Std(Std::Ptr, _) => true,
+            Kind::Std(Std::Ptr, _) | Kind::FnPtr(_, _, true) => true,
             Kind::Adt(id, _) => [self.sigs.foreign_adt, self.sigs.box_adt].contains(&Some(id)),
             _ => false,
         }
@@ -418,16 +470,23 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                 "logical functions have no runtime C ABI".into(),
             ));
         }
-        if let Some(first) = f.generics.first() {
-            return Err((
-                keyword.span(),
-                match first.kind {
-                    GenericKind::Logical => "an exported function has no logical parameters",
-                    _ => "an exported function has no type parameters",
-                }
-                .into(),
-            ));
+        // only a function that C knows by name has a signature in the header
+        let exported = decl
+            .child(K::Vis)
+            .is_some_and(|v| v.child(K::LParen).is_none());
+        for g in &f.generics {
+            let why = match g.kind {
+                GenericKind::Logical => "an exported function has no logical parameters",
+                GenericKind::Type if !exported => continue,
+                GenericKind::Const if !exported => "an extern function has no const parameters",
+                _ => "an exported function has no type parameters",
+            };
+            return Err((keyword.span(), why.into()));
         }
+        let crosses = |mode, t| match exported {
+            true => values.crosses(mode, t),
+            false => values.crosses_unnamed(mode, t),
+        };
         let mut lent = vec![];
         for need in &f.needs {
             let entry = need.permission.map(|i| &f.contract_tys[i]);
@@ -460,13 +519,11 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                     "extern receiver has no concrete admitted type".into(),
                 ));
             };
-            values
-                .crosses(mode, sigs.impls[owner.0 as usize].self_ty)
+            crosses(mode, sigs.impls[owner.0 as usize].self_ty)
                 .map_err(|why| (keyword.span(), format!("receiver: {why}")))?;
         }
         for a in &f.params {
-            values
-                .crosses(a.mode, a.ty)
+            crosses(a.mode, a.ty)
                 .map_err(|why| (a.span, format!("parameter `{}`: {why}", a.name)))?;
         }
         let unit = values.unit(f.ret);
@@ -477,8 +534,11 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
             ));
         }
         if !unit || f.ret_mode != Mode::Val {
-            values
-                .returns(f.ret_mode, f.ret)
+            let returned = match values.as_struct(f.ret) {
+                Some(_) => values.returns(f.ret_mode, f.ret),
+                None => crosses(f.ret_mode, f.ret),
+            };
+            returned
                 .map_err(|why| (f.ret_span.unwrap_or(f.name_span), format!("result: {why}")))?;
         }
         Ok(())
@@ -816,6 +876,120 @@ pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId
         }
     }
     errors
+}
+
+/// A type parameter of an imported function (`foreign.callback`): C sees a
+/// `void *`, so it stands only behind a pointer and has no bound. One that only
+/// permissions and logical types name has nothing in C.
+pub(crate) fn imported_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut errors = vec![];
+    for f in &sigs.fns {
+        let of_types = |g: &&crate::items::Generic| g.kind != GenericKind::Logical;
+        if f.logic || sigs.done(f.file) || !f.generics.iter().any(|g| of_types(&g)) {
+            continue;
+        }
+        if !crate::objects::imported(reader.node(f.file, f.node)) {
+            continue;
+        }
+        let mut fail = |span, why: &str, help: &str| {
+            let text = format!("`{}` cannot be a C function", f.name);
+            let d = Diagnostic::new(codes::FOREIGN_ENTRY, text, span, why);
+            errors.push((f.file, d.help(help.to_string())));
+        };
+        let lent = f.needs.iter().filter_map(|q| q.permission);
+        let signature = f.params.iter().map(|p| p.ty).chain([f.ret]);
+        let signature = signature.chain(lent.clone().map(|i| f.contract_tys[i].ty));
+        let signature: Vec<Ty> = signature.collect();
+        for (i, g) in f.generics.iter().enumerate().filter(|(_, g)| of_types(g)) {
+            if g.kind == GenericKind::Const {
+                let at = reader.node(f.file, g.decl).span();
+                let help = "write the number in the declaration";
+                fail(at, "C has no parameter for a constant", help);
+            }
+            let i = Some(i as u32);
+            if !signature.iter().any(|&t| mentions_parameter(sigs, t, i)) {
+                continue;
+            }
+            for &bound in &g.bound_nodes {
+                let bound = reader.node(f.file, bound);
+                if bound.child(K::Question).is_none() {
+                    let help = "remove the bound, and ask for it where the callback is defined";
+                    fail(bound.span(), "C cannot use a bound", help);
+                }
+            }
+        }
+        for p in &f.params {
+            if !behind_pointers(sigs, p.mode, p.ty) {
+                fail(
+                    p.span,
+                    "a type parameter crosses only behind a pointer",
+                    "take it behind `&` or `&mut`, or in a `Box`",
+                );
+            }
+        }
+        let named = |t: Ty| mentions_parameter(sigs, t, None);
+        if named(f.ret) || lent.clone().any(|i| named(f.contract_tys[i].ty)) {
+            fail(
+                f.ret_span.unwrap_or(f.name_span),
+                "a type parameter stands only in the types of the parameters",
+                "take it behind `&` or `&mut`, or in a `Box`",
+            );
+        }
+    }
+    errors
+}
+
+/// Whether each type parameter in the type of a parameter is what `&`, `&mut`
+/// or a `Box` points to, also in the type of a callback.
+fn behind_pointers(sigs: &Sigs, mode: Mode, t: Ty) -> bool {
+    let types = &sigs.interner;
+    if !mentions_parameter(sigs, t, None) {
+        return true;
+    }
+    match types.global_kind(t) {
+        Kind::Param(_) if mode != Mode::Val => true,
+        Kind::Adt(id, args) if Some(id) == sigs.box_adt && mode == Mode::Val => {
+            let args = types.global_list(args);
+            let held = matches!(types.global_kind(args[0]), Kind::Param(_));
+            args.iter()
+                .skip(usize::from(held))
+                .all(|&t| !mentions_parameter(sigs, t, None))
+        }
+        Kind::Adt(_, args) if mode == Mode::Val && types.global_list(args).len() == 1 => {
+            behind_pointers(sigs, mode, types.global_list(args)[0])
+                && !matches!(
+                    types.global_kind(types.global_list(args)[0]),
+                    Kind::Param(_)
+                )
+        }
+        Kind::FnPtr(params, ret, true) if mode == Mode::Val => {
+            !mentions_parameter(sigs, ret, None)
+                && types.global_list(params).iter().all(|&p| {
+                    let (mode, p) = match types.global_kind(p) {
+                        Kind::Lent(p, true) => (Mode::Mut, p),
+                        Kind::Lent(p, false) => (Mode::Shr, p),
+                        _ => (Mode::Val, p),
+                    };
+                    behind_pointers(sigs, mode, p)
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Whether what C sees of `t` names the type parameter `which`, or any.
+fn mentions_parameter(sigs: &Sigs, t: Ty, which: Option<u32>) -> bool {
+    let types = &sigs.interner;
+    let named = |t| mentions_parameter(sigs, t, which);
+    let any = |l| types.global_list(l).iter().any(|&t| named(t));
+    match types.global_kind(t) {
+        Kind::Param(i) => which.is_none_or(|which| which == i),
+        Kind::Adt(id, _) if (sigs.adts.get(&id)).is_some_and(|d| d.phantom || d.logical) => false,
+        Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Tuple(l) => any(l),
+        Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => named(t),
+        Kind::FnPtr(l, t, _) => any(l) || named(t),
+        _ => false,
+    }
 }
 
 /// Only inline fields carry authority. Follow the actual field types,

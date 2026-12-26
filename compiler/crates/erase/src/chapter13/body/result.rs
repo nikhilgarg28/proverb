@@ -38,7 +38,7 @@ fn is_struct(cx: &Cx<'_>, t: &RTy) -> Result<bool> {
 fn is_pointer(cx: &Cx<'_>, t: &Ty) -> bool {
     let phantom = |name: &str| cx.structs.get(name).is_some_and(|s| s.phantom);
     match t {
-        Ty::Ptr { .. } => true,
+        Ty::Ptr { .. } | Ty::ExternFn { .. } => true,
         Ty::Named { name, .. } => cx
             .structs
             .get(name.as_str())
@@ -80,12 +80,20 @@ pub(crate) fn converts(cx: &Cx<'_>, sig: &c::FnSig) -> Result<bool> {
 }
 
 /// The function that foreign code calls for the function `name`.
-pub(crate) fn instance(name: &str) -> Instance {
+pub(crate) fn instance(
+    name: &str,
+    types: Vec<Ty>,
+    arguments: Vec<RTy>,
+    evidence: Vec<c::Ev>,
+) -> Instance {
     Instance {
         name: name.into(),
-        types: vec![],
-        key: InstanceKey::CResult(name.into()),
-        evidence: vec![],
+        types,
+        key: InstanceKey::CResult {
+            name: name.into(),
+            arguments,
+        },
+        evidence,
     }
 }
 
@@ -94,23 +102,32 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let sig = cx
         .signature(&inst.name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
-    let mut fx = Fx::new(cx, vec![]);
+    let s = bind(&sig.type_params, &inst.types)?;
+    let evs = c::kernel::evidence_for(&sig.type_params, &inst.evidence);
+    let closed = close_sig(cx, &sig, &s, &evs);
+    let mut fx = Fx::new(cx, s);
+    fx.params = sig.type_params.clone();
+    fx.evs = evs;
     let mut params = vec![];
-    let mut args = vec![];
-    for (x, (mode, t)) in &sig.params {
-        fx.param(x, *mode, t, &mut params)?;
-        fx.param_arg(x, *mode, &mut args)?;
+    for i in 0..closed.params.len() {
+        fx.param_of(&sig, &closed, i, &mut params)?;
     }
-    let result = result_rty(cx, &sig.ret)?;
+    let passed = |p: &Param| match p.mode {
+        crate::Mode::Value => Arg::Value(Operand::Read(Place::local(p.local))),
+        crate::Mode::Shared => Arg::Shared(Place::local(p.local)),
+        crate::Mode::Mutable => Arg::Mutable(Place::local(p.local)),
+    };
+    let args = params.iter().map(passed).collect();
+    let result = result_rty(cx, &closed.ret)?;
     let value = fx.temp(result.clone());
-    let callee = fx.callee(&inst.name, vec![], vec![])?;
+    let callee = fx.callee(&inst.name, inst.types.clone(), inst.evidence.clone())?;
     let mut all = vec![fx.emit(Stmt::Assign(Place::local(value), Value::Call(callee, args)))];
     let out = fx.convert(value, &result, &mut all)?;
     all.push(fx.emit(Stmt::Return(Operand::Read(Place::local(out)))));
     let body = fx.emit(Stmt::Block(all));
     let result = fx.type_id(RTy::CResult(Box::new(result)));
     Ok(fx.finish(
-        format!("{}{}", inst.name, super::super::C_RESULT),
+        format!("{}{}", instance_name(inst), super::super::C_RESULT),
         crate::Linkage::C,
         params,
         result,

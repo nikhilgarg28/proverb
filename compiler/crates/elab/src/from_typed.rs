@@ -8034,6 +8034,11 @@ impl Types<'_> {
                 params: self.tys(st, node, params)?,
                 ret: Box::new(self.ty(st, node, *ret)?),
             },
+            t::Ty::ExternFn { modes, params, ret } => c::Ty::ExternFn {
+                modes: modes.iter().map(|m| mode(*m)).collect(),
+                params: self.tys(st, node, params)?,
+                ret: Box::new(self.ty(st, node, *ret)?),
+            },
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
             t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),
             // A logical value in a run-time position (a field, a
@@ -20969,7 +20974,7 @@ impl<'a> Body<'a> {
                     args.iter().for_each(|e| indices(e, out));
                     out.extend(is.iter().copied());
                 }
-                c::Ty::FnPtr { params, ret, .. } | c::Ty::ExternFn { params, ret } => {
+                c::Ty::FnPtr { params, ret, .. } | c::Ty::ExternFn { params, ret, .. } => {
                     params.iter().for_each(|e| indices(e, out));
                     indices(ret, out);
                 }

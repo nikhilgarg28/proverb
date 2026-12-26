@@ -14,7 +14,7 @@ partial def projections : Ty → List (TraitApplication × String)
   | .apply _ ts _ => ts.flatMap projections
   | .ptr t | .array t _ | .slice t => projections t
   | .fnPtr ps r => projections r ++ ps.flatMap (fun (_,t) => projections t)
-  | .externFn ps r => projections r ++ ps.flatMap projections
+  | .externFn ps r => projections r ++ ps.flatMap (fun (_,t) => projections t)
   | _ => []
 
 private def applicationProjections (a : TraitApplication) : List (TraitApplication × String) :=

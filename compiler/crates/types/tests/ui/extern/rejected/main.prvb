@@ -33,12 +33,12 @@ extern fn root_to_change() needs(&mut Abort) { }
 extern fn root_twice() needs(&Abort, &Abort) { }
 extern fn elements(x: &[Ordinary]) -> &[Ordinary] { x }
 extern fn two_results(x: &mut Plain, y: &mut Plain) -> (&mut Plain, &mut Plain) { (x, y) }
-extern fn pair_result(x: &Holder) -> &(u32, bool) { x.pair }
-struct Holder { pair: (u32, bool) }
-struct Params<T> { x: T }
-extern fn with_params(x: &Params<u32>) { }
+pub extern fn pair_result(x: &Holder) -> &(u32, bool) { x.pair }
+pub struct Holder { pair: (u32, bool) }
+pub struct Params<T> { x: T }
+pub extern fn with_params(x: &Params<u32>) { }
 extern fn by_value(x: Holder) { }
-extern fn tuple_behind(x: &(u32, bool)) { }
+pub extern fn tuple_behind(x: &(u32, bool)) { }
 pub extern fn of_one(_x: u32) { }
 pub struct Str { x: u32 }
 pub extern fn text(_x: &Str, y: &str) -> &str { y }

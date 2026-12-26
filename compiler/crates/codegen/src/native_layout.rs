@@ -229,7 +229,7 @@ fn scalars(
             part(at, fields[1], true);
             part(at + fields[1], size - fields[1], false);
         }
-        Type::Pointer(_) | Type::FnPtr(..) => part(at, *size, true),
+        Type::Pointer(_) | Type::FnPtr(..) | Type::ForeignFn => part(at, *size, true),
         _ => part(at, *size, false),
     }
 }
@@ -389,7 +389,7 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
             size: 0,
             ..Layout::scalar(1)
         },
-        Type::Pointer(_) | Type::FnPtr(..) => Layout::scalar(word),
+        Type::Pointer(_) | Type::FnPtr(..) | Type::ForeignFn => Layout::scalar(word),
         Type::Array(t, n) => {
             layout_for(t, p, out)?;
             let element = out.lookup(t).unwrap();

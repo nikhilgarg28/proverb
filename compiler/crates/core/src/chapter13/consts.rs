@@ -217,7 +217,7 @@ impl Consts<'_> {
                 None => all(args),
             },
             Ty::Tuple { elems: ts, .. } | Ty::Assoc { args: ts, .. } => all(ts),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 all(params) && self.ty(scope, ret)
             }
             Ty::Any { binders, body, .. } => {

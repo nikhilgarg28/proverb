@@ -545,8 +545,8 @@ inductive Ty where
   | str
   /-- `fn(M T, ..) -> T` -/
   | fnPtr (params : List (Mode × Ty)) (ret : Ty)
-  /-- `extern fn(T, ..) -> T` -/
-  | externFn (params : List Ty) (ret : Ty)
+  /-- `extern fn(M T, ..) -> T` -/
+  | externFn (params : List (Mode × Ty)) (ret : Ty)
   deriving Repr, BEq, Inhabited
 
 namespace Ty
@@ -561,7 +561,7 @@ partial def substIdx (m : List (String × Term)) : Ty → Ty
   | array t n => array (substIdx m t) n
   | slice t => slice (substIdx m t)
   | fnPtr ps r => fnPtr (ps.map fun (mode,t) => (mode,substIdx m t)) (substIdx m r)
-  | externFn ps r => externFn (ps.map (substIdx m)) (substIdx m r)
+  | externFn ps r => externFn (ps.map fun (mode,t) => (mode,substIdx m t)) (substIdx m r)
   | t => t
 def isPerm : Ty → Bool
   | perm _ _ => true

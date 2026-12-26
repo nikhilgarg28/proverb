@@ -1635,7 +1635,8 @@ partial def matchTy (vars : List String) (σ : List (String × Ty)) : Ty → Ty 
   | .named n ps _ _, .named m Ts _ _ => if n == m then matchTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R =>
     if ms == ns then matchTys vars σ (r :: ps) (R :: Ts) else none
-  | .externFn ps r, .externFn Ts R => matchTys vars σ (r :: ps) (R :: Ts)
+  | .externFn ms ps r, .externFn ns Ts R =>
+    if ms == ns then matchTys vars σ (r :: ps) (R :: Ts) else none
   | p, T => if p == T then some σ else none
 
 partial def matchTys (vars : List String) (σ : List (String × Ty)) :
@@ -1705,7 +1706,7 @@ partial def indexPairs : Ty → Ty → List (KTm × KTm)
   | .tuple ps .., .tuple Ts .. => (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
   | .named _ ps is _, .named _ Ts js _ =>
     is.zip js ++ (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
-  | .fnPtr _ ps r, .fnPtr _ Ts R | .externFn ps r, .externFn Ts R =>
+  | .fnPtr _ ps r, .fnPtr _ Ts R | .externFn _ ps r, .externFn _ Ts R =>
     ((r :: ps).zip (R :: Ts)).flatMap fun (p, T) => indexPairs p T
   | _, _ => []
 
@@ -1844,7 +1845,7 @@ partial def mentionsAnyBinder (k : Nat) (lvl : Nat) : Ty → Bool
   | .param n => (anyBinderDepth? n).any fun d => d ≥ lvl && d < lvl + k
   | .ptr t | .slice t | .array t _ => mentionsAnyBinder k lvl t
   | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => ts.any (mentionsAnyBinder k lvl)
-  | .fnPtr _ ps r | .externFn ps r => ps.any (mentionsAnyBinder k lvl) || mentionsAnyBinder k lvl r
+  | .fnPtr _ ps r | .externFn _ ps r => ps.any (mentionsAnyBinder k lvl) || mentionsAnyBinder k lvl r
   | .any bs _ body =>
     (bs.any fun b => b.1.any fun e => e.2.any (mentionsAnyBinder k (lvl + 1)))
       || mentionsAnyBinder k (lvl + 1) body
@@ -1872,16 +1873,17 @@ partial def anySkeletonAt (k : Nat) (T : Ty) : StateT (List Ty) Option String :=
   | .tuple ts .. => return s!"({← list ts})"
   | .named n ts [] _ => return s!"{n}<{← list ts}>"
   | .assoc I N ts [] _ => return s!"{I}::{N}<{← list ts}>"
-  | .fnPtr ms ps r =>
-    let m (x : Mode) : String := match x with
-      | .val => ""
-      | .shr => "&"
-      | .mut => "&mut "
-    return s!"fn({", ".intercalate ((ms.zip (← ps.mapM (anySkeletonAt k))).map fun e => m e.1 ++ e.2)}) -> {← anySkeletonAt k r}"
-  | .externFn ps r => return s!"extern fn({← list ps}) -> {← anySkeletonAt k r}"
+  | .fnPtr ms ps r => return s!"fn({← lent ms ps}) -> {← anySkeletonAt k r}"
+  | .externFn ms ps r => return s!"extern fn({← lent ms ps}) -> {← anySkeletonAt k r}"
   | .any bs [] body => anySkeletonAny k bs body
   | _ => failure
 where
+  lent (ms : List Mode) (ts : List Ty) : StateT (List Ty) Option String := do
+    let m : Mode → String
+      | .val => ""
+      | .shr => "&"
+      | .mut => "&mut "
+    return ", ".intercalate ((ms.zip (← ts.mapM (anySkeletonAt k))).map fun e => m e.1 ++ e.2)
   anySkeletonAny (k : Nat) (bs : List (List (String × List Ty) × Bool)) (body : Ty) :
       StateT (List Ty) Option String := do
     let binders ← bs.mapM fun (bounds, maybeLinear) => do
@@ -2229,7 +2231,7 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
   | .tuple Ts ps => .tuple (Ts.map (normTyIn P seen)) ps
   | .named n ts is es => .named n (ts.map (normTyIn P seen)) is es
   | .fnPtr ms ps r => .fnPtr ms (ps.map (normTyIn P seen)) (normTyIn P seen r)
-  | .externFn ps r => .externFn (ps.map (normTyIn P seen)) (normTyIn P seen r)
+  | .externFn ms ps r => .externFn ms (ps.map (normTyIn P seen)) (normTyIn P seen r)
   | .any bs ls body => .any bs ls (normTyIn P seen body)
   | .assoc I N ts is es =>
     let ts := ts.map (normTyIn P seen)
@@ -2484,7 +2486,7 @@ partial def Program.annotateEv (P : Program) (params : List TyParam)
   | .tuple Ts ps => .tuple (Ts.map (P.annotateEv params evs)) ps
   | .named n ts is es => .named n (ts.map (P.annotateEv params evs)) is es
   | .fnPtr ms ps r => .fnPtr ms (ps.map (P.annotateEv params evs)) (P.annotateEv params evs r)
-  | .externFn ps r => .externFn (ps.map (P.annotateEv params evs)) (P.annotateEv params evs r)
+  | .externFn ms ps r => .externFn ms (ps.map (P.annotateEv params evs)) (P.annotateEv params evs r)
   | .any bs ls body => .any bs ls (P.annotateEv params evs body)
   | .assoc I N written is es =>
     let ts := written.map (P.annotateEv params evs)
@@ -2660,8 +2662,8 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .float w => scalar (w / 8) (P.scalarAlign.float w)
     | .bool => scalar 1 1
     | .char => scalar 4 4
-    | .ptr _ => apps (c "Layout.pointer") [max, .nat (Nat.log2 (P.usize / 8))]
-    | .fnPtr .. | .externFn .. => word
+    | .ptr _ | .externFn .. => apps (c "Layout.pointer") [max, .nat (Nat.log2 (P.usize / 8))]
+    | .fnPtr .. => word
     | .slice _ | .str => struct [word, word]
     | .never | .logical _ => zero
     | .array t n => apps (c "Layout.array") [max, go (depth - 1) t, lenTm n]
@@ -4454,7 +4456,7 @@ def tyKnown : Ty → Bool
   | .param _ | .assoc .. => false
   | .ptr T | .slice T | .array T _ => tyKnown T
   | .tuple Ts .. | .named _ Ts _ _ => typesKnown Ts
-  | .fnPtr _ Ts R | .externFn Ts R => tyKnown R && typesKnown Ts
+  | .fnPtr _ Ts R | .externFn _ Ts R => tyKnown R && typesKnown Ts
   | _ => true
 
 def typesKnown : List Ty → Bool
@@ -4673,7 +4675,7 @@ no right, so foreign code may pass one to anything. -/
 private def foreignValue (P : Program) : Nat → Ty → Bool
   | _, .int w _ _ => [8, 16, 32, 64].contains w
   | _, .float w => w == 32 || w == 64
-  | _, .bool | _, .char | _, .ptr _ => true
+  | _, .bool | _, .char | _, .ptr _ | _, .externFn .. => true
   | fuel + 1, .named name [] [] _ =>
     match P.structs.find? (·.name == name) with
     | some s => s.cAbi && s.typeParams.isEmpty && s.indices.isEmpty &&
@@ -4697,14 +4699,18 @@ private def foreignRight (P : Program) : Ty → Bool
     | none => false
   | _ => false
 
-/-- A Proverb object (`foreign.object`). A plain value is one too, which
-changes nothing: it may be borrowed anyway. -/
+/-- An object of which foreign code gets the address and no more
+(`foreign.object`, `foreign.callback.type`): what a type parameter stands for, a
+tuple, an array, or a declared struct or enum that is not `Phantom` and has no
+logical parameters. The type checker asks more where the header names the
+type. -/
 private def foreignObject (P : Program) : Ty → Bool
-  | .named name [] is _ =>
+  | .param _ | .tuple .. | .array .. => true
+  | .named name _ is _ =>
     match P.structs.find? (·.name == name) with
-    | some s => s.foreign || s.typeParams.isEmpty && s.indices.isEmpty && !s.phantom
+    | some s => s.foreign || is.isEmpty && !s.phantom
     | none => is.isEmpty && match P.enums.find? (·.name == name) with
-      | some e => e.typeParams.isEmpty && !e.union && !isPhantom P (.named name [] [] [])
+      | some e => !e.union && !isPhantom P (.named name [] [] [])
       | none => false
   | _ => false
 
@@ -4757,7 +4763,7 @@ private def foreignPointer (P : Program) (T : Ty) : Bool := foreignOwner P T || 
     match (P.enums.find? fun e => e.name == n && !e.union && e.tag.isNone).bind fun e =>
         e.variantsAt P (image P) (modelImage P) (modelFn P) ts es with
     | some [(_, []), (_, [held])] | some [(_, [held]), (_, [])] =>
-        foreignOwner P held || (held matches .ptr _)
+        foreignOwner P held || (held matches .ptr _ | .externFn ..)
     | _ => false
   | _ => false
 
@@ -5008,7 +5014,7 @@ partial def constParamsOf : Ty → List String
   | .array T n => constParamsOf (.const n) ++ constParamsOf T
   | .ptr T | .slice T => constParamsOf T
   | .tuple Ts .. | .named _ Ts _ _ | .assoc _ _ Ts _ _ => Ts.flatMap constParamsOf
-  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap constParamsOf
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap constParamsOf
   | _ => []
 
 /-- The type parameters a type mentions. -/
@@ -5016,7 +5022,7 @@ partial def tyParamsOf : Ty → List String
   | .param a => [a]
   | .ptr T | .slice T | .array T _ => tyParamsOf T
   | .tuple Ts .. | .named _ Ts _ _ | .assoc _ _ Ts _ _ => Ts.flatMap tyParamsOf
-  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap tyParamsOf
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap tyParamsOf
   | _ => []
 
 /-- The parameters among `vars` a type mentions, once per occurrence, as
@@ -5027,7 +5033,7 @@ partial def tyParamsIn (vars : List String) : Ty → List String
   | .param a => [a]
   | .ptr T | .slice T | .array T _ => tyParamsIn vars T
   | .tuple Ts .. | .named _ Ts _ _ | .assoc _ _ Ts _ _ => Ts.flatMap (tyParamsIn vars)
-  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap (tyParamsIn vars)
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap (tyParamsIn vars)
   | .logical A =>
     let xs := match A with
       | .ty t => t.vars
@@ -5062,7 +5068,7 @@ partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
   | .tuple ps .., .tuple Ts .. => unifyTys vars σ ps Ts
   | .named n ps _ _, .named m Ts _ _ => if n == m then unifyTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
-  | .externFn ps r, .externFn Ts R => unifyTys vars σ (r :: ps) (R :: Ts)
+  | .externFn ms ps r, .externFn ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
   | p, T => if p == T then some σ else none
 
 partial def unifyTys (vars : List String) (σ : List (String × Ty)) :
@@ -5150,7 +5156,7 @@ occurrence counted. -/
 partial def tySize (vars : List String) : Ty → Nat
   | .ptr T | .slice T | .array T _ => 1 + tySize vars T
   | .tuple Ts .. | .named _ Ts _ _ | .assoc _ _ Ts _ _ => 1 + (Ts.map (tySize vars)).sum
-  | .fnPtr _ Ts R | .externFn Ts R => 1 + ((R :: Ts).map (tySize vars)).sum
+  | .fnPtr _ Ts R | .externFn _ Ts R => 1 + ((R :: Ts).map (tySize vars)).sum
   | T@(.logical A) =>
     let consts := match A with
       | .ty t => t.constCount
@@ -5180,7 +5186,7 @@ partial def namesAssoc : Ty → Bool
   | .assoc .. => true
   | .ptr T | .slice T | .array T _ => namesAssoc T
   | .tuple Ts .. | .named _ Ts _ _ => Ts.any namesAssoc
-  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).any namesAssoc
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).any namesAssoc
   | _ => false
 
 /-- The goals (receiver first) of the projections a type names, outermost. -/
@@ -5188,7 +5194,7 @@ partial def assocGoals : Ty → List (List Ty)
   | .assoc _ _ Ts _ _ => [Ts]
   | .ptr T | .slice T | .array T _ => assocGoals T
   | .tuple Ts .. | .named _ Ts _ _ => Ts.flatMap assocGoals
-  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap assocGoals
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap assocGoals
   | _ => []
 
 /-- The type parameters of an implementation that only a binding fixes, `X`
@@ -5513,7 +5519,7 @@ partial def admissionNodes : Ty → List Ty
     let rest := ts.flatMap admissionNodes
     if ps.isEmpty then rest else T :: rest
   | .named _ ts _ _ | .assoc _ _ ts _ _ => ts.flatMap admissionNodes
-  | .fnPtr _ ps r | .externFn ps r => ps.flatMap admissionNodes ++ admissionNodes r
+  | .fnPtr _ ps r | .externFn _ ps r => ps.flatMap admissionNodes ++ admissionNodes r
   | T@(.any bs _ body) =>
     T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap admissionNodes) ++ admissionNodes body
   | _ => []
@@ -5625,8 +5631,7 @@ def partsSized (P : Program) : Ty → Bool
   | .array T _ | .slice T => sized P T
   | .named nm Ts _ _ => argsSized P (typeParamsOf P nm) Ts
   | .tuple Ts _ | .assoc _ _ Ts _ _ => allSized P Ts
-  | .fnPtr ms Ts R => modesSized P ms Ts && sized P R
-  | .externFn Ts R => allSized P Ts && sized P R
+  | .fnPtr ms Ts R | .externFn ms Ts R => modesSized P ms Ts && sized P R
   | .any bs _ body => bindersSized P bs && sized P body
   | _ => true
 
@@ -5768,7 +5773,7 @@ partial def constArgsOk (P : Program) (scope : List TyParam) : Ty → Bool
       ((P.enums.find? (·.name == n)).map (·.typeParams))
     params.all (kindsMatch · Ts) && argsOk Ts
   | .tuple Ts .. | .assoc _ _ Ts _ _ => Ts.all (constArgsOk P scope)
-  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).all (constArgsOk P scope)
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).all (constArgsOk P scope)
   | .any bs _ body =>
     (bs.all fun b => b.1.all fun e => e.2.all (constArgsOk P scope)) && constArgsOk P scope body
   | _ => true
@@ -5845,8 +5850,8 @@ external entry must be callable without any logical input. -/
 private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : Chk Unit := do
   let failAt (detail : String) : Chk Unit :=
     throw { decl := name, rule := "core.check.foreign", detail }
-  unless sig.typeParams.isEmpty && sig.generic.isEmpty do
-    failAt "defined extern functions cannot have generic parameters"
+  unless sig.generic.isEmpty && sig.typeParams.all (!·.const) do
+    failAt "defined extern functions cannot have logical or const parameters"
   unless sig.needs.isEmpty do
     failAt "defined extern functions cannot have a nonempty needs block"
   let ok := (oracle P).complete

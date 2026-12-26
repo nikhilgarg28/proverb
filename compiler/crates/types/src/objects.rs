@@ -8,7 +8,7 @@ use crate::ty::{FastMap, Kind, Std, Store, Ty};
 use proverb_resolve::{FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
-/// The struct is declared in an `import` block.
+/// The item is declared in an `import` block.
 pub(crate) fn imported(decl: Node<'_>) -> bool {
     decl.parent()
         .and_then(|list| list.parent())

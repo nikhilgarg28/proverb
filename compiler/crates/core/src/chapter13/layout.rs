@@ -392,8 +392,9 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         Ty::Float { width } => rule.scalar(width, align.float(width)),
         Ty::Bool => rule.scalar(8, 1),
         Ty::Char => rule.scalar(32, 4),
-        Ty::Ptr { .. } => rule.word().marked(true),
-        Ty::FnPtr { .. } | Ty::ExternFn { .. } => rule.word(),
+        // `fn.pointer.extern`: an `Option` of either is a nullable pointer
+        Ty::Ptr { .. } | Ty::ExternFn { .. } => rule.word().marked(true),
+        Ty::FnPtr { .. } => rule.word(),
         Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.word(), rule.word()]),
         Ty::Never | Ty::Logical { .. } => Layout::ZERO,
         Ty::Const { .. } => return None,

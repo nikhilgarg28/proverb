@@ -1519,6 +1519,12 @@ pub enum Ty {
         params: Vec<TyId>,
         ret: TyId,
     },
+    /// `extern fn(P1, .., Pn) -> R` (`fn.pointer.extern`)
+    ExternFn {
+        modes: Vec<Mode>,
+        params: Vec<TyId>,
+        ret: TyId,
+    },
     Closure(PathId),
     // Logical types.
     /// `A -> B`, a function of the logic; `A -> B -> C` is

@@ -703,6 +703,8 @@ struct Fcx<'c, 'r> {
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    /// Those of `calls` that take the address of an `extern fn`.
+    extern_addresses: Vec<u32>,
     /// What each parameter of a call stands for in its signature's types,
     /// by the call's node, where the call's `needs` entries mention one
     /// (`types.param.index`, `fn.contract.entries`)
@@ -781,10 +783,10 @@ struct Fcx<'c, 'r> {
     /// (RFC 0044 T6): its arguments are found there, and its parts read
     /// at their models.
     model_expected: Option<Ty>,
-    /// The type a call about to be checked is expected to have, where its
-    /// arguments name a dependent tuple's components
-    /// (`types.tuple.dependent`): a variant written there takes them.
-    dependent_expected: Option<Ty>,
+    /// The type a call about to be checked is expected to have, where the
+    /// payload of a variant written there is checked against it
+    /// ([`Self::expects_payload`]).
+    payload_expected: Option<Ty>,
     /// the trait value type a call is expected to give, for bare `Any(e)`
     any_expected: Option<Ty>,
     /// each trait value built here (`gen.any.construct`): the call, its
@@ -1118,6 +1120,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             scopes: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
+            extern_addresses: Vec::new(),
             call_values: FastMap::default(),
             contract_call: None,
             named_call: None,
@@ -1155,7 +1158,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             decided: Vec::new(),
             by_operands: false,
             model_expected: None,
-            dependent_expected: None,
+            payload_expected: None,
             any_expected: None,
             constructions: Vec::new(),
             opened: Vec::new(),
@@ -4333,7 +4336,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if self.undetermined_types(span, callee, arguments, incomplete) {
                 continue;
             }
-            self.closed_arguments(span, callee, arguments);
+            let address = self.extern_addresses.contains(node);
+            self.closed_arguments(span, callee, arguments, address);
             if !callee.logic
                 && !(0u32..)
                     .zip(&*arguments)
@@ -6976,9 +6980,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn check_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let result = std::mem::take(&mut self.result);
         if n.kind() == K::CallExpr {
-            self.dependent_expected = exp
+            self.payload_expected = exp
                 .map(|e| self.shallow(e.ty))
-                .filter(|t| Self::mentions(&self.tys, *t, Named::Component));
+                .filter(|t| self.expects_payload(*t));
             self.any_expected = exp
                 .map(|e| self.shallow(e.ty))
                 .filter(|t| matches!(self.kind(*t), Kind::Any(..)));
@@ -9022,7 +9026,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn call(&mut self, n: Node<'r>) -> Ty {
         let expected = self.model_expected.take();
-        let dependent_expected = self.dependent_expected.take();
+        let payload_expected = self.payload_expected.take();
         let any_expected = self.any_expected.take();
         let Some(callee) = n.children().find(|c| is_expr(c.kind())) else {
             return self.unknown();
@@ -9107,9 +9111,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let (mut targs, model) = self.adt_arguments(id, expected);
                 // a dependent tuple argument of the type expected: the
                 // payload is checked against it, so a tuple written there
-                // is checked as that dependent tuple (`types.tuple.dependent`)
+                // is checked as that dependent tuple (`types.tuple.dependent`),
+                // and the name of a function gives its address (`fn.pointer.from`)
                 if model.is_none()
-                    && let Some(t) = dependent_expected
+                    && let Some(t) = payload_expected
                     && let Kind::Adt(of, l) = self.kind(t)
                     && of == id
                 {
@@ -10820,6 +10825,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Vec::new();
         }
         adt.fields.iter().map(|f| value(f, self)).collect()
+    }
+
+    /// Whether the payload of a variant of type `t` is checked against `t`: a
+    /// tuple written there may be a dependent tuple, and the name of a function
+    /// may give its address.
+    fn expects_payload(&self, t: Ty) -> bool {
+        Self::mentions(&self.tys, t, Named::Component)
+            || matches!(self.kind(t), Kind::Adt(_, l)
+                if (self.tys.list(l).iter())
+                    .any(|&t| matches!(self.kind(self.shallow(t)), Kind::FnPtr(..))))
     }
 
     /// Whether `t` writes a named value of the kind `named` as a logical
@@ -13906,9 +13921,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Each argument for a parameter bounded `Closed` mentions no open
     /// name (`gen.any.closed`).
-    fn closed_arguments(&mut self, span: Span, callee: &FnSig, arguments: &[Ty]) {
+    ///
+    /// So is each type argument of an `extern fn` whose address is taken: it is
+    /// compiled for each choice (`foreign.callback.generic`).
+    fn closed_arguments(&mut self, span: Span, callee: &FnSig, arguments: &[Ty], address: bool) {
         for (g, &a) in callee.generics.iter().zip(arguments) {
-            if !g.closed {
+            if !g.closed && !address {
                 continue;
             }
             let mut open = Vec::new();
@@ -13925,7 +13943,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let d = Diagnostic::new(
                 codes::GENERIC_REQUIREMENT,
                 format!(
-                    "`{shown}` is not `Closed`, and `{}` requires it",
+                    "`{shown}` is not `Closed`, and {}`{}` requires it",
+                    if g.closed { "" } else { "the address of " },
                     callee.name
                 ),
                 span,
@@ -13934,7 +13953,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .note(format!(
                 "`{shown}` mentions `{param}`, which names something of this context"
             ));
-            let d = if g.decl == u32::MAX {
+            let d = if g.decl == u32::MAX || !g.closed {
                 d
             } else {
                 let at = self.cx.reader.node(callee.file, g.decl).span();
@@ -15069,7 +15088,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let decl = self.cx.reader.node(f.file, f.node);
-        let foreign = decl.child(K::Extern).is_some();
+        let foreign = decl.child(K::Extern).is_some() || crate::objects::imported(decl);
         if foreign != ext {
             let d = if ext {
                 Diagnostic::new(
@@ -15157,6 +15176,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let ret = self.tys.subst(f.ret, &targs);
         let t = self.mk(Kind::FnPtr(l, ret, ext));
         self.expect(n, t, Some(exp));
+        if ext {
+            self.extern_addresses.push(n.index());
+        }
         // the use's generic arguments and what meets their bounds, for
         // the stages after this one, as for a call
         self.calls.push((n.index(), fid, targs));

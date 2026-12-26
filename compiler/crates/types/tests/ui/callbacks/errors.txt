@@ -1,0 +1,117 @@
+error[P0221]: `sized` cannot be a C function
+ --> app/main.prvb:6:50
+  |
+6 |     trusted "a number for a type" fn sized<const N: usize>(ctx: &mut [u8]);
+  |                                                  ^ C has no parameter for a constant
+help: write the number in the declaration
+
+error[P0221]: `cloned` cannot be a C function
+ --> app/main.prvb:7:47
+  |
+7 |     trusted "clones the context" fn cloned<C: Clone>(ctx: &mut C);
+  |                                               ^^^^^ C cannot use a bound
+help: remove the bound, and ask for it where the callback is defined
+
+error[P0221]: `by_value` cannot be a C function
+ --> app/main.prvb:8:53
+  |
+8 |     trusted "takes the context" fn by_value<C>(ctx: C);
+  |                                                     ^ a type parameter crosses only behind a pointer
+help: take it behind `&` or `&mut`, or in a `Box`
+
+error[P0221]: `passed` cannot be a C function
+ --> app/main.prvb:9:67
+  |
+9 |     trusted "gives the context to f" fn passed<C>(ctx: &mut C, f: extern fn(C));
+  |                                                                   ^^^^^^^^^^^^ a type parameter crosses only behind a pointer
+help: take it behind `&` or `&mut`, or in a `Box`
+
+error[P0221]: `many` cannot be a C function
+  --> app/main.prvb:10:45
+   |
+10 |     trusted "many contexts" fn many<C>(all: &[C]);
+   |                                             ^^^^ a type parameter crosses only behind a pointer
+help: take it behind `&` or `&mut`, or in a `Box`
+
+error[P0221]: `back` cannot be a C function
+  --> app/main.prvb:11:56
+   |
+11 |     trusted "gives it back" fn back<C>(ctx: &mut C) -> &mut C;
+   |                                                        ^^^^^^ a type parameter stands only in the types of the parameters
+help: take it behind `&` or `&mut`, or in a `Box`
+
+error[P0200]: expected `extern fn(&mut Seen, i32)`, found `extern fn(&mut (u32, u64), i32)`
+  --> app/main.prvb:30:49
+   |
+ 2 |     trusted "calls f with ctx" fn each<C>(ctx: &mut C, f: extern fn(&mut C, i32));
+   |                                                           ---------------------- the parameter `f` is `extern fn(&mut Seen, i32)`
+...
+30 | fn of_another_type(s: &mut Seen) { each(&mut s, pair); }
+   |                                                 ^^^^ this is `extern fn(&mut (u32, u64), i32)`
+
+error[P0200]: `ordinary` is an ordinary function, and an ordinary function is not an extern function pointer
+  --> app/main.prvb:31:45
+   |
+20 | fn ordinary(s: &mut Seen, x: i32) { s.n = x; }
+   |    -------- declared here
+...
+31 | fn of_ordinary(s: &mut Seen) { each(&mut s, ordinary); }
+   |                                             ^^^^^^^^ an ordinary function
+   |
+   = C calls a callback with the C ABI, so a callback is an `extern fn`
+help: pass an `extern fn` that calls this function
+
+error[P0225]: `T` is not `Closed`, and the address of `any` requires it
+  --> app/main.prvb:32:48
+   |
+32 | fn of_a_parameter<T>(t: &mut T) { each(&mut t, any); }
+   |                                                ^^^ `T` is given for `T`
+   |
+   = `T` mentions `T`, which names something of this context
+help: give an argument that mentions no parameter or key of this context
+
+error[P0221]: `exported` cannot have an extern interface
+  --> app/main.prvb:34:5
+   |
+34 | pub extern fn exported<T>(t: &mut T) { }
+   |     ^^^^^^ an exported function has no type parameters
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+
+error[P0221]: `given` cannot have an extern interface
+  --> app/main.prvb:35:24
+   |
+35 | pub extern fn given(f: extern fn(i32)) { }
+   |     ------ C ABI requested here
+   |                        ^^^^^^^^^^^^^^ parameter `f`: the generated header has no type for a function pointer yet
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+
+error[P0221]: `length` cannot have an extern interface
+  --> app/main.prvb:36:1
+   |
+36 | extern fn length<const N: usize>(t: &mut u8) { }
+   | ^^^^^^ an extern function has no const parameters
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+
+error[P0221]: `value` cannot have an extern interface
+  --> app/main.prvb:37:39
+   |
+37 | extern fn value<T: Copy + Discard>(t: T) { }
+   | ------ C ABI requested here
+   |                                       ^ parameter `t`: a type parameter crosses only behind a pointer
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+
+error[P0221]: `both` cannot be a C function
+  --> app/main.prvb:42:38
+   |
+42 |     trusted "ctx is seen" fn both<K: Clone>(at: &Claimed<K>, ctx: &mut K);
+   |                                      ^^^^^ C cannot use a bound
+help: remove the bound, and ask for it where the callback is defined
+

@@ -68,7 +68,7 @@ private partial def associatedCandidates (p : Program) (goal : TraitApplication)
     | .apply _ args _ => args.flatMap projected
     | .ptr t | .array t _ | .slice t => projected t
     | .fnPtr ps r => projected r ++ ps.flatMap (fun (_,t) => projected t)
-    | .externFn ps r => projected r ++ ps.flatMap projected
+    | .externFn ps r => projected r ++ ps.flatMap (fun (_,t) => projected t)
     | _ => []
   let mut out := []
   for t in (goal.receiver :: goal.types).flatMap projected do
@@ -125,7 +125,9 @@ partial def normalize (p : Program) (s : Scope) (t : Ty) : Except String Ty := d
   | .fnPtr ps r =>
     let ps ← ps.mapM fun (m,u) => do return (m,← normalize p s u)
     return .fnPtr ps (← normalize p s r)
-  | .externFn ps r => return .externFn (← ps.mapM (normalize p s)) (← normalize p s r)
+  | .externFn ps r =>
+    let ps ← ps.mapM fun (m,u) => do return (m,← normalize p s u)
+    return .externFn ps (← normalize p s r)
   | .indexed n is => return .indexed n (is.map (rewriteIndex s.rewrites))
   | .perm n i => return .perm n (rewriteIndex s.rewrites i)
   | _ => pure t
@@ -263,7 +265,7 @@ partial def checkRuntimeType (p : Program) : Ty → Except String Unit
     params.forM (fun (_,ty) => checkRuntimeType p ty)
     checkRuntimeType p ret
   | .externFn params ret => do
-    params.forM (checkRuntimeType p)
+    params.forM (fun (_,ty) => checkRuntimeType p ty)
     checkRuntimeType p ret
   | _ => pure ()
 
@@ -358,7 +360,7 @@ partial def wellFormed (p : Program) (s : Scope) (t : Ty) : Except String Unit :
     for (_,t) in ps do wellFormed p s t
     wellFormed p s r
   | .externFn ps r =>
-    for t in ps do wellFormed p s t
+    for (_,t) in ps do wellFormed p s t
     wellFormed p s r
   | .named n | .indexed n _ =>
     if (p.struct? n).isNone && (p.enum? n).isNone then throw s!"unknown type {n}"

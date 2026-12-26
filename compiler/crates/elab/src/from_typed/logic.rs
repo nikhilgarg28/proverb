@@ -12378,7 +12378,9 @@ impl Types<'_> {
             t::Ty::Const(n) => c::Ty::Const { arg: core_len(n) },
             t::Ty::Slice(_) => c::Ty::Slice { elem: target() },
             // a function's address is as large as any other
-            t::Ty::Ptr(_) | t::Ty::FnPtr { .. } => c::Ty::Ptr { target: target() },
+            t::Ty::Ptr(_) | t::Ty::FnPtr { .. } | t::Ty::ExternFn { .. } => {
+                c::Ty::Ptr { target: target() }
+            }
             t::Ty::Adt { path, .. }
                 if self.env.logical_adts.contains_key(self.d.path_of(*path)) =>
             {

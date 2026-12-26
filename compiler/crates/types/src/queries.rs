@@ -452,7 +452,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 for i in 0..n {
                     let p = self.store.read_at(l, i);
                     params.push(match self.store.read_kind(p) {
-                        Kind::Lent(p, m) if !ext => (
+                        Kind::Lent(p, m) => (
                             if m {
                                 model::Mode::Mut
                             } else {
@@ -460,15 +460,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                             },
                             self.encode(p, trait_scope)?,
                         ),
-                        Kind::Lent(..) => {
-                            return Err("source query contains a lent extern parameter".into());
-                        }
                         _ => (model::Mode::Val, self.encode(p, trait_scope)?),
                     });
                 }
                 let ret = Box::new(self.encode(r, trait_scope)?);
                 if ext {
-                    model::Ty::ExternFn(params.into_iter().map(|(_, p)| p).collect(), ret)
+                    model::Ty::ExternFn(params, ret)
                 } else {
                     model::Ty::FnPtr(params, ret)
                 }
@@ -1407,7 +1404,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
         ),
         model::Ty::Number(n) => Kind::Numeral(*n),
         model::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
-        model::Ty::FnPtr(ps, r) => {
+        model::Ty::FnPtr(ps, r) | model::Ty::ExternFn(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
             for (m, p) in ps {
                 let p = decode(store, sigs, p, trait_scope)?;
@@ -1418,15 +1415,8 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 });
             }
             let l = store.mk_list(&params);
-            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, false)
-        }
-        model::Ty::ExternFn(ps, r) => {
-            let params = ps
-                .iter()
-                .map(|p| decode(store, sigs, p, trait_scope))
-                .collect::<Result<Vec<_>>>()?;
-            let l = store.mk_list(&params);
-            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, true)
+            let ext = matches!(t, model::Ty::ExternFn(..));
+            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, ext)
         }
         model::Ty::Ptr(t) => {
             let t = decode(store, sigs, t, trait_scope)?;

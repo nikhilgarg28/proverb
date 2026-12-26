@@ -450,7 +450,7 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       if env.prog.isEnter f || env.prog.isExit f then err s!"the address of {f}, a function of Scope" else
       let ty := if d.linkage == .internal
         then Ty.fnPtr (d.params.map fun p => (p.mode, p.ty)) d.ret
-        else Ty.externFn (d.params.map (·.ty)) d.ret
+        else Ty.externFn (d.params.map fun p => (p.mode, p.ty)) d.ret
       pure (.const ("fn." ++ f), ty, s)
   | .fnInstance target => do
       let call ← Generics.resolveCall env.prog env.genericScope target

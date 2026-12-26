@@ -37,6 +37,7 @@ fn representation(p: &Program, ty: TypeId) -> String {
         Type::Enum(i) => format!("pv_e{i}"),
         Type::Array(_, _) | Type::Slice(_) => format!("struct pv_a{}", ty.0),
         Type::FnPtr(..) => unreachable!("function pointer typedef has its own declarator"),
+        Type::ForeignFn => "pv_foreign".into(),
         // Pointee types are interned before pointers, so aliases keep even
         // deep reference chains linear in size.
         Type::Pointer(t) => format!("{} *", c_type(t)),
@@ -152,6 +153,7 @@ fn declaration(
         | Type::Integer { .. }
         | Type::Bool
         | Type::Char
+        | Type::ForeignFn
         | Type::Float(_)
         | Type::Unit => (),
     }
@@ -211,6 +213,7 @@ fn signature_uses_wide_integer(p: &Program, f: &Function) -> bool {
             | Type::Integer { .. }
             | Type::Bool
             | Type::Char
+            | Type::ForeignFn
             | Type::Float(_)
             | Type::Unit => (),
         }
@@ -423,6 +426,8 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         let fixed = if p.writes_static(s) { "" } else { "const " };
         writeln!(out, "static {fixed}{} pv_static{i} = {init};", c_type(s.ty)).unwrap();
     }
+    let mut views = false;
+    foreign::addresses(prepared, &mut views, &mut out);
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];
         if !prepared.emits(id) {
@@ -440,7 +445,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     for body in bodies {
         out.push_str(&body?);
     }
-    foreign::definitions(prepared, &mut out);
+    foreign::definitions(prepared, &mut views, &mut out);
     Ok(namespace_types(p, &out))
 }
 
@@ -536,6 +541,7 @@ const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 re
 #include <stdio.h>
 #include <string.h>
 typedef void pv_unit;
+typedef void (*pv_foreign)(void);
 #if defined(__clang__) || defined(__GNUC__)
 # define PV_UNREACHABLE() __builtin_unreachable()
 #elif defined(_MSC_VER)

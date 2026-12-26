@@ -81,7 +81,10 @@ pub const SLOT_ALIGN: u64 = 16;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Type {
     U32,
-    Integer { bits: u32, signed: bool },
+    Integer {
+        bits: u32,
+        signed: bool,
+    },
     Bool,
     Char,
     Float(u32),
@@ -91,6 +94,9 @@ pub enum Type {
     Array(TypeId, u64),
     Slice(TypeId),
     FnPtr(Vec<(Mode, TypeId)>, TypeId),
+    /// The address of a function that foreign code calls (`fn.pointer.extern`).
+    /// It is only passed on, so nothing here depends on its signature.
+    ForeignFn,
     Enum(usize),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -303,6 +309,10 @@ pub struct Program {
     /// bound. The printed name alone can omit logical indices.
     #[serde(default)]
     pub generated_data: std::collections::BTreeMap<usize, [u8; 32]>,
+    /// The C function that an instance of a generic import calls, by the name
+    /// of its declaration (`foreign.callback`): C has one for all of them.
+    #[serde(default)]
+    pub imported_instances: std::collections::BTreeMap<usize, String>,
 }
 
 pub(crate) fn source_symbol(name: &str) -> [u8; 32] {
@@ -448,6 +458,9 @@ impl Place {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Operand {
     Function(usize),
+    /// The address by which foreign code calls the function, a
+    /// [`Type::ForeignFn`]. Its linkage is not internal.
+    ForeignFn(usize),
     Read(Place),
     U32(u32),
     Integer {
@@ -633,6 +646,8 @@ pub enum Stmt {
 /// and local IDs, projections and variant ordinals are function-local.
 pub enum GlobalRef<I, T> {
     Function(I),
+    /// A function by the address that foreign code calls.
+    ForeignFn(I),
     Static(I),
     Struct(I),
     Enum(I),
@@ -663,6 +678,7 @@ macro_rules! globals {
             ) -> Result<(), E> {
                 match o {
                     Operand::Function(id) => visit(GlobalRef::Function(id)),
+                    Operand::ForeignFn(id) => visit(GlobalRef::ForeignFn(id)),
                     Operand::Read(p) => place(p, visit),
                     Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
                         visit(GlobalRef::Type(t))
@@ -939,7 +955,7 @@ impl Program {
         live.next().is_none().then_some(sole)
     }
     /// Whether a value of the type is one pointer and nothing else: a
-    /// pointer, alone or in structs whose other fields have no bytes.
+    /// pointer or the address of a foreign function, alone or in structs whose other fields have no bytes.
     pub fn is_pointer(&self, ty: TypeId) -> bool {
         self.sole_pointer(ty).is_some()
     }
@@ -959,7 +975,8 @@ impl Program {
                 t = s.fields[*i].ty;
             }
         }
-        matches!(self.types[pointer.0], Type::Pointer(_)).then_some((path, pointer))
+        matches!(self.types[pointer.0], Type::Pointer(_) | Type::ForeignFn)
+            .then_some((path, pointer))
     }
     /// How an enum of two variants is stored when one has no runtime
     /// payload and the other's runtime payload is one pointer: as that

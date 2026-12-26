@@ -100,7 +100,7 @@ fn admitted(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
     // A recursive by-value occurrence has no finite layout.
     seen[ty.0] = Some(false);
     let result = match p.types[ty.0] {
-        Type::U32 | Type::Bool | Type::Char | Type::Pointer(_) => true,
+        Type::U32 | Type::Bool | Type::Char | Type::Pointer(_) | Type::ForeignFn => true,
         Type::Integer { bits, .. } => bits <= 64,
         Type::Struct(s) => {
             let d = &p.structs[s];
@@ -125,14 +125,16 @@ fn admitted(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
     result
 }
 /// A parameter's form (`foreign.borrow`): a plain value, or a borrow of one,
-/// of a slice of them or of an object. A text is a slice of bytes here.
-fn crosses(p: &Program, mode: Mode, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
+/// of a slice of them or of an object. A text is a slice of bytes here. Of a
+/// function that the header does not name (`foreign.callback.type`), foreign code
+/// has only the address of whatever is borrowed.
+fn crosses(p: &Program, named: bool, mode: Mode, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
     match (mode, &p.types[ty.0]) {
         (Mode::Value, _) => admitted(p, ty, seen) || owner(p, ty),
         (_, Type::Slice(element)) => admitted(p, *element, seen),
         // C holds the address of an object and never looks inside
         (_, Type::Struct(_) | Type::Enum(_)) => true,
-        _ => admitted(p, ty, seen),
+        _ => !named || admitted(p, ty, seen),
     }
 }
 /// A result's form. A borrowed one is a pointer here, or the slice itself
@@ -178,7 +180,7 @@ fn owner(p: &Program, ty: TypeId) -> bool {
     let (path, seen) = p.c_value(ty);
     !path.is_empty()
         && matches!(p.types[ty.0], Type::Struct(_) | Type::Enum(_))
-        && matches!(p.types[seen.0], Type::Pointer(_))
+        && matches!(p.types[seen.0], Type::Pointer(_) | Type::ForeignFn)
 }
 pub(crate) fn validate_interface(p: &Program) -> Result<()> {
     let mut values = vec![None; p.types.len()];
@@ -210,11 +212,10 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
         // (`validate_binding`), and publishes nothing.
         if f.body.is_some()
             && !f.linkage.is_internal()
-            && (f
-                .params
-                .iter()
-                .any(|a| !crosses(p, a.mode, f.locals[a.local.0].ty, &mut values))
-                || !returns(p, f.result, &mut values))
+            && (f.params.iter().any(|a| {
+                let named = matches!(f.linkage, Linkage::Export(_));
+                !crosses(p, named, a.mode, f.locals[a.local.0].ty, &mut values)
+            }) || !returns(p, f.result, &mut values))
         {
             return Err(format!(
                 "{}: extern signature is not a conservative C interface",

@@ -56,10 +56,11 @@ error[P0221]: `even_true_needs` cannot have an extern interface
 help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `generic` cannot have an extern interface
- --> rejected/main.prvb:7:1
+ --> rejected/main.prvb:7:25
   |
 7 | extern fn generic<T>(x: T) { }
-  | ^^^^^^ an exported function has no type parameters
+  | ------ C ABI requested here
+  |                         ^ parameter `x`: a type parameter crosses only behind a pointer
   |
   = the rule applies to every defined extern function; no validation checks are inserted
 help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
@@ -255,21 +256,21 @@ error[P0221]: `two_results` cannot have an extern interface
 help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `pair_result` cannot have an extern interface
-  --> rejected/main.prvb:36:38
+  --> rejected/main.prvb:36:42
    |
-36 | extern fn pair_result(x: &Holder) -> &(u32, bool) { x.pair }
-   | ------ C ABI requested here
-   |                                      ^^^^^^^^^^^^ result: `(u32, bool)` cannot cross to foreign code
+36 | pub extern fn pair_result(x: &Holder) -> &(u32, bool) { x.pair }
+   |     ------ C ABI requested here
+   |                                          ^^^^^^^^^^^^ result: `(u32, bool)` cannot cross to foreign code
    |
    = the rule applies to every defined extern function; no validation checks are inserted
 help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `with_params` cannot have an extern interface
-  --> rejected/main.prvb:39:26
+  --> rejected/main.prvb:39:30
    |
-39 | extern fn with_params(x: &Params<u32>) { }
-   | ------ C ABI requested here
-   |                          ^^^^^^^^^^^^ parameter `x`: `Params<u32>` has no name in C
+39 | pub extern fn with_params(x: &Params<u32>) { }
+   |     ------ C ABI requested here
+   |                              ^^^^^^^^^^^^ parameter `x`: `Params<u32>` has no name in C
    |
    = the rule applies to every defined extern function; no validation checks are inserted
 help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
@@ -285,11 +286,11 @@ error[P0221]: `by_value` cannot have an extern interface
 help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `tuple_behind` cannot have an extern interface
-  --> rejected/main.prvb:41:27
+  --> rejected/main.prvb:41:31
    |
-41 | extern fn tuple_behind(x: &(u32, bool)) { }
-   | ------ C ABI requested here
-   |                           ^^^^^^^^^^^^ parameter `x`: `(u32, bool)` cannot cross to foreign code
+41 | pub extern fn tuple_behind(x: &(u32, bool)) { }
+   |     ------ C ABI requested here
+   |                               ^^^^^^^^^^^^ parameter `x`: `(u32, bool)` cannot cross to foreign code
    |
    = the rule applies to every defined extern function; no validation checks are inserted
 help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function

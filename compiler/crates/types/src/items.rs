@@ -1378,9 +1378,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 for c in n.children() {
                     match c.kind() {
                         K::Arrow => after_arrow = true,
-                        // a C function takes its parameters by value
-                        // (`trust.abi.definition`)
-                        K::RefType if !after_arrow && !ext => {
+                        K::RefType if !after_arrow => {
                             let mutable = c.child(K::Mut).is_some();
                             let inner = match c.children().find(|x| is_type_node(x.kind())) {
                                 Some(t) => self.ty(t),

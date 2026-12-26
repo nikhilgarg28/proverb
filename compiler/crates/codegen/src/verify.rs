@@ -102,7 +102,7 @@ fn dependent_bodies(
         if changed && !check {
             references(f, |r| {
                 check |= match r {
-                    Reference::Function(id) => functions[id],
+                    Reference::Function(id) | Reference::ForeignFn(id) => functions[id],
                     Reference::Static(id) => statics[id],
                 };
             });
@@ -265,6 +265,12 @@ fn verify_program(
         .is_some_and(|(&id, _)| id >= p.functions.len())
     {
         return Err("generated symbol without a function".into());
+    }
+    if p.imported_instances
+        .last_key_value()
+        .is_some_and(|(&id, _)| id >= p.functions.len())
+    {
+        return Err("imported instance without a function".into());
     }
     if p.generated_data
         .last_key_value()
@@ -512,6 +518,14 @@ impl Verify<'_> {
                     .get(id)
                     .ok_or_else(|| format!("unknown function {id}"))?;
                 self.ty(f.pointer_type())
+            }
+            Operand::ForeignFn(id) => {
+                let f = self.p.functions.get(id);
+                let f = f.ok_or_else(|| format!("unknown function {id}"))?;
+                if f.body.is_some() && f.linkage.is_internal() {
+                    return Err(format!("{}: foreign code cannot call it", f.name));
+                }
+                self.ty(Type::ForeignFn)
             }
             Operand::Read(ref p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),

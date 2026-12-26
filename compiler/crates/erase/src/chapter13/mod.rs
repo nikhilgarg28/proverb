@@ -523,7 +523,10 @@ pub enum InstanceKey {
     SharedTupleGlue(usize),
     /// What foreign code calls for an exported function whose result C sees
     /// as a struct (`foreign.result`).
-    CResult(String),
+    CResult {
+        name: String,
+        arguments: Vec<RuntimeType>,
+    },
 }
 
 impl InstanceKey {
@@ -537,7 +540,7 @@ impl InstanceKey {
     /// Synthetic jobs have no declaration and use their portable symbol.
     pub fn scheduling_key(&self, plan: c::check::BodySchedule<'_>) -> [u8; 32] {
         match self {
-            Self::Function { name, .. } | Self::Shared(name) | Self::CResult(name) => {
+            Self::Function { name, .. } | Self::Shared(name) | Self::CResult { name, .. } => {
                 plan.key(name)
             }
             _ => self.symbol(),
@@ -560,7 +563,7 @@ impl InstanceKey {
 
     fn displayed_arguments(&self) -> &[RuntimeType] {
         match self {
-            Self::Function { arguments, .. } => arguments,
+            Self::Function { arguments, .. } | Self::CResult { arguments, .. } => arguments,
             // Trait arguments already appear in the display label.
             Self::Thunk { receiver, .. } => std::slice::from_ref(receiver),
             Self::Glue(t) | Self::RecordDrop(Some(t)) => std::slice::from_ref(t),

@@ -36,7 +36,7 @@ pub enum Ty {
     Number(u64),
     Slice(Box<Ty>),
     FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
-    ExternFn(Vec<Ty>, Box<Ty>),
+    ExternFn(Vec<(Mode, Ty)>, Box<Ty>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

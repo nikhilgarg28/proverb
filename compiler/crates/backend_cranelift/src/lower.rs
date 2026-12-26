@@ -667,6 +667,13 @@ impl Lower<'_, '_> {
                     value: self.b.ins().func_addr(types::I64, r),
                 }
             }
+            Operand::ForeignFn(id) => {
+                let r = self.reference(&self.shared.foreign[&id]);
+                Value {
+                    ty: self.type_id(Type::ForeignFn),
+                    value: self.b.ins().func_addr(types::I64, r),
+                }
+            }
             Operand::Read(ref p) => {
                 let (ptr, ty) = self.place(p);
                 self.load(ptr, ty)

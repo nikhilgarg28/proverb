@@ -153,16 +153,13 @@ impl<'p> Environment<'p> {
                         projections(t, out);
                     }
                 }
-                Ty::Apply(_, args, _) | Ty::ExternFn(args, _) => {
+                Ty::Apply(_, args, _) => {
                     for t in args {
                         projections(t, out);
                     }
-                    if let Ty::ExternFn(_, result) = t {
-                        projections(result, out);
-                    }
                 }
                 Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => projections(t, out),
-                Ty::FnPtr(args, result) => {
+                Ty::FnPtr(args, result) | Ty::ExternFn(args, result) => {
                     for (_, t) in args {
                         projections(t, out);
                     }
@@ -640,7 +637,7 @@ impl<'p> Environment<'p> {
             ),
             Ty::ExternFn(ps, r) => Ty::ExternFn(
                 ps.iter()
-                    .map(|t| self.normalize(scope, t))
+                    .map(|(m, t)| Ok((*m, self.normalize(scope, t)?)))
                     .collect::<Result<_>>()?,
                 Box::new(self.normalize(scope, r)?),
             ),
@@ -836,14 +833,8 @@ impl<'p> Environment<'p> {
                 self.well_formed(scope, u)?;
                 self.well_formed(scope, n)?;
             }
-            Ty::FnPtr(ps, r) => {
+            Ty::FnPtr(ps, r) | Ty::ExternFn(ps, r) => {
                 for (_, t) in ps {
-                    self.well_formed(scope, t)?;
-                }
-                self.well_formed(scope, r)?;
-            }
-            Ty::ExternFn(ps, r) => {
-                for t in ps {
                     self.well_formed(scope, t)?;
                 }
                 self.well_formed(scope, r)?;
@@ -889,14 +880,10 @@ impl<'p> Environment<'p> {
             Ty::Apply(_, args, _) => {
                 args.iter().try_for_each(|ty| self.check_runtime_type(ty))?;
             }
-            Ty::ExternFn(args, ret) => {
-                args.iter().try_for_each(|ty| self.check_runtime_type(ty))?;
-                self.check_runtime_type(ret)?;
-            }
             Ty::Ptr(ty) | Ty::Slice(ty) | Ty::Array(ty, _) => {
                 self.check_runtime_type(ty)?;
             }
-            Ty::FnPtr(params, ret) => {
+            Ty::FnPtr(params, ret) | Ty::ExternFn(params, ret) => {
                 for (_, ty) in params {
                     self.check_runtime_type(ty)?;
                 }
@@ -919,8 +906,9 @@ fn fits(t: &Ty, left: &mut usize) -> bool {
         Ty::Apply(_, ts, _) => ts.iter().all(|t| fits(t, left)),
         Ty::Assoc(_, s, ts, ..) => fits(s, left) && ts.iter().all(|t| fits(t, left)),
         Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => fits(t, left),
-        Ty::FnPtr(ps, r) => ps.iter().all(|(_, t)| fits(t, left)) && fits(r, left),
-        Ty::ExternFn(ps, r) => ps.iter().all(|t| fits(t, left)) && fits(r, left),
+        Ty::FnPtr(ps, r) | Ty::ExternFn(ps, r) => {
+            ps.iter().all(|(_, t)| fits(t, left)) && fits(r, left)
+        }
         Ty::Param(_) | Ty::Named(_) | Ty::Number(_) | Ty::Bool | Ty::Unit => true,
     }
 }

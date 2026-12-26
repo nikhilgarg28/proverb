@@ -3740,7 +3740,8 @@ def foreignCases : List TraitCase :=
     [right "Abort" [("_seal", .tuple [])], right "Heap" [("_seal", .tuple [])],
      { right "Open" [("_open", .tuple [])] with sealed := none },
      { right "Claim" [("claim", .logical (.ty (c "False")))] with proofs := ["claim"] },
-     { name := "Table", fields := [("first", .bool), ("other", .bool), ("group", .tuple [.bool])] }]
+     { name := "Table", fields := [("first", .bool), ("other", .bool), ("group", .tuple [.bool])] },
+     { name := "Generic", typeParams := [{ name := "T" }], fields := [("value", .param "T")] }]
   let named (name : String) : Ty := .named name [] [] []
   let taking (ps : List (Mode × Ty)) : Sig :=
     { externalSig with params := ps.mapIdx fun i p => (s!"a{i}", p) }
@@ -3760,9 +3761,9 @@ def foreignCases : List TraitCase :=
   let list : StructDecl :=
     { name := "list", foreign := true, fields := [(foreignRest, .logical (.ty (c "Nat")))] }
   let ownOf (t : Ty) : Ty := .named "Foreign" [t] [] []
-  let held (name : String) (mode : Mode) (t : Ty) (owner := own) (expect := "core.check.foreign") :
+  let held (name : String) (t : Ty) (owner := own) (expect := "core.check.foreign") :
       TraitCase :=
-    { case_ name { params := [("a", mode, ownOf t)], ret := .owned (ownOf t), cAbi := true } pair expect
+    { case_ name { params := [("a", .val, ownOf t)], ret := .owned (ownOf t), cAbi := true } pair expect
         (.ret (.move (loc "a")) []) with structs := pair :: owner :: list :: rights }
   -- a box of an object of Proverb: a pointer, facts and rights
   let box : StructDecl :=
@@ -3809,7 +3810,8 @@ def foreignCases : List TraitCase :=
     case_ "a text lent to be changed" (taking [(.mut, .str)]),
     case_ "a slice by value" (taking [(.val, .slice u8)]),
     case_ "a slice of what C cannot see" (taking [(.shr, .slice (.tuple [.bool]))]),
-    case_ "a borrow of what C cannot see" (taking [(.shr, .tuple [.bool])]),
+    case_ "a borrowed tuple, of which C has the address" (taking [(.shr, .tuple [.bool])]) pair "ok",
+    case_ "a borrowed array, of which C has the address" (taking [(.mut, .array u8 (.lit 4))]) pair "ok",
     case_ "a slice of slices" (taking [(.shr, .slice (.slice u8))]),
     case_ "characters and pointers" (taking [(.val, .char), (.val, .ptr wire), (.shr, .ptr u8)])
       pair "ok",
@@ -3831,27 +3833,38 @@ def foreignCases : List TraitCase :=
         gives := [("kept", .ty (apps (c "Eq" [1]) [boolTy, v (finalName "arg"), v "arg"]))] }
       pair "ok" (.ret (.const (.bool true)) [.term (refl boolTy (v "arg"))]),
     case_ "nonpropositional result" { externalSig with gives := [("value", .ty boolTy)] },
-    case_ "generic entry" { externalSig with typeParams := [{name := "T"}] },
+    -- `foreign.callback.generic`
+    case_ "a type parameter" { externalSig with typeParams := [{ name := "T" }] } pair "ok",
+    case_ "a const parameter" { externalSig with typeParams := [{ name := "N", const := true }] },
+    case_ "a context of any type"
+      { taking [(.mut, .param "T"), (.shr, .param "T")] with typeParams := [{ name := "T" }] } pair "ok",
+    case_ "a context by value" { taking [(.val, .param "T")] with typeParams := [{ name := "T" }] },
+    case_ "a slice of contexts" { taking [(.shr, .slice (.param "T"))] with typeParams := [{ name := "T" }] },
+    -- `foreign.callback.type`
+    case_ "a callback" (taking [(.val, .externFn [.mut, .shr] [table, u8] .bool), (.shr, .externFn [] [] u8)])
+      pair "ok",
+    case_ "an ordinary function pointer" (taking [(.val, .fnPtr [.val] [u8] .bool)]),
     case_ "nonportable return" { externalSig with ret := .owned (.tuple [.bool]) },
     case_ "borrowed objects" (taking [(.shr, table), (.mut, table), (.shr, named "Opt")]) pair "ok",
     case_ "an object by value" (taking [(.val, table)]),
     case_ "a slice of objects" (taking [(.shr, .slice table)]),
-    case_ "an object with a type argument" (taking [(.shr, .named "Table" [.bool] [] [])]),
+    case_ "an object with a type argument" (taking [(.shr, .named "Generic" [.bool] [] [])]) pair "ok",
     case_ "a borrowed `Phantom` value" (taking [(.shr, named "Claim")]),
-    held "an owned foreign object, taken and given back" .val (named "list") own "ok",
-    held "an owned plain value of C, taken and given back" .val wire own "ok",
-    held "an owned Proverb object" .val table,
-    held "an owned integer" .val u8,
-    held "the owner of a foreign object, borrowed" .mut (named "list"),
-    held "an owner that may be forgotten" .val (named "list") { own with linear := false },
-    held "an owner that anyone can build" .val (named "list") { own with sealed := none },
-    held "an owner with more at run time" .val (named "list")
+    held "an owned foreign object, taken and given back" (named "list") own "ok",
+    held "an owned plain value of C, taken and given back" wire own "ok",
+    held "an owned Proverb object" table,
+    held "an owned integer" u8,
+    { case_ "the owner of a foreign object, of which C has the address"
+        (taking [(.mut, ownOf (named "list"))]) pair "ok" with structs := pair :: own :: list :: rights },
+    held "an owner that may be forgotten" (named "list") { own with linear := false },
+    held "an owner that anyone can build" (named "list") { own with sealed := none },
+    held "an owner with more at run time" (named "list")
       { own with fields := own.fields ++ [("more", .bool)] },
     boxed "a box of an object, taken and given back" table box "ok",
     boxed "a box of a plain value" wire box "ok",
     boxed "a box of an integer" u8 box "ok",
     boxed "a box of a slice" (.slice u8),
-    boxed "a box of a tuple" (.tuple [table]),
+    boxed "a box of a tuple" (.tuple [table]) box "ok",
     boxed "a box of a right" (named "Abort"),
     boxed "a box that may be forgotten" table { box with linear := false },
     boxed "a box that anyone can build" table { box with sealed := none },
@@ -3863,6 +3876,8 @@ def foreignCases : List TraitCase :=
     orNull "an owner that may be missing" (ownOf (named "list")) maybe "ok",
     orNull "an address that may be null" (.ptr u8) maybe "ok",
     orNull "the variant without a value first" (.ptr u8) { maybe with variants := maybe.variants.reverse } "ok",
+    orNull "a callback that may be missing" (.externFn [.shr] [u8] .bool) maybe "ok",
+    orNull "an ordinary function pointer that may be missing" (.fnPtr [.shr] [u8] .bool),
     orNull "an integer that may be missing" u8,
     orNull "a box that cannot cross, which may be missing" (boxOf (.slice u8)),
     orNull "a missing value beside a third variant" (.ptr u8) { maybe with variants := ("More", []) :: maybe.variants },
@@ -3870,7 +3885,7 @@ def foreignCases : List TraitCase :=
     orNull "a pointer beside another payload" (.ptr u8)
       { maybe with variants := [("Some", [.param "T", .bool]), ("None", [])] },
     orNull "a union with a pointer" (.ptr u8) { maybe with union := true },
-    orNull "a borrow of an address that may be null" (.ptr u8) (mode := .shr),
+    orNull "a borrow of an address that may be null" (.ptr u8) maybe "ok" .shr,
     tagged "an integer returned that may be missing" u8 maybe "ok",
     tagged "a missing value inside one that may be missing" (.named "Maybe" [u8] [] []) maybe "ok",
     tagged "nothing returned, which may be missing" (.tuple []) maybe "ok",
@@ -3889,7 +3904,6 @@ def foreignCases : List TraitCase :=
     failed "a value of the declaration's own or an error" u8
       { either with variants := [("Ok", [.bool]), ("Err", [.param "E"])] },
     failed "a result that must be used up" u8 { either with linear := true },
-    case_ "a borrowed tuple" (taking [(.shr, .tuple [table])]),
     returning "a borrowed field" [(.shr, table)] [(false, .bool)] (field "a0") "ok",
     returning "a field that may be changed" [(.mut, table)] [(true, .bool)] (field "a0") "ok",
     returning "a borrowed object as the result" [(.shr, table)] [(false, table)] [loc "a0"] "ok",
@@ -3903,7 +3917,7 @@ def foreignCases : List TraitCase :=
     returning "two places" [(.mut, table)] [(true, .bool), (true, .bool)]
       (field "a0" ++ [.field (loc "a0") "other"]),
     returning "a borrowed tuple as the result" [(.shr, table)] [(false, .tuple [.bool])]
-      [.field (loc "a0") "group"],
+      [.field (loc "a0") "group"] "ok",
     returning "a borrowed right as the result" [(.shr, named "Abort")] [(false, named "Abort")]
       [loc "a0"],
     { returning "a fact about a borrowed result" [(.shr, table)] [(false, .bool)] (field "a0") "ok" with

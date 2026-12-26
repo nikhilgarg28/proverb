@@ -18,7 +18,7 @@ partial def replaceType (a b t : Ty) : Ty :=
   | .array u n => .array (replaceType a b u) n
   | .slice u => .slice (replaceType a b u)
   | .fnPtr ps r => .fnPtr (ps.map fun (m,u) => (m,replaceType a b u)) (replaceType a b r)
-  | .externFn ps r => .externFn (ps.map (replaceType a b)) (replaceType a b r)
+  | .externFn ps r => .externFn (ps.map fun (m,u) => (m,replaceType a b u)) (replaceType a b r)
   | t => t
 
 /-- Simultaneous, capture-free substitution of declaration-owned parameters.
@@ -33,7 +33,7 @@ partial def subst (types : Types) (indices : Indices) : Ty → Ty
   | .array t n => .array (subst types indices t) n
   | .slice t => .slice (subst types indices t)
   | .fnPtr ps r => .fnPtr (ps.map fun (m,t) => (m,subst types indices t)) (subst types indices r)
-  | .externFn ps r => .externFn (ps.map (subst types indices)) (subst types indices r)
+  | .externFn ps r => .externFn (ps.map fun (m,t) => (m,subst types indices t)) (subst types indices r)
   | .indexed n is => .indexed n (is.map (·.substMany indices))
   | .perm n i => .perm n (i.substMany indices)
   | t => t
@@ -120,7 +120,7 @@ partial def typeVariables : Ty → List String
   | .assoc _ s ts _ _ _ => typeVariables s ++ ts.flatMap typeVariables
   | .ptr u | .array u _ | .slice u => typeVariables u
   | .fnPtr ps r => typeVariables r ++ ps.flatMap (fun (_,t) => typeVariables t)
-  | .externFn ps r => typeVariables r ++ ps.flatMap typeVariables
+  | .externFn ps r => typeVariables r ++ ps.flatMap (fun (_,t) => typeVariables t)
   | _ => []
 
 def termVariables : Term → List String
@@ -134,7 +134,7 @@ partial def indexVariables : Ty → List String
       (is ++ js).flatMap termVariables
   | .ptr u | .array u _ | .slice u => indexVariables u
   | .fnPtr ps r => indexVariables r ++ ps.flatMap (fun (_,t) => indexVariables t)
-  | .externFn ps r => indexVariables r ++ ps.flatMap indexVariables
+  | .externFn ps r => indexVariables r ++ ps.flatMap (fun (_,t) => indexVariables t)
   | .indexed _ is => is.flatMap termVariables
   | .perm _ i => termVariables i
   | _ => []
@@ -212,7 +212,10 @@ partial def pattern (parameters : List String) : Ty → Option GenericHead.Patte
       let args ← ps.mapM fun (m,t) => do
         return .node (toString (repr m)) [← pattern parameters t]
       return .node "fn" (args ++ [← pattern parameters r])
-  | .externFn ps r => do return .node "extern" ((← ps.mapM (pattern parameters)) ++ [← pattern parameters r])
+  | .externFn ps r => do
+      let args ← ps.mapM fun (m,t) => do
+        return .node (toString (repr m)) [← pattern parameters t]
+      return .node "extern" (args ++ [← pattern parameters r])
   | .assoc .. => none
 
 def head (d : ImplDecl) : Option (List GenericHead.Pattern) :=
@@ -234,7 +237,7 @@ partial def properSubterm (part whole : Ty) : Bool :=
     | .apply _ ts _ => ts
     | .ptr t | .array t _ | .slice t => [t]
     | .fnPtr ps r => r :: ps.map (fun (_,t) => t)
-    | .externFn ps r => r :: ps
+    | .externFn ps r => r :: ps.map (fun (_,t) => t)
     | _ => []
   children.any fun t => part == t || properSubterm part t
 

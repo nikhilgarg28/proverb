@@ -704,6 +704,8 @@ fn eligible_body(
                 eligible_type(*t, p, layouts)?
             }
             Operand::Function(id) => p.functions[*id].linkage.is_internal().then_some(())?,
+            // C calls it by a symbol of the whole program
+            Operand::ForeignFn(_) => return None,
             Operand::Read(_) => {}
             _ => literal(o).then_some(())?,
         }
@@ -812,6 +814,7 @@ fn implicit(o: &Operand) -> Option<Implicit> {
             Some(Implicit::Integer(bits, signed))
         }
         Operand::Read(_)
+        | Operand::ForeignFn(_)
         | Operand::Integer { .. }
         | Operand::U32(_)
         | Operand::Char(_)
@@ -877,7 +880,9 @@ impl UnitPlan {
             let mut changed = false;
             stmt.try_for_each_global(|reference| {
                 let (old, new) = match reference {
-                    GlobalRef::Function(&id) => (id, cx.import(id).ok_or(())?),
+                    GlobalRef::Function(&id) | GlobalRef::ForeignFn(&id) => {
+                        (id, cx.import(id).ok_or(())?)
+                    }
                     GlobalRef::Static(&id) => (id, cx.data(id).ok_or(())?),
                     GlobalRef::Struct(&id) | GlobalRef::Enum(&id) => {
                         let Stmt::Assign(dest, _) = stmt else {
@@ -927,6 +932,7 @@ impl UnitPlan {
                         debug_assert_eq!(at, i);
                         match reference {
                             GlobalRef::Function(id)
+                            | GlobalRef::ForeignFn(id)
                             | GlobalRef::Static(id)
                             | GlobalRef::Struct(id)
                             | GlobalRef::Enum(id) => *id = new,

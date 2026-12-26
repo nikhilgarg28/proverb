@@ -289,6 +289,7 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
     if l.off % ly.align != 0 then stuck "a misaligned read"
     pure (← readImage l ly.size, t)
   | .function g => pure (scalar (.fn g []) (ptrBytes P), .ptr .unit)
+  | .foreignFn g => pure (scalar (.fn g []) (ptrBytes P), .foreignFn)
   | .u32 n => pure (scalar (.int n) 4, .u32)
   | .integer w s v => pure (scalar (.int v) (w / 8), .int w s)
   | .bool b => pure (scalar (.bool b) 1, .bool)

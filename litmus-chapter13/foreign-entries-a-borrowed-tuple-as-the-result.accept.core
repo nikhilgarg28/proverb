@@ -31,6 +31,8 @@ struct Claim { claim: False }
 
 struct Table { first: bool, other: bool, group: (bool,) }
 
+struct Generic<T> { value: T }
+
 enum Opt { None, Some(bool) }
 
 trait Flag {
@@ -66,8 +68,8 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[c_abi]
-fn external<T>(arg: Wire) -> (result: val bool) {
-    return (true)
+fn external(a0: &Table) -> (result: &(bool,)) {
+    return places (a0.group)
 }
 
 fn main() -> (result: val bool) {

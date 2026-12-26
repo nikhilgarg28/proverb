@@ -178,7 +178,8 @@ impl Ty {
                 params: all(st, params),
                 ret: one(st, ret),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
                 params: all(st, params),
                 ret: one(st, ret),
             },
@@ -255,7 +256,7 @@ impl Ty {
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
                 all(args) || indices.iter().any(|t| t.any_var(st, p))
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 all(params) || ret.any_name(st, p)
             }
             Ty::Param { name } => p(name),
@@ -355,7 +356,7 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             all(ts, lvl)
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             all(params, lvl) || mentions_any_binder(k, lvl, ret)
         }
         Ty::Any { binders, body, .. } => {
@@ -415,7 +416,7 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
             indices,
             ..
         } if indices.is_empty() => Some(format!("{trait}::{name}<{}>", list(args, holes)?)),
-        Ty::FnPtr { modes, params, ret } => {
+        Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
             let ps = params
                 .iter()
                 .map(|t| any_skeleton_at(k, t, holes))
@@ -434,12 +435,12 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
                 })
                 .collect();
             let r = any_skeleton_at(k, ret, holes)?;
-            Some(format!("fn({}) -> {r}", ps.join(", ")))
-        }
-        Ty::ExternFn { params, ret } => {
-            let ps = list(params, holes)?;
-            let r = any_skeleton_at(k, ret, holes)?;
-            Some(format!("extern fn({ps}) -> {r}"))
+            let c = if matches!(t, Ty::ExternFn { .. }) {
+                "extern "
+            } else {
+                ""
+            };
+            Some(format!("{c}fn({}) -> {r}", ps.join(", ")))
         }
         Ty::Any {
             binders,
@@ -612,7 +613,7 @@ fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
         Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| admission_nodes(t, out))
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             params.iter().for_each(|t| admission_nodes(t, out));
             admission_nodes(ret, out)
         }

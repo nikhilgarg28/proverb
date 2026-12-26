@@ -17,6 +17,11 @@ struct LinTok { _seal: () }
 #[c_abi]
 struct Wire { left: bool, right: bool }
 
+#[linear]
+struct Foreign<T: ?Foreign> { pointer: Ptr<T>, now: Nat }
+
+struct list { %rest: Nat }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -30,6 +35,8 @@ struct Open { _open: () }
 struct Claim { claim: False }
 
 struct Table { first: bool, other: bool, group: (bool,) }
+
+struct Generic<T> { value: T }
 
 enum Opt { None, Some(bool) }
 
@@ -66,8 +73,8 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[c_abi]
-fn external(a0: &Table) -> (result: &(bool,)) {
-    return places (a0.group)
+fn external(a0: &mut Foreign<list>) -> (result: val bool) {
+    return (true)
 }
 
 fn main() -> (result: val bool) {

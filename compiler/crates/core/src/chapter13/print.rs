@@ -320,8 +320,13 @@ pub fn ty(st: &Store, t: &Ty) -> String {
                 )
             )
         }
-        Ty::FnPtr { modes, params, ret } => format!(
-            "fn({}) -> {}",
+        Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => format!(
+            "{}fn({}) -> {}",
+            if matches!(t, Ty::ExternFn { .. }) {
+                "extern "
+            } else {
+                ""
+            },
             commas(
                 modes
                     .iter()
@@ -330,13 +335,6 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             ),
             ty(st, ret)
         ),
-        Ty::ExternFn { params, ret } => {
-            format!(
-                "extern fn({}) -> {}",
-                commas(params.iter().map(|x| ty(st, x))),
-                ty(st, ret)
-            )
-        }
         // binders are printed by their position names (`core.any.type`)
         Ty::Any {
             binders,

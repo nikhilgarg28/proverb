@@ -46,7 +46,7 @@ impl Substitution {
                 Box::new(self.ty(r)),
             ),
             Ty::ExternFn(ps, r) => Ty::ExternFn(
-                ps.iter().map(|t| self.ty(t)).collect(),
+                ps.iter().map(|(m, t)| (*m, self.ty(t))).collect(),
                 Box::new(self.ty(r)),
             ),
             _ => t.clone(),

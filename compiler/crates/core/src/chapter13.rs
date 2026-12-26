@@ -280,6 +280,7 @@ pub enum Ty {
         ret: Box<Ty>,
     },
     ExternFn {
+        modes: Vec<Mode>,
         params: Vec<Ty>,
         ret: Box<Ty>,
     },

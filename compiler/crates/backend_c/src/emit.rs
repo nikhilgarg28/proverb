@@ -58,6 +58,9 @@ impl Emit<'_> {
             Operand::SizeOf(t) | Operand::AlignOf(t) => layout_word(self.p, o, t),
             Operand::IsPointer(t) => self.p.is_pointer(t).to_string(),
             Operand::Function(id) => c_function(id),
+            Operand::ForeignFn(id) => {
+                format!("((pv_foreign){})", foreign::foreign_name(self.p, id))
+            }
             Operand::Integer { .. } => constant(o),
             Operand::U32(n) => format!("UINT32_C({n})"),
             Operand::Bool(b) => b.to_string(),
@@ -384,6 +387,7 @@ impl Emit<'_> {
                     Operand::Integer { bits, signed, .. } => Type::Integer { bits, signed },
                     Operand::Bool(_) | Operand::IsPointer(_) => Type::Bool,
                     Operand::Char(_) => Type::Char,
+                    Operand::ForeignFn(_) => Type::ForeignFn,
                     Operand::Unit => Type::Unit,
                     Operand::SizeOf(_) | Operand::AlignOf(_) => self.p.usize_type(),
                     _ => unreachable!(),

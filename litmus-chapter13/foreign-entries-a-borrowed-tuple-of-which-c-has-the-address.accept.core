@@ -17,14 +17,6 @@ struct LinTok { _seal: () }
 #[c_abi]
 struct Wire { left: bool, right: bool }
 
-#[linear]
-struct Foreign<T: ?Foreign> { pointer: Ptr<T>, now: Nat }
-
-#[linear]
-struct Box<T> { pointer: Ptr<T>, at: Nat, grant: Claim }
-
-struct list { %rest: Nat }
-
 #[plain]
 struct Abort { _seal: () }
 
@@ -39,9 +31,9 @@ struct Claim { claim: False }
 
 struct Table { first: bool, other: bool, group: (bool,) }
 
-enum Opt { None, Some(bool) }
+struct Generic<T> { value: T }
 
-enum Maybe<T> { Some(T), None }
+enum Opt { None, Some(bool) }
 
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
@@ -76,7 +68,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[c_abi]
-fn external(a: &Maybe<Ptr<u8>>) -> (result: val bool) {
+fn external(a0: &(bool,)) -> (result: val bool) {
     return (true)
 }
 

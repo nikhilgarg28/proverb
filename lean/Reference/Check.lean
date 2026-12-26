@@ -2896,12 +2896,23 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
       modify fun s => { s with literals := s.literals.push (n, t, magnitude, negative) }
   return t
 
+/-- The arguments of the type expected of a variant of `key`, if one is a
+function pointer: a function's name in the payload is checked against it, so
+it gives the function's address (`fn.pointer.from`). -/
+partial def functionArguments (key : String) (exp : Option Ty) : B (Option (Array Ty)) := do
+  let some e := exp | return none
+  let .adt found args ← shallow e | return none
+  if found != key then return none
+  for t in args do
+    if (← shallow t) matches .fnPtr .. then return some args.toArray
+  return none
+
 /-- The name of a function where a function pointer is expected: its
 address, at the type its signature gives (`fn.pointer.from`,
 `fn.pointer.extern`, `trust.abi.pointer`). -/
 partial def functionPointer (n last : Nat) (s : FnSig) (ext : Bool) (e : Ty) : B Ty := do
   let df := (← read).w.files[s.file]!.src
-  if (df.has s.node "Extern") != ext then
+  if (df.has s.node "Extern" || isImported df s.node) != ext then
     report "P0200" last
     return .error
   if s.logic || s.owner.isSome || s.traitOwner.isSome || df.has s.node "Needs" ||
@@ -4733,7 +4744,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     | .variant key v =>
       if let some a := w.adts[key]? then
         let mexp ← modelExpected exp
-        let (vs, model) ← adtArguments key a.generics mexp
+        let (fresh, model) ← adtArguments key a.generics mexp
+        let vs ← match model with
+          | none => pure ((← functionArguments key exp).getD fresh)
+          | some _ => pure fresh
         let payload := (a.variants[v]?.map (·.2)).getD []
         -- a variant of a structural model holds its parts' models
         let parts ← payload.mapM fun u => do
@@ -6106,10 +6120,14 @@ def anyWitnesses (w : World) : B Unit := do
       if !(← unify (← resolvedType p) v) then report "P0225" n
 
 /-- Each argument for a parameter bounded `Closed` mentions no open name
-(`gen.any.closed`). -/
+(`gen.any.closed`). So does each for an `extern fn` whose address is taken,
+which is compiled for each choice (`foreign.callback.generic`). -/
 def closedArguments (n : Nat) (callee : FnSig) (arguments : Array Ty) : B Unit := do
+  let df := (← read).w.files[callee.file]!.src
+  let address := (← file).kind n != "CallExpr" &&
+    (df.has callee.node "Extern" || isImported df callee.node)
   for (g, a) in callee.generics.zip arguments do
-    if g.closed && !(← openNames a).isEmpty then report "P0225" n
+    if (g.closed || address) && !(← openNames a).isEmpty then report "P0225" n
 
 namespace Founded
 
@@ -8247,6 +8265,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let f := w.files[s.file]!.src
     if let some pos := exclusiveResultError w s then
       out := out.modify s.file fun r => { r with errors := r.errors.push ("P0332", f.line pos) }
+    for pos in importedParameterErrors w s do
+      out := out.modify s.file fun r => { r with errors := r.errors.push ("P0221", f.line pos) }
     -- a trait's method has one member table entry, so its own parameters
     -- are not specialized: none is `Closed` (`gen.any.closed`)
     if s.traitOwner.isSome then
