@@ -1,6 +1,6 @@
 //~ question: Is the negated condition unknown after a loop whose `else` block writes what it reads?
 //~ rfc: 0155
-//~ spec: logic.facts.exits, logic.facts.loop-exit
+//~ spec: logic.facts.exits, logic.facts.loop-exit, elab.loop.writes
 
 fn f(start: bool, b: bool) {
     let mut a = start;

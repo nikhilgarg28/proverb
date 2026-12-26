@@ -1,6 +1,6 @@
 //~ question: Is a fact known after an `if`, a `match`, a `loop` and a `for` when every path that arrives has it?
 //~ rfc: 0155
-//~ spec: logic.facts.exits
+//~ spec: logic.facts.exits, elab.join
 
 fn after_if(n: u32, c: bool) {
     let mut x = 0;

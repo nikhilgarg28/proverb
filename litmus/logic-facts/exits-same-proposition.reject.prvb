@@ -1,6 +1,6 @@
 //~ question: Is a fact unknown after an `if` whose branches state it in different forms?
 //~ rfc: 0155
-//~ spec: logic.facts.exits
+//~ spec: logic.facts.exits, elab.join
 
 fn f(n: u32, c: bool) {
     if c {
