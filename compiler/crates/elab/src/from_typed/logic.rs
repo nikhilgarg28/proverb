@@ -9357,6 +9357,7 @@ impl Types<'_> {
                         "a call that leaves an implementation's parameter to be found",
                     );
                 }
+                self.stored(node, *u, path)?;
                 let used = super::used_params::of_param(used, &g.name);
                 let terms = match used {
                     Used::All => self.arg_terms(node, *u)?,
