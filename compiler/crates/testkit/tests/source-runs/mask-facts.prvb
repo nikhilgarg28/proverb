@@ -39,14 +39,15 @@ fn many(i: usize, n: usize) -> (r: usize) needs(@(i < n)) gives(@(r <= n)) {
     if a ^ b ^ c ^ d == 1000 { 0 } else { i + 1 }
 }
 
-fn main() -> u32 needs(&Abort) {
+fn main() -> u32 needs(Abort) {
     let xs = [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
     assert(low_bits(&xs, 0xffff_fff9) == 9);
     assert(mask(&xs[..], 37) == 5);
     assert(first(&xs[..], 12, 6) == 4);
     assert(said(255) == 7);
     assert(masked(29) == 5);
-    assert(of_elements(&[4, 5, 6, 7], &[14, 7]) == 6);
+    let (four, hs) = ([4u32, 5, 6, 7], [14u32, 7]);
+    assert(of_elements(&four, &hs) == 6);
     assert(many(5, 6) == 6);
     42
 }
