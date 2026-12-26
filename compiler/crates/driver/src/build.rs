@@ -499,6 +499,11 @@ fn chapter13_report(
         Some(proverb_elab::entry::HOST_ENTRY) => source.granted.as_deref(),
         e => e,
     };
+    let compared: std::collections::HashSet<_> = source
+        .imports
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect();
     let mut assumptions = Vec::new();
     let mut grants = Vec::new();
     for (name, sig) in &program.fns {
@@ -513,7 +518,13 @@ fn chapter13_report(
             } else {
                 "bodyless"
             };
-            assumptions.push(json!({"name": name, "kind": kind, "signature_json": signature(sig), "source": declared_at(name)}));
+            let mut entry = json!({"name": name, "kind": kind, "evidence": "assumed", "signature_json": signature(sig), "source": declared_at(name)});
+            // this build compared the prototype with the C header
+            // (`trust.import.check`); what else it says is assumed
+            if compared.contains(name.as_str()) {
+                entry["prototype_evidence"] = json!("compiler");
+            }
+            assumptions.push(entry);
         }
     }
     // `trusted` before a struct of an import, the claim that any thread may
@@ -533,6 +544,7 @@ fn chapter13_report(
                     Some(json!({
                         "name": name,
                         "kind": "any-thread",
+                        "evidence": "assumed",
                         "source": {
                             "input": input,
                             "start": span.start,
@@ -541,6 +553,38 @@ fn chapter13_report(
                         },
                     }))
                 })
+        })
+        .collect();
+    // C may call an exported function, and one whose address the program takes
+    let mut taken = std::collections::HashSet::new();
+    if source.entries.iter().any(|entry| entry.symbol.is_none()) {
+        use proverb_core::generics::instances::{InstanceUse, instance_uses};
+        for (_, body) in &program.bodies {
+            instance_uses(body, |used, _| {
+                if let InstanceUse::Address(name, _) = used {
+                    taken.insert(name);
+                }
+            });
+        }
+    }
+    let foreign_callers: Vec<_> = source
+        .entries
+        .iter()
+        .filter(|entry| entry.symbol.is_some() || taken.contains(entry.path.as_str()))
+        .map(|entry| {
+            let promises: Vec<_> = entry
+                .promises
+                .iter()
+                .map(|p| json!({"parameter": p.of.map(|at| &entry.params[at]), "says": p.says}))
+                .collect();
+            let span = loaded.files[entry.file as usize].span_of(entry.node);
+            json!({
+                "name": entry.path,
+                "symbol": entry.symbol,
+                "promises": promises,
+                "evidence": "assumed",
+                "source": {"input": entry.file, "start": span.start, "end": span.end},
+            })
         })
         .collect();
     json!({
@@ -553,6 +597,7 @@ fn chapter13_report(
         "grants": grants,
         "assumptions": assumptions,
         "claims": claims,
+        "foreign_callers": foreign_callers,
     })
 }
 

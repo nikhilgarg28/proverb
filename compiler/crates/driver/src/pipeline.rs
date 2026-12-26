@@ -1,4 +1,5 @@
 mod callbacks;
+mod promises;
 use crate::{build_options::Options, timings::Timings};
 use proverb_core::generics::instances::{self, Instances};
 use proverb_syntax::{Code, Diagnostic, Source, Span};
@@ -83,11 +84,25 @@ pub struct Chapter13 {
     pub program: proverb_core::chapter13::Program,
     pub source: Chapter13Source,
 }
+/// A defined `extern fn`, which C may call by its name or its address.
+pub struct ForeignEntry {
+    pub path: String,
+    /// The name that C has for it, if it is exported.
+    pub symbol: Option<String>,
+    pub file: u32,
+    pub node: u32,
+    /// The names of its parameters, a receiver first.
+    pub params: Vec<String>,
+    pub promises: Vec<proverb_erase::Promise>,
+}
 #[derive(Default)]
 pub struct Chapter13Source {
     /// Trusted declarations in the checked prefix have no body origins
     /// in this program. Keep their locations only for an inventory.
     pub trust_origins: std::collections::HashMap<String, (u32, u32)>,
+    /// Every defined `extern fn` with what C promises when it calls it, for a
+    /// trust report.
+    pub entries: Vec<ForeignEntry>,
     pub unbound_import: Option<(usize, Span)>,
     /// Each C header with the import blocks' declarations to check
     /// against it (`trust.import.check`).
@@ -275,6 +290,7 @@ fn export_signature(
     names: &proverb_types::ViewNames<'_>,
     option: Option<proverb_resolve::ItemId>,
     f: &proverb_types::FnSig,
+    promises: Vec<proverb_erase::Promise>,
 ) -> proverb_erase::ExportSignature {
     use proverb_erase::{CType, ExportParam, ExportResult, ExportSignature, Mode};
     use proverb_types::Kind;
@@ -310,6 +326,7 @@ fn export_signature(
             of: of(f.ret_mode, f.ret),
             view: names.result(f),
         },
+        promises,
     }
 }
 
@@ -322,9 +339,14 @@ fn foreign_interface(
     let mut out = proverb_erase::chapter13::Foreign::default();
     let names = proverb_types::ViewNames::new(resolved, sigs);
     let option = resolved.world.lang_item("option");
+    let promises = promises::Promises {
+        resolved,
+        sigs,
+        names: &names,
+    };
     foreign_declarations(resolved, sigs, |decl| match decl {
         ForeignDecl::Function(path, name, f) => {
-            let signature = export_signature(sigs, &names, option, f);
+            let signature = export_signature(sigs, &names, option, f, promises.of(f));
             out.header.functions.insert(name.clone(), signature);
             out.functions.insert(path, name);
         }
@@ -1125,6 +1147,10 @@ pub fn load_in(
             }
         }
     }
+    let entries = match options.trust_report {
+        Some(_) => promises::entries(&resolved, &checked.sigs),
+        None => vec![],
+    };
     let mut trust_origins = std::collections::HashMap::new();
     if options.trust_report.is_some() && library.is_some() {
         for (i, f) in checked.sigs.fns.iter().enumerate() {
@@ -1292,6 +1318,7 @@ pub fn load_in(
             program,
             source: Chapter13Source {
                 trust_origins,
+                entries,
                 unbound_import,
                 headers,
                 imports,
