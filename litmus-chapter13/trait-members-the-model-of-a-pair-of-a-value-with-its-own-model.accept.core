@@ -1,10 +1,10 @@
-def flip_model: @2eb51e6f := @bd157f12
+def flip_model: (_: Flip.snap) -> PairM := @9d806a97
 
 #[plain]
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -70,13 +70,4 @@ fn main(p: &(Flip, bool)) -> (result: val bool; pf: Eq.{1} Snap(()) (){PairM.mk 
     return (copy r; h)
 }
 
-@8a9858d5 := fun _: Nat => (_: Eq.{1} Nat 5476477296 5476477296) -> PUnit.{1}
-@0efaa0c9 := PSigma.{1, 1} Nat @8a9858d5
-@654e45b0 := fun _: Nat => @0efaa0c9
-@7596170e := PSigma.{1, 1} Nat @654e45b0
-@2eb51e6f := (_: @7596170e) -> PairM
-@44a04404 := PSigma.snd.{1, 1} Nat @654e45b0 #0
-@4cf5a7b9 := PSigma.fst.{1, 1} Nat @8a9858d5 @44a04404
-@c24cb70e := PSigma.fst.{1, 1} Nat @654e45b0 #0
-@0ccf9dcf := PairM.mk @4cf5a7b9 @c24cb70e
-@bd157f12 := fun _: @7596170e => @0ccf9dcf
+@9d806a97 := fun _: Flip.snap => PairM.mk (Flip.snap.get#b #0) (Flip.snap.get#a #0)

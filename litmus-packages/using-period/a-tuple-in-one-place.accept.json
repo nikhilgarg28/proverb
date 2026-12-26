@@ -1,0 +1,13 @@
+{
+  "question": "May the head be one place that holds a tuple of lent views?",
+  "spec": [
+    "ops.using.period.one"
+  ],
+  "rfc": "0145",
+  "issue": "issues/lifetimes-and-using.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::Lending;\n\nfn total(t: &(Lending<u32>, Lending<u32>)) -> u32 {\n    using<k> t as (a, b) { a.get().wrapping_add(b.get()) }\n}\n"
+  }
+}

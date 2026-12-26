@@ -1750,5 +1750,18 @@ use.
 - A definition that Lean doesn't finish within a limit is tried again with
   its `let`s inlined. Two need it: Lean compares numerals at once only where
   no variable stands for one, and `2 ^ 128` has a name in those proofs.
-- Not checked here: the proofs inside function bodies, which the compiler's
-  kernel checks one at a time and doesn't keep.
+- The judgements that checking std's function bodies and implementations
+  rests on come after the definitions, each closed over its context. An
+  equality comes as its proof by reflexivity. Lean checks them with their
+  `let`s inlined and refuses none of the 6,858.
+- A definition with the type and value of an earlier one is named as that
+  one, so that Lean doesn't unfold both to compare them.
+- Not checked: judgements of 17 functions that Lean doesn't finish
+  (`issues/lean-unfinished-judgements.md`), what the compiler's kernel
+  denies, and what Core decides without the kernel, such as moves, borrows
+  and permissions.
+- `cargo xtask diff-programs` does the same for each single-file example
+  program that checks: its own declarations and judgements, after std's. The
+  800 programs have 32,404 judgements, and Lean accepts all of them.
+- A judgement's `let`s are inlined from the outside in, and shared parts stay
+  shared. Otherwise a chain of sums doubles with each one.

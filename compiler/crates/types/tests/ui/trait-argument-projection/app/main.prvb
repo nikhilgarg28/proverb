@@ -1,0 +1,40 @@
+// A member's result can be an associated type of a trait that takes
+// arguments. A generic implementation of that trait says what it is.
+struct Pair<A: ?Discard> {
+    a: A,
+    b: A,
+}
+
+trait Part<T: ?Discard> {
+    type Out: ?Discard;
+}
+
+trait PartMut<T: ?Discard>: Part<T> {
+    fn get_mut(self, whole: &mut T) -> &mut <Self as Part<T>>::Out;
+}
+
+#[derive(Copy)]
+struct First {}
+
+impl<A: ?Discard> Part<Pair<A>> for First {
+    type Out = A;
+}
+
+impl<A: ?Discard> PartMut<Pair<A>> for First {
+    fn get_mut(self, whole: &mut Pair<A>) -> &mut A {
+        &mut whole.a
+    }
+}
+
+#[derive(Copy)]
+struct Second {}
+
+impl<A: ?Discard> Part<Pair<A>> for Second {
+    type Out = A;
+}
+
+impl<A: ?Discard> PartMut<Pair<A>> for Second {
+    fn get_mut(self, whole: &mut Pair<A>) -> &mut Pair<A> { //~ P0200
+        whole
+    }
+}

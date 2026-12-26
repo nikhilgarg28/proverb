@@ -2,20 +2,20 @@
 //~ spec: mem.containers, mem.alloc.sys
 //~ rfc: 0090
 
-use std::alloc::{Allocator, System};
+use std::alloc::Allocator;
 use std::boxed::Box;
 use std::perm::Heap;
 
 fn boxed<A: Allocator>(x: u32) -> u32 needs(&Heap, &mut A) {
-    match Box<u32, A>::try_new_in(x) {
+    match Box<u32, A>::new(x) {
         Ok(b) => *b,              // b drops here: its value, then its memory, back to the A the call needs
         Err(x) => x,
     }
 }
 
 fn main() -> u32 needs(Heap) {
-    let mut sys = System {};
-    boxed<System>(7)
+    let mut sys = Malloc {};
+    boxed<Malloc>(7)
 }
 
 //~ run: main() => 7

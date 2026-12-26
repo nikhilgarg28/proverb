@@ -2,6 +2,6 @@
 //~ spec: values.exclusive.extent
 
 fn main() {
-    let mut v: Vec<usize> = Vec::new();
-    v.push(v.len());            // the read of v.len() ends before the exclusive access begins
+    let mut v: Vec<usize, Malloc> = Vec::new();
+    let _ = v.push(v.len());            // the read of v.len() ends before the exclusive access begins
 }

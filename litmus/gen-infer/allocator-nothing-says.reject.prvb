@@ -1,0 +1,13 @@
+//~ question: Is a new `Vec` rejected if its elements are known but nothing says which allocator it uses?
+//~ spec: gen.infer.known
+//~ rfc: 0139
+
+use std::perm::Heap;
+
+fn main() -> u32 needs(Heap) {
+    let mut v = Vec::new(); //~ error[P0334]: nothing says what `A` is; there is no default allocator
+    match v.push(40u32) {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+}

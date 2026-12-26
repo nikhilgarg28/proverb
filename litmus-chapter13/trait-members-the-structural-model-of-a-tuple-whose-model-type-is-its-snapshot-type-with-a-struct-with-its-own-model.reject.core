@@ -1,10 +1,10 @@
-def flip_model: @64fd504c := @bbd7da09
+def flip_model: (_: Flip.snap) -> Flip.snap := @8d89351f
 
 #[plain]
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -58,14 +58,4 @@ fn main(p: (Flip, bool)) -> (result: val bool; p0: Eq.{1} Snap(()) model p : Sna
     return (true; Eq.refl.{1} Snap(()) model p : Snap(()))
 }
 
-@cd627964 := fun _: Bool => (_: Eq.{1} Nat 5476477296 5476477296) -> PUnit.{1}
-@e629576b := PSigma.{1, 1} Bool @cd627964
-@b20b651a := fun _: Bool => @e629576b
-@9ac8e81f := PSigma.{1, 1} Bool @b20b651a
-@64fd504c := (_: @9ac8e81f) -> @9ac8e81f
-@58fc15d9 := PSigma.snd.{1, 1} Bool @b20b651a #0
-@bea34943 := PSigma.fst.{1, 1} Bool @cd627964 @58fc15d9
-@e47fb02f := PSigma.fst.{1, 1} Bool @b20b651a #0
-@b916aa3a := PSigma.mk.{1, 1} Bool @cd627964 @e47fb02f (fun _: Eq.{1} Nat 5476477296 5476477296 => PUnit.unit.{1})
-@cc0a2fa2 := PSigma.mk.{1, 1} Bool @b20b651a @bea34943 @b916aa3a
-@bbd7da09 := fun _: @9ac8e81f => @cc0a2fa2
+@8d89351f := fun _: Flip.snap => Flip.snap.mk (Flip.snap.get#b #0) (Flip.snap.get#a #0)

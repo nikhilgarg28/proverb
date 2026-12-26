@@ -6,8 +6,8 @@ use std::perm::{Abort, Heap};
 use std::vec::Vec;
 
 fn main() needs(Heap, Abort) { //~ error[P0311]: a linear value would be discarded here
-    let mut v: Vec<u32> = Vec::new();
-    v.push(1);
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    v.push(1).or_abort();
 }
 
 //~ if-run: the buffer is never given back
