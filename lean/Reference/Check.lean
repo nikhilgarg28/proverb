@@ -4954,6 +4954,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           if candidates.isEmpty then
             if let .adt key _ := receiver then
               if let some (params, ret) ← measureOf key (some receiver) last then
+                -- which type it is about, for the stages after this one
+                record callee receiver
                 args n (params.map fun t => (.val, t))
                 expect n ret exp
                 return ret
@@ -5030,6 +5032,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
                 return ← callSig n w.fns[i]! true exp #[receiver]
               -- the measure of its values (`types.logical.size`)
               if let some (params, ret) ← measureOf key (some receiver) last then
+                -- which type it is about, for the stages after this one
+                record callee receiver
                 args n (params.map fun t => (.val, t))
                 expect n ret exp
                 return ret
