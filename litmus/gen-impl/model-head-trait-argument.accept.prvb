@@ -6,11 +6,17 @@ use std::logical::{ModelOf, Sum};
 
 pub struct Mine { n: u8 }
 
-// told apart by the trait argument, by the receiver, or by both
+// told apart by the trait argument
 impl Sum for ModelOf<Mine> { type Output = Nat; logic fn sum(a: Self, b: Self) -> Nat { a.n + b.n } }
 impl Sum<Nat> for ModelOf<Mine> { type Output = Nat; logic fn sum(a: Self, b: Nat) -> Nat { a.n + b } }
-impl Sum<ModelOf<Mine>> for Prop { type Output = Nat; logic fn sum(a: Self, b: ModelOf<Mine>) -> Nat { b.n } }
 
 logic fn both(a: ModelOf<Mine>, b: ModelOf<Mine>) -> Nat { a + b }
 logic fn right(a: ModelOf<Mine>, b: Nat) -> Nat { a + b }
-logic fn left(a: Prop, b: ModelOf<Mine>) -> Nat { a + b }
+
+// and as the only part of the head that names the model
+trait Scale<R: Logical + Copy>: Logical { logic fn scale(a: Self, b: R) -> Nat; }
+impl Scale<ModelOf<Mine>> for Nat { logic fn scale(a: Self, b: ModelOf<Mine>) -> Nat { a * b.n } }
+impl Scale<Nat> for Nat { logic fn scale(a: Self, b: Nat) -> Nat { a * b } }
+
+logic fn scaled(a: Nat, b: ModelOf<Mine>) -> Nat { <Nat as Scale<ModelOf<Mine>>>::scale(a, b) }
+logic fn plain(a: Nat, b: Nat) -> Nat { <Nat as Scale<Nat>>::scale(a, b) }
