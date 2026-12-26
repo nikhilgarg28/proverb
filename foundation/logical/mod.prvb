@@ -226,7 +226,7 @@ pub logic fn pow_next(b: Nat, e: Nat) -> @(pow(b, e + 1) === b * pow(b, e)) {
 // Twice the power, for an exponent one larger.
 pub logic fn pow2_next(e: Nat, k: Nat, next: @(k + 1 === e)) -> @(pow(2, e) === 2 * pow(2, k)) {
     let found = pow_next(2, k);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 #[decreases(e)]
@@ -248,7 +248,7 @@ pub logic fn pow2_grows(i: Nat, j: Nat, h: @(i < j)) -> @(2 * pow(2, i) <= pow(2
     let dec: @(pred(j) + 1 === j) = pred_pos(j, _);
     let last: @(pow(2, j) === 2 * pow(2, pred(j))) = pow2_next(j, pred(j), dec);
     if decide!(i === pred(j)) {
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     } else {
         let less: @(2 * pow(2, i) <= pow(2, pred(j))) = pow2_grows(i, pred(j), _);
         _
@@ -1010,7 +1010,7 @@ logic fn positions_len(n: Nat) -> @(len(positions(n)) === n) {
         let eq: @(m + 1 === n) = dec;
         let step: @(positions(n) === List::Cons(n, positions(m))) = {
             let next: @(positions(m + 1) === List::Cons(m + 1, positions(m))) = positions_step(m);
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         };
         let known4 = len_cons(n, positions(m));
         prove!(_) by |g: Goal| g.substitute().check()
@@ -1427,7 +1427,7 @@ pub logic fn sym<A: Logical, x: A, y: A>(e: @(x === y)) -> @(y === x) {
 }
 
 pub logic fn trans<A: Logical, x: A, y: A, z: A>(e: @(x === y), f: @(y === z)) -> @(x === z) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B) -> @(
@@ -1437,7 +1437,7 @@ pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B)
 }
 
 pub logic fn subst<A: Logical, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // A proof of `false` as one of `False`, which `unreachable` takes: with a
@@ -1500,7 +1500,7 @@ pub logic fn succ_mul(k: Nat, n: Nat) -> @((k + 1) * n === k * n + n) {
 // `0 * n` is 0.
 #[decreases(n)]
 pub logic fn zero_mul(n: Nat) -> @(0 * n === 0) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Ranges count cells first. The block token records size first.
@@ -1608,7 +1608,7 @@ logic fn finish_split<A: Logical + Copy>(
         by |g: Goal| g.substitute().check();
     let back: @(skip(xs, k + 1) === tail) = {
         let found = advance_tail(left, x, tail);
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     };
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -1878,7 +1878,7 @@ pub logic fn modified_at<T: Logical + Copy>(
     let _apart = kept(xs, i, |_old: T| x, j);
     let _here = written(xs, i, |_old: T| x);
     let _same = modified_length(xs, i, |_old: T| x);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The structural map used by the models of arrays and slices.

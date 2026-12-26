@@ -87,7 +87,7 @@ logic fn cell_of<T: ?Discard>(a: Loc, s: Snap<Slot<T>>) -> HeapStake {
 logic fn cell_of_eq<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, t: Snap<Slot<T>>, e: @(s === t)) -> @(
     cell_of<T>(a, s) === cell_of<T>(a, t)
 ) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 impl<T: ?Discard> Cell<T> {
@@ -155,7 +155,7 @@ logic fn joined_as(
     joined: @(j === <HeapStake as Charter>::join(x, rest)),
     same: @(x === y),
 ) -> @(j === <HeapStake as Charter>::join(y, rest)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn cell_filled<T: ?Discard>(c: Snap<Cell<T>>, v: Snap<T>) -> Snap<Cell<T>> {
@@ -1159,7 +1159,7 @@ logic fn stands_at(
     size: @(n === m),
     says: @(stands(w, a, n)),
 ) -> @(stands(w, b, m)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Ends the birth of an empty block.
@@ -1531,7 +1531,7 @@ logic fn bytes_cut(
                         )
                 ) =
                     stake_sym(<HeapStake as Charter>::unit(bytes_of(x)));
-                prove!(_) by |g: Goal| g.search(names!())
+                prove!(_) by search
             };
             prove!(_) by |g: Goal| g.search(names!(bytes_none))
         } else {
@@ -1555,7 +1555,7 @@ logic fn begins_same(
     there: @(b === Addr { blk: a.blk, off: a.off + k }),
     none: @(k === 0),
 ) -> @(b === a) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn same_addr(a: Loc, b: Loc, same: @(a === b)) -> @(a.addr() === b.addr()) {
@@ -1565,7 +1565,7 @@ logic fn same_addr(a: Loc, b: Loc, same: @(a === b)) -> @(a.addr() === b.addr())
 logic fn span_pow2(x: Span, al: Nat, same: @(x.align === al), power: @(is_pow2(al))) -> @(
     is_pow2(x.align)
 ) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn bytes_same(
@@ -1604,8 +1604,7 @@ logic fn first_align_least(
     let of_page = first_align_is(page);
     let own: @(d <= typed::common_align(page.align, page.at.addr().off)) = _;
     let same: @(x.align === page.align) = _;
-    let known: @(x.at === page.at.byte(k) && page.align === page.align) = prove!(_)
-        by |g: Goal| g.search(names!());
+    let known: @(x.at === page.at.byte(k) && page.align === page.align) = prove!(_) by search;
     let found =
         typed::common_align_further(page.align, page.at.addr().off, k, d, whole, power, own, m);
     prove!(_) by |g: Goal| g.search(names!(first_align_is))
@@ -2134,7 +2133,7 @@ logic fn following(a: Loc, b: Loc, k: Nat, next: @(b === a.byte(k))) -> @(
     b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + k }
 ) {
     let found = Loc::byte_addr(a, k);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The claim to a range is the claims to its two parts.
@@ -2186,7 +2185,7 @@ logic fn fills_agree(
         let facts = fill_block(v, b, m, other, Carve::Raw, hjoin(x, rest), second);
         _
     };
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The claims to two adjacent ranges exchange for the claim to both.
@@ -2298,8 +2297,7 @@ logic fn sole_slot<T: ?Discard>(
     one: @(List::Cons(s, List::Nil) === l),
     free: @(every_is(l, snap!(Slot::Uninit))),
 ) -> @(s === Slot::Uninit) {
-    let all: @(every_is(List::Cons(s, List::Nil), snap!(Slot::Uninit))) = prove!(_)
-        by |g: Goal| g.search(names!());
+    let all: @(every_is(List::Cons(s, List::Nil), snap!(Slot::Uninit))) = prove!(_) by search;
     let parts = logical::every_cons(s, List::Nil, snap!(Slot::Uninit), all);
     _
 }
@@ -2751,7 +2749,7 @@ logic fn run_miss<T: ?Discard>(
                     let at: @(a.step(layout_size<T>(), j) === l) = e;
                     let hit: @(in_run(l, a, layout_size<T>(), len(slots)) === true) = {
                         let found = in_run_of(a, layout_size<T>(), len(slots), j, inside);
-                        prove!(_) by |g: Goal| g.search(names!())
+                        prove!(_) by search
                     };
                     unreachable(_)
                 },
@@ -2809,7 +2807,7 @@ logic fn run_at<T: ?Discard>(
     (run_of<T>(a, slots).cell)(l)
         === CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None)
 ) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // A run of empty cells is just what a carve of `cnt` cells of `T` makes.
@@ -2856,7 +2854,7 @@ logic fn run_eq<T: ?Discard>(
     t: List<Snap<Slot<T>>>,
     e: @(s === t),
 ) -> @(run_of<T>(a, s) === run_of<T>(a, t)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The empty stake is a unit on the left too.
@@ -3024,7 +3022,7 @@ logic fn indexed_shape<A: Logical + Copy>(
     at: @(get(xs, i) # (h) === x),
 ) -> @(xs === append(logical::take(xs, i), List::Cons(x, skip(xs, i + 1)))) {
     let found = logical::indexed_parts(xs, i, h);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn set_parts<A: Logical + Copy>(
@@ -3038,7 +3036,7 @@ logic fn set_parts<A: Logical + Copy>(
     length: @(len(left) === i),
 ) -> @(set(xs, i, v) === append(left, List::Cons(v, right))) {
     let found = logical::set_at_cut(left, x, right, v);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn run_writes<T: ?Discard>(
@@ -3184,7 +3182,7 @@ logic fn adjacent_parts<T: ?Discard>(
         === run_part<T>(a, append(ls, rs), append(lm, rm), f)
 ) {
     let found = stake_sym(marked_append<T>(a, ls, lm, rs, rm, f, count));
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
@@ -3325,19 +3323,19 @@ logic fn born_is(a: Loc, n: Nat, al: Nat, start: @(a.addr().off === 0)) -> @(
 }
 
 logic fn start_addr(a: Addr) -> @(a.off === 0 ==> a === Addr { blk: a.blk, off: 0 }) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn fill_at(a: Addr, b: Addr, n: Nat, al: Nat, c: Carve, e: @(a === b)) -> @(
     fill(a, n, al, c) === fill(b, n, al, c)
 ) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn fill_as(a: Addr, n: Nat, x: Nat, y: Nat, c: Carve, e: @(x === y)) -> @(
     fill(a, n, x, c) === fill(a, n, y, c)
 ) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 impl Heap {
@@ -3564,7 +3562,7 @@ fn give_back<a: Loc, n: Nat, by: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>)
 logic fn begins_as(root: Loc, a: Loc, same: @(root === a), start: @(root.addr().off === 0)) -> @(
     a.addr().off === 0
 ) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 impl Heap {
@@ -3938,7 +3936,7 @@ logic fn suffix_of_parts<X: Logical + Copy>(
     length: @(len(left) === i),
 ) -> @(skip(xs, i) === List::Cons(x, right)) {
     let cuts = cut_append(left, List::Cons(x, right));
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn replaced_len<X: Logical + Copy>(xs: List<X>, i: Nat, v: X, bound: @(i < len(xs))) -> @(
@@ -4069,7 +4067,7 @@ logic fn at_cut<A: Logical + Copy>(
     at_k: @(l === skip(xs, k)),
     current: @(k === i),
 ) -> @(l === skip(xs, i)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn live_at_cut<T: ?Discard>(
@@ -4111,7 +4109,7 @@ logic fn at_cell<T: ?Discard>(
     index: @(k === i),
     add: @(q === p.elem<T>(i)),
 ) -> @(q === b) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Reading the transferred prefix followed by the remaining live values
@@ -4172,7 +4170,7 @@ logic fn singleton_as<A: Logical + Copy>(
     shape: @(one === List::Cons(y, List::Nil)),
     same: @(y === x),
 ) -> @(one === List::Cons(x, List::Nil)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn joined_one<A: Logical + Copy>(
@@ -4201,7 +4199,7 @@ logic fn move_prefix<A: Logical + Copy>(
     same: @(k === i),
     empty: @(every_is(logical::take(xs, i), v)),
 ) -> @(every_is(l, v)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn move_order<A: Logical + Copy>(
@@ -4220,7 +4218,7 @@ logic fn move_order<A: Logical + Copy>(
     parts: @(s === List::Cons(x, r)),
     old: @(append(logical::take(ys, i), skip(xs, i)) === original),
 ) -> @(append(l, List::Cons(x, r)) === original) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn step_at(i: Nat, k: Nat, n: Nat, step: @(i === k + 1), length: @(n === k)) -> @(
@@ -4256,7 +4254,7 @@ logic fn move_next<T: ?Discard>(
 ) {
     let sr: @(skip(xs, i) === r) = {
         let found = advance_tail(l, snap!(Slot::Uninit), r);
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     };
     let dt: @(skip(ys, i) === t) = {
         let found = advance_tail(d, x, t);
@@ -4264,13 +4262,13 @@ logic fn move_next<T: ?Discard>(
     };
     let cleared: @(every_is(logical::take(xs, i), snap!(Slot::Uninit))) = {
         let found = advance_empty(l, snap!(Slot::Uninit), r, empty);
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     };
     let moved: @(append(logical::take(ys, i), r) === append(d, List::Cons(x, r))) = {
         let found = advance_values(d, x, t, r);
         prove!(_) by |g: Goal| g.substitute().check()
     };
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The final cut has no remaining suffix. Take and skip name the
@@ -4679,7 +4677,7 @@ logic fn cuts_before<X: Logical + Copy>(
     shape: @(all === append(xs, List::Cons(x, tail))),
 ) -> @(logical::take(all, k) === xs && skip(all, k) === List::Cons(x, tail)) {
     let found = cut_append(xs, List::Cons(x, tail));
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn cuts_after<X: Logical + Copy>(
@@ -4695,7 +4693,7 @@ logic fn cuts_after<X: Logical + Copy>(
 ) {
     let front = cut_last(xs, x, tail);
     let back = advance_tail(xs, x, tail);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn cuts_of<X: Logical + Copy>(
@@ -4708,7 +4706,7 @@ logic fn cuts_of<X: Logical + Copy>(
     right: @(skip(all, k) === List::Cons(x, tail)),
 ) -> @(all === append(xs, List::Cons(x, tail))) {
     let found = sym(take_skip(all, k));
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Expose the single linear grant at a cut. Keep all three pieces indexed
@@ -5052,10 +5050,9 @@ logic fn moved_prefix<T: ?Discard>(
             && skip(append(prefix, back), len(prefix)) === back
     ) =
         cut_append(prefix, back);
-    let front: @(logical::take(append(prefix, back), k) === prefix) = prove!(_)
-        by |g: Goal| g.search(names!());
-    let tail: @(skip(append(prefix, back), k) === back) = prove!(_) by |g: Goal| g.search(names!());
-    prove!(_) by |g: Goal| g.search(names!())
+    let front: @(logical::take(append(prefix, back), k) === prefix) = prove!(_) by search;
+    let tail: @(skip(append(prefix, back), k) === back) = prove!(_) by search;
+    prove!(_) by search
 }
 
 logic fn join_empty<X: Logical + Copy>(
@@ -5068,7 +5065,7 @@ logic fn join_empty<X: Logical + Copy>(
     joined: @(all === append(xs, ys)),
 ) -> @(every_is(all, v)) {
     let found = free_append(xs, ys, v, left, right);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn free_as<X: Logical + Copy>(
@@ -5078,7 +5075,7 @@ logic fn free_as<X: Logical + Copy>(
     same: @(xs === ys),
     free: @(every_is(ys, v)),
 ) -> @(every_is(xs, v)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn live_as_prefix<T: ?Discard>(
@@ -5087,7 +5084,7 @@ logic fn live_as_prefix<T: ?Discard>(
     same: @(xs === ys),
     live: @(all_init(ys)),
 ) -> @(all_init(xs)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Move only the initialized prefix, preserving both allocation counts.
@@ -5207,7 +5204,7 @@ logic fn slot_get<T: ?Discard>(xs: List<Snap<Slot<T>>>, i: Nat, bound: @(i < len
 }
 
 logic fn transfer_index(i: Nat, x: Nat, y: Nat, bound: @(i < x), same: @(x === y)) -> @(i < y) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn slot_or<T: ?Discard>(s: Snap<Slot<T>>, fallback: Snap<T>) -> Snap<T> {
@@ -6395,7 +6392,7 @@ logic fn minus_add(a: Nat, k: Nat) -> @(minus(a + k, a) === k) {
             prove!(_) by |g: Goal| g.search(names!(minus_next))
         };
         let found = step;
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     }
 }
 
@@ -6457,11 +6454,11 @@ logic fn steps_apart(
         let ne: @(i !== j) =
             |e: @(i === j)| {
                 let one: @(same(a.step(sz, j), a.step(sz, j)) === true) = same_refl(a.step(sz, j));
-                unreachable(prove!(_) by |g: Goal| g.search(names!()))
+                unreachable(prove!(_) by search)
             };
         Loc::steps_miss(a, sz, i, j, ne)
     };
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Two cells of one run: a write to one misses the other.
@@ -7727,7 +7724,7 @@ logic fn birth_byte(
                 prove!(_) by |g: Goal| g.open(names!(fill_out)).check()
             }
         };
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     } else {
         let d: @(b.blk !== i) = _;
         prove!(_)
@@ -7803,8 +7800,7 @@ logic fn use_elsewhere(
 ) -> @(l.addr().blk !== i) {
     let on: @(holds_byte((v.blocks)(l.addr().blk), l.addr().off)) = lives(v, c, h, l, z, u);
     |e: @(l.addr().blk === i)| {
-        let none: @((v.blocks)(l.addr().blk) === Option::None) = prove!(_)
-            by |g: Goal| g.search(names!());
+        let none: @((v.blocks)(l.addr().blk) === Option::None) = prove!(_) by search;
         let no: @(!holds_byte((v.blocks)(l.addr().blk), l.addr().off)) =
             no_block((v.blocks)(l.addr().blk), none, l.addr().off);
         unreachable(_)
@@ -7912,7 +7908,7 @@ logic fn agrees_born(
     let six: @(apart(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)).cell)) = {
         let known2: @(apart(put_fresh(v, i, n, al), x.cell)) =
             apart_from(v, x.cell, put_fresh(v, i, n, al), x.cell, books_apart(v, x, h), less);
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     };
     books_of(
         put_fresh(v, i, n, al),
@@ -8370,8 +8366,7 @@ impl CellPart {
         let opened: @(unfold!(Self::valid(p))) =
             |e: @(p === CellPart::Bad)| {
                 let k: @(piece_ok(b, r, off, p)) = h;
-                let known: @(piece_ok(b, r, off, CellPart::Bad)) = prove!(_)
-                    by |g: Goal| g.search(names!());
+                let known: @(piece_ok(b, r, off, CellPart::Bad)) = prove!(_) by search;
                 let no: @(true === false) = CellPart::ok_bad(b, r, off, true === false)(known);
                 unreachable(_)
             };
@@ -8642,7 +8637,7 @@ logic fn run_covers(
             b,
         )
             === true
-    ) = prove!(_) by |g: Goal| g.search(names!());
+    ) = prove!(_) by search;
     step_covers(
         a.addr(),
         sz,
@@ -9204,7 +9199,7 @@ logic fn cell_fits(
     let end: @(k * sz + sz <= cnt * sz) = logical::cell_ends_inside(k, cnt, sz, under);
     let turn: @(cnt * sz === sz * cnt) = logical::mul_comm(cnt, sz);
     let on: @(typed::multiple(off + k * sz, alt)) = each(k);
-    let strong: @(typed::block_aligned(grain(b), alt)) = prove!(_) by |g: Goal| g.search(names!());
+    let strong: @(typed::block_aligned(grain(b), alt)) = prove!(_) by search;
     let last: @(off + k * sz + sz <= room(b)) = _;
     _
 }
@@ -9283,8 +9278,7 @@ logic fn carve_placed(
     ) = if in_run(l, a, sz, cnt) {
         let i: @(in_run(l, a, sz, cnt) === true) = _;
         let w: @(z === sz) = use_new(v, a, n, al, alt, sz, cnt, r, rest, fits, e, h, l, z, i, u);
-        let o2: @(typed::covers(l.addr(), sz, b) === true) = prove!(_)
-            by |g: Goal| g.search(names!());
+        let o2: @(typed::covers(l.addr(), sz, b) === true) = prove!(_) by search;
         let on = run_covers(l, a, sz, cnt, n, fits, i, b, o2);
         let found = BytePart::allows_cell(al, real(n), a, sz, cnt, l, i);
         prove!(_) by |g: Goal| g.search(names!(refilled_in))
@@ -9465,7 +9459,7 @@ logic fn carve_apart(
                 )
             }
         };
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     } else {
         let ol = use_old(v, a, n, al, alt, sz, cnt, r, rest, e, l, z, _, ul);
         if in_run(m, a, sz, cnt) {
@@ -9824,7 +9818,7 @@ logic fn restore_placed(
         let us: @(used((v.recs)(l), (rest.cell)(l), z) === true) = u;
         let not: @(used((v.recs)(l), (rest.cell)(l), z) === false) = {
             let found = used_none(z);
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         };
         unreachable(_)
     } else {
@@ -10351,8 +10345,7 @@ logic fn accounted_born(
     let y = hjoin(x, hborn(i, n, al));
     let gone: @(forall |b: Addr| b.blk === i ==> (x.byte)(b) === BytePart::Nothing) =
         |b: Addr| |e: @(b.blk === i)| {
-            let none: @((v.blocks)(b.blk) === Option::None) = prove!(_)
-                by |g: Goal| g.search(names!());
+            let none: @((v.blocks)(b.blk) === Option::None) = prove!(_) by search;
             gone_byte(v, x, h, b, none)
         };
     accounted_from(
@@ -10420,7 +10413,7 @@ logic fn accounted_born(
                     ) {
                         let none: @(cut((x.byte)(c)) === false) = {
                             let found = none_uncut();
-                            prove!(_) by |g: Goal| g.search(names!())
+                            prove!(_) by search
                         };
                         let no = cut_apart(p, (x.byte)(c), q, t, none);
                         unreachable(_)
@@ -10631,10 +10624,10 @@ logic fn accounted_carve(
         |b: Addr| if typed::covers(a.addr(), n, b) {
             let known9: @(holds_byte((v.blocks)(b.blk), b.off) ==> byte_held(under) === true) =
                 |_o| fill_held(al, real(n), Carve::Cells(a, sz, cnt));
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         } else {
             let found = byte_accounted(v, x, k, b);
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         },
         |b: Addr| if typed::covers(a.addr(), n, b) {
             let o: @(typed::covers(a.addr(), n, b) === true) = _;
@@ -10668,7 +10661,7 @@ logic fn accounted_carve(
                         unreachable(_)
                     } else {
                         let known8: @((x.byte)(c) === p) = q;
-                        prove!(_) by |g: Goal| g.search(names!())
+                        prove!(_) by search
                     },
                     |l: Loc| |_t| |_q| if in_run(l, a, sz, cnt) {
                         let held = filled(l)(_);
@@ -10786,19 +10779,19 @@ logic fn accounted_restore(
                     ==> byte_held(BytePart::Held(al, real(n), Carve::Raw)) === true
             ) =
                 |_o| fill_held(al, real(n), Carve::Raw);
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         } else {
             let known4 = off(b)(_);
             let known9: @(
                 holds_byte((v.blocks)(b.blk), b.off) ==> byte_held((x.byte)(b)) === true
             ) =
                 byte_accounted(v, x, k, b);
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         },
         |b: Addr| if typed::covers(a.addr(), n, b) {
             let known7: @(run_ok(y, b, BytePart::Held(al, real(n), Carve::Raw))) =
                 run_uncut(y, b, BytePart::Held(al, real(n), Carve::Raw))(raw_uncut(al, real(n)));
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         } else {
             let o: @(typed::covers(a.addr(), n, b) === false) = _;
             let same: @((y.byte)(b) === (x.byte)(b)) = off(b)(o);
@@ -10822,7 +10815,7 @@ logic fn accounted_restore(
                         unreachable(_)
                     } else {
                         let known6: @((x.byte)(c) === p) = q;
-                        prove!(_) by |g: Goal| g.search(names!())
+                        prove!(_) by search
                     },
                     |l: Loc| |_t| |q: @((x.byte)(l.addr()) === p)| if in_run(l, a, sz, cnt) {
                         let i: @(in_run(l, a, sz, cnt) === true) = _;
@@ -11161,7 +11154,7 @@ logic fn full_missed(
         let held: @(cell_held((rest.cell)(a)) === true) = rec_claimed(v, rest, without, a, r, at);
         let none: @(cell_held((rest.cell)(a)) === false) = {
             let found = none_held();
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         };
         let clash: @(false === true) = trans(sym(none), held);
         unreachable(_)
@@ -11927,8 +11920,7 @@ logic fn empty_misses_in(
             b,
             |q: @(a === b)| {
                 let p: @(a === b) = q;
-                let other: @((v.recs)(b) === Option::None) = prove!(_)
-                    by |g: Goal| g.search(names!());
+                let other: @((v.recs)(b) === Option::None) = prove!(_) by search;
                 let z: @(true === false) = rec_clash(r, (v.recs)(b), other, e);
                 unreachable(_)
             },
@@ -12245,8 +12237,7 @@ logic fn empty_misses(
     ) =
         |b: Loc| |r: Rec| |e: @((m.recs)(b) === Option::Some(r))| {
             if decide!(a.addr().blk === b.addr().blk) {
-                let own: @((m.tags)(b.addr().blk) === typeid<Heap>()) = prove!(_)
-                    by |g: Goal| g.search(names!());
+                let own: @((m.tags)(b.addr().blk) === typeid<Heap>()) = prove!(_) by search;
                 let other: @((v.recs)(b) === Option::Some(r)) = {
                     let known2 = view_recs_own(m, typeid<Heap>(), b, own);
                     prove!(_) by |g: Goal| g.open(names!(view_recs_own)).check()
@@ -12446,7 +12437,7 @@ impl Heap {
             let fit = typed_fit<T>(m, a, sz, al, width, align, g, fa);
             let miss: @(typed::misses(m, a, layout_size<T>())) = {
                 let local: @(typed::misses(m, a, sz)) = empty_misses(m, a, sz, al, rest, g, says);
-                prove!(_) by |g: Goal| g.search(names!())
+                prove!(_) by search
             };
             let st =
                 store_of(m, a, v, cp, fit, typed::clear_of_misses(m, a, layout_size<T>(), miss));
@@ -12990,7 +12981,7 @@ logic fn same_power(
     eq: @(al === requested),
     p: @(is_pow2(requested)),
 ) -> @(is_pow2(al)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 fn system_alloc(size: usize, align: usize) -> Option<
@@ -13427,7 +13418,7 @@ logic fn joining_halves<T: ?Discard>(
     ),
 ) -> @(exchanges<Heap>(j, cell_of<T>(a, l))) {
     let found = reassemble<T>(a, l, r, x, y, same);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 fn whole<T: ?Discard, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) -> (g: Grant<T, a, FULL>)
@@ -13491,7 +13482,7 @@ logic fn permitted_join(
             let good: @(hvalid(j)) = agrees_valid(v, j, Heap::books_part(v, j, rest, h));
             let same: @(j === one_cell(a, z)) =
                 one_cell_join(a, x, y, z, finish(joined_parts(a, x, y, _)));
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         },
     )
 }
@@ -13554,8 +13545,8 @@ impl CellSides {
         let known: @((unfold!(Self::valid((unfold!(Self::join(p, p))))))) = valid;
         let twice: @(CellPart::valid(CellPart::join(p.left, p.left))) = _;
         let kept = CellPart::whole_alone(sz, al, r, p.left);
-        let impossible: @(p.left === CellPart::Nothing) = prove!(_) by |g: Goal| g.search(names!());
-        unreachable(prove!(_) by |g: Goal| g.search(names!()))
+        let impossible: @(p.left === CellPart::Nothing) = prove!(_) by search;
+        unreachable(prove!(_) by search)
     }
 
     logic fn no_second(
@@ -13569,9 +13560,8 @@ impl CellSides {
         let known: @((unfold!(Self::valid((unfold!(Self::join(p, p))))))) = valid;
         let twice: @(CellPart::valid(CellPart::join(p.right, p.right))) = _;
         let kept = CellPart::whole_alone(sz, al, r, p.right);
-        let impossible: @(p.right === CellPart::Nothing) = prove!(_)
-            by |g: Goal| g.search(names!());
-        unreachable(prove!(_) by |g: Goal| g.search(names!()))
+        let impossible: @(p.right === CellPart::Nothing) = prove!(_) by search;
+        unreachable(prove!(_) by search)
     }
 
     logic fn two_halves(
@@ -13810,7 +13800,7 @@ logic fn marked_append<T: ?Discard>(
             ) =
                 marked_append<T>(b, tail, rest, r, n, f, smaller);
             let found = marked_step<T>(a, x, tail, side, rest, r, n, f, ih);
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         },
     }
 }
@@ -13825,7 +13815,7 @@ logic fn marked_eq<T: ?Discard>(
     h: @(xs === ys),
     g: @(sides === marks),
 ) -> @(run_part<T>(a, xs, sides, f) === run_part<T>(a, ys, marks, f)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn marked_split<T: ?Discard>(
