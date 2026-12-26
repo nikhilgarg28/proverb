@@ -801,13 +801,18 @@ pub(super) fn expand(
             Mode::Shr => quote!("&"),
         };
         let base = node.children().next()?;
-        let value = Tokens::capture(base, src);
+        // the step that the dot leaves out is written (`ops.deref.dot`)
+        let step = (node.child(K::Dot)).is_some_and(|dot| body.calls.contains_key(&dot.index()));
+        let mut value = Tokens::capture(base, src);
+        if step {
+            value.splice(&quote!(".*"));
+        }
         let mut inner = base;
         while matches!(inner.kind(), K::ParenExpr | K::WithPerms | K::ByExpr) {
             inner = inner.children().find(|n| !n.is_token())?;
         }
-        let place = matches!(inner.kind(), K::PathExpr | K::FieldExpr | K::IndexExpr)
-            || (inner.kind() == K::PrefixExpr && inner.child(K::Star).is_some())
+        let place = step
+            || matches!(inner.kind(), K::PathExpr | K::FieldExpr | K::IndexExpr)
             || body
                 .calls
                 .get(&inner.index())

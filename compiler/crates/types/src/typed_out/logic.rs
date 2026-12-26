@@ -1600,9 +1600,7 @@ impl<'a> Emit<'a> {
 
     /// Whether `n`, a field, is of a place, which is read as run-time code.
     fn field_of_place(&self, n: Node<'a>) -> bool {
-        n.children()
-            .find(|c| !c.is_token())
-            .is_some_and(|base| self.place_expr(base))
+        self.base(n).is_some_and(|base| self.place_expr(base))
     }
 
     /// Field `field` of the value at `base`, of type `ty` there, as a

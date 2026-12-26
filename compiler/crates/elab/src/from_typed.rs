@@ -9623,7 +9623,12 @@ impl Types<'_> {
         }
     }
 
-    fn missing_entry(&self, node: t::NodeId, ty: t::TyId) -> Unsupported {
+    fn missing_entry(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        locals: &[t::LocalDecl],
+    ) -> Unsupported {
         Unsupported {
             node,
             construct: "a missing entry".into(),
@@ -9633,9 +9638,33 @@ impl Types<'_> {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
                 message: SourceMessage::MissingEntry(self.written(ty).into()),
-                help: "Pass the value with `# (..)`, or add it to this function's `needs`.".into(),
+                help: match self.written_in_full(ty, locals) {
+                    Some(ty) => format!(
+                        "Pass `{ty}` with `# (..)`, or add it to this function's `needs`."
+                    ),
+                    None => "Pass the value with `# (..)`, or add it to this function's `needs`."
+                        .into(),
+                },
             }),
         }
+    }
+
+    /// A type with indices as the source writes it, as `Alive<k>`, where
+    /// each index is one of the `locals`.
+    fn written_in_full(&self, ty: t::TyId, locals: &[t::LocalDecl]) -> Option<String> {
+        let t::Ty::Adt { args, indices, .. } = self.d.ty(ty) else {
+            return None;
+        };
+        if !args.is_empty() || indices.is_empty() {
+            return None;
+        }
+        let names = (indices.iter())
+            .map(|&id| match &self.d.terms[id.0 as usize].kind {
+                t::ExprKind::Local(x) => locals.get(x.0 as usize).map(|x| x.name.as_str()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(format!("{}<{}>", self.written(ty), names.join(", ")))
     }
 
     /// `ty` as the source writes it, for a message: a declared type by
@@ -10190,6 +10219,9 @@ struct Body<'a> {
     /// The accessor calls held now, innermost last: each is released
     /// once the value read through it is copied out (`elab.accessor-extent`).
     holds: Vec<String>,
+    /// What [`Self::before_steps`] evaluated of the place that is being
+    /// elaborated, each by its node until the place takes it.
+    ahead: Ahead,
     /// Kept across sibling exit paths, like the accessor hold itself.
     release_counts: BTreeMap<String, usize>,
     /// The locals each held accessor call took as `needs` entries, and in
@@ -10321,6 +10353,44 @@ fn immutable_assignment(node: t::NodeId, file: u32) -> Unsupported {
     }
 }
 
+/// A move out of what an accessor call or a step leads to (`ops.deref`,
+/// `fn.accessor`).
+fn moved_from_yielded(node: t::NodeId, file: u32) -> Unsupported {
+    Unsupported {
+        node,
+        construct: "a move out of the place an accessor yields".into(),
+        diagnostic: Some(SourceError {
+            file,
+            code: crate::codes::MOVED_FROM_SHARED.0,
+            message: SourceMessage::Plain(
+                "this value cannot be moved out of the value that it is reached through",
+            ),
+            help: "Lend it with `&`, or take the whole value it is in apart.".into(),
+        }),
+        internal: false,
+        file: None,
+    }
+}
+
+/// A name for a part of a value that ends with its statement
+/// (`ops.deref`, `fn.accessor`).
+fn unnamed_value(node: t::NodeId, file: u32) -> Unsupported {
+    Unsupported {
+        node,
+        construct: "a name for a part of an unnamed value".into(),
+        diagnostic: Some(SourceError {
+            file,
+            code: proverb_types::codes::NOT_A_PLACE.0,
+            message: SourceMessage::Plain(
+                "the value that this place is reached through has no name, so it ends with this statement",
+            ),
+            help: "Bind it with a `let` of its own, to name the value first.".into(),
+        }),
+        internal: false,
+        file: None,
+    }
+}
+
 /// The hold of an accessor call (`hold_call`).
 fn is_hold(x: &str) -> bool {
     x.starts_with(HELD)
@@ -10358,6 +10428,63 @@ fn root(p: &c::Place) -> Option<&str> {
         | c::Place::Range { p, .. }
         | c::Place::Payload { p, .. }
         | c::Place::AnyPayload { p } => root(p),
+    }
+}
+
+/// The parts of a place with a step on the way that are evaluated before the
+/// step is made ([`Body::before_steps`]).
+#[derive(Default)]
+struct Ahead {
+    /// what the place starts from
+    from: Vec<(t::NodeId, c::Place)>,
+    indices: Vec<(t::NodeId, c::Operand)>,
+}
+
+/// How a place is reached.
+struct Reached<'e> {
+    from: &'e t::Expr,
+    /// whether a step, written or left out, is on the way
+    stepped: bool,
+    /// from left to right
+    indices: Vec<&'e t::Expr>,
+}
+
+impl<'e> Reached<'e> {
+    fn by(e: &'e t::Expr) -> R<Self> {
+        use t::ExprKind as K;
+        let (mut from, mut stepped, mut indices) = (e, false, vec![]);
+        loop {
+            from = match &from.kind {
+                K::Field { base, .. } => base,
+                K::Index { base, index, .. } => {
+                    indices.push(&**index);
+                    base
+                }
+                K::IndexRange {
+                    base, start, end, ..
+                } => {
+                    indices.extend([end, start].into_iter().flatten().map(|e| &**e));
+                    base
+                }
+                K::Deref(call) => {
+                    stepped = true;
+                    let K::Call { args, .. } = &call.kind else {
+                        return bug(from.node, "a step that is not a call");
+                    };
+                    match args.first().map(|a| &a.kind) {
+                        Some(K::Borrow { place, .. }) => place,
+                        _ => return bug(from.node, "a step from nothing"),
+                    }
+                }
+                _ => break,
+            };
+        }
+        indices.reverse();
+        Ok(Self {
+            from,
+            stepped,
+            indices,
+        })
     }
 }
 
@@ -10977,6 +11104,7 @@ impl<'a> Body<'a> {
                 f.ret_places.iter().map(|m| *m == t::Mode::Mut).collect()
             },
             holds: vec![],
+            ahead: Ahead::default(),
             alias_holds: vec![],
             found: vec![],
             held_from: BTreeMap::new(),
@@ -11283,20 +11411,25 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// `from`, and every local that one of them is held from.
+    fn reached_through(&self, from: impl IntoIterator<Item = String>) -> BTreeSet<String> {
+        let mut through = BTreeSet::new();
+        let mut from: Vec<String> = from.into_iter().collect();
+        while let Some(x) = from.pop() {
+            let more = self.held_from.get(&x).cloned();
+            if through.insert(x) {
+                from.extend(more.into_iter().flatten());
+            }
+        }
+        through
+    }
+
     /// Release the aliases in scope that the yielded places `ps` are not
     /// reached through. The result is named while they last, so that it is
     /// a use of its places like any other (`values.alias.exclusive`): each
     /// of `ps` becomes a hold of its own first, which the result yields.
     fn end_other_aliases(&mut self, ps: Vec<c::Place>) -> R<Vec<c::Place>> {
-        let mut through = BTreeSet::new();
-        let mut from: Vec<String> = ps.iter().filter_map(root).map(str::to_string).collect();
-        while let Some(x) = from.pop() {
-            if let Some(more) = self.held_from.get(&x)
-                && through.insert(x)
-            {
-                from.extend(more.iter().cloned());
-            }
-        }
+        let through = self.reached_through(ps.iter().filter_map(root).map(str::to_string));
         if self.alias_holds.iter().all(|(_, h)| through.contains(h)) {
             return Ok(ps);
         }
@@ -11318,7 +11451,8 @@ impl<'a> Body<'a> {
         use t::ExprKind as K;
         match &e.kind {
             K::Call { callee, .. } => self.tys.env.accessors.contains(&self.tys.path(callee.item)),
-            K::Field { base, .. } | K::Deref { base, .. } | K::Index { base, .. } => {
+            K::Deref(_) => true,
+            K::Field { base, .. } | K::Index { base, .. } | K::IndexRange { base, .. } => {
                 self.holds_accessor(base)
             }
             _ => false,
@@ -11472,8 +11606,7 @@ impl<'a> Body<'a> {
 
     /// `p = v` where `p` is reached through an accessor call
     /// (`fn.accessor`): the value is written to the place the accessor
-    /// yields, which is released after. Only a type with nothing to drop
-    /// in the yielded place, so far.
+    /// yields, which is released after.
     fn assign_through_accessor(
         &mut self,
         e: &t::Expr,
@@ -11482,24 +11615,21 @@ impl<'a> Body<'a> {
         dest: Dest,
     ) -> R<()> {
         let ty = self.ty(place)?;
-        if !self.plain(&ty) {
-            return unsupported(
-                e.node,
-                "an assignment through an accessor's place, of a type with something to drop",
-            );
-        }
-        let depth = self.holds.len();
-        let p = self.place(place)?;
-        let o = self.operand(value)?;
+        let o = self.operand_before(value, true)?;
         if self.ended() {
             return Ok(());
         }
-        if matches!(p, c::Place::Loc { .. }) {
+        let depth = self.holds.len();
+        let p = self.place(place)?;
+        if self.ended() {
+            return Ok(());
+        }
+        if matches!(p, c::Place::Loc { .. }) && self.plain(&ty) {
             self.push(Frame::Clear { p: p.clone() });
             self.write_at(e.node, p, c::RVal::Use { o });
         } else {
-            // A part, such as a field or an element: clearing it would
-            // leave the place the accessor yields partial.
+            // An old value to drop, or a part, such as a field or an
+            // element: clearing it would leave the place partial.
             self.replace_operand(e, place, p, o, Dest::Discard)?;
         }
         while self.holds.len() > depth {
@@ -11516,7 +11646,7 @@ impl<'a> Body<'a> {
     /// statement that uses the place.
     fn read_held(&mut self, e: &t::Expr, mode: t::UseMode, place: &t::Expr) -> R<c::Operand> {
         if mode == t::UseMode::Move {
-            return unsupported(e.node, "a move out of the place an accessor yields");
+            return Err(moved_from_yielded(e.node, self.tys.d.file));
         }
         let depth = self.holds.len();
         let p = self.place(place)?;
@@ -11527,20 +11657,24 @@ impl<'a> Body<'a> {
                 "a read of a place an accessor yields, of a type not copied",
             );
         }
+        let read = c::RVal::Use {
+            o: c::Operand::Copy { p },
+        };
+        Ok(self.read_then_release(ty, read, depth))
+    }
+
+    /// `read`, of the type `ty`, into a temporary, and then the release of
+    /// the accessor calls held beyond the first `depth`, innermost first.
+    fn read_then_release(&mut self, ty: c::Ty, read: c::RVal, depth: usize) -> c::Operand {
         let x = self.temp(ty);
-        self.write(
-            c::Place::Loc { x: x.clone() },
-            c::RVal::Use {
-                o: c::Operand::Copy { p },
-            },
-        );
+        self.write(c::Place::Loc { x: x.clone() }, read);
         while self.holds.len() > depth {
             let h = self.holds.pop().expect("a hold above the depth");
             self.release_hold(h);
         }
-        Ok(c::Operand::Copy {
+        c::Operand::Copy {
             p: c::Place::Loc { x },
-        })
+        }
     }
 
     /// A name that nothing else in the body has.
@@ -11964,6 +12098,10 @@ impl<'a> Body<'a> {
         self.push(Frame::Var { x, ty });
     }
 
+    fn in_scope(&self, x: &str) -> bool {
+        self.seg.flow.scope.iter().any(|y| y == x)
+    }
+
     fn temp(&mut self, ty: c::Ty) -> String {
         let x = self.fresh("t");
         self.declare(x.clone(), ty);
@@ -12057,17 +12195,13 @@ impl<'a> Body<'a> {
         p
     }
 
-    /// Freeze each index before evaluating the RHS. The read and write
+    /// Freeze each index before the place is read. The read and write
     /// use the same index values and explicit proofs, but distinct holes
     /// so the kernel checks the bounds in each context.
     fn compound_places(&mut self, mut read: c::Place) -> (c::Place, c::Place) {
         element_steps(&mut read, &mut |index, _| {
             if !matches!(index, c::Operand::Const { .. }) {
-                let x = self.temp(c::Ty::Int {
-                    width: self.tys.env.pointer_width,
-                    signed: false,
-                    size: true,
-                });
+                let x = self.temp(self.index_ty());
                 let slot = c::Place::Loc { x };
                 let o = mem::replace(index, c::Operand::Copy { p: slot.clone() });
                 self.write(slot, c::RVal::Use { o });
@@ -13180,6 +13314,15 @@ impl<'a> Body<'a> {
             .filter(|x| is_temp(x) && !self.alias_temps.contains(*x))
             .cloned()
             .collect();
+        if xs.is_empty() {
+            return Ok(());
+        }
+        // a name bound by this statement may hold a part of such a value
+        let holds = self.alias_holds.iter().map(|(_, h)| h).chain(&self.holds);
+        let named = self.reached_through(holds.cloned());
+        if xs.iter().any(|x| named.contains(x)) {
+            return Err(unnamed_value(self.at, self.tys.d.file));
+        }
         for x in xs.iter().rev() {
             self.end(x)?;
         }
@@ -14973,15 +15116,22 @@ impl<'a> Body<'a> {
                 let Some(prim) = prim_sig(self.st, *op, &inputs, &ty) else {
                     return unsupported(e.node, "this compound operation on these operands");
                 };
+                // `ops.deref`: the right side, then the place
+                let rhs = self.operand_before(rhs, true)?;
+                if self.ended() {
+                    return Ok(());
+                }
                 let depth = self.holds.len();
                 let p = self.place(place)?;
+                if self.ended() {
+                    return Ok(());
+                }
                 if let c::Place::Loc { x } = &p
                     && self.seg.flow.once.contains_key(x)
                 {
                     return Err(immutable_assignment(place.node, self.tys.d.file));
                 }
                 let (read, p) = self.compound_places(p);
-                // Snapshot before the RHS, which may mutate the source.
                 let old = c::Place::Loc {
                     x: self.temp(ty.clone()),
                 };
@@ -14991,10 +15141,6 @@ impl<'a> Body<'a> {
                         o: c::Operand::Copy { p: read },
                     },
                 );
-                let rhs = self.operand(rhs)?;
-                if self.ended() {
-                    return Ok(());
-                }
                 let args = vec![c::Operand::Copy { p: old }, rhs];
                 let call = self.primitive(prim, args, proof.as_ref())?;
                 let result = c::Place::Loc { x: self.temp(ty) };
@@ -15009,6 +15155,19 @@ impl<'a> Body<'a> {
             }
             K::Assign { place, value } if self.holds_accessor(place) => {
                 self.assign_through_accessor(e, place, value, dest)
+            }
+            // `core.check.replace`: the value, then the indices of the place
+            K::Assign { place, value } if !Reached::by(place)?.indices.is_empty() => {
+                let later = Reached::by(place)?.indices.iter().any(|i| i.may_emit());
+                let o = self.operand_before(value, later)?;
+                if self.ended() {
+                    return Ok(());
+                }
+                let p = self.place(place)?;
+                if self.ended() {
+                    return Ok(());
+                }
+                self.replace_operand(e, place, p, o, dest)
             }
             K::Assign { place, value } => {
                 let p = self.place(place)?;
@@ -16359,9 +16518,66 @@ impl<'a> Body<'a> {
     }
 
     /// The place `e` names; a value that is not a place is put in a
-    /// temporary first.
+    /// temporary first. The indices on the way to it are evaluated before
+    /// the first step is made (`ops.deref`).
     fn place(&mut self, e: &t::Expr) -> R<c::Place> {
+        self.before_steps(e)?;
+        self.place_from(e)
+    }
+
+    /// Evaluate what a place with a step on the way is reached by, from left
+    /// to right, before any step is made: a step holds the place it is made
+    /// from, which an index may read, as in `v.*[v.len() - 1]`.
+    fn before_steps(&mut self, e: &t::Expr) -> R<()> {
+        let Reached {
+            from: at,
+            stepped,
+            mut indices,
+        } = Reached::by(e)?;
+        indices.retain(|i| !self.ahead.indices.iter().any(|(n, _)| *n == i.node));
+        if !stepped || indices.is_empty() {
+            return Ok(());
+        }
+        let from = self.place(at)?;
+        for index in indices {
+            let mut o = self.operand(index)?;
+            // the step holds what this would be read from
+            if let c::Operand::Copy { p } = &o
+                && root(p) == root(&from)
+            {
+                let x = self.temp(self.index_ty());
+                let slot = c::Place::Loc { x };
+                self.write(slot.clone(), c::RVal::Use { o });
+                o = c::Operand::Copy { p: slot };
+            }
+            self.ahead.indices.push((index.node, o));
+        }
+        self.ahead.from.push((at.node, from));
+        Ok(())
+    }
+
+    /// An index of a place, unless [`Self::before_steps`] evaluated it.
+    fn index_operand(&mut self, e: &t::Expr) -> R<c::Operand> {
+        let ahead = &mut self.ahead.indices;
+        match ahead.iter().position(|(n, _)| *n == e.node) {
+            Some(i) => Ok(ahead.swap_remove(i).1),
+            None => self.operand(e),
+        }
+    }
+
+    fn index_ty(&self) -> c::Ty {
+        c::Ty::Int {
+            width: self.tys.env.pointer_width,
+            signed: false,
+            size: true,
+        }
+    }
+
+    fn place_from(&mut self, e: &t::Expr) -> R<c::Place> {
         use t::ExprKind as K;
+        if let Some(i) = (self.ahead.from.iter()).position(|(n, _)| *n == e.node) {
+            return Ok(self.ahead.from.swap_remove(i).1);
+        }
         match &e.kind {
             K::Call {
                 callee,
@@ -16400,16 +16616,10 @@ impl<'a> Body<'a> {
                 x: self.tys.path(*p),
             }),
             K::Field { base, field } => Ok(c::Place::Field {
-                p: Box::new(self.place(base)?),
+                p: Box::new(self.place_from(base)?),
                 f: field.clone(),
             }),
-            K::Deref { base, via: None } => {
-                if let t::Ty::Ptr(_) = self.tys.d.ty(base.ty) {
-                    return unsupported(e.node, "dereferencing a pointer");
-                }
-                self.place(base)
-            }
-            K::Deref { .. } => unsupported(e.node, "an overloaded dereference"),
+            K::Deref(call) => self.place_from(call),
             // A selected transparent accessor and its underlying projection
             // both require the same checked physical bound (core.check.element).
             K::Index {
@@ -16432,8 +16642,8 @@ impl<'a> Body<'a> {
                 ) {
                     return unsupported(e.node, "an index into this type");
                 }
-                let p = self.place(base)?;
-                let index = self.operand(index)?;
+                let p = self.place_from(base)?;
+                let index = self.index_operand(index)?;
                 let proof = self.bounds_slot(e.node, proof.as_ref())?;
                 Ok(c::Place::Elem {
                     p: Box::new(p),
@@ -16455,16 +16665,16 @@ impl<'a> Body<'a> {
                     && proof.is_none()
                     && matches!(self.tys.d.ty(base.ty), t::Ty::Slice(_))
                 {
-                    return self.place(base);
+                    return self.place_from(base);
                 }
                 let width = self.tys.env.pointer_width;
-                let p = self.place(base)?;
+                let p = self.place_from(base)?;
                 let lo = match start {
-                    Some(start) => self.operand(start)?,
+                    Some(start) => self.index_operand(start)?,
                     None => self.index_constant(0),
                 };
                 let hi = match (end, self.tys.d.ty(base.ty)) {
-                    (Some(end), _) => self.operand(end)?,
+                    (Some(end), _) => self.index_operand(end)?,
                     (
                         None,
                         t::Ty::Array {
@@ -16480,11 +16690,7 @@ impl<'a> Body<'a> {
                         },
                     ) => c::Operand::Param { n: n.clone() },
                     (None, t::Ty::Slice(_)) => {
-                        let x = self.temp(c::Ty::Int {
-                            width,
-                            signed: false,
-                            size: true,
-                        });
+                        let x = self.temp(self.index_ty());
                         let slot = c::Place::Loc { x };
                         self.write(slot.clone(), c::RVal::Len { p: p.clone() });
                         c::Operand::Copy { p: slot }
@@ -16803,10 +17009,11 @@ impl<'a> Body<'a> {
         self.id(&tr::var(&bounds))
     }
 
-    /// Whether logic can read the local `x` now: it is whole, and no hold
-    /// in force keeps a part of it (`logic.capture`).
+    /// Whether logic can read the local `x` now: it is whole, as what an
+    /// accessor call holds is, and no hold in force keeps a part of it
+    /// (`logic.capture`).
     fn readable(&self, x: &str) -> bool {
-        self.seg.flow.whole.contains(x)
+        (self.seg.flow.whole.contains(x) || self.holds.iter().any(|h| h == x))
             && self
                 .alias_holds
                 .iter()
@@ -17358,7 +17565,7 @@ impl<'a> Body<'a> {
                         pending.extend(children.iter().rev().copied().map(Step::Find));
                         continue;
                     } else {
-                        return Err(self.tys.missing_entry(node, *ty));
+                        return Err(self.tys.missing_entry(node, *ty, self.locals));
                     }
                     shape.push(0);
                 }
@@ -17428,7 +17635,7 @@ impl<'a> Body<'a> {
                     });
                     continue;
                 }
-                return Err(self.tys.missing_entry(node, *ty));
+                return Err(self.tys.missing_entry(node, *ty, self.locals));
             };
             used.entries.push((local, *m));
             let p = self.entry_place(local);
@@ -17482,7 +17689,7 @@ impl<'a> Body<'a> {
         for (i, &(group, _)) in projection.iter().flat_map(|path| path.iter().enumerate()) {
             let root = match explicit {
                 Some(x) if written => *x,
-                Some(_) => return Err(self.tys.missing_entry(node, group)),
+                Some(_) => return Err(self.tys.missing_entry(node, group, self.locals)),
                 None => match self.find_entry(node, group, t::Mode::Shr, used)? {
                     Some(x) => x,
                     None => continue,
@@ -18238,9 +18445,7 @@ impl<'a> Body<'a> {
             _ => return None,
         };
         let mut root = read;
-        while let t::ExprKind::Field { base, .. } | t::ExprKind::Deref { base, via: None } =
-            &root.kind
-        {
+        while let t::ExprKind::Field { base, .. } = &root.kind {
             root = base;
         }
         let t::ExprKind::Local(l) = root.kind else {
@@ -18861,6 +19066,10 @@ impl<'a> Body<'a> {
             },
             // a call of an accessor read for its value: the place it yields,
             // copied out while held
+            K::Deref(_) => {
+                let o = self.read_held(e, t::UseMode::Copy, e)?;
+                c::RVal::Use { o }
+            }
             K::Call { callee, .. }
                 if self.tys.env.accessors.contains(&self.tys.path(callee.item)) =>
             {
@@ -19062,7 +19271,7 @@ impl<'a> Body<'a> {
                 o: self.operand_before(f, args.iter().any(t::Expr::may_emit))?,
                 args: self.args(args)?,
             },
-            K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
+            K::Local(_) | K::Field { .. } | K::Static(_) => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
@@ -19070,7 +19279,18 @@ impl<'a> Body<'a> {
             K::Index { .. } | K::IndexRange { .. } => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
-            // the length of a built-in array or slice place
+            // the length of a built-in array or slice place, read while the
+            // accessor calls it is reached through are held
+            K::Len { base } if self.holds_accessor(base) => {
+                let depth = self.holds.len();
+                let read = c::RVal::Len {
+                    p: self.place(base)?,
+                };
+                let ty = self.ty(e)?;
+                c::RVal::Use {
+                    o: self.read_then_release(ty, read, depth),
+                }
+            }
             K::Len { base } => c::RVal::Len {
                 p: self.place(base)?,
             },
@@ -19510,7 +19730,7 @@ impl<'a> Body<'a> {
             }
             K::Local(_)
             | K::Field { .. }
-            | K::Deref { .. }
+            | K::Deref(_)
             | K::Static(_)
             | K::Lit(t::Lit::Str(_)) => (self.place(scrutinee)?, false),
             // A slice borrow is a place. Hold evaluates both endpoints
@@ -20151,6 +20371,11 @@ impl<'a> Body<'a> {
                 let Some(place) = self.aliases.get(&x).cloned() else {
                     return unsupported(pat.node, "a reference pattern without a matched place");
                 };
+                let ended = |x: &String| is_temp(x) && !is_hold(x) && !self.in_scope(x);
+                let from = root(&place).map(str::to_string);
+                if self.reached_through(from).iter().any(ended) {
+                    return Err(unnamed_value(pat.node, self.tys.d.file));
+                }
                 let h = self.hold_path(x, place, mode == t::BindMode::ByRefMut);
                 self.holds.push(h);
             }

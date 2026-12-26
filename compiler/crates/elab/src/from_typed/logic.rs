@@ -8077,8 +8077,6 @@ impl Types<'_> {
                 t: Box::new(self.snapshot(base, s)?),
                 f: field.clone(),
             }),
-            // a borrowed place's content is its referent's
-            K::Deref { base, via: None } => self.snapshot(base, s),
             // a variant built where its snapshot is taken (`snap!(Slot::Uninit)`):
             // that variant of the shape, its payload's snapshots
             // (`types.logical.snapshot`)
@@ -8093,6 +8091,21 @@ impl Types<'_> {
                     v: variant.clone(),
                     values,
                 })
+            }
+            // so is a struct built there
+            K::Struct { fields, base: None } => {
+                let shape = self.snapshot_shape(e.node, e.ty)?;
+                let Some(decl) = self.env.fields_of(&shape) else {
+                    return unsupported(e.node, "the model of this expression");
+                };
+                let mut values = vec![];
+                for (f, _) in &decl {
+                    let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
+                        return unsupported(e.node, "a struct missing a field");
+                    };
+                    values.push(self.snapshot(v, s)?);
+                }
+                Ok(c::TmTree::Record { s: shape, values })
             }
             K::Static(x) => match self.static_at(*x).and_then(|s| s.value.clone()) {
                 Some(value) => Ok(value),
@@ -12460,9 +12473,7 @@ fn logical_place(e: &t::Expr, s: &Scope) -> bool {
 fn local_place(e: &t::Expr) -> bool {
     match &e.kind {
         t::ExprKind::Local(_) => true,
-        t::ExprKind::Field { base, .. } | t::ExprKind::Deref { base, via: None } => {
-            local_place(base)
-        }
+        t::ExprKind::Field { base, .. } => local_place(base),
         t::ExprKind::Use { place, .. } => local_place(place),
         _ => false,
     }
@@ -12480,7 +12491,6 @@ fn entry_field(e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
             f: field.clone(),
         }),
         t::ExprKind::Use { place, .. } => entry_field(place, s),
-        t::ExprKind::Deref { base, via: None } => entry_field(base, s),
         _ => None,
     }
 }

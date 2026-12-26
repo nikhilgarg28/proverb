@@ -266,6 +266,8 @@ pub enum Cause {
     UnavailableCopy,
     UnavailableMove,
     MoveFromShared,
+    /// An argument is lent by `&` while its place is held by `&mut`.
+    LentExclusively,
     PartlyMoved,
     InconsistentMove,
     IncompleteReturn,

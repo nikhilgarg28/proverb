@@ -200,10 +200,10 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#d97e741c1a414dfe0dc879a4984b5977c3ca1afc47acd247e7a7df03d3db677b",
+    "self_calls::impl#eaf05a9f8acac12ff968b7c482b7ffb750b42cd3f4b6e5c06b3b7a103bb052d7",
     "self_calls::Same",
     "self_calls::P",
-    "self_calls::impl#d97e741c1a414dfe0dc879a4984b5977c3ca1afc47acd247e7a7df03d3db677b::same"
+    "self_calls::impl#eaf05a9f8acac12ff968b7c482b7ffb750b42cd3f4b6e5c06b3b7a103bb052d7::same"
   ],
   "file": 65,
   "module": "self_calls",
@@ -239,11 +239,11 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#d63e378238fddba55da3687108c967e9a8f7a97aab175ca60d994a2a64924a26",
+    "self_calls::impl#28a884eaef536a18d633a64e10877c3bdf05d2dc5d550539e60f00acfe5ce3e0",
     "self_calls::Sum",
     "self_calls::P",
-    "self_calls::impl#d63e378238fddba55da3687108c967e9a8f7a97aab175ca60d994a2a64924a26::ok",
-    "self_calls::impl#d63e378238fddba55da3687108c967e9a8f7a97aab175ca60d994a2a64924a26::sum"
+    "self_calls::impl#28a884eaef536a18d633a64e10877c3bdf05d2dc5d550539e60f00acfe5ce3e0::ok",
+    "self_calls::impl#28a884eaef536a18d633a64e10877c3bdf05d2dc5d550539e60f00acfe5ce3e0::sum"
   ],
   "file": 65,
   "module": "self_calls",
@@ -317,11 +317,11 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#0e8441703da9cbc63e850e102b0b8067599b573d8a628835b4d7124c9ce683a4",
+    "self_calls::impl#3a48295ae01c45f77d6a100ee934ef46ad7da64be86e7287fc4d6901625a563f",
     "self_calls::Join",
     "self_calls::E",
-    "self_calls::impl#0e8441703da9cbc63e850e102b0b8067599b573d8a628835b4d7124c9ce683a4::join",
-    "self_calls::impl#0e8441703da9cbc63e850e102b0b8067599b573d8a628835b4d7124c9ce683a4::comm"
+    "self_calls::impl#3a48295ae01c45f77d6a100ee934ef46ad7da64be86e7287fc4d6901625a563f::join",
+    "self_calls::impl#3a48295ae01c45f77d6a100ee934ef46ad7da64be86e7287fc4d6901625a563f::comm"
   ],
   "file": 65,
   "module": "self_calls",
@@ -1373,7 +1373,7 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#d97e741c1a414dfe0dc879a4984b5977c3ca1afc47acd247e7a7df03d3db677b::same",
+    "self_calls::impl#eaf05a9f8acac12ff968b7c482b7ffb750b42cd3f4b6e5c06b3b7a103bb052d7::same",
     "self_calls::P"
   ],
   "file": 65,
@@ -1512,7 +1512,7 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#d63e378238fddba55da3687108c967e9a8f7a97aab175ca60d994a2a64924a26::ok"
+    "self_calls::impl#28a884eaef536a18d633a64e10877c3bdf05d2dc5d550539e60f00acfe5ce3e0::ok"
   ],
   "file": 65,
   "module": "self_calls",
@@ -1601,10 +1601,10 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#d63e378238fddba55da3687108c967e9a8f7a97aab175ca60d994a2a64924a26::sum",
+    "self_calls::impl#28a884eaef536a18d633a64e10877c3bdf05d2dc5d550539e60f00acfe5ce3e0::sum",
     "self_calls::P",
     "self_calls::Sum::ok",
-    "self_calls::impl#d63e378238fddba55da3687108c967e9a8f7a97aab175ca60d994a2a64924a26"
+    "self_calls::impl#28a884eaef536a18d633a64e10877c3bdf05d2dc5d550539e60f00acfe5ce3e0"
   ],
   "file": 65,
   "module": "self_calls",
@@ -1865,7 +1865,7 @@
     "self_calls::P::twice",
     "self_calls::P",
     "self_calls::Same::same",
-    "self_calls::impl#d97e741c1a414dfe0dc879a4984b5977c3ca1afc47acd247e7a7df03d3db677b"
+    "self_calls::impl#eaf05a9f8acac12ff968b7c482b7ffb750b42cd3f4b6e5c06b3b7a103bb052d7"
   ],
   "file": 65,
   "module": "self_calls",
@@ -1984,7 +1984,7 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#0e8441703da9cbc63e850e102b0b8067599b573d8a628835b4d7124c9ce683a4::join",
+    "self_calls::impl#3a48295ae01c45f77d6a100ee934ef46ad7da64be86e7287fc4d6901625a563f::join",
     "self_calls::E"
   ],
   "file": 65,
@@ -2069,10 +2069,10 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#0e8441703da9cbc63e850e102b0b8067599b573d8a628835b4d7124c9ce683a4::comm",
+    "self_calls::impl#3a48295ae01c45f77d6a100ee934ef46ad7da64be86e7287fc4d6901625a563f::comm",
     "self_calls::E",
     "self_calls::Join::join",
-    "self_calls::impl#0e8441703da9cbc63e850e102b0b8067599b573d8a628835b4d7124c9ce683a4"
+    "self_calls::impl#3a48295ae01c45f77d6a100ee934ef46ad7da64be86e7287fc4d6901625a563f"
   ],
   "file": 65,
   "module": "self_calls",
@@ -2570,7 +2570,7 @@
     "self_calls::E::left",
     "self_calls::E",
     "self_calls::Join::join",
-    "self_calls::impl#0e8441703da9cbc63e850e102b0b8067599b573d8a628835b4d7124c9ce683a4"
+    "self_calls::impl#3a48295ae01c45f77d6a100ee934ef46ad7da64be86e7287fc4d6901625a563f"
   ],
   "file": 65,
   "module": "self_calls",

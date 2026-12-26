@@ -1576,6 +1576,8 @@ partial def prefixExpr : P Nat := do
   let m ← openN
   let k ← nth 0
   if k == "Minus" || k == "Bang" || k == "Star" then
+    -- a value is followed by `x.*` (`syntax.expr`)
+    if k == "Star" then fail OLD_SPELLING (← tok 0).start
     bump
     discard <| exprBp PREFIX
     close m "PrefixExpr"
@@ -1651,6 +1653,14 @@ partial def postfixExpr : P Nat := do
         bump
         lhs ← close m "FieldExpr"
       else expected
+    | "DotStar" =>
+      -- the place that the value leads to (`ops.deref`)
+      let m ← openBefore lhs
+      bump
+      -- `.**` does not say which of its stars multiplies (`syntax.lex.tokens`)
+      if ["Star", "StarEq"].contains (← nth 0) && (← tok 0).start == (← prevEnd) then
+        fail EXPECTED (← tok 0).start
+      lhs ← close m "DerefExpr"
     | "Question" =>
       let m ← openBefore lhs
       bump

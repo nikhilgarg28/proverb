@@ -47,10 +47,10 @@ impl Parsed {
         if self.ordinals.is_some() || !self.diags.is_empty() || self.tree.is_empty() {
             return None;
         }
-        let mut bytes = Vec::with_capacity(4 + 13 * self.tree.len() + 8 * self.comments.len());
+        let mut bytes = Vec::with_capacity(4 + 14 * self.tree.len() + 8 * self.comments.len());
         bytes.extend((self.tree.len() as u32).to_le_bytes());
         for elem in &self.tree.elems {
-            bytes.push(elem.kind as u8);
+            bytes.extend(elem.kind.tag());
             bytes.extend(elem.start.to_le_bytes());
             bytes.extend(elem.end.to_le_bytes());
             bytes.extend(elem.next.to_le_bytes());
@@ -69,18 +69,18 @@ impl Parsed {
         }
         let (count, bytes) = bytes.split_at_checked(4)?;
         let count = word(count);
-        let (nodes, comments) = bytes.split_at_checked((count as usize).checked_mul(13)?)?;
+        let (nodes, comments) = bytes.split_at_checked((count as usize).checked_mul(14)?)?;
         let mut elems = Vec::with_capacity(count as usize);
         let mut ends = vec![count];
-        for (i, node) in nodes.as_chunks::<13>().0.iter().enumerate() {
+        for (i, node) in nodes.as_chunks::<14>().0.iter().enumerate() {
             let i = i as u32;
             while ends.last() == Some(&i) {
                 ends.pop();
             }
-            let kind = Kind::from_tag(node[0])?;
-            let start = word(&node[1..5]);
-            let end = word(&node[5..9]);
-            let next = word(&node[9..13]);
+            let kind = Kind::from_tag([node[0], node[1]])?;
+            let start = word(&node[2..6]);
+            let end = word(&node[6..10]);
+            let next = word(&node[10..14]);
             if !(i < next && next <= *ends.last()?)
                 || start > end
                 || !text.is_char_boundary(start as usize)
