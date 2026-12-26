@@ -1,0 +1,9 @@
+//~ question: May a permission be used twice by putting it into an `Option`?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+fn twice(m: Option<Abort>) -> (Option<Abort>, Option<Abort>) {
+    (m, m) //~ error[P0310]: `Abort` is a permission, which is never `Copy`
+}
+
+fn main() {}

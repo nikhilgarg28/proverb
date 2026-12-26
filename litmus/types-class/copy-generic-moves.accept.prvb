@@ -1,0 +1,19 @@
+//~ question: May a type declared `Copy` have arguments that are not?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+struct Name { id: u32 }
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+#[derive(Copy)]
+enum Maybe<T: ?Discard> { Just(T), Nothing }
+
+fn once(m: Maybe<Name>) -> Maybe<Name> { m }
+
+fn linear(m: Maybe<Ticket>) -> Maybe<Ticket> { m }
+
+fn generic<T: ?Discard>(m: Maybe<T>) -> Maybe<T> { m }
+
+fn main() {}

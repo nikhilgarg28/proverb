@@ -1,0 +1,10 @@
+//~ question: Is a union declared `Copy` used twice where its payloads are `Copy`?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+#[derive(Copy)]
+union Slot<T> { Unset, Set(T) }
+
+fn twice(s: Slot<u32>) -> (Slot<u32>, Slot<u32>) { (s, s) }
+
+fn main() {}

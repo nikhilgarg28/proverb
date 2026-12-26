@@ -1,0 +1,12 @@
+//~ question: May a type declared `Copy` have a `drop` of its own for the arguments that are not `Copy`?
+//~ spec: types.class.copy.param, types.class.copy
+//~ rfc: 0162
+
+#[derive(Copy)] //~ error[P0215]: `Maybe` is declared `Copy` and also implements `Drop`
+enum Maybe<T> { Just(T), Nothing }
+
+impl<T> Drop for Maybe<T> {
+    fn drop(&mut self) { }
+}
+
+fn main() {}
