@@ -1,7 +1,10 @@
 # 134. Threads and shared memory
 
 These rules are from [RFC 0134](../design/rfcs/0134-threads-and-shared-memory.md), which the owner
-accepted on 2026-12-26. None is implemented yet. They use closures that list their permissions ([chapter
+accepted on 2026-12-26. What `mach.atomic.step` says of a step that takes something without an
+acquire, and which accesses `corp.apart` compares and asks for, is from [RFC 0160](../design/rfcs/0160-relaxed-steps-that-take.md),
+and that no step sees a later write is from [RFC 0163](../design/rfcs/0163-relaxed-loads-see-no-later-write.md). None
+is implemented yet. They use closures that list their permissions ([chapter
 133](133-proposed-closure-needs.md)), lifetimes made by `using` ([chapter
 145](145-proposed-block-lifetimes.md)) and the permission `Suspend` of [chapter
 150](150-proposed-waiting-and-fibers.md). The table at the end names the rules that change.
@@ -21,8 +24,9 @@ r[mach.thread]
 A program runs on one or more threads that share the memory of chapter 82. Each operation there is
 a step of one thread. Its accesses are *plain*. An *atomic* step (`mach.atomic`) is indivisible.
 Which value an access reads, and which accesses *happen before* which, is what C++20 says of a
-program with the same accesses, where a plain access is a non-atomic one. Beyond C++20, which only
-recommends it, no value comes from a cycle of reads and writes that justify each other. Starting a
+program with the same accesses, where a plain access is a non-atomic one. Beyond C++20, no step sees
+a write that comes later: the order that has each step before the later ones of its thread, and each
+write before the steps that read from it, has no cycle, whatever orders the steps name. Starting a
 thread happens before its first step, and its last step happens before the return of its join.
 
 r[mach.race]
@@ -34,15 +38,16 @@ program never has a race, provided the contracts of its trusted declarations are
 
 r[corp.apart]
 A Corp says which accesses each stake allows: `allows(x, l, a)` holds when the stake `x` allows
-the access `a`, a plain read, a plain write or an atomic step, at the location `l`. An
-implementation proves that `reads`, `writes` and `stores` (`corp.trait`) hold only for accesses
-that the stake allows, that the stake which a retire takes back allows a plain write of every byte
-of the block, and that no exchange adds an access: what a stake is exchanged for allows no access
-that the stake does not. It also states the type `Corp::Reach`, which every Holding and Claim of
-the Corp has as a part:
+the access `a`, a plain read, a plain write or an atomic step, at the location `l`. An access
+through a claim needs this at each byte it reaches, besides `reads`, `writes` or `stores`
+(`corp.trait`). Those speak only of the books, and a write of the value that is already there
+leaves the books as they are. An implementation proves that a stake allows accesses only in blocks
+of its own Corp that are born and not retired, and that the stake which a birth gives, and which a
+retire takes back, allows a plain write of every byte of the block. It also states the type
+`Corp::Reach`, which every Holding and Claim of the Corp has as a part:
 
-- With `Reach = ()` it proves that two stakes which are valid together never allow two conflicting
-  accesses. Its claims may then move to another thread, and nothing else is asked of a Corp for
+- With `Reach = ()` it proves that two stakes which the books accept together, with some rest,
+  never allow two conflicting accesses. Its claims may then move to another thread, and nothing else is asked of a Corp for
   that.
 - With `Reach = OneThread` (`types.class.send`) it proves nothing about threads. Its claims lack
   `Send`, so all that come from one birth stay with code that runs one step after another, on one
@@ -79,9 +84,9 @@ type and every deposit `d` with `brings(l, v, d)` that *fits* `x`. It may assume
 the value there, and nothing of the value at another such location. `d` is the deposit of the
 write whose value the step sees.
 
-- For a step that writes, `d` fits when it is valid together with `x`.
+- For a step that writes, `d` fits when the books accept it together with `x`, with some rest.
 - For a step that only loads, such as a `compare_exchange` that fails, `d` fits when its *copyable
-  part* is valid together with `x`. This is the part of `d` that is equal to itself joined with
+  part* and `x` are accepted that way. This is the part of `d` that is equal to itself joined with
   itself. The step may see an older write than the last one, whose deposit has been taken since,
   or a value that has come back to a place that held it before. What was copyable in the books
   stays valid beside them, since every exchange keeps them for every rest. Of the other parts of
@@ -109,10 +114,12 @@ What the threads pass on this way needs an order:
 - If something is taken, the step is an acquire: `Acquire`, `AcqRel` or `SeqCst`, or a weaker one,
   where what is taken can be used, in a step or in a proof, only after a `fence` with one of these
   orders by the same thread.
-- What is taken needs no order if it says nothing that `x` does not. That is so when, joined with
-  `x`, it allows only what `x` allows, and each stake that is valid together with `x` and some
-  deposit at `l` is valid together with `x` and what is taken. So `Arc::clone`, which is lent one
-  owner's claim and takes another one, is `Relaxed`.
+- A part of what is taken needs no order if the same part could be taken whatever lay there. That is
+  so when, for each value `v` and each deposit `d` with `brings(l, v, d)` that the books
+  accept together with what is kept and what is sent, the Corp allows an exchange of these three for what is kept,
+  that part, and a deposit that may lie at `l`. A Corp says at which locations a `store` may be
+  used, and at such a location the deposit has to be `d` itself. So `Arc::clone`, which is lent one
+  owner's claim and makes another one, is `Relaxed`.
 - What goes from `d` straight to `d2` needs no order.
 
 A thread whose stake allows a plain write of `l` may use `l` with plain accesses. It takes and
@@ -548,7 +555,9 @@ the value back in an `Err` when there is no memory.
 r[asm.instr.atomic]
 An instruction that reads or writes memory atomically has the contract of one function of
 `foundation::atomic`, its order included, and takes the same claim. Where an instruction set makes
-one ordering stronger than its name says, the contract does not. `pause`-like hints have no
+one ordering stronger than its name says, the contract does not. Where a CPU may do a later store
+before a `Relaxed` read, the read is declared together with a branch that keeps it from that
+(`mach.thread`). `pause`-like hints have no
 contract. Pairs such as `ldxr` and `stxr`, stores that bypass the cache, and atomic accesses to
 parts of a location have no declaration, so asm code cannot use them.
 
