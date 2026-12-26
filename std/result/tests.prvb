@@ -57,7 +57,10 @@ fn defaults_and_borrowed_errors() -> TestResult {
         it.next().is_none()
     };
     let retained = using bad.lend() as r {
-        match std::result::as_ref(r).copied() { Err(e) => e.get(), Ok(_) => false }
+        match std::result::as_ref(r).copied() {
+            Err(e) => e.get(),
+            Ok(_) => false,
+        }
     };
     expect(empty && retained && ok.unwrap_or_default() == -3 && bad.unwrap_or_default() == 0)
 }

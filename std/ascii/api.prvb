@@ -67,7 +67,10 @@ pub logic fn trimmed_start(text: List<Nat>) -> List<Nat> {
 
 // `text` without the whitespace at its end.
 pub logic fn trimmed_end(text: List<Nat>) -> List<Nat> {
-    match text { List::Nil => List::Nil, List::Cons(b, rest) => put_before(b, trimmed_end(rest)) }
+    match text {
+        List::Nil => List::Nil,
+        List::Cons(b, rest) => put_before(b, trimmed_end(rest)),
+    }
 }
 
 // `b` and then `end`, a text already trimmed at its end. Whitespace is

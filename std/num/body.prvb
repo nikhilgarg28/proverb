@@ -145,9 +145,19 @@ logic fn chain_le(a: Nat, c: Nat, v: Nat, k: @(a <= c), t: @(c <= v)) -> @(a <= 
 }
 
 logic fn at_least(o: Option<Nat>, a: Nat, c: Nat, k: @(a <= c)) -> @(
-    (match o { Some(v) => c <= v, None => true }) ==> (match o { Some(v) => a <= v, None => true })
+    (match o {
+        Some(v) => c <= v,
+        None => true,
+    })
+        ==> (match o {
+            Some(v) => a <= v,
+            None => true,
+        })
 ) {
-    match o { Some(v) => |h| chain_le(a, c, v, k, h), None => |_h| _ }
+    match o {
+        Some(v) => |h| chain_le(a, c, v, k, h),
+        None => |_h| _,
+    }
 }
 
 logic fn digit_added(n: Nat, radix: Nat, d: Nat, h: @(d < radix)) -> @(
@@ -315,9 +325,15 @@ logic fn too_large<rest: List<Nat>, whole: List<Nat>, radix: Nat, n: Nat, most: 
     after: @(digits_value(rest, radix, Some(n)) === digits_value(whole, radix, Some(0))),
     over: @(most < n),
 ) -> @(above(digits_value(whole, radix, Some(0)), most)) {
-    let g: @(match digits_value(rest, radix, Some(n)) { Some(v) => n <= v, None => true }) =
+    let g: @(match digits_value(rest, radix, Some(n)) {
+        Some(v) => n <= v,
+        None => true,
+    }) =
         grows(rest, radix, n);
-    let l: @(match digits_value(rest, radix, Some(n)) { Some(v) => most + 1 <= v, None => true }) =
+    let l: @(match digits_value(rest, radix, Some(n)) {
+        Some(v) => most + 1 <= v,
+        None => true,
+    }) =
         at_least(digits_value(rest, radix, Some(n)), most + 1, n, _)(g);
     let there: @(above(digits_value(rest, radix, Some(n)), most)) = prove!(_)
         by |g: Goal| g.open(names!(above)).check();
@@ -867,7 +883,10 @@ fn signed<T: Copy + Magnitude>(s: &[u8], radix: u32, least: T, most: T) -> (
                         |p: Option<Int>| outside(p, -T::size(least), T::size(most)),
                         below_least(T::size(most), read),
                     );
-                match e { IntErrorKind::PosOverflow => Err(IntErrorKind::NegOverflow), _ => Err(e) }
+                match e {
+                    IntErrorKind::PosOverflow => Err(IntErrorKind::NegOverflow),
+                    _ => Err(e),
+                }
             },
         }
     } else {

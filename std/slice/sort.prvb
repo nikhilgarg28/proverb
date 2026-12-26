@@ -2108,7 +2108,10 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
 fn precedes<T: ?Discard, F: SliceOrder<T>>(s: &[T], compare: &mut F, i: usize, j: usize) -> bool
     needs(@(i < s.len()), @(j < s.len()))
 {
-    match compare.compare(&s[i], &s[j]) { Ordering::Less => true, _ => false }
+    match compare.compare(&s[i], &s[j]) {
+        Ordering::Less => true,
+        _ => false,
+    }
 }
 
 fn left_child(j: usize, end: usize) -> (m: usize)

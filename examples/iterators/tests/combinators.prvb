@@ -151,8 +151,14 @@ fn comparisons() needs(Abort) {
     assert(a.iter().le(a.iter()));
     assert(b.iter().gt(a.iter()));
     assert(b.iter().ge(a.iter()));
-    match a.iter().cmp(b.iter()) { Ordering::Less => {}, _ => assert(false) }
-    match b.iter().partial_cmp(a.iter()) { Some(Ordering::Greater) => {}, _ => assert(false) }
+    match a.iter().cmp(b.iter()) {
+        Ordering::Less => {},
+        _ => assert(false),
+    }
+    match b.iter().partial_cmp(a.iter()) {
+        Some(Ordering::Greater) => {},
+        _ => assert(false),
+    }
 }
 
 #[test]

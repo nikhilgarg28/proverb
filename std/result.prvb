@@ -12,7 +12,7 @@ use std::ops::Deref;
 use std::ops::DerefMut;
 use std::lifetime::{deref_ref, try_deref_mut};
 
-#[derive(Literal, Model(derive(DecidableEq)))]
+#[derive(Copy, Literal, Model(derive(DecidableEq)))]
 pub enum Result<T: ?Discard, E: ?Discard> {
     Ok(T),
     Err(E),
@@ -20,22 +20,41 @@ pub enum Result<T: ?Discard, E: ?Discard> {
 
 impl<T: ?Discard, E: ?Discard> Result<T, E> {
     pub fn is_ok(&self) -> (r: bool)
-        gives(@(r <==> match self { Ok(_) => true, Err(_) => false }))
+        gives(
+            @(r <==> match self {
+                Ok(_) => true,
+                Err(_) => false,
+            }),
+        )
     {
-        match &self { Ok(_) => true, Err(_) => false }
+        match &self {
+            Ok(_) => true,
+            Err(_) => false,
+        }
     }
 
     pub fn is_err(&self) -> (r: bool)
-        gives(@(r <==> match self { Ok(_) => false, Err(_) => true }))
+        gives(
+            @(r <==> match self {
+                Ok(_) => false,
+                Err(_) => true,
+            }),
+        )
     {
-        match &self { Ok(_) => false, Err(_) => true }
+        match &self {
+            Ok(_) => false,
+            Err(_) => true,
+        }
     }
 
     pub fn unwrap_err(self) -> (e: E)
         needs(@(matches!(self, Err(_))))
         gives(@(snap!(self) === Err(snap!(e))))
     {
-        match self { Ok(_) => unreachable(_), Err(e) => e }
+        match self {
+            Ok(_) => unreachable(_),
+            Err(e) => e,
+        }
     }
 
     // proved: the precondition is about the shape of the value (`ops.split`)
@@ -43,54 +62,93 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
         needs(@(matches!(self, Ok(_))))
         gives(@(snap!(self) === Ok(snap!(x))))
     {
-        match self { Ok(x) => x, Err(_) => unreachable(_) }
+        match self {
+            Ok(x) => x,
+            Err(_) => unreachable(_),
+        }
     }
 
     // the value, or an abort: for a type bound to the system allocator
     // (`mem.alloc.failure`)
     pub fn or_abort(self) -> (x: T) needs(&Abort) gives(@(snap!(self) === Ok(snap!(x)))) {
-        match self { Ok(x) => x, Err(_) => abort() }
+        match self {
+            Ok(x) => x,
+            Err(_) => abort(),
+        }
     }
 }
 
 impl<T: ?Discard, E> Result<T, E> {
     pub fn inspect_err(self, f: |&E|) -> (r: Self) gives(@(r === self)) {
-        match &self { Ok(_) => {}, Err(e) => f(&e) }
+        match &self {
+            Ok(_) => {},
+            Err(e) => f(&e),
+        }
         self
     }
 
     pub fn ok(self) -> (r: Option<T>)
-        gives(@(r === match self { Ok(x) => Some(x), Err(_) => None }))
+        gives(
+            @(r === match self {
+                Ok(x) => Some(x),
+                Err(_) => None,
+            }),
+        )
     {
-        match self { Ok(x) => Some(x), Err(_) => None }
+        match self {
+            Ok(x) => Some(x),
+            Err(_) => None,
+        }
     }
 }
 
 impl<T, E: ?Discard> Result<T, E> {
     pub fn inspect(self, f: |&T|) -> (r: Self) gives(@(r === self)) {
-        match &self { Ok(x) => f(&x), Err(_) => {} }
+        match &self {
+            Ok(x) => f(&x),
+            Err(_) => {},
+        }
         self
     }
 
     pub fn err(self) -> (r: Option<E>)
-        gives(@(r === match self { Ok(_) => None, Err(e) => Some(e) }))
+        gives(
+            @(r === match self {
+                Ok(_) => None,
+                Err(e) => Some(e),
+            }),
+        )
     {
-        match self { Ok(_) => None, Err(e) => Some(e) }
+        match self {
+            Ok(_) => None,
+            Err(e) => Some(e),
+        }
     }
 }
 
 impl<T: ?Discard, E: ?Discard> Result<Result<T, E>, E> {
     pub fn flatten(self) -> (r: Result<T, E>)
-        gives(@(r === match self { Ok(inner) => inner, Err(e) => Err(e) }))
+        gives(
+            @(r === match self {
+                Ok(inner) => inner,
+                Err(e) => Err(e),
+            }),
+        )
     {
-        match self { Ok(inner) => inner, Err(e) => Err(e) }
+        match self {
+            Ok(inner) => inner,
+            Err(e) => Err(e),
+        }
     }
 }
 
 impl<T: ?Discard, E: ?Discard> Result<Option<T>, E> {
     pub fn transpose(self) -> Option<Result<T, E>> {
         match self {
-            Ok(value) => match value { Some(x) => Some(Ok(x)), None => None },
+            Ok(value) => match value {
+                Some(x) => Some(Ok(x)),
+                None => None,
+            },
             Err(e) => Some(Err(e)),
         }
     }
@@ -98,65 +156,122 @@ impl<T: ?Discard, E: ?Discard> Result<Option<T>, E> {
 
 impl<T, E> Result<T, E> {
     pub fn unwrap_or(self, fallback: T) -> (r: T)
-        gives(@(r === match self { Ok(x) => x, Err(_) => fallback }))
+        gives(
+            @(r === match self {
+                Ok(x) => x,
+                Err(_) => fallback,
+            }),
+        )
     {
-        match self { Ok(x) => x, Err(_) => fallback }
+        match self {
+            Ok(x) => x,
+            Err(_) => fallback,
+        }
     }
 
     pub fn and<U>(self, other: Result<U, E>) -> (r: Result<U, E>)
-        gives(@(r === match self { Ok(_) => other, Err(e) => Err(e) }))
+        gives(
+            @(r === match self {
+                Ok(_) => other,
+                Err(e) => Err(e),
+            }),
+        )
     {
-        match self { Ok(_) => other, Err(e) => Err(e) }
+        match self {
+            Ok(_) => other,
+            Err(e) => Err(e),
+        }
     }
 
     pub fn or<F>(self, other: Result<T, F>) -> (r: Result<T, F>)
-        gives(@(r === match self { Ok(x) => Ok(x), Err(_) => other }))
+        gives(
+            @(r === match self {
+                Ok(x) => Ok(x),
+                Err(_) => other,
+            }),
+        )
     {
-        match self { Ok(x) => Ok(x), Err(_) => other }
+        match self {
+            Ok(x) => Ok(x),
+            Err(_) => other,
+        }
     }
 
     pub fn map<U = T>(self, f: |T| -> U) -> Result<U, E> {
-        match self { Ok(x) => Ok(f(x)), Err(e) => Err(e) }
+        match self {
+            Ok(x) => Ok(f(x)),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn map_err<F = E>(self, f: |E| -> F) -> Result<T, F> {
-        match self { Ok(x) => Ok(x), Err(e) => Err(f(e)) }
+        match self {
+            Ok(x) => Ok(x),
+            Err(e) => Err(f(e)),
+        }
     }
 
     pub fn map_or_else<U = T>(self, fallback: |E| -> U, f: |T| -> U) -> U {
-        match self { Ok(x) => f(x), Err(e) => fallback(e) }
+        match self {
+            Ok(x) => f(x),
+            Err(e) => fallback(e),
+        }
     }
 
     pub fn map_or<U>(self, fallback: U, f: |T| -> U) -> U {
-        match self { Ok(x) => f(x), Err(_) => fallback }
+        match self {
+            Ok(x) => f(x),
+            Err(_) => fallback,
+        }
     }
 
     pub fn unwrap_or_else(self, f: |E| -> T) -> T {
-        match self { Ok(x) => x, Err(e) => f(e) }
+        match self {
+            Ok(x) => x,
+            Err(e) => f(e),
+        }
     }
 
     pub fn and_then<U>(self, f: |T| -> Result<U, E>) -> Result<U, E> {
-        match self { Ok(x) => f(x), Err(e) => Err(e) }
+        match self {
+            Ok(x) => f(x),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn or_else<F>(self, f: |E| -> Result<T, F>) -> Result<T, F> {
-        match self { Ok(x) => Ok(x), Err(e) => f(e) }
+        match self {
+            Ok(x) => Ok(x),
+            Err(e) => f(e),
+        }
     }
 
     pub fn is_ok_and(self, f: |T| -> bool) -> bool {
-        match self { Ok(x) => f(x), Err(_) => false }
+        match self {
+            Ok(x) => f(x),
+            Err(_) => false,
+        }
     }
 
     pub fn is_err_and(self, f: |E| -> bool) -> bool {
-        match self { Ok(_) => false, Err(e) => f(e) }
+        match self {
+            Ok(_) => false,
+            Err(e) => f(e),
+        }
     }
 }
 
 impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<Result<T, E>> {
     logic fn equiv(a: Self, b: Self) -> Prop {
         match a {
-            Ok(x) => match b { Ok(y) => x == y, Err(_) => False },
-            Err(x) => match b { Ok(_) => False, Err(y) => x == y },
+            Ok(x) => match b {
+                Ok(y) => x == y,
+                Err(_) => False,
+            },
+            Err(x) => match b {
+                Ok(_) => False,
+                Err(y) => x == y,
+            },
         }
     }
 
@@ -232,8 +347,14 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<
 impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E> {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         match &self {
-            Ok(a) => match &other { Ok(b) => a == b, Err(_) => false },
-            Err(a) => match &other { Ok(_) => false, Err(b) => a == b },
+            Ok(a) => match &other {
+                Ok(b) => a == b,
+                Err(_) => false,
+            },
+            Err(a) => match &other {
+                Ok(_) => false,
+                Err(b) => a == b,
+            },
         }
     }
 }
@@ -290,7 +411,10 @@ impl<T: ?Discard + Eq, E: ?Discard + Eq> Eq for Result<T, E> {}
 impl<T: ?Discard + PartialOrd, E: ?Discard + PartialOrd> PartialOrd for Result<T, E> {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
-            Ok(a) => match &other { Ok(b) => a.partial_cmp(&b), Err(_) => Some(Ordering::Less) },
+            Ok(a) => match &other {
+                Ok(b) => a.partial_cmp(&b),
+                Err(_) => Some(Ordering::Less),
+            },
             Err(a) => match &other {
                 Ok(_) => Some(Ordering::Greater),
                 Err(b) => a.partial_cmp(&b),
@@ -315,8 +439,14 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
         )
     {
         match &self {
-            Ok(a) => match &other { Ok(b) => a.cmp(&b), Err(_) => Ordering::Less },
-            Err(a) => match &other { Ok(_) => Ordering::Greater, Err(b) => a.cmp(&b) },
+            Ok(a) => match &other {
+                Ok(b) => a.cmp(&b),
+                Err(_) => Ordering::Less,
+            },
+            Err(a) => match &other {
+                Ok(_) => Ordering::Greater,
+                Err(b) => a.cmp(&b),
+            },
         }
     }
 }
@@ -325,7 +455,10 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
 impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>> {
     logic fn le(a: Self, b: Self) -> Prop {
         match a {
-            Err(x) => match b { Err(y) => <ModelOf<E> as TotalOrder>::le(x, y), Ok(_) => False },
+            Err(x) => match b {
+                Err(y) => <ModelOf<E> as TotalOrder>::le(x, y),
+                Ok(_) => False,
+            },
             Ok(x) => match b {
                 Err(_) => true === true,
                 Ok(y) => <ModelOf<T> as TotalOrder>::le(x, y),
@@ -463,11 +596,17 @@ impl<T: ?Discard, E: ?Discard> Try for Result<T, E> {
     type Residual = ResultResidual<E>;
 
     logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<T, ResultResidual<E>>>) -> Prop {
-        match b { Branch::Continue(x) => s === Ok(x), Branch::Break(e) => s === Err(e.error) }
+        match b {
+            Branch::Continue(x) => s === Ok(x),
+            Branch::Break(e) => s === Err(e.error),
+        }
     }
 
     logic fn made(b: ModelOf<Branch<T, ResultResidual<E>>>, r: ModelOf<Self>) -> Prop {
-        match b { Branch::Continue(x) => r === Ok(x), Branch::Break(e) => r === Err(e.error) }
+        match b {
+            Branch::Continue(x) => r === Ok(x),
+            Branch::Break(e) => r === Err(e.error),
+        }
     }
 
     fn branch(self) -> (b: Branch<T, ResultResidual<E>>) gives(@(unfold!(Self::took(self, b)))) {
@@ -493,13 +632,19 @@ mod tests;
 
 impl<T: Default, E> Result<T, E> {
     pub fn unwrap_or_default(self) -> T {
-        match self { Ok(v) => v, Err(_) => T::default() }
+        match self {
+            Ok(v) => v,
+            Err(_) => T::default(),
+        }
     }
 }
 
 impl<T, E> Result<T, E> {
     pub fn map_or_default<U: Default>(self, f: |T| -> U) -> U {
-        match self { Ok(v) => f(v), Err(_) => U::default() }
+        match self {
+            Ok(v) => f(v),
+            Err(_) => U::default(),
+        }
     }
 }
 
@@ -593,7 +738,10 @@ impl<T: ?Discard, E: ?Discard> PartMut<Result<T, E>> for Success {
                 === unfold!(<Self as Part<Result<T, E>>>::ok(self, whole))
         );
         let present: @(matches!(whole, Ok(_))) = subst(e, |p: Prop| p, h);
-        match &mut whole { Ok(x) => x, Err(_) => unreachable(_) }
+        match &mut whole {
+            Ok(x) => x,
+            Err(_) => unreachable(_),
+        }
     }
 }
 
@@ -685,7 +833,10 @@ impl<T: ?Discard, E: ?Discard> PartMut<Result<T, E>> for Failure {
                 === unfold!(<Self as Part<Result<T, E>>>::ok(self, whole))
         );
         let present: @(matches!(whole, Err(_))) = subst(e, |p: Prop| p, h);
-        match &mut whole { Err(x) => x, Ok(_) => unreachable(_) }
+        match &mut whole {
+            Err(x) => x,
+            Ok(_) => unreachable(_),
+        }
     }
 }
 
@@ -749,12 +900,18 @@ pub fn iter<k: Lifetime, T: ?Discard, E: ?Discard>(parent: Ref<k, Result<T, E>>)
 >
     needs(&Alive<k>)
 {
-    match find_ref(parent, Success {}) { Some(x) => once(x), None => empty() }
+    match find_ref(parent, Success {}) {
+        Some(x) => once(x),
+        None => empty(),
+    }
 }
 
 impl<k: Lifetime, T: Copy, E: ?Discard> Result<Ref<k, T>, E> {
     pub fn copied(self) -> Result<T, E> needs(&Alive<k>) {
-        match self { Ok(x) => Ok(x.get()), Err(e) => Err(e) }
+        match self {
+            Ok(x) => Ok(x.get()),
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -776,12 +933,18 @@ pub fn iter_mut<k: Lifetime, T: ?Discard, E: ?Discard>(parent: RefMut<k, Result<
 >
     needs(&Alive<k>)
 {
-    match project_mut(parent, Success {}) { Ok(x) => once(x), Err(_) => empty() }
+    match project_mut(parent, Success {}) {
+        Ok(x) => once(x),
+        Err(_) => empty(),
+    }
 }
 
 impl<k: Lifetime, T: Copy, E: ?Discard> Result<RefMut<k, T>, E> {
     pub fn copied_mut(self) -> Result<T, E> needs(&Alive<k>) {
-        match self { Ok(x) => Ok(x.freeze().get()), Err(e) => Err(e) }
+        match self {
+            Ok(x) => Ok(x.freeze().get()),
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -802,7 +965,10 @@ pub fn as_deref<k: Lifetime, T: ?Discard + Deref<Needs = ()>, E: ?Discard>(
 ) -> Result<Ref<k, T::Target>, Ref<k, E>>
     needs(&Alive<k>)
 {
-    match as_ref(parent) { Ok(x) => Ok(deref_ref(x)), Err(e) => Err(e) }
+    match as_ref(parent) {
+        Ok(x) => Ok(deref_ref(x)),
+        Err(e) => Err(e),
+    }
 }
 
 // None represents a failed projection, distinct from a projected Err.
@@ -812,7 +978,10 @@ pub fn try_as_deref_mut<k: Lifetime, T: ?Discard + Deref<Needs = ()> + DerefMut,
     needs(&Alive<k>)
 {
     match try_as_mut(parent) {
-        Ok(Ok(x)) => match try_deref_mut(x) { Ok(v) => Some(Ok(v)), Err(_) => None },
+        Ok(Ok(x)) => match try_deref_mut(x) {
+            Ok(v) => Some(Ok(v)),
+            Err(_) => None,
+        },
         Ok(Err(e)) => Some(Err(e)),
         Err(_) => None,
     }

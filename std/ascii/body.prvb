@@ -459,7 +459,10 @@ logic fn end_keeps(
 }
 
 logic fn take_none(xs: List<Nat>) -> @(take_list(0, xs) === List::Nil) {
-    match xs { List::Nil => _, List::Cons(_x, _r) => _ }
+    match xs {
+        List::Nil => _,
+        List::Cons(_x, _r) => _,
+    }
 }
 
 logic fn drops_white(

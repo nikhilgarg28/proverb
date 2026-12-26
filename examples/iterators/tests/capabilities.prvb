@@ -185,7 +185,10 @@ fn distinct_reverse_fold_and_resume() needs(Abort) {
                     Ok(n.wrapping_add(1u32))
                 },
             );
-    match r { Err(v) => assert(v == 2usize), Ok(_) => assert(false) }
+    match r {
+        Err(v) => assert(v == 2usize),
+        Ok(_) => assert(false),
+    }
     assert(it.next_back() == Some(1usize));
 }
 

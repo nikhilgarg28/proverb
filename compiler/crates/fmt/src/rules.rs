@@ -276,6 +276,7 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
             | ItemList
             | VariantList
             | FieldList
+            | MatchExpr
             | PropItem
             | ForeignBlock
             | ModItem
@@ -289,7 +290,7 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         if block {
             return Line;
         }
-        if matches!(k, StructExpr | StructPat | NamedPerms | MatchExpr) {
+        if matches!(k, StructExpr | StructPat | NamedPerms) {
             return Wrap;
         }
         return Soft;
@@ -301,10 +302,6 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         return Line;
     }
 
-    // A block arm may omit its comma. Never join two such arms with a space.
-    if k == MatchExpr && p == MatchArm && c == MatchArm {
-        return Line;
-    }
     if inside && block {
         return if matches!(k, ItemList | ModItem | SpecModItem | ImplModItem)
             && !(p == UseItem && c == UseItem)

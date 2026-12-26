@@ -382,7 +382,10 @@ fn split_first_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> 
 >
     needs(&Alive<k>)
 {
-    match split_first_or_empty_ref_mut(parent) { Ok(parts) => Some(parts), Err(_) => None }
+    match split_first_or_empty_ref_mut(parent) {
+        Ok(parts) => Some(parts),
+        Err(_) => None,
+    }
 }
 
 // A projected range keeps the data address and length together.
@@ -434,5 +437,8 @@ fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mid: u
 >
     needs(&Alive<k>)
 {
-    match split_mut(parent, Cut { mid }) { Ok(parts) => Some(parts), Err(_) => None }
+    match split_mut(parent, Cut { mid }) {
+        Ok(parts) => Some(parts),
+        Err(_) => None,
+    }
 }

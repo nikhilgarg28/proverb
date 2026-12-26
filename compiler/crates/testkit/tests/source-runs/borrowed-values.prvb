@@ -49,7 +49,11 @@ fn results() -> bool {
     }
     let failed = using bad.lend() as r {
         let mut it = result::iter(r);
-        it.next().is_none() && match result::as_ref(r) { Ok(_) => false, Err(e) => e.get() }
+        it.next().is_none()
+            && match result::as_ref(r) {
+                Ok(_) => false,
+                Err(e) => e.get(),
+            }
     };
     using good.lend_mut() as r {
         match result::try_as_mut(r) {
@@ -127,7 +131,10 @@ fn targets() -> bool needs(Heap, Abort) {
         }
     }
     let retained = using bad.lend() as r {
-        match result::as_deref(r) { Err(e) => e.get(), Ok(_) => false }
+        match result::as_deref(r) {
+            Err(e) => e.get(),
+            Ok(_) => false,
+        }
     };
     match bad {
         Ok(x) => {
@@ -135,7 +142,10 @@ fn targets() -> bool needs(Heap, Abort) {
         },
         Err(_) => {},
     }
-    match value { Ok(x) => x.into_inner() == 43 && seen && updated && retained, Err(_) => false }
+    match value {
+        Ok(x) => x.into_inner() == 43 && seen && updated && retained,
+        Err(_) => false,
+    }
 }
 
 fn main() -> u32 needs(Heap, Abort) {

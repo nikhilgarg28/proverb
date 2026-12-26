@@ -14,18 +14,32 @@ pub use foundation::option::Option;
 
 // Option belongs to foundation, which cannot depend on std::result.
 pub fn ok_or<T: ?Discard, E>(value: Option<T>, error: E) -> (r: Result<T, E>)
-    gives(@(r === match value { Some(x) => Ok(x), None => Err(error) }))
+    gives(
+        @(r === match value {
+            Some(x) => Ok(x),
+            None => Err(error),
+        }),
+    )
 {
-    match value { Some(x) => Ok(x), None => Err(error) }
+    match value {
+        Some(x) => Ok(x),
+        None => Err(error),
+    }
 }
 
 pub fn ok_or_else<T: ?Discard, E>(value: Option<T>, error: || -> E) -> Result<T, E> {
-    match value { Some(x) => Ok(x), None => Err(error()) }
+    match value {
+        Some(x) => Ok(x),
+        None => Err(error()),
+    }
 }
 
 pub fn transpose<T: ?Discard, E: ?Discard>(value: Option<Result<T, E>>) -> Result<Option<T>, E> {
     match value {
-        Some(inner) => match inner { Ok(x) => Ok(Some(x)), Err(e) => Err(e) },
+        Some(inner) => match inner {
+            Ok(x) => Ok(Some(x)),
+            Err(e) => Err(e),
+        },
         None => Ok(None),
     }
 }
@@ -40,15 +54,24 @@ impl<T: ?Discard> Try for Option<T> {
     type Residual = NoneResidual;
 
     logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<T, NoneResidual>>) -> Prop {
-        match b { Branch::Continue(x) => s === Some(x), Branch::Break(_) => s === None }
+        match b {
+            Branch::Continue(x) => s === Some(x),
+            Branch::Break(_) => s === None,
+        }
     }
 
     logic fn made(b: ModelOf<Branch<T, NoneResidual>>, r: ModelOf<Self>) -> Prop {
-        match b { Branch::Continue(x) => r === Some(x), Branch::Break(_) => r === None }
+        match b {
+            Branch::Continue(x) => r === Some(x),
+            Branch::Break(_) => r === None,
+        }
     }
 
     fn branch(self) -> (b: Branch<T, NoneResidual>) gives(@(unfold!(Self::took(self, b)))) {
-        match self { Some(x) => Branch::Continue(x), None => Branch::Break(NoneResidual {}) }
+        match self {
+            Some(x) => Branch::Continue(x),
+            None => Branch::Break(NoneResidual {}),
+        }
     }
 
     fn from_output(x: T) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {
@@ -141,7 +164,10 @@ impl<T: ?Discard> PartMut<Option<T>> for Present {
                 === unfold!(<Self as Part<Option<T>>>::ok(self, whole))
         );
         let some: @(matches!(whole, Some(_))) = subst(e, |p: Prop| p, h);
-        match &mut whole { Some(x) => x, None => unreachable(_) }
+        match &mut whole {
+            Some(x) => x,
+            None => unreachable(_),
+        }
     }
 }
 
@@ -160,11 +186,17 @@ pub fn as_mut<k: Lifetime, T: ?Discard>(parent: RefMut<k, Option<T>>) -> Option<
 pub fn iter<k: Lifetime, T: ?Discard>(parent: Ref<k, Option<T>>) -> Iter<Once<Ref<k, T>>, Ref<k, T>>
     needs(&Alive<k>)
 {
-    match find_ref(parent, Present {}) { Some(x) => once(x), None => empty() }
+    match find_ref(parent, Present {}) {
+        Some(x) => once(x),
+        None => empty(),
+    }
 }
 
 pub fn copied<k: Lifetime, T: Copy>(value: Option<Ref<k, T>>) -> Option<T> needs(&Alive<k>) {
-    match value { Some(x) => Some(x.get()), None => None }
+    match value {
+        Some(x) => Some(x.get()),
+        None => None,
+    }
 }
 
 pub fn cloned<k: Lifetime, T: Clone>(value: Option<Ref<k, T>>) -> Option<T> needs(&Alive<k>) {
@@ -183,11 +215,17 @@ pub fn iter_mut<k: Lifetime, T: ?Discard>(parent: RefMut<k, Option<T>>) -> Iter<
 >
     needs(&Alive<k>)
 {
-    match project_mut(parent, Present {}) { Ok(x) => once(x), Err(_) => empty() }
+    match project_mut(parent, Present {}) {
+        Ok(x) => once(x),
+        Err(_) => empty(),
+    }
 }
 
 pub fn copied_mut<k: Lifetime, T: Copy>(value: Option<RefMut<k, T>>) -> Option<T> needs(&Alive<k>) {
-    match value { Some(x) => Some(x.freeze().get()), None => None }
+    match value {
+        Some(x) => Some(x.freeze().get()),
+        None => None,
+    }
 }
 
 pub fn cloned_mut<k: Lifetime, T: Clone>(value: Option<RefMut<k, T>>) -> Option<T>
@@ -207,7 +245,10 @@ pub fn as_deref<k: Lifetime, T: ?Discard + Deref<Needs = ()>>(parent: Ref<k, Opt
 >
     needs(&Alive<k>)
 {
-    match as_ref(parent) { Some(x) => Some(deref_ref(x)), None => None }
+    match as_ref(parent) {
+        Some(x) => Some(deref_ref(x)),
+        None => None,
+    }
 }
 
 pub fn as_deref_mut<k: Lifetime, T: ?Discard + Deref<Needs = ()> + DerefMut>(
@@ -215,5 +256,8 @@ pub fn as_deref_mut<k: Lifetime, T: ?Discard + Deref<Needs = ()> + DerefMut>(
 ) -> Option<RefMut<k, T::Target>>
     needs(&Alive<k>)
 {
-    match as_mut(parent) { Some(x) => try_deref_mut(x).ok(), None => None }
+    match as_mut(parent) {
+        Some(x) => try_deref_mut(x).ok(),
+        None => None,
+    }
 }

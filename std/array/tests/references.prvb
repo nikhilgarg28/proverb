@@ -114,8 +114,14 @@ fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
     for mut x in &mut rest {
         x.deref_mut() = 13;
     }
-    match checked_scoped_step(&mut rest) { Some(_) => return false, None => {} }
-    match checked_scoped_step(&mut rest) { Some(_) => return false, None => {} }
+    match checked_scoped_step(&mut rest) {
+        Some(_) => return false,
+        None => {},
+    }
+    match checked_scoped_step(&mut rest) {
+        Some(_) => return false,
+        None => {},
+    }
     let mut empty = rest.into_slice();
     let end = &mut empty.deref_mut();
     if end.len() != 0 {
@@ -170,7 +176,10 @@ fn remaining_view<k: Lifetime, T: ?Discard>(it: &Iter<Refs<k, Ref<k, [T]>>, Ref<
 }
 
 fn is<k: Lifetime>(item: Option<Ref<k, u32>>, want: u32) -> bool needs(&Alive<k>) {
-    match item { Some(v) => v.get() == want, None => false }
+    match item {
+        Some(v) => v.get() == want,
+        None => false,
+    }
 }
 
 fn inspect<k: Lifetime>(r: Ref<k, [u32]>, want: &[u32; 4]) -> bool needs(&Alive<k>) {
@@ -213,7 +222,10 @@ fn inspect<k: Lifetime>(r: Ref<k, [u32]>, want: &[u32; 4]) -> bool needs(&Alive<
         }
         seen += 1;
     }
-    match checked_index(r, seen) { None => {}, Some(_) => return false }
+    match checked_index(r, seen) {
+        None => {},
+        Some(_) => return false,
+    }
     if seen != 4 {
         return false;
     }
@@ -227,8 +239,14 @@ fn inspect<k: Lifetime>(r: Ref<k, [u32]>, want: &[u32; 4]) -> bool needs(&Alive<
     let x = it.next();
     let y = it.next();
     let z = it.next();
-    match it.next() { Some(_) => return false, None => {} }
-    match it.next() { Some(_) => return false, None => {} }
+    match it.next() {
+        Some(_) => return false,
+        None => {},
+    }
+    match it.next() {
+        Some(_) => return false,
+        None => {},
+    }
     if it.source.pos != 4 {
         return false;
     }

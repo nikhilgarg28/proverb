@@ -126,7 +126,10 @@ fn choose<T: Copy>(x: T, y: T) -> T {
 
 fn through_trait<T: Copy>(x: T) -> T {
     let mut it = (0u32..2u32).map([x] |_| x);
-    match it.next() { Some(n) => n, None => x }
+    match it.next() {
+        Some(n) => n,
+        None => x,
+    }
 }
 
 #[test]

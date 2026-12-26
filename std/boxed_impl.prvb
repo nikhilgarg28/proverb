@@ -186,7 +186,12 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
 
     fn new(x: T) -> (r: Result<Self, T>)
         needs(&Heap, alloc: &mut A)
-        gives(@(match snap!(r) { Ok(b) => Self::value(b) === snap!(x), Err(y) => y === snap!(x) }))
+        gives(
+            @(match snap!(r) {
+                Ok(b) => Self::value(b) === snap!(x),
+                Err(y) => y === snap!(x),
+            }),
+        )
     {
         let size = size_of<T>();
         let align = align_of<T>();
