@@ -69,6 +69,13 @@ gen-impl/identity-differs.reject.prvb: P0225
 gen-impl/impl-signature-trait-contract.reject.prvb: P0200
 gen-impl/member-contract-matching-variant-2.reject.prvb: P0200
 gen-impl/member-contracts-boundaries-variant-2.reject.prvb: P0200
+gen-impl/model-head-index-overlap.reject.prvb: P0235
+gen-impl/model-head-logical.reject.prvb: P0236
+gen-impl/model-head-missing.reject.prvb: P0225
+gen-impl/model-head-overlap.reject.prvb: P0235 P0235
+gen-impl/model-head-parameter.reject.prvb: P0236 P0236
+gen-impl/model-head-union.reject.prvb: P0236
+gen-impl/model-head-written-model.reject.prvb: P0236
 gen-impl/overlapping.reject.prvb: P0235
 gen-impl/overrides-agree-variant-2.reject.prvb: P0200
 gen-impl/overrides-agree.reject.prvb: P0200
@@ -184,15 +191,8 @@ machine/birth-wrapped-grant.reject.prvb: P0216 P0200 P0290
 machine/claim-forge.reject.prvb: P0204
 machine/claim-from-snapshot.reject.prvb: P0200
 machine/claim-other-index.reject.prvb: P0200
-machine/corp-own-books.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
-machine/corp-value-unowned.reject.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 machine/grant-write-half.reject.prvb: P0200
 machine/heap-claim-for-nothing.reject.prvb: P0203
-machine/store-with-owner.accept.prvb: P0201
-machine/store-without-owner.reject.prvb: P0201
-machine/unclaimed-value.accept.prvb: P0203 P0203
-machine/write-with-owner.accept.prvb: P0201
-machine/write-without-owner.reject.prvb: P0201
 mem-alloc/free-interior.reject.prvb: P0203
 mem-alloc/free-with-empty-block.reject.prvb: P0334
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0201 P0200 P0201
