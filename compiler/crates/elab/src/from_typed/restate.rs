@@ -427,6 +427,37 @@ pub(super) struct Adapter {
     pub origins: super::ContractOrigins,
 }
 
+/// The call of `path` at its own type and logical parameters, as a function
+/// with the same parameters makes it.
+pub(super) fn own_call(st: &mut super::Store, path: &str, sig: &c::FnSig) -> c::Target {
+    let mut term = |x: &str| c::tree::id(st, &Term::Var { x: x.into() });
+    c::Target {
+        callee: c::Callee::Fn { g: path.into() },
+        types: sig
+            .type_params
+            .iter()
+            .map(|p| c::Ty::Param {
+                name: p.name.clone(),
+            })
+            .collect(),
+        indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
+        // each bound by itself (`core.check.evidence`)
+        evidence: sig
+            .type_params
+            .iter()
+            .flat_map(|p| {
+                (0..p.bounds.len()).map(|k| c::Ev::Bound {
+                    recv: c::Ty::Param {
+                        name: p.name.clone(),
+                    },
+                    k,
+                    via: vec![],
+                })
+            })
+            .collect(),
+    }
+}
+
 /// The concrete function keeps its contract. Only trait dispatch goes
 /// through this forwarding body, checked like any other Core function.
 pub(super) fn runtime(
@@ -563,32 +594,7 @@ pub(super) fn runtime(
             t: c::tree::id(st, &proof),
         });
     }
-    let mut term = |x: &str| c::tree::id(st, &Term::Var { x: x.into() });
-    let target = c::Target {
-        callee: c::Callee::Fn { g: path.into() },
-        types: sig
-            .type_params
-            .iter()
-            .map(|p| c::Ty::Param {
-                name: p.name.clone(),
-            })
-            .collect(),
-        indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
-        // each bound by itself (`core.check.evidence`)
-        evidence: sig
-            .type_params
-            .iter()
-            .flat_map(|p| {
-                (0..p.bounds.len()).map(|k| c::Ev::Bound {
-                    recv: c::Ty::Param {
-                        name: p.name.clone(),
-                    },
-                    k,
-                    via: vec![],
-                })
-            })
-            .collect(),
-    };
+    let target = own_call(st, path, sig);
     // Several places are bound together, as a tuple of them.
     let yielded = match &sig.ret {
         c::FnResult::Places { components } if components.len() > 1 => (0..components.len())

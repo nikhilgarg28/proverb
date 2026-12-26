@@ -209,6 +209,12 @@ impl<'a> Emit<'a> {
         {
             return self.dependent_tuple_ty(syntax, l);
         }
+        if syntax.kind() == K::FnType
+            && let Kind::FnPtr(list, ret, false) = self.view.kind(ty)
+            && let Some(id) = self.written_pointer_ty(syntax, list, ret)?
+        {
+            return Ok(id);
+        }
         // a tuple's parts, each as written
         if syntax.kind() == K::TupleType
             && let Kind::Tuple(l) = self.view.kind(ty)

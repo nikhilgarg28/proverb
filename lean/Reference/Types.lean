@@ -1280,7 +1280,12 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
       let k := f.kind c
       if k == "Arrow" then afterArrow := true
       else if !isType k then pure ()
-      else if afterArrow then result := readTy w sc c busy
+      else if afterArrow then
+        -- `-> (r: u32)` is a `u32` with a name
+        let only := match (f.nodes c).toList with
+          | [p] => if f.kind p == "Param" then (f.nodes p).find? (isType <| f.kind ·) else none
+          | _ => none
+        result := readTy w sc (only.getD c) busy
       else if k == "RefType" && !ext then
         let inner := ((f.nodes c)[0]?).map (readTy w sc · busy) |>.getD .unknown
         params := params ++ [.lent inner (f.has c "Mut")]

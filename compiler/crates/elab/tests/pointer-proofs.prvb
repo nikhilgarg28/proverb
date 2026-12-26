@@ -1,0 +1,55 @@
+// The proofs in the `needs` and `gives` of a function pointer type: a call
+// through the pointer proves and binds them as a direct call does, also a
+// proof about the result (`fn.pointer.call`).
+use std::perm::Abort;
+
+fn digit(n: u32) -> (r: u32) gives(@(r < 10)) { n % 10 }
+fn same<T>(x: T) -> T gives(@(1 < 2), @(3 < 4)) { x }
+fn half(x: u32) -> u32 needs(@(3 < 10), &Abort) { x / 2 }
+fn third(x: u32) -> u32 needs(@(3 < 10), &Abort) { x / 3 }
+fn five(x: u32) -> (r: u32) needs(a: Abort, @(3 < 10)) gives(@(r < 10), Abort) { 5 # (_, a) }
+
+// the proof is about what the call returned
+fn call(p: fn(u32) -> (r: u32) gives(@(r < 10)), n: u32) -> (r: u32) gives(@(r < 10)) {
+    let r # h = p(n);
+    r # (h)
+}
+fn pick() -> (fn(u32) -> (r: u32) gives(@(r < 10))) { digit }
+
+// proofs beside permissions, found or written
+fn beside() -> u32 needs(a: Abort) {
+    let t: fn(u32) -> u32 needs(@(3 < 10), &Abort) = half;
+    let h: @(3 < 10) = _;
+    let x = t(8);
+    let y = t(8) # (h, &a);
+    let p: fn(u32) -> (r: u32) needs(Abort, @(3 < 10)) gives(@(r < 10), Abort) = five;
+    let r # (e, b) = p(5);
+    prove!(r < 10) by e;
+    let z = t(8) # (_, &b);
+    if x == 4 && y == 4 && z == 4 && r == 5 { 0 } else { 1 }
+}
+
+// a pointer is copied, assigned, and chosen by a branch
+fn chosen(c: bool) -> u32 needs(&Abort) {
+    let mut p: fn(u32) -> u32 needs(@(3 < 10), &Abort) = half;
+    let q: fn(u32) -> u32 needs(@(3 < 10), &Abort) = if c { third } else { p };
+    let x = q(12);
+    p = third;
+    x ^ p(3)
+}
+
+fn main() -> u32 needs(a: Abort) {
+    if call(digit, 13) != 3 { return 1; }
+    let p = pick();
+    let z = p(17);
+    prove!(z < 10);
+    if z != 7 { return 2; }
+    let q: fn(u32) -> u32 gives(@(1 < 2), @(3 < 4)) = same;
+    let q2 = q;
+    let k # (_h, _g) = q2(4);
+    if k != 4 || q(1) != 1 { return 3; }
+    if chosen(true) != 5 { return 4; }
+    if chosen(false) != 7 { return 5; }
+    if beside() != 0 { return 6; }
+    42
+}

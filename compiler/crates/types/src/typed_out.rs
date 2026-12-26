@@ -1748,6 +1748,8 @@ impl<'a> Emit<'a> {
                 .list(l)
                 .iter()
                 .any(|&p| self.view.kind(p) == Kind::Proof || self.has_proof_part(p)),
+            Kind::FnPtr(l, ..) => (self.view.list(l).iter())
+                .any(|&p| matches!(self.view.kind(p), Kind::Entry(t, _) if self.view.kind(t) == Kind::Proof)),
             _ => false,
         }
     }
@@ -3658,15 +3660,17 @@ impl<'a> Emit<'a> {
                 value.ty = ty;
             }
         }
-        // A written permission retains its indices. A binding without an
+        // A written permission retains its indices, and a pointer type the
+        // propositions of its contract. A binding without an
         // annotation gets them from the checked source of the permission.
         if let Some(&raw) = self.body.pats.get(&pattern.index())
             && let t::PatKind::Bind { local, .. } = pat.kind
         {
             let indexed_record = matches!(self.view.kind(raw), Kind::Adt(item, _)
                 if self.sigs.adts.get(&item).is_some_and(|a| !a.indices.is_empty()));
+            let pointer = matches!(self.view.kind(raw), Kind::FnPtr(..));
             if let Some(w) = written
-                && indexed_record
+                && (indexed_record || pointer && self.has_proof_part(raw))
             {
                 pat.ty = self.written_ty(w, raw)?;
                 self.locals[local.0 as usize].ty = pat.ty;

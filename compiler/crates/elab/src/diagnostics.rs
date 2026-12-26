@@ -428,6 +428,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "the logical indices of this record do not match the required type",
             "Check the index arguments on the record, the binding and the function signature.",
         ),
+        Some(Cause::PointerProofs) => Failure::new(
+            200,
+            "the pointer's type does not state the same proofs as the function's",
+            "Write the propositions in the `needs` and `gives` of the pointer type as the function has them.",
+        ),
         Some(Cause::PermissionType) => Failure::new(
             200,
             "the permission does not have the required type",

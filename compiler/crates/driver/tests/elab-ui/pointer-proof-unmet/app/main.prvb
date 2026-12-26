@@ -1,0 +1,4 @@
+// a proof that a call through a pointer needs and the caller lacks
+fn call(p: fn(u32) -> u32 needs(@(4 < 3))) -> u32 { p(3) }
+
+fn main() -> u32 { 0 }

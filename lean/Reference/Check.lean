@@ -909,9 +909,9 @@ has a condition, or mentions a parameter or a `needs` entry, which have no
 names there (`fn.pointer.from`). -/
 def unsaidContract (w : World) (s : FnSig) : Bool :=
   let f := w.files[s.file]!.src
-  let needs := contractItems f s.node "Needs"
-  let named := s.params.map (·.decl) ++ needs.filterMap (f.child · "Ident")
-  (needs ++ contractItems f s.node "Gives").any fun e =>
+  let entries := contractItems f s.node "Needs" ++ contractItems f s.node "Gives"
+  let named := s.params.map (·.decl) ++ entries.filterMap (f.child · "Ident")
+  entries.any fun e =>
     (List.range (f.elems[e]!.next - e)).any fun i =>
       match w.files[s.file]!.names[e + i]? with
       | some (.loc d _) => named.contains d
