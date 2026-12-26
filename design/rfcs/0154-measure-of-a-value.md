@@ -1,6 +1,6 @@
 # RFC 0154: `measure`, the number a recursive logic fn counts down by
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/measure-of-a-value.md
 - **Supersedes:** none
 
@@ -182,5 +182,4 @@ that has no name. Verus lets `decreases` take the value itself.
 
 ## Unresolved questions
 
-None. [The issue](../../issues/measure-of-a-value.md) records what the owner decided and
-what they are asked to confirm with this RFC.
+None. [The issue](../../issues/measure-of-a-value.md) records what the owner decided.

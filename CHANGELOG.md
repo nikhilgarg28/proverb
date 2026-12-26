@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
-### `measure`, for recursion on lists and trees (RFC 0154, proposed)
+### `measure`, for recursion on lists and trees (RFC 0154, accepted, not on main yet)
 
 - The number that the compiler gives each value of a struct or enum, so that a recursive logic fn can say
   why it ends, is `T::measure(x)` and `T::measure_by(x, ..)`, not `size` and `size_by`

@@ -1,7 +1,8 @@
 # The name and shape of the number that recursion counts down by
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's decision of 2026-12-26 (RFC 0154, PR #825)
 - **Blocks:** the last step of RFC 0108
 - **Rules:** `types.logical.size`, `types.snapshot.size`, `types.group.size`
 
@@ -23,3 +24,5 @@ RFCs 0031 and 0108 give each type a function `size`.
 
 The owner decided M1 and M2 in the project thread, answering whether a type may
 still have a method called `size`.
+
+The owner accepted RFC 0154 at 05:28Z, and with it (a) for M3 and for M4.
