@@ -42,7 +42,7 @@ error[P0201]: this closure takes 2 arguments, and 1 is given
     |                                                                         ^^^^^^ it is called with 1
    ::: std/iter/body.prvb:207:23
     |
-207 |     fn any(&mut self, f: |&A| -> bool) -> bool needs(&I::Needs) {
+207 |     fn any(&mut self, f: |&A| -> bool) -> bool needs(&I::Needs, &mut I::NeedsMut) {
     |                       - `f` is called here
 
 error[P0201]: this closure takes 2 arguments, and 1 is given

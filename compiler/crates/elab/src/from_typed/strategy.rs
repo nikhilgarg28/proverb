@@ -338,8 +338,7 @@ struct Host<'a, 'p> {
     tried: Option<(&'static str, GoalId)>,
 }
 
-/// The goal `a` in the words of the program, unless too little of it can be
-/// written to tell what is missing.
+/// The goal `a` in the words of the program, if all of it can be written so.
 pub(super) fn wanted(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -350,7 +349,7 @@ pub(super) fn wanted(
     let l = Rc::new(l.to_vec());
     let mut logic = Logic::new(k, st, l.clone());
     let goal = logic.read(&l, goal);
-    show::Show::new(&mut logic, Context::clone(&l), &[]).fact(goal)
+    show::Show::new(&mut logic, Context::clone(&l), &[]).whole(goal)
 }
 
 /// The proof of `want` that the strategy of `hole` finds, a hole applied to

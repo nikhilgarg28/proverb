@@ -1,0 +1,42 @@
+error[P0225]: Needs is not bounded by Fungible
+ --> app/main.prvb:4:93
+  |
+4 | trait Drop { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives); }
+  |                                                                                             ^^^^^^ this permission needs a Fungible bound
+help: add a Fungible bound, or use an ordinary parameter or result
+
+error[P0225]: NeedsMut is not bounded by Fungible
+ --> app/main.prvb:4:101
+  |
+4 | trait Drop { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives); }
+  |                                                                                                     ^^^^^^^^^^^^^ this permission needs a Fungible bound
+help: add a Fungible bound, or use an ordinary parameter or result
+
+error[P0225]: Gives is not bounded by Fungible
+ --> app/main.prvb:4:122
+  |
+4 | trait Drop { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives); }
+  |                                                                                                                          ^^^^^ this permission needs a Fungible bound
+help: add a Fungible bound, or use an ordinary parameter or result
+
+error[P0225]: Needs is not bounded by Fungible
+ --> app/main.prvb:9:102
+  |
+9 | impl Drop for Point { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
+  |                                                                                                      ^^^^^^ this permission needs a Fungible bound
+help: add a Fungible bound, or use an ordinary parameter or result
+
+error[P0225]: NeedsMut is not bounded by Fungible
+ --> app/main.prvb:9:110
+  |
+9 | impl Drop for Point { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
+  |                                                                                                              ^^^^^^^^^^^^^ this permission needs a Fungible bound
+help: add a Fungible bound, or use an ordinary parameter or result
+
+error[P0225]: Gives is not bounded by Fungible
+ --> app/main.prvb:9:131
+  |
+9 | impl Drop for Point { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
+  |                                                                                                                                   ^^^^^ this permission needs a Fungible bound
+help: add a Fungible bound, or use an ordinary parameter or result
+
