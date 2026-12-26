@@ -17,9 +17,10 @@
 //! `Prop` are both `Eq`; `!p` is `p -> False`; `p ==> q` is `p -> q`;
 //! `p <==> q` is `(p -> q) && (q -> p)`; `forall x: A. p` is `(x: A) -> p`.
 
+use super::fuel::{Fuel, Shape};
 use super::props::{Recursion, Smaller};
 use super::telescope::Telescope;
-use super::{R, Types, sizes, unsupported};
+use super::{R, Types, cycles, sizes, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::layout;
@@ -318,6 +319,13 @@ struct This {
     /// `locals`: a recursive call is a call of the recursion, the binder
     /// after `locals` (`logic.fn.total`).
     fuel: Option<c::TmTree>,
+    /// The variables of its generic binders, which a recursion takes before
+    /// `locals`.
+    generics: Vec<String>,
+    /// The logic fns that call each other, itself among them, by path: the
+    /// binders after `locals` are a recursion for each, in this order
+    /// (`logic.fn.total.group`). Empty where it is in no cycle.
+    cycle: Vec<String>,
     /// Its [`whole_matches`]. None for a lemma: a hypothesis there is a
     /// proof, which Core checks against what it is used for.
     whole: Option<Vec<(t::NodeId, Vec<usize>)>>,
@@ -381,6 +389,7 @@ impl This {
         };
         let mut args = args.into_iter().rev();
         let vals: Option<Vec<_>> = if self.fuel.is_some() {
+            let args = args.skip(self.generics.len());
             Some(args.take(self.locals.len()).collect())
         } else {
             let at = s.binders.len() - 1 - *i as usize;
@@ -5583,6 +5592,7 @@ impl Types<'_> {
             } => self.build_proof(e, *prop, arm, witnesses, proofs, goal, s),
             K::FnItem(callee) if matches!(self.d.ty(e.ty), t::Ty::Arrow { .. }) => {
                 let path = self.d.path_of(callee.item);
+                self.only_called(e.node, path, s)?;
                 let args = self.generic_args(e.node, path, callee, s.interface.as_deref())?;
                 let args = args.into_iter().map(|a| self.at_binders(a, callee, s));
                 Ok(t_::apps(self.logical_constant(path), args))
@@ -6151,6 +6161,12 @@ impl Types<'_> {
                 let path = self.d.path_of(callee.item);
                 match &s.this {
                     Some(this) if this.path == path => this.result_of(value, s),
+                    // a call of the recursion for that fn: its arguments, then
+                    // the proof that the measure is smaller
+                    Some(this) if this.cycle.iter().any(|f| f == path) => match value {
+                        c::TmTree::App { f: call, .. } => self.call_result(path, call),
+                        _ => None,
+                    },
                     _ => self.call_result_at(path, value, s.width_predecessor.is_some()),
                 }
                 .map_or_else(
@@ -6540,6 +6556,7 @@ impl Types<'_> {
         let first = s.given.len();
         for f in names {
             let path = self.d.path_of(f.path);
+            self.only_called(e.node, path, s)?;
             if f.lemma {
                 s.given.push(name(path, None));
                 continue;
@@ -8103,6 +8120,7 @@ impl Types<'_> {
                 .map_or(path, |f| f.as_str()),
             _ => path,
         };
+        self.only_called(call.node, path, s)?;
         let Some(
             def @ super::LogicDef {
                 value,
@@ -8137,8 +8155,7 @@ impl Types<'_> {
                 head = f;
             }
             spine.reverse();
-            let rec = super::fuel::rec_value(shape, path, &spine);
-            spine.push(rec);
+            spine.extend(super::fuel::rec_values(shape, &spine));
             // a decider reads the body itself
             if deciding {
                 return Ok(super::opening::one_layer(self.env, head, value, spine));
@@ -9469,6 +9486,9 @@ impl Types<'_> {
                 );
             }
             if !self.at_own_generics(path, callee) {
+                if this.cycle.len() > 1 {
+                    self.passes_own_types(e.node, path, callee)?;
+                }
                 return unsupported(
                     e.node,
                     "a recursive call of a generic logic fn at other type arguments",
@@ -9476,6 +9496,11 @@ impl Types<'_> {
             }
             s.recursive = true;
             return self.recursive_call(e, args, needs, s);
+        }
+        let in_cycle = |this: &This| this.cycle.iter().position(|f| f == path);
+        let member = s.this.as_ref().and_then(in_cycle);
+        if member.is_some() {
+            self.passes_own_types(e.node, path, callee)?;
         }
         let generic: Vec<c::TmTree> = self
             .generic_args(e.node, path, callee, s.interface.as_deref())?
@@ -9496,6 +9521,24 @@ impl Types<'_> {
         } else {
             f
         };
+        if let Some(member) = member {
+            if result.is_some() {
+                return unsupported(e.node, "a logical argument its arguments do not determine");
+            }
+            let mut vals = args;
+            if !needs.is_empty() {
+                let proofs = self.needs_at(e, path, &vals, needs, s)?;
+                vals.extend(proofs);
+            }
+            let signature = self.env.logic_types.get(path);
+            let shape = signature.and_then(|ty| ty.measured.as_deref());
+            let Some(shape) = shape.filter(|shape| shape.domains.len() == vals.len()) else {
+                return Err(self.not_called(e.node, path));
+            };
+            let at_call = rebase(&shape.measure, vals.len(), &vals);
+            let name = path.rsplit("::").next().unwrap_or(path);
+            return self.call_recursion(e.node, (member, name), vals, at_call, s);
+        }
         if needs.is_empty()
             && let Some(tr) = s.interface.as_deref()
             && matches!(self.d.ty(e.ty), t::Ty::Proof(_))
@@ -10252,14 +10295,15 @@ impl Types<'_> {
         measure: c::TmTree,
         s: &mut Scope,
     ) -> R<c::TmTree> {
-        let (locals, logical) = {
+        let (locals, logical, generics, me) = {
             let this = s.this.as_ref().expect("in a logic fn");
-            (this.locals.clone(), this.logical)
-        };
-        let n = locals.len();
-        // The recursion is the binder after the fn's own.
-        let rec = c::TmTree::Bound {
-            i: (s.binders.len() - 1 - n) as u32,
+            let me = this.cycle.iter().position(|f| *f == this.path);
+            (
+                this.locals.clone(),
+                this.logical,
+                this.generics.clone(),
+                me.unwrap_or(0),
+            )
         };
         let mut own = vec![];
         for x in &locals {
@@ -10269,11 +10313,36 @@ impl Types<'_> {
             }
         }
         let vals = self.recursive_args(e, args, needs, own[..logical].to_vec(), s)?;
-        let at_call = rebase(&measure, n, &vals);
+        let at_call = rebase(&measure, locals.len(), &vals);
+        let callee = this_name(&s.this);
+        let vals = generics.iter().map(|x| t_::var(x)).chain(vals).collect();
+        self.call_recursion(e.node, (me, &callee), vals, at_call, s)
+    }
+
+    /// The recursion of the fn being defined for the fn at `callee.0` of its
+    /// cycle, applied to `vals`, all that a call of that fn takes, and to a
+    /// proof, left to the search, that the measure there, `at_call`, is below
+    /// the fn's own.
+    fn call_recursion(
+        &self,
+        node: t::NodeId,
+        callee: (usize, &str),
+        vals: Vec<c::TmTree>,
+        at_call: c::TmTree,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let (n, measure) = {
+            let this = s.this.as_ref().expect("in a logic fn");
+            let measure = this.fuel.clone();
+            (this.locals.len(), measure.expect("a fn with a measure"))
+        };
+        // The recursions are the binders after the fn's own.
+        let rec = c::TmTree::Bound {
+            i: (s.binders.len() - 1 - n - callee.0) as u32,
+        };
         let here = self.measure_here(&measure, n, s);
         let smaller = t_::nat_lt(at_call.clone(), here.clone());
-        let callee = this_name(&s.this);
-        let mut proof = self.hole(e.node, smaller, &callee, s)?;
+        let mut proof = self.hole(node, smaller, callee.1, s)?;
         // below the measure as this arm reads it, so below the fn's own
         if let Some(b) = &s.bound {
             let depth = s.binders.len();
@@ -10288,6 +10357,47 @@ impl Types<'_> {
             );
         }
         Ok(t_::apps(rec, vals.into_iter().chain([proof])))
+    }
+
+    /// Refuses `path`, named at `node` without a call, where it is in one
+    /// cycle with the fn being defined (`logic.fn.total.group`).
+    fn only_called(&self, node: t::NodeId, path: &str, s: &Scope) -> R<()> {
+        match &s.this {
+            Some(this) if this.cycle.iter().any(|f| f == path) => Err(self.not_called(node, path)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Why the fn being defined cannot name `path`, of its cycle, as it does
+    /// at `node`: that fn is in what the fn's own signature says, or it is not
+    /// called here.
+    fn not_called(&self, node: t::NodeId, path: &str) -> super::Unsupported {
+        let me = self.d.path_of(self.d.path);
+        let cycle = self.env.logic_cycles.get(me).map_or(&[][..], |c| &c[..]);
+        match cycles::in_signature(self.env, me, cycle) {
+            Some(other) => {
+                let at = (self.d.file, self.d.node);
+                cycles::signature_names(self.env, at, me, &other, cycle.len())
+            }
+            None => cycles::not_called(self.env, (self.d.file, node), me, path, cycle),
+        }
+    }
+
+    /// Refuses a call of `path`, in one cycle with the fn being defined, at
+    /// other type arguments than that fn's own type parameters.
+    fn passes_own_types(&self, node: t::NodeId, path: &str, callee: &t::Callee) -> R<()> {
+        let me = self.d.path_of(self.d.path);
+        let own = self.env.logic_generics.get(me);
+        let own: Vec<&str> = own.into_iter().flatten().map(|g| &*g.name).collect();
+        let same = |(x, u): (&&str, &t::TyId)| match self.d.ty(*u) {
+            t::Ty::Param(n) | t::Ty::Const(t::LenKey::Param(n)) => n == x,
+            _ => false,
+        };
+        if own.len() == callee.types.len() && own.iter().zip(&callee.types).all(same) {
+            return Ok(());
+        }
+        let at = (self.d.file, node);
+        Err(cycles::other_types(at, me, path, &own))
     }
 
     /// `if c { a } else { b }` in logic, on a `bool` condition: `Bool.rec`
@@ -11026,14 +11136,23 @@ impl Types<'_> {
     ) -> R<super::LogicSignature> {
         let def = self.logic_fn_parts(f, names, false, None)?;
         let ty = (*def.ty).clone();
+        let mut measured = def.fuel.and_then(|mut fuel| fuel.group.pop());
         let (concrete, symbolic) =
             if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) && ty.any_var(&|x| x == super::PRED) {
                 let pred = t_::nat(u128::from(self.env.pointer_width - 1));
-                (ty.subst(&[(super::PRED.into(), pred)]), Some(Box::new(ty)))
+                let at = [(super::PRED.into(), pred)];
+                if let Some(shape) = &mut measured {
+                    shape.ret = shape.ret.subst(&at);
+                }
+                (ty.subst(&at), Some(Box::new(ty)))
             } else {
                 (ty, None)
             };
-        Ok(super::LogicSignature { concrete, symbolic })
+        Ok(super::LogicSignature {
+            concrete,
+            symbolic,
+            measured: measured.map(Box::new),
+        })
     }
 
     /// A logic fn's type and value; for `member` (a trait's logical
@@ -11205,6 +11324,54 @@ impl Types<'_> {
                 }
             }
         }
+        let cycle = self.env.logic_cycles.get(path).filter(|_| member.is_none());
+        // The measure, over the parameters; what a call of a fn in a cycle is
+        // to be below is a part of its signature (`logic.fn.total.group`).
+        let measure = match &f.decreases {
+            Some(m) if member.is_none() && f.body.is_some() && (with_body || cycle.is_some()) => {
+                if self.sort(m.node, m.ty)? != Sort::Nat {
+                    return unsupported(m.node, "a measure that is not a `Nat`");
+                }
+                let mut s = new_scope();
+                let m = self.under_all(&locals, &mut s, |s| self.term(m, s))?;
+                Some(self.bind_index_names(f, &locals, m, 0))
+            }
+            _ => None,
+        };
+        let mut fuel = None;
+        if let Some(measure) = &measure {
+            let level = u32::from(!matches!(self.d.ty(f.ret), t::Ty::Proof(_)));
+            let shape = Shape::new(path, &binders, &domains, &ret, measure, level);
+            let Some(own) = shape else {
+                return unsupported(node, "a generic logic fn with this measure");
+            };
+            let group = match cycle {
+                Some(cycle) if with_body => {
+                    if f.decidable.is_some() {
+                        return unsupported(
+                            node,
+                            "a `#[decidable]` logic fn that calls another one that calls it",
+                        );
+                    }
+                    let shape = |g: &String| {
+                        let signature = self.env.logic_types.get(g)?;
+                        signature.measured.as_deref().cloned()
+                    };
+                    let Some(shapes) = cycle.iter().map(shape).collect() else {
+                        return unsupported(
+                            node,
+                            "a logic fn that calls one whose signature does not lower",
+                        );
+                    };
+                    Fuel {
+                        group: shapes,
+                        me: cycle.iter().position(|g| g == path).expect("in its cycle"),
+                    }
+                }
+                _ => Fuel::alone(own),
+            };
+            fuel = Some(group);
+        }
         let mut adapter = (with_body && self.env.restated.contains(path)).then(|| {
             Box::new(super::restate::logical(
                 self.env,
@@ -11222,7 +11389,6 @@ impl Types<'_> {
             .fold(ret.clone(), |r, d| pi(d.clone(), r));
         let mut holes = vec![];
         let mut proof_sites = None;
-        let mut fuel = None;
         let mut recursive = false;
         let mut pending = false;
         // a proposition is lowered with the marks that a decider reads, which
@@ -11325,21 +11491,6 @@ impl Types<'_> {
             (Some(b), _) => {
                 let mut scope = new_scope();
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
-                // A measure: the body is the functional, under one more
-                // binder, the recursion (`logic.fn.total`).
-                let measure = match &f.decreases {
-                    Some(m) if member.is_none() => {
-                        if !binders.is_empty() {
-                            return unsupported(node, "a generic logic fn with `#[decreases]`");
-                        }
-                        if self.sort(m.node, m.ty)? != Sort::Nat {
-                            return unsupported(m.node, "a measure that is not a `Nat`");
-                        }
-                        let mut s = new_scope();
-                        Some(self.under_all(&locals, &mut s, |s| self.term(m, s))?)
-                    }
-                    _ => None,
-                };
                 let lemma = matches!(self.d.ty(f.ret), t::Ty::Proof(_));
                 let whole = (!lemma).then(|| whole_matches(self.d, b, &params));
                 scope.this = Some(This {
@@ -11350,6 +11501,8 @@ impl Types<'_> {
                     domains: domains.clone(),
                     logical: f.generic.len(),
                     fuel: measure.clone(),
+                    generics: binders.iter().map(|(x, _)| x.clone()).collect(),
+                    cycle: cycle.cloned().unwrap_or_default(),
                     whole,
                 });
                 scope.holes = Some(vec![]);
@@ -11361,8 +11514,10 @@ impl Types<'_> {
                     .as_ref()
                     .is_some_and(|t| matches!(self.d.ty(t.ty), t::Ty::Never));
                 // It and the result's openings are stated over the fn's
-                // binders, and the functional of a measure has one more.
-                let under = u32::from(measure.is_some());
+                // binders. With a measure the body is the functional, under
+                // one more for each recursion (`logic.fn.total`).
+                let recursions = fuel.as_ref().map_or(0, |fuel| fuel.group.len());
+                let under = recursions as u32;
                 let expect = (proof || never).then(|| super::holes::shift(&ret, under));
                 scope.goal_is_type = never && !proof;
                 let lower_body = |expect: Option<&c::TmTree>, s: &mut Scope| {
@@ -11374,9 +11529,9 @@ impl Types<'_> {
                         None => self.logic_block(b, s),
                     }
                 };
-                let lowered = self.under_all(&locals, &mut scope, |s| match measure {
-                    Some(_) => s.under(None, |s| lower_body(expect.as_ref(), s)),
-                    None => lower_body(expect.as_ref(), s),
+                let lowered = self.under_all(&locals, &mut scope, |s| match recursions {
+                    0 => lower_body(expect.as_ref(), s),
+                    n => s.under_each(&vec![None; n], |s| lower_body(expect.as_ref(), s)),
                 });
                 // A lemma whose recursive call is on nothing smaller among
                 // its values may recurse on a proof it takes
@@ -11405,8 +11560,8 @@ impl Types<'_> {
                     (lowered, _) => lowered?,
                 };
                 // Record literals and typed lets also carry snapshot shapes.
-                // A recursive body's extra binder is inside the parameters.
-                body = self.bind_index_names(f, &locals, body, u32::from(measure.is_some()));
+                // A recursive body's extra binders are inside the parameters.
+                body = self.bind_index_names(f, &locals, body, under);
                 // A `Nat` body of a fn returning `Int` is that `Int`.
                 let body_ty = b.tail.as_ref().map(|t| t.ty).unwrap_or(b.ty);
                 if self.sort(node, f.ret).ok() == Some(Sort::Int)
@@ -11419,18 +11574,10 @@ impl Types<'_> {
                 if !scope.proof_sites.is_empty() {
                     proof_sites = Some(scope.proof_sites.into());
                 }
-                if let Some(measure) = measure {
-                    let shape = super::fuel::Fuel {
-                        domains: domains.clone(),
-                        ret: ret.clone(),
-                        measure,
-                        level: if expect.is_some() { 0 } else { 1 },
-                    };
-                    body = c::TmTree::Lam {
-                        domain: Arc::new(super::fuel::rec_domain(&shape)),
-                        body: Arc::new(body),
-                    };
-                    fuel = Some(shape);
+                if let Some(fuel) = &fuel {
+                    let names: Vec<String> = binders.iter().map(|(x, _)| x.clone()).collect();
+                    let taken = super::fuel::rec_domains(fuel, &names);
+                    body = taken.into_iter().rfold(body, |b, d| t_::lam(d, b));
                 }
                 let over = |body: c::TmTree| {
                     domains

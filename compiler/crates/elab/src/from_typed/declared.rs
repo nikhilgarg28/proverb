@@ -12,7 +12,7 @@
 //! the two with their bodies.
 
 use super::deciding::{self, Declarations, Undecided};
-use super::fuel::{self, Fuel};
+use super::fuel::{self, Fuel, Shape};
 use super::logic::project_interface;
 use super::trees::{bool_const, konst};
 use super::{Interface, binding, holes};
@@ -363,28 +363,33 @@ fn measured(
     shape: &Fuel,
     p: super::decision::Decision<Tm>,
 ) -> Option<Decides> {
-    let n = shape.domains.len() as u32;
+    let own = shape.own();
+    let n = own.domains.len() as u32;
     let at = |name: &str| apps(konst(name), (0..n).rev().map(|i| Tm::Bound { i }));
-    let returns = |ret: Tm, level: u32| Fuel {
-        ret,
-        level,
-        ..shape.clone()
+    let returns = |path: String, ret: Tm, level: u32| {
+        Fuel::alone(Shape {
+            path,
+            ret,
+            level,
+            ..own.clone()
+        })
     };
-    let decider = returns(bool_ty(), 1);
-    let ok = returns(decides(at(&d), at(f)), 0);
+    let decider = returns(d.clone(), bool_ty(), 1);
+    let ok = returns(ok_name(&d), decides(at(&d), at(f)), 0);
     let vars: Vec<Tm> = xs.vars().collect();
     let names: Vec<String> = xs.0.iter().map(|(x, _)| x.clone()).collect();
     // `fun xs (self: ..) => body`, a functional of this shape
     let functional = |shape: &Fuel, body: Tm| {
-        let recursion = fuel::named(&fuel::rec_domain(shape), &names);
+        let [recursion] = &fuel::rec_domains(shape, &names[..own.generic])[..] else {
+            return None;
+        };
+        let recursion = fuel::named(recursion, &names);
         xs.fun(bind(SELF, recursion, body, true)?)
     };
     // a call of itself in each version of the body: `f`, `d`, and the proof
     // being given
-    let (calls_f, calls_d) = (
-        fuel::rec_value(shape, f, &vars),
-        fuel::rec_value(&decider, &d, &vars),
-    );
+    let calls = |shape: &Fuel| fuel::rec_values(shape, &vars).pop();
+    let (calls_f, calls_d) = (calls(shape)?, calls(&decider)?);
     let itself = |which: &str, by: Tm| (super::decision::version(SELF, which), by);
     let body = |name: &str, calls: &Tm| app(xs.at(&fuel::body_name(name)), calls.clone());
     let proof = apps(

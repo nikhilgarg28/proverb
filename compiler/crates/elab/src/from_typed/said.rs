@@ -74,6 +74,7 @@ said! {
         runtime_params: Vec<String>,
         used_params: used_params::UsedParams,
         param_indices: Vec<Option<ParamIndices>>,
+        logic_cycles: Vec<String>,
         dependent_results: DependentResult,
         result_tuples: results::ResultTuple,
         source_logic: bool,

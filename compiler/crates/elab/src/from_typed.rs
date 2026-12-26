@@ -64,6 +64,7 @@ mod live;
 mod restate;
 pub use live::{ElaborationCache, Exported};
 pub(crate) use live::{Replay, Tree};
+mod cycles;
 mod entries;
 mod evidence;
 mod found;
@@ -146,6 +147,10 @@ const PRED: &str = "$pointerWidthPred";
 struct LogicSignature {
     concrete: c::TmTree,
     symbolic: Option<Box<c::TmTree>>,
+    /// Of a fn that is in a cycle ([`Env::logic_cycles`]), what the others
+    /// need for its calls.
+    #[serde(default)]
+    measured: Option<Box<fuel::Shape>>,
 }
 
 impl LogicSignature {
@@ -338,6 +343,11 @@ pub struct Env {
     /// path (`ParamIndices`). A snapshot has no indices, so a call checks
     /// them against its arguments' types here.
     pub param_indices: LayeredMap<String, Vec<Option<ParamIndices>>>,
+    /// Each logic fn that others call and that calls them, with all of these,
+    /// itself among them, in the order of their paths
+    /// (`logic.fn.total.group`).
+    #[serde(default)]
+    pub logic_cycles: LayeredMap<String, Vec<String>>,
     /// The run-time functions whose result's type a call takes from the
     /// declaration: one with proof parts (`-> Option<(x: u32, @(x <
     /// limit))>`), or an index written as a term (`Grant<T, a, {full()}>`).
@@ -717,6 +727,7 @@ impl Env {
         self.runtime_params.freeze();
         self.used_params.freeze();
         self.param_indices.freeze();
+        self.logic_cycles.freeze();
         self.dependent_results.freeze();
         self.result_tuples.freeze();
         self.field_witnesses.freeze();
@@ -1460,6 +1471,7 @@ impl Env {
             unnamed: BTreeMap::new(),
             no_snapshot: BTreeMap::new(),
             param_indices: LayeredMap::new(),
+            logic_cycles: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
             result_tuples: LayeredMap::new(),
             source_logic: BTreeMap::new(),
@@ -1529,6 +1541,31 @@ impl Env {
             used().copied().unwrap_or(used_params::Used::All)
         });
         self.used_params.extend(found);
+    }
+
+    /// Fills [`Env::logic_cycles`] for the logic fns of `inputs`. A trait's
+    /// members, and an implementation's of one, can be in no such cycle, nor
+    /// can a fn without a measure: each keeps the one it is on a cycle of
+    /// definitions (`logical_cycles`).
+    fn read_logic_cycles(
+        &mut self,
+        inputs: &DeclarationIndex<'_>,
+        implementations: &[(&t::TypedDecl, &t::ImplDecl, &t::TraitRef)],
+    ) {
+        let mut fns: BTreeMap<&str, &t::TypedDecl> = (inputs.functions.iter())
+            .filter(|(_, f)| f.decreases.is_some() && f.body.is_some())
+            .map(|(d, _)| (d.path_of(d.path), *d))
+            .filter(|(path, _)| !self.members.contains_key(*path))
+            .collect();
+        if fns.len() < 2 {
+            return;
+        }
+        for (d, i, _) in implementations {
+            for (_, f) in &i.members {
+                fns.remove(d.path_of(*f));
+            }
+        }
+        self.logic_cycles.extend(cycles::of(&fns));
     }
 
     /// [`Self::with`], on up to `threads` workers, which never change the
@@ -1904,6 +1941,7 @@ impl Env {
             }
         }
         env.read_used_params(&inputs, &implementations);
+        env.read_logic_cycles(&inputs, &implementations);
         let mut with_args = vec![];
         for &(d, tr) in &traits {
             // where an argument does not lower, the declaration reports why
@@ -3017,6 +3055,17 @@ pub struct Pending {
     /// The declaration, where an error with no hole of its own is shown.
     pub node: t::NodeId,
     pub def: LogicDef,
+}
+
+impl Pending {
+    /// The fns that are defined together with this one, itself among them:
+    /// none where it calls no other that calls it (`logic.fn.total.group`).
+    fn cycle(&self) -> &[fuel::Shape] {
+        match &self.def.fuel {
+            Some(fuel) if fuel.group.len() > 1 => &fuel.group,
+            _ => &[],
+        }
+    }
 }
 
 /// The decider of a logic fn marked `#[decidable]` (`logic.decide.fn`),
@@ -5733,10 +5782,27 @@ fn fill_definitions(
         uses.extend(d.value.constants());
         items.push(order::Item::new([d.name.as_str()], uses));
     }
-    for d in &pending {
+    // What a pending definition is at its own turn: a fn that is in a cycle
+    // with others is only its functional, and all of them are defined once
+    // each has that.
+    let functionals = pending.iter().map(|d| match d.cycle() {
+        [] => None,
+        _ => Some(fuel::body_name(&d.name)),
+    });
+    let functionals: Vec<Option<String>> = functionals.collect();
+    let cycles = pending.iter().filter(|d| !d.cycle().is_empty());
+    let cycles = cycles.filter(|d| d.def.fuel.as_ref().is_some_and(|fuel| fuel.me == 0));
+    let cycles = cycles.map(|d| ((d.file, d.node), d.cycle().to_vec()));
+    let cycles: Vec<((u32, t::NodeId), Vec<fuel::Shape>)> = cycles.collect();
+    let bodies_of = |shapes: &[fuel::Shape]| -> Vec<String> {
+        shapes.iter().map(|s| fuel::body_name(&s.path)).collect()
+    };
+    let cycle_bodies: Vec<Vec<String>> = cycles.iter().map(|(_, s)| bodies_of(s)).collect();
+    for (d, functional) in pending.iter().zip(&functionals) {
         let mut uses = d.def.ty.constants();
         uses.extend(d.def.value.constants());
-        items.push(order::Item::new([d.name.as_str()], uses));
+        let name = functional.as_deref().unwrap_or(&d.name);
+        items.push(order::Item::new([name], uses));
     }
     // the search program has the library's definitions, not these
     let relations = k.view().relations(|p| laws::relations(st, p, &ready));
@@ -5763,6 +5829,11 @@ fn fill_definitions(
     for d in &sizes {
         let uses = d.uses.iter().map(String::as_str).collect();
         items.push(order::Item::new(d.names.iter().map(String::as_str), uses));
+    }
+    for ((_, shapes), bodies) in cycles.iter().zip(&cycle_bodies) {
+        let uses = bodies.iter().map(String::as_str).collect();
+        let names = shapes.iter().map(|s| s.path.as_str());
+        items.push(order::Item::new(names, uses));
     }
     let size_names = sizes
         .iter()
@@ -5811,8 +5882,22 @@ fn fill_definitions(
     p.inductives.make_mut().retain(|i| !late.contains(&i.name));
     let mut waiting: Vec<_> = waiting.into_iter().map(Some).collect();
     let first_size = first_declared + propositions.len() + waiting.len();
+    let first_cycle = first_size + sizes.len();
     for (turn, step) in steps.iter().enumerate() {
         let i = step.item;
+        if let Some(i) = i.checked_sub(first_cycle) {
+            let (at, shapes) = &cycles[i];
+            let value = |body: &String| {
+                let mut all = p.definitions.iter().rev();
+                let d = all.find(|d| d.name == *body).expect("admitted before");
+                c::tree::embed(&d.value)
+            };
+            let values: Vec<_> = cycle_bodies[i].iter().map(value).collect();
+            let mut made = vec![];
+            admit_recursion(st, &mut k, env, sources, *at, shapes, &values, &mut made)?;
+            p.definitions.extend(made);
+            continue;
+        }
         if let Some(d) = i.checked_sub(first_size).map(|i| &sizes[i]) {
             let first = &d.group[0].name;
             let rec = format!("{first}.rec");
@@ -6096,8 +6181,13 @@ fn admit_filled(
     let value = c::kernel::lower_closed_at(st, env.type_decls(), value).or_else(refused)?;
     if let Some(shape) = &def.fuel {
         let at = (file, decl);
-        let equation = admit_measured(st, k, env, sources, at, name, shape, value, &mut made)?;
-        if shape.level == 1 {
+        if shape.group.len() > 1 {
+            // the fn itself is defined once each fn of its cycle has this
+            admit_functional(st, k, env, sources, at, shape, value, &mut made)?;
+            return Ok(made);
+        }
+        let equation = admit_measured(st, k, env, sources, at, shape, value, &mut made)?;
+        if shape.own().level == 1 {
             // The standard library's power (language item
             // `logic.pow`): its recursion equations, from its equation,
             // and from them `pow(2, n) = pow2(n)` ([`pow2_lemma`]), by
@@ -6157,11 +6247,9 @@ fn admit_filled(
     Ok(made)
 }
 
-/// Admits the logic fn `name` with a measure (`logic.fn.total`), whose
-/// functional is `functional`: `f.body`, `f.fuel`, `f`, then the equation
-/// `f.unfold`. Gives whether it has that equation: a fn whose body a
-/// congruence does not pass is left without, and `unfold!` of it then finds no
-/// proof. Adds each definition admitted to `made`, in order.
+/// Admits a logic fn with a measure that is in no cycle with others
+/// (`logic.fn.total`), whose functional is `functional`: `f.body`, `f.fuel`,
+/// `f`, then the equation `f.unfold`. Gives whether it has that equation.
 #[allow(clippy::too_many_arguments)]
 fn admit_measured(
     st: &mut Store,
@@ -6169,49 +6257,92 @@ fn admit_measured(
     env: &Env,
     sources: &Sources,
     at: (u32, t::NodeId),
-    name: &str,
     shape: &fuel::Fuel,
     functional: SharedTerm,
     made: &mut Vec<proverb_core::proof_kernel::Definition>,
 ) -> R<bool> {
-    let lower = |st: &mut Store, t: &c::TmTree| {
+    let body = c::tree::embed(&functional);
+    admit_functional(st, k, env, sources, at, shape, functional, made)?;
+    admit_recursion(st, k, env, sources, at, &shape.group, &[body], made)
+}
+
+/// A definition that the recursion of a logic fn at `at` is made of.
+fn fuel_definition(
+    st: &mut Store,
+    env: &Env,
+    at: (u32, t::NodeId),
+    d: &fuel::Def,
+) -> R<proverb_core::proof_kernel::Definition> {
+    let mut lower = |t: &c::TmTree| {
         c::tree::lower_closed_at(st, env.type_decls(), t)
             .or_else(|_| unsupported(at.1, "a logic fn the proof checker does not represent"))
     };
-    let mut defs = vec![proverb_core::proof_kernel::Definition {
-        name: fuel::body_name(name),
-        r#type: lower(st, &fuel::body_type(shape))?,
-        value: functional.clone(),
+    Ok(proverb_core::proof_kernel::Definition {
+        name: d.name.clone(),
+        r#type: lower(&d.ty)?,
+        value: lower(&d.value)?,
         opaque_body: false,
-    }];
-    for f in fuel::definitions(name, shape) {
-        defs.push(proverb_core::proof_kernel::Definition {
-            name: f.name,
-            r#type: lower(st, &f.ty)?,
-            value: lower(st, &f.value)?,
-            opaque_body: false,
-        });
-    }
-    for d in defs {
+    })
+}
+
+/// Admits `f.body`, the functional of a logic fn with a measure, and adds it
+/// to `made`.
+#[allow(clippy::too_many_arguments)]
+fn admit_functional(
+    st: &mut Store,
+    k: &mut c::kernel::Admission<'_>,
+    env: &Env,
+    sources: &Sources,
+    at: (u32, t::NodeId),
+    shape: &fuel::Fuel,
+    functional: SharedTerm,
+    made: &mut Vec<proverb_core::proof_kernel::Definition>,
+) -> R<()> {
+    let name = &shape.own().path;
+    let ty = c::tree::lower_closed_at(st, env.type_decls(), &fuel::body_type(shape))
+        .or_else(|_| unsupported(at.1, "a logic fn the proof checker does not represent"))?;
+    let d = proverb_core::proof_kernel::Definition {
+        name: fuel::body_name(name),
+        r#type: ty,
+        value: functional,
+        opaque_body: false,
+    };
+    k.admit_definition_located(st, d.clone())
+        .map_err(|error| sources.not_admitted(name, error, Some(at)))?;
+    made.push(d);
+    Ok(())
+}
+
+/// Admits the recursion that defines the logic fns `shapes`, whose
+/// functionals, `functionals`, are admitted, then each fn, then their
+/// equations. Gives whether they have those: where a congruence does not pass
+/// the body of one they are left without, and `unfold!` of them then finds no
+/// proof. Adds each definition admitted to `made`, in order.
+#[allow(clippy::too_many_arguments)]
+fn admit_recursion(
+    st: &mut Store,
+    k: &mut c::kernel::Admission<'_>,
+    env: &Env,
+    sources: &Sources,
+    at: (u32, t::NodeId),
+    shapes: &[fuel::Shape],
+    functionals: &[c::TmTree],
+    made: &mut Vec<proverb_core::proof_kernel::Definition>,
+) -> R<bool> {
+    for d in fuel::definitions(shapes) {
+        let d = fuel_definition(st, env, at, &d)?;
         k.admit_definition_located(st, d.clone())
-            .map_err(|error| sources.not_admitted(name, error, Some(at)))?;
+            .map_err(|error| sources.not_admitted(&shapes[0].path, error, Some(at)))?;
         made.push(d);
     }
-    if shape.level != 1 {
+    if shapes.iter().all(|shape| shape.level != 1) {
         return Ok(false);
     }
-    let functional = c::tree::embed(&functional);
-    let theorems = fuel::equation(k.view(), st, name, shape, &functional);
-    let Ok(theorems) = theorems else {
+    let Ok(theorems) = fuel::equations(k.view(), st, shapes, functionals) else {
         return Ok(false);
     };
     for t in theorems {
-        let d = proverb_core::proof_kernel::Definition {
-            name: t.name,
-            r#type: lower(st, &t.ty)?,
-            value: lower(st, &t.value)?,
-            opaque_body: false,
-        };
+        let d = fuel_definition(st, env, at, &t)?;
         if k.admit_definition(st, d.clone()).is_err() {
             return Ok(false);
         }
@@ -6282,7 +6413,7 @@ fn admit_decider(
             let mut made = vec![];
             for (name, shape, value) in [(&name, &shape, &functional), (&ok, &ok_shape, &proof)] {
                 let value = lower(st, value)?;
-                let whole = admit_measured(st, k, env, sources, at, name, shape, value, &mut made)?;
+                let whole = admit_measured(st, k, env, sources, at, shape, value, &mut made)?;
                 // the proof reads the decider by its equation
                 if !whole && *name == d.name {
                     return unsupported(d.node, equation);
@@ -6736,6 +6867,20 @@ fn logical_cycles(
         .collect();
     let mut index: BTreeMap<&str, usize> = defs.iter().enumerate().map(|(i, d)| (d.0, i)).collect();
     index.extend(brought.iter().map(|(x, i)| (x.as_str(), *i)));
+    // The fns that are defined by one recursion are the first of them: its
+    // terms name no other by a call (`logic.fn.total.group`).
+    let first_pending = p.definitions.len();
+    let mut cycles: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for d in pending.iter().filter(|d| !d.cycle().is_empty()) {
+        let member = |s: &fuel::Shape| index.get(s.path.as_str()).copied();
+        let members: Vec<usize> = d.cycle().iter().filter_map(member).collect();
+        cycles.insert(members[0], members);
+    }
+    for (&first, members) in &cycles {
+        for &i in members {
+            index.insert(defs[i].0, first);
+        }
+    }
     let mut edges: Vec<Vec<usize>> = defs
         .iter()
         .map(|(_, _, used)| used.iter().filter_map(|u| index.get(u).copied()).collect())
@@ -6751,6 +6896,12 @@ fn logical_cycles(
     };
     for (i, uses) in edges.iter_mut().enumerate() {
         uses.extend(asked(i).into_iter().filter(|&used| used == i));
+    }
+    for (&first, members) in &cycles {
+        for &i in members.iter().filter(|&&i| i != first) {
+            let uses = mem::take(&mut edges[i]);
+            edges[first].extend(uses);
+        }
     }
     // the shortest way back to `from`, by breadth-first search
     let back_to = |from: usize| -> Option<Vec<usize>> {
@@ -6789,6 +6940,20 @@ fn logical_cycles(
     else {
         return Ok(());
     };
+    if let Some(members) = path.iter().find_map(|i| cycles.get(i)) {
+        let of = |i: usize| &pending[i - first_pending];
+        let names: Vec<String> = members.iter().map(|&i| defs[i].0.to_string()).collect();
+        for &i in members {
+            if let Some(other) = cycles::in_signature(env, defs[i].0, &names) {
+                let at = (of(i).file, of(i).node);
+                let n = names.len();
+                return Err(cycles::signature_names(env, at, defs[i].0, &other, n));
+            }
+        }
+    }
+    if let Some(error) = cycles::lacks_measure(env, p, st, &path, &defs) {
+        return Err(error);
+    }
     let declared = path.iter().any(|&i| i >= first_proposition);
     let by_strategy = path
         .iter()
