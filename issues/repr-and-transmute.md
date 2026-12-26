@@ -26,7 +26,8 @@ these choices.
 | T10 | Whether `align(..)` takes a const parameter | Yes, on any struct, as well as a number | the owner agreed, 2026-12-24 03:43Z |
 | T11 | What `align(ALIGN)` does where `ALIGN` is not a power of two | A proof sees no `align`, and a program with such a type is not built | the owner agreed, 2026-12-24 05:56Z |
 | T12 | Whether a view may give larger elements than its bytes | Yes: a slice view whose length divides, and a prefix view that gives the rest, with a proof or a run-time test | the owner agreed, 2026-12-26 08:58Z |
-| T13 | Whether `&T` can become `&W<T>` for a `repr(transparent)` `W` | Yes, wherever `W { f: t }` may be written | open |
+| T13 | Whether `&T` can become `&W<T>` for a `repr(transparent)` `W` | Yes, wherever `W { f: t }` may be written | the owner agreed, 2026-12-26 08:59Z |
+| T14 | Whether arrays and slices of any `T` can be regrouped without a copy | Yes, by value and borrowed, and a slice into chunks and a rest | open |
 
 ## What earlier decisions settle
 
@@ -249,3 +250,10 @@ the size of a generic struct whose fields have one type. `as_array` in std is
 as `&[u32]`, or as a header plus the rest, with a proof or a run-time test of
 length and address. The rules aren't written yet; they follow once the audit's
 other choices are settled.
+
+### 2026-12-26 08:59Z, the owner on T13
+
+"Yes, where the field is visible", on a card whose option said that `wrap` and
+`wrap_mut` work wherever `Meters { value: t }` would, with no derive, and that an
+author who wants to offer it to other modules writes a public function. The message
+beside it added that a wrapper with a proof field asks for that proof.
