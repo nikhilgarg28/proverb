@@ -1,0 +1,566 @@
+use std::logical::{List, kept, length, modified_length, modify, read_at, snapshots, written};
+use std::proof::Goal;
+
+// ---- the specification ----
+
+// The `n`th number of a list whose first is number `p`; 0 past its end.
+logic fn nth(ts: List<Nat>, p: Nat, n: Nat) -> Nat {
+    match ts {
+        List::Nil => 0,
+        List::Cons(t, rest) => if decide!(p === n) { t } else { nth(rest, p + 1, n) },
+    }
+}
+// Tokens are 1 for `{`, 2 for `}`, 3 for a declaration, 4 for a use.
+logic fn step(t: Nat) -> Int {
+    if decide!(t === 1) { 1 } else if decide!(t === 2) { -1 } else { 0 }
+}
+// How many more blocks are opened than closed before token `n`.
+logic fn level(ts: List<Nat>, p: Nat, n: Nat) -> Int {
+    match ts {
+        List::Nil => 0,
+        List::Cons(t, rest) => if decide!(p === n) { 0 } else { step(t) + level(rest, p + 1, n) },
+    }
+}
+logic fn depth(ks: List<Nat>, n: Nat) -> Int { level(ks, 0, n) }
+
+// The blocks open at `r` are all still open at `i`.
+prop Within(ks: List<Nat>, r: Nat, i: Nat) {
+    All => { forall |k: Nat| r <= k && k <= i ==> depth(ks, r) <= depth(ks, k) }
+}
+// The declaration at `j` is one of `name` that a use at `i` can see.
+prop Visible(ks: List<Nat>, ns: List<Nat>, name: Nat, i: Nat, j: Nat) {
+    Is => { j < i && nth(ks, 0, j) === 3 && nth(ns, 0, j) === name && Within(ks, j, i) }
+}
+prop NoneFrom(ks: List<Nat>, ns: List<Nat>, name: Nat, i: Nat, p: Nat) {
+    All => { forall |k: Nat| p <= k && k < i ==> !Visible(ks, ns, name, i, k) }
+}
+// What `name` means at `i`: `r` is one more than the last declaration that is
+// visible there, or 0 if there is none.
+prop Means(ks: List<Nat>, ns: List<Nat>, name: Nat, i: Nat, r: Nat) {
+    Nothing => { r === 0 && NoneFrom(ks, ns, name, i, 0) }
+    Last(j: Nat) => { r === j + 1 && Visible(ks, ns, name, i, j) && NoneFrom(ks, ns, name, i, j + 1) }
+}
+
+// ---- numbers, equalities and depths ----
+
+logic fn at_equal(p: Nat -> Prop, i: Nat, k: Nat, e: @(k === i), h: @(p(i))) -> @(p(k)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+logic fn upto(p: Nat -> Prop, a: Nat, i: Nat, before: @(forall |k: Nat| a <= k && k <= i ==> p(k)), here: @(p(i + 1)),
+) -> @(forall |k: Nat| a <= k && k <= i + 1 ==> p(k)) {
+    |k, _h| if decide!(k === i + 1) { at_equal(p, i + 1, k, _, here) } else { before(k, _) }
+}
+logic fn level_start(ts: List<Nat>, p: Nat, n: Nat, e: @(p === n)) -> @(level(ts, p, n) === 0) {
+    match ts {
+        List::Nil => prove!(_) by |g: Goal| g.search(names!(level)),
+        List::Cons(_t, _r) => prove!(_) by |g: Goal| g.search(names!(level)),
+    }
+}
+logic fn level_next(ts: List<Nat>, p: Nat, q: Nat, h: @(p <= q)) -> @(level(ts, p, q + 1) === level(ts, p, q) + step(nth(ts, p, q))) {
+    match ts {
+        List::Nil => prove!(_) by |g: Goal| g.search(names!(level, nth, step)),
+        List::Cons(_t, r) => if decide!(p === q) {
+            prove!(_) by |g: Goal| g.search(names!(level, nth, level_start))
+        } else {
+            prove!(_) by |g: Goal| g.search(names!(level, nth))
+        },
+    }
+}
+// What one token does to the depth.
+logic fn depth_next(ks: List<Nat>, k: Nat) -> @(
+    (nth(ks, 0, k) === 1 ==> depth(ks, k + 1) === depth(ks, k) + 1)
+        && (nth(ks, 0, k) === 2 ==> depth(ks, k + 1) === depth(ks, k) - 1)
+        && (nth(ks, 0, k) !== 1 ==> nth(ks, 0, k) !== 2 ==> depth(ks, k + 1) === depth(ks, k))
+) {
+    let a = level_next(ks, 0, k, _);
+    prove!(_) by |g: Goal| g.search(names!(depth, step))
+}
+logic fn at_same(ks: List<Nat>, a: Nat, b: Nat, e: @(a === b)) -> @(depth(ks, a) === depth(ks, b)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// ---- blocks that stay open ----
+
+logic fn within_here(ks: List<Nat>, i: Nat) -> @Within(ks, i, i) {
+    Within::All @ (|k, _h| { let e = at_same(ks, k, i, _); _ })
+}
+logic fn within_before(ks: List<Nat>, r: Nat, m: Nat, i: Nat, h: @Within(ks, r, i), le: @(m <= i)) -> @Within(ks, r, m) {
+    let Within::All @ u = h;
+    Within::All @ (|k, _h| u(k, _))
+}
+logic fn within_next(ks: List<Nat>, r: Nat, i: Nat, h: @Within(ks, r, i), n: @(depth(ks, r) <= depth(ks, i + 1))) -> @Within(ks, r, i + 1) {
+    let Within::All @ u = h;
+    Within::All @ (upto(|k: Nat| depth(ks, r) <= depth(ks, k), r, i, u, n))
+}
+logic fn within_join(ks: List<Nat>, r: Nat, m: Nat, i: Nat, a: @Within(ks, r, m), b: @Within(ks, m, i), le: @(r <= m)) -> @Within(ks, r, i) {
+    let Within::All @ ua = a;
+    let Within::All @ ub = b;
+    let at = ua(m, _);
+    Within::All @ (|k, _h| if decide!(k <= m) { ua(k, _) } else { let x = ub(k, _); _ })
+}
+// A token that doesn't close a block closes none.
+logic fn within_step(ks: List<Nat>, j: Nat, r: Nat, e: @(r === j + 1), no: @(nth(ks, 0, j) !== 2)) -> @Within(ks, j, r) {
+    let d = depth_next(ks, j);
+    at_equal(|x: Nat| Within(ks, j, x), j + 1, r, e, within_next(ks, j, j, within_here(ks, j), if decide!(nth(ks, 0, j) === 1) { _ } else { _ }))
+}
+// A `}` closes the block around every position that is at least as deep.
+logic fn closed(ks: List<Nat>, i: Nat, k: Nat, c: @(nth(ks, 0, i) === 2), le: @(k <= i), deep: @(depth(ks, i) <= depth(ks, k)),
+) -> @(!Within(ks, k, i + 1)) {
+    |w| {
+        let Within::All @ u = w;
+        let at = u(i + 1, _);
+        let d = depth_next(ks, i);
+        unreachable(_)
+    }
+}
+
+// ---- the chain of tokens that still count ----
+
+prop Starts(ks: List<Nat>, r: Nat) {
+    At => { forall |j: Nat| r === j + 1 ==> nth(ks, 0, j) === 1 || nth(ks, 0, j) === 3 }
+}
+// `r` is one more than the last token before `i` that still counts there: a
+// declaration that is visible, or a `{` that is not closed. 0 if there is none.
+prop Last(ks: List<Nat>, i: Nat, r: Nat) {
+    Is => {
+        r <= i && Starts(ks, r) && (r > 0 ==> Within(ks, r, i))
+            && (forall |k: Nat| r <= k && k <= i ==> depth(ks, i) <= depth(ks, k))
+            && (forall |k: Nat| r <= k && k < i ==> nth(ks, 0, k) === 3 ==> !Within(ks, k, i))
+    }
+}
+logic fn last_at(ks: List<Nat>, i: Nat, st: @Starts(ks, i)) -> @Last(ks, i, i) {
+    Last::Is @ (_, st, |_p| within_here(ks, i), |k, _h| { let e = at_same(ks, k, i, _); _ }, |_k, _h, _d| unreachable(_))
+}
+logic fn last_new(ks: List<Nat>, i: Nat, k: @(nth(ks, 0, i) === 1 || nth(ks, 0, i) === 3)) -> @Last(ks, i + 1, i + 1) {
+    last_at(ks, i + 1, Starts::At @ (|j, _e| at_equal(|x: Nat| nth(ks, 0, x) === 1 || nth(ks, 0, x) === 3, i, j, _, k)))
+}
+// A token that is no brace and no declaration changes nothing.
+logic fn last_same(ks: List<Nat>, i: Nat, r: Nat, h: @Last(ks, i, r),
+    a: @(nth(ks, 0, i) !== 1), b: @(nth(ks, 0, i) !== 2), c: @(nth(ks, 0, i) !== 3)) -> @Last(ks, i + 1, r) {
+    let d = depth_next(ks, i);
+    let Last::Is @ (_, st, open, low, none) = h;
+    Last::Is @ (_, st,
+        |_p| { let l = low(r, _); let Within::All @ u = open(_); let v = u(i, _); within_next(ks, r, i, open(_), _) },
+        upto(|k: Nat| depth(ks, i + 1) <= depth(ks, k), r, i, |k, _h| { let l = low(k, _); _ }, _),
+        |k, _h, t, w| if decide!(k === i) {
+            c(at_equal(|x: Nat| nth(ks, 0, x) === 3, k, i, _, t))
+        } else {
+            none(k, _, t, within_before(ks, k, i, i + 1, w, _))
+        })
+}
+// A `}` whose `{` is at `m`: what counted at `m` counts again.
+logic fn last_close(ks: List<Nat>, i: Nat, m: Nat, r: Nat, c: @(nth(ks, 0, i) === 2), le: @(m <= i),
+    h: @Last(ks, m, r), same: @(depth(ks, m) === depth(ks, i + 1)), up: @Within(ks, m, i + 1),
+    gone: @(forall |k: Nat| m <= k && k < i + 1 ==> nth(ks, 0, k) === 3 ==> !Within(ks, k, i + 1)),
+) -> @Last(ks, i + 1, r) {
+    let Last::Is @ (_, st, open, low, none) = h;
+    let Within::All @ u = up;
+    Last::Is @ (_, st,
+        |_p| within_join(ks, r, m, i + 1, open(_), up, _),
+        |k, _h| if decide!(k <= m) { let b = low(k, _); _ } else { let b = u(k, _); _ },
+        |k, _h, t, w| if decide!(k < m) { none(k, _, t, within_before(ks, k, m, i + 1, w, _)) } else { gone(k, _, t, w) })
+}
+// A `}` with no `{`: nothing counts after it.
+logic fn last_none(ks: List<Nat>, i: Nat, m: Nat, c: @(nth(ks, 0, i) === 2), le: @(m <= i), h: @Last(ks, m, 0),
+    same: @(depth(ks, m) === depth(ks, i)), up: @Within(ks, m, i)) -> @Last(ks, i + 1, 0) {
+    let d = depth_next(ks, i);
+    let Last::Is @ (_, st, _, low, _) = h;
+    let Within::All @ u = up;
+    let deep: @(forall |k: Nat| 0 <= k && k <= i ==> depth(ks, i) <= depth(ks, k)) =
+        |k, _h| if decide!(k <= m) { let b = low(k, _); _ } else { let b = u(k, _); _ };
+    Last::Is @ (_, st, |_p| unreachable(_),
+        upto(|k: Nat| depth(ks, i + 1) <= depth(ks, k), 0, i, |k, _h| { let a = deep(k, _); _ }, _),
+        |k, _h, _t| closed(ks, i, k, c, _, deep(k, _)))
+}
+// The `}` at `i` closes the `{` at `j`.
+logic fn around(ks: List<Nat>, i: Nat, j: Nat, r: Nat, c: @(nth(ks, 0, i) === 2), s: @(r === j + 1 && r <= i),
+    k: @(nth(ks, 0, j) === 1), same: @(depth(ks, r) === depth(ks, i)), w: @Within(ks, r, i),
+) -> @(Within(ks, j, i + 1) && depth(ks, j) === depth(ks, i + 1)) {
+    let dj = depth_next(ks, j);
+    let di = depth_next(ks, i);
+    let b = at_same(ks, r, j + 1, _);
+    let up = within_next(ks, j, i, within_join(ks, j, r, i, within_step(ks, j, r, _, _), w, _), _);
+    _
+}
+logic fn matched(ks: List<Nat>, i: Nat, j: Nat, r: Nat, e: Nat, c: @(nth(ks, 0, i) === 2), s: @(r === j + 1 && r <= i),
+    k: @(nth(ks, 0, j) === 1), l: @Last(ks, j, e), same: @(depth(ks, r) === depth(ks, i)), w: @Within(ks, r, i),
+) -> @Last(ks, i + 1, e) {
+    let up = around(ks, i, j, r, c, s, k, same, w);
+    let Within::All @ u = w;
+    last_close(ks, i, j, e, c, _, l, _, _, |k, _h, t| if decide!(k === j) {
+        let t1 = at_equal(|x: Nat| nth(ks, 0, x) === 3, k, j, _, t);
+        unreachable(_)
+    } else {
+        let a = u(k, _);
+        closed(ks, i, k, c, _, _)
+    })
+}
+// ---- what a name means as `i` moves ----
+
+logic fn seen_on(ks: List<Nat>, ns: List<Nat>, name: Nat, a: Nat, b: Nat, k: Nat, le: @(a <= b), w: @Within(ks, a, b),
+    v: @Visible(ks, ns, name, a, k)) -> @Visible(ks, ns, name, b, k) {
+    let Visible::Is @ (_, d, n, o) = v;
+    Visible::Is @ (_, d, n, within_join(ks, k, a, b, o, w, _))
+}
+logic fn seen_back(ks: List<Nat>, ns: List<Nat>, name: Nat, a: Nat, b: Nat, k: Nat, le: @(a <= b),
+    v: @Visible(ks, ns, name, b, k), lt: @(k < a)) -> @Visible(ks, ns, name, a, k) {
+    let Visible::Is @ (_, d, n, o) = v;
+    Visible::Is @ (lt, d, n, within_before(ks, k, a, b, o, le))
+}
+logic fn none_on(ks: List<Nat>, ns: List<Nat>, name: Nat, a: Nat, b: Nat, p: Nat, le: @(a <= b),
+    gone: @NoneFrom(ks, ns, name, b, a), h: @NoneFrom(ks, ns, name, a, p)) -> @NoneFrom(ks, ns, name, b, p) {
+    let NoneFrom::All @ old = h;
+    let NoneFrom::All @ new = gone;
+    NoneFrom::All @ (|k, _h, v| if decide!(k < a) { old(k, _, seen_back(ks, ns, name, a, b, k, le, v, _)) } else { new(k, _, v) })
+}
+logic fn none_back(ks: List<Nat>, ns: List<Nat>, name: Nat, a: Nat, b: Nat, p: Nat, le: @(a <= b), w: @Within(ks, a, b),
+    h: @NoneFrom(ks, ns, name, b, p)) -> @NoneFrom(ks, ns, name, a, p) {
+    let NoneFrom::All @ old = h;
+    NoneFrom::All @ (|k, _h, v| old(k, _, seen_on(ks, ns, name, a, b, k, le, w, v)))
+}
+logic fn means_on(ks: List<Nat>, ns: List<Nat>, name: Nat, a: Nat, b: Nat, r: Nat, le: @(a <= b), w: @Within(ks, a, b),
+    gone: @NoneFrom(ks, ns, name, b, a), h: @Means(ks, ns, name, a, r)) -> @Means(ks, ns, name, b, r) {
+    match h {
+        Means::Nothing @ (z, n) => Means::Nothing @ (z, none_on(ks, ns, name, a, b, 0, le, gone, n)),
+        Means::Last(j) @ (e, v, n) => Means::Last(j) @ (e, seen_on(ks, ns, name, a, b, j, le, w, v), none_on(ks, ns, name, a, b, j + 1, le, gone, n)),
+    }
+}
+logic fn means_back(ks: List<Nat>, ns: List<Nat>, name: Nat, a: Nat, b: Nat, r: Nat, le: @(a <= b), w: @Within(ks, a, b),
+    gone: @NoneFrom(ks, ns, name, b, a), h: @Means(ks, ns, name, b, r)) -> @Means(ks, ns, name, a, r) {
+    match h {
+        Means::Nothing @ (z, n) => Means::Nothing @ (z, none_back(ks, ns, name, a, b, 0, le, w, n)),
+        Means::Last(j) @ (e, v, n) => {
+            let NoneFrom::All @ no = gone;
+            let Visible::Is @ (jb, _, _, _) = v;
+            let lt: @(j < a) = if decide!(j < a) { _ } else { unreachable(no(j, _, v)) };
+            Means::Last(j) @ (e, seen_back(ks, ns, name, a, b, j, le, v, lt), none_back(ks, ns, name, a, b, j + 1, le, w, n))
+        },
+    }
+}
+// No declaration is visible after the last token that counts.
+logic fn none_start(ks: List<Nat>, ns: List<Nat>, name: Nat, i: Nat, r: Nat, h: @Last(ks, i, r)) -> @NoneFrom(ks, ns, name, i, r) {
+    let Last::Is @ (_, _, _, _, none) = h;
+    NoneFrom::All @ (|k, _h, v| { let Visible::Is @ (_, d, _, o) = v; none(k, _, d, o) })
+}
+logic fn none_here(ks: List<Nat>, ns: List<Nat>, n: Nat, i: Nat, no: @(nth(ks, 0, i) === 3 ==> nth(ns, 0, i) !== n)) -> @NoneFrom(ks, ns, n, i + 1, i) {
+    NoneFrom::All @ (|k, _h, v| {
+        let Visible::Is @ (_, d, e, _) = at_equal(|x: Nat| Visible(ks, ns, n, i + 1, x), k, i, _, v);
+        no(d, e)
+    })
+}
+logic fn means_next(ks: List<Nat>, ns: List<Nat>, n: Nat, i: Nat, r: Nat, a: @(nth(ks, 0, i) !== 2), no: @(nth(ks, 0, i) === 3 ==> nth(ns, 0, i) !== n),
+    h: @Means(ks, ns, n, i, r)) -> @Means(ks, ns, n, i + 1, r) {
+    means_on(ks, ns, n, i, i + 1, r, _, within_step(ks, i, i + 1, _, a), none_here(ks, ns, n, i, no), h)
+}
+// The declaration at `i` is what its name means after it.
+logic fn declared(ks: List<Nat>, ns: List<Nat>, i: Nat, m: Nat, c: @(nth(ks, 0, i) === 3), e: @(nth(ns, 0, i) === m)) -> @Means(ks, ns, m, i + 1, i + 1) {
+    Means::Last(i) @ (_, Visible::Is @ (_, c, e, within_step(ks, i, i + 1, _, _)), NoneFrom::All @ (|_k, _h, _v| unreachable(_)))
+}
+// Before the declaration at `j`, any other name means what it means after it.
+logic fn passed(ks: List<Nat>, ns: List<Nat>, n: Nat, j: Nat, r: Nat, m: Nat, e: @(r === j + 1), l: @Last(ks, m, r),
+    no: @(nth(ks, 0, j) === 3 ==> nth(ns, 0, j) !== n)) -> @NoneFrom(ks, ns, n, m, j) {
+    let NoneFrom::All @ after = none_start(ks, ns, n, m, r, l);
+    NoneFrom::All @ (|k, _h, v| if decide!(k === j) {
+        let Visible::Is @ (_, d, f, _) = at_equal(|x: Nat| Visible(ks, ns, n, m, x), k, j, _, v);
+        no(d, f)
+    } else {
+        after(k, _, v)
+    })
+}
+// A `}` and the `{` it closes: a name means what it meant before the `{`.
+logic fn across(ks: List<Nat>, ns: List<Nat>, n: Nat, i: Nat, j: Nat, r: Nat, m: Nat, e: Nat, a: Nat, s: @(r === j + 1 && r <= m && m <= i),
+    k: @(nth(ks, 0, j) === 1), l: @Last(ks, m, r), w: @Within(ks, j, m), at: @Last(ks, i + 1, e), ej: @(e <= j), up: @Within(ks, j, i + 1),
+    h: @Means(ks, ns, n, m, a)) -> @Means(ks, ns, n, i + 1, a) {
+    let old = means_back(ks, ns, n, j, m, a, _, w, passed(ks, ns, n, j, r, m, _, l, |_d| unreachable(_)), h);
+    let NoneFrom::All @ no = none_start(ks, ns, n, i + 1, e, at);
+    means_on(ks, ns, n, j, i + 1, a, _, up, NoneFrom::All @ (|k, _h| no(k, _)), old)
+}
+logic fn still_none(ks: List<Nat>, ns: List<Nat>, n: Nat, i: Nat, m: Nat, r: Nat, a: @Last(ks, m, 0), b: @Last(ks, i, 0),
+    h: @Means(ks, ns, n, m, r)) -> @Means(ks, ns, n, i, r) {
+    match h {
+        Means::Nothing @ (z, _) => Means::Nothing @ (z, none_start(ks, ns, n, i, 0, b)),
+        Means::Last(j) @ (_, v, _) => {
+            let NoneFrom::All @ no = none_start(ks, ns, n, m, 0, a);
+            let Visible::Is @ (lt, _, _, _) = v;
+            unreachable(no(j, _, v))
+        },
+    }
+}
+// ---- slices ----
+
+// Writing `x` at `i` keeps what is known of every other element.
+logic fn put(xs: List<Snap<usize>>, i: Nat, x: Snap<usize>, good: Nat -> Nat -> Prop, hi: @(i < length(xs)), new: @(good(i, usize::model(x))),
+    others: @(forall |j: Nat| forall |b: @(j < length(xs))| j !== i ==> good(j, usize::model(read_at(xs, j, b)))),
+) -> @(forall |k: Nat| forall |c: @(k < length(modify(xs, i, |_t: Snap<usize>| x)))| good(k, usize::model(read_at(modify(xs, i, |_t: Snap<usize>| x), k, c)))) {
+    let here: @(forall |c: @(i < length(modify(xs, i, |_t: Snap<usize>| x)))| good(i, usize::model(read_at(modify(xs, i, |_t: Snap<usize>| x), i, c)))) = |c| {
+        let e: @(read_at(modify(xs, i, |_t: Snap<usize>| x), i, c) === x) = written(xs, i, |_t: Snap<usize>| x)(hi, c);
+        prove!(_) by |g: Goal| g.substitute().check()
+    };
+    |k| if decide!(k === i) {
+        at_equal(|n: Nat| forall |c: @(n < length(modify(xs, i, |_t: Snap<usize>| x)))| good(n, usize::model(read_at(modify(xs, i, |_t: Snap<usize>| x), n, c))), i, k, _, here)
+    } else {
+        |c| {
+            let size = modified_length(xs, i, |_t: Snap<usize>| x);
+            let b: @(k < length(xs)) = _;
+            let e: @(read_at(modify(xs, i, |_t: Snap<usize>| x), k, c) === read_at(xs, k, b)) = kept(xs, i, |_t: Snap<usize>| x, k)(_, b, c);
+            let p = others(k, b, _);
+            prove!(_) by |g: Goal| g.substitute().check()
+        }
+    }
+}
+
+// `now[n]` is what the name `n` means at `i`.
+prop Table(ks: List<Nat>, ns: List<Nat>, xs: List<Snap<usize>>, i: Nat) {
+    All => { forall |n: Nat| forall |b: @(n < length(xs))| Means(ks, ns, n, i, usize::model(read_at(xs, n, b))) }
+}
+logic fn table_next(ks: List<Nat>, ns: List<Nat>, xs: List<Snap<usize>>, i: Nat, a: @(nth(ks, 0, i) !== 2), c: @(nth(ks, 0, i) !== 3),
+    h: @Table(ks, ns, xs, i)) -> @Table(ks, ns, xs, i + 1) {
+    let Table::All @ u = h;
+    Table::All @ (|n, b| means_next(ks, ns, n, i, usize::model(read_at(xs, n, b)), a, |_d| unreachable(_), u(n, b)))
+}
+logic fn declare(ks: List<Nat>, ns: List<Nat>, xs: List<Snap<usize>>, i: Nat, m: Nat, x: Snap<usize>, c: @(nth(ks, 0, i) === 3), e: @(nth(ns, 0, i) === m),
+    hi: @(m < length(xs)), s: @(usize::model(x) === i + 1), h: @Table(ks, ns, xs, i)) -> @Table(ks, ns, modify(xs, m, |_t: Snap<usize>| x), i + 1) {
+    let Table::All @ u = h;
+    Table::All @ (put(xs, m, x, |n: Nat, r: Nat| Means(ks, ns, n, i + 1, r), hi,
+        at_equal(|r: Nat| Means(ks, ns, m, i + 1, r), i + 1, usize::model(x), s, declared(ks, ns, i, m, c, e)),
+        |n, b, _d| means_next(ks, ns, n, i, usize::model(read_at(xs, n, b)), _, |_c| _, u(n, b))))
+}
+logic fn undeclare(ks: List<Nat>, ns: List<Nat>, xs: List<Snap<usize>>, j: Nat, r: Nat, m: Nat, name: Nat, x: Snap<usize>, e: @(r === j + 1 && r <= m),
+    same: @(nth(ns, 0, j) === name), hi: @(name < length(xs)), l: @Last(ks, m, r), w: @Within(ks, j, m),
+    own: @Means(ks, ns, nth(ns, 0, j), j, usize::model(x)), h: @Table(ks, ns, xs, m)) -> @Table(ks, ns, modify(xs, name, |_t: Snap<usize>| x), j) {
+    let Table::All @ u = h;
+    Table::All @ (put(xs, name, x, |n: Nat, q: Nat| Means(ks, ns, n, j, q), hi,
+        at_equal(|n: Nat| Means(ks, ns, n, j, usize::model(x)), nth(ns, 0, j), name, _, own),
+        |n, b, _d| means_back(ks, ns, n, j, m, usize::model(read_at(xs, n, b)), _, w, passed(ks, ns, n, j, r, m, _, l, |_c| _), u(n, b))))
+}
+logic fn table_closed(ks: List<Nat>, ns: List<Nat>, xs: List<Snap<usize>>, i: Nat, j: Nat, r: Nat, m: Nat, e: Nat, s: @(r === j + 1 && r <= m && m <= i),
+    k: @(nth(ks, 0, j) === 1), l: @Last(ks, m, r), w: @Within(ks, j, m), at: @Last(ks, i + 1, e), le: @Last(ks, j, e), up: @Within(ks, j, i + 1),
+    h: @Table(ks, ns, xs, m)) -> @Table(ks, ns, xs, i + 1) {
+    let Table::All @ u = h;
+    let Last::Is @ (ej, _, _, _, _) = le;
+    Table::All @ (|n, b| across(ks, ns, n, i, j, r, m, e, usize::model(read_at(xs, n, b)), s, k, l, w, at, ej, up, u(n, b)))
+}
+logic fn table_none(ks: List<Nat>, ns: List<Nat>, xs: List<Snap<usize>>, i: Nat, m: Nat, l: @Last(ks, m, 0), at: @Last(ks, i, 0),
+    h: @Table(ks, ns, xs, m)) -> @Table(ks, ns, xs, i) {
+    let Table::All @ u = h;
+    Table::All @ (|n, b| still_none(ks, ns, n, i, m, usize::model(read_at(xs, n, b)), l, at, u(n, b)))
+}
+logic fn refit(ns: List<Nat>, n: Nat, a: Nat, b: Nat, e: @(a === b), h: @(forall |k: Nat| k < n ==> nth(ns, 0, k) < a),
+) -> @(forall |k: Nat| k < n ==> nth(ns, 0, k) < b) {
+    |k, l| { let f = h(k, l); _ }
+}
+
+// ---- the resolver ----
+
+// Write what is known of token `i`.
+fn record(out: &mut [usize], link: &mut [usize], i: usize, a: usize, l: usize, ks: List<Nat>, ns: List<Nat>)
+    needs(
+        @(i < out.len() && i < link.len()),
+        outs: @(forall |j: Nat| j < out.len() ==> j < i ==> nth(ks, 0, j) === 3 || nth(ks, 0, j) === 4 ==> Means(ks, ns, nth(ns, 0, j), j, out[j])),
+        links: @(forall |j: Nat| j < link.len() ==> j < i ==> nth(ks, 0, j) === 1 || nth(ks, 0, j) === 3 ==> Last(ks, j, link[j])),
+        told: @(nth(ks, 0, i) === 3 || nth(ks, 0, i) === 4 ==> Means(ks, ns, nth(ns, 0, i), i, a)),
+        linked: @(nth(ks, 0, i) === 1 || nth(ks, 0, i) === 3 ==> Last(ks, i, l)),
+    )
+    gives(
+        @(final!(out).len() === out.len() && final!(link).len() === link.len()),
+        @(forall |j: Nat| j < final!(out).len() ==> j < i + 1 ==> nth(ks, 0, j) === 3 || nth(ks, 0, j) === 4 ==> Means(ks, ns, nth(ns, 0, j), j, final!(out)[j])),
+        @(forall |j: Nat| j < final!(link).len() ==> j < i + 1 ==> nth(ks, 0, j) === 1 || nth(ks, 0, j) === 3 ==> Last(ks, j, final!(link)[j])),
+    )
+{
+    let more_o = put(snapshots<usize>(snap!(out)), model!(i), snap!(a), |j: Nat, r: Nat| j < i + 1 ==> nth(ks, 0, j) === 3 || nth(ks, 0, j) === 4 ==> Means(ks, ns, nth(ns, 0, j), j, r), _, |_l| told, |j, b, _d, _l| outs(j, b, _));
+    let more_l = put(snapshots<usize>(snap!(link)), model!(i), snap!(l), |j: Nat, r: Nat| j < i + 1 ==> nth(ks, 0, j) === 1 || nth(ks, 0, j) === 3 ==> Last(ks, j, r), _, |_l| linked, |j, b, _d, _l| links(j, b, _));
+    out[i] = a;
+    link[i] = l;
+}
+
+logic fn depth_flat(ks: List<Nat>, j: Nat, c: @(nth(ks, 0, j) === 3)) -> @(depth(ks, j + 1) === depth(ks, j)) {
+    let a: @(nth(ks, 0, j) !== 1) = _;
+    let n = depth_next(ks, j);
+    _
+}
+// What the last token that counts at `m` says at `i`, while its block is open.
+logic fn counts(ks: List<Nat>, i: Nat, j: Nat, r: Nat, m: Nat, e: @(r === j + 1 && m <= i), l: @Last(ks, m, r),
+    same: @(depth(ks, m) === depth(ks, i)), w: @Within(ks, m, i),
+) -> @(r <= m && (nth(ks, 0, j) === 1 || nth(ks, 0, j) === 3) && depth(ks, r) === depth(ks, i) && Within(ks, j, m) && Within(ks, r, i)
+    && (nth(ks, 0, j) === 3 ==> depth(ks, j) === depth(ks, i) && Within(ks, j, i))) {
+    let Last::Is @ (_, st, open, low, _) = l;
+    let Starts::At @ token = st;
+    let t = token(j, _);
+    let Within::All @ u = open(_);
+    let a = u(m, _);
+    let b = low(r, _);
+    let wm = within_join(ks, j, r, m, within_step(ks, j, r, _, if decide!(nth(ks, 0, j) === 1) { _ } else { _ }), open(_), _);
+    let wr = within_join(ks, r, m, i, open(_), w, _);
+    let d: @(nth(ks, 0, j) === 3 ==> depth(ks, j) === depth(ks, i) && Within(ks, j, i)) = |c| {
+        let step = depth_flat(ks, j, c);
+        let s = at_same(ks, r, j + 1, _);
+        let wj = within_join(ks, j, m, i, wm, w, _);
+        _
+    };
+    _
+}
+// The `}` at `i`: undo the declarations since its `{`.
+fn close(kinds: &[u32], names: &[u32], out: &[usize], link: &[usize], now: &mut [usize], i: usize, cur: usize, ks: List<Nat>, ns: List<Nat>) -> (r: usize)
+    needs(
+        @(i < kinds.len()),
+        @(kinds.len() === names.len() && kinds.len() === out.len() && kinds.len() === link.len()),
+        hk: @(forall |k: Nat| k < kinds.len() ==> kinds[k] === nth(ks, 0, k)),
+        hn: @(forall |k: Nat| k < names.len() ==> names[k] === nth(ns, 0, k)),
+        fit: @(forall |k: Nat| k < names.len() ==> nth(ns, 0, k) < now.len()),
+        links: @(forall |j: Nat| j < link.len() ==> j < i ==> nth(ks, 0, j) === 1 || nth(ks, 0, j) === 3 ==> Last(ks, j, link[j])),
+        outs: @(forall |j: Nat| j < out.len() ==> j < i ==> nth(ks, 0, j) === 3 || nth(ks, 0, j) === 4 ==> Means(ks, ns, nth(ns, 0, j), j, out[j])),
+        at: @Last(ks, i, cur),
+        table: @Table(ks, ns, snapshots<usize>(snap!(now)), i),
+        c: @(nth(ks, 0, i) === 2),
+    )
+    gives(
+        @(final!(now).len() === now.len()),
+        @Last(ks, i + 1, r),
+        @Table(ks, ns, snapshots<usize>(snap!(final!(now))), i + 1),
+    )
+{
+    let mut r = cur;
+    let mut m = i;
+    let count = now.len();
+    let mut le: @(m <= i) = _;
+    let mut size: @(now.len() === count) = _;
+    let mut l: @Last(ks, m, r) = at;
+    let mut same: @(depth(ks, m) === depth(ks, i)) = _;
+    let mut w: @Within(ks, m, i) = within_here(ks, i);
+    let mut tab: @Table(ks, ns, snapshots<usize>(snap!(now)), m) = table;
+    while r > 0 {
+        let j = r - 1;
+        let top = counts(ks, i, j, r, m, _, l, same, w);
+        let kj = hk(j, _);
+        let e = link[j];
+        let l1: @Last(ks, j, e) = links(j, _, _, _);
+        if kinds[j] == 1 {
+            let done: @Last(ks, i + 1, e) = matched(ks, i, j, r, e, c, _, _, l1, _, _);
+            let up = around(ks, i, j, r, c, _, _, _, _);
+            let tab1 = table_closed(ks, ns, snapshots<usize>(snap!(now)), i, j, r, m, e, _, _, l, _, done, l1, _, tab);
+            return e;
+        }
+        let x = names[j] as usize;
+        let nj = hn(j, _);
+        let fj = fit(j, _);
+        let a = out[j];
+        let own: @Means(ks, ns, nth(ns, 0, j), j, a) = outs(j, _, _, _);
+        let more = undeclare(ks, ns, snapshots<usize>(snap!(now)), j, r, m, model!(x), snap!(a), _, _, _, l, _, own, tab);
+        now[x] = a;
+        r = e;
+        m = j;
+        le = _;
+        size = _;
+        l = l1;
+        same = _;
+        w = _;
+        tab = more;
+    }
+    let l0 = at_equal(|x: Nat| Last(ks, m, x), r, 0, _, l);
+    let done = last_none(ks, i, m, c, le, l0, same, w);
+    let tab1 = table_none(ks, ns, snapshots<usize>(snap!(now)), i + 1, m, l0, done, tab);
+    0
+}
+logic fn start(ks: List<Nat>, ns: List<Nat>, xs: List<Snap<usize>>, zero: @(forall |n: Nat| forall |b: @(n < length(xs))| usize::model(read_at(xs, n, b)) === 0),
+) -> @Table(ks, ns, xs, 0) {
+    Table::All @ (|n, b| Means::Nothing @ (zero(n, b), NoneFrom::All @ (|_k, _h, _v| unreachable(_))))
+}
+
+logic fn looked_up(ks: List<Nat>, ns: List<Nat>, xs: List<Snap<usize>>, i: Nat, n: Nat, e: @(nth(ns, 0, i) === n), h: @Table(ks, ns, xs, i),
+) -> @(forall |b: @(n < length(xs))| Means(ks, ns, nth(ns, 0, i), i, usize::model(read_at(xs, n, b)))) {
+    let Table::All @ u = h;
+    |b| at_equal(|m: Nat| Means(ks, ns, m, i, usize::model(read_at(xs, n, b))), n, nth(ns, 0, i), _, u(n, b))
+}
+logic fn answers(ks: List<Nat>, ns: List<Nat>, xs: List<Snap<usize>>, i: Nat, all: @(length(xs) <= i),
+    h: @(forall |j: Nat| forall |b: @(j < length(xs))| j < i ==> nth(ks, 0, j) === 3 || nth(ks, 0, j) === 4 ==> Means(ks, ns, nth(ns, 0, j), j, usize::model(read_at(xs, j, b)))),
+) -> @(forall |j: Nat| forall |b: @(j < length(xs))| nth(ks, 0, j) === 4 ==> Means(ks, ns, nth(ns, 0, j), j, usize::model(read_at(xs, j, b)))) {
+    |j, b, k| h(j, b, _, _)
+}
+
+// For every use of a name (kind 4), `out` says what it means: 0 for a name that
+// nothing visible declares, otherwise one more than the declaration's position.
+fn resolve_all(kinds: &[u32], names: &[u32], out: &mut [usize], link: &mut [usize], now: &mut [usize], ks: List<Nat>, ns: List<Nat>)
+    needs(
+        @(kinds.len() === names.len() && kinds.len() === out.len() && kinds.len() === link.len()),
+        hk: @(forall |k: Nat| k < kinds.len() ==> kinds[k] === nth(ks, 0, k)),
+        hn: @(forall |k: Nat| k < names.len() ==> names[k] === nth(ns, 0, k)),
+        fit: @(forall |k: Nat| k < names.len() ==> nth(ns, 0, k) < now.len()),
+        zero: @(forall |n: Nat| n < now.len() ==> now[n] === 0),
+    )
+    gives(
+        @(final!(out).len() === out.len()),
+        @(forall |i: Nat| i < final!(out).len() ==> nth(ks, 0, i) === 4 ==> Means(ks, ns, nth(ns, 0, i), i, final!(out)[i])),
+    )
+{
+    let count = now.len();
+    let room = refit(ns, names.len(), now.len(), count, _, fit);
+    let mut i = 0usize;
+    let mut cur = 0usize;
+    let mut size: @(out.len() === kinds.len() && link.len() === kinds.len() && now.len() === count) = _;
+    let mut at: @Last(ks, i, cur) = last_at(ks, 0, Starts::At @ (|_j, _e| unreachable(_)));
+    let mut links: @(forall |j: Nat| j < link.len() ==> j < i ==> nth(ks, 0, j) === 1 || nth(ks, 0, j) === 3 ==> Last(ks, j, link[j])) = |_j, _b, _h, _k| unreachable(_);
+    let mut outs: @(forall |j: Nat| j < out.len() ==> j < i ==> nth(ks, 0, j) === 3 || nth(ks, 0, j) === 4 ==> Means(ks, ns, nth(ns, 0, j), j, out[j])) = |_j, _b, _h, _k| unreachable(_);
+    let mut table: @Table(ks, ns, snapshots<usize>(snap!(now)), i) = start(ks, ns, snapshots<usize>(snap!(now)), zero);
+    while i < kinds.len() {
+        let kind = kinds[i];
+        let name = names[i] as usize;
+        let ki = hk(i, _);
+        let ni = hn(i, _);
+        let fi = room(i, _);
+        let a = now[name];
+        let own = looked_up(ks, ns, snapshots<usize>(snap!(now)), i, model!(name), _, table)(_);
+        if kind == 1 {
+            let k: @(nth(ks, 0, i) === 1) = _;
+            let next = last_new(ks, i, _);
+            let tab = table_next(ks, ns, snapshots<usize>(snap!(now)), i, _, _, table);
+            record(&mut out, &mut link, i, 0, cur, ks, ns);
+            i += 1;
+            cur = i;
+            size = _;
+            links = _;
+            outs = _;
+            at = next;
+            table = tab;
+        } else if kind == 3 {
+            let k: @(nth(ks, 0, i) === 3) = _;
+            let j = i + 1;
+            let next = last_new(ks, i, _);
+            let tab = declare(ks, ns, snapshots<usize>(snap!(now)), i, model!(name), snap!(j), _, _, _, _, table);
+            record(&mut out, &mut link, i, a, cur, ks, ns);
+            now[name] = j;
+            i = j;
+            cur = j;
+            size = _;
+            links = _;
+            outs = _;
+            at = next;
+            table = tab;
+        } else if kind == 2 {
+            let k: @(nth(ks, 0, i) === 2) = _;
+            let fits = refit(ns, names.len(), count, now.len(), _, room);
+            let r = close(&kinds, &names, &out, &link, &mut now, i, cur, ks, ns);
+            record(&mut out, &mut link, i, 0, 0, ks, ns);
+            i += 1;
+            cur = r;
+            size = _;
+            links = _;
+            outs = _;
+            at = _;
+            table = _;
+        } else {
+            let a3: @(nth(ks, 0, i) !== 3) = _;
+            let next = last_same(ks, i, cur, at, _, _, _);
+            let tab = table_next(ks, ns, snapshots<usize>(snap!(now)), i, _, _, table);
+            record(&mut out, &mut link, i, a, 0, ks, ns);
+            i += 1;
+            size = _;
+            links = _;
+            outs = _;
+            at = next;
+            table = tab;
+        }
+    }
+    let done = answers(ks, ns, snapshots<usize>(snap!(out)), i, _, outs);
+}
+
+fn main() -> u32 { 0u32 }

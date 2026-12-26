@@ -1,0 +1,511 @@
+// The rules for local names, over the compiler's syntax tree. `src/scopes.rs`
+// states the same rules in Rust, in the same order, and `src/main.rs` compares
+// them with the compiler.
+//
+// The tree is an array in source order: an element is followed by everything
+// inside it, and `end` is the first index after that.
+use std::logical::Exists;
+use std::logical::{List, kept, length, modify, read_at, snapshots, written};
+use std::proof::Goal;
+
+#[derive(Logical, Copy)]
+enum Kind {
+    Ident, SelfLower, FatArrow, OtherToken,
+    // patterns
+    IdentPat, OrPat, RangePat, WitnessPat, OtherPat, FieldPat, AnyNames,
+    // expressions and statements
+    Block, LetStmt, LetExpr, IfExpr, WhileExpr, Chain, NamedCond, ParenExpr, MatchArm, MatchesExpr,
+    ForExpr, UsingExpr, UsingKey, ClosureExpr, QuantExpr, ClosureType, AnyType, TupleType, OtherNode,
+    // declarations and their parts
+    FnItem, ConstItem, StaticItem, PropItem, TypeItem, StructItem, EnumItem, UnionItem, PermItem,
+    TraitItem, ImplItem, PropCtor, ItemList, FieldList, Field, Generics, GenericParam, ConstParam,
+    Params, Param, SelfParam, ClosureParam, Ret, NamedRet, Needs, Gives, NamedItem, Attr, ReprAlign, Decreases, PermBinds,
+}
+
+// `name` numbers the names, equal for equal text. `fixed` says that a name is a
+// constant or a variant where it stands, so that a pattern matches it and does
+// not bind it: a question about the declarations outside.
+#[derive(Logical, Copy)]
+struct Tree { kind: Nat -> Kind, end: Nat -> Nat, name: Nat -> Nat, fixed: Nat -> Prop }
+
+// ---- reading the tree ----
+
+prop Child(t: Tree, p: Nat, c: Nat) {
+    First => { c === p + 1 && c < (t.end)(p) }
+    Later(b: Nat) => { Child(t, p, b) && c === (t.end)(b) && c < (t.end)(p) }
+}
+logic fn has(t: Tree, p: Nat, c: Nat, k: Kind) -> Prop { Child(t, p, c) && (t.kind)(c) === k }
+logic fn lacks(t: Tree, p: Nat, k: Kind) -> Prop { forall |c: Nat| Child(t, p, c) ==> (t.kind)(c) !== k }
+
+logic fn pattern(k: Kind) -> bool {
+    match k {
+        Kind::IdentPat => true,
+        Kind::OrPat => true,
+        Kind::RangePat => true,
+        Kind::WitnessPat => true,
+        Kind::OtherPat => true,
+        _ => false,
+    }
+}
+logic fn token(k: Kind) -> bool {
+    match k {
+        Kind::Ident => true,
+        Kind::SelfLower => true,
+        Kind::FatArrow => true,
+        Kind::OtherToken => true,
+        _ => false,
+    }
+}
+logic fn item(k: Kind) -> bool {
+    match k {
+        Kind::FnItem => true,
+        Kind::ConstItem => true,
+        Kind::StaticItem => true,
+        Kind::PropItem => true,
+        Kind::TypeItem => true,
+        Kind::StructItem => true,
+        Kind::EnumItem => true,
+        Kind::UnionItem => true,
+        Kind::PermItem => true,
+        Kind::TraitItem => true,
+        _ => false,
+    }
+}
+// has a list of generics or of parameters, visible to its end
+logic fn declares(k: Kind) -> bool {
+    match k {
+        Kind::ImplItem => true,
+        Kind::PropCtor => true,
+        _ => item(k),
+    }
+}
+logic fn closure(k: Kind) -> bool {
+    match k {
+        Kind::ClosureExpr => true,
+        Kind::QuantExpr => true,
+        Kind::ClosureType => true,
+        _ => false,
+    }
+}
+logic fn loops(k: Kind) -> bool { match k {
+        Kind::ForExpr => true,
+        Kind::UsingExpr => true,
+        _ => false } }
+logic fn tests(k: Kind) -> bool { match k {
+        Kind::IfExpr => true,
+        Kind::WhileExpr => true,
+        _ => false } }
+
+// The condition, the first block and what follows it, of `if`, `while`, `for`
+// and `using`: the children that are expressions, in order.
+logic fn expression(k: Kind) -> bool {
+    match k {
+        Kind::UsingKey => false,
+        Kind::PermBinds => false,
+        Kind::Gives => false,
+        _ => if token(k) { false } else { !pattern(k) },
+    }
+}
+prop Before(t: Tree, p: Nat, c: Nat, n: Nat) {
+    None => { Child(t, p, c) && n === 0 && forall |b: Nat| Child(t, p, b) ==> b < c ==> !(expression((t.kind)(b)) === true) }
+    One(b: Nat, m: Nat) => {
+        Child(t, p, c) && Child(t, p, b) && b < c && expression((t.kind)(b)) === true && Before(t, p, b, m) && n === m + 1
+            && forall |a: Nat| Child(t, p, a) ==> b < a && a < c ==> !(expression((t.kind)(a)) === true)
+    }
+}
+logic fn nth_part(t: Tree, p: Nat, c: Nat, n: Nat) -> Prop { expression((t.kind)(c)) === true && Before(t, p, c, n) }
+
+// ---- the names a pattern, a list of proofs or a contract binds ----
+
+prop Binds(t: Tree, p: Nat, d: Nat) {
+    Name => { (t.kind)(p) === Kind::IdentPat && has(t, p, d, Kind::Ident) && !(t.fixed)(d) }
+    // the names of the first alternative are those of all
+    Alternative(q: Nat) => {
+        (t.kind)(p) === Kind::OrPat && Child(t, p, q) && pattern((t.kind)(q)) === true
+            && (forall |b: Nat| Child(t, p, b) ==> b < q ==> !(pattern((t.kind)(b)) === true)) && Binds(t, q, d)
+    }
+    Part(q: Nat) => {
+        (t.kind)(p) !== Kind::OrPat && (t.kind)(p) !== Kind::RangePat && pattern((t.kind)(p)) === true
+            && Child(t, p, q) && pattern((t.kind)(q)) === true && Binds(t, q, d)
+    }
+    // `S { x: p }`, and `S { x }`
+    FieldPart(f: Nat, q: Nat) => { has(t, p, f, Kind::FieldPat) && Child(t, f, q) && pattern((t.kind)(q)) === true && Binds(t, q, d) }
+    Field(f: Nat) => {
+        has(t, p, f, Kind::FieldPat) && has(t, f, d, Kind::Ident)
+            && forall |q: Nat| Child(t, f, q) ==> !(pattern((t.kind)(q)) === true)
+    }
+    Proof => { (t.kind)(p) === Kind::WitnessPat && has(t, p, d, Kind::Ident) }
+    Hidden(a: Nat) => { has(t, p, a, Kind::AnyNames) && has(t, a, d, Kind::Ident) }
+}
+// `# (a, b)` and `# {k: a}`; the tree gives each name its own `NamedItem`
+prop Proves(t: Tree, p: Nat, d: Nat) {
+    Name => { (t.kind)(p) === Kind::PermBinds && has(t, p, d, Kind::Ident) }
+    Named(e: Nat) => { (t.kind)(p) === Kind::PermBinds && has(t, p, e, Kind::NamedItem) && has(t, e, d, Kind::Ident) }
+}
+logic fn binds(t: Tree, p: Nat, d: Nat) -> Prop { (pattern((t.kind)(p)) === true && Binds(t, p, d)) || Proves(t, p, d) }
+
+// `c` contains `let` links whose names hold after it: `let p = e` is one, and
+// so are the operands of `&&` and what is in parentheses.
+prop Link(t: Tree, c: Nat, l: Nat) {
+    Here => { (t.kind)(c) === Kind::LetExpr && l === c }
+    Inside(b: Nat) => {
+        ((t.kind)(c) === Kind::Chain || (t.kind)(c) === Kind::ParenExpr || (t.kind)(c) === Kind::NamedCond)
+            && Child(t, c, b) && Link(t, b, l)
+    }
+}
+
+// ---- where a name is visible ----
+
+// The name declared by the token `d` is visible from `a` up to `b`.
+prop Visible(t: Tree, d: Nat, a: Nat, b: Nat) {
+    // a declaration in a block: in the whole block
+    Nested(n: Nat, c: Nat) => {
+        (t.kind)(n) === Kind::Block && Child(t, n, c) && item((t.kind)(c)) === true && has(t, c, d, Kind::Ident) && a === n && b === (t.end)(n)
+    }
+    // `let p = e;`: after it, to the end of the block
+    Let(n: Nat, c: Nat, p: Nat) => {
+        (t.kind)(n) === Kind::Block && has(t, n, c, Kind::LetStmt) && Child(t, c, p) && binds(t, p, d) && a === (t.end)(c) && b === (t.end)(n)
+    }
+    // `h: let p = e else { .. };`
+    LetProof(n: Nat, c: Nat) => {
+        (t.kind)(n) === Kind::Block && has(t, n, c, Kind::LetStmt) && has(t, c, d, Kind::Ident) && a === (t.end)(c) && b === (t.end)(n)
+    }
+    // `if .. let p = e .. { }`: after the link, to the end of the first block
+    IfLet(n: Nat, c: Nat, l: Nat, p: Nat, then: Nat) => {
+        tests((t.kind)(n)) === true && nth_part(t, n, c, 0) && nth_part(t, n, then, 1) && Link(t, c, l) && Child(t, l, p) && binds(t, p, d)
+            && a === (t.end)(l) && b === (t.end)(then)
+    }
+    // `if h: c { } else { }`: in the first block, and in `else` if `c` has no `let`
+    IfProof(n: Nat, then: Nat) => {
+        tests((t.kind)(n)) === true && has(t, n, d, Kind::Ident) && nth_part(t, n, then, 1) && a === then && b === (t.end)(then)
+    }
+    ElseProof(n: Nat, c: Nat, other: Nat) => {
+        tests((t.kind)(n)) === true && has(t, n, d, Kind::Ident) && nth_part(t, n, c, 0) && nth_part(t, n, other, 2)
+            && (forall |l: Nat| !Link(t, c, l)) && a === other && b === (t.end)(other)
+    }
+    // `(h: c) && d`: in the later operands. `Chain` holds all the operands of
+    // one operator, however they associate.
+    Operand(n: Nat, c: Nat) => {
+        (t.kind)(n) === Kind::Chain && has(t, n, c, Kind::NamedCond) && has(t, c, d, Kind::Ident) && a === (t.end)(c) && b === (t.end)(n)
+    }
+    // `h: p if g => e`: `p`'s names in `g` and `e`, `h` in `e`
+    Arm(n: Nat, p: Nat) => { (t.kind)(n) === Kind::MatchArm && Child(t, n, p) && binds(t, p, d) && a === (t.end)(p) && b === (t.end)(n) }
+    ArmProof(n: Nat, arrow: Nat) => {
+        (t.kind)(n) === Kind::MatchArm && has(t, n, d, Kind::Ident) && has(t, n, arrow, Kind::FatArrow) && a === arrow && b === (t.end)(n)
+    }
+    // `matches!(e, p if g)`: in `g`
+    Matches(n: Nat, p: Nat) => { (t.kind)(n) === Kind::MatchesExpr && Child(t, n, p) && binds(t, p, d) && a === (t.end)(p) && b === (t.end)(n) }
+    // `for p in e { } else { }`: in the blocks
+    Loop(n: Nat, p: Nat, body: Nat) => {
+        loops((t.kind)(n)) === true && Child(t, n, p) && binds(t, p, d) && nth_part(t, n, body, 1) && a === body && b === (t.end)(n)
+    }
+    Key(n: Nat, k: Nat, p: Nat, body: Nat) => {
+        loops((t.kind)(n)) === true && has(t, n, k, Kind::UsingKey) && Child(t, k, p) && binds(t, p, d) && nth_part(t, n, body, 1)
+            && a === body && b === (t.end)(n)
+    }
+    // a parameter: after itself, to the end of what it is a parameter of
+    Parameter(n: Nat, ps: Nat, p: Nat) => {
+        (declares((t.kind)(n)) === true || closure((t.kind)(n)) === true)
+            && has(t, n, ps, Kind::Params) && Child(t, ps, p) && param(t, p, d) && a === (t.end)(p) && b === (t.end)(n)
+    }
+    // `forall |x: T| p` has no list around its parameters, nor has a tuple type
+    Bare(n: Nat, p: Nat) => {
+        (closure((t.kind)(n)) === true || (t.kind)(n) === Kind::TupleType) && Child(t, n, p) && param(t, p, d) && a === (t.end)(p) && b === (t.end)(n)
+    }
+    // `#[decreases(e)]` stands before the parameters it is about
+    Measure(n: Nat, ps: Nat, p: Nat, m: Nat) => {
+        (t.kind)(n) === Kind::FnItem && has(t, n, ps, Kind::Params) && Child(t, ps, p) && param(t, p, d) && has(t, n, m, Kind::Decreases)
+            && a === m && b === (t.end)(m)
+    }
+    // generics, and the hidden types of `Any<|S: B| -> T>`: also in the
+    // bounds before them
+    Generic(n: Nat, g: Nat, p: Nat) => {
+        declares((t.kind)(n)) === true && has(t, n, g, Kind::Generics) && (has(t, g, p, Kind::GenericParam) || has(t, g, p, Kind::ConstParam))
+            && has(t, p, d, Kind::Ident) && a === g && b === (t.end)(n)
+    }
+    // #[repr(align(e))] can read the struct's const parameters.
+    Alignment(n: Nat, g: Nat, p: Nat, attr: Nat) => {
+        (t.kind)(n) === Kind::StructItem && has(t, n, g, Kind::Generics) && has(t, g, p, Kind::ConstParam)
+            && has(t, p, d, Kind::Ident) && has(t, n, attr, Kind::Attr) && has(t, attr, a, Kind::ReprAlign) && b === (t.end)(a)
+    }
+    HiddenType(n: Nat, p: Nat) => { (t.kind)(n) === Kind::AnyType && has(t, n, p, Kind::Param) && has(t, p, d, Kind::Ident) && a === n && b === (t.end)(n) }
+    // a named result: in the types of the later ones, and in `gives`
+    LaterResult(n: Nat, r: Nat, l: Nat, p: Nat) => {
+        (t.kind)(n) === Kind::FnItem && has(t, n, r, Kind::Ret) && has(t, r, l, Kind::NamedRet) && Child(t, l, p) && param(t, p, d)
+            && a === (t.end)(p) && b === (t.end)(l)
+    }
+    Given(n: Nat, r: Nat, l: Nat, p: Nat, g: Nat) => {
+        (t.kind)(n) === Kind::FnItem && has(t, n, r, Kind::Ret) && has(t, r, l, Kind::NamedRet) && Child(t, l, p) && param(t, p, d)
+            && has(t, n, g, Kind::Gives) && a === g && b === (t.end)(g)
+    }
+    // `needs(h: @p)`: after it, to the end of the function
+    Needed(n: Nat, c: Nat, i: Nat) => {
+        (t.kind)(n) === Kind::FnItem && has(t, n, c, Kind::Needs) && has(t, c, i, Kind::NamedItem) && has(t, i, d, Kind::Ident)
+            && a === (t.end)(i) && b === (t.end)(n)
+    }
+    // `gives(h: @p)`: after it, in `gives`
+    Promised(n: Nat, c: Nat, i: Nat) => {
+        (t.kind)(n) === Kind::FnItem && has(t, n, c, Kind::Gives) && has(t, c, i, Kind::NamedItem) && has(t, i, d, Kind::Ident)
+            && a === (t.end)(i) && b === (t.end)(c)
+    }
+    // a field: in the types of the later ones
+    LaterField(n: Nat, l: Nat, f: Nat) => {
+        (t.kind)(n) === Kind::StructItem && has(t, n, l, Kind::FieldList) && has(t, l, f, Kind::Field) && has(t, f, d, Kind::Ident)
+            && a === (t.end)(f) && b === (t.end)(n)
+    }
+    // a type or constant of a trait or an `impl`: among all its members
+    Associated(n: Nat, l: Nat, m: Nat) => {
+        ((t.kind)(n) === Kind::TraitItem || (t.kind)(n) === Kind::ImplItem) && has(t, n, l, Kind::ItemList)
+            && (has(t, l, m, Kind::TypeItem) || has(t, l, m, Kind::ConstItem)) && has(t, m, d, Kind::Ident) && a === l && b === (t.end)(l)
+    }
+}
+// `x: T`, `self`, and a closure's pattern
+logic fn param(t: Tree, p: Nat, d: Nat) -> Prop {
+    ((t.kind)(p) === Kind::Param && has(t, p, d, Kind::Ident)) || ((t.kind)(p) === Kind::SelfParam && has(t, p, d, Kind::SelfLower))
+        || ((t.kind)(p) === Kind::ClosureParam && Exists<Nat>(|q: Nat| Child(t, p, q) && binds(t, q, d)))
+}
+
+// ---- what a use means ----
+
+// The declaration at `d` is one the use at `u` could mean. `fits(d, u)`: both
+// are types or both are values, which can depend on declarations outside.
+logic fn candidate(t: Tree, fits: Nat -> Nat -> Prop, u: Nat, d: Nat, a: Nat) -> Prop {
+    (t.name)(d) === (t.name)(u) && fits(d, u) && Exists<Nat>(|b: Nat| Visible(t, d, a, b) && a <= u && u < b)
+}
+// The candidate whose stretch starts last, or something outside if there is none.
+logic fn means(t: Tree, fits: Nat -> Nat -> Prop, u: Nat, r: Option<Nat>) -> Prop {
+    match r {
+        None => forall |d: Nat| forall |a: Nat| !candidate(t, fits, u, d, a),
+        Some(d) => Exists<Nat>(|a: Nat| candidate(t, fits, u, d, a)
+            && forall |e: Nat| forall |s: Nat| candidate(t, fits, u, e, s) ==> s <= a),
+    }
+}
+
+// ---- lookup over a collected body ----
+//
+// One row per visibility interval and applicable lookup key (interned name
+// and namespace). A use is identified by its tree position u. Rows are
+// sorted by start, with no ordering requirement on their ends.
+#[derive(Logical, Copy)]
+struct Index {
+    tree: Tree, fits: Nat -> Nat -> Prop,
+    decl: Nat -> Nat, start: Nat -> Nat, stop: Nat -> Nat,
+    key: Nat -> Nat, query: Nat -> Nat,
+}
+
+// Obligations of the collector. It must supply every applicable stretch,
+// including shadowed ones. Nothing here specifies a winning declaration.
+prop Covers(x: Index, n: Nat, u: Nat, d: Nat, a: Nat, b: Nat) {
+    At(k: Nat) => {
+        k < n && (x.decl)(k) === d && (x.start)(k) === a && (x.stop)(k) === b && (x.key)(k) === (x.query)(u)
+    }
+}
+prop Collected(x: Index, n: Nat, u: Nat) {
+    All => {
+        (forall |k: Nat| k < n ==> Visible(x.tree, (x.decl)(k), (x.start)(k), (x.stop)(k)))
+        && (forall |k: Nat| k < n ==> (x.key)(k) === (x.query)(u) ==>
+            (x.tree.name)((x.decl)(k)) === (x.tree.name)(u) && (x.fits)((x.decl)(k), u))
+        && (forall |d: Nat| forall |a: Nat| forall |b: Nat| Visible(x.tree, d, a, b) ==>
+            (x.tree.name)(d) === (x.tree.name)(u) ==> (x.fits)(d, u) ==> Covers(x, n, u, d, a, b))
+        && (forall |i: Nat| forall |j: Nat| i <= j && j < n ==> (x.start)(i) <= (x.start)(j))
+    }
+}
+
+logic fn hit(x: Index, u: Nat, k: Nat) -> Prop {
+    (x.key)(k) === (x.query)(u) && (x.start)(k) <= u && u < (x.stop)(k)
+}
+// No candidate has been skipped by the backwards scan.
+prop Remaining(x: Index, u: Nat, p: Nat) {
+    All => { forall |d: Nat| forall |a: Nat| candidate(x.tree, x.fits, u, d, a) ==>
+        exists |k: Nat| k < p && (x.start)(k) === a && hit(x, u, k) }
+}
+logic fn initial(x: Index, n: Nat, u: Nat, c: @Collected(x, n, u)) -> @Remaining(x, u, n) {
+    let Collected::All @ (_, _, cover, _) = c;
+    Remaining::All @ (|d, a, _h| {
+        let span: @(exists |b: Nat| Visible(x.tree, d, a, b) && a <= u && u < b) =
+            prove!(_) by |g: Goal| g.search(names!(candidate));
+        let Exists::Witness(b) @ evidence = span;
+        let same: @((x.tree.name)(d) === (x.tree.name)(u)) = prove!(_) by |g: Goal| g.search(names!(candidate));
+        let fit: @((x.fits)(d, u)) = prove!(_) by |g: Goal| g.search(names!(candidate));
+        let Covers::At(k) @ (bound, _, start, stop, key) = cover(d, a, b, _, same, fit);
+        let yes: @(hit(x, u, k)) = prove!(_) by |g: Goal| g.search(names!(hit));
+        Exists::Witness(k) @ _
+    })
+}
+logic fn skip(x: Index, u: Nat, p: Nat, r: @Remaining(x, u, p + 1), miss: @(!hit(x, u, p))) -> @Remaining(x, u, p) {
+    let Remaining::All @ all = r;
+    Remaining::All @ (|d, a, h| {
+        let Exists::Witness(k) @ evidence = all(d, a, h);
+        if decide!(k === p) {
+            let bad = at_equal(|j: Nat| hit(x, u, j), k, p, _, _);
+            unreachable(miss(bad))
+        } else {
+            Exists::Witness(k) @ _
+        }
+    })
+}
+
+// Zero means outside this body. A local answer is one plus its token index.
+logic fn answer(x: Index, u: Nat, r: Nat) -> Prop {
+    (r === 0 ==> means(x.tree, x.fits, u, None))
+        && forall |d: Nat| r === d + 1 ==> means(x.tree, x.fits, u, Some(d))
+}
+logic fn outside(x: Index, u: Nat, r: @Remaining(x, u, 0)) -> @(answer(x, u, 0)) {
+    let Remaining::All @ all = r;
+    let absent: @(forall |d: Nat| forall |a: Nat| !candidate(x.tree, x.fits, u, d, a)) = |d, a, h| {
+        let Exists::Witness(_k) @ evidence = all(d, a, h);
+        unreachable(_)
+    };
+    prove!(_) by |g: Goal| g.search(names!(answer, means))
+}
+logic fn found(x: Index, n: Nat, u: Nat, p: Nat, c: @Collected(x, n, u), bound: @(p < n),
+    r: @Remaining(x, u, p + 1), yes: @(hit(x, u, p))) -> @(answer(x, u, (x.decl)(p) + 1)) {
+    let Collected::All @ (visible, matches_key, _, sorted) = c;
+    let Remaining::All @ all = r;
+    let v = visible(p, bound);
+    let key: @((x.key)(p) === (x.query)(u)) = prove!(_) by |g: Goal| g.search(names!(hit));
+    let pair = matches_key(p, bound, key);
+    let range: @((x.start)(p) <= u && u < (x.stop)(p)) = prove!(_) by |g: Goal| g.search(names!(hit));
+    let span: @(exists |b: Nat| Visible(x.tree, (x.decl)(p), (x.start)(p), b) && (x.start)(p) <= u && u < b) =
+        Exists::Witness((x.stop)(p)) @ _;
+    let here: @(candidate(x.tree, x.fits, u, (x.decl)(p), (x.start)(p))) =
+        prove!(_) by |g: Goal| g.search(names!(candidate));
+    let upper: @(forall |e: Nat| forall |s: Nat| candidate(x.tree, x.fits, u, e, s) ==> s <= (x.start)(p)) = |e, s, h| {
+        let Exists::Witness(k) @ evidence = all(e, s, h);
+        let le = sorted(k, p, _);
+        _
+    };
+    let win: @(exists |a: Nat| candidate(x.tree, x.fits, u, (x.decl)(p), a)
+        && forall |e: Nat| forall |s: Nat| candidate(x.tree, x.fits, u, e, s) ==> s <= a) =
+        Exists::Witness((x.start)(p)) @ _;
+    let right: @(means(x.tree, x.fits, u, Some((x.decl)(p)))) = prove!(_) by |g: Goal| g.search(names!(means));
+    let stored: @(forall |d: Nat| (x.decl)(p) + 1 === d + 1 ==> means(x.tree, x.fits, u, Some(d))) = |d, _eq| {
+        let same: @((x.decl)(p) === d) = _;
+        at_equal(|j: Nat| means(x.tree, x.fits, u, Some(j)), (x.decl)(p), d, _, right)
+    };
+    prove!(_) by |g: Goal| g.search(names!(answer))
+}
+
+fn accepts(key: usize, wanted: usize, start: usize, stop: usize, u: usize) -> (r: bool)
+    gives(
+        @(r === true ==> key === wanted && start <= u && u < stop),
+        @(r === false ==> !(key === wanted && start <= u && u < stop)),
+    )
+{
+    if key != wanted { false } else if start > u { false } else { u < stop }
+}
+
+fn lookup(decls: &[usize], starts: &[usize], stops: &[usize], keys: &[usize], u: usize, key: usize, x: Index) -> (r: usize)
+    needs(
+        @(starts.len() === decls.len()), @(stops.len() === decls.len()), @(keys.len() === decls.len()),
+        ds: @(forall |k: Nat| k < decls.len() ==> decls[k] === (x.decl)(k) && decls[k] < usize::MAX),
+        ss: @(forall |k: Nat| k < starts.len() ==> starts[k] === (x.start)(k)),
+        es: @(forall |k: Nat| k < stops.len() ==> stops[k] === (x.stop)(k)),
+        ks: @(forall |k: Nat| k < keys.len() ==> keys[k] === (x.key)(k)),
+        @(key === (x.query)(u)), c: @Collected(x, decls.len(), u),
+    )
+    gives(@(answer(x, u, r)))
+{
+    let mut p = decls.len();
+    let mut bound: @(p <= decls.len()) = _;
+    let mut rest: @Remaining(x, u, p) = initial(x, decls.len(), u, c);
+    while p > 0 {
+        let k = p - 1;
+        let sk = ss(k, _);
+        let ek = es(k, _);
+        let kk = ks(k, _);
+        let prev: @Remaining(x, u, k + 1) = prove!(_) by |g: Goal| g.search(names!());
+        if accepts(keys[k], key, starts[k], stops[k], u) {
+            let dk = ds(k, _);
+            let yes: @(hit(x, u, k)) = prove!(_) by |g: Goal| g.search(names!(hit));
+            let win = found(x, decls.len(), u, k, c, _, prev, yes);
+            let result: @(answer(x, u, decls[k] + 1)) = prove!(_) by |g: Goal| g.search(names!());
+            return decls[k] + 1;
+        }
+        let miss: @(!hit(x, u, k)) = prove!(_) by |g: Goal| g.search(names!(hit));
+        let next = skip(x, u, k, prev, miss);
+        p = k;
+        bound = _;
+        rest = next;
+    }
+    let end: @Remaining(x, u, 0) = prove!(_) by |g: Goal| g.search(names!());
+    let none = outside(x, u, end);
+    0
+}
+
+logic fn at_equal(p: Nat -> Prop, i: Nat, k: Nat, e: @(k === i), h: @(p(i))) -> @(p(k)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+logic fn all_below(i: Nat, n: Nat, p: Nat -> Prop, e: @(n <= i), h: @(forall |j: Nat| j < i ==> p(j))) -> @(forall |j: Nat| j < n ==> p(j)) {
+    |j, _l| h(j, _)
+}
+// Writing one element more keeps what holds of all the earlier ones. Nothing
+// here is about resolving names: it belongs in std.
+logic fn extend<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, i: Nat, x: T, f: T -> M, good: Nat -> M -> Prop,
+    hi: @(i < length(xs)), new: @(good(i, f(x))),
+    before: @(forall |j: Nat| j < i ==> forall |b: @(j < length(xs))| good(j, f(read_at(xs, j, b)))),
+) -> @(forall |k: Nat| k < i + 1 ==> forall |c: @(k < length(modify(xs, i, |_t: T| x)))| good(k, f(read_at(modify(xs, i, |_t: T| x), k, c)))) {
+    let here: @(forall |c: @(i < length(modify(xs, i, |_t: T| x)))| good(i, f(read_at(modify(xs, i, |_t: T| x), i, c)))) = |c| {
+        let e: @(read_at(modify(xs, i, |_t: T| x), i, c) === x) = written(xs, i, |_t: T| x)(hi, c);
+        prove!(_) by |g: Goal| g.substitute().check()
+    };
+    |k, _le| if decide!(k === i) {
+        at_equal(|n: Nat| forall |c: @(n < length(modify(xs, i, |_t: T| x)))| good(n, f(read_at(modify(xs, i, |_t: T| x), n, c))), i, k, _, here)
+    } else {
+        |c| {
+            let lt: @(k < i) = _;
+            let b: @(k < length(xs)) = _;
+            let e: @(read_at(modify(xs, i, |_t: T| x), k, c) === read_at(xs, k, b)) = kept(xs, i, |_t: T| x, k)(_, b, c);
+            let p = before(k, lt, b);
+            prove!(_) by |g: Goal| g.substitute().check()
+        }
+    }
+}
+
+// The caller supplies the positions of the uses in this body, in any order.
+// Output slot i answers uses[i], even when that use has no local declaration.
+fn resolve_all(decls: &[usize], starts: &[usize], stops: &[usize], keys: &[usize],
+    uses: &[usize], queries: &[usize], out: &mut [usize], x: Index, pos: Nat -> Nat)
+    needs(
+        @(starts.len() === decls.len()), @(stops.len() === decls.len()), @(keys.len() === decls.len()),
+        @(forall |k: Nat| k < decls.len() ==> decls[k] === (x.decl)(k) && decls[k] < usize::MAX),
+        @(forall |k: Nat| k < starts.len() ==> starts[k] === (x.start)(k)),
+        @(forall |k: Nat| k < stops.len() ==> stops[k] === (x.stop)(k)),
+        @(forall |k: Nat| k < keys.len() ==> keys[k] === (x.key)(k)),
+        @(uses.len() === queries.len()), @(out.len() === uses.len()),
+        us: @(forall |i: Nat| i < uses.len() ==> uses[i] === pos(i)),
+        qs: @(forall |i: Nat| i < queries.len() ==> queries[i] === (x.query)(pos(i))),
+        cs: @(forall |i: Nat| i < uses.len() ==> Collected(x, decls.len(), pos(i))),
+    )
+    gives(
+        @(final!(out).len() === uses.len()),
+        @(forall |i: Nat| i < uses.len() ==> i < final!(out).len() ==> answer(x, pos(i), final!(out)[i])),
+    )
+{
+    let mut i = 0usize;
+    let mut same: @(out.len() === uses.len()) = _;
+    let mut done: @(forall |j: Nat| j < i ==> j < out.len() ==> answer(x, pos(j), out[j])) = |_j, _h| unreachable(_);
+    while i < uses.len() {
+        let ui = us(i, _);
+        let qi = qs(i, _);
+        let ci = cs(i, _);
+        let c: @Collected(x, decls.len(), uses[i]) = prove!(_) by |g: Goal| g.search(names!());
+        let key: @(queries[i] === (x.query)(uses[i])) = prove!(_) by |g: Goal| g.search(names!());
+        let a = lookup(&decls, &starts, &stops, &keys, uses[i], queries[i], x);
+        let here: @(answer(x, pos(i), a)) = prove!(_) by |g: Goal| g.search(names!());
+        let old: List<Snap<usize>> = snapshots<usize>(snap!(out));
+        let hi: @(i < out.len()) = _;
+        let value: Snap<usize> = snap!(a);
+        out[i] = a;
+        let more: @(forall |j: Nat| j < i + 1 ==> j < out.len() ==> answer(x, pos(j), out[j])) =
+            extend(old, model!(i), value, |v: Snap<usize>| usize::model(v), |j: Nat, r: Nat| answer(x, pos(j), r), hi, here, done);
+        i += 1;
+        same = _;
+        done = more;
+    }
+    let end: @(uses.len() <= i) = _;
+    let all: @(forall |j: Nat| j < uses.len() ==> j < out.len() ==> answer(x, pos(j), out[j])) =
+        all_below(i, uses.len(), |j: Nat| j < out.len() ==> answer(x, pos(j), out[j]), end, done);
+}
+
+fn main() -> i32 { 0i32 }

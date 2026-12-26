@@ -1,0 +1,89 @@
+use std::logical::{modify, modified_length, written, kept};
+use std::marker::{Logical, Copy};
+use std::proof::Goal;
+use std::logical::{List, length, read_at, snapshots, trans, congr, Model};
+use std::ascii::lowercase;
+
+trait Case {
+    logic fn of(b: Nat) -> Nat;
+
+    fn apply(b: u8) -> (r: u8) gives(@(r === Self::of(b)));
+}
+
+fn recase<C: Case>(s: &mut [u8])
+    gives(
+        @(final!(s).len() === s.len()),
+        @(forall |j: Nat| j < s.len() ==> j < final!(s).len() ==> final!(s)[j] === C::of(s[j])),
+    )
+{
+    let n = s.len();
+    let orig: List<Snap<u8>> = snapshots<u8>(snap!(s));
+    let mut i = 0usize;
+    let mut size: @(s.len() === n) = _;
+    let mut done: @(
+        forall |j: Nat|
+            j < s.len()
+                ==> j < i
+                    ==> forall |c: @(j < length(orig))|
+                        s[j] === C::of(u8::model(read_at(orig, j, c)))
+    ) =
+        |_j, _b, _h, _c| unreachable(_);
+    let mut rest: @(
+        forall |j: Nat|
+            j < s.len()
+                ==> i <= j
+                    ==> forall |c: @(j < length(orig))| s[j] === u8::model(read_at(orig, j, c))
+    ) =
+        |_j, _b, _h, _c| _;
+    while i < n {
+        let b = s[i];
+        let r = C::apply(b);
+        let k = model!(i);
+        let xs = snapshots<u8>(snap!(s));
+        let _len: @(length(xs) === s.len()) = _;
+        s[i] = r;
+        size = _;
+        i += 1;
+        done = |j, b, _h, _c| {
+            let _at = modified_at(xs, k, snap!(r), j, b, _);
+            prove!(_) by |g: Goal| g.search(names!())
+        };
+        rest = |j, b, _h, _c| {
+            let _at = modified_at(xs, k, snap!(r), j, b, _);
+            prove!(_) by |g: Goal| g.search(names!())
+        };
+    }
+    let _all: @(
+        forall |j: Nat|
+            forall |c: @(j < length(orig))|
+                j < s.len() ==> s[j] === C::of(u8::model(read_at(orig, j, c)))
+    ) =
+        |j, c, b| done(j, b, _, c);
+}
+
+fn main() -> i32 {
+    0
+}
+
+// What a list has at `j` after a write of `x` at `i`: `x` if `j` is `i`, and
+// what it had before if not.
+logic fn modified_at<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    x: T,
+    j: Nat,
+    a: @(j < length(modify(xs, i, |_old: T| x))),
+    b: @(j < length(xs)),
+) -> @(
+    read_at(modify(xs, i, |_old: T| x), j, a)
+        === if decide!(j === i) {
+            x
+        } else {
+            read_at(xs, j, b)
+        }
+) {
+    let apart = kept(xs, i, |_old: T| x, j);
+    let _len = modified_length(xs, i, |_old: T| x);
+    let _here = written(xs, i, |_old: T| x);
+    prove!(_) by |g: Goal| g.search(names!())
+}

@@ -1,0 +1,69 @@
+use std::logical::{modify, modified_length, written, kept};
+use std::marker::Logical;
+use std::proof::Goal;
+use std::logical::{List, length, read_at, snapshots};
+use std::marker::Copy;
+use std::logical::{Model, congr};
+
+fn copy_from<T: Copy + Model>(s: &mut [T], src: &[T])
+    needs(@(s.len() === src.len()))
+    gives(
+        @(final!(s).len() === s.len()),
+        @(forall |j: Nat| j < src.len() ==> final!(s)[j] === src[j]),
+    )
+{
+    let n = s.len();
+    let mut i = 0usize;
+    let mut size: @(s.len() === n) = _;
+    let mut filled: @(forall |j: Nat| j < s.len() ==> j < i ==> j < src.len() ==> s[j] === src[j]) =
+        |_j, _b, _h, _c| unreachable(_);
+    while i < n {
+        let si: @(i < src.len()) = _;
+        let v = src[i];
+        let k = model!(i);
+        let xs = snapshots<T>(snap!(s));
+        let _len: @(length(xs) === s.len()) = _;
+        s[i] = v;
+        size = _;
+        i += 1;
+        filled = |j, b, _h, _c| {
+            let _at = modified_at(xs, k, snap!(v), j, b, _);
+            prove!(_) by |g: Goal| g.search(names!())
+        };
+    }
+    let _all: @(forall |j: Nat| j < src.len() ==> s[j] === src[j]) = |j, b| filled(j, _, _, b);
+}
+
+fn main() -> i32 {
+    let mut a = [0u32; 4];
+    let b = [1u32, 2u32, 3u32, 4u32];
+    copy_from(&mut a[..], &b[..]);
+    if a[3] == 4 {
+        0
+    } else {
+        1
+    }
+}
+
+// What a list has at `j` after a write of `x` at `i`: `x` if `j` is `i`, and
+// what it had before if not.
+logic fn modified_at<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    x: T,
+    j: Nat,
+    a: @(j < length(modify(xs, i, |_old: T| x))),
+    b: @(j < length(xs)),
+) -> @(
+    read_at(modify(xs, i, |_old: T| x), j, a)
+        === if decide!(j === i) {
+            x
+        } else {
+            read_at(xs, j, b)
+        }
+) {
+    let apart = kept(xs, i, |_old: T| x, j);
+    let _len = modified_length(xs, i, |_old: T| x);
+    let _here = written(xs, i, |_old: T| x);
+    prove!(_) by |g: Goal| g.search(names!())
+}
