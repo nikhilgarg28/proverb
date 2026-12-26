@@ -1,0 +1,51 @@
+exit: 1
+error[P0200]: expected `u32`, found `bool`
+ --> src/main.prvb:5:34
+  |
+5 |     let _a = work::apply([k] |x| x == k);
+  |                          -------------- the function returns `u32`
+  |                                  ^^^^^^ this is `bool`
+
+error[P0201]: `apply` takes 1 argument, and 2 are given
+ --> src/main.prvb:6:25
+  |
+6 |     let _b = work::apply([&k] |x| x.wrapping_add(k), k);
+  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 2 given
+ ::: src/work.prvb:2:8
+  |
+2 | pub fn apply(f: |u32| -> u32) -> u32 {
+  |        ----- declared here
+
+error[P0200]: expected `bool`, found `u32`
+ --> src/main.prvb:7:20
+  |
+7 |     let _c: bool = work::apply(5u32);
+  |             ---- annotated as `bool`
+  |                    ^^^^^^^^^^^^^^^^^ this is `u32`
+
+warning[W0003]: `wrong` is never used
+ --> src/work.prvb:3:9
+  |
+3 |     let wrong: bool = f(1u32);
+  |         ^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+3 |     let _wrong: bool = f(1u32);
+
+error[P0200]: expected `bool`, found `u32`
+ --> src/work.prvb:3:23
+  |
+3 |     let wrong: bool = f(1u32);
+  |                ---- annotated as `bool`
+  |                       ^^^^^^^ this is `u32`
+
+error[P0200]: expected `u32`, found `bool`
+ --> src/work.prvb:4:7
+  |
+2 | pub fn apply(f: |u32| -> u32) -> u32 {
+  |                 ------------ the parameter is `u32`
+...
+4 |     f(true)
+  |       ^^^^ this is `bool`
+
+1 warning

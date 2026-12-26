@@ -1,0 +1,14 @@
+{
+  "question": "Does a machine of a simulation start again as a new process would?",
+  "spec": [
+    "sim.repeat",
+    "sim.world"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sim;\nuse std::sync::{Atomic, Relaxed};\nuse std::test::TestResult;\nuse std::time::{sleep, Duration};\n\nstatic STARTS: Atomic<u32> = 0;\n\nfn boot() needs(&mut Suspend, &Globals, &Clock, &Abort) {\n    assert!(STARTS.fetch_add(1, Relaxed) == 0);           // so at each start, on each of the two machines\n    let _ = sleep(Duration::secs(1));\n}\n\n#[test]\nfn starts_afresh() -> TestResult needs(&mut Suspend, &Globals, &Abort) {\n    sim::check(100, |world| needs(&mut Suspend, &Globals, &Clock, &Abort) {\n        let a = world.machine(\"a\", || needs(&mut Suspend, &Globals, &Clock, &Abort) { boot() });\n        let _ = world.machine(\"b\", || needs(&mut Suspend, &Globals, &Clock, &Abort) { boot() });\n        a.restart();\n        sim::expect(sleep(Duration::secs(2)).is_ok())\n    })\n}\n"
+  }
+}

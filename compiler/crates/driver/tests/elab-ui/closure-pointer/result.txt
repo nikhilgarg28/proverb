@@ -1,0 +1,41 @@
+exit: 1
+error[P0200]: expected `u32`, found `bool`
+ --> src/main.prvb:4:26
+  |
+4 |     let _a = call(|x, _| x == x);
+  |                   ------------- the function returns `u32`
+  |                          ^^^^^^ this is `bool`
+
+error[P0200]: expected `fn(u32, u32) -> u32`, found `fn(u32, bool) -> u32`
+ --> src/main.prvb:5:19
+  |
+1 | fn call(f: fn(u32, u32) -> u32) -> u32 { f(1u32, 2u32) }
+  |            ------------------- the parameter `f` is `fn(u32, u32) -> u32`
+...
+5 |     let _b = call(|x: u32, y: bool| -> u32 { x });
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this is `fn(u32, bool) -> u32`
+
+warning[W0002]: the parameter `y` is never used
+ --> src/main.prvb:5:28
+  |
+5 |     let _b = call(|x: u32, y: bool| -> u32 { x });
+  |                            ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+5 |     let _b = call(|x: u32, _y: bool| -> u32 { x });
+
+error[P0200]: expected `u32`, found `char`
+ --> src/main.prvb:7:26
+  |
+7 |         let wrong: u32 = 'c';
+  |                    --- annotated as `u32`
+  |                          ^^^ this is `char`
+
+error[P0200]: expected `bool`, found `u32`
+  --> src/main.prvb:10:20
+   |
+10 |     let _d: bool = 5u32;
+   |             ---- annotated as `bool`
+   |                    ^^^^ this is `u32`
+
+1 warning

@@ -1,0 +1,15 @@
+{
+  "question": "Does dropping a value of an unmarked type parameter need nothing, on its own and inside a container?",
+  "spec": [
+    "mem.containers.drop",
+    "perm.tuple.parts",
+    "values.drop.discard"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::Malloc;\n\npub fn forget<T>(x: T) {}\npub fn none<T>(o: Option<T>) {}\npub fn all<T>(v: Vec<T, Malloc>) needs(&mut Malloc) {}\n"
+  }
+}

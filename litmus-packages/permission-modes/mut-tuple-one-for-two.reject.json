@@ -1,0 +1,17 @@
+{
+  "question": "May one permission serve two components of a mutable tuple?",
+  "spec": [
+    "perm.tuple.parts"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\nfn twice() needs(&mut (Journal, Journal)) {}\npub fn client() needs(&mut Journal) { twice(); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "needs two permissions of type `Journal`"
+  }
+}

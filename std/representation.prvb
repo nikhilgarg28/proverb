@@ -26,13 +26,13 @@ logic fn transport<R: ?Discard, U: ?Discard + Decode<R>>(
     e: @(y === x),
     h: @(U::accepts(x)),
 ) -> @(U::accepts(y)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn chain<R: ?Discard>(x: Snap<R>, y: Snap<R>, z: Snap<R>, e: @(x === y), f: @(y === z)) -> @(
     x === z
 ) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The caller chooses R and proves that the destination accepts the

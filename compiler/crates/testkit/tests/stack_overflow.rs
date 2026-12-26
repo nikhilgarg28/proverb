@@ -77,7 +77,8 @@ fn program(bytes: u64) -> Program {
                 &locals,
                 statements,
             ),
-        ],
+        ]
+        .into(),
         ..Program::default()
     }
 }

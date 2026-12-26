@@ -1,0 +1,13 @@
+{
+  "question": "May one call use two parts of one side of a `Merged`?",
+  "spec": [
+    "perm.merged"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\nfn both() needs(&mut Journal, &mut Cache) {}\npub fn each() needs(&mut Merged<(Journal, Cache), Journal>) { both(); }\n"
+  }
+}
