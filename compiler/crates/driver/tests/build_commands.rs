@@ -11761,6 +11761,179 @@ fn a_test_calls_the_c_functions_that_a_build_calls() {
     assert!(text(&out).contains("error[P0909]"), "{}", text(&out));
 }
 
+/// Build `lib<name>.a`, whose one function `host_level` returns `level`,
+/// in `native/` below the workspace.
+fn native_library(w: &Workspace, name: &str, level: u32) {
+    fs::create_dir_all(w.0.join("native")).unwrap();
+    w.write(
+        "native/level.c",
+        format!("#include <stdint.h>\nuint32_t host_level(void) {{ return {level}u; }}\n"),
+    );
+    let run = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        success(
+            command
+                .current_dir(w.0.join("native"))
+                .args(args)
+                .output()
+                .unwrap(),
+        );
+    };
+    let archive = format!("lib{name}.a");
+    let _ = fs::remove_file(w.0.join("native").join(&archive));
+    run("cc", &["-c", "level.c", "-o", "level.o"]);
+    run("ar", &["rcs", &archive, "level.o"]);
+}
+
+/// A program and the package `level` it depends on, which imports a
+/// function of the C library that its manifest names.
+fn native_workspace(app: &str, level: &str) -> Workspace {
+    let w = Workspace::new();
+    for package in ["app", "level"] {
+        fs::create_dir_all(w.0.join(package).join("src")).unwrap();
+    }
+    w.write(
+        "app/Proverb.toml",
+        format!(
+            "[package]\nname = \"app\"\n[dependencies]\n\
+             level = {{ path = \"../level\", trusted = \"*\" }}\n{app}"
+        ),
+    );
+    w.write(
+        "level/Proverb.toml",
+        format!("[package]\nname = \"level\"\nversion = \"1.0.0\"\n{level}"),
+    );
+    w.write("app/src/main.prvb", "fn main() -> u32 { level::get() }\n");
+    w.write(
+        "level/src/level.h",
+        "#include <stdint.h>\nuint32_t host_level(void);\n",
+    );
+    w.write(
+        "level/src/lib.prvb",
+        "use \"level.h\" { trusted \"returns a number\" fn host_level() -> u32; }\n\
+         pub fn get() -> u32 { host_level() }\n\
+         #[test]\nfn is_forty_two() needs(Abort) { std::ops::assert(get() == 42); }\n",
+    );
+    w
+}
+
+const NATIVE_LEVEL: &str = "[native.level]\nlink = \"level\"\n";
+
+#[test]
+fn a_native_library_is_linked_for_the_package_that_names_it_and_its_users() {
+    let w = native_workspace("", NATIVE_LEVEL);
+    native_library(&w, "level", 42);
+    let run = |args: &[&str]| {
+        let mut command = w.command(args);
+        command.env("LIBRARY_PATH", w.0.join("native"));
+        command.output().unwrap()
+    };
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let args = ["run", "app", "--backend", backend, "--profile", profile];
+            let out = run(&args);
+            assert_eq!(out.status.code(), Some(42), "{args:?}\n{}", text(&out));
+        }
+    }
+    let manifest = "level/Proverb.toml";
+    for profile in [&[][..], &["--release"]] {
+        success(run(
+            &[&["test", "--manifest-path", manifest], profile].concat()
+        ));
+    }
+    // Naming the same library again is fine.
+    let user = fs::read_to_string(w.0.join("app/Proverb.toml")).unwrap();
+    w.write("app/Proverb.toml", format!("{user}{NATIVE_LEVEL}"));
+    assert_eq!(run(&["run", "app"]).status.code(), Some(42));
+}
+
+#[test]
+fn a_test_runner_is_linked_again_when_its_native_library_changes() {
+    let w = native_workspace("", NATIVE_LEVEL);
+    native_library(&w, "level", 42);
+    native_library(&w, "loud", 90);
+    let test = || {
+        let mut command = w.command(&["test", "--manifest-path", "level/Proverb.toml"]);
+        command.env("LIBRARY_PATH", w.0.join("native"));
+        command.output().unwrap()
+    };
+    success(test());
+    success(test());
+    let manifest = fs::read_to_string(w.0.join("level/Proverb.toml")).unwrap();
+    // Another library behind the same sources.
+    w.write(
+        "level/Proverb.toml",
+        manifest.replace("link = \"level\"", "link = \"loud\""),
+    );
+    assert!(!test().status.success());
+    // The same name, with other contents.
+    w.write("level/Proverb.toml", manifest);
+    success(test());
+    native_library(&w, "level", 7);
+    assert!(!test().status.success());
+}
+
+#[test]
+fn native_library_tables_are_checked_before_anything_is_linked() {
+    let reject = |app: &str, level: &str, expected: &str| {
+        let w = native_workspace(app, level);
+        let out = w.run(&["build", "app"]);
+        assert!(!out.status.success(), "{level}");
+        assert!(text(&out).contains(expected), "{level}\n{}", text(&out));
+        assert!(!text(&out).contains("linking"), "{}", text(&out));
+    };
+    let table = |fields: &str| format!("[native.level]\n{fields}\n");
+    for (fields, expected) in [
+        ("", "`native.level` needs `link`"),
+        ("link = 3", "`link` must be a string"),
+        (
+            "link = \"\"",
+            "`native.level.link` must be a library's name",
+        ),
+        ("link = \"../liblevel.a\"", "must be a library's name"),
+        ("link = \":liblevel.a\"", "must be a library's name"),
+        (
+            "link = \"level\"\nkind = \"shared\"",
+            "`native.level.kind` must be \"dynamic\" or \"static\"",
+        ),
+        (
+            "link = \"level\"\nkind = \"static\"",
+            "does not support `kind = \"static\"` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nsearch = [\"native\"]",
+            "does not support `search` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nheaders = [\"include\"]",
+            "does not support `headers` in `native.level` yet",
+        ),
+        (
+            "link = \"level\"\nversion = \"1\"",
+            "unknown key `native.level.version`",
+        ),
+    ] {
+        reject("", &table(fields), expected);
+    }
+    reject(
+        "",
+        "[native]\nlevel = \"level\"\n",
+        "`native.level` must be a table",
+    );
+    // One artifact has one provider of `level`.
+    let w = native_workspace("[native.level]\nlink = \"loud\"\n", NATIVE_LEVEL);
+    let out = w.run(&["build", "app"]);
+    assert!(!out.status.success());
+    for expected in [
+        "two packages of this build name different libraries for `native.level`",
+        "\"level\" here, and \"loud\" in",
+    ] {
+        assert!(text(&out).contains(expected), "{}", text(&out));
+    }
+    // The packages are fine apart from each other.
+    success(w.run(&["check", "level"]));
+}
+
 /// A trait and its subtrait whose contracts call the first one's logic fn.
 const LEAD: &str = r#"
 use foundation::perm::Fungible;
