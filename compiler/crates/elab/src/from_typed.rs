@@ -11234,6 +11234,11 @@ impl<'a> Body<'a> {
                      || declared(&self.tys.env.adts.1, name).is_some_and(|e| e.linear) })
     }
 
+    fn enum_adt(&self, ty: &t::TyId) -> bool {
+        matches!(self.tys.d.ty(*ty), t::Ty::Adt { path, .. }
+            if declared(&self.tys.env.adts.1, self.tys.d.path_of(*path)).is_some())
+    }
+
     fn linear_struct_named(&self, name: &str) -> bool {
         self.tys
             .env
@@ -11437,7 +11442,8 @@ impl<'a> Body<'a> {
         };
         // the accessor calls aliases name are released first: what they
         // hold is free again for `gives` (`fn.contract.find.choice`)
-        self.release_aliases(0)?;
+        let returned = self.returned_types()?;
+        self.release_holds(|_, _| true, &returned)?;
         // the values `gives` returns beside it: the ones written out are
         // read before the drops, which may still borrow the ones found
         // (`values.drop.before-gives`)
@@ -11529,7 +11535,7 @@ impl<'a> Body<'a> {
                 self.fresh_bounds(p)
             })
             .collect();
-        self.release_holds(|_, h| !through.contains(h))?;
+        self.release_holds(|_, h| !through.contains(h), &[])?;
         Ok(ps)
     }
 
@@ -13635,10 +13641,26 @@ impl<'a> Body<'a> {
     /// End every local declared after the first `depth`. What their drops
     /// give belongs to the enclosing scope (`values.drop.order`).
     fn end_block(&mut self, depth: usize) -> R<()> {
+        self.end_block_but(depth, &[])
+    }
+
+    /// [`Self::end_block`], but for the locals in `kept`.
+    fn end_block_but(&mut self, depth: usize, kept: &[String]) -> R<()> {
         for x in self.ends_from(depth) {
-            self.end(&x)?;
+            if !kept.contains(&x) {
+                self.end(&x)?;
+            }
         }
         Ok(())
+    }
+
+    /// The locals declared after the first `depth` that hold what a drop
+    /// gave.
+    fn given_after(&self, depth: usize) -> Vec<String> {
+        (self.seg.flow.scope.iter().skip(depth))
+            .filter(|&x| self.given_by_drop.contains_key(x))
+            .cloned()
+            .collect()
     }
 
     /// End the temporaries declared after the first `depth`.
@@ -13646,9 +13668,7 @@ impl<'a> Body<'a> {
         let xs: Vec<String> = self.seg.flow.scope[depth..]
             .iter()
             .filter(|&x| {
-                is_temp(x)
-                    && !self.alias_temps.contains(x)
-                    && !self.given_by_drop.contains_key(x)
+                is_temp(x) && !self.alias_temps.contains(x) && !self.given_by_drop.contains_key(x)
             })
             .cloned()
             .collect();
@@ -13949,7 +13969,22 @@ impl<'a> Body<'a> {
         result?;
         exited?;
         if !self.ended() {
-            self.end_to(depth)?;
+            // What the drops at the end gave goes on after the block, unless
+            // its type names a key of the block (`values.drop.order`).
+            let mut keys = vec![];
+            for head in heads {
+                head.keys(&mut keys);
+            }
+            let mut given = self.given_after(depth);
+            given.retain(|x| {
+                let (_, gives) = self.given_by_drop[x];
+                !has_index(
+                    self.tys.d,
+                    gives,
+                    &|k| matches!(k, t::ExprKind::Local(l) if keys.contains(l)),
+                )
+            });
+            self.end_block_but(depth, &given)?;
         }
         Ok(())
     }
@@ -14465,10 +14500,21 @@ impl<'a> Body<'a> {
     }
 
     /// Call the `exit` of the scope entered through the hold `x`, which
-    /// takes the permission the block holds (`ops.using.deed`).
-    fn exit_scope(&mut self, x: &str, exit: ScopeExit) -> R<()> {
-        let from = self.held_at_exit(&exit)?;
-        let held = self.take_part(self.at, c::Place::Loc { x: from }, &exit.held)?;
+    /// takes the permission the block holds (`ops.using.deed`). The drops of
+    /// the block's locals come first and find that permission; where its
+    /// place is empty, a local's permission is taken before them
+    /// (`values.drop.order`).
+    fn exit_scope(&mut self, x: &str, exit: ScopeExit, returned: &[c::Ty]) -> R<()> {
+        let from = match self.held_at_exit(&exit) {
+            Some(from) if from != exit.place => Some(self.take_held(from, &exit)?),
+            _ => None,
+        };
+        self.drop_inside(&exit.place, returned)?;
+        let held = match (from, self.held_at_exit(&exit)) {
+            (Some(held), _) => held,
+            (None, Some(from)) => self.take_held(from, &exit)?,
+            (None, None) => return Err(self.no_held(&exit.place)),
+        };
         let result = self.temp(c::Ty::unit());
         self.write(
             c::Place::Loc { x: result },
@@ -14494,13 +14540,48 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    fn take_held(&mut self, from: String, exit: &ScopeExit) -> R<c::Operand> {
+        self.take_part(self.at, c::Place::Loc { x: from }, &exit.held)
+    }
+
+    /// Drop the locals declared after `place` whose drop does something, but
+    /// for those of one of the types `returned`.
+    fn drop_inside(&mut self, place: &str, returned: &[c::Ty]) -> R<()> {
+        let Some(at) = self.seg.flow.scope.iter().position(|y| y == place) else {
+            return Ok(());
+        };
+        for y in self.ends_from(at + 1) {
+            let Some(ty) = self.owned.get(&y).cloned() else {
+                continue;
+            };
+            if !self.plain(&ty)
+                && !self.exits.values().any(|e| e.place == y)
+                && !returned.iter().any(|r| self.holds_type(&y, r))
+            {
+                self.drop_local(&y)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The types of the values that the function's `gives` returns.
+    fn returned_types(&mut self) -> R<Vec<c::Ty>> {
+        let given: Vec<t::TyId> = (self.gives.iter().map(|g| g.ty))
+            .filter(|&ty| self.tys.value_entry(ty))
+            .collect();
+        given
+            .into_iter()
+            .map(|ty| self.body_ty(self.at, ty))
+            .collect()
+    }
+
     /// The local whose permission an exit takes: the block's own place, or
     /// where a call used up what was there, the latest local of the block
     /// that holds one of its type. Never one from outside the block, and
-    /// never the place of another scope.
-    fn held_at_exit(&mut self, exit: &ScopeExit) -> R<String> {
+    /// never the place of another scope. `None` where there is none.
+    fn held_at_exit(&mut self, exit: &ScopeExit) -> Option<String> {
         if self.seg.flow.whole.contains(&exit.place) {
-            return Ok(exit.place.clone());
+            return Some(exit.place.clone());
         }
         let scope = &self.seg.flow.scope;
         let inside = scope.iter().position(|y| *y == exit.place);
@@ -14510,10 +14591,10 @@ impl<'a> Body<'a> {
                 && !self.exits.values().any(|e| e.place == y)
                 && self.holds_type(&y, &exit.held)
             {
-                return Ok(y);
+                return Some(y);
             }
         }
-        Err(self.no_held(&exit.place))
+        None
     }
 
     /// Whether the owned local `x` is of the type `ty`.
@@ -14568,12 +14649,14 @@ impl<'a> Body<'a> {
     }
 
     fn release_aliases(&mut self, level: usize) -> R<()> {
-        self.release_holds(|l, _| l >= level)
+        self.release_holds(|l, _| l >= level, &[])
     }
 
     /// Release, innermost first, the holds aliases name that `ends` picks
-    /// by their block depth and name.
-    fn release_holds(&mut self, ends: impl Fn(usize, &str) -> bool) -> R<()> {
+    /// by their block depth and name. What is still in a scope's block is
+    /// dropped before the scope is exited, but for a value of one of the
+    /// types `returned`, which the function may give.
+    fn release_holds(&mut self, ends: impl Fn(usize, &str) -> bool, returned: &[c::Ty]) -> R<()> {
         if self.ended() {
             return Ok(());
         }
@@ -14585,7 +14668,7 @@ impl<'a> Body<'a> {
             .collect();
         for x in xs.into_iter().rev() {
             if let Some(exit) = self.exits.get(&x).cloned() {
-                self.exit_scope(&x, exit)?;
+                self.exit_scope(&x, exit, returned)?;
             }
             self.seg.flow.whole.remove(&x);
             self.seg.flow.open.remove(&x);
@@ -14935,10 +15018,13 @@ impl<'a> Body<'a> {
         if self.level > 0 {
             self.scoped_facts.extend(tail);
         }
+        let declared = self.seg.flow.scope.len();
         self.leave_scope(level)?;
         self.alias_holds.retain(|(l, _)| *l < level);
         if !self.ended() {
-            self.end_block(depth)?;
+            // what the drops at an exit just gave goes on, as in `end_block`
+            let given = self.given_after(declared);
+            self.end_block_but(depth, &given)?;
         }
         Ok(())
     }
@@ -19891,6 +19977,14 @@ impl<'a> Body<'a> {
             K::Local(x)
                 if self.linear_adt(&scrutinee.ty)
                     && self.owned.contains_key(&self.names[x.0 as usize]) =>
+            {
+                (self.place(scrutinee)?, true)
+            }
+            // The `self` of an enum's own `drop` gives its payload up
+            // (`values.drop.fields`).
+            K::Local(x)
+                if self.drop_self.as_ref() == Some(&self.names[x.0 as usize])
+                    && self.enum_adt(&scrutinee.ty) =>
             {
                 (self.place(scrutinee)?, true)
             }

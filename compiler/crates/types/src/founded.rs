@@ -1604,8 +1604,7 @@ pub(crate) fn drops_called(
             continue;
         }
         // a value of an unmarked parameter goes freely, whatever its bounds
-        if solver.drops_freely(store, interface, &[ty])
-            && matches!(store.kind(ty), Kind::Param(_))
+        if solver.drops_freely(store, interface, &[ty]) && matches!(store.kind(ty), Kind::Param(_))
         {
             continue;
         }

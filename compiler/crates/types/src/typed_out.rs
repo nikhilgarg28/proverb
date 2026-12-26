@@ -1095,12 +1095,7 @@ impl<'a> Emit<'a> {
 
     /// Every way `ty` is written among `written`, or `ty` itself where it is
     /// only a part of a type there.
-    fn written_as(
-        &mut self,
-        at: Node<'_>,
-        written: &[(t::TyId, Ty)],
-        ty: Ty,
-    ) -> R<Vec<t::TyId>> {
+    fn written_as(&mut self, at: Node<'_>, written: &[(t::TyId, Ty)], ty: Ty) -> R<Vec<t::TyId>> {
         let ids: Vec<_> = written.iter().filter(|w| w.1 == ty).map(|w| w.0).collect();
         if ids.is_empty() {
             return Ok(vec![self.ty(at, ty)?]);

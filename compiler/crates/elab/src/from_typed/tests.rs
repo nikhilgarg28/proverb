@@ -242,7 +242,7 @@ impl B {
         t::TypedDecl {
             type_impls: Vec::new(),
             drops: Vec::new(),
-        undropped: Vec::new(),
+            undropped: Vec::new(),
             lang: None,
             langs: vec![],
             opened_bodies: vec![],

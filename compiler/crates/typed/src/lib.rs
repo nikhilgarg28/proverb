@@ -1516,6 +1516,16 @@ pub struct UsingHead {
     pub parts: Vec<UsingHead>,
 }
 
+impl UsingHead {
+    /// Add its key and those of its components to `out`.
+    pub fn keys(&self, out: &mut Vec<LocalId>) {
+        out.push(self.key);
+        for part in &self.parts {
+            part.keys(out);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Block {
     pub node: NodeId,

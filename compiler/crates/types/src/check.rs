@@ -15128,11 +15128,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// nothing of it (`ops.pat.modes`, `ops.pat.linear`).
     fn held_mode(&self, scrut: Option<Node<'r>>, mode: Mode) -> Mode {
         match scrut {
-            Some(s) if mode == Mode::Val && self.is_place(s) => {
-                self.root(s).map_or(Mode::Val, |(_, l)| l.mode)
-            }
+            Some(s) if mode == Mode::Val && self.is_place(s) => match self.root(s) {
+                Some((decl, l)) if self.dropped_enum(decl, l.ty) && self.whole_local(s) => {
+                    Mode::Val
+                }
+                root => root.map_or(Mode::Val, |(_, l)| l.mode),
+            },
             _ => mode,
         }
+    }
+
+    /// Whether the local declared at `decl`, of type `ty`, is the `self` of
+    /// an enum's own `drop`, whose payload that `drop` may take
+    /// (`values.drop.fields`).
+    fn dropped_enum(&self, decl: u32, ty: Ty) -> bool {
+        let Kind::Adt(id, _) = self.kind(ty) else {
+            return false;
+        };
+        let sigs = self.cx.sigs;
+        let own = |imp: &crate::items::ImplSig| {
+            (self.f.owner).is_some_and(|o| std::ptr::eq(imp, &sigs.impls[o.0 as usize]))
+        };
+        self.f.receiver.is_some_and(|(_, own)| own == decl)
+            && sigs.drop_impl(id).is_some_and(own)
+            && sigs.adts.get(&id).is_some_and(|a| a.kind == AdtKind::Enum)
+    }
+
+    /// Whether a place is a local by itself, not a part of one.
+    fn whole_local(&self, e: Node<'r>) -> bool {
+        let mut inner = e;
+        while inner.kind() == K::ParenExpr
+            && let Some(of) = first_expr(inner)
+        {
+            inner = of;
+        }
+        inner.kind() == K::PathExpr
     }
 
     fn match_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
