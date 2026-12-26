@@ -71,6 +71,8 @@ pub enum Rule {
     CheckFnAddress,
     #[serde(rename = "core.check.hold")]
     CheckHold,
+    #[serde(rename = "core.check.instance")]
+    CheckInstance,
     #[serde(rename = "core.check.hold.exit")]
     CheckHoldExit,
     #[serde(rename = "core.check.join")]
@@ -186,6 +188,7 @@ impl Rule {
             Rule::CheckElement => "core.check.element",
             Rule::CheckEnd => "core.check.end",
             Rule::CheckEnter => "core.check.enter",
+            Rule::CheckInstance => "core.check.instance",
             Rule::CheckEnterPinned => "core.check.enter.pinned",
             Rule::CheckFnAddress => "core.check.fn-address",
             Rule::CheckHold => "core.check.hold",

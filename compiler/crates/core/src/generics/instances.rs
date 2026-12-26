@@ -1303,7 +1303,7 @@ impl<'p> Follow<'p> {
         };
         form.0
             .iter()
-            .map(|(all, linear)| (bounds(self, all), *linear))
+            .map(|(all, marks)| (bounds(self, all), marks.maybe_linear))
             .collect()
     }
 

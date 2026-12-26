@@ -3,7 +3,8 @@
 use super::Follow;
 use super::types::{Head, Id, List, NONE, Sym, Types};
 use crate::chapter13::{
-    self as c, AnyBinder, Callee, Intrinsic, Len, Operand, RVal, Stmt, Ty, TyParam, erase,
+    self as c, AnyBinder, BinderMarks, Callee, Intrinsic, Len, Operand, RVal, Stmt, Ty, TyParam,
+    erase,
 };
 use crate::intern::FxSet;
 use std::sync::Arc;
@@ -113,7 +114,7 @@ pub(super) struct Declared {
 /// The binders of a trait value type: each binder's bounds, as a trait and
 /// the number of its arguments, and whether it is `?Discard`.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Binders(pub Vec<(Vec<(Sym, usize)>, bool)>);
+pub(super) struct Binders(pub Vec<(Vec<(Sym, usize)>, BinderMarks)>);
 
 /// The names of the type parameters that a type is written over, by
 /// position.
@@ -249,9 +250,9 @@ impl<'p> Follow<'p> {
         let form = Binders(
             binders
                 .iter()
-                .map(|(bounds, linear)| {
+                .map(|(bounds, marks)| {
                     let bounds = bounds.iter().map(|(i, args)| (types.sym(i), args.len()));
-                    (bounds.collect(), *linear)
+                    (bounds.collect(), *marks)
                 })
                 .collect(),
         );

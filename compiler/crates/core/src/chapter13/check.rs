@@ -1073,7 +1073,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         need!(
             bs.iter()
                 .zip(evs)
-                .all(|((c, b), e)| k.impls().check_evidence(self.st, e, c, b)),
+                .all(|((c, b), e)| k.proves_bound(self.st, e, c, b)),
             Rule::CheckEvidence,
             "the evidence for a witness's bound does not prove it"
         );
@@ -1091,9 +1091,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     ) -> Chk<()> {
         let k = self.k;
         need!(
-            binders.iter().zip(cs).all(|(b, c)| b.1 || !k.linear(c)),
+            super::any::in_any(&[], binders)
+                .iter()
+                .zip(cs)
+                .all(|(q, c)| k.has_classes(self.st, q, c)),
             Rule::AnyConstruct,
-            "a linear witness for a binder whose bound is not ?Discard"
+            "a witness lacks a class its binder asks for"
         );
         let terms: Vec<(String, Tm)> = ts
             .iter()
@@ -1387,7 +1390,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         need!(
             reqs.iter().zip(own).all(|((t, b), e)| {
                 let b = self.k.subst_bound(self.st, &inst, b);
-                self.k.impls().check_evidence(self.st, e, t, &b)
+                self.k.proves_bound(self.st, e, t, &b)
             }),
             Rule::CheckEvidence,
             "the evidence for a type argument's bound does not prove it"
@@ -1399,6 +1402,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .all(|(q, t)| !q.phantom || self.k.phantom(self.st, t)),
             Rule::TypesClassPhantom,
             "a type argument bounded Phantom has a runtime representation"
+        );
+        need!(
+            type_params
+                .iter()
+                .zip(&f.types)
+                .all(|(q, t)| self.k.has_classes(self.st, q, t)),
+            Rule::CheckInstance,
+            "a type argument lacks a class its parameter asks for"
         );
         Ok(inst)
     }
@@ -2263,6 +2274,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return Err(no_sig(&f.callee));
         };
         let f = &self.target_here(&s, &fs, f)?;
+        need!(
+            fs.intrinsic != Some(super::Intrinsic::Drop)
+                || f.types.iter().all(|t| self.k.droppable(self.st, t)),
+            Rule::CtxDrop,
+            Cause::NoDrop,
+            "no drop exists for the type"
+        );
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
         self.closed_args(&s, &fs, f)?;
         need!(
@@ -2274,13 +2292,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }),
             Rule::AnyWitness,
             "the term for a Closed parameter is not closed"
-        );
-        need!(
-            fs.intrinsic != Some(super::Intrinsic::Drop)
-                || f.types.iter().all(|t| self.k.droppable(self.st, t)),
-            Rule::CtxDrop,
-            Cause::NoDrop,
-            "no drop exists for the type"
         );
         // The proofs `us` are read in the state before the call. With none,
         // `apart_all` reads no state.
@@ -5403,6 +5414,18 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
         t.name
     );
     need!(
+        t.maybe_local_assocs.iter().all(|n| t.assocs.contains(n)),
+        Rule::CheckTrait,
+        "unknown associated type marked ?Send in {}",
+        t.name
+    );
+    need!(
+        (t.maybe_linear_params.iter().chain(&t.maybe_local_params)).all(|n| t.params.contains(n)),
+        Rule::CheckTrait,
+        "unknown type parameter marked in {}",
+        t.name
+    );
+    need!(
         t.copy_assocs.iter().all(|n| t.assocs.contains(n)),
         Rule::CheckTrait,
         "unknown associated type marked Copy in {}",
@@ -5440,6 +5463,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                             && q.r#const == r.r#const
                         && q.copy == r.copy
                         && q.maybe_linear == r.maybe_linear
+                        && q.maybe_local == r.maybe_local
                         && q.phantom == r.phantom
                         // the trait's own bounds first: a call's evidence
                         // gives them first
@@ -5651,7 +5675,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                         .map(|(n, u)| (n.clone(), at(st, u)))
                         .collect(),
                 };
-                if !under.impls().check_evidence(st, e, &i.ty, &s) {
+                if !under.proves_bound(st, e, &i.ty, &s) {
                     fail!(
                         Rule::CheckEvidence,
                         "the evidence of the implementation of {} does not prove its supertrait {}",
@@ -5669,6 +5693,15 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             )
         }
         let under = k.scoped(i.type_params.clone());
+        for (q, u) in super::kernel::lead(st, t).iter().zip(std::iter::once(&i.ty).chain(&i.args)) {
+            need!(
+                under.has_classes(st, q, u),
+                Rule::CheckTrait,
+                "the implementation of {} is for a type that lacks a class {} asks for",
+                i.r#trait,
+                q.name
+            );
+        }
         for n in &t.assocs {
             let Some(value) = lookup(&i.assoc_tys, n.as_str()) else {
                 fail!(
@@ -5681,6 +5714,11 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 t.maybe_linear_assocs.contains(n) || under.discard(st, 64, value),
                 Rule::CheckTrait,
                 "the associated type {}::{n} requires Discard", i.r#trait
+            );
+            need!(
+                t.maybe_local_assocs.contains(n) || under.send(st, value),
+                Rule::CheckTrait,
+                "the associated type {}::{n} requires Send", i.r#trait
             );
             need!(
                 !t.copy_assocs.contains(n) || under.copy(st, value),
@@ -5696,7 +5734,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 i.r#trait
             );
             for (b, e) in reqs.iter().zip(evs) {
-                need!(under.impls().check_evidence(st, e, value, b), Rule::CheckEvidence,
+                need!(under.proves_bound(st, e, value, b), Rule::CheckEvidence,
                     "the associated type {}::{n} requires {}, which its evidence does not prove", i.r#trait, b.r#trait);
             }
         }
@@ -5815,7 +5853,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                     Some((value, proves)) => {
                         if let (Some(e), Some((recv, b))) = (given, &proves) {
                             let recv = under.norm_ty(st, recv);
-                            need!(under.impls().check_evidence(st, e, &recv, b), Rule::CheckEvidence,
+                            need!(under.proves_bound(st, e, &recv, b), Rule::CheckEvidence,
                                 "the evidence of {f} for a projection does not prove {}", b.r#trait);
                         }
                         value
@@ -8334,6 +8372,7 @@ impl Snapshot {
             reserved: p.reserved.clone(),
             scope_trait: p.scope_trait.clone(),
             scope_trait_mut: p.scope_trait_mut.clone(),
+            one_thread: p.one_thread.clone(),
         };
         let bodies = p.bodies.shared_after(prefix);
         let bodies = bodies.map(|body| (body.0.clone(), body)).collect();
@@ -8392,6 +8431,7 @@ impl Snapshot {
                 bound,
                 scope_trait,
                 scope_trait_mut,
+                one_thread,
             )
         });
         if !same {

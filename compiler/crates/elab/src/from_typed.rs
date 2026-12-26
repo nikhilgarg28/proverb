@@ -282,6 +282,10 @@ pub struct Env {
     pub scope_trait: Option<String>,
     /// The trait that is the language item "scope_mut", `ScopeMut`.
     pub scope_trait_mut: Option<String>,
+    /// The struct that is the language item "one_thread", `OneThread`: what
+    /// reaches it stays on one thread (`types.class.send`).
+    #[serde(default)]
+    pub one_thread: Option<String>,
     /// Supertraits without arguments bring their own where-bound witnesses.
     #[serde(default)]
     pub simple_supers: LayeredMap<String, Vec<String>>,
@@ -1009,6 +1013,7 @@ pub fn drop_sig() -> c::FnSig {
             r#const: false,
             bounds: vec![],
             maybe_linear: false,
+            maybe_local: true,
             copy: false,
             phantom: false,
         }],
@@ -1382,6 +1387,7 @@ impl Env {
             fungible: None,
             scope_trait: None,
             scope_trait_mut: None,
+            one_thread: None,
             interfaces: LayeredMap::new(),
             contract_calls: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
@@ -1706,6 +1712,9 @@ impl Env {
                     }
                 }
                 t::DeclKind::Struct(s) => {
+                    if d.lang.as_deref() == Some("one_thread") {
+                        env.one_thread = Some(path.to_string());
+                    }
                     aggregates.push(d);
                     if s.logical {
                         env.logical_adts
@@ -3585,6 +3594,26 @@ fn elaborate_with_reads(
                             .cloned(),
                     )
                     .collect(),
+                maybe_local: tr.maybe_local,
+                maybe_local_assocs: (tr.assoc_decls.iter())
+                    .filter(|a| a.maybe_local)
+                    .map(|a| a.name.clone())
+                    .chain(
+                        iface
+                            .iter()
+                            .flat_map(|i| &i.assocs)
+                            .filter(|n| super_assoc(n).is_some())
+                            .cloned(),
+                    )
+                    .collect(),
+                maybe_linear_params: (tr.type_params.iter())
+                    .filter(|p| p.maybe_linear)
+                    .map(|p| p.name.clone())
+                    .collect(),
+                maybe_local_params: (tr.type_params.iter())
+                    .filter(|p| p.maybe_local)
+                    .map(|p| p.name.clone())
+                    .collect(),
                 copy_assocs: tr
                     .assoc_decls
                     .iter()
@@ -5064,6 +5093,7 @@ pub(crate) fn elaborate_program_over(
         scalar_align: env.scalar_align,
         scope_trait: env.scope_trait.clone(),
         scope_trait_mut: env.scope_trait_mut.clone(),
+        one_thread: env.one_thread.clone(),
         ..Default::default()
     };
     let mut origins = Vec::new();
@@ -5508,6 +5538,7 @@ fn declarations_of(p: &c::Program) -> c::Program {
         reserved: p.reserved.clone(),
         scope_trait: p.scope_trait.clone(),
         scope_trait_mut: p.scope_trait_mut.clone(),
+        one_thread: p.one_thread.clone(),
     }
 }
 
@@ -8297,6 +8328,7 @@ impl Types<'_> {
                     r#const: p.r#const,
                     bounds,
                     maybe_linear: p.maybe_linear,
+                    maybe_local: p.maybe_local,
                     copy: p.copy,
                     phantom: false,
                 })

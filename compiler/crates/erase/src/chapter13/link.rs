@@ -749,7 +749,7 @@ fn to_ty(t: &RTy) -> Ty {
                 .map(|group| {
                     (
                         group.iter().map(|i| (i.to_string(), vec![])).collect(),
-                        false,
+                        c::BinderMarks::default(),
                     )
                 })
                 .collect(),

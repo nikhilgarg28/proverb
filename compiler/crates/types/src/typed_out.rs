@@ -354,7 +354,13 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             return unsupported(decl, "a logical associated type");
         }
         // a plain one is its name alone
-        if a.indices.is_empty() && !a.copy && a.discard && !a.logical && a.bounds.is_empty() {
+        if a.indices.is_empty()
+            && !a.copy
+            && a.discard
+            && a.send
+            && !a.logical
+            && a.bounds.is_empty()
+        {
             continue;
         }
         let member = e.node(a.node);
@@ -371,6 +377,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             indices,
             copy: a.copy,
             maybe_linear: !a.discard,
+            maybe_local: !a.send,
             logical: a.logical,
             bounds,
         });
@@ -400,6 +407,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Trait(t::TraitDecl {
         type_params,
+        maybe_local: tr.local,
         indices,
         locals,
         wheres,
@@ -1897,6 +1905,7 @@ impl<'a> Emit<'a> {
                     bounds: vec![],
                     default: None,
                     maybe_linear: true,
+                    maybe_local: true,
                     copy: false,
                     logical: false,
                     r#const: false,
@@ -2585,6 +2594,11 @@ impl<'a> Emit<'a> {
             }
             source.bindings.push((name.clone(), id));
             let param = format!("$impl{}", aliases.len());
+            let declared = match self.view.kind(projection) {
+                Kind::Associated(tr, token, ..) => (self.sigs.traits.get(&tr))
+                    .and_then(|t| t.associated.iter().find(|a| a.token == token)),
+                _ => None,
+            };
             let mut bounds = Vec::new();
             wheres.retain(|w| {
                 if w.ty == id {
@@ -2598,7 +2612,8 @@ impl<'a> Emit<'a> {
                 name: param.clone(),
                 bounds,
                 default: None,
-                maybe_linear: false,
+                maybe_linear: declared.is_some_and(|a| !a.discard),
+                maybe_local: declared.is_some_and(|a| !a.send),
                 copy: copy.contains(&projection),
                 logical: false,
                 r#const: false,
@@ -2645,6 +2660,7 @@ impl<'a> Emit<'a> {
                 bounds: Vec::new(),
                 default,
                 maybe_linear: g.maybe_linear,
+                maybe_local: g.maybe_local,
                 copy: g.copy,
                 logical: g.logical,
                 r#const: g.kind == GenericKind::Const,
