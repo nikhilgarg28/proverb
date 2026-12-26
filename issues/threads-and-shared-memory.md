@@ -95,3 +95,7 @@ The owner hasn't seen these before. 32 and 33 replace a part of 25 to 27:
 31. A dropped `Arc`, `Mutex` or `Receiver` drops its value only where that value's `drop` gives nothing. Otherwise the handle is linear.
 32. `Arc`, `Weak` and `Sender` test their count whenever it is raised, and the process ends at half of what it can hold, or more.
 33. `Global` names its whole storage, `Storage`, and not only a second part of it. An array or a struct of handles has the storage of each part in its place.
+
+### 2026-12-26, accepted
+
+The owner accepted RFC 0134 (08:30 UTC, [decision](../design/decisions/rfc-0134-accepted.md)). The issue stays open until it is built.

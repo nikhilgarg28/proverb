@@ -1,6 +1,6 @@
 # RFC 0150: Waiting, fibers and cancelling
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/waiting-and-fibers.md
 - **Supersedes:** none
 

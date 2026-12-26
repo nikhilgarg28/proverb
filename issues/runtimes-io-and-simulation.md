@@ -88,3 +88,8 @@ The owner hasn't seen these before:
 26. A `Driver` has an `end` too. It is called when its runtime ends, and clears away what the driver opened itself and what is still open. Before, a driver that serves a second runtime
     wasn't told that the first had ended, and could collect things that nobody can close.
 27. After an interruption std closes a second time only on a system that promises that the number still belongs to the same file. This replaces "never tried a second time" in 22. The handle is gone in any case.
+
+### 2026-12-26, accepted
+
+The owner accepted RFC 0151 (08:30 UTC, [decision](../design/decisions/rfc-0151-accepted.md)). The issue stays open until it is built. What
+`println` gives when writing fails is still to be decided.

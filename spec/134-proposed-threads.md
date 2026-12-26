@@ -1,7 +1,7 @@
 # 134. Threads and shared memory
 
-[RFC 0134](../design/rfcs/0134-threads-and-shared-memory.md) proposes these rules, and none is
-implemented. They use closures that list their permissions ([chapter
+These rules are from [RFC 0134](../design/rfcs/0134-threads-and-shared-memory.md), which the owner
+accepted on 2026-12-26. None is implemented yet. They use closures that list their permissions ([chapter
 133](133-proposed-closure-needs.md)), lifetimes made by `using` ([chapter
 145](145-proposed-block-lifetimes.md)) and the permission `Suspend` of [chapter
 150](150-proposed-waiting-and-fibers.md). The table at the end names the rules that change.

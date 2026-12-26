@@ -91,3 +91,7 @@ Settled without asking the owner:
 
 8. 128 is the most free waits that a fiber can have in a row, and std may let others run earlier. The number isn't part of what a program means. The same goes for the 64 turns.
 9. `try_take` and `watch` don't count themselves. A lock that one of them takes inside is a wait like any other.
+
+### 2026-12-26, accepted
+
+The owner accepted RFC 0150 (08:30 UTC, [decision](../design/decisions/rfc-0150-accepted.md)). The issue stays open until it is built.

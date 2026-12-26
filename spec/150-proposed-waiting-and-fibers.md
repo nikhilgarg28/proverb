@@ -1,7 +1,7 @@
 # 150. Waiting, fibers and cancelling
 
-[RFC 0150](../design/rfcs/0150-waiting-and-fibers.md) proposes these rules, and none is
-implemented. They build on [chapter 134](134-proposed-threads.md), whose words *lent*, *job* and
+These rules are from [RFC 0150](../design/rfcs/0150-waiting-and-fibers.md), which the owner accepted
+on 2026-12-26. None is implemented yet. They build on [chapter 134](134-proposed-threads.md), whose words *lent*, *job* and
 *root* they use, on the lifetimes of [chapter 145](145-proposed-block-lifetimes.md), and for
 `drop.waits` and `Merged` on RFC 0049. The table at the end names the rules that change.
 

@@ -1,8 +1,9 @@
 # 151. Runtimes, std's I/O and simulation
 
-[RFC 0151](../design/rfcs/0151-runtimes-io-and-simulation.md) proposes these rules, and none is
-implemented. They build on [chapter 150](150-proposed-waiting-and-fibers.md) and on the host's
-root permissions of RFC 0019 (`Net`, `Fs`, `Clock`, `Host`). The table at the end names the rules
+These rules are from [RFC 0151](../design/rfcs/0151-runtimes-io-and-simulation.md), which the owner
+accepted on 2026-12-26. None is implemented yet. They build on [chapter
+150](150-proposed-waiting-and-fibers.md) and on the host's root permissions of RFC 0019 (`Net`, `Fs`,
+`Clock`, `Host`), which is still a proposal. The table at the end names the rules
 that change.
 
 ## A runtime
