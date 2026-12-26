@@ -318,6 +318,7 @@ impl Corp for Heap {
 }
 
 // What a cell holds (replaces `Empty`/`Full`).
+#[derive(Literal)]
 pub union Slot<T: ?Discard> {
     Uninit,
     Init(T),

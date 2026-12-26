@@ -396,6 +396,18 @@ pub fn ty(st: &Store, t: &Ty) -> String {
     }
 }
 
+fn datum(d: &Datum) -> String {
+    let all = |xs: &[Datum]| xs.iter().map(datum).collect::<Vec<_>>().join(", ");
+    match d {
+        Datum::Const { c } => constant(c),
+        Datum::Fields { xs } => format!("({})", all(xs)),
+        Datum::Variant { v, xs } => format!("{v}({})", all(xs)),
+        Datum::Array { xs } => format!("[{}]", all(xs)),
+        Datum::Repeated { x } => format!("[{}; _]", datum(x)),
+        Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
+    }
+}
+
 pub fn constant(c: &Const) -> String {
     match c {
         Const::Int {
@@ -1058,6 +1070,11 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::ReturnSystem => "return_system",
             MemOp::EnterInline => "enter_inline",
             MemOp::LeaveInline => "leave_inline",
+            MemOp::InlineBytes => "inline_bytes",
+            MemOp::InlineBlock => "inline_block",
+            MemOp::StaticMark => "static_mark",
+            MemOp::StaticStorage => "static_storage",
+            MemOp::StaticUnmark => "static_unmark",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",
@@ -1271,7 +1288,7 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
         if s.mutable { "mut " } else { "" },
         s.name,
         ty(st, &s.ty),
-        constant(&s.init)
+        datum(&s.init)
     )
 }
 

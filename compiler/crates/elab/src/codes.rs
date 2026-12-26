@@ -49,8 +49,13 @@ pub const NOT_AN_EQUALITY: Code = Code(267);
 /// `exit` (`ops.using.deed`).
 pub const NO_PERMISSION_AT_EXIT: Code = Code(316);
 
+/// `mem.block.uninit`: a program that lends the bytes of a mem block that has
+/// none. Erasure reports the other programs that are not built.
+pub const NOT_BUILT: Code = Code(901);
+
 /// Every code elaboration reports.
 pub const ALL: &[Code] = &[
+    NOT_BUILT,
     PERMISSION_NOT_IN_SCOPE,
     NO_PERMISSION_AT_EXIT,
     GROWING_RECURSION,

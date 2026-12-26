@@ -44,6 +44,9 @@ pub(super) enum Need {
         name: Sym,
         types: List,
     },
+    /// A call of a step that hands out the bytes of a mem block, at the
+    /// block's size and alignment.
+    Bytes(FnId, List),
     /// The end of a value of each type.
     End(List),
     /// A trait value of the type `ty` that hides `types`.
@@ -349,6 +352,7 @@ impl<'p> Follow<'p> {
                     Callee::Fn { g } => match self.callable(g)? {
                         Callable::Function(f) => Need::Function(f, self.list(types, names)),
                         Callable::Drop => Need::End(self.list(types, names)),
+                        Callable::Lends(f) => Need::Bytes(f, self.list(types, names)),
                     },
                     Callee::Member {
                         r#trait, args, m, ..
@@ -363,6 +367,7 @@ impl<'p> Follow<'p> {
             InstanceUse::Address(g, types) => match self.callable(g)? {
                 Callable::Function(f) => Need::Function(f, self.list(types, names)),
                 Callable::Drop => return None,
+                Callable::Lends(f) => Need::Bytes(f, self.list(types, names)),
             },
             InstanceUse::TraitValue(ty, types) => Need::TraitValue {
                 ty: self.ty(ty, names),
@@ -450,7 +455,7 @@ impl<'p> Follow<'p> {
             .map(|(m, g)| {
                 let f = match self.callable(g) {
                     Some(Callable::Function(f)) => Some(f),
-                    Some(Callable::Drop) | None => None,
+                    Some(Callable::Drop | Callable::Lends(_)) | None => None,
                 };
                 (self.kept.types.sym(m), f)
             })
@@ -574,7 +579,7 @@ impl<'p> Follow<'p> {
         }
         out.drop = drop.as_ref().and_then(|g| match self.callable(g)? {
             Callable::Function(f) => Some(f),
-            Callable::Drop => None,
+            Callable::Drop | Callable::Lends(_) => None,
         });
         out
     }
@@ -595,6 +600,8 @@ pub(super) enum Declaration<'p> {
 pub(super) enum Callable {
     Function(FnId),
     Drop,
+    /// A step that hands out the bytes of a mem block.
+    Lends(FnId),
 }
 
 impl Callable {
@@ -604,6 +611,10 @@ impl Callable {
 
     pub fn ends(sig: &c::FnSig) -> bool {
         !sig.erased && sig.intrinsic == Some(Intrinsic::Drop)
+    }
+
+    pub fn lends(sig: &c::FnSig) -> bool {
+        matches!(sig.intrinsic, Some(Intrinsic::Mem { op }) if op.lends_bytes())
     }
 }
 

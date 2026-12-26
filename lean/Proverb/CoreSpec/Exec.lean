@@ -338,7 +338,8 @@ divisor has no wrapped result; `&`, `|`, `^` and `>>` only `wrapping`,
 since they never leave the type and their wrapped result is exact. It
 has no `gives`: what it gives is its result's definition (`Kernel.primValue`),
 not a statement taken on trust. -/
-def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bool :=
+def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
+    (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   let ptr (T : String) : CTy Tm LT → Bool
     | .ptr (.param a) => a == T
     | _ => false
@@ -398,6 +399,26 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bo
     | .owned data => block data && (match data with | .tuple ts _ => ts.contains (.ptr (.int 8 false false)) | _ => false)
     | _ => false
   | .leaveInline, _, [(.mut, _), (.val, f)] => unit sig.ret && phantom f
+  | .inlineBytes, _, (.val, .ptr _) :: rest =>
+    rest.all (fun (m, t) => m == .val && phantom t) && (match sig.ret with
+      | .owned data@(.tuple ts _) => block data && ts.contains (.ptr (.int 8 false false))
+      | _ => false)
+  | .inlineBlock, _, (.val, .ptr (.int 8 false false)) :: rest =>
+    rest.all (fun (m, t) => m == .val && phantom t) && (match sig.ret with
+      | .owned data => block data
+      | _ => false)
+  | .staticMark, [T], [(.shr, s)] =>
+    (staticMut s).any (isParam T) && (match sig.ret with
+      -- the answer is the one part with bytes
+      | .owned (.tuple ts _) => ((ts.filter fun t => !phantom t) matches [.bool])
+      | _ => false)
+  | .staticStorage, [T], (.shr, s) :: rest =>
+    (staticMut s).any (isParam T) && rest.all (fun (m, t) => m == .val && phantom t) &&
+      (match sig.ret with
+        | .owned data@(.tuple ts _) => block data && ts.any (ptr T)
+        | _ => false)
+  | .staticUnmark, [T], [(.shr, s), (.val, f)] =>
+    (staticMut s).any (isParam T) && phantom f && unit sig.ret
   | .freshEmpty, [], [] => match sig.ret with | .owned data => block data | _ => false
   | .ptrCast, [T, U], [(.val, p)] =>
     ptr T p && (match sig.ret with | .owned q => ptr U q | _ => false)
@@ -413,11 +434,11 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bo
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
-def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false) :
-    Bool :=
+def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false)
+    (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   -- A memory operation (`mach.model`) is checked for its runtime shape; its
   -- contract is its declaration's.
-  if let .mem op := i then memOpOk op sig phantom else
+  if let .mem op := i then memOpOk op sig phantom staticMut else
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
     if m == .overflowing then
