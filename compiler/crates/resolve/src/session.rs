@@ -637,6 +637,9 @@ impl Snapshot {
                 },
             ));
         }
+        if revisions.is_empty() {
+            return Some(());
+        }
         // Resolve against the new files, and put the old ones back on a miss.
         let swap = |resolved: &mut Resolved, revisions: &mut [(FileId, Revision)]| {
             for (id, revision) in revisions {
