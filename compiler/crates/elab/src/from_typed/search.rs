@@ -225,9 +225,27 @@ impl FactSearch {
         split_needed(k, st, l, prop_of(a)?)
     }
 
+    /// Whether the facts rule out the place where [`Self::check`] finds no
+    /// proof of `a`: they contradict each other ([`IMPOSSIBLE`]).
+    fn impossible(
+        &self,
+        id: u32,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> bool {
+        if super::holes::is_written(id) || prop_of(a).is_none_or(|a| is_const(st, a, "False")) {
+            return false;
+        }
+        let falsity = tm!(st, ["False"]);
+        solve_t(k, st, l, falsity).is_some()
+    }
+
     /// Why there is no [`Self::check`], where the program can do something
-    /// about it: a fact with two sides to write a case of, or a step for
-    /// arithmetic that is too large or not linear.
+    /// about it: a place that the facts rule out, a fact with two sides to
+    /// write a case of, or a step for arithmetic that is too large or not
+    /// linear.
     pub(super) fn why(
         &self,
         id: u32,
@@ -237,6 +255,9 @@ impl FactSearch {
         a: &c::LogicalTy,
         names: &[(String, String)],
     ) -> Option<Why> {
+        if self.impossible(id, k, st, l, a) {
+            return Some(Why::Note(IMPOSSIBLE.into()));
+        }
         if let Some(fact) = self.split_needed(id, k, st, l, a) {
             return Some(Why::Note(split_advice(st, fact, names).into()));
         }
@@ -562,6 +583,9 @@ impl c::check::Search for FactSearch {
         }
         if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, &l, a)) {
             return Err(Some(Why::Note(UNREPRESENTED.into())));
+        }
+        if self.impossible(id, kernel, st, &l, a) {
+            return Err(Some(Why::Note(IMPOSSIBLE.into())));
         }
         if let Some(fact) = self.split_needed(id, kernel, st, &l, a) {
             return Err(Some(Why::Note(split_advice(st, fact, &[]).into())));
@@ -4773,6 +4797,10 @@ fn split_needed(
     });
     split.map(|(h, _)| *h)
 }
+
+/// What the program can write where the facts contradict each other
+/// (`logic.unreachable.logic`).
+const IMPOSSIBLE: &str = "the facts here contradict each other, so this case can't happen; write `unreachable(_)` for it";
 
 /// What the program can write where [`split_needed`] finds `fact`.
 /// `names` has the program's name of each local that goes by another here.
