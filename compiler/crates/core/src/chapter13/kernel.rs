@@ -3610,17 +3610,7 @@ impl<'p> Impls<'p, '_> {
     /// A kernel for the shapes of types, which take the program and the scope
     /// only: resolving a trait must not admit the program.
     fn shapes(&self) -> Kernel<'p> {
-        let unadmitted = Unadmitted {
-            decl: String::new(),
-            why: "shape calculation only".into(),
-            binding: None,
-        };
-        Kernel::from_admission(
-            self.program,
-            Err(unadmitted),
-            Functions::retained(self.program, Default::default()),
-        )
-        .scoped(self.scope.to_vec())
+        Kernel::of_types(self.program).scoped(self.scope.to_vec())
     }
 
     /// The bound `bound recv k via` stands for: the `k`-th bound of the
@@ -4625,15 +4615,18 @@ impl<'p> Kernel<'p> {
         Self::from_admission(program, admit(st, program), Functions::new(program))
     }
 
-    /// The program's kernel with nothing admitted: enough for what a type is
-    /// in the logic, which no judgement decides.
+    /// The program's kernel with nothing admitted, for what a type is in the
+    /// logic. No judgement and no function decides that, so it does not index
+    /// the functions: it is made for each type, and an index takes time in
+    /// proportion to the program.
     pub(super) fn of_types(program: &'p Program) -> Kernel<'p> {
         let none = Unadmitted {
             decl: String::new(),
             why: "the logic is not admitted here".into(),
             binding: None,
         };
-        Self::from_admission(program, Err(none), Functions::new(program))
+        let functions = Functions::retained(program, Default::default());
+        Self::from_admission(program, Err(none), functions)
     }
 
     /// The caller verified the library prefix before deriving any types.
@@ -5726,10 +5719,10 @@ impl<'p> Kernel<'p> {
 
     /// The type and logical parameters of the struct or enum `name`.
     fn logical_params(&self, name: &str) -> Option<LogicalParams<'p>> {
-        if let Some(d) = self.program.structs.iter().find(|d| d.name == name) {
+        if let Some(d) = declared(&self.program.structs, name) {
             return Some((&d.type_params, &d.indices));
         }
-        let d = self.program.enums.iter().find(|d| d.name == name)?;
+        let d = declared(&self.program.enums, name)?;
         Some((&d.type_params, &[]))
     }
 
@@ -5751,8 +5744,9 @@ impl<'p> Kernel<'p> {
             };
             known.then_some(s)
         };
-        let is_struct = self.program.structs.iter().any(|d| d.name == name);
-        let variants = if let Some(d) = self.program.structs.iter().find(|d| d.name == name) {
+        let record = declared(&self.program.structs, name);
+        let is_struct = record.is_some();
+        let variants = if let Some(d) = record {
             let d = &fields_bound(st, d);
             let indices: Vec<Tm> = logical.iter().map(|(x, _)| mk::var(st, x)).collect();
             let bound = FieldScope::Bound;
@@ -5770,7 +5764,7 @@ impl<'p> Kernel<'p> {
             }
             vec![("mk".to_string(), mk::record_shape(st, "mk", &parts))]
         } else {
-            let d = self.program.enums.iter().find(|d| d.name == name)?;
+            let d = declared(&self.program.enums, name)?;
             let mut variants = vec![];
             for (v, us) in k.variants_at(st, Walk::TOP, d, &types, &es)? {
                 let parts = (us.iter())
