@@ -1,5 +1,5 @@
 //~ question: May a byte be read that is part of a pointer in one variant?
-//~ spec: layout.repr.common
+//~ spec: layout.repr.common, ops.union
 //~ rfc: 0111
 
 #[repr(C)]

@@ -309,3 +309,9 @@ code over one run-time test, `check`, that the derive writes; `try_view` is a tr
 lifetimes with its own entry; the build has to prove reads of padded types and writes through parts of
 a view, which today's Lean file leaves out; and `Encode`, `Decode` and `convert` stay for values that
 have more than bytes.
+
+A second architecture review, 2026-12-26, found that a field without bytes was not asked to be valid,
+so a nested struct with a proof that never holds could be made from bytes. Every field counts now, and
+a derive proves that bytes are valid exactly if a value is read from them. The length of a slice is
+bounded in `fits` for the same reason. That the alignment is compared between types is now called a
+choice of scope, since RFC 0121 lets a proof speak of a slice's address.

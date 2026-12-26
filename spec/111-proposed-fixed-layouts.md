@@ -295,7 +295,7 @@ trait TryFromBytes {
     logic fn valid(b: List<Snap<u8>>) -> Prop;                      // `b` is a value
     logic fn reads(b: List<Snap<u8>>, x: Snap<Self>) -> Prop;       // `b` is the value `x`
     fn check(b: &[u8]) -> (ok: bool)                                // tests `valid` at run time
-        gives(@(ok <==> Self::valid(<[u8]>::bytes(snap!(b)))));
+        gives(@(ok <==> Self::valid(<[u8] as IntoBytes>::bytes(snap!(b)))));
 }
 trait FromBytes: TryFromBytes {
     logic fn any(b: List<Snap<u8>>, n: @(fits<Self>(len(b)))) -> @(Self::valid(b));
@@ -307,8 +307,8 @@ logic fn value_size<T>(x: Snap<T>) -> Nat;        // the number of bytes of `x`
 | Type `T` | `fits<T>(n)` | `value_size<T>(x)` |
 |---|---|---|
 | a sized type | `n === layout_size<T>()` | `layout_size<T>()` |
-| `[U]` | `0 < layout_size<U>() && n % layout_size<U>() === 0` | `len(x) * layout_size<U>()` |
-| `str` | always | the length of `x` |
+| `[U]` | `0 < layout_size<U>() && n % layout_size<U>() === 0 && n / layout_size<U>() <= usize::MAX` | `len(x) * layout_size<U>()` |
+| `str` | `n <= usize::MAX` | the length of `x` |
 | an unsized struct (`layout.repr.transparent`) | as for its unsized field | as for that field |
 
 The two are functions of `foundation::mem`. They are evaluated to what the table says
@@ -316,7 +316,9 @@ as soon as it is known which row holds, as `layout_size` is evaluated for a know
 (`mach.value.size`). `layout_align<[U]>()` is that of `U`, and `layout_align<str>()` is 1.
 
 For a slice whose elements have no bytes, no bytes say how many there are, so none are a value of
-it: `fits` is false. `fits<[U]>(value_size<[U]>(x))` is evaluated to `0 < layout_size<U>()`.
+it: `fits` is false. A list in a proof may be longer than any slice, hence the bound on the length.
+`fits<[U]>(value_size<[U]>(x))` is evaluated to `0 < layout_size<U>()`, since the length of an `x` is a
+`usize`.
 
 `valid(b)` and `reads(b, x)` hold only if `fits<T>(len(b))` does, and then:
 
@@ -329,11 +331,28 @@ it: `fits` is false. `fits<[U]>(value_size<[U]>(x))` is evaluated to `0 < layout
 | `()` | always | always |
 | `[T; N]`, `[T]` | the bytes of each element are valid | each element of `x` is read from its bytes, and there are no others |
 | `str` | `utf8` holds of `b` (`text.str.valid`) | `b` is `bytes(x)`: the bytes of the text |
-| a struct | the bytes of each field, at its offset, are valid, and the proposition of each proof field holds of the values that they are read as | each field of `x` with bytes is read from its bytes |
+| a struct | the bytes of each field that is no proof, at its offset, are valid, and the proposition of each proof field holds of the values that they are read as | each field of `x` that is no proof is read from its bytes |
 | an enum | its first bytes are a variant's tag, and the bytes of that variant's payload are valid | `x` is that variant, and its payload is read from its bytes |
 
 Bytes that belong to no field may be anything. A variant's payload is read as a
 struct of its fields.
+
+A field without bytes counts too, and its bytes are the empty list. They need not be a value of its
+type, since that type may have a proof that never holds:
+
+```
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Guard { #[check(false)] h: @(1 === 2) }          // no bytes, and no value
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Outer { b: u8, guard: Guard }                    // no bytes are an `Outer`
+```
+
+For every type with the class, `valid(b)` holds exactly if some `x` has `reads(b, x)`, given
+`layout_fits<T>()` (below). A derive proves this from the same fact about each field, as part of
+what it generates, and no program names it. With `reads_one` there is then exactly one such `x`.
 
 `bytes(x)` is, for an integer, the list of the bytes that `to_ne_bytes` gives;
 for a float, that of its bits; for a `bool`, the byte 0 or 1; for a `char`, that
@@ -374,7 +393,7 @@ logic fn there_and_back<A: IntoBytes + TryFromBytes, B: IntoBytes + TryFromBytes
 
 A struct `S` that derives `TryFromBytes` also has the law that its parts make it, an
 associated logic fn visible where all its fields are. It has a parameter for the bytes of
-each field with bytes, in their order, and for each proof field:
+each field that is no proof, also of one that has none, in their order, and for each proof field:
 
 ```
 // for `struct Msg { kind: Kind, urgent: bool, len: u16, id: u32 }`
@@ -485,7 +504,8 @@ r[transmute.proof]
    sized types that is `layout_size<A>() === layout_size<B>()`. The same step proves
    `B::valid(part(A::bytes(x), i, n))` where `i + n <= value_size<A>(x) && fits<B>(n)`
    holds, and that of `common_bytes<U>(u, o, layout_size<B>())` where `common_at<U, B>(o)` does.
-2. Where `B` is `bool`, `char` or an enum whose `repr` is an integer type alone,
+2. Where `B` is `bool`, `char` or an enum whose `repr` is an integer type alone and whose variants
+   have no field, but for ones whose type is `FromBytes`,
    and `A` is `u8` for `bool`, `u32` for `char` and that integer type for an
    enum, it holds when the condition on the number `n` of `x` does. `n` is the
    model of `x`, so for a goal about `snap!(m)` it is `m`. The condition is
@@ -533,8 +553,9 @@ in use. In the machine model `b` is a part of that place, as a field is. An acce
 written by two threads. A read gives the value of the bytes read, and after a write the place
 holds the `A` that has the new bytes. So memory keeps its record of an `A` (`mach.model`), and nothing
 about the permission to the place changes. The alignment is compared between the
-types, since no proof speaks of the address of a borrow (`mem.no-local-ptr`). A
-buffer that is viewed as aligned data says so in its type, with `align(N)`.
+types. This is a choice of scope: a proof may speak of the address of a slice (`asm.mem.address`), and
+`view` does not use such a proof yet. A buffer that is viewed as aligned data says so in its type,
+with `align(N)`.
 
 The elements of a slice may be split or joined, since only the number of bytes counts:
 
@@ -556,8 +577,9 @@ let id: u32 = p[4..8].as_array<4>().transmute();                     // at any a
 out[at..at + 8].copy_from_slice(&h.view<[u8]>());                    // out: &mut [u8]
 ```
 
-The viewed elements are in memory, which has no more bytes than a `usize` can count,
-so the length of `b` is a `usize` too.
+The viewed elements are in memory, which has no more bytes than a `usize` can count. So at a call of
+`view` or `view_mut` the compiler takes the bound on the length in `fits` as proved, for `Self` and
+for `B`. This is trusted, and holds of no other list of bytes.
 
 r[transmute.view.mut]
 A view for writing needs any bytes to be a value of `A`, and every byte

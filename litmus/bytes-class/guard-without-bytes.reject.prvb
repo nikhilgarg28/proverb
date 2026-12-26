@@ -1,0 +1,25 @@
+//~ question: Does a field without bytes count when bytes are to be a value?
+//~ spec: bytes.value, transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::{IntoBytes, TryFromBytes};
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Guard {
+    #[check(false)]
+    h: @(1 === 2),
+}
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Outer {
+    b: u8,
+    guard: Guard,
+}
+
+fn make(n: u8) -> Outer {
+    n.transmute() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

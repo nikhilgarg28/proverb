@@ -1,0 +1,18 @@
+//~ question: Is a field of type `()` read from no bytes?
+//~ spec: bytes.value, bytes.class
+//~ rfc: 0111
+
+use foundation::mem::{FromBytes, IntoBytes};
+
+#[repr(C)]
+#[derive(FromBytes)]
+struct Outer {
+    b: u8,
+    unit: (),
+}
+
+fn make(n: u8) -> Outer {
+    n.transmute()
+}
+
+fn main() {}
