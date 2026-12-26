@@ -68,9 +68,15 @@ carry `i < n` over to `at`. A `gives` or a kept proof does.
 | `logic.facts.exits` | `litmus/logic-facts/exits-common.accept.prvb`, `litmus/logic-facts/exits-break-lacks-fact.reject.prvb`, `litmus/logic-facts/exits-else-writes.reject.prvb`, `litmus/logic-facts/exits-else-writes-other.accept.prvb`, `litmus/logic-facts/exits-range-fact.reject.prvb`, `litmus/logic-facts/exits-same-proposition.reject.prvb`, `litmus-packages/loop-exits/exit-fact-kept.accept.json` |
 | `logic.facts.loop-exit` | `litmus/logic-facts/compound-while-exit.accept.prvb`, `litmus/logic-facts/compound-while-exit.reject.prvb`, `litmus/ops-loop/compound-loop-exit-variant-5.accept.prvb`, `litmus/ops-loop/compound-loop-exit-variant-9.accept.prvb` |
 | `ops.loop.named` | `litmus-packages/loop-exits/named-condition-after.reject.json` |
+| `ops.match.while-let` | `litmus-packages/loop-exits/while-let-exit.accept.json` |
+| `ops.for.place` | `litmus-packages/loop-exits/for-place-step-after-loop.reject.json` |
+| `elab.join` | `litmus/logic-facts/exits-common.accept.prvb`, `litmus/logic-facts/exits-same-proposition.reject.prvb` |
+| `elab.table` | `litmus/logic-facts/compound-while-exit.accept.prvb` |
+| `elab.loop.writes` | `litmus/logic-facts/exits-else-writes.reject.prvb`, `litmus/logic-facts/exits-else-writes-other.accept.prvb` |
 
-`ops.match.while-let`, `elab.join` and `elab.table` refer to
-`logic.facts.exits` instead of stating their own version.
+The last five rules only refer to `logic.facts.exits` instead of stating their
+own version, in their text or in the list of revised rules at the end of their
+chapter.
 
 ## Interactions
 
