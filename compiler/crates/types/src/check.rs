@@ -2117,7 +2117,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.vars[i as usize].bound = Some(b);
                 true
             }
-            (Kind::Unknown | Kind::Error, _) | (_, Kind::Unknown | Kind::Error) => true,
+            // so do those inside one
+            (Kind::Unknown | Kind::Error, _) => {
+                self.forget(b, a);
+                true
+            }
+            (_, Kind::Unknown | Kind::Error) => {
+                self.forget(a, b);
+                true
+            }
             (Kind::Var(i), Kind::Var(j)) => {
                 let (vi, vj) = (self.vars[i as usize].kind, self.vars[j as usize].kind);
                 let kind = match (vi, vj) {
@@ -2216,6 +2224,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unify_lists(x, y)
             }
             _ => self.unify(head, goal),
+        }
+    }
+
+    /// Binds the variables in `t` to `unknown`, a type of which nothing is
+    /// known.
+    fn forget(&mut self, t: Ty, unknown: Ty) {
+        let t = self.shallow(t);
+        let (parts, rest) = match self.tys.kind(t) {
+            Kind::Var(i) => {
+                self.vars[i as usize].bound = Some(unknown);
+                return;
+            }
+            Kind::Tuple(l)
+            | Kind::Adt(_, l)
+            | Kind::Std(_, l)
+            | Kind::Associated(_, _, l, _)
+            | Kind::Hidden(l, _)
+            | Kind::Trait(_, l) => (Some(l), vec![]),
+            Kind::Slice(e) | Kind::HiddenValue(e) | Kind::Lent(e, _) => (None, vec![e]),
+            Kind::Array(a, b) | Kind::Arrow(a, b) | Kind::Equal(a, b) => (None, vec![a, b]),
+            Kind::Any(l, b) | Kind::FnPtr(l, b, _) => (Some(l), vec![b]),
+            _ => return,
+        };
+        let listed = parts.map_or(vec![], |l| self.tys.list(l).to_vec());
+        for part in listed.into_iter().chain(rest) {
+            self.forget(part, unknown);
         }
     }
 

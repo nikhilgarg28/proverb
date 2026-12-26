@@ -235,6 +235,21 @@ partial def zonk (t : Ty) : B Ty := do
 def bind (i : Nat) (t : Ty) : B Unit :=
   modify fun s => { s with vars := s.vars.set! i (some t) }
 
+/-- Binds the variables in `t` to `unknown`, a type of which nothing is
+known. -/
+partial def forget (unknown t : Ty) : B Unit := do
+  match ← shallow t with
+  | .var i => bind i unknown
+  | .tuple ts | .adt _ ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.forM (forget unknown)
+  | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => forget unknown e
+  | .array a b | .arrow a b | .equal a b =>
+    forget unknown a
+    forget unknown b
+  | .any ts b | .fnPtr ts b _ =>
+    ts.forM (forget unknown)
+    forget unknown b
+  | _ => return
+
 def isInt : Ty → Bool | .int _ => true | _ => false
 
 /-- The integer type whose range a literal of type `t` must fit: an
@@ -503,7 +518,13 @@ partial def unify (a b : Ty) : B Bool := do
   | .var i, .error | .error, .var i =>
     bind i .error
     return true
-  | .unknown, _ | _, .unknown | .error, _ | _, .error => return true
+  -- so do those inside one
+  | .unknown, t | .error, t =>
+    forget a t
+    return true
+  | t, .unknown | t, .error =>
+    forget b t
+    return true
   | .var i, .var j =>
     if i == j then return true
     let (ki, kj) := ((← get).vkinds[i]!, (← get).vkinds[j]!)
@@ -4167,7 +4188,7 @@ partial def hasField (t : Ty) (name : String) : B Bool := do
   | .adt k _ =>
     let some a := c.w.adts[k]? | return true
     return a.fields.any fun fl => fl.name == name && visibleFrom c.w fl.vis a.file c.fi
-  | .param _ | .assoc .. => return false
+  | .param _ | .assoc .. | .var _ => return false
   | _ => return true
 
 /-- Whether the bounds of a method, or of the implementation that gives it,
@@ -4214,6 +4235,7 @@ partial def hasMethod (t : Ty) (name : String) : B Bool := do
   | .adt key _ =>
     if unknownTraitMaySupply c.w t then return true
     (← concreteMembers t name ((c.w.methods[key]?).getD #[]) ((c.w.ifaceMethods[key]?).getD #[])).anyM usable
+  | .var _ => return false
   | _ => return true
 
 /-- The type that `t` leads to, without the step (`ops.deref`). -/

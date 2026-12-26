@@ -66,3 +66,7 @@ fn written(b: Box<Point, Malloc>, p: Point) {
 }
 logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
 fn in_contract(b: &Box<u32, Malloc>) needs(@(b.* === 0)) {}
+// One error, and none about what follows from it.
+fn after_an_error(p: Point) {
+    match p.nope() { None => {}, Some(b) => { let _c = b.x; let _d = b.get(); } }
+}
