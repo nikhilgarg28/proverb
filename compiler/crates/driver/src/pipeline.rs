@@ -209,7 +209,7 @@ fn referenced_import(resolved: &proverb_resolve::Resolved) -> Option<(usize, Spa
         })
 }
 
-/// What C calls a plain value (`foreign.value`), or the pointer that an `Own`
+/// What C calls a plain value (`foreign.value`), or the pointer that a `Foreign`
 /// holds (`foreign.own.cross`).
 fn c_value(sigs: &proverb_types::Sigs, ty: proverb_types::Ty) -> proverb_erase::CType {
     use proverb_erase::CType;
@@ -222,7 +222,7 @@ fn c_value(sigs: &proverb_types::Sigs, ty: proverb_types::Ty) -> proverb_erase::
                 of => CType::Pointer(Box::new(of)),
             }
         }
-        Kind::Adt(id, object) if Some(id) == sigs.own_adt => {
+        Kind::Adt(id, object) if Some(id) == sigs.foreign_adt => {
             match sigs
                 .interner
                 .global_kind(sigs.interner.global_list(object)[0])

@@ -17,7 +17,7 @@ struct LinTok { _seal: () }
 
 struct list { len: Nat, %rest: Nat }
 
-struct Own<T: ?Foreign> { p: Ptr<T> }
+struct Foreign<T: ?Foreign> { p: Ptr<T> }
 
 enum Opt { None, Some(bool) }
 
@@ -61,6 +61,6 @@ fn on_sized<T>(x: &T) -> (result: val ()) {
     return (())
 }
 
-fn main(a: Own<(list,)>) -> (result: val ()) {
+fn main(a: Foreign<(list,)>) -> (result: val ()) {
     return (())
 }

@@ -530,7 +530,7 @@ impl Writer<'_> {
         };
         if let Kind::Adt(id, args) = kind
             && mode == Mode::Val
-            && Some(id) == self.sigs.own_adt
+            && Some(id) == self.sigs.foreign_adt
             && let [object] = interner.global_list(args)
         {
             // the pointer that it holds (`foreign.own.cross`)

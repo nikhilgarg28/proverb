@@ -2681,7 +2681,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
         Some(b) => Some(fx.block(&b)?),
-        None => match fx.own_binding(&inst.name, &closed, &params)? {
+        None => match fx.foreign_binding(&inst.name, &closed, &params)? {
             Some(body) => Some(body),
             None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
         },
@@ -2891,18 +2891,18 @@ impl Fx<'_, '_> {
     }
 }
 
-// The trusted, bodyless accessors of std's `Own` (`foreign.own`): the place
+// The trusted, bodyless accessors of std's `Foreign` (`foreign.own`): the place
 // its pointer leads to.
 impl Fx<'_, '_> {
-    fn own_binding(
+    fn foreign_binding(
         &mut self,
         name: &str,
         sig: &c::FnSig,
         params: &[Param],
     ) -> Result<Option<StmtId>> {
         let mode = match name {
-            "$own.get" => CMode::Shr,
-            "$own.get_mut" => CMode::Mut,
+            "$foreign.get" => CMode::Shr,
+            "$foreign.get_mut" => CMode::Mut,
             _ => return Ok(None),
         };
         let invalid = || unsupported("invalid accessor of an owned foreign object");
@@ -2917,7 +2917,7 @@ impl Fx<'_, '_> {
         if *held != mode
             || *mutable != (mode == CMode::Mut)
             || !matches!(own, Ty::Named { name, args, .. }
-                if name == "std::ffi::Own" && args.as_slice() == std::slice::from_ref(target))
+                if name == "std::ffi::Foreign" && args.as_slice() == std::slice::from_ref(target))
             || self.cx.descriptor(target)?
         {
             return Err(invalid());
