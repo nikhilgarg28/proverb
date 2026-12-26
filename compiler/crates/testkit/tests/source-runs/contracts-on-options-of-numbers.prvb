@@ -1,0 +1,86 @@
+//~ exit 42
+use std::proof::Goal;
+
+// A logic fn on `Option<Nat>` is about an `Option<usize>` too: the model of
+// `Option<usize>` is `Option<Nat>`, and so for other structs and enums.
+logic fn good(a: Nat, r: Option<Nat>) -> Prop {
+    match r {
+        None => a === 0,
+        Some(j) => j < a,
+    }
+}
+
+logic fn mk(a: Nat, q: Nat, h: @(q < a)) -> @(good(a, Some(q))) {
+    prove!(_) by |g: Goal| g.search(names!(good))
+}
+
+fn below(a: usize, q: usize) -> (r: Option<usize>) needs(@(q < a)) gives(@(good(a, r))) {
+    let d = mk(a, q, _);
+    Some(q)
+}
+
+fn with_proof(a: usize, q: usize) -> (r: Option<usize>, @(good(a, r))) needs(@(q < a)) {
+    let d = mk(a, q, _);
+    (Some(q), d)
+}
+
+// The last place of a 3 before `a`, found in a loop.
+fn last_three(xs: &[u32], a: usize) -> (r: Option<usize>)
+    needs(@(a <= xs.len()))
+    gives(@(good(a, r)))
+{
+    let mut p = a;
+    let mut room: @(p <= a) = _;
+    while p > 0 {
+        let q = p - 1;
+        let k = xs[q];
+        if k == 3 {
+            let d = mk(a, q, _);
+            return Some(q);
+        }
+        p = q;
+        room = _;
+    }
+    loop {}
+}
+
+fn needs_good(a: usize, r: Option<usize>) -> usize needs(@(good(a, r))) {
+    match r {
+        None => 0,
+        Some(j) => j,
+    }
+}
+
+struct Both<T> {
+    one: Option<T>,
+    other: T,
+}
+
+logic fn other_is(b: Both<Nat>, n: Nat) -> Prop {
+    b.other === n
+}
+
+logic fn other_of(o: Option<Nat>, n: Nat) -> @(other_is(Both { one: o, other: n }, n)) {
+    prove!(_) by |g: Goal| g.open(names!(other_is)).check()
+}
+
+fn both(n: u8) -> (b: Both<u8>) gives(@(other_is(b, n))) {
+    let d = other_of(None, n);
+    Both { one: None, other: n }
+}
+
+fn main() -> u32 {
+    let a = below(30, 20);
+    let (b, _h) = with_proof(30, 19);
+    let xs = [1u32, 3u32, 3u32, 7u32];
+    let c = last_three(&xs.as_slice(), 4);
+    let d = both(40u8);
+    let mut sum = 0u32;
+    if a == Some(20usize) && b == Some(19usize) {
+        sum = d.other as u32;
+    }
+    if needs_good(4, c) == 2 {
+        sum = sum.wrapping_add(2);
+    }
+    sum
+}

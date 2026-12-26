@@ -1712,7 +1712,8 @@ pub(crate) fn associated_value_classes(
         bounds: b.bounds(assumed, false)?,
     };
     let t = b.encode(ty, false)?;
-    let missing = |catalog| missing_class(&mut Environment::new(catalog, &context), &t, copy, discard);
+    let missing =
+        |catalog| missing_class(&mut Environment::new(catalog, &context), &t, copy, discard);
     // The value may lead back to this implementation (`struct Node { next:
     // Option<Box<<Tree as Syntax>::Child, A>> }` as its `Child`), which is
     // valid only if the value has its classes.

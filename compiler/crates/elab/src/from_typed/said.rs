@@ -97,6 +97,7 @@ said! {
         decided_by: String,
         statics: Static,
         no_snapshot: no_snapshot::NoSnapshot,
+        unnamed: BTreeSet<String>,
     }
     sets {
         perms,
@@ -113,7 +114,6 @@ said! {
         semantic_access,
         semantic_traits,
         decidable,
-        unnamed,
     }
     // The ordered rows, what goes with `field_keys`, and what only language
     // items say, which no session follows.

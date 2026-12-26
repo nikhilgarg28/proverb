@@ -27,8 +27,8 @@ use super::super::linear::prove as linear;
 use super::super::search::{constructors_differ, injections_of, prop, prop_of};
 use super::super::term::{
     Along, At, Tm, abstract_term, after, args_of, arity, beta_head, bind_var, bool_eq, bool_value,
-    each, eq_at, equation, head, head_const, is_const, konst, negation, occurs, pi, plain_parts,
-    spine, tm,
+    each, eq_at, equation, head, head_const, is_const, is_elimination, konst, negation, occurs, pi,
+    plain_parts, spine, tm,
 };
 use super::fields::types_of_pairs;
 use super::run::{Machine, R};
@@ -2100,8 +2100,7 @@ fn reads_field(st: &Store, f: Tm, args: &[Tm]) -> bool {
     if name == "PSigma.fst" {
         return args.len() == 3;
     }
-    let (Some(ty), &[ref params @ .., motive, mut arm, _]) = (eliminates(name), args)
-    else {
+    let (Some(ty), &[ref params @ .., motive, mut arm, _]) = (eliminates(name), args) else {
         return false;
     };
     let View::Lam { domain, .. } = st.tm_view(motive) else {

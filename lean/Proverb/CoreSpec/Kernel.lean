@@ -1282,11 +1282,12 @@ structure EnumDecl where
   copy : Bool := false
   /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
   drop : Option String := none
-  /-- The inductive type elaboration declares as its structural model
-  (`core.syntax.terms`), over each type argument's snapshot type and model
-  type: what its values are in a trait's logical members
-  (`core.check.trait`). -/
-  model : Option String := none
+  /-- Its structural model type (`core.syntax.terms`): the inductive type
+  that elaboration declares for it, applied to those of its type
+  parameters' logical variables (each `a`'s snapshot type `a` and model
+  type `a::model`) that its fields' models mention. It is what its values
+  are in a trait's logical members (`core.check.trait`). -/
+  model : Option KTm := none
   /-- A union (`types.union`): its tag is logical, so it has no `case`
   (`core.check.select`) and holds no tag at run time. -/
   union : Bool := false
@@ -1329,11 +1330,12 @@ structure StructDecl where
   copy : Bool := false
   /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
   drop : Option String := none
-  /-- The inductive type elaboration declares as its structural model
-  (`core.syntax.terms`), over each type argument's snapshot type and model
-  type: what its values are in a trait's logical members
-  (`core.check.trait`). -/
-  model : Option String := none
+  /-- Its structural model type (`core.syntax.terms`): the inductive type
+  that elaboration declares for it, applied to those of its type
+  parameters' logical variables (each `a`'s snapshot type `a` and model
+  type `a::model`) that its fields' models mention. It is what its values
+  are in a trait's logical members (`core.check.trait`). -/
+  model : Option KTm := none
   /-- Its own model, from its `Model` implementation, which replaces the
   structural one wherever the struct is modeled. -/
   own : Option OwnModel := none
@@ -2036,15 +2038,24 @@ private def imageWith (shape : Ty → Option Shape) (T : Ty) := Shape.asType (sh
 private def modelWith (shape : Ty → Option Shape) (model : Ty → Option KTm) (T : Ty) :=
   (model T).getD (imageWith shape T)
 
-/-- What the model of a struct or enum takes for its arguments: a const
-one's number, and for a type its snapshot type and model type, the snapshot type again where it has
-no model, as a pointer has none. A snapshot field names the one, any other
-field the other (`types.logical.model.structural`). -/
-private def modelArgs (shape : Ty → Option Shape) (model : Ty → Option KTm) (Ts : List Ty) : Option (List KTm) :=
-  Ts.flatMapM fun T => do
-    if let .const n := T then return [lenTm n]
+/-- The structural model type `M` of a declaration at its arguments: each of
+its type parameters' variables is replaced by the argument's, a const one's
+by its number, and a type's by its snapshot type and model type, the
+snapshot type again where it has no model, as a pointer has none
+(`types.logical.model.structural`). -/
+private def modelAtArgs (P : Program) (shape : Ty → Option Shape) (model : Ty → Option KTm)
+    (ps : List TyParam) (M : KTm) (Ts : List Ty) : Option KTm := do
+  let σ ← (ps.zip Ts).flatMapM fun (a, T) => do
+    if let .const n := T then return constVarTerms P a.name n
     let S := shape T
-    pure [Shape.asType S, ← (model T) <|> (S.map fun s => Shape.asType (some s))]
+    pure [(a.name, Shape.asType S), (modelName a.name, ← (model T) <|> (S.map fun s => Shape.asType (some s)))]
+  return M.subst σ
+
+/-- The constructor `v` of the inductive type `M`, at `M`'s arguments. -/
+private def ctorOf (v : String) : KTm → KTm
+  | .app f a => .app (ctorOf v f) a
+  | .const I us => .const (I ++ "." ++ v) us
+  | M => M
 
 /-- The structs and enums a type mentions, in every position. -/
 partial def mentioned : Ty → List String
@@ -2869,24 +2880,22 @@ partial def composedModel (P : Program) (shape : Ty → Option Shape) (model : T
     let fs := Us.mapIdx fun i U => (toString i, U)
     return .lam dom (.record (r.lift 1 0) (.ofList (parts fs (ps.map toString).contains)))
   | .named n ts is es =>
-    let args ← modelArgs shape model ts
-    let argsUnder (k : Nat) := args.map (·.lift k 0)
     if let some e := P.enums.find? (·.name == n) then
-      let m ← e.model
+      let M ← modelAtArgs P shape model e.typeParams (← e.model) ts
       let vs ← e.variantsAt P (imageWith shape) (modelWith shape model) convert ts es
       let arms := vs.map fun (v, us) =>
         let under (k : Nat) := mapFreeTy fun i lvl => .bound (i + k + lvl)
         let k := us.length
         let fields := us.mapIdx fun i u => modelAt (under (k + 1) u) (.bound (k - 1 - i))
-        let body := apps (c (m ++ "." ++ v)) (argsUnder (k + 1) ++ fields)
+        let body := apps (ctorOf v (M.lift (k + 1) 0)) fields
         (us.mapIdx fun i u => imageWith shape (under (i + 1) u)).foldr .lam body
-      let r := KTm.lam (dom.lift 1 0) (apps (c m) (argsUnder 2))
+      let r := KTm.lam (dom.lift 1 0) (M.lift 2 0)
       return .lam dom (.cases (s.lift 1 0) (.bound 0) r 1 (.ofList arms))
     let d ← P.structs.find? (·.name == n)
-    let m ← d.model
+    let M ← modelAtArgs P shape model d.typeParams (← d.model) ts
     let fields ← d.fieldsBound.fieldsAt P (imageWith shape) (modelWith shape model) convert ts is es
       (bound := true)
-    return .lam dom (apps (c (m ++ ".mk")) (argsUnder 1 ++ parts fields d.proofs.contains))
+    return .lam dom (apps (ctorOf "mk" (M.lift 1 0)) (parts fields d.proofs.contains))
   | _ => none
 
 /-- The function from a type argument's snapshots to its models, as a
@@ -3030,10 +3039,9 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
       return o.ty.subst σ
     -- a struct's or enum's model, at each type argument's snapshot type
     -- and model type (`types.logical.model.structural`)
-    let m ← ((P.structs.find? (·.name == n)).bind (·.model)) <|>
-      ((P.enums.find? (·.name == n)).bind (·.model))
-    let args ← modelArgs (shapeWithin P fuel) (modelWithin P fuel) ts
-    some (apps (c m) args)
+    let (ps, M) ← ((P.structs.find? (·.name == n)).bind fun d => d.model.map (d.typeParams, ·)) <|>
+      ((P.enums.find? (·.name == n)).bind fun d => d.model.map (d.typeParams, ·))
+    modelAtArgs P (shapeWithin P fuel) (modelWithin P fuel) ps M ts
   | fuel + 1, .assoc I N ts is es =>
     match normTy P (.assoc I N ts is es) with
     | .assoc I N (.param a :: args) is _ =>

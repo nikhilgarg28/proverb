@@ -1,0 +1,60 @@
+//~ exit 42
+use std::logical::Snap;
+
+// A field `s: Snap<T>` is a snapshot in the model too, so these models take
+// their argument's snapshot type beside its model type: directly, through
+// another type, and through a type that holds itself.
+struct Seen<T> {
+    v: T,
+    s: Snap<T>,
+}
+
+enum Maybe<T, U> {
+    No,
+    Yes(Seen<T>, U),
+}
+
+struct Chain<T> {
+    first: Maybe<u8, Option<T>>,
+    all: [Seen<T>; 2],
+    pair: (T, Option<Seen<T>>),
+}
+
+// Only the second argument's snapshot type is used.
+struct Second<A, B> {
+    a: Option<A>,
+    b: Seen<B>,
+}
+
+fn seen(n: u32) -> (r: Seen<u32>) gives(@(r.v === n), @(r.s === snap!(n))) {
+    Seen { v: n, s: snap!(n) }
+}
+
+fn hold<T>(a: Seen<T>) -> (r: Second<bool, T>) gives(@(r.b.s === a.s)) {
+    Second { a: None, b: a }
+}
+
+fn wrap(n: u32) -> (r: Maybe<u32, bool>) {
+    Maybe::Yes(seen(n), true)
+}
+
+fn main() -> u32 {
+    let n = 20u32;
+    let h = hold(seen(n));
+    let _kept: @(h.b.s === snap!(n)) = _;
+    let w = wrap(12);
+    let c: Chain<u32> = Chain {
+        first: Maybe::No,
+        all: [seen(4), seen(5)],
+        pair: (1u32, Some(seen(6))),
+    };
+    let mut sum = h.b.v.wrapping_add(c.all[0].v).wrapping_add(c.all[1].v);
+    sum = sum.wrapping_add(c.pair.0);
+    match w {
+        Maybe::No => {}
+        Maybe::Yes(s, _) => {
+            sum = sum.wrapping_add(s.v);
+        },
+    }
+    sum
+}

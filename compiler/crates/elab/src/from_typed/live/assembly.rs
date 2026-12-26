@@ -963,7 +963,7 @@ impl Snapshot {
 
     /// The snapshot types of the structs, enums and unions that the edits
     /// reach, with what the kernel declares for each. None if one that
-    /// mentions itself is another one: its case analysis is written from the
+    /// mentions itself or one of its group is another one: its case analysis is written from the
     /// type of its recursor, which a kernel gives that has admitted it.
     fn snapshots(
         &self,
@@ -1013,17 +1013,19 @@ impl Snapshot {
                 return None;
             }
             d.recursive = read.recursive;
+            d.group.clone_from(&read.group);
             declare(&mut linked, &d);
             found.push(d);
         }
         let mut same = HashSet::new();
         for mut d in found {
             let made = d.inductive(st, linked.types(), None).ok()?;
-            d.recursive = snaps::mentions_itself(&made.inductive);
+            d.recursive = snaps::mentions_group(&made.inductive);
             declare(&mut linked, &d);
             let now = &made.inductive;
             let kept = declared(&program.inductives, &now.name).is_some_and(|old| {
-                (old.params, &old.r#type, &old.ctors) == (now.params, &now.r#type, &now.ctors)
+                (old.params, &old.r#type, &old.ctors, &old.group)
+                    == (now.params, &now.r#type, &now.ctors, &now.group)
             });
             if kept && declared(&program.snaps, &d.name) == Some(&d) {
                 same.insert(d.name);

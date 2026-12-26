@@ -440,7 +440,10 @@ impl Kernel {
         let indices = making.prop.map_or(0, <[Id]>::len);
         let (head, args) = self.spine(t);
         let (own, at) = args.split_at(args.len().checked_sub(indices)?);
-        if at.iter().any(|&arg| self.mentions(&mut making.mentions, arg)) {
+        if at
+            .iter()
+            .any(|&arg| self.mentions(&mut making.mentions, arg))
+        {
             return None;
         }
         let Node::Constant(name, _) = self.node(head) else {

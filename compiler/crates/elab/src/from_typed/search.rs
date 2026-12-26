@@ -41,10 +41,10 @@ use super::linear::Eliminator;
 use super::readings::reading;
 use super::term::{
     Along, Sought, Tm, abstract_term, aligned, any, any_part, applied_after, args_of, beta_head,
-    bind_var, bool_const, bool_eq, bool_value, by_place, closed, each, each_of, eliminator, eq_at,
-    eq_parts, field, has_loose, head, head_const, is_app, is_const, is_elimination, is_nat, konst,
-    lets, negation, occurs, pi, plain_parts, replace, rewrite_term, spine, split_last, subst_var,
-    tm, under, used, value_parts, visit,
+    bind_var, bool_const, bool_eq, bool_value, by_place, closed, each, each_of, elimination,
+    eliminator, eq_at, eq_parts, field, has_loose, head, head_const, is_app, is_const,
+    is_elimination, is_nat, konst, lets, negation, occurs, pi, plain_parts, replace, rewrite_term,
+    spine, split_last, subst_var, tm, under, used, value_parts, visit,
 };
 use super::{by_form, deciders, decisions, equations as steps};
 

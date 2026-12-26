@@ -3122,7 +3122,10 @@ impl CheckedLogicEnv {
                     // with the first of a group, all of it
                     (Some(i), _) => {
                         let group = &inductives[i].group;
-                        if group.first().is_none_or(|first| *first == inductives[i].name) {
+                        if group
+                            .first()
+                            .is_none_or(|first| *first == inductives[i].name)
+                        {
                             let types = inductives.iter().skip(i).take(group.len().max(1));
                             env.kernel.admit_inductives(types).ok()?;
                         }
@@ -5496,6 +5499,7 @@ mod store_tests {
                 r#type: c(name).into(),
             }],
             after: None,
+            group: vec![],
         };
         let mut st = Store::new();
         let mut parent =
@@ -5540,6 +5544,7 @@ mod store_tests {
             r#type: Term::Sort { level: 1 }.into(),
             ctors: vec![],
             after: None,
+            group: vec![],
         };
         let name = added.name.clone();
         let mut child = env.fork();

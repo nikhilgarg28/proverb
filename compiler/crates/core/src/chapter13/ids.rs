@@ -219,12 +219,33 @@ impl Stmt {
     }
 }
 
+// These name every field, so that a new one that holds an id is not left out.
 impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
-        ty_params(&mut self.type_params, m);
-        logical(&mut self.indices, m);
-        named(&mut self.fields, m, Ty::ids);
-        if let Some(o) = &mut self.own {
+        let StructDecl {
+            c_abi: _,
+            name: _,
+            type_params,
+            indices,
+            fields,
+            proofs: _,
+            plain: _,
+            linear: _,
+            copy: _,
+            drop: _,
+            model,
+            own,
+            phantom: _,
+            sealed: _,
+            align: _,
+        } = self;
+        ty_params(type_params, m);
+        logical(indices, m);
+        named(fields, m, Ty::ids);
+        if let Some(t) = model {
+            *t = m.tm(*t);
+        }
+        if let Some(o) = own {
             o.ty = m.tm(o.ty);
         }
     }
@@ -241,12 +262,26 @@ impl super::snaps::SnapDecl {
 
 impl EnumDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
-        ty_params(&mut self.type_params, m);
-        named(&mut self.variants, m, |ts, m| types(ts, m));
+        let EnumDecl {
+            linear: _,
+            name: _,
+            type_params,
+            variants,
+            plain: _,
+            copy: _,
+            drop: _,
+            model,
+            union: _,
+            phantom: _,
+        } = self;
+        ty_params(type_params, m);
+        named(variants, m, |ts, m| types(ts, m));
+        if let Some(t) = model {
+            *t = m.tm(*t);
+        }
     }
 }
 
-// Both name every field, so that a new one that holds an id is not left out.
 impl TraitDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let TraitDecl {

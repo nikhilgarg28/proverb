@@ -4014,6 +4014,12 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         phantom: false,
         maybe_linear: false,
     };
+    let st = &mut c::new_store();
+    // the model at the model types of both parameters
+    let model = |st: &mut Store, name: &str| {
+        let params = ["S", "K"].map(|a| c::tree::var(&c::kernel::model_name(a)));
+        c::tree::id(st, &c::tree::apps(c::tree::c(name, &[]), params))
+    };
     let source = c::StructDecl {
         name: "lib::Holding".into(),
         c_abi: false,
@@ -4025,22 +4031,22 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         linear: false,
         copy: false,
         drop: None,
-        model: Some("lib::Holding.model".into()),
+        model: Some(model(st, "lib::Holding.model")),
         own: None,
         phantom: true,
         sealed: Some("lib".into()),
         align: None,
     };
     // Merely spelling a type Holding cannot opt in.
-    assert!(env.semantic_record(&source).is_none());
+    assert!(env.semantic_record(st, &source).is_none());
     env.lifted_models.insert(
         "lib::Holding.model".into(),
         "$semantic.lib::Holding.model".into(),
     );
-    let derived = env.semantic_record(&source).unwrap();
+    let derived = env.semantic_record(st, &source).unwrap();
     let mut expected = source;
     expected.name = "$semantic.lib::Holding".into();
-    expected.model = Some("$semantic.lib::Holding.model".into());
+    expected.model = Some(model(st, "$semantic.lib::Holding.model"));
     expected.type_params[0].bounds[0].r#trait = "$semantic.Charter".into();
     expected.type_params[1].bounds[0].r#trait = "$semantic.lib::Corp".into();
     assert_eq!(derived, expected);
