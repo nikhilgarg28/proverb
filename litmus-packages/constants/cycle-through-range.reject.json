@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant rejected that fits its type only by a proof that takes this for granted?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::logical::{pow2};\n\ntrait Cipher { const BLOCK: usize; }\nstruct Twice<C> { c: C }\nimpl<C: Cipher> Twice<C> { const PAIR: usize = C::BLOCK * 2 by fits<C>(); }\nlogic fn fits<C: Cipher>() -> @(C::BLOCK * 2 < pow2(usize::BITS)) {\n    let h: @(Twice<C>::PAIR < pow2(usize::BITS)) = _;\n    h\n}\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "depends on itself"
+  }
+}

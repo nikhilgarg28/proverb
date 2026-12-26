@@ -1,0 +1,13 @@
+{
+  "question": "May a constant table hold a text constant, and a table leave out its length?",
+  "spec": [
+    "const.item",
+    "types.static.form"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const NAME: Static<str> = \"north\";\nconst ALL: [Static<str>; 2] = [NAME, \"south\"];\nconst PRIMES: Static<[u32]> = [2, 3, 5, 7];\nfn first() -> (r: usize) gives(@(r === 5)) { ALL[0].len() }\nfn main() -> u32 { if first() == 5 && PRIMES.len() == 4 { 0 } else { 1 } }\n"
+  }
+}
