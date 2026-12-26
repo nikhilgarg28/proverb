@@ -8956,7 +8956,7 @@ impl Session {
         if !retyped.only_after(pinned) {
             return None;
         }
-        let known = library?.nodes();
+        let known = library?.places();
         let (reached, names) = if retyped.is_empty() {
             Default::default()
         } else {
@@ -9378,7 +9378,7 @@ impl Session {
         if let (Some(naming), Some(library)) = (&base.naming, library) {
             let pinned = library.prefix(st, p).expect("a checked library");
             let now = base.revision();
-            let whole = Naming::of(st, library.nodes(), pinned, now, &old.solutions);
+            let whole = Naming::of(st, library.places(), pinned, now, &old.solutions);
             naming.assert_same(&whole);
         }
         let kept = &old.solutions;

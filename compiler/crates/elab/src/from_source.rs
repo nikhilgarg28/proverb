@@ -1979,7 +1979,7 @@ fn receive() {
             };
             let (_, args) = c::terms::mk::spine(&st, indices[0]);
             let named = c::terms::mk::var(&mut st, &sig.gives[index].0);
-            assert_eq!(args, [named]);
+            assert_eq!(args[..], [named]);
         }
     }
 
