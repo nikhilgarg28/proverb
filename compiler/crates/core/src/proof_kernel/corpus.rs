@@ -1615,6 +1615,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
 pub fn list_inductive() -> Inductive {
     let list = |a: Term| a_(c("List"), a);
     Inductive {
+        group: vec![],
         name: "List".into(),
         params: 1,
         r#type: pi(s(1), s(1)).into(),
@@ -1640,6 +1641,7 @@ fn a_(f: Term, x: Term) -> Term {
 /// under a function.
 fn tree_inductive() -> Inductive {
     Inductive {
+        group: vec![],
         name: "Tree".into(),
         params: 0,
         r#type: s(1).into(),
@@ -1674,6 +1676,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // The constructor type and the minor premise used by iota must
     // refer to the same declaration, even at equal field counts.
     let duplicate = Inductive {
+        group: vec![],
         name: "D".into(),
         params: 0,
         r#type: s(1).into(),
@@ -1773,6 +1776,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     );
     // Pair := mk (a b : Nat): a structure; its recursor projects a field.
     let pair = Inductive {
+        group: vec![],
         name: "Pair".into(),
         params: 0,
         r#type: s(1).into(),
@@ -1861,6 +1865,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         true,
     );
     let bad = |name: &str, field: Term| Inductive {
+        group: vec![],
         name: "Bad".into(),
         params: 0,
         r#type: s(1).into(),
@@ -1895,6 +1900,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // type `List Rose` of the block with List's constructors; recursors
     // Rose.rec and Rose.rec_1 take both motives and all four minors.
     let rose = Inductive {
+        group: vec![],
         name: "Rose".into(),
         params: 0,
         r#type: s(1).into(),
@@ -1994,6 +2000,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // Pred A := mk (A -> Nat); Worse := w (Pred Worse): the nested type
     // uses its parameter negatively
     let pred = Inductive {
+        group: vec![],
         name: "Pred".into(),
         params: 1,
         r#type: pi(s(1), s(1)).into(),
@@ -2004,6 +2011,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         after: None,
     };
     let worse = Inductive {
+        group: vec![],
         name: "Worse".into(),
         params: 0,
         r#type: s(1).into(),
@@ -2049,6 +2057,7 @@ fn reachable() -> (Definition, Inductive) {
     };
     let ends = |body: Term| pi(c("Nat"), pi(c("Nat"), body));
     let reachable = Inductive {
+        group: vec![],
         name: "Reachable".into(),
         params: 0,
         r#type: relation().into(),
@@ -2134,6 +2143,7 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
     // Lean would let this one, whose one arm holds only a proof, be taken
     // apart into any type; here no proposition is.
     let known = Inductive {
+        group: vec![],
         name: "Known".into(),
         params: 1,
         r#type: pi(s(0), s(0)).into(),
@@ -2177,6 +2187,7 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
         false,
     );
     let arm = |name: &str, r#type: Term, arm: Term| Inductive {
+        group: vec![],
         name: name.into(),
         params: 1,
         r#type: r#type.into(),
@@ -2213,6 +2224,7 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
             vec![
                 arm("Has", pi(s(1), s(0)), pi(s(1), pi(b(0), a(c("Has"), b(1))))),
                 Inductive {
+                    group: vec![],
                     name: "Loop".into(),
                     params: 0,
                     r#type: s(1).into(),
@@ -2232,6 +2244,7 @@ fn proposition_requests() -> Vec<(String, Request, bool)> {
         "a logical type has no index",
         with(
             vec![Inductive {
+                group: vec![],
                 name: "Vect".into(),
                 params: 0,
                 r#type: pi(c("Nat"), s(1)).into(),
@@ -2330,6 +2343,7 @@ pub fn arbitrary_propositions(count: usize) -> Vec<(String, Request)> {
                 });
             }
             let p = Inductive {
+                group: vec![],
                 name: "P".into(),
                 params,
                 r#type: (0..arity).fold(s(0), |t, _| pi(c("Nat"), t)).into(),

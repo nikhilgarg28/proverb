@@ -8449,6 +8449,7 @@ mod graph_tests {
         };
         // `name`, made from one value of `field`
         let holder = |name: &str, field: Term, after: Option<&str>| Inductive {
+            group: vec![],
             name: name.into(),
             params: 0,
             r#type: Term::Sort { level: 1 }.into(),

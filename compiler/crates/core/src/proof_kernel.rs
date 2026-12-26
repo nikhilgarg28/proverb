@@ -1457,6 +1457,13 @@ impl Kernel {
         if let Some(applied) = self.beta(value)? {
             return Ok(Some(applied));
         }
+        // Only a recursor's value to take apart makes it reduce, and with it
+        // the arguments after that one: none of the shorter applications, of
+        // which a large block's recursor has thousands, need be tried.
+        if matches!(self.node(self.head(value)), Node::Constant(n, _) if self.recursor_of(&n).is_some())
+        {
+            return self.reduce_primitive(value);
+        }
         let f = self.whnf(f)?;
         if let Node::Lam(_, b) = self.node(f) {
             return Ok(Some(self.instantiate(b, &[a])?));
@@ -2942,19 +2949,26 @@ impl CheckedLogicEnv {
     /// `after` says which admitted definition is the last that it rests on. An
     /// error leaves the environment not to be used again.
     pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
+        self.admit_group(vec![inductive])
+    }
+    /// [`Self::admit_inductive`] for types declared together (RFC 0127).
+    pub fn admit_group(&mut self, types: Vec<Inductive>) -> Result<()> {
         self.own();
-        let follows = match &inductive.after {
-            Some(d) => self.kernel.is_definition(d),
-            None => !self.kernel.rests_on_definition(&inductive),
-        };
-        if !follows {
-            return Err(format!(
-                "{} does not say which definition it follows",
-                inductive.name
-            ));
+        for i in &types {
+            let follows = match &i.after {
+                Some(d) => self.kernel.is_definition(d),
+                None => !self.kernel.rests_on_definition(i),
+            };
+            if !follows {
+                return Err(format!(
+                    "{} does not say which definition it follows",
+                    i.name
+                ));
+            }
         }
-        self.kernel.admit_inductive(&inductive)?;
-        Arc::make_mut(&mut self.inductives).push(inductive);
+        let after = types.first().and_then(|i| i.after.clone());
+        (self.kernel).admit_inductives_after(&types, after.as_deref())?;
+        Arc::make_mut(&mut self.inductives).extend(types);
         Ok(())
     }
     /// Declare `more` inductive types after those declared, as if all had
@@ -4988,6 +5002,7 @@ mod take_tests {
     fn a_previously_seen_constructor_can_become_reserved() {
         let name = "Marker".to_string();
         let marker = Inductive {
+            group: vec![],
             name: name.clone(),
             params: 0,
             r#type: Term::Sort { level: 1 }.into(),
@@ -5034,6 +5049,7 @@ mod take_tests {
         let claim = |to: &str| definition("claim", constant(to));
         // `prop Shown() { Arm => { claim() } }`
         let shown = Inductive {
+            group: vec![],
             name: "Shown".into(),
             params: 0,
             r#type: Term::Sort { level: 0 }.into(),
@@ -5312,6 +5328,7 @@ mod store_tests {
     fn boxed() -> Inductive {
         let two = [constant("Nat", &[]), constant("n", &[]), numeral(2)];
         Inductive {
+            group: vec![],
             name: "Boxed".into(),
             params: 0,
             r#type: Term::Sort { level: 1 }.into(),
@@ -5569,6 +5586,7 @@ mod store_tests {
     #[should_panic(expected = "Two is not in the store the kernel works in")]
     fn an_inductive_admitted_in_one_declarations_store_is_not_used_in_another() {
         let holder = |name: &str, field: Term| Inductive {
+            group: vec![],
             name: name.into(),
             params: 0,
             r#type: Term::Sort { level: 1 }.into(),

@@ -1037,6 +1037,7 @@ fn an_edit_before_a_logical_type_admits_the_type_again() {
             levels: vec![],
         };
         p.inductives.push(Inductive {
+            group: vec![],
             after: Some("carrier".into()),
             name: "Holder".into(),
             params: 0,

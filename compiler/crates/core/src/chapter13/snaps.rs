@@ -209,6 +209,7 @@ impl SnapDecl {
         let r#type = close(st, mk::pi, &params, sort);
         Ok(Declared {
             inductive: Inductive {
+                group: vec![],
                 name: self.type_name(),
                 params: params.len() as u32,
                 r#type: shared(st, r#type),

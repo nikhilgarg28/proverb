@@ -617,6 +617,7 @@ fn models_of_struct_and_enum_values_reduce() {
     // `Opt.model T` with `None` and `Some(T)`; `Pair.model` with `mk(Nat, Opt.model Nat)`.
     let opt_t = |t: Term| kapp(kc("Opt.model"), t);
     p.inductives.push(Inductive {
+        group: vec![],
         name: "Opt.model".into(),
         params: 1,
         r#type: pi(s1(), s1()).into(),
@@ -637,6 +638,7 @@ fn models_of_struct_and_enum_values_reduce() {
         after: None,
     });
     p.inductives.push(Inductive {
+        group: vec![],
         name: "Pair.model".into(),
         params: 0,
         r#type: s1().into(),
@@ -649,6 +651,7 @@ fn models_of_struct_and_enum_values_reduce() {
     // `Grid.model` with `mk(List Pair.model)`, the model of a struct with
     // an array field.
     p.inductives.push(Inductive {
+        group: vec![],
         name: "Grid.model".into(),
         params: 0,
         r#type: s1().into(),
