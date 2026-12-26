@@ -2148,9 +2148,10 @@ partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := 
 /-- The logical variables an implementation's logical bindings name, of its
 parameters `params` and of their associated types, are instantiated together
 with its indices: each one's snapshot type, model type, model function and
-layout (`typeVarTerms`). `evs` is the evidence of each parameter's bounds,
-by which its associated types are read. Only compute the terms actually
-mentioned by these bindings. -/
+layout (`typeVarTerms`), and each bound's dictionary (`evDict`). `evs` is
+the evidence of each parameter's bounds, by which its associated types and
+dictionaries are read. Only compute the terms actually mentioned by these
+bindings. -/
 partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (String × KTm))
     (params : List TyParam) (evs : List (String × List Ev)) (bindings : List Ty) : List (String × KTm) :=
   let mentions (p : String → Bool) := bindings.any fun
@@ -2158,23 +2159,26 @@ partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (St
     | _ => false
   let image (T : Ty) : KTm := Shape.asType (shapeWithin P fuel T)
   let model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
+  let ofType (v : String) (T : Ty) : List (String × (Unit → KTm)) :=
+    [(v, fun _ => image T), (modelName v, fun _ => model T),
+     (modelFnName v, fun _ => modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T),
+     (layoutName v, fun _ => layoutTerm P T)]
   -- one with logical parameters of the types `Us` is a function of them
   let terms := fun (v, T, (Us : List Ty)) =>
-    let of (x : String) (t : Unit → KTm) : Option (String × KTm) :=
+    (ofType v T).filterMap fun (x, t) =>
       if mentions (· == x) then some (x, Us.foldr (fun U b => .lam (model U) b) (t ())) else none
-    [of v fun _ => image T, of (modelName v) fun _ => model T,
-     of (modelFnName v) fun _ =>
-       modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T,
-     of (layoutName v) fun _ => layoutTerm P T].filterMap id
+  let every (v : String) (T : Ty) : List (String × KTm) := (ofType v T).map fun (x, t) => (x, t ())
   ι ++ constTerms P σ ++ (σ.filter (!·.2.isConst)).flatMap fun (a, T) =>
-    let assocs := if !mentions (·.startsWith (a ++ "::")) then [] else
-      (params.filter (·.name == a)).flatMap fun q => (boundSlots P q).flatMap fun (key, formal) =>
-        let b := formal.subst σ
-        let e := P.slotEv q ((evs.lookup a).getD []) formal
-        (P.traits.filter (·.name == b.trait)).flatMap fun t => t.assocs.map fun N =>
-          let Us := P.assocIndexTys t N T b.args e
-          (assocName a key N, .assoc b.trait N (T :: b.args) (boundIndices Us.length) e.toList, Us)
-    ((a, T, []) :: assocs).flatMap terms
+    let slots := if !mentions (·.startsWith (a ++ "::")) then [] else
+      (params.filter (·.name == a)).flatMap fun q => (boundSlots P q).map fun (key, formal) =>
+        (key, formal.subst σ, P.slotEv q ((evs.lookup a).getD []) formal)
+    let dicts := slots.filterMap fun (key, _, e) =>
+      if mentions (· == dictName a key) then (e.bind (evDict P every)).map ((dictName a key, ·)) else none
+    let assocs := slots.flatMap fun (key, b, e) =>
+      (P.traits.filter (·.name == b.trait)).flatMap fun t => t.assocs.map fun N =>
+        let Us := P.assocIndexTys t N T b.args e
+        (assocName a key N, .assoc b.trait N (T :: b.args) (boundIndices Us.length) e.toList, Us)
+    dicts ++ ((a, T, []) :: assocs).flatMap terms
 
 /-- `T` meets the bound `b`: it implements the trait, at the bound's indices
 when `indexed`, and each associated type the bound fixes is that type
