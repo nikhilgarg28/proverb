@@ -527,6 +527,17 @@ impl Options {
             entries: Entries::Called,
         }
     }
+    /// How often a function is checked: once in dev builds, while its proofs
+    /// are found, and in release builds again with them written in (owner
+    /// decision, 2026-12-26).
+    pub fn passes(&self) -> proverb_core::chapter13::check::Passes {
+        use proverb_core::chapter13::check::Passes;
+        if self.release {
+            Passes::Two
+        } else {
+            Passes::One
+        }
+    }
     /// Whether nothing of this target is built.
     pub fn only_checks(&self) -> bool {
         matches!(self.mode, Mode::Check | Mode::Test) && !self.test_build
@@ -553,5 +564,24 @@ impl Options {
                 .join(self.profile())
                 .join(format!("{name}{}", self.emit.suffix()))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mode, Options};
+    use proverb_core::chapter13::check::Passes;
+
+    #[test]
+    fn only_a_release_build_checks_a_function_again() {
+        for (args, passes) in [
+            (&[][..], Passes::One),
+            (&["--profile", "dev"][..], Passes::One),
+            (&["--profile", "release"][..], Passes::Two),
+        ] {
+            let args: Vec<String> = args.iter().map(|&a| a.into()).collect();
+            let options = Options::parse(Mode::Check, &args).unwrap();
+            assert_eq!(options.passes(), passes, "{args:?}");
+        }
     }
 }

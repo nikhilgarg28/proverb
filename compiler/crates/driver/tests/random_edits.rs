@@ -1052,6 +1052,31 @@ pub fn keep(h: Held) -> Held { h }
 pub struct More { pub held: Held }
 pub fn more(m: More) -> (r: More) gives(@(r === m)) { m }
 pub fn keep";
+    // Whether the model of `High<u32>` is one of `High<Nat>` is said in `Low`.
+    const MODELS: &str = "
+use std::logical::Snap;
+pub struct Low<T> { pub v: T }
+pub struct Mid<T> { pub low: Option<Low<T>> }
+pub struct High<T> { pub mid: Mid<T> }
+pub logic fn about(h: High<Nat>) -> Prop { h === h }
+pub fn told(h: High<u32>) -> u32 needs(@(about(h))) { 1 }
+pub fn passed(h: High<u32>) -> u32 needs(@(about(h))) { told(h) }
+";
+    const KEPT: &str = "{ pub v: T, pub s: Snap<T> }";
+    // `Outer<Name>` is `Copy` if what `Inner` holds of its parameter is.
+    const COPIES: &str = "
+use std::mem::Ptr;
+#[derive(Copy)]
+pub struct Name { pub id: u32 }
+#[derive(Copy)]
+pub struct Inner<T> { pub a: Option<T> }
+#[derive(Copy)]
+pub struct Outer<T> { pub inner: Inner<T> }
+pub fn twice(o: Outer<Name>) -> (Outer<Name>, Outer<Name>) { (o, o) }
+pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
+";
+    const NAME: &str = "pub struct Name {";
+    const COPIED: &str = "#[derive(Copy)]\npub struct Name {";
     const FACT: (&str, &str) = ("= 9;", "= 9; prove!(h.value === 9);");
     let lead = [("OWN", OWN), ("LENT", LENT), ("BACK", BACK)]
         .iter()
@@ -1106,6 +1131,14 @@ pub fn keep";
         ("sizes", "n === n }", SIZED, true),
         ("sizes", SIZED, WHOLE, true),
         ("sizes", WHOLE, "n === n }", true),
+        ("models", "{ pub v: T }", KEPT, false),
+        ("models", KEPT, "{ pub v: T }", true),
+        ("copies", COPIED, NAME, false),
+        ("copies", "a: Option<T>", "a: Ptr<T>", true),
+        ("copies", "both<T: Copy>", "both<T>", true),
+        ("copies", "a: Ptr<T>", "a: (Ptr<T>, T)", false),
+        ("copies", "both<T>", "both<T: Copy>", false),
+        ("copies", NAME, COPIED, true),
         ("items", "Box<u32", "Box<Item", true),
         ("items", "keep(h: Held) -> Held {", TOLD, false),
         ("items", TOLD, "keep(h: Held) -> Held {", true),
@@ -1126,7 +1159,7 @@ pub fn keep";
     let mut files = [
         (
             "lib",
-            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\n"
+            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod models;\npub mod copies;\n"
                 .to_owned(),
         ),
         ("values", VALUES.to_owned()),
@@ -1135,6 +1168,8 @@ pub fn keep";
         ("uses", USES.to_owned()),
         ("sizes", SIZES.to_owned()),
         ("items", ITEMS.to_owned()),
+        ("models", MODELS.to_owned()),
+        ("copies", COPIES.to_owned()),
     ];
     let write = |root: &Path, files: &[(&str, String)]| {
         fs::create_dir_all(root.join("src")).unwrap();

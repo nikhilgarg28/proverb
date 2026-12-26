@@ -1,0 +1,13 @@
+{
+  "question": "May a trait's logic fn have a type parameter of its own?",
+  "spec": [
+    "logic.level.param",
+    "core.level"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::logical::Nat;\nuse foundation::marker::{Copy, Logical};\n\ntrait Pick {\n    logic fn pick<B: Logical + Copy>(a: B, b: B) -> B;\n}\n\nstruct First {}\n\nimpl Pick for First {\n    logic fn pick<B: Logical + Copy>(a: B, b: B) -> B { a }\n}\n\nlogic fn number(a: Nat, b: Nat) -> Nat { <First as Pick>::pick<Nat>(a, b) }\n"
+  }
+}

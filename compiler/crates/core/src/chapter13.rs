@@ -94,12 +94,12 @@ pub enum TmTree {
     },
     /// A struct value, its fields in declaration order.
     Record {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         values: Vec<TmTree>,
     },
     /// An enum value: the variant and its payload, in order.
     Variant {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         v: String,
         values: Vec<TmTree>,
     },
@@ -110,14 +110,14 @@ pub enum TmTree {
     },
     /// A snapshot type, as a type of the kernel.
     ShapeTy {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
     },
     /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
     /// into `r`, a function of the shape's snapshots to types in `Sort u`:
     /// each arm, in variant order, a function of its variant's payload to
     /// `r` at the snapshot made of it; the analysis is of type `r t`.
     Cases {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         t: Arc<TmTree>,
         r: Arc<TmTree>,
         #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
@@ -1623,11 +1623,13 @@ pub struct EnumDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
-    /// The inductive type elaboration declares as its structural model
-    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// Its structural model type (`core.syntax.terms`): the inductive type
+    /// that elaboration declares for it, applied to those of its type
+    /// parameters' logical variables (each `a`'s snapshot type `a` and
+    /// model type `a::model`) that its fields' models mention. It is what
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub model: Option<Tm>,
     /// A union (`types.union`): its tag is logical, so it has no `case`
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
@@ -1650,6 +1652,11 @@ pub struct StructDecl {
     /// Its logical parameters, each with its type over the type parameters
     /// and those before it.
     pub indices: Vec<(String, LogicalTy)>,
+    /// The logical parameters whose types are propositions, which elaboration
+    /// knows from the source: what tells an exact type nothing is a proof
+    /// (`mach.type`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub proof_indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
     /// The fields whose types are propositions, which elaboration knows
     /// from the source: a proof field's snapshot is the proof
@@ -1671,11 +1678,13 @@ pub struct StructDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
-    /// The inductive type elaboration declares as its structural model
-    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// Its structural model type (`core.syntax.terms`): the inductive type
+    /// that elaboration declares for it, applied to those of its type
+    /// parameters' logical variables (each `a`'s snapshot type `a` and
+    /// model type `a::model`) that its fields' models mention. It is what
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub model: Option<Tm>,
     /// Its own model, from its `Model` implementation, which replaces the
     /// structural one wherever the struct is modeled
     /// (`types.logical.model.replace`).
@@ -1699,6 +1708,13 @@ pub struct StructDecl {
 }
 
 impl StructDecl {
+    /// The logical parameters that are no proofs, as positions
+    /// (`Kernel.valueArgs`).
+    pub fn values(&self) -> Vec<usize> {
+        let value = |i: &usize| !self.proof_indices.contains(&self.indices[*i].0);
+        (0..self.indices.len()).filter(value).collect()
+    }
+
     /// The number that the struct is declared aligned to, at the type
     /// arguments `types`, where it is known.
     pub fn align_number(&self, types: &[(Name, Ty)]) -> Option<u64> {
@@ -2391,6 +2407,7 @@ mod consts;
 pub mod context;
 pub mod erase;
 pub mod error;
+pub mod exact;
 pub mod fill;
 pub mod founded;
 mod functions;

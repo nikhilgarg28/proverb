@@ -351,10 +351,10 @@ partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option
 
 mutual
 /-- Each projection in a type whose implementation is a single
-non-generic one, or the one the function is in, replaced by the value
-that implementation gives it: what the trait solver cannot represent (a
-logical associated type) still has the value of an exactly known
-implementation. -/
+non-generic one, the one the function is in, or one that this requires by a
+supertrait, replaced by the value that implementation gives it: what the
+trait solver cannot represent (a logical associated type) still has the
+value of an exactly known implementation. -/
 partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
   | 0, t => t
   | fuel+1, t =>
@@ -367,7 +367,13 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
         let goal : TraitApplication := {key, receiver, arguments := rest.toArray}
         let own (i : TraitInstance) : Bool := i.file == s.file && i.node < s.node &&
           s.node < w.files[i.file]!.src.elems[i.node]!.next
-        let heads := w.instances.filter fun i => (i.generics.isEmpty || own i) && i.application == goal
+        -- `impl DerefMut for T` requires `impl Deref for T` at its parameters
+        let required (i : TraitInstance) : Bool := rest.isEmpty && w.instances.any fun o =>
+          own o && o.application.receiver == receiver &&
+          o.generics.map (·.kind) == i.generics.map (·.kind) &&
+          (traitRequirements w o.application.key).contains {goal with receiver := .param 0}
+        let heads := w.instances.filter fun i =>
+          i.application == goal && (i.generics.isEmpty || own i || required i)
         let value := match heads.toList with
           | [i] => implAssociatedValue w i member
           | _ => none
@@ -1737,13 +1743,36 @@ partial def positionalDropped (subs : Array Nat) (parts : List Ty) : B (Option N
   return none
 end
 
+/-- Whether a trait declares its associated type `name` as `Copy`. -/
+def declaresCopyPart (w : World) (owner name : String) : Bool := (w.locate owner).any fun (fi, n) =>
+  let f := w.files[fi]!.src
+  (((f.child n "ItemList").map f.nodes).getD #[]).any fun a =>
+    f.kind a == "TypeItem" && ((f.child a "Ident").map f.text) == some name && (Queries.associatedClass w fi a).1
+
 /-- Whether values of a type are copied rather than moved. -/
 partial def copyTy (t : Ty) : B Bool := do
   match ← shallow t with
   | .int _ | .float _ | .bool | .char | .never | .ptr _ | .fnPtr .. => return true
   | .tuple ts => ts.allM copyTy
   | .array e _ => copyTy e
-  | .adt key _ => return ((← read).w.adts[key]?).any (·.copy)
+  | .adt key args =>
+    let w := (← read).w
+    let some a := w.adts[key]? | return false
+    if !a.copy then return false
+    -- a logical type holds nothing, and may contain itself directly
+    if hasClass w a.file a.node "Logical" then return true
+    -- where each of its parts is, at its arguments (`types.class.copy.param`)
+    let parts := (a.fields.toList.filter (!·.logical)).map (·.ty) ++ a.variants.toList.flatMap (·.2)
+    parts.allM fun part => do
+      let part := part.subst args.toArray
+      match part with
+      | .assoc owner name (receiver :: _) =>
+        if w.lang.get? "model" == some owner || declaresCopyPart w owner name then return true
+        -- what an implementation gives is not looked up here
+        return !(receiver matches .param _ | .assoc ..)
+      | .nat | .logicInt | .prop | .arrow .. | .snap _ | .proof | .any .. => return true
+      | _ => copyTy part
+  | .assoc owner name _ => return declaresCopyPart (← read).w owner name
   | .param i =>
     let cx ← read
     let some g := (← scope).generics[i]? | return false
@@ -3893,11 +3922,13 @@ private partial def tryParts (carrier : Ty) : B (Except String (Option (Ty × Ty
   let cx ← read
   let some key := cx.w.lang.get? "try" | return .error "missing standard Try"
   let carrier ← zonk carrier
-  let .ok (some out) := Queries.protocolMember cx.w (← scope) (← bounds) key "Output" carrier
-    | return .ok none
-  let .ok (some res) := Queries.protocolMember cx.w (← scope) (← bounds) key "Residual" carrier
-    | return .ok none
-  return .ok (some (out, res))
+  let sc ← scope
+  let bs ← bounds
+  let member := (Queries.protocolMember cx.w sc bs key · carrier)
+  return do
+    let some out ← member "Output" | return none
+    let some res ← member "Residual" | return none
+    return some (out, res)
 
 /-- Whether nothing more is to be said of a type: not known here, or an
 error already reported. -/

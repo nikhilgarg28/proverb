@@ -118,6 +118,8 @@ Ordinary function layouts and calling conventions remain internal details.
 `--profile release` defaults to LLVM on Linux x86-64 and C elsewhere. Explicit `--backend c|cranelift|llvm` overrides
 that choice. C uses `-O0`/`-O2`; Cranelift uses no optimization/speed
 optimization. LLVM uses O0/O3. All preserve overflow checks, assertions and explicit aborts.
+Both profiles check every proof where it is used. `release` then checks each
+function again with the proofs found for it written in.
 `--emit c` implies C, `--emit clif` implies Cranelift, and `--emit llvm-ir`
 implies LLVM; conflicting explicit
 backends are errors. Native objects have no source debug or unwind information.

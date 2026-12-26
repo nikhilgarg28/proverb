@@ -166,6 +166,7 @@ fn checked<'p>(
         store,
         program,
         &proverb_elab::from_typed::FactSearch,
+        proverb_core::chapter13::check::Passes::Two,
         lib.kernel.as_deref(),
         workers,
     )

@@ -1033,6 +1033,14 @@ impl<C> LiveSession<C> {
 }
 
 impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
+    /// Check each body in as many passes, instead of two.
+    pub fn with_passes(self, passes: c::check::Passes) -> Self {
+        Self {
+            checker: self.checker.with_passes(passes),
+            ..self
+        }
+    }
+
     /// Check and fill the new revision before reusing or producing IR.
     pub fn update_and_fill<'p>(
         &mut self,

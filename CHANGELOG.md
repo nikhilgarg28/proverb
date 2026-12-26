@@ -5,6 +5,30 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### A memory cell records the exact type of its value (RFC 0166, accepted, not built)
+
+- The record of a stored value also says which type it was stored with, logical arguments included (`mach.type`). This
+  closes a soundness hole: a claim to a cell of one type could become one to a cell of another.
+- A type with a value among its arguments that holds typed records, such as `Holding<HeapStake, Heap, x>`, can't be given
+  to a type parameter of a function (`mach.type.arg`, P0336).
+- The core compares a model that is an argument by the type it is the model of (`core.type.logical`).
+
+### `Copy` for generic types (RFC 0162, accepted)
+
+- A generic type that derives `Copy` is `Copy` where its fields are (`types.class.copy.param`), so an `Option<u32>`
+  can be used twice ([chapter 162](spec/162-proposed-copy-for-generic-types.md)).
+
+### Generic code works at `Heap` (RFC 0159, accepted, not built)
+
+- A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes
+  (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
+- Any other type parameter takes ordinary types, and P0336 says so ([chapter 159](spec/159-proposed-type-levels.md)).
+
+### Forms of operands in asm code (RFC 0169, accepted, not built)
+
+- The contract of an instruction can refuse an operand that the CPU can't encode, such as a constant for `mul`. The core
+  gets a form for `operand!(s)`, and contracts open such a condition with `unfold!` ([chapter 169](spec/169-proposed-asm-operand-forms.md)).
+
 ### Pointers in memory in asm code (RFC 0158, accepted, not built)
 
 - The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for
@@ -41,10 +65,15 @@ only the current rules; the history lives here.
 - So `!(a || b)` is known after `while a || b`, and in its `else` block, unless a `break` or the `else`
   loses it (`logic.facts.loop-exit`). Chapters 5 and 40 no longer disagree.
 
-### `x & y` is at most each operand (RFC 0156, accepted, not on main yet)
+### `x & y` is at most each operand (RFC 0156, accepted, built)
 
 - An unsigned `r = x & y` gives the one fact `r <= x && r <= y` (`ops.result-facts`), so `xs[h & 15]` is
   proved for an array of 16.
+
+### `linear` counts only facts that can help (RFC 0165, accepted, not on main yet)
+
+- A fact that holds for some value of an unknown, whatever the others say, no longer counts towards the
+  limit of 64 facts (`logic.hole.linear.facts`). A function can mask one variable many times.
 
 ### Parts of registers and addresses as arguments (RFC 0153, accepted, not built)
 
