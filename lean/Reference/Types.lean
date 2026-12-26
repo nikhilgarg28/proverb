@@ -708,7 +708,9 @@ def segments (f : SFile) (n : Nat) : Array Nat × Option Nat := Id.run do
 
 /-- Whether the entry `b` of a `derive` stands for implementations written
 beside the declaration, or for the model that every type has. Either asks
-nothing of the classes of the type itself (`gen.derive.impl`). -/
+nothing of the classes of the type itself (`gen.derive.impl`). A derived
+`Drop` drops the parts, so the type is `Discard` as its parts say
+(`values.drop.derive`). -/
 def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
@@ -717,7 +719,7 @@ def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
   let some (.item key) := tf.names[name]? | return false
   let isAny (items : List String) := items.any (w.lang.get? · == some key)
   let some args := f.child b "DeriveArgs" |
-    return isAny (["model", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
+    return isAny (["model", "drop", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
   -- `Model(derive(R, ..))`, each `R` one of the relations by its own name
   let relations := modelRelations.filterMap fun item => do
     let (file, decl) ← w.locate (← w.lang.get? item)
