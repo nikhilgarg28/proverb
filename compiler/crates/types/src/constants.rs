@@ -10,6 +10,8 @@
 //! from the declarations' syntax too, so that an array's length can be
 //! worked out before the declarations are.
 
+mod layout;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -19,8 +21,12 @@ use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 use proverb_target::Target;
 
 use crate::arithmetic::{self, Stop};
-use crate::items::{ImplId, Reader, Sigs, last_args, last_segment};
+use crate::items::{
+    ImplId, Reader, Sigs, generic_default, last_args, last_segment, logical_type_node,
+};
 use crate::ty::{IntTy, Interner, Kind, Std, Ty, View};
+pub(crate) use layout::{Query, measured, query, size_call};
+use proverb_target::layout::Layout;
 
 /// The value of a constant expression.
 #[derive(Clone, Debug)]
@@ -79,12 +85,14 @@ pub(crate) enum NoValue {
     Unsupported,
 }
 
-/// A constant or static by where it is declared.
+/// What needs a value, by where it is declared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Spot {
     Item(ItemId),
     /// a constant of an implementation, by position
     Associated(ImplId, usize),
+    /// the size of a declared type
+    Size(ItemId),
 }
 
 type R<T> = Result<T, NoValue>;
@@ -114,15 +122,12 @@ pub(crate) fn item_value(reader: &Reader<'_>, sigs: &Sigs, id: ItemId) -> R<Cons
 /// takes no more than [`BYTES`] (`const.eval`).
 pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<ConstValue> {
     let mut eval = Eval::new(reader, sigs.target, Some(sigs));
-    let value = match spot {
-        Spot::Item(id) => eval.item(id),
-        Spot::Associated(imp, k) => eval.associated(imp, k),
-    }?;
-    let (file, decl) = declaration(reader, sigs, spot);
-    let owner = match spot {
-        Spot::Item(_) => None,
-        Spot::Associated(imp, _) => Some(imp),
+    let (value, owner) = match spot {
+        Spot::Item(id) => (eval.item(id)?, None),
+        Spot::Associated(imp, k) => (eval.associated(imp, k)?, Some(imp)),
+        Spot::Size(_) => return Err(NoValue::Unsupported),
     };
+    let (file, decl) = declaration(reader, Some(sigs), spot).ok_or(NoValue::Unsupported)?;
     let ty = eval.declared_ty(file, decl, owner);
     let bytes = eval.bytes(&value, &ty);
     if bytes <= BYTES {
@@ -140,18 +145,23 @@ pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<
     Err(NoValue::Stops(file, Box::new(d)))
 }
 
-/// Where the constant or static at `spot` is declared.
-fn declaration<'r>(reader: &Reader<'r>, sigs: &Sigs, spot: Spot) -> (FileId, Node<'r>) {
-    match spot {
-        Spot::Item(id) => {
+/// Where what is at `spot` is declared.
+fn declaration<'r>(
+    reader: &Reader<'r>,
+    sigs: Option<&Sigs>,
+    spot: Spot,
+) -> Option<(FileId, Node<'r>)> {
+    let (file, node) = match spot {
+        Spot::Item(id) | Spot::Size(id) => {
             let item = reader.item(id);
-            (item.file, reader.node(item.file, item.node))
+            (item.file, item.node)
         }
         Spot::Associated(imp, k) => {
-            let imp = &sigs.impls[imp.0 as usize];
-            (imp.file, reader.node(imp.file, imp.consts[k].node))
+            let imp = &sigs?.impls[imp.0 as usize];
+            (imp.file, imp.consts[k].node)
         }
-    }
+    };
+    Some((file, reader.node(file, node)))
 }
 
 /// The value of an implementation's associated constant, `usize::MAX`
@@ -236,7 +246,7 @@ pub(crate) fn reads<'r>(
 }
 
 /// What a constant expression is made of (`const.expr`).
-pub(crate) const MADE_OF: &str = "literals, other constants, operators, `if` with `else`, fields, elements and `len()` of constants, and tuples, arrays, structs and enums of them";
+pub(crate) const MADE_OF: &str = "literals, other constants, operators, `if` with `else`, `size_of` and `align_of`, fields, elements and `len()` of constants, and tuples, arrays, structs and enums of them";
 
 /// What the label of an operator or an index says that a type defines.
 const DEFINED: &str = "a function of the type defines this";
@@ -255,54 +265,56 @@ fn not_constant(file: FileId, e: Node<'_>, does: &str, label: &str) -> NoValue {
     NoValue::NotConstant(file, Box::new(d))
 }
 
-/// The error for constants that need each other in a circle, at the one
-/// that is declared first.
-pub(crate) fn circle(reader: &Reader<'_>, sigs: &Sigs, path: &[Spot]) -> (FileId, Diagnostic) {
-    let decl = |spot: &Spot| declaration(reader, sigs, *spot);
+/// The error for constants and sizes that need each other in a circle, at
+/// the constant that is declared first, or else the type.
+pub(crate) fn circle(
+    reader: &Reader<'_>,
+    sigs: Option<&Sigs>,
+    path: &[Spot],
+) -> Option<(FileId, Diagnostic)> {
     let named = |spot: &Spot| {
-        let (file, decl) = decl(spot);
-        let name = decl
-            .child(K::Ident)
-            .map_or("_", |n| n.text(reader.text(file)));
-        match *spot {
+        let (file, decl) = declaration(reader, sigs, *spot)?;
+        let name = decl.child(K::Ident)?.text(reader.text(file));
+        Some(match *spot {
             Spot::Item(_) => format!("`{name}`"),
+            Spot::Size(_) => format!("the size of `{name}`"),
             Spot::Associated(imp, _) => {
-                let (file, ty) = implemented(reader, &sigs.impls[imp.0 as usize]);
-                let ty = ty.map_or("Self", |ty| ty.text(reader.text(file)));
-                format!("`{ty}::{name}`")
+                let (file, ty) = implemented(reader, &sigs?.impls[imp.0 as usize]);
+                format!("`{}::{name}`", ty?.text(reader.text(file)))
             }
-        }
-    };
-    let start = (0..path.len())
-        .min_by_key(|&i| {
-            let (file, decl) = decl(&path[i]);
-            (file, decl.index())
         })
-        .unwrap_or(0);
-    let first = named(&path[start]);
-    let mut rest = path[start + 1..].iter().chain(&path[..start]);
-    let (file, at) = decl(&path[start]);
-    let at = at.child(K::Ident).map_or(at.span(), |n| n.span());
-    let error = |label: String| {
-        Diagnostic::new(
-            crate::codes::CONSTANT_CIRCLE,
-            format!("{first} needs its own value"),
-            at,
-            label,
-        )
     };
-    let d = match rest.next().map(named) {
-        None => error("its initializer needs it".to_string()),
+    let start = (0..path.len()).min_by_key(|&i| {
+        let decl = declaration(reader, sigs, path[i]).map(|(file, decl)| (file, decl.index()));
+        (matches!(path[i], Spot::Size(_)), decl)
+    })?;
+    let (file, decl) = declaration(reader, sigs, path[start])?;
+    let at = decl.child(K::Ident)?;
+    let first = named(&path[start])?;
+    let (message, whose) = match path[start] {
+        Spot::Size(_) => {
+            let name = at.text(reader.text(file));
+            (
+                format!("`{name}` needs its own size"),
+                "an array length or alignment",
+            )
+        }
+        _ => (format!("{first} needs its own value"), "its initializer"),
+    };
+    let error = |label| Diagnostic::new(crate::codes::CONSTANT_CIRCLE, message, at.span(), label);
+    let mut rest = path[start + 1..].iter().chain(&path[..start]);
+    let d = match rest.next() {
+        None => error(format!("{whose} needs it")),
         Some(second) => {
+            let second = named(second)?;
             let mut path = format!("{first} needs {second}");
             for next in rest {
-                path.push_str(&format!(", which needs {}", named(next)));
+                path.push_str(&format!(", which needs {}", named(next)?));
             }
-            error(format!("its initializer needs {second}"))
-                .note(format!("{path}, which needs {first}"))
+            error(format!("{whose} needs {second}")).note(format!("{path}, which needs {first}"))
         }
     };
-    (file, d)
+    Some((file, d))
 }
 
 /// The type that `imp` is an implementation for, as it is written.
@@ -414,6 +426,8 @@ struct Scope<'r> {
     params: Option<Node<'r>>,
     args: Rc<[Want<'r>]>,
     this: Option<Rc<Want<'r>>>,
+    /// the implementation that it is, if it is one
+    owner: Option<ImplId>,
 }
 
 /// A type by its outermost part, as far as values are read by it.
@@ -424,6 +438,11 @@ enum Shape<'r> {
     Tuple(Vec<Want<'r>>),
     Data(ItemId, Rc<[Want<'r>]>),
     Static(Want<'r>),
+    Pointer,
+    /// a pointer to a function
+    Function,
+    /// a logical type, a proof or `!`, whose values take no bytes
+    Empty,
     /// another type of the language, by its name
     Named(&'static str),
     Other,
@@ -440,15 +459,15 @@ impl Shape<'_> {
             Shape::Array(..) => "an array".to_string(),
             Shape::Tuple(_) => "a tuple".to_string(),
             Shape::Static(_) => "a `Static`".to_string(),
-            Shape::Other => return None,
+            Shape::Pointer | Shape::Function | Shape::Empty | Shape::Other => return None,
         })
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Length<'r> {
     Known(u64),
-    Written(FileId, Node<'r>),
+    Written(FileId, Node<'r>, Scope<'r>),
     Open,
 }
 
@@ -478,6 +497,13 @@ struct Eval<'e, 'r> {
     /// The numbers, truth values and characters of the constants read so
     /// far: one that is named twice is not worked out twice.
     known: HashMap<ItemId, ConstValue>,
+    /// the layouts found so far of declared types without parameters
+    layouts: HashMap<ItemId, Layout>,
+    /// how deep the type being laid out stands in others
+    depth: u32,
+    /// Where `active` stood when the last array length was begun: the types
+    /// after it are held inline, one by the other.
+    inline: usize,
 }
 
 /// The parts of an expression, each with the type expected of it.
@@ -494,6 +520,9 @@ impl<'e, 'r> Eval<'e, 'r> {
             active: Vec::new(),
             parts: 0,
             known: HashMap::new(),
+            layouts: HashMap::new(),
+            depth: 0,
+            inline: 0,
         }
     }
 
@@ -556,6 +585,7 @@ impl<'e, 'r> Eval<'e, 'r> {
         });
         Scope {
             this,
+            owner,
             ..Scope::default()
         }
     }
@@ -587,7 +617,9 @@ impl<'e, 'r> Eval<'e, 'r> {
         match n.kind() {
             K::ArrayType => {
                 let elem = parts.next().map_or(Want::Unknown, within);
-                let len = (parts.next()).map_or(Length::Open, |len| Length::Written(file, len));
+                let len = (parts.next()).map_or(Length::Open, |len| {
+                    Length::Written(file, len, scope.clone())
+                });
                 return Ok(Shape::Array(elem, len));
             }
             K::SliceType => {
@@ -602,6 +634,9 @@ impl<'e, 'r> Eval<'e, 'r> {
                 };
                 return Ok(Shape::Tuple(parts.map(part).collect()));
             }
+            K::FnType => return Ok(Shape::Function),
+            K::NeverType => return Ok(Shape::Empty),
+            _ if logical_type_node(self.reader, file, n) => return Ok(Shape::Empty),
             K::PathType | K::PathExpr => {}
             _ => return Ok(Shape::Other),
         }
@@ -618,6 +653,7 @@ impl<'e, 'r> Eval<'e, 'r> {
                     None if name == "Static" => {
                         Shape::Static(args().first().cloned().unwrap_or(Want::Unknown))
                     }
+                    None if name == "Ptr" => Shape::Pointer,
                     None if kind == "prim" => Shape::Named(name),
                     None => Shape::Other,
                 })
@@ -633,7 +669,7 @@ impl<'e, 'r> Eval<'e, 'r> {
                         let scope = Scope {
                             params: decl.child(K::Generics),
                             args: args(),
-                            this: None,
+                            ..Scope::default()
                         };
                         let ty = decl.children().find(|c| c.kind().is_type_node());
                         Err(ty.map_or(Want::Unknown, |ty| Want::Written(item.file, ty, scope)))
@@ -642,13 +678,7 @@ impl<'e, 'r> Eval<'e, 'r> {
                 }
             }
             Some(Def::Local(l)) if l.kind == LocalKind::Generic => {
-                let params = scope.params.into_iter().flat_map(|p| p.children());
-                let at = params
-                    .filter_map(|p| p.child(K::Ident))
-                    .position(|name| name.index() == l.decl);
-                Err(at
-                    .and_then(|i| scope.args.get(i).cloned())
-                    .unwrap_or(Want::Unknown))
+                Err(argument(file, l.decl, scope))
             }
             Some(Def::SelfType) => Err(scope.this.as_deref().cloned().unwrap_or(Want::Unknown)),
             _ => Ok(Shape::Other),
@@ -674,6 +704,8 @@ impl<'e, 'r> Eval<'e, 'r> {
             Kind::Tuple(l) => Shape::Tuple(list(l).collect()),
             Kind::Adt(id, l) => Shape::Data(id, list(l).collect()),
             Kind::Std(Std::Static, l) => Shape::Static(list(l).next().unwrap_or(Want::Unknown)),
+            Kind::Std(Std::Ptr, _) => Shape::Pointer,
+            Kind::FnPtr(..) => Shape::Function,
             _ => Shape::Other,
         }
     }
@@ -692,6 +724,7 @@ impl<'e, 'r> Eval<'e, 'r> {
             params: decl.child(K::Generics),
             args: args.clone(),
             this: Some(Rc::new(Want::Data(id, args.clone()))),
+            owner: None,
         };
         part(decl).map_or(Want::Unknown, |ty| Want::Written(item.file, ty, scope))
     }
@@ -875,6 +908,7 @@ impl<'e, 'r> Eval<'e, 'r> {
                 },
                 None => Want::Unknown,
             },
+            K::CallExpr if query(self.reader, file, e).is_some() => Want::Int(IntTy::Usize),
             K::StructExpr | K::CallExpr => {
                 let path = parts.find(|c| matches!(c.kind(), K::PathExpr | K::PathType));
                 match path.and_then(|p| Some((p, self.reader.def(file, name_of(p)?.index())?))) {
@@ -935,7 +969,9 @@ impl<'e, 'r> Eval<'e, 'r> {
         let text = self.reader.text(file);
         Ok(match e.kind() {
             K::Lit => vec![],
-            K::PathExpr | K::Ident => return self.name(file, e).map(|()| vec![]),
+            K::PathExpr | K::PathType | K::Ident => {
+                return self.name(file, e).map(|()| vec![]);
+            }
             K::ParenExpr => nodes().map(|c| (c, want.clone())).collect(),
             K::Block => match nodes().collect::<Vec<_>>()[..] {
                 [only] if crate::check::is_expr(only.kind()) && only.kind() != K::ExprStmt => {
@@ -983,6 +1019,7 @@ impl<'e, 'r> Eval<'e, 'r> {
                     .collect::<Option<_>>()
                     .ok_or(NoValue::Unsupported)?
             }
+            K::CallExpr if query(self.reader, file, e).is_some() => vec![],
             K::CallExpr => {
                 let Some(def) = self.constructor(file, e) else {
                     return refused("call a function");
@@ -1154,7 +1191,7 @@ impl<'e, 'r> Eval<'e, 'r> {
         let parts = self.parts(file, e, want)?;
         match (e.kind(), parts.as_slice()) {
             (K::Lit, _) => self.literal(file, e, false),
-            (K::PathExpr | K::Ident, _) => self.named(file, e),
+            (K::PathExpr | K::PathType | K::Ident, _) => self.named(file, e),
             (K::ParenExpr | K::Block, [(inner, want)]) => self.expr(file, *inner, want),
             (K::TupleExpr, parts) => Ok(ConstValue::Tuple(self.all(file, parts)?)),
             (K::ArrayExpr, parts) => Ok(ConstValue::Array(self.all(file, parts)?)),
@@ -1177,6 +1214,10 @@ impl<'e, 'r> Eval<'e, 'r> {
                 Ok(ConstValue::Struct(names.zip(values).collect()))
             }
             (K::CallExpr, parts) => {
+                if let Some((query, ty)) = query(self.reader, file, e) {
+                    let ty = Want::Written(file, ty, self.scope(self.owner));
+                    return self.measure(query, &ty);
+                }
                 let values = self.all(file, parts)?;
                 Ok(match self.constructor(file, e) {
                     Some(Def::Variant(_, i)) => ConstValue::Variant(i, values),
@@ -1586,7 +1627,7 @@ impl<'e, 'r> Eval<'e, 'r> {
                     let ty =
                         self.declared_ty(item.file, self.reader.node(item.file, item.node), None);
                     if let Shape::Array(_, n) = self.shape(&ty) {
-                        len = self.length(n);
+                        len = self.length(n).ok();
                     }
                 }
                 Some(ConstValue::Static(id, len))
@@ -1600,15 +1641,51 @@ impl<'e, 'r> Eval<'e, 'r> {
     }
 
     /// An array's length, as its type has it.
-    fn length(&mut self, len: Length<'r>) -> Option<u64> {
-        match len {
-            Length::Known(n) => Some(n),
-            Length::Written(file, e) => match self.expr(file, e, &Want::Int(IntTy::Usize)) {
-                Ok(ConstValue::Int(n)) => u64::try_from(n).ok(),
-                _ => None,
-            },
-            Length::Open => None,
+    fn length(&mut self, len: Length<'r>) -> R<u64> {
+        let (mut file, mut e, mut scope) = match len {
+            Length::Known(n) => return Ok(n),
+            Length::Open => return Err(NoValue::Unsupported),
+            Length::Written(file, e, scope) => (file, crate::count::sole(e), scope),
+        };
+        // a const parameter is what stands for it where the type is written
+        while let Some(Def::Local(l)) = name_of(e).and_then(|n| self.reader.def(file, n.index()))
+            && l.kind == LocalKind::Generic
+        {
+            (file, e, scope) = match argument(file, l.decl, &scope) {
+                Want::Written(file, e, scope) => (file, crate::count::sole(e), scope),
+                Want::Type(ty) => {
+                    return match self.types.as_ref().map(|types| types.kind(ty)) {
+                        Some(Kind::Numeral(n)) => Ok(n),
+                        _ => Err(NoValue::Unsupported),
+                    };
+                }
+                _ => return Err(NoValue::Unsupported),
+            };
         }
+        let owner = std::mem::replace(&mut self.owner, scope.owner);
+        let inline = std::mem::replace(&mut self.inline, self.active.len());
+        let value = self.expr(file, e, &Want::Int(IntTy::Usize));
+        (self.owner, self.inline) = (owner, inline);
+        match value? {
+            ConstValue::Int(n) => u64::try_from(n).map_err(|_| NoValue::Unsupported),
+            _ => Err(NoValue::Unsupported),
+        }
+    }
+}
+
+/// What the parameter declared at `decl` stands for in `scope`, a
+/// declaration of `file`: the argument written for it, or its default.
+fn argument<'r>(file: FileId, decl: u32, scope: &Scope<'r>) -> Want<'r> {
+    let params = scope.params.into_iter().flat_map(|p| p.children());
+    let mut params = (params.filter_map(|p| Some((p, p.child(K::Ident)?)))).enumerate();
+    let Some((i, (param, _))) = params.find(|(_, (_, name))| name.index() == decl) else {
+        return Want::Unknown;
+    };
+    match scope.args.get(i) {
+        Some(arg) => arg.clone(),
+        None => generic_default(param).map_or(Want::Unknown, |default| {
+            Want::Written(file, default, scope.clone())
+        }),
     }
 }
 

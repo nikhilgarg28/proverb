@@ -4,7 +4,7 @@
 
 use crate::arithmetic::{self, Stop};
 use crate::codes;
-use crate::constants::{self, NoValue};
+use crate::constants::{self, NoValue, Query, Spot};
 use crate::items::{Generic, GenericKind, Reader, last_segment, std_name};
 use crate::ty::{IntTy, Kind};
 use proverb_resolve::names::Standing;
@@ -40,7 +40,7 @@ impl Count {
 }
 
 /// The expression `n` holds in parentheses, or in a block that is only it.
-fn sole(mut n: Node<'_>) -> Node<'_> {
+pub(crate) fn sole(mut n: Node<'_>) -> Node<'_> {
     while matches!(n.kind(), K::Block | K::ExprStmt | K::ParenExpr) && n.child(K::Semi).is_none() {
         let mut parts = n.children().filter(|c| !c.is_token());
         match (parts.next(), parts.next()) {
@@ -97,6 +97,15 @@ impl Evaluator<'_, '_> {
             K::PathExpr | K::PathType => self.name(n),
             K::BinExpr => self.operator(n),
             K::FieldExpr | K::IndexExpr | K::MethodCall => self.read(n),
+            K::CallExpr if constants::query(self.reader, self.file, n).is_some() => {
+                self.constant(n)
+            }
+            K::CallExpr => Err(match constants::size_call(self.reader, self.file, n) {
+                Some((query, types)) if types.len() != 1 => {
+                    wrong(type_arguments(n, query, types.len()))
+                }
+                _ => NoCount::Open,
+            }),
             k if k.is_type_node() => Err(self.not_a_value(n, "is a type")),
             _ => Err(NoCount::Open),
         }
@@ -209,9 +218,27 @@ impl Evaluator<'_, '_> {
             {
                 NoCount::Wrong(d)
             }
+            // a circle without a constant, at the type in it that is
+            // declared first
+            NoValue::Circle(path) if path.iter().all(|s| matches!(s, Spot::Size(_))) => {
+                match constants::circle(self.reader, None, &path) {
+                    Some((file, d)) if self.declares(file, d.primary.span, n) => {
+                        NoCount::Wrong(Box::new(d))
+                    }
+                    _ => NoCount::Open,
+                }
+            }
             // what is wrong with a constant is reported at its declaration
             _ => NoCount::Open,
         }
+    }
+
+    /// Whether `n` is written in the declaration of the type whose name is
+    /// at `name` in `file`.
+    fn declares(&self, file: FileId, name: Span, n: Node<'_>) -> bool {
+        file == self.file
+            && std::iter::successors(n.parent(), |n| n.parent())
+                .any(|decl| decl.child(K::Ident).is_some_and(|n| n.span() == name))
     }
 
     /// An integer operator on two constant expressions. The result is what
@@ -302,6 +329,28 @@ impl Evaluator<'_, '_> {
 
 fn wrong(d: Diagnostic) -> NoCount {
     NoCount::Wrong(Box::new(d))
+}
+
+/// The error of a call `n` of `size_of` or `align_of` that names `given`
+/// types, where one is asked for.
+fn type_arguments(n: Node<'_>, query: Query, given: usize) -> Diagnostic {
+    let name = query.name();
+    if given == 0 {
+        return Diagnostic::new(
+            codes::UNDETERMINED_TYPE,
+            format!("nothing says which type `T` is in this call of `{name}`"),
+            n.span(),
+            "a type argument is not known",
+        )
+        .help(format!("write the type in the call, as in `{name}<..>`"));
+    }
+    Diagnostic::new(
+        codes::WRONG_COUNT,
+        format!("`{name}` takes 1 generic argument, and {given} are given"),
+        n.span(),
+        format!("{given} given"),
+    )
+    .help("write one type between `<` and `>`")
 }
 
 fn mismatch(n: Node<'_>, found: &str) -> NoCount {

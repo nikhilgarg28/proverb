@@ -255,7 +255,7 @@ impl<'a> Declarations<'a> {
                     // one that only leads to a circle has no error of its own
                     Err(NoValue::Circle(path)) => {
                         if path.contains(&spot) && !circles.iter().any(|c| c.contains(&spot)) {
-                            errors.push(circle(&cx.reader, sigs, &path));
+                            errors.extend(circle(&cx.reader, Some(sigs), &path));
                             circles.push(path);
                         }
                     }
@@ -306,9 +306,9 @@ impl<'a> Declarations<'a> {
                 let found = crate::check::check_associated_constant(&cx, id, k);
                 settle(spot, imp.file, name, found, value.map(drop));
             }
-            errors.extend(led.iter().map(|path| {
+            errors.extend(led.iter().filter_map(|path| {
                 let path: Vec<_> = path.iter().map(|&id| Spot::Item(id)).collect();
-                circle(&cx.reader, sigs, &path)
+                circle(&cx.reader, Some(sigs), &path)
             }));
         }
     }

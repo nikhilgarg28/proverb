@@ -156,12 +156,114 @@ fn main() -> u32 {{
     let parts = CHOSEN == 10 && LAST == 15 && square == 10 && CELL == 5;
     let letters = [0; LETTERS];
     let lengths = LETTERS == 5 && count(&letters) == 5 && NAMES[1].*.len() == 5;
-    if parts && lengths && table()[3] == 5 {{ 42 }} else {{ 1 }}
+    let table = table();
+    if parts && lengths && table[3] == 5 {{ 42 }} else {{ 1 }}
 }}"
     ));
 }
 
 /// `const.eval`: only the branch taken is worked out, and both are checked.
+/// `const.eval.supplied`: a size and an alignment in a constant are those
+/// that the program finds when it runs.
+#[test]
+fn a_constant_knows_the_size_and_alignment_of_a_type() {
+    let types = [
+        "bool",
+        "char",
+        "u8",
+        "i16",
+        "u32",
+        "i64",
+        "u128",
+        "usize",
+        "f32",
+        "f64",
+        "Ptr<u64>",
+        "fn(u32) -> u32",
+        "Static<u32>",
+        "Static<str>",
+        "Static<[u16]>",
+        "()",
+        "(u8, u64, u8)",
+        "[(u8, u16); 3]",
+        "[[u64; 0]; 7]",
+        "Option<Ptr<u8>>",
+        "Option<u64>",
+        "Option<()>",
+        "Option<Static<str>>",
+        "Option<Static<u32>>",
+        "Option<Option<Ptr<u8>>>",
+        "Result<u8, u128>",
+        "Empty",
+        "Dots",
+        "One",
+        "Three",
+        "Bits",
+        "Line",
+        "Wide<16>",
+        "Wide<LANES>",
+        "Checked",
+        "Mark",
+        "Marked",
+        "Tagged<u16>",
+        "Keyed<u8>",
+        "Keyed<u8, u64>",
+        "Short",
+        "Rows<u8, 3>",
+        "Node",
+    ];
+    let each = |name: &str| -> String {
+        let calls = types.map(|ty| format!("{name}<{ty}>()"));
+        calls.join(", ")
+    };
+    let tests: String = (types.iter().enumerate())
+        .map(|(i, ty)| {
+            format!(
+                "if sizes[{i}] != size_of<{ty}>() || aligns[{i}] != align_of<{ty}>() {{ return {}; }}\n",
+                i + 100
+            )
+        })
+        .collect();
+    let n = types.len();
+    runs(&format!(
+        "{TYPES}
+struct Empty {{}}
+enum Dots {{ A, B, C }}
+enum One {{ Only(u8) }}
+enum Three {{ A(u8), B((u64, u8)), C }}
+union Bits {{ Word(u32), Bytes([u8; 6]) }}
+#[repr(align(64))]
+struct Line {{ at: u32 }}
+#[repr(align(N))]
+struct Wide<const N: usize> {{ lanes: [u8; N], count: u16 }}
+const LANES: usize = 32;
+struct Checked {{ n: u32, small: @(n < 10), more: u8 }}
+#[derive(Phantom)]
+struct Mark {{ n: Nat }}
+#[derive(Phantom)]
+enum Marked {{ With(Mark) }}
+struct Tagged<T> {{ mark: Marked, value: T, tail: u8 }}
+struct Keyed<K, V = K> {{ key: K, value: V }}
+type Short = Pair<u8, (u8, u16)>;
+type Row<T, const N: usize> = [T; N];
+struct Rows<T, const N: usize> {{ rows: Row<[T; N], 2>, last: u32 }}
+struct Node {{ next: Option<Ptr<Node>>, pad: [u8; PAD] }}
+const PAD: usize = 64 - size_of<Option<Ptr<Node>>>();
+const SIZES: [usize; {n}] = [{}];
+const ALIGNS: [usize; {n}] = [{}];
+struct Framed {{ body: [u8; size_of<Three>() * 2], tail: [u8; align_of<Line>()] }}
+fn framed() -> usize {{ size_of<Framed>() }}
+fn main() -> u32 {{
+    let sizes = SIZES;
+    let aligns = ALIGNS;
+    {tests}
+    if framed() == SIZES[29] * 2 + 64 {{ 42 }} else {{ 1 }}
+}}",
+        each("size_of"),
+        each("align_of"),
+    ));
+}
+
 #[test]
 fn a_branch_that_is_not_taken_is_checked_and_not_computed() {
     runs(
@@ -283,6 +385,40 @@ static A: Node = Node { next: Link::Next(B) };
 static B: Node = Node { next: Link::Next(A) };",
         &["error[P0337]: `A` needs its own value"],
     );
+    once(
+        "struct S { b: [u8; C] }
+const C: usize = size_of<S>();",
+        &[
+            "error[P0337]: `C` needs its own value",
+            "`C` needs the size of `S`, which needs `C`",
+        ],
+    );
+    once(
+        "struct S { b: [u8; size_of<S>() + 1] }",
+        &["error[P0337]: `S` needs its own size"],
+    );
+    once(
+        "struct A { b: [u8; size_of<B>()] }
+struct B { a: [A; align_of<A>()] }",
+        &[
+            "error[P0337]: `A` needs its own size",
+            "the size of `A` needs the size of `B`, which needs the size of `A`",
+        ],
+    );
+}
+
+/// What a size is asked of is a type like any other.
+#[test]
+fn a_size_in_an_array_length_names_a_type() {
+    for (length, code) in [
+        ("size_of<Option<u8, u8>>()", "P0201"),
+        ("size_of<Gone>()", "P0100"),
+        ("size_of<u8, u8>()", "P0201"),
+        ("size_of()", "P0334"),
+    ] {
+        let program = format!("struct S {{ b: [u8; {length}] }} fn main() {{}}");
+        refused(&program, code, "");
+    }
 }
 
 /// `const.eval`: what an initializer gives has a limit.

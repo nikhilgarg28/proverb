@@ -1025,7 +1025,7 @@ def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty)
   for i in [:min given.size own] do
     let g := given[i]!
     if s.generics[offset+i]!.kind == .const then
-      for (code,pos) in countError cx.w cx.fi g (some (← scope)) do report code pos
+      for (code,pos) in countErrors cx.w cx.fi g (some (← scope)) do report code pos
       vs := vs.set! (offset+i) (constArg cx.w (← scope) g)
     else if s.generics[offset+i]!.kind == .type then
       if !isType (f.kind g) then
@@ -1888,7 +1888,7 @@ def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
   for (argument,parameter) in given.zip parameters do
     if parameter.kind != .type then
       if parameter.kind == .const then
-        for (code,pos) in countError w sc.file argument (some sc) do report code pos
+        for (code,pos) in countErrors w sc.file argument (some sc) do report code pos
       arguments := arguments.push (readTraitArgument w sc (some parameter) argument)
     else if !isType (f.kind argument) then
       report "P0209" argument
@@ -5734,7 +5734,7 @@ partial def qualifierType (path : Nat) (key : String) : B (Option Ty) := do
   if given.size > a.generics.size || given.size < required then report "P0201" written
   for (g, node) in a.generics.zip given do
     if g.kind == .const then
-      for (code, pos) in countError w (← read).fi node (some (← scope)) do report code pos
+      for (code, pos) in countErrors w (← read).fi node (some (← scope)) do report code pos
     else if g.kind == .type then
       for (code, pos) in typeErrors w (← read).fi node (some (← scope)) do report code pos
   return some (readTy.adtTy w (← scope) key (some written) [])
@@ -7682,7 +7682,7 @@ def defaultErrors (w : World) (sc : TyScope) (own : Nat) (bounds : Array TraitAp
     match g.kind with
     | .const =>
       let earlier := {sc with generics := sc.generics.extract 0 i}
-      for (code, pos) in countError w sc.file d (some earlier) do out := out.push (code, pos)
+      for (code, pos) in countErrors w sc.file d (some earlier) do out := out.push (code, pos)
     | .other =>
       let some param := f.constParam g.decl | continue
       let some written := f.child param "PathType" | continue
@@ -9028,8 +9028,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         match readCount w sc n with
           | .ok (.number v) => v > 2 ^ 28 || v != 2 ^ v.log2
           | _ => false
-      let codes := if wrong then #["P0296"] else (countError w si n (some sc)).map (·.1)
-      out := out.modify si fun r => { r with errors := r.errors ++ codes.map (·, g.line n) }
+      let errors := if wrong then #[("P0296", n)] else countErrors w si n (some sc)
+      out := out.modify si fun r => { r with errors := r.errors ++ errors.map fun (c, at_) => (c, g.line at_) }
     let mut visited := []
     let declared := boundsOf w sc
     for (_, t) in namedFields f a.node do

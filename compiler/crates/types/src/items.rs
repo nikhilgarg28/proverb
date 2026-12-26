@@ -2261,6 +2261,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// The argument written for a const parameter of type `usize`, or as
     /// an array's length (`types.arg.const`).
     pub(crate) fn const_argument(&mut self, arg: Node<'r>) -> Ty {
+        for ty in crate::constants::measured(self.reader, self.file, arg) {
+            self.ty(ty);
+        }
         match crate::count::read(self.reader, self.target, self.generics, self.file, arg) {
             Ok(count) => self.mk(count.kind()),
             Err(NoCount::Wrong(d)) => self.error(*d),
@@ -3178,18 +3181,17 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             );
             return self.error(d);
         }
-        let mut args = self.args(at);
         let decl = self.reader.node(file, node);
-        let declared = read_generics(self.reader, file, decl, &[]);
-        if args.len() < declared.len() {
-            self.fill_defaults(id, &declared, &mut args, None);
+        let generics = read_generics(self.reader, file, decl, &[]);
+        let mut args = self.generic_arguments(last_args(at), &generics);
+        if args.len() < generics.len() {
+            self.fill_defaults(id, &generics, &mut args, None);
         }
         let Some(target) = decl.children().find(|c| {
             !c.is_token() && !matches!(c.kind(), K::Generics | K::Vis | K::Attr | K::Bounds)
         }) else {
             return self.unknown();
         };
-        let generics = read_generics(self.reader, file, decl, &[]);
         self.expanding.push(id);
         let mut inner = Lower {
             heads: self.heads,

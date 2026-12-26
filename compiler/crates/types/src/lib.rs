@@ -3346,10 +3346,7 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                         };
                         let mut d = Diagnostic::new(
                             codes::METHOD_CLASH,
-                            format!(
-                                "`{}` already has a {first} `{name}`",
-                                world.item(*adt).name
-                            ),
+                            format!("`{}` already has a {first} `{name}`", world.item(*adt).name),
                             span,
                             second,
                         );

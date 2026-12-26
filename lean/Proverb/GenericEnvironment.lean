@@ -203,7 +203,9 @@ partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except
   | .int _ | .sint _ | .targetInt .. | .char | .float _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => pure atomicClasses
   | .perm name _ => return {discard := !(p.perms.lookup name).getD true}
   | .array u _ => classes p s seen u
-  | .slice _ | .str => return {}
+  -- no value of an unsized type is copied out of its place
+  | .slice u => return {← classes p s seen u with copy := false}
+  | .str => return {discard := true, plain := true}
   | .named n | .indexed n _ =>
     if let some d := p.struct? n then
       return {copy := d.copy,discard := d.plain,plain := d.plain}
