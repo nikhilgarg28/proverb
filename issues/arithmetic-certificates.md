@@ -1,7 +1,8 @@
 # The kernel checks arithmetic certificates
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-26, accepting RFC 0147 ([kernel-checks-arithmetic-certificates](../design/decisions/kernel-checks-arithmetic-certificates.md))
 - **Blocks:** the build that makes `linear` write certificates
 - **Rules:** `logic.hole.linear.certificate`
 
@@ -20,5 +21,9 @@ writes, as [RFC 0147](../design/rfcs/0147-arithmetic-certificates.md) says?
 
 ### 2026-12-25, project thread "Redesign the term store for speed"
 
-The owner chose option 1 on a decision card. The text of the RFC is not accepted
-yet.
+The owner chose option 1 on a decision card.
+
+### 2026-12-26, the same thread
+
+The owner accepted the text of RFC 0147 on a decision card, with about 230
+trusted lines and the limit of 1,024 terms.
