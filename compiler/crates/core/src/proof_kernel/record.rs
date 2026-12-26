@@ -46,7 +46,15 @@ impl Record {
         if self.0.is_none() {
             return Ok(());
         }
-        let variables = &context.variables;
+        // Keep the shortest prefix containing every local used by either
+        // side. Each local's type and value can depend only on earlier
+        // entries (Kernel::local). Closing before adding unused binders
+        // lets the same judgement at later statements share its proof.
+        let end = k.level(term).max(k.level(ty)) as usize;
+        let variables = context
+            .variables
+            .get(..end)
+            .ok_or("a judgement outside its context")?;
         let (term, ty) = (k.close(term, variables, 0)?, k.close(ty, variables, 0)?);
         let mut entries = vec![];
         for (i, &variable) in variables.iter().enumerate() {
@@ -139,4 +147,22 @@ impl CheckedLogicEnv {
         self.record.with(|r| out = std::mem::take(r));
         out
     }
+}
+
+#[test]
+fn a_judgement_keeps_its_dependencies_but_shares_across_unused_binders() {
+    let record = Record(Some(Arc::default()));
+    let mut k = Kernel::default();
+    let mut context = Context::default();
+    let nat = k.constant("Nat");
+    k.bind(&mut context, nat, None).unwrap();
+    let x = context.variables[0];
+    record.typed(&mut k, &context, x, nat).unwrap();
+    k.bind(&mut context, nat, Some(x)).unwrap();
+    let y = context.variables[1];
+    record.typed(&mut k, &context, x, nat).unwrap();
+    record.typed(&mut k, &context, y, nat).unwrap();
+    k.bind(&mut context, nat, None).unwrap();
+    record.typed(&mut k, &context, y, nat).unwrap();
+    record.with(|r| assert_eq!(r.list.len(), 2));
 }
