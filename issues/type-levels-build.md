@@ -137,9 +137,9 @@ anybody: elaboration that writes levels, a user's program, and derives that std 
 - RFC 0127, types that contain each other, is accepted and adds groups of inductive types.
   Whoever comes second includes the other's case, as step 3 says.
 - RFC 0166 lets a `Rec` also hold the exact type of its value, with the type's arguments, to
-  close a soundness hole. On 2026-12-26 it is proposed in PR 876 and not accepted. It changes
-  no rule of RFC 0159 and adds to them. If it is accepted, read `spec/166-proposed-exact-types.md`
-  there before step 4, for three things:
+  close a soundness hole. The owner accepted it on 2026-12-26. It changes no rule of RFC 0159
+  and adds to them. Read [chapter 166](../spec/166-proposed-exact-types.md) before step 4, for
+  three things:
   - `mach.type.records` says which types have no exact type: those with a value among their
     arguments whose type isn't ordinary, such as `Holding<HeapStake, Heap, x>`. By `logic.level`
     that type is ordinary, because its level comes from its fields. `HeapStake` itself has an
