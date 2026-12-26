@@ -4681,7 +4681,7 @@ private def foreignPointer (P : Program) (T : Ty) : Bool := foreignOwner P T || 
     match (P.enums.find? fun e => e.name == n && !e.union).bind fun e =>
         e.variantsAt P (image P) (modelImage P) (modelFn P) ts es with
     | some [(_, []), (_, [held])] | some [(_, [held]), (_, [])] =>
-        foreignOwner P held || held matches .ptr _
+        foreignOwner P held || (held matches .ptr _)
     | _ => false
   | _ => false
 

@@ -2,6 +2,15 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// `ty *`, without a space between two stars.
+fn pointer(ty: &str) -> String {
+    beside(ty, "*")
+}
+/// `name` declared with type `ty`, or a star: a star stands at the name.
+fn beside(ty: &str, name: &str) -> String {
+    let space = if ty.ends_with('*') { "" } else { " " };
+    format!("{ty}{space}{name}")
+}
 fn abi_type(p: &Program, t: TypeId) -> String {
     match p.types[t.0] {
         Type::U32 | Type::Char => "uint32_t".into(),
@@ -10,7 +19,7 @@ fn abi_type(p: &Program, t: TypeId) -> String {
         }
         Type::Bool => "bool".into(),
         Type::Unit => "void".into(),
-        Type::Pointer(to) if crosses(p, to) => format!("{} *", abi_type(p, to)),
+        Type::Pointer(to) if crosses(p, to) => pointer(&abi_type(p, to)),
         // C does not see what it points to
         Type::Pointer(_) => "void *".into(),
         Type::Struct(s) => {
@@ -28,7 +37,7 @@ pub(super) fn declared_type(p: &Program, t: TypeId, declares: &CType) -> String 
     match (&p.types[t.0], declares) {
         (Type::Integer { signed: true, .. }, CType::Size) => "ptrdiff_t".into(),
         (_, CType::Size) => "size_t".into(),
-        (Type::Pointer(to), CType::Pointer(of)) => format!("{} *", declared_type(p, *to, of)),
+        (Type::Pointer(to), CType::Pointer(of)) => pointer(&declared_type(p, *to, of)),
         (_, CType::Object(name)) => format!("struct {name}"),
         _ => abi_type(p, t),
     }
@@ -128,7 +137,7 @@ fn signature(
                 .and_then(|d| d.params.get(i))
                 .map_or(&CType::Plain, |d| &d.of);
             if a.mode == Mode::Value {
-                return format!("{} {x}", declared_type(p, p.c_value(ty).1, of));
+                return beside(&declared_type(p, p.c_value(ty).1, of), x);
             }
             let exclusive = a.mode == Mode::Mutable;
             match p.types[ty.0] {
@@ -139,10 +148,9 @@ fn signature(
             }
         })
         .collect::<Vec<_>>();
-    let result = result(p, f, declared);
-    let space = if result.ends_with('*') { "" } else { " " };
     format!(
-        "{result}{space}{name}({})",
+        "{}({})",
+        beside(&result(p, f, declared), name),
         if args.is_empty() {
             "void".into()
         } else {

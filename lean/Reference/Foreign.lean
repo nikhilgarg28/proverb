@@ -314,6 +314,9 @@ def externNameErrors (w : World) : Array (Nat × Nat) := Id.run do
         let ret := ((f.child n "Ret").bind fun m =>
           (f.child m "NamedRet").orElse fun _ => (f.nodes m).find? (fun t => isType (f.kind t))).getD ident
         for (mode, ty, pos) in s.params.toList.map (fun p => (p.mode, p.ty, at_ p)) ++ [(s.retMode, s.ret, ret)] do
+          let ty := match ty with
+            | .adt key [t] => if isLang w (.item key) "option" then t else ty
+            | _ => ty
           -- the object that a box holds is named as a borrowed one
           let (seen, ty) := match ty with
             | .adt key (t :: _) => if isLang w (.item key) "box" then (true, t) else (mode != Mode.val, ty)
@@ -387,7 +390,16 @@ def foreignPermissions (w : World) (sc : TyScope) (s : FnSig) : Array Nat := Id.
   let written := (f.child s.node "Ret").bind fun n =>
     (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (isType <| f.kind ·)
   let mut out := #[]
-  if given s.ret then out := out.push (written.getD name)
+  -- an imported function gives back a `Box` that it was given (`foreign.frame`)
+  let imported := (f.nodes 0).any fun block => f.kind block == "ForeignBlock" &&
+    ((f.child block "ItemList").map f.nodes).any (·.contains s.node)
+  let box : Ty → Bool
+    | .adt key _ => isLang w (.item key) "box"
+    | _ => false
+  let boxed := imported && (box s.ret || match s.ret with
+    | .adt key [t] => isLang w (.item key) "option" && box t
+    | _ => false)
+  if given s.ret && !boxed then out := out.push (written.getD name)
   if let some (.mut, _) := s.receiver then
     if (s.writtenReceiver.orElse fun _ => s.owner).any changed then out := out.push name
   for p in s.params do
