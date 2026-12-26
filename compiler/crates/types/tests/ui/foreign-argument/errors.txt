@@ -1,48 +1,57 @@
-error[P0335]: `Foreign` holds what foreign code made, and `Session` is a Proverb type
-  --> app/main.prvb:32:11
+error[P0335]: `Foreign<pair>` needs `trusted` before `struct pair`, to say why any thread can end one
+  --> app/main.prvb:27:28
    |
-32 |     s: Foreign<Session>,
-   |           ^^^^^^^^^ not from an `import`
+27 |     fn pair_free(k: Foreign<pair>);
+   |                            ^^^^^^ nothing says which threads may end it
+   |
+   = a `pair` is plain data, so it is tied to no thread, and its `Foreign` can go to any
+help: write the reason in the `import`: `pub trusted ".." struct pair { .. }`
+
+error[P0335]: `Foreign` holds what foreign code made, and `Session` is a Proverb type
+  --> app/main.prvb:41:15
+   |
+41 |     s: Foreign<Session>,
+   |               ^^^^^^^^^ not from an `import`
    |
    = a `Foreign` is the duty to have foreign code end an object that it made
 
 error[P0335]: `Foreign` takes a type that an `import` declares
-  --> app/main.prvb:45:19
+  --> app/main.prvb:54:23
    |
-45 | fn number(_a: &Foreign<u32>) {}
-   |                   ^^^^^ not from an `import`
+54 | fn number(_a: &Foreign<u32>) {}
+   |                       ^^^^^ not from an `import`
    |
    = a `Foreign` is the duty to have foreign code end an object that it made
 
 error[P0335]: `Foreign` holds what foreign code made, and `Session` is a Proverb type
-  --> app/main.prvb:47:20
+  --> app/main.prvb:56:24
    |
-47 | fn session(_a: &Foreign<Session>) {}
-   |                    ^^^^^^^^^ not from an `import`
+56 | fn session(_a: &Foreign<Session>) {}
+   |                        ^^^^^^^^^ not from an `import`
    |
    = a `Foreign` is the duty to have foreign code end an object that it made
 
 error[P0335]: `Foreign` holds what foreign code made, and `Foreign` is a Proverb type
-  --> app/main.prvb:49:18
+  --> app/main.prvb:58:22
    |
-49 | fn twice(_a: &Foreign<Foreign<list>>) {}
-   |                  ^^^^^^^^^^^ not from an `import`
-   |
-   = a `Foreign` is the duty to have foreign code end an object that it made
-
-error[P0335]: `Foreign` takes a type that an `import` declares
-  --> app/main.prvb:51:19
-   |
-51 | fn behind(_a: &Foreign<Ptr<list>>) {}
-   |                   ^^^^^^^^^^^ not from an `import`
+58 | fn twice(_a: &Foreign<Foreign<list>>) {}
+   |                      ^^^^^^^^^^^^^^^ not from an `import`
    |
    = a `Foreign` is the duty to have foreign code end an object that it made
 
 error[P0335]: `Foreign` takes a type that an `import` declares
-  --> app/main.prvb:53:19
+  --> app/main.prvb:60:23
    |
-53 | fn any<T>(_a: &Foreign<T>) {}
-   |                   ^^^ not from an `import`
+60 | fn behind(_a: &Foreign<Ptr<list>>) {}
+   |                       ^^^^^^^^^^^ not from an `import`
+   |
+   = a `Foreign` is the duty to have foreign code end an object that it made
+
+error[P0335]: `Foreign` takes a type that an `import` declares
+  --> app/main.prvb:62:23
+   |
+62 | fn any<T>(_a: &Foreign<T>) {}
+   |                       ^^^ not from an `import`
    |
    = a `Foreign` is the duty to have foreign code end an object that it made
 
