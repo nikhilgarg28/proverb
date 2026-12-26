@@ -170,7 +170,7 @@ pub(super) fn aligned(st: &mut Store, p: Tm, t: Tm) -> Option<((Tm, Tm), Few<(Tm
 
 /// The arguments that the call `t` has after those of the call `start`: `b`
 /// for `f(a, b)` and `f(a)`, which gives a function.
-fn after(st: &Store, t: Tm, start: Tm) -> Option<TmIds> {
+pub(super) fn after(st: &Store, t: Tm, start: Tm) -> Option<TmIds> {
     let View::App { f: g, args: first } = st.tm_view(start) else {
         return None;
     };

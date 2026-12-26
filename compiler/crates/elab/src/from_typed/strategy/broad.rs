@@ -25,9 +25,9 @@ use super::super::decisions;
 use super::super::linear::prove as linear;
 use super::super::search::{constructors_differ, injections_of, prop, prop_of};
 use super::super::term::{
-    Along, At, Tm, abstract_term, args_of, arity, beta_head, bind_var, bool_eq, bool_value, each,
-    eq_at, equation, head, head_const, is_const, konst, negation, occurs, pi, plain_parts, spine,
-    tm,
+    Along, At, Tm, abstract_term, after, args_of, arity, beta_head, bind_var, bool_eq, bool_value,
+    each, eq_at, equation, head, head_const, is_const, konst, negation, occurs, pi, plain_parts,
+    spine, tm,
 };
 use super::fields::types_of_pairs;
 use super::run::{Machine, R};
@@ -310,38 +310,41 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         if let Some(u) = done.get(&t) {
             return *u;
         }
-        let mut go = |s: &mut Self, t| s.spelled_in(spellings, t, done);
         let u = match self.st().tm_view(t) {
             View::Var { .. } => match self.named.get(&t) {
-                Some(&d) => go(self, d),
+                Some(&d) => self.spelled_in(spellings, d, done),
                 None => t,
             },
             View::App { f, args } => {
-                let mut args = self.st().args_items(args);
-                for (i, a) in args.iter_mut().enumerate() {
+                let args = self.st().args_items(args);
+                let (mut u, mut given) = (self.spelled_in(spellings, f, done), TmIds::new());
+                for (i, a) in args.into_iter().enumerate() {
                     if !self.logic().is_proof(f, i) {
-                        *a = go(self, *a);
+                        given.push(self.spelled_in(spellings, a, done));
+                        continue;
+                    }
+                    // what the call is up to here may be a call elsewhere
+                    given.push(a);
+                    u = apps(self.st(), u, &std::mem::take(&mut given));
+                    if closed(self.st(), u) {
+                        let written = self.logic().written(u);
+                        u = *spellings.entry(written).or_insert(u);
                     }
                 }
-                let f = go(self, f);
-                let u = mk::apps(self.st(), f, args);
-                if self.logic().holds_proof(u) && closed(self.st(), u) {
-                    let written = self.logic().written(u);
-                    *spellings.entry(written).or_insert(u)
-                } else {
-                    u
-                }
+                apps(self.st(), u, &given)
             }
             View::IsBool { t, value } => {
-                let t = go(self, t);
+                let t = self.spelled_in(spellings, t, done);
                 mk::is_bool(self.st(), t, value)
             }
             View::Lam { domain, body } => {
-                let (domain, body) = (go(self, domain), go(self, body));
+                let domain = self.spelled_in(spellings, domain, done);
+                let body = self.spelled_in(spellings, body, done);
                 mk::lam(self.st(), domain, body)
             }
             View::Pi { domain, body } => {
-                let (domain, body) = (go(self, domain), go(self, body));
+                let domain = self.spelled_in(spellings, domain, done);
+                let body = self.spelled_in(spellings, body, done);
                 mk::pi(self.st(), domain, body)
             }
             _ => t,
@@ -2081,11 +2084,12 @@ fn shows(st: &Store, t: Tm, x: Tm) -> bool {
     t == x || !is_call(st, t) && in_parts(st, t, x)
 }
 
-/// Whether `x` is what `t` applies, or stands in an argument outside those
-/// of another call.
+/// Whether `x` is what `t` applies, as `f(a)` in `f(a, b)`, or stands in an
+/// argument outside those of another call.
 fn in_parts(st: &Store, t: Tm, x: Tm) -> bool {
     let (f, args) = mk::spine(st, t);
-    !args.is_empty() && (f == x || args.into_iter().any(|a| shows(st, a, x)))
+    let applied = !args.is_empty() && f == x || after(st, t, x).is_some();
+    applied || args.into_iter().any(|a| shows(st, a, x))
 }
 
 /// The choices of calls among `all` that together name each of `vars`: at

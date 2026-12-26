@@ -17,7 +17,7 @@ use super::super::term::{
     head, head_const, konst, lets, occurs, spine, split_last, tm, under,
 };
 use super::Equation;
-use super::fields::{Fields, projected_from};
+use super::fields::{Fields, projected_from, projection};
 use super::opening::Constructors;
 
 pub(super) type Context = Vec<(String, c::LogicalTy)>;
@@ -829,8 +829,8 @@ impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
         let is_term = is_tm(self.logic.st, t);
         let mut mentions = is_term && (self.found(t.into()) || self.starts_with_left(t.into()));
         let mut parts = vec![];
-        match is_term.then(|| projected_from(self.logic.st, t.into())) {
-            Some(Some(of)) => parts.push(of.0),
+        match is_term.then(|| projection(self.logic.st, t.into())) {
+            Some(Some(of)) => parts.extend(of.into_iter().map(|t| t.0)),
             _ => self.logic.st.children(t, &mut |part| parts.push(part)),
         }
         for part in parts {
