@@ -1655,6 +1655,18 @@ pub fn len_term(st: &mut Store, n: &Len) -> Tm {
     }
 }
 
+/// The constructor `v` of the inductive type `t`, at `t`'s arguments
+/// (`Kernel.ctorOf`).
+fn ctor_of(st: &mut Store, t: Tm, v: &str) -> Option<Tm> {
+    let (head, args) = mk::spine(st, t);
+    let View::Const { name, .. } = st.tm_view(head) else {
+        return None;
+    };
+    let name = format!("{}.{v}", st.name(name));
+    let ctor = c(st, &name, &[]);
+    Some(apps(st, ctor, args))
+}
+
 /// What a const parameter `a` replaced by the argument `n` puts for the
 /// variables of [`const_var_context`] (`Kernel.constVarTerms`).
 fn const_var_terms(st: &mut Store, width: u32, a: &str, n: &Len) -> [(String, Tm); 2] {
@@ -5959,36 +5971,44 @@ impl<'p> Kernel<'p> {
     /// The model type of a runtime type (`types.logical.model.structural`),
     /// where it is represented: an integer's is `Nat` or `Int`, any other
     /// scalar and a logical type are their own, a permission's is `()`, a
-    /// struct or enum's is the inductive type its declaration names as its model at each type
-    /// argument's snapshot type and model type. A type parameter, and an associated type of one,
-    /// stands for itself: a run-time parameter's model is not yet a
-    /// variable of its own.
+    /// struct or enum's is the model its declaration states over its type
+    /// parameters, at its type arguments. A type parameter, and an
+    /// associated type of one, stands for itself: a run-time parameter's
+    /// model is not yet a variable of its own.
     pub fn model_of_ty(&self, st: &mut Store, t: &Ty) -> Option<Tm> {
         self.model_within(st, &Within::TOP, t)
     }
 
-    /// What the model of a struct or enum takes for its type arguments:
-    /// a const one's number, and for a type its snapshot type and model
-    /// type, the snapshot type again where it has no model, as a pointer has
-    /// none. A snapshot field names
-    /// the one, any other field the other
-    /// (`types.logical.model.structural`).
-    fn model_args(&self, st: &mut Store, at: &Within<'_>, args: &[Ty]) -> Option<Vec<Tm>> {
-        let mut out = Vec::with_capacity(2 * args.len());
-        for u in args {
+    /// The structural model type `model` of a declaration at its arguments
+    /// `args`: each variable of its type parameters `params` is replaced by
+    /// the argument's, a const one's by its number, and a type's by its
+    /// snapshot type and model type, the snapshot type again where it has no
+    /// model, as a pointer has none (`types.logical.model.structural`,
+    /// `Kernel.modelAtArgs`).
+    fn model_at_args(
+        &self,
+        st: &mut Store,
+        at: &Within<'_>,
+        params: &[TyParam],
+        model: Tm,
+        args: &[Ty],
+    ) -> Option<Tm> {
+        let mut sigma = Vec::with_capacity(2 * args.len());
+        for (a, u) in params.iter().zip(args) {
             if let Ty::Const { arg } = u {
-                out.push(len_term(st, arg));
+                sigma.extend(const_var_terms(st, self.usize(), &a.name, arg));
                 continue;
             }
             let snapshot = self.shape_within(st, at, u);
             let ty = Shape::as_type(st, snapshot);
-            out.push(ty);
-            out.push(match self.model_within(st, at, u) {
+            let seen = match self.model_within(st, at, u) {
                 Some(m) => m,
                 None => snapshot.map(|_| ty)?,
-            });
+            };
+            sigma.push((a.name.clone(), ty));
+            sigma.push((model_name(&a.name), seen));
         }
-        Some(out)
+        Some(model.subst(st, &sigma))
     }
 
     fn model_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Tm> {
@@ -6034,14 +6054,13 @@ impl<'p> Kernel<'p> {
                     }
                     return Some(o.ty.subst(st, &sigma));
                 }
-                let m = declared(&self.program.structs, name)
-                    .and_then(|d| d.model.clone())
+                let (params, model) = declared(&self.program.structs, name)
+                    .and_then(|d| Some((&d.type_params, d.model?)))
                     .or_else(|| {
-                        declared(&self.program.enums, name).and_then(|d| d.model.clone())
+                        let d = declared(&self.program.enums, name)?;
+                        Some((&d.type_params, d.model?))
                     })?;
-                let parts = self.model_args(st, next, args)?;
-                let f = c(st, &m, &[]);
-                Some(apps(st, f, parts))
+                self.model_at_args(st, next, params, model, args)
             }
             Ty::Assoc { .. } if at.fuel > 0 => match self.norm_ty(st, t) {
                 Ty::Assoc {
@@ -6224,27 +6243,23 @@ impl<'p> Kernel<'p> {
                 indices,
                 evidence,
             } => {
-                let args_m = self.model_args(st, at, args)?;
-                let args_under = |st: &mut Store, k: u32| -> Vec<Tm> {
-                    let args = args_m.iter();
-                    args.map(|a| super::terms::shift(st, *a, k)).collect()
-                };
                 let walks = Walk { read: walk, at };
                 if let Some(e) = declared(&self.program.enums, name) {
-                    let m = e.model.as_ref()?;
+                    let model = self.model_at_args(st, at, &e.type_params, e.model?, args)?;
                     let mut arms = vec![];
                     for (v, us) in self.variants_at(st, walks, e, args, &evidence.0)? {
                         let under = |st: &mut Store, k: u32, u: &Ty| {
                             u.map_free(st, 0, &mut |st, i, depth| mk::bound(st, i + k + depth))
                         };
                         let k = us.len() as u32;
-                        let mut parts = args_under(st, k + 1);
+                        let mut parts = vec![];
                         for (i, u) in us.iter().enumerate() {
                             let u = under(st, k + 1, u);
                             let x = mk::bound(st, k - 1 - i as u32);
                             parts.push(self.model_at(st, walk, at, &u, x));
                         }
-                        let ctor = c(st, &format!("{m}.{v}"), &[]);
+                        let model = super::terms::shift(st, model, k + 1);
+                        let ctor = ctor_of(st, model, &v)?;
                         let mut arm = apps(st, ctor, parts);
                         for (i, u) in us.iter().enumerate().rev() {
                             let u = under(st, i as u32 + 1, u);
@@ -6253,9 +6268,7 @@ impl<'p> Kernel<'p> {
                         }
                         arms.push(arm);
                     }
-                    let head = c(st, m, &[]);
-                    let args = args_under(st, 2);
-                    let result = apps(st, head, args);
+                    let result = super::terms::shift(st, model, 2);
                     let here = super::terms::shift(st, domain, 1);
                     let motive = mk::lam(st, here, result);
                     let s = super::terms::shift_shape(st, s, 1);
@@ -6263,13 +6276,13 @@ impl<'p> Kernel<'p> {
                     mk::cases(st, s, value, motive, 1, &arms)
                 } else {
                     let d = declared(&self.program.structs, name)?;
-                    let m = d.model.as_ref()?;
+                    let model = self.model_at_args(st, at, &d.type_params, d.model?, args)?;
                     let d = &fields_bound(st, d);
                     let (es, bound) = (&evidence.0, FieldScope::Bound);
                     let fields = self.fields_at(st, walks, d, args, indices, es, bound)?;
-                    let mut parts = args_under(st, 1);
-                    parts.extend(self.field_models(st, walk, at, &fields, &d.proofs));
-                    let ctor = c(st, &format!("{m}.mk"), &[]);
+                    let parts = self.field_models(st, walk, at, &fields, &d.proofs);
+                    let model = super::terms::shift(st, model, 1);
+                    let ctor = ctor_of(st, model, "mk")?;
                     apps(st, ctor, parts)
                 }
             }

@@ -1213,10 +1213,10 @@ Far { k: Keeps, d: bool }` around that one. -/
 def heldOwnCases : List TraitCase :=
   let n := v "n"
   let keeps : StructDecl :=
-    { name := "Keeps", plain := true, proofs := ["same"], model := some "KeepsM"
+    { name := "Keeps", plain := true, proofs := ["same"], model := some (c "KeepsM")
       fields := [("n", .logical (.ty (c "Nat"))), ("same", .logical (.ty (eq (c "Nat") n n))), ("w", wrapOf u8)] }
   let far : StructDecl :=
-    { name := "Far", plain := true, model := some "FarM"
+    { name := "Far", plain := true, model := some (c "FarM")
       fields := [("k", .named "Keeps" [] [] []), ("d", .bool)] }
   let inductives := [modelInductive "KeepsM" [.constant "Nat" [], .constant "Nat" []],
     modelInductive "FarM" [.constant "KeepsM" [], .constant "Bool" []]]
@@ -1252,9 +1252,9 @@ def flipCases : List TraitCase :=
   let flipTy : Ty := .named "Flip" [] [] []
   let two : Ty := .tuple [flipTy, .bool]
   let holds : StructDecl :=
-    { name := "Holds2", plain := true, model := some "Holds2M", fields := [("p", two), ("d", .bool)] }
+    { name := "Holds2", plain := true, model := some (c "Holds2M"), fields := [("p", two), ("d", .bool)] }
   let through : StructDecl :=
-    { name := "Through", plain := true, model := some "ThroughM"
+    { name := "Through", plain := true, model := some (c "ThroughM")
       fields := [("w", .assoc "Flag" "Out" [pair] [] [flagEv pair]), ("d", .bool)] }
   let pairOf (A B : KTm) := positional "()" [.scalar A, .scalar B]
   let twoM := KTm.shapeTy (pairOf (c "PairM") boolTy)
@@ -1440,33 +1440,43 @@ def pairedDecl : StructDecl :=
   { name := "Paired", fields := [("t", .tuple [u8, .bool])], plain := true }
 def pairedTupleM : KTm := .shapeTy (positional "()" [.scalar (c "Nat"), .scalar (c "Bool")])
 
-/-- `struct Wrap<T> { v: T }` with its structural model `WrapM`, which
-takes each type argument's snapshot type and model type
-(`Kernel.modelOfTy`): `WrapM S M` holds an `M`. -/
-def wrapModelDecl : StructDecl := { wrapDecl with model := some "WrapM" }
+/-- `struct Wrap<T> { v: T }` with its structural model `WrapM`, which takes
+its argument's model type alone, as its field uses no more
+(`Kernel.modelOfTy`): `WrapM M` holds an `M`. -/
+def wrapModelDecl : StructDecl := { wrapDecl with model := some (.app (c "WrapM") (.var (modelName "T"))) }
 def wrapModelInductive : ProofKernel.Inductive :=
-  { name := "WrapM", params := 2, type := .pi (.sort 1) (.pi (.sort 1) (.sort 1))
+  { name := "WrapM", params := 1, type := .pi (.sort 1) (.sort 1)
     ctors := [{ name := "WrapM.mk"
-                type := .pi (.sort 1) (.pi (.sort 1)
-                  (.pi (.bound 0) (.app (.app (.constant "WrapM" []) (.bound 2)) (.bound 1)))) }] }
+                type := .pi (.sort 1) (.pi (.bound 0) (.app (.constant "WrapM" []) (.bound 1))) }] }
 
-/-- The model of `Wrap<u8>` is `WrapM` at `u8`'s snapshot type and its
-model `Nat`, not at two models: a model inductive of a generic runtime
-type keeps its argument's snapshot type. -/
+/-- `struct Wrap<T> { s: Snap<T>, v: T }`, whose model `SeenM S M` holds an
+`S`, its argument's snapshot type, and an `M`, its model type. -/
+def seenModelDecl : StructDecl :=
+  { wrapDecl with
+    fields := [("s", .logical (.ty (.var "T"))), ("v", .param "T")]
+    model := some (apps (c "SeenM") [.var "T", .var (modelName "T")]) }
+def seenModelInductive : ProofKernel.Inductive :=
+  { name := "SeenM", params := 2, type := .pi (.sort 1) (.pi (.sort 1) (.sort 1))
+    ctors := [{ name := "SeenM.mk"
+                type := .pi (.sort 1) (.pi (.sort 1) (.pi (.bound 1) (.pi (.bound 1)
+                  (.app (.app (.constant "SeenM" []) (.bound 3)) (.bound 2))))) }] }
+
+/-- The model of `Wrap<u8>` is `WrapM` at `u8`'s model `Nat`, the logical
+type `Wrap<Nat>`. That of a struct with a snapshot of its argument is at
+`u8`'s snapshot type too. -/
 def genericModelCases : List TraitCase :=
-  let case (M : KTm) (expect name : String) : TraitCase :=
+  let case (decl : StructDecl) (M : KTm) (expect name : String) : TraitCase :=
     let m := KTm.model (v "x") M
-    { name, structs := [wrapModelDecl], inductives := [wrapModelInductive], expect
+    { name, structs := [decl], inductives := [wrapModelInductive, seenModelInductive], expect
       body := .ret (.const (.bool true)) [.term (refl M m)]
       sig := { params := [("x", .val, wrapOf u8)], ret := .owned .bool
                gives := [("pf", .ty (eq M m m))] } }
   -- an implementation's witness at `Wrap<u8>` has that model type
-  let pick (w : KTm) (expect name : String) : TraitCase :=
-    { pickOwn w expect name (decl := wrapModelDecl) with inductives := [wrapModelInductive] }
+  let pick (decl : StructDecl) (w : KTm) (expect name : String) : TraitCase :=
+    { pickOwn w expect name (decl := decl) with inductives := [wrapModelInductive, seenModelInductive] }
   -- a pointer has no model, so `Wrap<Ptr<u8>>`'s takes its snapshot type
-  -- twice
   let pointers : TraitCase :=
-    let M := apps (c "WrapM") [c "Ptr", c "Ptr"]
+    let M := apps (c "WrapM") [c "Ptr"]
     let m := KTm.model (v "x") M
     { name := "a generic struct's model takes a pointer argument's snapshot type as its model"
       structs := [wrapModelDecl], inductives := [wrapModelInductive], expect := "ok"
@@ -1482,15 +1492,21 @@ def genericModelCases : List TraitCase :=
                ret := .owned (.ptr target)
                gives := [("pf", .ty (.pi (eq (c "Ptr") (v "x") (v "y"))
                  (eq (c "Ptr") (v "x") (v "y"))))] } }
-  [case (apps (c "WrapM") [intTy 8 false, c "Nat"]) "ok"
-     "a generic struct's model takes its argument's snapshot type and model",
+  [case wrapModelDecl (apps (c "WrapM") [c "Nat"]) "ok"
+     "a generic struct's model takes its argument's model",
+   case seenModelDecl (apps (c "SeenM") [intTy 8 false, c "Nat"]) "ok"
+     "the model of a struct with a snapshot of its argument takes the snapshot type too",
    pointers,
    two .bool "ok" "a proposition compares pointers to two types",
    two (wrapOf u8) "core.check.return" "a pointer is not one to another type",
-   pick (apps (c "WrapM.mk") [intTy 8 false, c "Nat", .nat 0]) "ok"
-     "a witness at a generic struct is a value of its model at the argument's snapshot type",
-   pick (apps (c "WrapM.mk") [c "Nat", c "Nat", .nat 0]) "core.check.trait"
-     "a witness at a generic struct is not a value of its model at the argument's model alone"]
+   pick wrapModelDecl (apps (c "WrapM.mk") [c "Nat", .nat 0]) "ok"
+     "a witness at a generic struct is a value of its model at the argument's model",
+   pick wrapModelDecl (apps (c "WrapM.mk") [intTy 8 false, intConst 0 8 false]) "core.check.trait"
+     "a witness at a generic struct is not a value of its model at the argument's snapshot type",
+   pick seenModelDecl (apps (c "SeenM.mk") [intTy 8 false, c "Nat", intConst 0 8 false, .nat 0]) "ok"
+     "a witness at a struct with a snapshot is a value of its model at the argument's snapshot type and model",
+   pick seenModelDecl (apps (c "SeenM.mk") [c "Nat", c "Nat", .nat 0, .nat 0]) "core.check.trait"
+     "a witness at a struct with a snapshot is not a value of its model at the argument's model alone"]
 
 /-- The model of a struct (or an enum's payload) with a tuple field: the
 tuple's model is the product of its components' models
@@ -1514,7 +1530,7 @@ def tupleFieldModelCases : List TraitCase :=
 value whose model type is its own type is its own model. -/
 def keptModelCases : List TraitCase :=
   let kept : StructDecl :=
-    { name := "Kept", fields := [("s", .logical (.ty (intTy 8 false)))], plain := true, model := some "KeptM" }
+    { name := "Kept", fields := [("s", .logical (.ty (intTy 8 false)))], plain := true, model := some (c "KeptM") }
   let snap : KTerm := .app (.app (.constant "PSigma" [1, 0]) (.constant "Nat" [])) (.constant (fitsName 8 false) [])
   let M := c "KeptM"
   let s := KTm.field (v "x") "s"
@@ -1636,7 +1652,7 @@ def selfFactCases : List TraitCase :=
    -- only the snapshot of a type that contains itself is its model
    { case (one "Modeled") [(c "ModeledM", .model x (c "ModeledM"), .model x (c "ModeledM"))] "core.check.join"
        "a list with a structural model"
-       [{ name := "Modeled", model := some "ModeledM", fields := [("v", u8), ("next", maybe (held (one "Modeled")))] }] with
+       [{ name := "Modeled", model := some (c "ModeledM"), fields := [("v", u8), ("next", maybe (held (one "Modeled")))] }] with
      inductives := [{ name := "ModeledM", params := 0, type := .sort 1
                       ctors := [{ name := "ModeledM.mk", type := .pi (.constant "Nat" []) (.constant "ModeledM" []) }] }] },
    same (one "BadArray") "a fact about a struct with an array of itself"
@@ -1679,7 +1695,7 @@ def flipCase (ps : List (String × Ty)) (facts : List (KTm × KTm)) (expect : St
     | .ok value, .ok type => { name := "flip_model", type, value }
     | _, _ => { name := "flip_model", type := .sort 0, value := .sort 0 }
   let flip : StructDecl :=
-    { name := "Flip", fields := [("a", .bool), ("b", .bool)], plain := true, model := some "Pair"
+    { name := "Flip", fields := [("a", .bool), ("b", .bool)], plain := true, model := some (c "Pair")
       own := if own then some { ty := M, fn := "flip_model" } else none }
   { name, structs := flip :: structs, enums, inductives := [pair], definitions := [model], expect
     sig := { params := ps.map fun (x, T) => (x, .val, T), ret := .owned .bool
@@ -1699,8 +1715,8 @@ def ownModelCases : List TraitCase :=
     -- without the own model the same term is the value's model
     [case true "core.check.join" s!"the structural model of {name} with its own model",
      case false "ok" s!"the structural model of {name} without its own model"]
-  let hold : StructDecl := { name := "Hold", fields := [("f", flip)], plain := true, model := some "HoldM" }
-  let some_ : EnumDecl := { name := "Some1", variants := [("One", [flip])], plain := true, model := some "HoldM" }
+  let hold : StructDecl := { name := "Hold", fields := [("f", flip)], plain := true, model := some (c "HoldM") }
+  let some_ : EnumDecl := { name := "Some1", variants := [("One", [flip])], plain := true, model := some (c "HoldM") }
   let holdM : ProofKernel.Inductive :=
     { name := "HoldM", params := 0, type := .sort 1
       ctors := [{ name := "HoldM.mk", type := .pi (.constant "Pair" []) (.constant "HoldM" []) }] }
