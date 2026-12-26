@@ -154,6 +154,14 @@ impl Library {
         Store::over_sealed(self.store.clone())
     }
 
+    /// The library as programs are elaborated after it.
+    pub fn base(&self) -> c::kernel::Base<'_> {
+        c::kernel::Base {
+            program: &self.program,
+            kernel: self.kernel.as_deref(),
+        }
+    }
+
     /// The library as it is stored, for its target: a container
     /// (`proverb_store::container`) filed under [`STAMP`] whose sections
     /// are the library's term store (the prelude's terms included, at their
