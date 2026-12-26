@@ -1,0 +1,5 @@
+// The origin of blocks that lie in a value: the implementation of
+// inline.prvb.
+logic fn origin() -> AllocId {
+    AllocId::named(1)
+}

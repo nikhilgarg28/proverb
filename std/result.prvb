@@ -6,7 +6,7 @@ use std::proof::Goal;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 #[attr(Lang { item: "result" })]
-#[derive(Model(derive(DecidableEq)))]
+#[derive(Literal, Model(derive(DecidableEq)))]
 pub enum Result<T: ?Discard, E: ?Discard> {
     Ok(T),
     Err(E),

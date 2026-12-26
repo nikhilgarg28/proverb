@@ -1,0 +1,18 @@
+{
+  "question": "May a proof about the address of `xs[i]` be used for `xs[i]` after `i` has changed?",
+  "spec": [
+    "core.place.ptr",
+    "asm.mem.address"
+  ],
+  "rfc": "0149",
+  "issue": "issues/asm-memory-behind-a-borrow.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(xs: &[u64])\n    needs(@(xs.len() === 4))\n{\n    let mut i: u64 = 0;\n    prove!(xs[i].ptr().addr() === xs.ptr().addr());\n    i = 1;\n    prove!(xs[i].ptr().addr() === xs.ptr().addr());\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  }
+}

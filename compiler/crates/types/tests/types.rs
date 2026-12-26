@@ -167,12 +167,14 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
     // serial and parallel runs alone misses a consistent numbering bug.
     let mut functions = 0;
     for (i, item) in resolved.world.items.iter().enumerate() {
-        // A logical constant also gets a nullary logic signature.
-        let logical_const = item.kind == proverb_resolve::ItemKind::Const
-            && checked.sigs.fns.iter().any(|f| {
-                f.logic && f.params.is_empty() && (f.file, f.node) == (item.file, item.node)
-            });
-        if item.kind == proverb_resolve::ItemKind::Fn || logical_const {
+        // A constant that is logical or has parts is a function too.
+        let constant = item.kind == proverb_resolve::ItemKind::Const
+            && checked
+                .sigs
+                .fns
+                .iter()
+                .any(|f| f.params.is_empty() && (f.file, f.node) == (item.file, item.node));
+        if item.kind == proverb_resolve::ItemKind::Fn || constant {
             functions += 1;
             let id = checked.sigs.fn_of_item[&proverb_resolve::ItemId(i as u32)];
             let f = &checked.sigs.fns[id.0 as usize];

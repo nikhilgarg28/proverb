@@ -315,12 +315,50 @@ fn check(
         return Some(p);
     }
     if let Some(goal) = prop_of(a)
+        && let Some(p) = comparison(plans, k, st, l, goal, failure)
+    {
+        return Some(p);
+    }
+    if let Some(goal) = prop_of(a)
         && let Some(known) = Measured::of(k, st, l, goal)
     {
         let p = check_aside(plans, k, st, &known.scope, &prop(known.goal), failure)?;
         return known.restore(st, p);
     }
     check_aside(plans, k, st, l, a, failure)
+}
+
+/// The comparison `goal` by reflexivity or by [`super::linear`], which prove
+/// nearly all that hold. So they come before the steps for goals of every
+/// kind, each of which reads the whole scope to find that it proves no
+/// comparison.
+fn comparison(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<Tm> {
+    let compares = match head_const(st, goal) {
+        Some("Nat.le" | "Int.le" | "Int.lt") => true,
+        Some("Eq") => eq_parts(st, goal)
+            .is_some_and(|[ty, ..]| is_const(st, ty, "Nat") || is_const(st, ty, "Int")),
+        _ => false,
+    };
+    if !compares {
+        return None;
+    }
+    if let Some(p) = reflexivity(k, st, l, goal) {
+        return Some(p);
+    }
+    match super::linear::prove_id(k, st, l, goal, plans) {
+        Ok(p) => Some(p),
+        Err(why) => {
+            *failure = Some(why);
+            None
+        }
+    }
 }
 
 /// [`check`], once the lengths of the arrays written out are known.
@@ -545,6 +583,11 @@ impl c::check::Search for ProofSearch {
             Ok(p) => return Ok(p),
             Err(why) => why,
         };
+        if !super::holes::is_written(id)
+            && let Some(p) = by_laws(self.plans(), kernel, st, &l, a)
+        {
+            return Ok(p);
+        }
         if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, &l, a)) {
             return Err(Some(Why::Note(UNREPRESENTED.into())));
         }
@@ -801,12 +844,45 @@ fn proof(
     }
     let goal = prop(goal);
     // what the search proposes is checked before it is taken
-    let p = search.solution(id, hole, k, st, l, &goal)?;
+    let p = match search.solution(id, hole, k, st, l, &goal) {
+        Ok(p) => p,
+        // a written proof and a strategy are not to be replaced
+        Err(why)
+            if super::holes::is_written(id) || matches!(st.tm_view(hole), View::App { .. }) =>
+        {
+            return Err(why);
+        }
+        Err(why) => by_laws(search.plans(), k, st, l, &goal).ok_or(why)?,
+    };
     if !has_type(k, st, l, p, &goal) {
         return Err(None);
     }
     fills.push((id, p));
     Ok(())
+}
+
+/// The search's proof of `goal` with the laws of each `==` that it or a fact
+/// in scope is about (`logic.hole.laws`). Asked only where the facts alone
+/// give no proof, so that a goal they prove costs nothing more.
+fn by_laws(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::LogicalTy,
+) -> Option<Tm> {
+    let mut laws = vec![];
+    for (x, a) in l {
+        laws.extend(super::laws::entries(k, st, x, a));
+    }
+    laws.extend(super::laws::concrete_entries(k, st, l, prop_of(goal)?));
+    if laws.is_empty() {
+        return None;
+    }
+    let named = laws.iter().map(|(x, p, _)| (x.clone(), prop(*p)));
+    let l: Vec<_> = l.iter().cloned().chain(named).collect();
+    let proof = check(plans, k, st, &l, goal, &mut None)?;
+    super::term::lets(st, proof, &laws)
 }
 
 /// The newest fact in `l` whose type converts to `a`.
@@ -3233,7 +3309,11 @@ fn derive_with(
     {
         return found;
     }
-    let found = derive_reporting(k, st, l, a, plans, &mut None);
+    let found = goal
+        .and_then(|goal| {
+            by_a_fact(st, l, goal).or_else(|| comparison(plans, k, st, l, goal, &mut None))
+        })
+        .or_else(|| derive_reporting(k, st, l, a, plans, &mut None));
     if let Some(goal) = goal {
         k.keep_found(l, goal, found);
     }
@@ -3863,6 +3943,15 @@ fn rewrite_within(
         else {
             continue;
         };
+        // The goal may hold a proof about `t`, such as the range of a length
+        // (`s[1..]` ends at `s.len()`): of `v` that would prove nothing.
+        let about = abstract_term(st, goal, t, 0)?;
+        let motive = mk::lam(st, ty, about);
+        let sort = mk::sort(st, 0);
+        let family = mk::pi(st, ty, sort);
+        if !has_type(k, st, l, motive, &prop(family)) {
+            continue;
+        }
         // Along a value that no equation in scope rewrites (a constructor
         // at type variables, a numeral), any derivation of the goal: `t`
         // leaves it and nothing rewritable enters, so a chain of rewrites
