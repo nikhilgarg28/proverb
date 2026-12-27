@@ -88,7 +88,7 @@ An optimizer may keep the address of the current thread's data over a call. A fi
 ### Memory
 
 A frame is on the fiber's block from its call to its return, and never moves. That is what lets `&mut request` be lent across a wait. An argument or a result that is too large for registers
-(`RFC 0129`: more than four words) is passed by its address and lies in the caller's frame, below the callee's.
+(more than four words, RFC 0129) is passed by its address and lies in the caller's frame, below the callee's.
 
 The first block has a fixed small size. Nothing more is taken before it is needed:
 
