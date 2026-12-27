@@ -757,6 +757,19 @@
           "CopyParameters.conflict_rejects",
           "CopyParameters.singleton"
         ]
+      },
+      {
+        "quote": "a struct or enum declared `Copy` whose fields or payloads are Copy at its arguments.",
+        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. The field substitution is shared with the kernel. Nested nominal fields may still exhaust the declaration budget.",
+        "proofs": [
+          "NominalCopy.field_copy",
+          "NominalCopy.unique",
+          "NominalCopy.declaration",
+          "NominalCopy.kernel",
+          "NominalCopy.unmarked",
+          "NominalCopy.empty",
+          "NominalCopy.union_witness"
+        ]
       }
     ]
   },
@@ -1970,6 +1983,19 @@
           "CopyParameters.checked_program",
           "CopyParameters.aggregate",
           "CopyParameters.checked_aggregate"
+        ]
+      },
+      {
+        "quote": "A struct, enum or union declared `Copy` is `Copy` for exactly the arguments at which each of its fields is.",
+        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. The field substitution is shared with the kernel. Nested nominal fields may still exhaust the declaration budget.",
+        "proofs": [
+          "NominalCopy.field_copy",
+          "NominalCopy.unique",
+          "NominalCopy.declaration",
+          "NominalCopy.kernel",
+          "NominalCopy.unmarked",
+          "NominalCopy.empty",
+          "NominalCopy.union_witness"
         ]
       }
     ]

@@ -111,7 +111,12 @@ supplies the same scope to the proofs for Copy, plain and Discard.
 or array of Copy types” for any tuple, array length and nesting depth.
 Its proof exposed the old classifier’s limit at 64 nested Boolean arrays.
 [The independent correction](https://github.com/nikhilgarg28/proverb/pull/937)
-lets the kernel and Rust traverse the finite syntax. Nominal and projection
+lets the kernel and Rust traverse the finite syntax.
+[NominalCopy](NominalCopy.lean) follows a named application's declaration
+through every field of a struct or payload of an enum or union. The full
+query has a sound and complete stage when the instantiated fields are
+aggregates of supported leaves. Field instantiation is still supplied by
+the kernel. Nested nominal and projection
 expansion remain open under CORE-21 in the [existing audit](../../../issues/consistency-audit.md#core-21-fuel-caps-in-type-traversals).
 
 ## Reading a claim

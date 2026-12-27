@@ -519,6 +519,14 @@
           "core.ctx.own.cell"
         ],
         "scope": "For any accepted Core program header, one independent derivation decides Copy for every aggregate of supported scalars, pointers and parameters. The same derivation gives positive plain and Discard decisions for that aggregate."
+      },
+      {
+        "proof": "NominalCopy.kernel",
+        "rules": [
+          "core.ctx.own.cell",
+          "types.class.copy.param"
+        ],
+        "scope": "Both rules select the same declaration and check every instantiated field or payload against the same independent derivation on supported field types. The mark is necessary even when every field passes."
       }
     ]
   }

@@ -16,6 +16,7 @@ import Reference.Validity.Formula
 import Reference.Validity.Index
 import Reference.Validity.Integer
 import Reference.Validity.Literal
+import Reference.Validity.NominalCopy
 import Reference.Validity.Obligation
 import Reference.Validity.Operands
 import Reference.Validity.Orphan
