@@ -5919,12 +5919,15 @@ def Program.implsOk (P : Program) : Chk Unit := do
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
       let head := ("Self", i.ty) :: t.params.zip i.args
+      let under := { P with scope := i.typeParams }
+      let indices := (t.indices.map Prod.fst).zip i.traitIndices
+      let terms := indices ++ typeModelTerms under (image under) head []
       let obligations := (t.paramDecls.zip i.args).flatMap fun (q, a) =>
-        q.bounds.map fun b => (a, b.subst head)
+        q.bounds.map fun b => (a, Bound.substAt b head terms)
       unless obligations.length == i.argumentEvidence.length do
         throw (err "core.check.evidence" s!"wrong number of argument witnesses for {i.trait}")
       for ((a, b), e) in obligations.zip i.argumentEvidence do
-        unless checkEvidence { P with scope := i.typeParams } e a b do
+        unless checkEvidence under e a b do
           throw (err "core.check.evidence" s!"unproved argument bound of {i.trait}")
       for N in t.assocs do
         let some value := i.assocTys.lookup N

@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1456;
+const CORPUS_SIZE: usize = 1459;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -114,6 +114,25 @@ impl super::check::Search for NewestFact {
             matches!(b, super::LogicalTy::Ty { .. }) && context.kernel.conv(st, l, b, a)
         })?;
         Some(terms::mk::var(st, x))
+    }
+}
+
+#[test]
+fn indexed_argument_bound_uses_the_actual_index_even_under_shadowing() {
+    use super::error::Rule::CheckEvidence;
+    for (case, expected) in [
+        ("c.accept", None),
+        ("d.reject", Some(CheckEvidence)),
+        ("by.reject", Some(CheckEvidence)),
+    ] {
+        let path = corpus().join(format!(
+            "trait-members-indexed-argument-bound-at-{case}.json"
+        ));
+        let mut st = super::new_store();
+        let fixture: Fixture = from_json(&mut st, read(&path));
+        let program = fixture.program.complete_after(&mut st, super::prelude());
+        let result = super::check::check_program(&mut st, &program);
+        assert_eq!(result.err().map(|e| e.rule), expected, "{case}");
     }
 }
 

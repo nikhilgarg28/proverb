@@ -5790,10 +5790,16 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         let under = k.scoped(i.type_params.clone());
         let mut types = vec![("Self".to_owned(), i.ty.clone())];
         types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
+        // Substitute the trait's indices together with its type variables.
+        // An implementation index may shadow a name in the trait.
+        let mut terms = super::kernel::index_names(&t.indices, &i.trait_indices);
+        if !i.argument_evidence.is_empty() {
+            terms.extend(under.type_model_terms(st, &types, &[]));
+        }
         let mut proofs = i.argument_evidence.iter();
         for (param, arg) in t.param_decls.iter().zip(&i.args) {
             for bound in &param.bounds {
-                let goal = bound.subst(&types);
+                let goal = bound.subst_all(st, &types, &terms);
                 need!(proofs.next().is_some_and(|e| under.impls().check_evidence(st,e,arg,&goal)),
                     Rule::CheckEvidence, "the argument {} of {} does not meet {}", param.name,i.r#trait,goal.r#trait);
             }

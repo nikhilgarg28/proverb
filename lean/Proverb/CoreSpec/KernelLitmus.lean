@@ -592,6 +592,21 @@ def indexCases : List TraitCase :=
   let generic (bound : List KTm) : Sig :=
     { typeParams := [{ name := "T", bounds := [{ trait := "Tagged", indices := bound }] }]
       generic := [("b", .ty (c "Nat"))], params := [("x", .shr, .param "T")], ret := .owned .bool }
+  -- The trait names its index by. A different implementation index
+  -- with that name must not capture it in the bound on P.
+  let uses : TraitDecl :=
+    { name := "Uses", interface := .lam (.sort 1) (.lam (.sort 1) boolTy)
+      indices := [("by", .ty (c "Nat"))], params := ["P"]
+      paramDecls := [{ name := "P", bounds := [{ trait := "Tagged", indices := [v "by"] }] }] }
+  let indexed (n : String) : TraitCase :=
+    let good := n == "c"
+    let u : Impl :=
+      { name := "uses_bool", ty := .bool, trait := "Uses", witness := star
+        indices := (if good then ["c"] else ["c", n]).map fun x => (x, .ty (c "Nat"))
+        traitIndices := [v "c"], args := [ownedOf (v n)], argumentEvidence := [tagEv (ownedOf (v n))] }
+    { case_ s!"indexed argument bound at {n}" { params := [], ret := .owned .bool } (retBool true)
+        (if good then "ok" else "core.check.evidence") [taggedImpl, u] with traits := [taggedTrait, uses] }
+  [indexed "c", indexed "by", indexed "d"] ++
   [ case_ "a member called at the indices its implementation's head fixes" concrete
       (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "ok",
     case_ "a member called at a trait index its implementation's head does not agree with" concrete
