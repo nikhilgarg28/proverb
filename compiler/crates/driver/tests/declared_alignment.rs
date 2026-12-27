@@ -209,10 +209,12 @@ fn offsets_include_padding_and_require_a_visible_stored_field() {
 struct Row { flag: u8, count: u32, last: u8 }
 #[repr(transparent)]
 struct Key<T> { data: T }
+logic fn start<T>() -> @(offset_of!(Key<T>, data) === 0) { _ }
+fn first<T>() -> usize { offset_of!(Key<T>, data) }
 logic fn offsets() -> @(offset_of!(Row, count) === 4 && offset_of!(Row, last) === 8) { _ }
 fn main() -> u32 {
     if offset_of!(Row, count) != 4 || offset_of!(Row, last) != 8 { return 1; }
-    if offset_of!(Key<u64>, data) != 0 { return 2; }
+    if offset_of!(Key<u64>, data) != 0 || first<u32>() != 0 { return 2; }
     42
 }
 "#,

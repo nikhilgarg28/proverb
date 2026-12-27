@@ -351,3 +351,10 @@ Planned at the owner's request, after RFC 0111 was accepted.
   and `Prim.fromLeBytes` at any whole-byte width and either signedness.
   The examples decode the same four bytes as 1 and 16777216 on opposite
   byte orders. Exposing the law in the source language remains open.
+- The driver now accepts a generic first field at offset zero. Rechecked
+  10,000 layouts on each target after that change. The three new source
+  programs for layouts, offsets, and sparse tags each returned 42 in
+  all 12 combinations of C, Cranelift or LLVM, shared or specialized
+  code, with and without optimization. The driver also accepted the
+  in-bounds snapshot reads and rejected index 2 into a two-element
+  snapshot with P0312. The tag diagnostic is boxed to satisfy Clippy.
