@@ -5996,6 +5996,10 @@ partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) 
   | none =>
     if ["lend", "lend_mut", "acquire", "release"].contains name then
       unsupported "universal place-method signatures are not represented"
+    else if (← shallow rt) matches .array .. | .slice _ | .str then
+      unknownArgs n
+      report "P0203" ((f.child n "Ident").getD n)
+      return .error
     -- a receiver whose type is not found yet: what it is will not be known
     if let .var _ := ← shallow rt then let _ ← unify rt .unknown
     unknownArgs n

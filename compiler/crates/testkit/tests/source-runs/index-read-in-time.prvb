@@ -71,7 +71,7 @@ fn apart() -> u32 {
 fn main() -> u32 needs(Heap, Abort) {
     let mut b: Box<[u32; 2], Malloc> = Box::new([3u32, 1]).or_abort();
     let four = boxed(&mut b);
-    b.into_inner();
+    let _ = b.into_inner();
     let mut i = 0usize;
     if written_by_an_index() != 2 {
         1
