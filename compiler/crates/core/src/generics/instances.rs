@@ -1721,8 +1721,8 @@ impl<'p> Follow<'p> {
         self.class(t, scope, fuel, Class::Copy)
     }
 
-    fn class(&mut self, t: Id, scope: Scope, fuel: u32, class: Class) -> bool {
-        let Some(fuel) = fuel.checked_sub(1) else {
+    fn class(&mut self, t: Id, scope: Scope, budget: u32, class: Class) -> bool {
+        let Some(fuel) = budget.checked_sub(1) else {
             return false;
         };
         let n = self.kept.types.node(t);
@@ -1735,9 +1735,9 @@ impl<'p> Follow<'p> {
             },
             Head::Ptr | Head::Fn(_) => true,
             Head::Slice => class == Class::Discard,
-            Head::Array => self.class(parts[0], scope, fuel, class),
+            Head::Array => self.class(parts[0], scope, budget, class),
             Head::Const(_) => true,
-            Head::Tuple => parts.iter().all(|&t| self.class(t, scope, fuel, class)),
+            Head::Tuple => parts.iter().all(|&t| self.class(t, scope, budget, class)),
             Head::Any(form) => {
                 let count = self.kept.forms[&form].0.len();
                 let hidden: Vec<Id> = (0..count)
