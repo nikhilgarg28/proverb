@@ -2302,7 +2302,7 @@ pub(crate) fn snap_reduce<S: ty::Store>(
 
 /// The fields that count toward a transparent representation. Look up
 /// declarations after collection so forward references work too.
-fn repr_bytes(sigs: &Sigs, t: Ty, seen: &mut Vec<ItemId>) -> bool {
+fn repr_bytes(sigs: &Sigs, t: Ty, seen: &mut FastMap<ItemId, bool>) -> bool {
     let types = &sigs.interner;
     match types.global_kind(t) {
         Kind::Tuple(parts) => types
@@ -2319,10 +2319,13 @@ fn repr_bytes(sigs: &Sigs, t: Ty, seen: &mut Vec<ItemId>) -> bool {
             if adt.logical || adt.phantom {
                 return false;
             }
-            if seen.contains(&id) {
-                return true;
+            // A diamond of empty records should take time proportional
+            // to the declarations it visits. Treat an unfinished entry
+            // conservatively until the recursive-type check rejects it.
+            if let Some(&bytes) = seen.get(&id) {
+                return bytes;
             }
-            seen.push(id);
+            seen.insert(id, true);
             let bytes = match adt.kind {
                 AdtKind::Enum => true,
                 AdtKind::Struct => adt
@@ -2335,9 +2338,10 @@ fn repr_bytes(sigs: &Sigs, t: Ty, seen: &mut Vec<ItemId>) -> bool {
                     .flat_map(|v| &v.payload)
                     .any(|&t| repr_bytes(sigs, t, seen)),
             };
-            seen.pop();
+            seen.insert(id, bytes);
             bytes
         }
+        Kind::Never => false,
         _ => !logical_value(sigs, t),
     }
 }
@@ -2367,7 +2371,7 @@ fn check_representation(sigs: &Sigs, adt: &AdtSig) -> Option<(FileId, Diagnostic
             && let Some(v) = adt.variants.iter().find(|v| {
                 v.payload
                     .iter()
-                    .any(|&t| repr_bytes(sigs, t, &mut Vec::new()))
+                    .any(|&t| repr_bytes(sigs, t, &mut FastMap::default()))
             })
         {
             return Some((
@@ -2387,7 +2391,7 @@ fn check_representation(sigs: &Sigs, adt: &AdtSig) -> Option<(FileId, Diagnostic
             return None;
         }
     } else if transparent {
-        let mut seen = Vec::new();
+        let mut seen = FastMap::default();
         let mut fields = adt
             .fields
             .iter()

@@ -138,6 +138,8 @@ pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
 pub const REPR: Code = proverb_syntax::codes::REPR;
 /// A duplicate, out-of-range or misplaced variant tag (`layout.repr.tag`).
 pub const VARIANT_TAG: Code = Code(298);
+/// An offset requires a visible field of a fixed layout.
+pub const OFFSET: Code = Code(329);
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
@@ -231,6 +233,7 @@ pub const ALL: &[Code] = &[
     CONST_ARGUMENT_IN_HEAD,
     REPR,
     VARIANT_TAG,
+    OFFSET,
     WITNESS_ESCAPES,
     PROOF_PARTS,
 ];

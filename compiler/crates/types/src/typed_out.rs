@@ -4847,6 +4847,24 @@ impl<'a> Emit<'a> {
         self.expr_inner(n)
     }
 
+    fn field_offset(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let Some(t) = n.children().find(|c| crate::items::is_type_node(c.kind())) else {
+            return unsupported(n, "an offset without a type");
+        };
+        let Some(field) = n
+            .children()
+            .skip_while(|c| c.kind() != K::Comma)
+            .find(|c| matches!(c.kind(), K::Ident | K::Int))
+        else {
+            return unsupported(n, "an offset without a field");
+        };
+        let record = self.expr_ty(t)?;
+        Ok(t::ExprKind::Lit(t::Lit::Offset {
+            record,
+            field: field.text(self.text).to_string(),
+        }))
+    }
+
     fn expr_inner(&mut self, n: Node<'a>) -> R<t::Expr> {
         let kind = match n.kind() {
             K::ParenExpr => {
@@ -4941,6 +4959,7 @@ impl<'a> Emit<'a> {
                 self.branches_pass_on(n.index(), &kind);
                 kind
             }
+            K::OffsetExpr => self.field_offset(n)?,
             K::MatchesExpr => self.matches_form(n)?,
             K::FieldExpr => {
                 let (base, field) = self.field_step(n)?;

@@ -347,6 +347,7 @@ kinds! {
         AssumeExpr,
         DecideExpr,
         ClassicalExpr,
+        OffsetExpr,
         // `names!(f, ..)`: what a strategy may use
         NamesExpr,
         ModelExpr,

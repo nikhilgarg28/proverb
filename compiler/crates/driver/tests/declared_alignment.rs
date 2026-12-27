@@ -200,3 +200,33 @@ fn main() -> u32 {
 "#,
     );
 }
+
+#[test]
+fn offsets_include_padding_and_require_a_visible_stored_field() {
+    runs(
+        r#"
+#[repr(C)]
+struct Row { flag: u8, count: u32, last: u8 }
+#[repr(transparent)]
+struct Key<T> { data: T }
+logic fn offsets() -> @(offset_of!(Row, count) === 4 && offset_of!(Row, last) === 8) { _ }
+fn main() -> u32 {
+    if offset_of!(Row, count) != 4 || offset_of!(Row, last) != 8 { return 1; }
+    if offset_of!(Key<u64>, data) != 0 { return 2; }
+    42
+}
+"#,
+    );
+    refused(
+        include_str!("../../../../litmus/layout-repr/c-offset-is-padded.reject.prvb"),
+        "P0312",
+        "cannot prove",
+    );
+    for source in [
+        include_str!("../../../../litmus/layout-repr/offset-of-a-proof.reject.prvb"),
+        include_str!("../../../../litmus/layout-repr/offset-without-repr.reject.prvb"),
+        "#[repr(align(8))] struct Row { x: u32 } fn f() -> usize { offset_of!(Row, x) }",
+    ] {
+        refused(source, "P0329", "no known offset");
+    }
+}

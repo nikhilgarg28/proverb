@@ -251,6 +251,7 @@ parentheses:
 | `matches!` | an expression, a pattern and an optional `if` guard |
 | `assume!` | one proposition, or `_` |
 | `cfg!` | one configuration predicate |
+| `offset_of!` | a type, a comma, and the name or number of a field |
 | `abort!` | none |
 | `debug!` | one formatting literal |
 | `assert!` | a condition, then optionally a message |
@@ -573,6 +574,7 @@ fn reasoning() {
     classical!(false);
     assert!(a);
     assert_eq!(x, y);
+    let offset = offset_of!(Packet, values);
     let state = (snap!(x), model!(x), final!(x), held!(x), cfg!(test));
 }
 ```

@@ -25,8 +25,8 @@ backends use against the model (issues/witness-table-dictionaries.md, W4).
 - A struct declared with an alignment (`layout.repr.align`) that its fields
   do not reach is aligned to it, and its size is rounded up to a multiple of
   it. One without bytes is not.
-- An enum is a `u32` tag at 0. When some variant has a payload, the
-  payloads share the space after the tag, starting at 4 rounded up to the
+- An enum stores its declared tag, or a `u32`, at 0. When some variant has a payload, the
+  payloads share the space after the tag, starting at its size rounded up to the
   largest payload alignment, and the size is rounded up to the enum's
   alignment.
 - An enum of two variants, one with nothing at run time and the other with

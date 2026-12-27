@@ -852,6 +852,7 @@ impl<'a> Emit<'a> {
                 }
                 return Ok(e);
             }
+            K::OffsetExpr => self.field_offset(n)?,
             K::MatchesExpr => self.matches_form(n)?,
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
             K::DecideExpr => match n.children().find(|c| !c.is_token()) {

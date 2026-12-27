@@ -7685,6 +7685,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::IfExpr => self.if_expr(n, exp, result),
             K::LetExpr => self.let_link(n, exp),
             K::MatchExpr => self.match_expr(n, exp, result),
+            K::OffsetExpr => self.field_offset(n),
             K::MatchesExpr => {
                 let t = self.matches_form(n);
                 self.expect(n, t, exp);
@@ -12842,6 +12843,61 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let d = self.point(d, adt.file, f.span, label);
         self.report(d);
+    }
+
+    fn field_offset(&mut self, n: Node<'r>) -> Ty {
+        let Some(t) = n.children().find(|c| crate::items::is_type_node(c.kind())) else {
+            return self.error_ty();
+        };
+        let Some(name) = n
+            .children()
+            .skip_while(|c| c.kind() != K::Comma)
+            .find(|c| matches!(c.kind(), K::Ident | K::Int))
+        else {
+            return self.error_ty();
+        };
+        let ty = self.lower(t);
+        self.exprs.push((t.index(), ty));
+        let field = name.text(self.text);
+        let reason = match self.kind(ty) {
+            Kind::Adt(id, _) if self.cx.sigs.adts[&id].kind == AdtKind::Struct => {
+                let adt = &self.cx.sigs.adts[&id];
+                if !adt.foreign && adt.fixed_repr.is_none() {
+                    Some("the struct does not have a fixed layout")
+                } else if let Some(i) = adt.fields.iter().position(|f| f.name == field) {
+                    let reader = &self.cx.reader;
+                    let part = &adt.fields[i];
+                    if !self.field_visible(adt, i)
+                        || (reader.in_spec_signature(self.file, name.span())
+                            && reader.listed_in_spec(id, field) == Some(false))
+                    {
+                        Some("the field is not visible here")
+                    } else if part.logical
+                        || !crate::repr_bytes(self.cx.sigs, part.ty, &mut FastMap::default())
+                    {
+                        Some("the field has no bytes")
+                    } else {
+                        None
+                    }
+                } else {
+                    Some("the struct has no such field")
+                }
+            }
+            Kind::Error => return self.error_ty(),
+            _ => Some("a field offset needs a struct type"),
+        };
+        if let Some(reason) = reason {
+            self.report(
+                Diagnostic::new(
+                    codes::OFFSET,
+                    format!("`{field}` has no known offset"),
+                    n.span(),
+                    reason,
+                )
+                .help("choose a visible field with bytes in a struct with a fixed layout"),
+            );
+        }
+        self.mk(Kind::Int(IntTy::Usize))
     }
 
     fn field(&mut self, n: Node<'r>) -> Ty {

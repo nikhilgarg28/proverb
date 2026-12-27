@@ -2525,6 +2525,23 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     expect n t exp
     return t
   | "MatchExpr" => matchExpr n exp res
+  | "OffsetExpr" =>
+    let w := (← read).w
+    let sc ← scope
+    let ok := Id.run do
+      let some written := parts[0]? | return false
+      let .adt key _ := readTy w sc written | return false
+      let some a := w.adts[key]? | return false
+      if a.kind != "StructItem" then return false
+      let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+      if (w.files[si]!.src.fixedRepr decl).isNone && !(w.files[a.file]!.src.has a.node "Extern") then return false
+      let some tok := (f.children n).findRev? (fun t => f.kind t == "Ident" || f.kind t == "Int") | return false
+      let some field := a.fields.find? (·.name == f.text tok) | return false
+      return visibleFrom w field.vis a.file sc.file && !field.logical &&
+        field.ty != .proof && field.ty != .tuple [] && !(field.ty matches .array _ (.number 0))
+    if !ok then report "P0329" n
+    expect n (.int "usize") exp
+    return .int "usize"
   | "MatchesExpr" => matchesForm n exp
   | "RefExpr" =>
     if res && (← read).sig.retMode != .val then

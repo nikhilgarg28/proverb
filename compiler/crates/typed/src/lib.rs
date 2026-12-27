@@ -612,6 +612,12 @@ impl Expr {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Lit {
+    /// A layout constant. Keep the original type, since its snapshot need
+    /// not occupy the same bytes.
+    Offset {
+        record: TyId,
+        field: String,
+    },
     /// Decimal digits, so a literal of any width round-trips.
     Int(String),
     Float(String),

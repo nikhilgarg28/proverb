@@ -71,6 +71,60 @@ pub fn layout_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
     Some(Rule(walk.d.width()).term(layout))
 }
 
+/// The offset of a field when the layout is closed (`layout.offset`).
+/// The caller has checked the field's visibility and the declaration's
+/// representation. An oversized record has the empty layout in a proof.
+pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Option<Tm> {
+    let mut walk = Walk {
+        d,
+        found: Default::default(),
+    };
+    let t = walk.d.normal(t.clone());
+    let Ty::Named {
+        name,
+        args,
+        evidence,
+        ..
+    } = &t
+    else {
+        return None;
+    };
+    let decl = walk.d.r#struct(name)?;
+    let whole = of(&mut walk, DEPTH, t.clone())?;
+    let types: Vec<_> = decl
+        .type_params
+        .iter()
+        .map(|p| p.name.clone())
+        .zip(args.iter().cloned())
+        .collect();
+    let rule = Rule(walk.d.width());
+    let mut placed = Parts::NONE;
+    for (name, ty) in &decl.fields {
+        if matches!(ty, Ty::Logical { .. }) {
+            continue;
+        }
+        let ty = walk.d.part(&decl.type_params, &types, &evidence.0, ty);
+        let next = of(&mut walk, DEPTH - 1, ty)?;
+        if name == field {
+            if matches!(whole, Layout::Known { count: 0, .. }) {
+                return Some(nat(0));
+            }
+            let Parts::Known { bytes, .. } = placed else {
+                return None;
+            };
+            if bytes == 0 {
+                return Some(nat(0));
+            }
+            let Layout::Known { log, .. } = next else {
+                return None;
+            };
+            return Some(nat(units(bytes, log) << log));
+        }
+        placed = rule.field(placed, next);
+    }
+    None
+}
+
 /// A layout, `count * 2^log` bytes aligned to `2^log`, or a term for one.
 /// `pointer` says that a value is one pointer and nothing else: an enum of
 /// it or nothing stores no tag.

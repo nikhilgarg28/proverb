@@ -2498,6 +2498,15 @@ impl Env {
     /// The layout of the run-time type `t` (`mach.value`), that of each type
     /// parameter given by `open`; none where a part's is not known.
     fn layout(&self, t: &c::Ty, open: &dyn Fn(&str) -> Option<c::TmTree>) -> Option<c::TmTree> {
+        self.layout_query(t, open, None)
+    }
+
+    fn layout_query(
+        &self,
+        t: &c::Ty,
+        open: &dyn Fn(&str) -> Option<c::TmTree>,
+        field: Option<&str>,
+    ) -> Option<c::TmTree> {
         struct Declarations<'a> {
             env: &'a Env,
             open: &'a dyn Fn(&str) -> Option<c::TmTree>,
@@ -2538,7 +2547,11 @@ impl Env {
                 }
             }
         }
-        c::layout::layout_of(&mut Declarations { env: self, open }, t)
+        let mut decls = Declarations { env: self, open };
+        match field {
+            Some(f) => c::layout::offset_of(&mut decls, t, f),
+            None => c::layout::layout_of(&mut decls, t),
+        }
     }
 
     /// A value of the type exists only in checking.
@@ -7694,6 +7707,14 @@ impl Types<'_> {
 
     fn literal(&self, st: &mut Store, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
         Ok(match lit {
+            t::Lit::Offset { record, field } => {
+                let t = self.ty(st, e.node, *record)?;
+                let Some(c::TmTree::Nat { n }) = self.env.layout_query(&t, &|_| None, Some(field))
+                else {
+                    return unsupported(e.node, "a field offset that depends on a type parameter");
+                };
+                return self.literal(st, e, &t::Lit::Int(n));
+            }
             t::Lit::Int(digits) => {
                 let c::Ty::Int {
                     width,
