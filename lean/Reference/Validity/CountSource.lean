@@ -295,10 +295,10 @@ theorem literal_report (seen : List Nat) (gs : List (Nat × List Ty))
 /-- An independently evaluated closed array length at any written receiver
 or trait-argument root reaches the declaration's actual diagnostic. -/
 -- spec: types.arg.const gen.impl.const const.eval
-theorem rejected (w : World) (fi impl pos n e c v : Nat) (sites : List Nat)
+theorem rejected (w : World) (fi impl pos n e c v : Nat) (sites : List (GKind × Nat))
     (top : (fi, impl) ∈ topLevelSites w) (decl : w.files[fi]!.src.kind impl = "ImplItem")
     (normal : w.completions.contains (fi, impl) = false)
-    (head : (pos, sites) ∈ writtenConstSites w fi impl) (root : n ∈ sites)
+    (head : (pos, sites) ∈ writtenConstSites w fi impl) (root : (GKind.type, n) ∈ sites)
     (tag : w.files[fi]!.src.kind n = "ArrayType") (elem : (w.files[fi]!.src.nodes n)[0]? = some e)
     (len : (w.files[fi]!.src.nodes n)[1]? = some c) (inside : n < e ∧ e < w.files[fi]!.src.elems.size)
     (closed : ∀ i, ¬ Selected w {file := fi, generics := genericsOf w fi impl, selfTy := none} c i)
@@ -307,40 +307,52 @@ theorem rejected (w : World) (fi impl pos n e c v : Nat) (sites : List Nat)
   have fixed := array_literal w sc n e c v [] tag elem len inside closed value
   apply (ConstHead.reported w fi pos).mpr
   refine ⟨impl, top, decl, normal, ?_⟩
-  apply literal_report [] _ (ts := (sites.map fun t => readTy w sc t).flatMap (constArguments w)) (v := v)
+  apply literal_report [] _ (ts := (sites.map (resolveHeadSite w sc)).flatMap (headFieldValues w)) (v := v)
   · unfold writtenConstGroups writtenConstRoots
     exact List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨(pos, sites), head, rfl⟩, rfl⟩
-  · exact List.mem_flatMap.mpr ⟨_, List.mem_map.mpr ⟨n, root, rfl⟩, fixed⟩
+  · exact List.mem_flatMap.mpr ⟨_, List.mem_map.mpr ⟨(.type,n), root, rfl⟩, fixed⟩
 
 /-- The actual diagnostics table retains the precise count position and
 distinguishes an unsupported length from a rejection with a source code. -/
 -- spec: gen.impl.const types.arg.const const.eval
 theorem problems (w : World) (fi impl count : Nat) (code : Option String) :
-    (count,code) ∈ headCountProblems w fi impl ↔ count ∈ headCountSites w fi impl ∧
-      readCount w {file := fi, generics := genericsOf w fi impl, selfTy := none} count = .error code := by
+    (count,code) ∈ headCountProblems w fi impl ↔ (count ∈ headCountSites w fi impl ∧
+      readCount w {file := fi, generics := genericsOf w fi impl, selfTy := none} count = .error code) ∨
+      (code = none ∧ (.other, count) ∈ (writtenConstSites w fi impl).flatMap Prod.snd) := by
   unfold headCountProblems
-  rw [List.mem_filterMap]
-  constructor
-  · rintro ⟨site, member, keeps⟩
-    split at keeps <;> cases keeps
-    exact ⟨member, by assumption⟩
-  · rintro ⟨member, err⟩
-    exact ⟨count, member, by simp [err]⟩
+  rw [List.mem_append]
+  apply or_congr
+  · rw [List.mem_filterMap]
+    constructor
+    · rintro ⟨site, member, keeps⟩
+      split at keeps <;> cases keeps
+      exact ⟨member, by assumption⟩
+    · rintro ⟨member, err⟩
+      exact ⟨count, member, by simp [err]⟩
+
+  · rw [List.mem_filterMap]
+    constructor
+    · rintro ⟨⟨k, n⟩, member, keep⟩
+      cases k <;> cases keep
+      exact ⟨rfl, member⟩
+    · rintro ⟨rfl, member⟩
+      exact ⟨(.other,count), member, rfl⟩
 
 /-- A written array length yielding a source error reaches the type
 stage even when its containing impl introduces no methods. -/
 -- spec: gen.impl.const types.arg.const const.eval
 theorem invalid_length (w : World) (fi impl root n c : Nat) (code : String)
-    (site : root ∈ (writtenConstSites w fi impl).flatMap Prod.snd)
+    (site : (.type, root) ∈ (writtenConstSites w fi impl).flatMap Prod.snd)
     (inside : root ≤ n ∧ n < w.files[fi]!.src.elems[root]!.next)
     (tag : w.files[fi]!.src.kind n = "ArrayType") (len : (w.files[fi]!.src.nodes n)[1]? = some c)
     (closed : ∀ i, ¬ Selected w {file := fi, generics := genericsOf w fi impl, selfTy := none} c i)
     (err : CountEval.Evaluation w fi c [] (.error (some code))) :
     (c, some code) ∈ headCountProblems w fi impl := by
   apply (problems w fi impl c (some code)).mpr
+  left
   constructor
   · apply List.mem_flatMap.mpr
-    refine ⟨root, site, List.mem_flatMap.mpr ⟨n-root, List.mem_range.mpr (by omega), ?_⟩⟩
+    refine ⟨(.type,root), site, List.mem_flatMap.mpr ⟨n-root, List.mem_range.mpr (by omega), ?_⟩⟩
     have same : root + (n - root) = n := by omega
     simp [same, writtenCounts, tag, len]
   · let sc : TyScope := {file := fi, generics := genericsOf w fi impl, selfTy := none}
@@ -351,5 +363,45 @@ theorem invalid_length (w : World) (fi impl root n c : Nat) (code : String)
     change readCount w sc c = _
     have diagnostic := (CountEval.diagnostic w fi c [] code).mpr err
     simp [readCount, absent, sc, diagnostic] at *
+
+/-- A direct const slot comes from the same numbered parameter of the
+resolved trait and written argument. Ordinary and logical slots cannot
+be mistaken for it. -/
+-- spec: gen.impl.const types.arg.const
+theorem trait_slot (w : World) (fi head node : Nat) (key : String)
+    (resolved : (segments w.files[fi]!.src head).1.back?.bind (w.files[fi]!.names[·]?) = some (.item key)) :
+    (.const,node) ∈ traitHeadSlots w fi head ↔ ∃ (i : Nat) (g : Generic),
+      (argNodes w.files[fi]!.src (segments w.files[fi]!.src head).2)[i]? = some node ∧
+      (traitGenerics w key)[i]? = some g ∧ g.kind = .const := by
+  unfold traitHeadSlots
+  simp only [resolved, List.mem_filterMap, Prod.exists, List.mk_mem_zipIdx_iff_getElem?, Array.getElem?_toList]
+  constructor
+  · rintro ⟨x, i, written, keep⟩
+    cases decl : (traitGenerics w key)[i]? with
+    | none => simp [decl] at keep
+    | some g =>
+      cases kind : g.kind <;> simp [decl,kind] at keep
+      subst x
+      exact ⟨i,g,written,decl,kind⟩
+  · rintro ⟨i,g,written,decl,kind⟩
+    exact ⟨node,i,written,by simp [decl,kind]⟩
+
+/-- A closed numeral directly supplied to a const parameter of a trait
+is rejected at the trait head, independently of the receiver. -/
+-- spec: gen.impl.const types.arg.const const.eval
+theorem rejected_trait_argument (w : World) (fi impl pos c v : Nat) (sites : List (GKind × Nat))
+    (top : (fi, impl) ∈ topLevelSites w) (decl : w.files[fi]!.src.kind impl = "ImplItem")
+    (normal : w.completions.contains (fi, impl) = false)
+    (head : (pos,sites) ∈ writtenConstSites w fi impl) (slot : (.const,c) ∈ sites)
+    (closed : ∀ i, ¬ Selected w {file := fi, generics := genericsOf w fi impl, selfTy := none} c i)
+    (value : CountEval.Evaluation w fi c [] (.ok v)) : (fi,pos) ∈ (constHeadErrors w).toList := by
+  let sc : TyScope := {file := fi, generics := genericsOf w fi impl, selfTy := none}
+  have count := (evaluated w sc c v).mpr ⟨closed,value⟩
+  apply (ConstHead.reported w fi pos).mpr
+  refine ⟨impl, top, decl, normal, ?_⟩
+  apply literal_report [] _ (ts := (sites.map (resolveHeadSite w sc)).flatMap (headFieldValues w)) (v := v)
+  · exact List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨(pos,sites), head, rfl⟩, rfl⟩
+  · apply List.mem_flatMap.mpr
+    exact ⟨_, List.mem_map.mpr ⟨(.const,c),slot,rfl⟩, by simp [resolveHeadSite, headFieldValues, constArg, count]⟩
 
 end Reference.Validity.CountSource

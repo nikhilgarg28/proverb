@@ -232,7 +232,11 @@ check. Two fresh lengths produce the same array coherence pattern. The
 its resolver token and scope index. The [unsigned evaluator](CountEval.lean)
 agrees in both directions with finite arithmetic derivations, including its
 diagnostic codes. A closed expression at a written array root that evaluates
-to a number reaches the implementation's diagnostic location. The remaining
+to a number reaches the implementation's diagnostic location. This also
+holds for a direct const argument of a trait. Its slot is determined by
+the resolved trait declaration, even when ordinary type arguments occur
+on either side. The type stage preserves formation errors such as P0294
+when a length computes with a generic. The remaining
 formation cases include nominal const arguments, type aliases and associated
 constants. Core agreement and member selection remain open.
 The earlier [array chapter](../../../spec/array.md#const-lengths-in-implementation-heads)

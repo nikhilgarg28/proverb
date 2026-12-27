@@ -934,6 +934,15 @@
           "gen.impl.const"
         ],
         "scope": "A source evaluation error in a written array length survives the construction of its enclosing implementation head, including unused declarations."
+      },
+      {
+        "proof": "CountSource.rejected_trait_argument",
+        "rules": [
+          "gen.impl.const",
+          "types.arg.const",
+          "const.eval"
+        ],
+        "scope": "A closed expression yielding a numeral at a direct trait const argument produces the head diagnostic even when the receiver contains no const argument."
       }
     ]
   }

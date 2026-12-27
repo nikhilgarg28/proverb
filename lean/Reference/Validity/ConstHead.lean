@@ -9,9 +9,7 @@ open Reference.Types
 /-- A declaration either expects a const at a position or contains a
 type whose own written arguments must be examined. -/
 -- spec: gen.impl.const
-inductive Field where
-  | count (value : Ty)
-  | nested (type : Ty)
+abbrev Field := ConstField
 
 -- spec: gen.impl.const
 def fields (w : World) : Ty → List Field
@@ -35,9 +33,7 @@ inductive Emits (w : World) : List Field → List Ty → Prop where
   | nested : Emits w (fields w t) xs → Emits w rest ys → Emits w (.nested t :: rest) (xs ++ ys)
 
 -- spec: gen.impl.const
-def readField (w : World) : Field → List Ty
-  | .count n => [n]
-  | .nested t => constArguments w t
+abbrev readField := headFieldValues
 
 -- spec: gen.impl.const
 theorem layer (w : World) (t : Ty) : constArguments w t = (fields w t).flatMap (readField w) := by
@@ -50,19 +46,19 @@ theorem layer (w : World) (t : Ty) : constArguments w t = (fields w t).flatMap (
     rcases slot with ⟨t, i⟩
     dsimp only [Function.comp_apply]
     split <;> rfl
-  all_goals simp [fields, List.flatMap_map, readField]
+  all_goals simp [fields, List.flatMap_map, readField, headFieldValues]
 
 -- spec: gen.impl.const
 theorem sound (w : World) (fs : List Field) (xs : List Ty) (derivation : Emits w fs xs) :
     fs.flatMap (readField w) = xs := by
   induction derivation with
   | empty => rfl
-  | count _ ih => simp [readField, ih]
-  | nested _ _ inside tail => simp only [List.flatMap_cons, readField, layer w _, inside, tail]
+  | count _ ih => simp [readField, headFieldValues, ih]
+  | nested _ _ inside tail => simp only [List.flatMap_cons, readField, headFieldValues, layer w _, inside, tail]
 
 -- spec: gen.impl.const
 private theorem collect (w : World) (fs : List Field)
-    (children : ∀ s, Field.nested s ∈ fs → Emits w (fields w s) (constArguments w s)) :
+    (children : ∀ s, ConstField.nested s ∈ fs → Emits w (fields w s) (constArguments w s)) :
     Emits w fs (fs.flatMap (readField w)) := by
   induction fs with
   | nil => exact .empty
@@ -237,7 +233,7 @@ theorem declaration (w : World) (fi n : Nat) (args : List Argument)
 any occurrence has been classified as a const or type. -/
 -- spec: gen.impl.const
 def roots (w : World) (fi n : Nat) : List Field :=
-  ((writtenConstRoots w fi n).flatMap Prod.snd).map .nested
+  (writtenConstRoots w fi n).flatMap Prod.snd
 
 -- spec: gen.impl.const
 theorem root_inputs (w : World) (fi n : Nat) :

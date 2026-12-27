@@ -293,22 +293,52 @@ def constGroupErrors (seen : List Nat) : List (Nat × List Ty) → List Nat
     let (next, ok) := scanConsts seen ts
     if ok then constGroupErrors next rest else pos :: constGroupErrors next rest
 
+/-- The written trait arguments in their declared positions. Logical
+arguments do not contribute const occurrences to an implementation head. -/
 -- spec: gen.impl.const
-def writtenConstSites (w : World) (fi n : Nat) : List (Nat × List Nat) :=
+def traitHeadSlots (w : World) (fi head : Nat) : List (GKind × Nat) :=
+  let tf := w.files[fi]!
+  let (names, args) := segments tf.src head
+  let declared := match names.back?.bind (tf.names[·]?) with
+    | some (.item key) => traitGenerics w key
+    | _ => #[]
+  (argNodes tf.src args).toList.zipIdx.filterMap fun (node, i) =>
+    let kind := (declared[i]?.map (·.kind)).getD .type
+    if kind == .logical then none else some (kind, node)
+
+-- spec: gen.impl.const
+def writtenConstSites (w : World) (fi n : Nat) : List (Nat × List (GKind × Nat)) :=
   let f := w.files[fi]!.src
   let heads := (f.nodes n).filter (fun c => isType (f.kind c))
   heads.toList.zipIdx.reverse.map fun (head, i) =>
-    let types := if f.has n "For" && i == 0 then (argNodes f (segments f head).2).toList else [head]
-    (head, types)
+    (head, if f.has n "For" && i == 0 then traitHeadSlots w fi head else [(.type, head)])
+
+/-- A direct const slot has one occurrence. An ordinary type can contain
+several, even when it is itself a trait argument. -/
+-- spec: gen.impl.const
+inductive ConstField where
+  | count (value : Ty)
+  | nested (type : Ty)
 
 -- spec: gen.impl.const
-def writtenConstRoots (w : World) (fi n : Nat) : List (Nat × List Ty) :=
+def resolveHeadSite (w : World) (sc : TyScope) : GKind × Nat → ConstField
+  | (.type, site) => .nested (readTy w sc site)
+  | (.const, site) => .count (constArg w sc site)
+  | _ => .count .unknown
+
+-- spec: gen.impl.const
+def writtenConstRoots (w : World) (fi n : Nat) : List (Nat × List ConstField) :=
   let sc : TyScope := { file := fi, generics := genericsOf w fi n, selfTy := none }
-  (writtenConstSites w fi n).map fun (head, sites) => (head, sites.map fun t => readTy w sc t)
+  (writtenConstSites w fi n).map fun (head, sites) => (head, sites.map (resolveHeadSite w sc))
+
+-- spec: gen.impl.const
+def headFieldValues (w : World) : ConstField → List Ty
+  | .count value => [value]
+  | .nested type => constArguments w type
 
 -- spec: gen.impl.const
 def writtenConstGroups (w : World) (fi n : Nat) : List (Nat × List Ty) :=
-  (writtenConstRoots w fi n).map fun (head, ts) => (head, ts.flatMap (constArguments w))
+  (writtenConstRoots w fi n).map fun (head, fields) => (head, fields.flatMap (headFieldValues w))
 
 /-- Read each written length or nominal const expression in a head.
 The formation error or open expression would otherwise disappear once the
@@ -316,19 +346,24 @@ enclosing type is represented by an error or an unknown type. -/
 -- spec: types.arg.const gen.impl.const const.eval
 def headCountSites (w : World) (fi impl : Nat) : List Nat :=
   let f := w.files[fi]!.src
-  ((writtenConstSites w fi impl).flatMap Prod.snd).flatMap fun root =>
-    (List.range (f.elems[root]!.next - root)).flatMap fun i =>
-      writtenCounts w fi (root + i)
+  ((writtenConstSites w fi impl).flatMap Prod.snd).flatMap fun
+    | (.const, site) => [site]
+    | (.type, root) => (List.range (f.elems[root]!.next - root)).flatMap fun i => writtenCounts w fi (root + i)
+    | _ => []
 
 /-- The position and diagnostic of each ill-formed count. An absent code
 marks a source expression outside the reference evaluator. -/
 -- spec: types.arg.const gen.impl.const const.eval
 def headCountProblems (w : World) (fi impl : Nat) : List (Nat × Option String) :=
   let sc : TyScope := {file := fi, generics := genericsOf w fi impl, selfTy := none}
-  (headCountSites w fi impl).filterMap fun site =>
+  let checked := (headCountSites w fi impl).filterMap fun site =>
     match readCount w sc site with
     | .ok _ => none
     | .error code => some (site, code)
+  let other := ((writtenConstSites w fi impl).flatMap Prod.snd).filterMap fun
+    | (.other, site) => some (site, none)
+    | _ => none
+  checked ++ other
 
 /-- The declarations rejected by the source head check, in source order. -/
 -- spec: gen.impl.const

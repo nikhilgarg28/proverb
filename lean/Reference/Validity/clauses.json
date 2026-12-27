@@ -119,7 +119,7 @@
     "parts": [
       {
         "quote": "The initializer is evaluated when the program is compiled, with the meaning it would have at run time.",
-        "scope": "For source usize constants, finite evaluation follows resolved named initializers across files and has the exact mathematical result of ten checked binary operations on bounded natural numbers. Values and source diagnostic codes agree with the executable evaluator. In an array impl head a computed numeral is then rejected regardless of its value. For an ill-formed written array length, the type stage retains the position and the evaluator’s source diagnostic.",
+        "scope": "For source usize constants, finite evaluation follows resolved named initializers across files and has the exact mathematical result of ten checked binary operations on bounded natural numbers. Values and source diagnostic codes agree with the executable evaluator. In an array impl head a computed numeral is then rejected regardless of its value. For an ill-formed written array length, the type stage retains the position and the evaluator’s source diagnostic. A closed usize expression in a direct trait const position likewise rejects at the trait head.",
         "proofs": [
           "CountSource.numeral",
           "CountSource.binary",
@@ -135,7 +135,8 @@
           "CountSource.array_literal",
           "CountSource.rejected",
           "CountSource.problems",
-          "CountSource.invalid_length"
+          "CountSource.invalid_length",
+          "CountSource.rejected_trait_argument"
         ]
       }
     ]
@@ -1616,7 +1617,7 @@
     "parts": [
       {
         "quote": "In the head of an `impl`, every const argument is a const parameter of the `impl`, and each is written there once.",
-        "scope": "A derivation over the resolved receiver and argument types enumerates every array length and nominal const slot in written order, preserving repetitions through every type constructor. On positions resolved to literals or parameter identities, the production declaration check succeeds exactly for a derivation using fresh parameters throughout. Its final state is the reversed list of identities followed by the initial history. The source stage and its rejection locations are checked. Zero is treated like every other literal. A lone parameter carries the in-scope identity selected by its resolved token. For a source array at a receiver or trait-argument root, a finite derivation of a closed usize length implies that the declaration reports that component. The result holds for every element type and preceding component. For an ill-formed written array length, the type stage retains the position and the evaluator’s source diagnostic.",
+        "scope": "A derivation over the resolved receiver and argument types enumerates every array length and nominal const slot in written order, preserving repetitions through every type constructor. On positions resolved to literals or parameter identities, the production declaration check succeeds exactly for a derivation using fresh parameters throughout. Its final state is the reversed list of identities followed by the initial history. The source stage and its rejection locations are checked. Zero is treated like every other literal. A lone parameter carries the in-scope identity selected by its resolved token. For a source array at a receiver or trait-argument root, a finite derivation of a closed usize length implies that the declaration reports that component. The result holds for every element type and preceding component. For an ill-formed written array length, the type stage retains the position and the evaluator’s source diagnostic. Direct const positions correspond to the same numbered declared usize parameter and written trait argument. A closed usize expression in a direct trait const position likewise rejects at the trait head.",
         "proofs": [
           "ConstHead.layer",
           "ConstHead.sound",
@@ -1645,7 +1646,9 @@
           "CountSource.rejected",
           "CountSource.array_parameter",
           "CountSource.problems",
-          "CountSource.invalid_length"
+          "CountSource.invalid_length",
+          "CountSource.trait_slot",
+          "CountSource.rejected_trait_argument"
         ]
       },
       {
@@ -2558,19 +2561,20 @@
     "parts": [
       {
         "quote": "a const parameter in scope, alone;",
-        "scope": "The source wrapper normalizes exactly along single-child paths. A path resolving to a generic token selects the first matching slot. Successful usize parameter formation returns precisely that identity. A parameter read as an arithmetic operand gives P0294.",
+        "scope": "The source wrapper normalizes exactly along single-child paths. A path resolving to a generic token selects the first matching slot. Successful usize parameter formation returns precisely that identity. A parameter read as an arithmetic operand gives P0294. Direct const positions correspond to the same numbered declared usize parameter and written trait argument.",
         "proofs": [
           "CountSource.wrapper",
           "CountSource.unwrap",
           "CountSource.name",
           "CountSource.selected",
           "CountSource.parameter",
-          "CountSource.generic_operand"
+          "CountSource.generic_operand",
+          "CountSource.trait_slot"
         ]
       },
       {
         "quote": "a constant expression that names no generic parameter.",
-        "scope": "On the supported unsigned forms, finite evaluations characterize each value and diagnostic of the production reader. Closed literals and references to declared usize constants use source tokens, the resolver and the initializer in its declaring file. Nested operator evaluation preserves order and range.",
+        "scope": "On the supported unsigned forms, finite evaluations characterize each value and diagnostic of the production reader. Closed literals and references to declared usize constants use source tokens, the resolver and the initializer in its declaring file. Nested operator evaluation preserves order and range. A closed usize expression in a direct trait const position likewise rejects at the trait head.",
         "proofs": [
           "CountSource.number",
           "CountSource.numeral",
@@ -2581,7 +2585,8 @@
           "CountEval.derives",
           "CountEval.checked",
           "CountEval.diagnostic",
-          "CountSource.evaluated"
+          "CountSource.evaluated",
+          "CountSource.rejected_trait_argument"
         ]
       },
       {
