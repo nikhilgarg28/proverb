@@ -22,6 +22,35 @@ fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
 }
 
+#[test]
+fn structural_class_depth() {
+    use super::{Len, Ty, TyParam, kernel::Kernel};
+    let mut st = super::new_store();
+    let param: TyParam = from_json(
+        &mut st,
+        serde_json::json!({
+            "name": "T", "bounds": [], "maybeLinear": true
+        }),
+    );
+    let program = Program::default();
+    let kernel = Kernel::new(&mut st, &program).scoped(vec![param]);
+    for (innermost, expected) in [(Ty::Bool, true), (Ty::Param { name: "T".into() }, false)] {
+        let nested = (0..100).fold(innermost, |inner, _| Ty::Tuple {
+            elems: vec![
+                Ty::Bool,
+                Ty::Array {
+                    elem: Box::new(inner),
+                    len: Len::Lit { n: 1 },
+                },
+            ],
+            proofs: vec![],
+        });
+        assert_eq!(kernel.copy(&mut st, &nested), expected);
+        assert_eq!(kernel.plain(&mut st, &nested), expected);
+        assert_eq!(kernel.discard(&mut st, 64, &nested), expected);
+    }
+}
+
 /// A fixture's JSON, not the prelude and not a fixture's text.
 fn is_fixture(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|e| e == "json")
