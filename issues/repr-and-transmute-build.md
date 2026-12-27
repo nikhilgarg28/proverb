@@ -380,3 +380,7 @@ Planned at the owner's request, after RFC 0111 was accepted.
   with the right element type and length on C, Cranelift and LLVM.
   After these changes the name and type diagnostics for all 2,767
   programs matched the recorded lists with the shared std prefix.
+- With the owner's approval, changed the expected error in the RFC 0028
+  variant-value package to P0298 for the missing integer representation.
+  The existing source, the entry package and the rejection are unchanged.
+  The driver reported exactly that error on the tag.
