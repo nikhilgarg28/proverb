@@ -47,9 +47,8 @@ pub(super) fn lower(round: Round<'_>, f: &FnSig) -> Option<Edit> {
     let file = resolved.world.file(f.file);
     let (tree, src) = (&file.parsed.tree, &file.input(f.file));
     let body = tree.node(f.node).child(K::Block)?;
-    if named(round, f, body).next().is_none() {
-        return None;
-    }
+    // most functions declare none
+    named(round, f, body).next()?;
     let closures = body.subtree().filter(|n| n.kind() == K::ClosureExpr);
     let used = closures.flat_map(|c| outside(round, f, c));
     let mut used = used.collect::<Vec<_>>();
