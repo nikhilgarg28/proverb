@@ -124,7 +124,7 @@ of a 4-core virtual machine.
 
 | Rule | Examples |
 |---|---|
-| `fiber.memory` (changed: a block may be kept until the next wait) | `litmus-packages/fibers/deep-calls-that-wait.accept.json` |
+| `fiber.memory` | `litmus-packages/fibers/deep-calls-that-wait.accept.json` |
 | `fiber.cut` | `litmus-packages/fibers/value-kept-across-a-wait.accept.json` |
 | `fiber.cut.which` | `litmus-packages/fibers/wait-behind-a-function-pointer.accept.json` |
 | `fiber.frame` | `litmus-packages/fibers/value-kept-across-a-wait.accept.json` |
@@ -133,6 +133,8 @@ of a 4-core virtual machine.
 | `fiber.frame.lent` | `litmus-packages/fibers/value-kept-across-a-wait.accept.json` |
 | `fiber.frame.check` | `litmus-packages/fibers/two-values-across-two-waits.accept.json` |
 | `fiber.trace` | `litmus-packages/fibers/wait-in-a-recursion.accept.json` |
+
+`fiber.memory` is a rule of chapter 150. What changes is that a fiber may keep a block it is done with until its next wait. The others are new.
 
 None has a refused example. The rules are about the code that the compiler makes, and refuse a layout, never a program. Refused layouts are in
 the tests of the Lean model.
