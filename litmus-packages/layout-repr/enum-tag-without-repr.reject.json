@@ -12,8 +12,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "`repr`"
-  },
-  "unparsed": {
-    "app/main.prvb": "a variant's `= value` awaits implementation"
   }
 }

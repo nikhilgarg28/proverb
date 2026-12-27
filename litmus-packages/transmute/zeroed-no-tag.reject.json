@@ -11,8 +11,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "`Kind`"
-  },
-  "unparsed": {
-    "app/main.prvb": "a variant's `= value` awaits implementation"
   }
 }

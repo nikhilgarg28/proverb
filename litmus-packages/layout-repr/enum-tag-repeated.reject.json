@@ -11,8 +11,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "`Reset` has the tag 1, as `Data` has"
-  },
-  "unparsed": {
-    "app/main.prvb": "a variant's `= value` awaits implementation"
   }
 }

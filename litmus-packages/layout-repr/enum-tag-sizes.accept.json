@@ -10,8 +10,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use foundation::mem::{layout_align, layout_size};\n\n#[repr(u8)]\nenum Kind {\n    Data = 1,\n    Ack = 4,\n    Reset, // 5\n}\n\n#[repr(C, u8)]\nenum Shape {\n    Dot,\n    Line(u32),\n    Rect(u16, u16),\n}\n\nlogic fn kind() -> @(layout_size<Kind>() === 1) {\n    _\n}\n\n// the tag at 0, every payload at 4\nlogic fn shape() -> @(layout_size<Shape>() === 8 && layout_align<Shape>() === 4) {\n    _\n}\n\nfn main() {}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "a variant's `= value` awaits implementation"
   }
 }
