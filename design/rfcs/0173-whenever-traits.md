@@ -1,6 +1,6 @@
 # RFC 0173: Traits required whenever a condition holds
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/whenever-traits.md
 - **Supersedes:** none
 
@@ -16,7 +16,7 @@ both implement `Hash`. A lookup that uses the trace law writes
 bounds on a generic caller never synthesize the combined trait. Calls
 keep ordinary evidence and dispatch. The
 [explicit-use decision](../decisions/explicit-whenever-use.md) applies
-to this draft. Acceptance would add [chapter 173](../../spec/173-proposed-whenever-traits.md)
+to this proposal. Acceptance would add [chapter 173](../../spec/173-proposed-whenever-traits.md)
 and amend two grammar rules in [chapter 30](../../spec/30-proposed-surface-grammar.md).
 Library migration and compiler changes are separate work.
 
@@ -141,13 +141,21 @@ works too. Qualification selects a name and cannot create evidence.
   suffices to detect overlap, but would miss the gap at `Two<0, 1>`. So
   every logical or constant argument in a header is a parameter of that
   implementation, written there once and mentioned in no bound. Such a
-  header applies at every index, and comparing its ordinary types is
-  enough. `gen.impl.const` already asks this of constants. This admits
+  header applies at every index in isolation. `gen.impl.const` already asks this of constants. This admits
   `impl<T, const N: usize> Borrow<[T]> for [T; N]` and heads over
   `Ref<k, T>`. The same holds for guard heads and for headers met when
   expanding prerequisites. It still refuses an implementation that must
   write one index twice, such as `Extra<Two<a, b>> for Wrap<Two<a, b>>`.
   A future extension would need to carry index equalities.
+
+Keep indices distinct when unifying **ordinary type parameters** too.
+An implementation for `Pair<T, T>` can serve `Pair<At<n>, At<n>>` at
+every `n`. In a guard, matching that same head against an anchor for
+`Pair<At<a>, At<b>>` would equate two independent indices. Reject
+that intersection in v1. At the provider check, the same `T` cannot
+cover a region with two independent type variables either. These checks
+compare the whole type each time a variable recurs. The overlap check
+continues to ignore indices.
 
 ### Who owes the implementation?
 
@@ -157,6 +165,12 @@ the corresponding conditional implementations. These two crates may
 differ. A provider must also pass the usual ordered local-type test.
 Reexports, crate build order and the order of declarations change neither
 owner. A chain keeps the same implementation owner at every step.
+
+A public anchor exposes an obligation downstream. Require a public path
+to the conditional trait and each guard, including through re-exports.
+A dependency upgrade that activates a new obligation is potentially
+breaking. Release policy accounts for this risk. No language rule
+compares the old and new versions.
 
 Why avoid a rule that the last implementer pays? Suppose `wire` declares
 `Source` and `Sink`. One crate implements `Source` for its `Reader`.
@@ -288,15 +302,14 @@ The provider fails RFC 0044's occurrence test. `Q` occurs in the bound's
 receiver but never in `Key`. The same happens with a generic receiver
 `Wrap<T>` unrelated to `Q`. With `Key<Q>` the bound is strictly smaller
 and legal. The existing counted search in RFC 0099 applies to projections.
-This plain bound does not qualify. The draft rejects an uncovered anchor
+This plain bound does not qualify. The proposal rejects an uncovered anchor
 even in this case. Diagnostics should explain the restriction instead of
 suggesting an illegal provider. Extending counted search to these bounds
 would be a separate change.
 
 ## Rules
 
-Nine proposed rules and two proposed grammar amendments. The open case
-records a decision boundary. The other outcomes remain proposals.
+Ten proposed rules and two proposed grammar amendments.
 
 | Rule | Examples |
 |---|---|
@@ -306,10 +319,11 @@ records a decision boundary. The other outcomes remain proposals.
 | `gen.whenever.guard` | `litmus-packages/whenever/both-bounds.accept.json`, `litmus-packages/whenever/guard-argument.reject.json` |
 | `gen.whenever.acyclic` | `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/cycle.reject.json` |
 | `gen.whenever.owner` | `litmus-packages/whenever/foreign-declaration.reject.json`, `litmus-packages/whenever/future-type.accept.json`, `litmus-packages/whenever/repaired.accept.json` |
+| `gen.whenever.visibility` | `litmus-packages/whenever/private-extra.reject.json`, `litmus-packages/whenever/private-guard.reject.json`, `litmus-packages/whenever/public.accept.json` |
 | `gen.whenever.requires` | `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/helper-cycle.reject.json`, `litmus-packages/whenever/implement.accept.json`, `litmus-packages/whenever/missing-query.reject.json`, `litmus-packages/whenever/too-weak.reject.json` |
-| `gen.whenever.domain` | `litmus-packages/whenever/array-length.accept.json`, `litmus-packages/whenever/distinct-indices.accept.json`, `litmus-packages/whenever/fixed-index.reject.json`, `litmus-packages/whenever/head-parameters.accept.json`, `litmus-packages/whenever/indexed-guard.reject.json`, `litmus-packages/whenever/two-indices.reject.json` |
-| `gen.whenever.regions` | `litmus-packages/whenever/before.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/correlated.accept.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/no-pair.accept.json`, `litmus-packages/whenever/pair.open.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/two-heads.accept.json` |
-| `gen.whenever.coverage` | `litmus-packages/whenever/after.reject.json`, `litmus-packages/whenever/chain-missing.reject.json`, `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/discard-only.reject.json`, `litmus-packages/whenever/enumerated.reject.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/fixed-receiver.reject.json`, `litmus-packages/whenever/linear.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/repaired.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/too-strong.reject.json`, `litmus-packages/whenever/two-heads.accept.json` |
+| `gen.whenever.domain` | `litmus-packages/whenever/array-length.accept.json`, `litmus-packages/whenever/distinct-indices.accept.json`, `litmus-packages/whenever/fixed-index.reject.json`, `litmus-packages/whenever/head-parameters.accept.json`, `litmus-packages/whenever/indexed-guard.reject.json`, `litmus-packages/whenever/indirect-index.reject.json`, `litmus-packages/whenever/reference.accept.json`, `litmus-packages/whenever/same-type.accept.json`, `litmus-packages/whenever/two-indices.reject.json` |
+| `gen.whenever.regions` | `litmus-packages/whenever/before.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/correlated.accept.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/no-pair.accept.json`, `litmus-packages/whenever/pair.reject.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/two-heads.accept.json` |
+| `gen.whenever.coverage` | `litmus-packages/whenever/after.reject.json`, `litmus-packages/whenever/chain-missing.reject.json`, `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/diagonal.reject.json`, `litmus-packages/whenever/discard-only.reject.json`, `litmus-packages/whenever/enumerated.reject.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/fixed-receiver.reject.json`, `litmus-packages/whenever/linear.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/pair.reject.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/repaired.accept.json`, `litmus-packages/whenever/same-type.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/too-strong.reject.json`, `litmus-packages/whenever/two-heads.accept.json` |
 | `gen.whenever.use` | `litmus-packages/whenever/both-bounds.accept.json`, `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/future-type.accept.json`, `litmus-packages/whenever/implement.accept.json`, `litmus-packages/whenever/reverse.accept.json`, `litmus-packages/whenever/same-guards.accept.json`, `litmus-packages/whenever/separate-bounds.reject.json`, `litmus-packages/whenever/visit-explicit.accept.json`, `litmus-packages/whenever/visit.reject.json` |
 
 ## Interactions
@@ -381,7 +395,7 @@ the two guard heads. A uniform operation given only `Vec<T, A>: Hash` and
 
 Recovering it at use sites would also require justifying the identity
 of the reconstructed implementations. Leave that question to separate
-work. The draft keeps one provider per region. Restricting it to one
+work. The proposal keeps one provider per region. Restricting it to one
 per anchor would also exclude the disjoint `Wrap<u32>` and `Wrap<bool>`
 providers, even though both are ordinary coherent implementations.
 
@@ -409,34 +423,27 @@ check across generic implementations.
 
 ## Unresolved questions
 
-The [decision issue](../../issues/whenever-traits.md) tracks these choices.
-Explicit use is settled for this version of the proposal.
+The [decision issue](../../issues/whenever-traits.md) awaits acceptance
+of the proposal as a whole. The [review of generic coverage](https://github.com/nikhilgarg28/proverb/pull/920#issuecomment-8110861772)
+and the owner's choices resolve the following boundaries for v1.
 
-1. **How far should nested intersections go?** This blocks finalizing
-   coverage. In the [open case](../../litmus-packages/whenever/pair.open.json),
-   the region needs `Pair<T>: P` and `T: Allowed`. Only `Pair<u32>`
-   implements P and only `bool` implements `Allowed`. Prefer retaining
-   symbolic requirements when proving impossibility would require
-   specializing a remaining variable during recursive expansion. That
-   can demand an unnecessary provider. More precise splitting needs a
-   termination argument and a work budget for the entire coverage check.
-2. **How should public obligations evolve?** This blocks publication and
-   migration guidance. Prefer requiring public anchors to expose their
-   conditional traits and guards so downstream providers can name them.
-   Treat a new obligation or newly satisfied guard as potentially breaking.
-   Decide whether to restrict additions or rely on release compatibility
-   policy. Rebuilds must diagnose the same missing provider with and
-   without cached results.
-3. **Should counted search cover parameters absent from the receiver?**
-   This blocks only those provider shapes. Keep the current rejection
-   until a separate proposal justifies changing RFC 0044. Require a cost
-   bound and agreement between the checker and model.
+- In the [nested example](../../litmus-packages/whenever/pair.reject.json)
+  the region needs `Pair<T>: P` and `T: Allowed`. Only `Pair<u32>`
+  implements P and only `bool` implements `Allowed`. Keep the symbolic
+  bounds. Reject the missing provider even though specializing `T`
+  could prove the case empty. More precise splitting needs a separate
+  termination and cost argument.
+- Guard visibility is checked at declaration. Library upgrades can be
+  breaking. Incremental and clean builds must agree on the missing
+  provider after an upgrade.
+- Counted search for a parameter absent from the receiver remains
+  outside v1. Its extension would require separate justification.
 
 ### Checks and implementation sequence
 
-The 47 package cases are design fixtures. In scratch copies we replaced
+The 54 package cases are design fixtures. In scratch copies we replaced
 conditional declarations with ordinary parameter bounds and supertraits
-and ran `proverb check` through Core. All 22 positive controls checked.
+and ran `proverb check` through Core. All 25 positive controls checked.
 The explicit `Visit` signature checked, the split signature failed at
 the call, and the circular proof failed with P0326. Ordinary versions
 can omit providers, so these checks cannot test mandatory coverage.

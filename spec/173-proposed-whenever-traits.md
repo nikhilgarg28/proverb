@@ -1,6 +1,6 @@
 # 173. Proposed `whenever` traits
 
-**Draft [RFC 0173](../design/rfcs/0173-whenever-traits.md). All rules
+**Proposed [RFC 0173](../design/rfcs/0173-whenever-traits.md). All rules
 here and the two proposed amendments in [chapter 30](30-proposed-surface-grammar.md)
 await a decision.** These rules extend chapters 7, 16 and 17.
 
@@ -44,6 +44,12 @@ time. The ordinary orphan and overlap rules apply across the selected
 crate graph. A derive counts where it generates the ordinary
 implementation. Reexports and source order have no effect.
 
+r[gen.whenever.visibility]
+If downstream crates can name A, they must be able to name C and
+every guard trait through public paths. Check this at the declaration
+of C, including for a conditional anchor. Apply ordinary signature
+visibility to the rest of the declaration.
+
 r[gen.whenever.requires]
 A *provider* is an ordinary implementation of C. At its head, establish
 one matching implementation of A and every guard requirement with the
@@ -62,8 +68,12 @@ So `[T; N]` and `Two<a, b>` are allowed. Reject a repeated index, as in
 `Two<a, a>`, a fixed one, as in `Two<a, 0>`, and an index constraint. Hold
 an implementation needed for a guard or prerequisite intersection to the
 same form if its ordinary head can match, before using the intersection.
-Also reject an intersection that would equate two index parameters of one
-header. Unrelated implementations are unaffected. A free type variable
+Keep distinct indices as distinct variables during matching. Repeated
+ordinary type parameters require equal whole types, including index and
+constant arguments. For example, matching `Pair<T, T>` against
+`Pair<At<a>, At<b>>` would equate independent indices of one header.
+Reject such an intersection. A repeated type already shared by both
+positions in the region can match the same repeated provider parameter. Unrelated implementations are unaffected. A free type variable
 remains universal and may stand for an indexed type. Erasing indices for
 the ordinary overlap check never establishes coverage.
 
@@ -98,9 +108,8 @@ following steps retain the same substitution throughout a region.
    prerequisites and requirements with no unifying head where the
    orphan rules exclude new downstream candidates. Retain abstract
    obligations, including ones open to downstream implementations.
-   The proposed conservative treatment of a nested prerequisite that
-   matches only some substitutions is to retain it as a bound
-   ([open case](../litmus-packages/whenever/pair.open.json)).
+   Retain a nested prerequisite as a bound when its only matches
+   would require specializing a remaining region variable.
    Reject unsupported intersections, ambiguity and exhausted limits.
    None of these establishes an empty region.
 

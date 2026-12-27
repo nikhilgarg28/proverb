@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0173 and implementation of conditional trait obligations
-- **Rules:** `gen.whenever.anchor`, `gen.whenever.guard`, `gen.whenever.acyclic`, `gen.whenever.owner`, `gen.whenever.requires`, `gen.whenever.domain`, `gen.whenever.regions`, `gen.whenever.coverage`, `gen.whenever.use`, `syntax.lex.contextual`, `syntax.trait-impl`
+- **Rules:** `gen.whenever.anchor`, `gen.whenever.guard`, `gen.whenever.acyclic`, `gen.whenever.owner`, `gen.whenever.visibility`, `gen.whenever.requires`, `gen.whenever.domain`, `gen.whenever.regions`, `gen.whenever.coverage`, `gen.whenever.use`, `syntax.lex.contextual`, `syntax.trait-impl`
 
 ## Question
 
@@ -20,26 +20,17 @@ The alternative of ordinary optional traits allows missing proofs until
 a call asks for them. Automatic use and general evidence inversion are
 outside this draft.
 
-## Choices for review
+## Scope of the proposal
 
-See the [open questions and acceptance criteria](../design/rfcs/0173-whenever-traits.md#unresolved-questions).
+Keep a nested prerequisite symbolic when a match would specialize a
+region variable. Public anchors require publicly nameable conditional
+traits and guards. Adding an obligation or activating one upstream can
+break a downstream provider. Handle that in release policy. The language
+still checks each selected graph, without prohibiting changes between
+versions. Keep RFC 0044's occurrence check. Extending counted search to
+additional bounds remains separate work.
 
-- **Coverage.** Follow constructed prerequisites when an implementation
-  matches without specializing free region parameters. In the
-  [open example](../litmus-packages/whenever/pair.open.json), should
-  `Pair<T>: P` and `T: Allowed` be retained or split to prove the
-  combination impossible? Retaining them can require unnecessary code.
-  Further splitting needs a termination argument and a total work bound.
-- **Libraries.** Public obligations should be nameable by downstream
-  implementations. Decide what visibility to require and whether to
-  restrict new obligations and guard implementations or rely on version
-  compatibility policy. Adding a guard can break a dependent anchor owner.
-  A third crate cannot repair it by supplying the missing provider.
-- **Termination.** A provider may need `Q: Mark` for `Key` or `Wrap<T>`
-  when `Q` occurs only in a trait argument. Keep RFC 0044 for now.
-  Extending RFC 0099's counted search to such plain bounds would need
-  a separate design and cost argument. The existing support for bounds
-  on associated types already applies to coverage.
+The open decision is whether to accept the proposal as a whole.
 
 ## Log
 
@@ -64,3 +55,11 @@ The [review of 15506aca](https://github.com/nikhilgarg28/proverb/pull/920#issuec
 found that refusing every index in a header would stop arrays from
 implementing an anchor such as `Borrow`. Narrowed `gen.whenever.domain`
 to indices that can narrow a head, and added three examples.
+
+### 2026-12-27, PR #920 proposal
+
+The owner chose the uniform-index restriction, including indirect
+equalities from repeated type parameters, conservative nested coverage,
+public names and release-level compatibility policy. Moved RFC 0173
+to proposed. The owner requested a separate implementation PR while
+the RFC awaits acceptance.

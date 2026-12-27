@@ -1,7 +1,8 @@
 {
-  "question": "Should coverage split a nested Pair<T>: P to discover that neither specialization satisfies the other bounds?",
+  "question": "Does a nested match requiring specialization leave a symbolic obligation?",
   "spec": [
-    "gen.whenever.regions"
+    "gen.whenever.regions",
+    "gen.whenever.coverage"
   ],
   "rfc": "0173",
   "entry": "app",
@@ -12,5 +13,8 @@
   "unparsed": {
     "app/src/lib.prvb": "The whenever clause awaits parser support."
   },
-  "issue": "whenever-traits"
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Extra for Wrap<Pair<T>>"
+  }
 }

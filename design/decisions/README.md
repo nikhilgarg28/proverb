@@ -157,8 +157,8 @@ when it is out of date.
 | [Require explicit lending blocks and iterator loop heads](explicit-lending.md) | 2026-12-20 | ops.receiver.lend, ops.receiver.only, elab.receiver.order, elab.receiver.extent, elab.receiver.exit, ops.for.consume, ops.for.lend | — |
 | [Decision 8: explicit model relation for handwritten and derived `PartialEq`](explicit-model-relation-for-partial-eq.md) | 2026-12-15 | ch07 | D92 |
 | [Only the programmer introduces a case split on an enum or struct value](explicit-value-cases.md) | 2026-12-19 | search, Core | — |
-| [Write the bounds of a generic `whenever` implementation explicitly](explicit-whenever-bounds.md) | 2026-12-27 | `gen.whenever.requires`, `gen.whenever.coverage` (draft) | — |
-| [Require explicit use of a `whenever` trait in the first version](explicit-whenever-use.md) | 2026-12-27 | `gen.whenever.use` (draft) | — |
+| [Write the bounds of a generic `whenever` implementation explicitly](explicit-whenever-bounds.md) | 2026-12-27 | `gen.whenever.requires`, `gen.whenever.coverage` (proposed) | — |
+| [Require explicit use of a `whenever` trait in the first version](explicit-whenever-use.md) | 2026-12-27 | `gen.whenever.use` (proposed) | — |
 | [Statement facts end with their block; tail-expression facts go where the value goes; join and exit facts scoped to the join's block](fact-scopes-at-blocks-and-joins.md) | 2026-12-15 21:12Z | ch14 | D98 |
 | [A fact that every path out of a construct has is known after it, and no other](facts-every-exit-has-are-known-after.md) | 2026-12-26 07:02Z, 07:07Z | `logic.facts.exits`, `logic.facts.loop-exit`, `ops.loop.named`, `ops.match.while-let`, `elab.join` | — |
 | [fd24ae: migrate the program; no search change, no richer primitive fact](fd24ae-migrate-program.md) | 2026-12-15 23:49Z | search | D101 |
@@ -450,7 +450,11 @@ when it is out of date.
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
 | [Nikhil: a `using` block may use up the permission it holds, as long as it holds one of the same type again at every exit](using-permission-may-be-used-up.md) | 2026-12-23 07:10Z | `ops.using.deed`; Core `core.check.enter.pinned` | — |
 | [Between Proverb functions, values up to four words travel in registers, as arguments and as results](values-up-to-four-words-in-registers.md) | 2026-12-25 04:16Z | `trust.abi.foreign` | — |
-| [Write the proposal as a separate trait with one anchor and a `whenever` clause](whenever-traits.md) | 2026-12-27 | `gen.whenever.anchor`, `gen.whenever.owner` (draft) | — |
+| [A public anchor requires public conditional traits and public guards](whenever-public-names.md) | 2026-12-27 | `gen.whenever.visibility` | — |
+| [Keep a nested prerequisite symbolic when splitting it would specialize a region parameter](whenever-symbolic-coverage.md) | 2026-12-27 | `gen.whenever.regions` | — |
+| [Write the proposal as a separate trait with one anchor and a `whenever` clause](whenever-traits.md) | 2026-12-27 | `gen.whenever.anchor`, `gen.whenever.owner` (proposed) | — |
+| [Allow independent indices in whenever implementations and preserve equality of repeated type arguments](whenever-uniform-indices.md) | 2026-12-27 | `gen.whenever.domain` | — |
+| [Treat newly activated obligations as potentially breaking changes in release policy](whenever-upgrades.md) | 2026-12-27 | `gen.whenever.owner`, API compatibility | — |
 | [An arm that the facts rule out is written `unreachable(_)`; `_` alone doesn't close it from `!(a === a)`](write-unreachable-in-an-impossible-arm.md) | 2026-12-26 08:11Z | `logic.hole.fact`, `logic.unreachable.logic` | — |
 | [Every write (`store`, `copy`, `write_bytes`) may overwrite a stored value whose ghost part is copyable (nothing linear, no Share), and faults over any other](writes-overwrite-copyable-ghost-only.md) | 2026-12-18 19:57Z | `mach.model` | D163 |
 | [A written proof has exactly the proposition stated for it: one that differs only in a `Nat` conversion is refused](written-proof-has-exactly-its-stated-proposition.md) | 2026-12-23 15:44Z | `logic.prop`, `logic.fn.lemma` | — |
