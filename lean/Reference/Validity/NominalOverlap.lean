@@ -12,7 +12,8 @@ open CoreOverlap (Substitution Chain)
 mutual
 -- spec: core.check.trait gen.impl.no-specialization
 inductive Represents : Ty → Tree → Prop where
-  | named : Arguments args children →
+  | named {name : String} {args : List Ty} {children : List Tree}
+      {indices : List KTm} {evidence : List Proverb.CoreSpec.Kernel.Ev} : Arguments args children →
       Represents (.named name args indices evidence) (.node name children)
 
 -- spec: core.check.trait
@@ -27,7 +28,7 @@ private theorem stable {t : Ty} {h : Tree} (repr : Represents t h) (s : Substitu
     t.subst s id id = t := by
   cases repr with
   | named args => simp [CTy.subst, stable_args args s]
-termination_by structural repr
+termination_by sizeOf h
 
 -- spec: core.check.trait
 private theorem stable_args {ts : List Ty} {hs : List Tree} (repr : Arguments ts hs) (s : Substitution) :
@@ -35,7 +36,7 @@ private theorem stable_args {ts : List Ty} {hs : List Tree} (repr : Arguments ts
   cases repr with
   | nil => rfl
   | cons head tail => simp only [CTy.substAll, stable head s, stable_args tail s]
-termination_by structural repr
+termination_by sizeOf hs
 end
 
 -- spec: core.check.trait
@@ -44,7 +45,7 @@ private theorem stable_map {ts : List Ty} {hs : List Tree} (repr : Arguments ts 
   cases repr with
   | nil => rfl
   | cons head tail => simp only [List.map_cons, stable head s, stable_map tail s]
-termination_by structural repr
+termination_by sizeOf hs
 
 mutual
 -- spec: core.check.trait gen.impl.no-specialization
@@ -57,7 +58,7 @@ theorem unifies {p q : Ty} {x y : Tree} (left : Represents p x) (right : Represe
     | named qs =>
       rw [CoreOverlap.nominal, unifies_args ps qs]
       simp only [Tree.node.injEq, and_assoc]
-termination_by structural left
+termination_by sizeOf x
 
 -- spec: core.check.trait gen.impl.no-specialization
 theorem unifies_args {ps qs : List Ty} {xs ys : List Tree} (left : Arguments ps xs) (right : Arguments qs ys)
@@ -88,11 +89,12 @@ theorem unifies_args {ps qs : List Ty} {xs ys : List Tree} (left : Arguments ps 
           obtain ⟨key, same⟩ := (unifies x y _ _ _).mp first
           obtain ⟨keys, final⟩ := (unifies_args xs ys _ _ _).mp more
           exact ⟨by rw [key, keys], final.trans same⟩
-      · rintro ⟨all, rfl⟩
+      · rintro ⟨all, same⟩
+        subst out
         obtain ⟨key, keys⟩ := List.cons.inj all
         exact .next ((unifies x y vs s s).mpr ⟨key, rfl⟩)
           ((unifies_args xs ys vs s s).mpr ⟨keys, rfl⟩)
-termination_by structural left
+termination_by sizeOf xs
 end
 
 -- spec: core.check.trait gen.impl.no-specialization
