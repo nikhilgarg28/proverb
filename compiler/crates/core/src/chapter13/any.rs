@@ -14,8 +14,8 @@ use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
-    AnyBinder, Bound, FnResult, FnSig, Len, List, LogicalTy, Mode, Name, Program, Shape, Stmt, Tm,
-    Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
+    AnyBinder, Bound, FnResult, FnSig, Form, Len, List, LogicalTy, Mode, Name, Program, Shape,
+    Stmt, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
 };
 use crate::proof_kernel::{Definition, Term};
 use proverb_store::terms::{Store, Sym};
@@ -150,7 +150,11 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
         Ty::Array { elem, len: n } => format!("(array {} {})", k(elem), len(n)),
         Ty::Const { arg } => format!("(const {})", len(arg)),
         Ty::Param { name } => format!("(param {})", key_name(name)),
-        Ty::Logical { ty } => format!("(logical {})", ty.key(st)),
+        Ty::Logical {
+            ty,
+            form: Form::Plain,
+        } => format!("(logical {})", ty.key(st)),
+        Ty::Logical { ty, form } => format!("(logical {} {})", ty.key(st), form_key(st, form)),
         Ty::Tuple { elems, proofs } => format!("(tuple {proofs:?}{})", types(elems)),
         Ty::Named {
             name,
@@ -200,6 +204,23 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
                 .collect();
             let logicals: String = logicals.iter().map(|a| format!(" {}", a.key(st))).collect();
             format!("(any{binders}{logicals} {})", k(body))
+        }
+    }
+}
+
+/// [`ty_key`] for a form (`Kernel.formKey`).
+fn form_key(st: &Store, f: &Form) -> String {
+    match f {
+        Form::Plain => "plain".into(),
+        Form::Snap { ty } => format!("(snap {})", ty_key(st, ty)),
+        Form::Model { ty } => format!("(model {})", ty_key(st, ty)),
+        Form::Itself { ty } => format!("(self {})", ty_key(st, ty)),
+        Form::Parts { forms } => {
+            let forms: String = forms
+                .iter()
+                .map(|f| format!(" {}", form_key(st, f)))
+                .collect();
+            format!("(parts{forms})")
         }
     }
 }
@@ -291,8 +312,9 @@ impl Ty {
             Ty::Param { name } => (0..tys.len())
                 .find(|i| any_binder(d, *i) == *name)
                 .map_or_else(|| self.clone(), |i| tys[i].clone()),
-            Ty::Logical { ty } => Ty::Logical {
+            Ty::Logical { ty, form } => Ty::Logical {
                 ty: (inst.lt)(st, d, ty),
+                form: form.map(&mut |t| t.inst_any(st, d, tys, inst)),
             },
             // a nested trait value type's bounds stand inside its own
             // binders, as its logical binders' types and its body do
@@ -339,37 +361,54 @@ impl Ty {
     /// Some type or const parameter of the type, or variable of a term or logical
     /// type in it, satisfies `p`.
     pub fn any_name(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
-        self.any_in(st, p, p)
+        self.any_part(p, &|t| t.any_var(st, p), &|a| a.any_var(st, p))
     }
 
     /// Some variable of a term or logical type in the type satisfies `p`.
     pub fn any_term_var(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
-        self.any_in(st, &|_| false, p)
+        self.any_part(&|_| false, &|t| t.any_var(st, p), &|a| a.any_var(st, p))
     }
 
-    fn any_in(&self, st: &Store, param: &dyn Fn(&str) -> bool, p: &dyn Fn(&str) -> bool) -> bool {
-        let all = |ts: &[Ty]| ts.iter().any(|t| t.any_in(st, param, p));
+    /// The type mentions an earlier element of a tuple type that it stands in,
+    /// or is a tuple type with an element that does.
+    pub(super) fn names_element(&self, st: &Store) -> bool {
+        let open = |id| st.info(id).loose() > 0;
+        self.any_part(&|_| false, &|t| open(t.0), &|a| match a {
+            LogicalTy::Ty { r#type } | LogicalTy::Defined { value: r#type, .. } => open(r#type.0),
+            LogicalTy::Snap { s } => open(s.0),
+            LogicalTy::None => false,
+        })
+    }
+
+    /// Some type or const parameter of the type satisfies `name`, or some term
+    /// in it `term`, or a type of the logic `logical` (`CTy.mentions`).
+    fn any_part(
+        &self,
+        name: &dyn Fn(&str) -> bool,
+        term: &dyn Fn(&Tm) -> bool,
+        logical: &dyn Fn(&LogicalTy) -> bool,
+    ) -> bool {
+        let one = |t: &Ty| t.any_part(name, term, logical);
+        let all = |ts: &[Ty]| ts.iter().any(one);
         match self {
-            Ty::Array { elem, len } => len.param().is_some_and(p) || elem.any_in(st, param, p),
-            Ty::Const { arg } => arg.param().is_some_and(p),
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } => t.any_in(st, param, p),
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } => one(t),
+            Ty::Array { elem, len } => len.param().is_some_and(name) || one(elem),
+            Ty::Const { arg } => arg.param().is_some_and(name),
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
-                all(args) || indices.iter().any(|t| t.any_var(st, p))
+                all(args) || indices.iter().any(term)
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-                all(params) || ret.any_in(st, param, p)
-            }
-            Ty::Param { name } => param(name),
-            Ty::Logical { ty } => ty.any_var(st, p),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => all(params) || one(ret),
+            Ty::Param { name: a } => name(a),
+            Ty::Logical { ty, form } => logical(ty) || form.any(&mut |t| one(t)),
             Ty::Any {
                 binders,
                 logicals,
                 body,
             } => {
                 binders.iter().any(|b| b.0.iter().any(|e| all(&e.1)))
-                    || logicals.iter().any(|l| l.any_var(st, p))
-                    || body.any_in(st, param, p)
+                    || logicals.iter().any(logical)
+                    || one(body)
             }
             _ => false,
         }
@@ -834,7 +873,8 @@ fn proof_positions_ok(t: &Ty) -> bool {
         matches!(
             elem,
             Some(Ty::Logical {
-                ty: LogicalTy::Ty { .. }
+                ty: LogicalTy::Ty { .. },
+                ..
             })
         )
     };

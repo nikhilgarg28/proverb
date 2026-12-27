@@ -707,11 +707,11 @@ machine/grant-write-half.reject.prvb:14 P0200: reported
 machine/heap-claim-for-nothing.reject.prvb:25 P0203: reported
 machine/offset-past-run.reject.prvb:24 P0312: reported
 machine/read-after-take.reject.prvb:14 P0312: stopped: P0100 on line 5
-machine/record-for-a-model-in-a-tuple.reject.prvb:29 P0312: wrong: accepted
+machine/record-for-a-model-in-a-tuple.reject.prvb:29 P0312: reported
 machine/record-for-a-snapshot-of-a-tuple.reject.prvb:19 P0312: reported
 machine/record-for-another-contract.reject.prvb:22 P0312: not yet: the snapshot type of this type
-machine/record-for-another-implementation.reject.prvb:23 P0312: wrong: accepted
-machine/record-for-another-model.reject.prvb:26 P0312: wrong: accepted
+machine/record-for-another-implementation.reject.prvb:23 P0312: reported
+machine/record-for-another-model.reject.prvb:26 P0312: reported
 machine/record-for-another-number.reject.prvb:14 P0312: reported
 machine/record-for-another-pointer-model.reject.prvb:19 P0312: reported
 machine/record-for-swapped-parts.reject.prvb:11 P0312: reported

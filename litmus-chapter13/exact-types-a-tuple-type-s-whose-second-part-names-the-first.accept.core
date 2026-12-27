@@ -64,23 +64,24 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn own<T>(; h: Eq.{2} ExactType (T::exact PUnit.{1}) @522ea2af) -> (result: val bool) {
+fn own<T>(; h: Eq.{2} ExactType (T::exact PUnit.{1}) @245dd3b8) -> (result: val bool) {
     return (true)
 }
 
 fn main<; n: Nat, f: (_: Nat) -> Nat>() -> (result: val bool) {
     var r: bool;
-    r := own<(Nat, Tag<; #0>)>(; @08f0d1db);
+    r := own<(Nat, Tag<; #0>)>(; @3bf154d1);
     return (copy r)
 }
 
 @de209a50 := ExactType.Value Nat (fun _: Nat => PUnit.{1}) (fun _: Nat => PUnit.unit.{1})
 @e83f6291 := ExactType.Apply (ExactType.Name 15) @de209a50
-@8187ebad := ExactType.Apply (ExactType.Apply (ExactType.Name 11) (ExactType.Name 1)) @e83f6291
-@7c28251b := ExactType.Apply @8187ebad (ExactType.Name 2)
+@2fb6b5ef := ExactType.Apply @e83f6291 (ExactType.Name 0)
+@c4cd5c15 := ExactType.Apply (ExactType.Apply (ExactType.Name 11) (ExactType.Name 1)) @2fb6b5ef
+@0b710f21 := ExactType.Apply @c4cd5c15 (ExactType.Name 2)
 @aff010d1 := fun _: PSigma.{1, 1} PUnit.{1} (fun _: PUnit.{1} => Nat) => Nat
 @dd5b56d8 := fun _: PSigma.{1, 1} PUnit.{1} (fun _: PUnit.{1} => Nat) => PSigma.snd.{1, 1} PUnit.{1} (fun _: PUnit.{1} => Nat) #0
 @6865234b := ExactType.Value (PSigma.{1, 1} PUnit.{1} (fun _: PUnit.{1} => Nat)) @aff010d1 @dd5b56d8
 @c4984eae := ExactType.Apply (ExactType.Name 22307175) @6865234b
-@522ea2af := ExactType.Apply @7c28251b @c4984eae
-@08f0d1db := Eq.refl.{2} ExactType @522ea2af
+@245dd3b8 := ExactType.Apply @0b710f21 @c4984eae
+@3bf154d1 := Eq.refl.{2} ExactType @245dd3b8

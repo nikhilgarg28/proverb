@@ -64,16 +64,17 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn own<T>(; h: Eq.{2} ExactType (T::exact PUnit.{1}) @6eea4e62) -> (result: val bool) {
+fn own<T>(; h: Eq.{2} ExactType (T::exact PUnit.{1}) @7afb3751) -> (result: val bool) {
     return (true)
 }
 
 fn main<; n: Nat, f: (_: Nat) -> Nat>() -> (result: val bool) {
     var r: bool;
-    r := own<(_: Nat) -> Nat>(; @0ca0b48d);
+    r := own<(_: Nat) -> Nat>(; @4e8491f9);
     return (copy r)
 }
 
 @1c185d87 := ExactType.Value ((_: Nat) -> Nat) (fun _: (_: Nat) -> Nat => PUnit.{1}) (fun _: (_: Nat) -> Nat => PUnit.unit.{1})
 @6eea4e62 := ExactType.Apply (ExactType.Name 15) @1c185d87
-@0ca0b48d := Eq.refl.{2} ExactType @6eea4e62
+@7afb3751 := ExactType.Apply @6eea4e62 (ExactType.Name 0)
+@4e8491f9 := Eq.refl.{2} ExactType @7afb3751
