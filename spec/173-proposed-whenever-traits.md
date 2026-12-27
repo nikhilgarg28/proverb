@@ -89,6 +89,10 @@ following steps retain the same substitution throughout a region.
    implementation heads. Unify with fresh parameters and an occurs
    check, respecting ordinary head identity. Apply the substitution to
    the entire region, adding the selected implementation's requirements.
+   Include class bounds of the anchor and each selected implementation,
+   including implicit `Discard`. Reduce these by ordinary class rules after
+   substitution. Retain requirements on remaining variables and discard
+   a region when a class requirement cannot hold.
    Process each guard once when its subject becomes constructed. Keep
    guards left on free parameters as bounds. Do not enumerate witnesses
    for an abstract parameter.
@@ -96,7 +100,8 @@ following steps retain the same substitution throughout a region.
    bindings in rounds as in [chapter 99](99-proposed-projected-bounds.md).
    For `I: Source<Item = X>` fixing `X`, substitute the projection for
    `X` throughout, including its bounds. Retain required equalities.
-   Keep a projection symbolic when its evidence cannot reduce it.
+   Substitute equal values throughout the region and discard contradictory
+   bindings. Keep a projection symbolic when its evidence cannot reduce it.
 3. Revisit constructed prerequisites after substitution. When one
    ordinary head matches the entire remaining subject and arguments
    without fixing a region variable, include its requirements and
@@ -123,6 +128,10 @@ evidence. Include implicit `Discard` bounds. A parameter marked
 cover a free parameter. A provider may cover several regions. Distinct
 providers must have disjoint heads regardless of bounds. Check even
 unused anchors and recheck affected regions when declarations change.
+An unwritable provider does not excuse an uncovered region. In particular,
+a guard on `Q` fixed by `T: Src<Item = Q>` can require a bound on `Q`
+that fails the occurrence test. A bound on `T::Item` supplies no ordinary
+evidence for the bound on `Q` merely because the two types are equated.
 
 ## Use
 

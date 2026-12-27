@@ -251,6 +251,14 @@ head with the conditions on its remaining variables a *region*.
    including future client types. A fixed constructor and a receiver-only
    guard leave no orphan opening downstream. An empty lookup there can
    exclude a case. Record that lookup for incremental checking.
+   Include the anchor's and each selected implementation's class bounds.
+   Reduce them again after substitution by the ordinary class rules.
+   For example, take `impl<T> Mark for Cup<T>` and
+   `impl<U: ?Discard> Base for Cup<Bag<U>>`. If `Bag<U>` holds just a
+   `U`, the guard needs `Bag<U>: Discard`, hence `U: Discard`. A provider
+   with that bound covers the region. A guard requiring `Copy` likewise
+   needs the enclosing type to support copying and every copied field
+   to be `Copy`. An impossible class requirement leaves an empty region.
 2. **Resolve associated bindings.** Follow the rules built in
    [#484](https://github.com/nikhilgarg28/proverb/pull/484) for
    [RFC 0099](0099-projected-bounds.md). Its document still says
@@ -307,6 +315,26 @@ even in this case. Diagnostics should explain the restriction instead of
 suggesting an illegal provider. Extending counted search to these bounds
 would be a separate change.
 
+A projected argument can have the same limitation even when the receiver
+determines it completely.
+
+```proverb
+trait Src { type Item; }
+trait Base<Q> {}
+trait Mark {}
+trait Extra<Q>: Base<Q> whenever Q: Mark {}
+struct W<T> { x: T }
+impl<U, T: Src<Item = U>> Base<U> for W<T> {}
+```
+
+The guard asks for `U: Mark`. Adding that bound to the corresponding
+`Extra<U>` implementation fails the occurrence test (P0236). Only `T`
+occurs in `W<T>`. Writing `where T::Item: Mark` instead passes counted
+search, but ordinary evidence does not transfer that bound to `U` through
+`Item = U` (P0225). Neither spelling supplies a provider in v1, so this
+anchor is rejected. Using binding equalities to transfer evidence would
+be a separate change.
+
 ## Rules
 
 Ten proposed rules and two proposed grammar amendments.
@@ -322,8 +350,8 @@ Ten proposed rules and two proposed grammar amendments.
 | `gen.whenever.visibility` | `litmus-packages/whenever/private-extra.reject.json`, `litmus-packages/whenever/private-guard.reject.json`, `litmus-packages/whenever/public.accept.json` |
 | `gen.whenever.requires` | `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/helper-cycle.reject.json`, `litmus-packages/whenever/implement.accept.json`, `litmus-packages/whenever/missing-query.reject.json`, `litmus-packages/whenever/too-weak.reject.json` |
 | `gen.whenever.domain` | `litmus-packages/whenever/array-length.accept.json`, `litmus-packages/whenever/distinct-indices.accept.json`, `litmus-packages/whenever/fixed-index.reject.json`, `litmus-packages/whenever/head-parameters.accept.json`, `litmus-packages/whenever/indexed-guard.reject.json`, `litmus-packages/whenever/indirect-index.reject.json`, `litmus-packages/whenever/reference.accept.json`, `litmus-packages/whenever/same-type.accept.json`, `litmus-packages/whenever/two-indices.reject.json` |
-| `gen.whenever.regions` | `litmus-packages/whenever/before.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/correlated.accept.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/no-pair.accept.json`, `litmus-packages/whenever/pair.reject.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/two-heads.accept.json` |
-| `gen.whenever.coverage` | `litmus-packages/whenever/after.reject.json`, `litmus-packages/whenever/chain-missing.reject.json`, `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/diagonal.reject.json`, `litmus-packages/whenever/discard-only.reject.json`, `litmus-packages/whenever/enumerated.reject.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/fixed-receiver.reject.json`, `litmus-packages/whenever/linear.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/pair.reject.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/repaired.accept.json`, `litmus-packages/whenever/same-type.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/too-strong.reject.json`, `litmus-packages/whenever/two-heads.accept.json` |
+| `gen.whenever.regions` | `litmus-packages/whenever/model-gap.reject.json`, `litmus-packages/whenever/model-disjoint.accept.json`, `litmus-packages/whenever/binding-conflict.accept.json`, `litmus-packages/whenever/class-impossible.accept.json`, `litmus-packages/whenever/class-bag-gap.reject.json`, `litmus-packages/whenever/class-bag.accept.json`, `litmus-packages/whenever/before.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/correlated.accept.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/no-pair.accept.json`, `litmus-packages/whenever/pair.reject.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/two-heads.accept.json` |
+| `gen.whenever.coverage` | `litmus-packages/whenever/projected-query.reject.json`, `litmus-packages/whenever/after.reject.json`, `litmus-packages/whenever/chain-missing.reject.json`, `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/diagonal.reject.json`, `litmus-packages/whenever/discard-only.reject.json`, `litmus-packages/whenever/enumerated.reject.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/fixed-receiver.reject.json`, `litmus-packages/whenever/linear.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/pair.reject.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/repaired.accept.json`, `litmus-packages/whenever/same-type.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/too-strong.reject.json`, `litmus-packages/whenever/two-heads.accept.json` |
 | `gen.whenever.use` | `litmus-packages/whenever/both-bounds.accept.json`, `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/future-type.accept.json`, `litmus-packages/whenever/implement.accept.json`, `litmus-packages/whenever/reverse.accept.json`, `litmus-packages/whenever/same-guards.accept.json`, `litmus-packages/whenever/separate-bounds.reject.json`, `litmus-packages/whenever/visit-explicit.accept.json`, `litmus-packages/whenever/visit.reject.json` |
 
 ## Interactions
