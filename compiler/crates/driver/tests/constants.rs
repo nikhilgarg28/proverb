@@ -477,7 +477,7 @@ fn main() -> u32 {
         pub const SIZE: usize = 4;
         const HIDDEN: usize = 4;
         pub const WIDE: u32 = 4;
-        pub const ROWS: [u8; 2] = [0; 2];
+        pub const ROWS: [usize; 2] = [0; 2];
         const OWN: usize = 1;
         pub fn new() -> Self { Page {} }
     }
