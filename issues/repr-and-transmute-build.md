@@ -1106,3 +1106,19 @@ only those 52 pairs. Every verdict, error and proof fill stayed the same.
 The five new loan and view fixtures exposed a missing serde name for
 `core.check.array-loan`. After fixing it, the Rust prelude, printer and
 JSON round-trip checks passed on the 1,499 programs.
+
+### Source examples through 41ef7e3c
+
+Rebuilt the test harness in a separate checkout of 41ef7e3c. In
+`bytes-class`, `coerce`, `fn-contract`, `layout-repr`, `transmute` and
+`types-slice`, 20 of the 48 recorded gaps now pass through erasure
+(117 positive programs checked). Of 173 error marks, 14 more now report
+the intended code on the intended line. None went backwards. The
+remaining gaps include the generic round trip, checked lifetime views,
+coercions, owned memory, tags and reading a union's common bits. These
+counts include examples from earlier RFCs in the same directories.
+
+The repository job on 2e3297a2 ran 1,917 tests. Its ten failures are
+the same seven build commands, two generic byte readers and one
+library proof test as on 4d46bfaf. All ten passed locally with the
+fixes above. The next CI run still needs to verify the full suite.

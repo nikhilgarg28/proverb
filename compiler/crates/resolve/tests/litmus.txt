@@ -127,10 +127,6 @@ text-lit/read-without-permission.accept.prvb: Static
 transmute/tagged-pointer-parts.accept.prvb: foundation::mem
 transmute/tagged-pointer-too-large.reject.prvb: foundation::mem
 transmute/tagged-pointer.accept.prvb: foundation::mem
-transmute/zeroed-pointer.accept.prvb: foundation::mem foundation::mem
-transmute/zeroed-present-pointer.reject.prvb: foundation::mem
-transmute/zeroed-proof.reject.prvb: foundation::mem
-transmute/zeroed.accept.prvb: foundation::mem foundation::mem
 trust-import/const-mark-not-pointer.reject.prvb: P0131
 trust-import/const-mark-outside-import.reject.prvb: P0131
 types-class/class-after-colon.reject.prvb: P0017
@@ -144,9 +140,6 @@ types-logical/recursive-through-logic-fn.reject.prvb: P0111
 types-logical/runtime-backing-returned-index.reject.prvb: std::lifetime
 types-param/logical-generic-modifiers-variant-2.reject.prvb: P0010
 types-param/logical-generic-modifiers-variant-3.reject.prvb: P0010
-types-slice/array-loan-width.reject.prvb: std::slice
-types-slice/array-loan.accept.prvb: std::slice
-types-slice/empty-array-loan.accept.prvb: std::slice
 types-static/address-for-c.accept.prvb: Static
 types-static/empty-text-address.accept.prvb: Static
 types-static/form-generic-unknown.reject.prvb: Static

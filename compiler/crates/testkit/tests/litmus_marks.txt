@@ -49,7 +49,7 @@ bytes-class/pointer-field.reject.prvb:8 P0297: reported
 bytes-class/proof-field.reject.prvb:8 P0297: reported
 bytes-class/round-trip-over-limit.reject.prvb:11 P0312: wrong: reports P0225
 bytes-class/same-model-same-bytes.reject.prvb:10 P0312: not yet: a logical value of this type
-bytes-class/slice-too-long.reject.prvb:10 P0312: not yet: a proof of what is not known here
+bytes-class/slice-too-long.reject.prvb:10 P0312: reported
 bytes-class/without-derive.reject.prvb:14 P0225: reported
 bytes-class/without-repr.reject.prvb:7 P0297: reported
 bytes-class/written-by-hand.reject.prvb:12 P0223: reported
@@ -1191,21 +1191,21 @@ transmute/signed-to-bool.reject.prvb:10 P0312: reported
 transmute/sizes-differ.reject.prvb:8 P0312: reported
 transmute/tagged-pointer-too-large.reject.prvb:10 P0312: stopped: P0100 on line 5
 transmute/target-not-fixed.reject.prvb:8 P0201: reported
-transmute/try-sizes-differ.reject.prvb:8 P0312: wrong: reports P0203
+transmute/try-sizes-differ.reject.prvb:8 P0312: reported
 transmute/two-bools.reject.prvb:17 P0312: reported
-transmute/view-as-bytes-text.reject.prvb:14 P0263: wrong: reports P0202
-transmute/view-bools.reject.prvb:8 P0312: not yet: this type
-transmute/view-holds-the-place.reject.prvb:10 P0307: stopped: P0203 on line 9
-transmute/view-larger-elements.reject.prvb:16 P0312: not yet: this type
-transmute/view-mut-bool.reject.prvb:8 P0225: wrong: reports P0203
-transmute/view-mut-unchecked.reject.prvb:8 P0312: wrong: reports P0203
-transmute/view-no-bytes.reject.prvb:8 P0312: not yet: this type
-transmute/view-over-limit.reject.prvb:8 P0901: wrong: reports P0203
+transmute/view-as-bytes-text.reject.prvb:14 P0263: reported
+transmute/view-bools.reject.prvb:8 P0312: reported
+transmute/view-holds-the-place.reject.prvb:10 P0307: reported
+transmute/view-larger-elements.reject.prvb:16 P0312: reported
+transmute/view-mut-bool.reject.prvb:8 P0225: reported
+transmute/view-mut-unchecked.reject.prvb:8 P0312: reported
+transmute/view-no-bytes.reject.prvb:8 P0312: reported
+transmute/view-over-limit.reject.prvb:8 P0901: reported
 transmute/view-try-after-end.reject.prvb:8 P0224: reported
 transmute/view-try-none.reject.prvb:14 P0312: stopped: P0203 on line 11
-transmute/view-unaligned.reject.prvb:8 P0312: not yet: this type
-transmute/zeroed-present-pointer.reject.prvb:7 P0297: stopped: P0100 on line 5
-transmute/zeroed-proof.reject.prvb:7 P0297: stopped: P0100 on line 5
+transmute/view-unaligned.reject.prvb:8 P0312: reported
+transmute/zeroed-present-pointer.reject.prvb:7 P0297: reported
+transmute/zeroed-proof.reject.prvb:7 P0297: reported
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
 trust-assume/trust-marker-keeps-obligations-variant-2.reject.prvb:19 P0312: reported
 trust-assume/trust-marker-keeps-obligations-variant-3.reject.prvb:7 P0312: reported
@@ -1400,7 +1400,7 @@ types-recursive/list-wrong-value.reject.prvb:11 P0312: reported
 types-recursive/proof-about-children.reject.prvb:12 P0291: reported
 types-recursive/proof-about-length.reject.prvb:14 P0291: reported
 types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: a recursive call that is not structural
-types-slice/array-loan-width.reject.prvb:8 P0312: stopped: P0100 on line 5
+types-slice/array-loan-width.reject.prvb:8 P0312: reported
 types-slice/range-length.reject.prvb:8 P0312: reported
 types-static/form-generic-unknown.reject.prvb:10 P0200: wrong: reports P0334
 types-static/form-local-array.reject.prvb:7 P0200: wrong: reports P0100

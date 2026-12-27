@@ -395,22 +395,13 @@ transmute/recast-vec.accept.prvb: P0203
 transmute/tagged-pointer-too-large.reject.prvb: P0200
 transmute/tagged-pointer.accept.prvb: P0200
 transmute/target-not-fixed.reject.prvb: P0201
-transmute/try-bool.accept.prvb: P0203 P0203
-transmute/try-enum.accept.prvb: P0206 P0200 P0206 P0200 P0206 P0200 P0206 P0200
-transmute/try-sizes-differ.reject.prvb: P0203
-transmute/view-as-bytes-text.reject.prvb: P0203 P0202
-transmute/view-as-bytes.accept.prvb: P0203
-transmute/view-holds-the-place.reject.prvb: P0203
-transmute/view-mut-bool.reject.prvb: P0203
-transmute/view-mut-checked.accept.prvb: P0203
-transmute/view-mut-row.accept.prvb: P0203
-transmute/view-mut-unchecked.reject.prvb: P0203
-transmute/view-over-limit.reject.prvb: P0203
-transmute/view-page.accept.prvb: P0203
+transmute/view-as-bytes-text.reject.prvb: P0263
+transmute/view-mut-bool.reject.prvb: P0225
 transmute/view-try-none.reject.prvb: P0203
 transmute/view-try-returned.accept.prvb: P0203
 transmute/view-try-slice.accept.prvb: P0203
 transmute/view-try.accept.prvb: P0203
+transmute/zeroed-present-pointer.reject.prvb: P0297
 trust-abi/extern-fn-call-untrusted.reject.prvb: P0231
 trust-conditional/conditional-result-perm.accept.prvb: P0201 P0205 P0205 P0205 P0205 P0205
 type-numeric/accessor-place.reject.prvb: P0220
