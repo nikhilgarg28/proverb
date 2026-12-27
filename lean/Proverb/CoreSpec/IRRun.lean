@@ -570,6 +570,10 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let n ← asNat (← cell P fr bytes)
     pure (scalar P (.ptr l.block (l.off + n)) (ptrBytes P))
   -- Memory is untyped bytes: a cast keeps the address.
+  | .pointerAddress o => do
+    let p ← asLoc (← cell P fr o)
+    let n := if ← isNull p then 0 else Run.virtualAddress P.word p
+    pure (scalar P (.int n) (ptrBytes P))
   | .pointerCast o _ => do pure (← operand P fr o).1
 
 partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow

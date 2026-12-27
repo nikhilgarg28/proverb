@@ -1234,6 +1234,12 @@ impl Fx<'_, '_> {
         if matches!(op, c::MemOp::Transmute | c::MemOp::Zeroed) {
             return self.representation(types, args, dest);
         }
+        if op == c::MemOp::PtrAddress {
+            let ([t], [p]) = (types, args) else {
+                return Err(unsupported("invalid pointer address"));
+            };
+            return Ok(Value::PointerAddress(self.ptr_arg(t, p)?));
+        }
         if op == c::MemOp::PtrCast {
             let ([t, u], [p]) = (types, args) else {
                 return Err(unsupported("invalid pointer cast"));

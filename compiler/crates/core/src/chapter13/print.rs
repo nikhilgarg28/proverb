@@ -1072,6 +1072,7 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::Move => "move",
             MemOp::WriteBytes => "write_bytes",
             MemOp::Offset => "offset",
+            MemOp::PtrAddress => "ptr_address",
             MemOp::PtrCast => "ptr_cast",
             MemOp::View => "view",
             MemOp::ViewMut => "view_mut",

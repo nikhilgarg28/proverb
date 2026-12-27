@@ -1122,3 +1122,18 @@ The repository job on 2e3297a2 ran 1,917 tests. Its ten failures are
 the same seven build commands, two generic byte readers and one
 library proof test as on 4d46bfaf. All ten passed locally with the
 fixes above. The next CI run still needs to verify the full suite.
+
+### Address observations
+
+The numeric address is the base of a block plus its byte offset, reduced
+to the target word width. The block and offset are still available
+separately through the location. Observing a number gives no way to
+construct a pointer. An absent pointer has numeric address zero.
+
+A run taking the difference of two addresses in one allocation returned
+12 in the model before and after erasure, in both byte orders. The
+differential runner checked all six native runs. A second program
+allocated aligned storage, observed its address across a cast and freed
+the original pointer. It returned 42 on C, LLVM and Cranelift in both
+profiles. The printer, prelude and JSON round-trip tests passed for
+1,500 programs.

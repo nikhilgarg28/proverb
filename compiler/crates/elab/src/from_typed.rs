@@ -9377,6 +9377,7 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.slice_bound" => c::MemOp::SliceBound,
         "mem.view" => c::MemOp::View,
         "mem.view_mut" => c::MemOp::ViewMut,
+        "mem.ptr_address" | "mem.slice_address" => c::MemOp::PtrAddress,
         "mem.ptr_cast" => c::MemOp::PtrCast,
         "mem.transmute" | "mem.read_representation" => c::MemOp::Transmute,
         "mem.offset" => c::MemOp::Offset,

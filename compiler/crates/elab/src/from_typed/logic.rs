@@ -12205,6 +12205,7 @@ pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
         "int.of_bits" => "Int.ofBits",
         "int.signed_bytes" => "Int.signed_bytes",
         // of a type's layout (`mach.value`)
+        "mem.base" => "Ptr.base",
         "layout.size" => "Layout.size",
         "layout.align" => "Layout.align",
         "layout.log" => "Layout.log",

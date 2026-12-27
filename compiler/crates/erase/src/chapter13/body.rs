@@ -1314,6 +1314,17 @@ impl Fx<'_, '_> {
             }
             return self.mark_static(op, part(usize::from(stored)), ret);
         }
+        if matches!(
+            i,
+            c::Intrinsic::Mem {
+                op: c::MemOp::PtrAddress
+            }
+        ) && let [Arg::Shared(place)] = args.as_slice()
+        {
+            let ptr = Place::local(self.temp(shared::byte_ptr()));
+            self.emit(Stmt::Assign(ptr.clone(), Value::SliceData(place.clone())));
+            return Ok(Value::PointerAddress(Operand::Read(ptr)));
+        }
         let operands = args
             .into_iter()
             .map(|a| match a {
@@ -1389,6 +1400,12 @@ impl Fx<'_, '_> {
             }
             if op == c::MemOp::FreshEmpty {
                 return self.bare_block(ret, Value::EmptyPtr);
+            }
+            if op == c::MemOp::PtrAddress {
+                let [p] = operands.as_slice() else {
+                    return Err(unsupported("invalid pointer address"));
+                };
+                return Ok(Value::PointerAddress(p.clone()));
             }
             if op == c::MemOp::PtrCast {
                 let ([p], FnResult::Owned { ty }) = (operands.as_slice(), ret) else {

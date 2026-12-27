@@ -6317,6 +6317,19 @@ fn mem_op_ok(
         (M::Transmute, [t, u], [(Mode::Val | Mode::Shr, p)]) => {
             is_param(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if is_param(ty,u))
         }
+        (M::PtrAddress, [], [(Mode::Shr, Ty::Slice { elem })]) => {
+            matches!(
+                **elem,
+                Ty::Int {
+                    width: 8,
+                    signed: false,
+                    size: false
+                }
+            ) && matches!(&sig.ret,FnResult::Owned{ty} if usize(ty))
+        }
+        (M::PtrAddress, [t], [(Mode::Val, p)]) => {
+            ptr(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if usize(ty))
+        }
         (M::PtrCast, [t, u], [(Mode::Val, p)]) => {
             ptr(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if ptr(ty,u))
         }

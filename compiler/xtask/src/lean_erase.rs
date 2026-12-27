@@ -206,6 +206,7 @@ impl Canon<'_> {
             Value::SlotMark => json!("slotMark"),
             Value::IsNull(o) => tagged("isNull", self.operand(o)?),
             Value::NullPtr => json!("nullPtr"),
+            Value::PointerAddress(o) => tagged("pointerAddress", self.operand(o)?),
             Value::PointerCast(o, t) => {
                 tagged("pointerCast", json!([self.operand(o)?, self.ty(*t)]))
             }

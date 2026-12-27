@@ -1562,6 +1562,8 @@ pub enum MemOp {
     Zeroed,
     /// Only memory, as witnessed by a real borrow, has this bound.
     SliceBound,
+    /// Observe the address of a pointer, or of the first byte of a slice.
+    PtrAddress,
 }
 
 impl MemOp {

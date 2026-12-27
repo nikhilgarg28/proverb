@@ -382,6 +382,7 @@ inductive IValue where
   | nullPtr
   /-- A pointer as a pointer of another type. -/
   | pointerCast (o : IOperand) (t : IType)
+  | pointerAddress (o : IOperand)
   deriving Inhabited
 
 inductive IStmt where
@@ -2540,6 +2541,11 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     emit .abort
     return .use .unit
   if i matches .mem .leaveInline | .mem .sliceBound then return .use .unit
+  if i matches .mem .ptrAddress then
+    if let [.shared p] := as then
+      let l ← liftM (temp bytePtr)
+      emit (.assign ⟨l, []⟩ (.sliceData p))
+      return .pointerAddress (.read ⟨l, []⟩)
   if i matches .mem .staticMark | .mem .staticStorage | .mem .staticUnmark then
     let (some S, [.shared place]) := (ins.head?, as)
       | throwE (unsupported "a step on a static mut without its place")
@@ -2590,6 +2596,9 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
       emit (.free p)
       return .use .unit
     if op == .freshEmpty then return ← bareBlock P ret .emptyPtr
+    if op == .ptrAddress then
+      let [p] := os | throwE (unsupported "invalid pointer address")
+      return .pointerAddress p
     if op == .ptrCast then
       let ([p], .owned t) := (os, ret) | throwE (unsupported "invalid pointer cast")
       return .pointerCast p (← liftM (typeOf P (← liftE (rty P t))))
@@ -2718,6 +2727,9 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (ret : Result KTm KTy) (as : Li
       return .use .unit
     let .whole path _ ← dynField P l S mark | throwE (unsupported "a static mut without its mark")
     return ← markStatic P (.mem op) (path.then (.payload 1 0)).ir ret
+  if op == .ptrAddress then
+    let ([T], [p]) := (types, as) | throwE (unsupported "invalid pointer address")
+    return .pointerAddress (← ptrArg P T p)
   if op == .ptrCast then
     let ([T, U], [p]) := (types, as) | throwE (unsupported "invalid pointer cast")
     let src ← ptrArg P T p
@@ -4611,6 +4623,7 @@ def IValue.json : IValue → Json
   | .tryAlloc n a => tagged "tryAlloc" (arr [n.json, a.json])
   | .isNull p => tagged "isNull" p.json
   | .nullPtr => "nullPtr"
+  | .pointerAddress o => tagged "pointerAddress" o.json
   | .pointerCast o t => tagged "pointerCast" (arr [o.json, t.json])
 
 partial def IStmt.json : IStmt → Json

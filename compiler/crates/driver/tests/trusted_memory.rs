@@ -271,3 +271,21 @@ fn a_prototype_is_compared_by_its_run_time_parts() {
         }
     }
 }
+
+#[test]
+fn observing_an_address_keeps_the_original_pointer() {
+    runs(&format!(
+        "{LIBC}
+fn main() -> u32 {{
+    match aligned_alloc(16, 64) {{
+        Some((_a, _n, p, f, at)) => {{
+            let a = p.address();
+            let b = p.cast<u8>().address();
+            free(p, f);
+            if a == b && a != 0 && a % 16 == 0 {{ 42 }} else {{ 1 }}
+        }}
+        None => 2,
+    }}
+}}"
+    ));
+}

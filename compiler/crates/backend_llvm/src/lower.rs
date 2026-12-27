@@ -525,6 +525,13 @@ impl Lower<'_> {
                 ty: expected,
                 v: self.operand(o).v,
             },
+            Value::PointerAddress(o) => {
+                let ptr = self.operand(o).v;
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("ptrtoint ptr {ptr} to i64")),
+                }
+            }
             Value::PointerCast(o, t) => Val {
                 ty: *t,
                 v: self.operand(o).v,

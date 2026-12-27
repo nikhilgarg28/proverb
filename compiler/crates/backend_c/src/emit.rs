@@ -358,6 +358,7 @@ impl Emit<'_> {
                 }
             }
             Value::Load(id) => self.read(&Place::local(*id).deref()),
+            Value::PointerAddress(o) => format!("((uintptr_t)({}))", self.operand(o)),
             Value::PointerCast(o, t) => format!("(({})({}))", c_type(*t), self.operand(o)),
             Value::Slot(size, align) => {
                 format!("pv_slot({}, {})", self.operand(size), self.operand(align))

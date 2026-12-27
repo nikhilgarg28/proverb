@@ -573,6 +573,8 @@ inductive MemOp where
   /-- The byte count of an actual borrowed slice fits a machine word.
   The call has no result at run time. -/
   | sliceBound
+  /-- Observe the numeric address without permitting the inverse. -/
+  | ptrAddress
   deriving Repr, DecidableEq, Inhabited, BEq
 
 /-- The operation hands out the bytes of a mem block, so that a program is

@@ -444,6 +444,10 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     match sig.ret with | .owned r => isParam U r | _ => false
   | .transmute, [T, U], [(.val, p)] | .transmute, [T, U], [(.shr, p)] =>
     isParam T p && (match sig.ret with | .owned r => isParam U r | _ => false)
+  | .ptrAddress, [], [(.shr, .slice (.int 8 false false))] =>
+    match sig.ret with | .owned n => usize n | _ => false
+  | .ptrAddress, [T], [(.val, p)] =>
+    ptr T p && (match sig.ret with | .owned n => usize n | _ => false)
   | .ptrCast, [T, U], [(.val, p)] =>
     ptr T p && (match sig.ret with | .owned q => ptr U q | _ => false)
   -- An offset and a borrow take the claim that justifies them by loan. It

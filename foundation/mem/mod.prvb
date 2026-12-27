@@ -148,15 +148,34 @@ pub struct Frac {
     den: Nat,
 }
 
-// A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
-// `p.loc.addr() === p.addr()`.
+// Observing the numeric address preserves equality within an allocation.
+// No projection goes from a number back to a block or a location.
+#[attr(Lang { item: "mem.base" })]
+logic fn base(blk: Nat) -> Nat;
+
 impl<T: ?Discard> Ptr<T> {
     pub logic fn loc(self) -> Loc {
         ..
     }
 
-    pub logic fn addr(self) -> Addr {
+    pub logic fn block_addr(self) -> Addr {
         self.loc().addr()
+    }
+
+    pub logic fn addr(self) -> Nat {
+        (base(self.block_addr().blk) + self.block_addr().off) % (USIZE_MAX + 1)
+    }
+
+    #[attr(Lang { item: "mem.ptr_address" })]
+    pub fn address(self) -> (n: usize) gives(@(n === self.addr()));
+}
+
+impl<T: ?Discard> Option<Ptr<T>> {
+    pub logic fn addr(self) -> Nat {
+        match self {
+            Some(p) => p.addr(),
+            None => 0,
+        }
     }
 }
 

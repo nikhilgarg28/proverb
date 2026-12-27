@@ -118,6 +118,14 @@ structure Heap where
   statics : List (String × Binding) := []
   fuel : Nat
 
+/-- One possible placement for an interpreter run. A block starts on
+a multiple of every permitted alignment. Offsets into machine blocks
+are counted in bytes. The result has no operation back to a location. -/
+def virtualAddress (width : Nat) (l : Loc) : Nat :=
+  let stride := 2 ^ 28
+  let slots := 2 ^ width / stride - 1
+  ((l.block % slots + 1) * stride + l.off) % 2 ^ width
+
 abbrev M := StateT Heap (Except Stop)
 
 def stuck {α : Type} (why : String) : M α := throw (.stuck why)
@@ -957,6 +965,13 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let p :: _ := args | stuck "invalid System deallocation"
     let some _ ← environment "free" [← read P p] | stuck "invalid System pointer"
     return .ret []
+  if op == .ptrAddress && types.isEmpty then
+    let [p] := args | stuck "a slice address query with the wrong arguments"
+    let addr ← match p with
+      | .at l .. => pure (virtualAddress P.usize l)
+      | .view v .. => pure ((virtualAddress P.usize v.root + v.off) % 2 ^ P.usize)
+      | .parts .. => stuck "a tuple of places as a byte slice"
+    return .ret [.int addr]
   let T :: _ := types | stuck "a memory operation without its type"
   let ptrAt (b : Binding) : M Loc := do
     let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"
@@ -981,6 +996,9 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
         | _ => read P src
       return .ret (← liftM (transmute P (.array t (.lit n)) U cs))
     return .ret (← liftM (transmute P T U (← read P src)))
+  if op == .ptrAddress then
+    let [p] := args | stuck "an address query with the wrong arguments"
+    return .ret [.int (virtualAddress P.usize (← ptrAt p))]
   if op == .ptrCast then
     let [p] := args | stuck "a pointer cast with the wrong arguments"
     let l ← ptrAt p

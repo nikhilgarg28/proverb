@@ -1229,6 +1229,10 @@ impl Lower<'_, '_> {
                 };
                 self.load(ptr.value, t)
             }
+            proverb_erase::Value::PointerAddress(o) => Value {
+                ty: expected,
+                value: self.operand(o).value,
+            },
             proverb_erase::Value::PointerCast(o, ty) => Value {
                 ty: *ty,
                 value: self.operand(o).value,

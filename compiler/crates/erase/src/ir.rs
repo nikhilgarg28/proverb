@@ -574,6 +574,8 @@ pub enum Value {
     /// Internal layout adapter: object pointers only, never function pointers.
     /// Erasure introduces this after the original generic body was checked.
     PointerCast(Operand, TypeId),
+    /// Observe the address as a target word. This does not grant access.
+    PointerAddress(Operand),
     /// A pointer plus a number of bytes (a `usize`), as a pointer of the
     /// destination's type: how a shared generic body reaches a field whose
     /// offset it computes from witnesses.
@@ -718,7 +720,7 @@ macro_rules! globals {
                     match v {
                         Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
                         | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
-                        | Value::IsNull(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        | Value::PointerAddress(o) | Value::IsNull(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
                         Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
@@ -794,6 +796,7 @@ impl Stmt {
                 | Value::Convert(_, o, _)
                 | Value::CharConversion(o)
                 | Value::FloatBitConversion(o)
+                | Value::PointerAddress(o)
                 | Value::PointerCast(o, _)
                 | Value::IsNull(o)
                 | Value::ArrayRepeat(o) => visit(o),

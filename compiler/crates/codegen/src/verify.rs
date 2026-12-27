@@ -805,6 +805,10 @@ impl Verify<'_> {
             }
             Value::Address(p) => self.ty(Type::Pointer(self.place(p)?)),
             Value::Load(l) => self.pointee(*l),
+            Value::PointerAddress(o) => {
+                self.pointer(o)?;
+                self.word()
+            }
             Value::PointerCast(o, to) => {
                 let from = self.operand(o)?;
                 if !matches!(self.p.types[from.0], Type::Pointer(_))

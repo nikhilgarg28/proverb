@@ -56,6 +56,7 @@ def memSig (op : MemOp) : Sg :=
     { typeParams := [{ name := "T" }, { name := "U" }]
       params := [("x", .shr, T)], ret := .owned (.param "U")
       intrinsic := some (.mem .transmute) }
+  | .ptrAddress => one [("p", .val, ptr)] (.owned usize)
   | .ptrCast =>
     { typeParams := [{ name := "T" }, { name := "U" }]
       params := [("p", .val, ptr)], ret := .owned (.ptr (.param "U"))
@@ -403,7 +404,23 @@ def arrayLoans (base : Program) : Program :=
     fns := base.fns ++ [("main", { params := [], ret := .owned u32 })]
     bodies := base.bodies ++ [("main", main)] }
 
+/-- The observable difference between pointers is in bytes. Allocation
+addresses themselves need not agree between runs. -/
+def addresses (base : Program) : Program :=
+  let body := alloc "p" u32 16 64 <|
+    let_ "c" permission (.struct permission [] []) <|
+    let_ "q" (.ptr u32) (call "advance" [u32] [p_ "p", .shr (loc "c"), .val (un 3)]) <|
+    endPermission <|
+    let_ "a" usize (call "address" [u32] [p_ "p"]) <|
+    let_ "b" usize (call "address" [u32] [p_ "q"]) <|
+    let_ "delta" usize (call "subSize" [] [p_ "b", p_ "a"]) <|
+    freeP "p" <| .ret (.copy (loc "delta")) []
+  let P := program base u32 usize body
+  { P with fns := P.fns ++ [("advance", memSig .offset), ("address", memSig .ptrAddress),
+                            ("subSize", sizeOp .sub)] }
+
 def programs (base : Program) : List (String × Program) :=
+  ("memory runs, addresses count bytes", addresses base) ::
   ("memory runs, array loan in a subrange", arrayLoans base) ::
   ("memory runs, nested views of a zero value", views base) ::
   ("memory runs, transmute through a float", bits base) ::
