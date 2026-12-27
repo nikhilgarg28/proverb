@@ -2,8 +2,8 @@
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-26 10:12Z
-- **Rules or area:** `tile.value`, `tile.index`; GPU kernels (proposed)
+- **Rules or area:** `pack.value`, `across.apart`; GPU kernels (proposed)
 - **Source:** the owner, in the thread on native SIMD types: "let's finish simd first and then before we lock it in, we should do a study on GPUs"
 - **Serves:** —
-- **Recorded in:** RFC 0167 (draft); [tiles](../../issues/tiles.md)
+- **Recorded in:** RFC 0167 (draft); [lanes](../../issues/lanes.md)
 - **Audit:** —

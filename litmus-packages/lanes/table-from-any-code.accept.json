@@ -1,0 +1,18 @@
+{
+  "question": "May a packed loop without lanes call and loop?",
+  "spec": [
+    "pack.body",
+    "core.pack.syntax",
+    "core.pack.check"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn steps(k: usize) -> u32 {\n    let mut x = k;\n    let mut n = 0u32;\n    while x > 9 { x = x / 10; n = n.wrapping_add(1); }\n    n\n}\nfn table() -> [u32; 256] { pack for k in 0..256 { steps(k) } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

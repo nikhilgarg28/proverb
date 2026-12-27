@@ -1,0 +1,17 @@
+{
+  "question": "Does `+` on arrays need a proof that no element overflows?",
+  "spec": [
+    "lanes.ops"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn add(a: &[u32; 8], b: &[u32; 8]) -> [u32; 8] { a + b }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

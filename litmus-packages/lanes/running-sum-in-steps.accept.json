@@ -1,0 +1,18 @@
+{
+  "question": "Can a running sum be made of loops that read the array of the loop before?",
+  "spec": [
+    "across.apart",
+    "lanes.read",
+    "lanes.reach"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn running(a: &[u32; 4]) -> [u32; 4] {\n    let s = pack for k in 0..4 across lanes { if k >= 1 { a[k].wrapping_add(a[k - 1]) } else { a[k] } };\n    pack for k in 0..4 across lanes { if k >= 2 { s[k].wrapping_add(s[k - 2]) } else { s[k] } }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

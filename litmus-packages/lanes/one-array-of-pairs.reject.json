@@ -1,0 +1,20 @@
+{
+  "question": "Does a step that gives a pair give one array of pairs?",
+  "spec": [
+    "pack.value"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn both(a: &[u32; 8]) -> [(u32, u32); 8] {\n    pack for k in 0..8 across lanes { (a[k], a[k]) }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `[(u32, u32); 8]`, found `([u32; 8], [u32; 8])`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "question": "Must each step prove the fact that it gives?",
+  "spec": [
+    "pack.value",
+    "core.pack.check"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn low(xs: &[u8; 32]) -> [u8; 32] {\n    let (low, _h) = pack for k in 0..32 across lanes {\n        let d: (r: u8, @(r < 16)) = (xs[k] % 17, _);\n        d\n    };\n    low\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove `r < 16`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

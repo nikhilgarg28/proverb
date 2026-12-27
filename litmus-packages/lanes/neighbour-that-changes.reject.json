@@ -1,0 +1,20 @@
+{
+  "question": "May a step read an element that another step changes?",
+  "spec": [
+    "across.own"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn running(a: &mut [u32; 8]) {\n    for k in 1..8 across lanes { a[k] = a[k].wrapping_add(a[k - 1]); }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "another step changes `a[k - 1]`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

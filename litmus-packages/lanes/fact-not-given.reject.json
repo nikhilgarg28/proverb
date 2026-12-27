@@ -1,0 +1,20 @@
+{
+  "question": "Does the code after a packed loop know something of its values that no step gives?",
+  "spec": [
+    "pack.value"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn low_digit(xs: &[u8; 32], digits: &[u8; 16]) -> u8 {\n    let low = pack for k in 0..32 across lanes { xs[k] % 16 };\n    digits[low[3] as usize]\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove this index is in bounds"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

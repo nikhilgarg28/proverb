@@ -1,0 +1,13 @@
+{
+  "question": "May a `#[lane]` function return early?",
+  "spec": [
+    "lanes.mark"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[lane]\nfn upper(c: u8) -> u8 {\n    if c < 97 || c > 122 { return c; }\n    c - 32\n}\n"
+  }
+}

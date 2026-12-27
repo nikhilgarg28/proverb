@@ -5,5 +5,5 @@
 - **Rules or area:** `lanes.width` (proposed)
 - **Source:** the owner, in the thread on native SIMD types: "sure, it does", asked whether that split works
 - **Serves:** —
-- **Recorded in:** RFC 0167 (draft); [tiles](../../issues/tiles.md)
+- **Recorded in:** RFC 0167 (draft); [lanes](../../issues/lanes.md)
 - **Audit:** —

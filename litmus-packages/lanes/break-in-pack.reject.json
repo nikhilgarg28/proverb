@@ -1,0 +1,20 @@
+{
+  "question": "May a step of a packed loop end the loop?",
+  "spec": [
+    "pack.body"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn table(n: usize) -> [u32; 8] {\n    pack for k in 0..8 { if k == n { break; } 1u32 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "each step of a packed loop gives a value"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

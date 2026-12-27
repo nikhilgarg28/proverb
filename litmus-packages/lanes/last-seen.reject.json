@@ -1,0 +1,21 @@
+{
+  "question": "May a step change a variable that the next step reads?",
+  "spec": [
+    "across.apart",
+    "core.pack.check"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn last(xs: &[u32; 8]) -> u32 {\n    let mut seen = 0u32;\n    for k in 0..8 across lanes { seen = xs[k]; }\n    seen\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a step cannot change `seen`, which is outside the loop"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

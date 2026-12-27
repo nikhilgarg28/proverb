@@ -1,0 +1,17 @@
+{
+  "question": "Must an implementation repeat the `#[lane]` of the trait's method?",
+  "spec": [
+    "lanes.mark"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::lanes::Lane;\ntrait Mix: Lane { #[lane] fn mix(self, other: Self) -> Self; }\nimpl Mix for u32 { fn mix(self, other: u32) -> u32 { self ^ other } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`mix` has `#[lane]` in the trait"
+  }
+}

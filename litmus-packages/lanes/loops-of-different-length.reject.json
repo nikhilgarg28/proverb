@@ -1,0 +1,20 @@
+{
+  "question": "May a lane have a loop that ends when its own data says so?",
+  "spec": [
+    "lanes.body"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn first_digit(xs: &[u32; 8]) -> [u32; 8] {\n    pack for k in 0..8 across lanes {\n        let mut x = xs[k];\n        while x > 9 { x = x / 10; }\n        x\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the lanes would leave this loop at different times"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

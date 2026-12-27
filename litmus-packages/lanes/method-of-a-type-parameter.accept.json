@@ -1,0 +1,17 @@
+{
+  "question": "May a lane call a method on a type parameter if the trait marks it?",
+  "spec": [
+    "lanes.mark",
+    "lanes.type"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::lanes::Lane;\ntrait Mix: Lane { #[lane] fn mix(self, other: Self) -> Self; }\nimpl Mix for u32 { #[lane] fn mix(self, other: u32) -> u32 { self ^ other } }\n\nfn mix_all<T: Mix, const N: usize>(a: &[T; N], b: &[T; N]) -> [T; N] {\n    pack for k in 0..N across lanes { a[k].mix(b[k]) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

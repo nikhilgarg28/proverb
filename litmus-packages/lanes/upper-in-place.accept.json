@@ -1,0 +1,19 @@
+{
+  "question": "May each step change its own element, in a loop of any length?",
+  "spec": [
+    "across.own",
+    "pack.steps",
+    "lanes.code",
+    "core.pack.check"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn upper(text: &mut [u8]) {\n    for k in 0..text.len() across lanes {\n        if text[k] >= 97 && text[k] <= 122 { text[k] = text[k] - 32; }\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

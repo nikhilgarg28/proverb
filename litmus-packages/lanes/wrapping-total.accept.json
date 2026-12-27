@@ -1,0 +1,17 @@
+{
+  "question": "May the steps add to a variable outside the loop?",
+  "spec": [
+    "across.total",
+    "core.pack.syntax"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn total(xs: &[u32]) -> u32 {\n    let mut sum = 0u32;\n    for k in 0..xs.len() across lanes { sum = sum.wrapping_add(xs[k]); }\n    sum\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

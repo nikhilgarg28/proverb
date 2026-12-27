@@ -1,0 +1,17 @@
+{
+  "question": "May a `#[lane]` function take a slice?",
+  "spec": [
+    "lanes.mark"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[lane]\nfn at(xs: &[u8], i: usize) -> u8 needs(@(i < xs.len())) { xs[i] }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a `#[lane]` function takes the numbers of one lane"
+  }
+}

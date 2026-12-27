@@ -1,0 +1,18 @@
+{
+  "question": "Does a proof that each step gives become a `forall`?",
+  "spec": [
+    "pack.value",
+    "lanes.mark",
+    "core.pack.check"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[lane]\nfn digit(c: u8) -> (r: u8, @(r < 16)) { (c % 16, _) }\nfn low_digit(xs: &[u8; 32], digits: &[u8; 16]) -> u8 {\n    let (low, _h) = pack for k in 0..32 across lanes { digit(xs[k]) };\n    digits[low[3] as usize]\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "May a `for` go over an array whose elements are not `Copy`?",
+  "spec": [
+    "ops.for.array"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Token { id: u32 }\nfn ids(a: [Token; 4]) {\n    for t in a { let Token { id: _ } = t; }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`[Token; 4]` is not an iterator"
+  }
+}

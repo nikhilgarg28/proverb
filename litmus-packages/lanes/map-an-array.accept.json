@@ -1,0 +1,18 @@
+{
+  "question": "May a packed loop go over an array?",
+  "spec": [
+    "ops.for.array",
+    "pack.steps",
+    "pack.value"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[lane]\nfn upper(c: u8) -> u8 { if c >= 97 && c <= 122 { c - 32 } else { c } }\nfn all_upper(a: [u8; 32]) -> [u8; 32] { pack for x in a across lanes { upper(x) } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

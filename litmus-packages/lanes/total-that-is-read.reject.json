@@ -1,0 +1,20 @@
+{
+  "question": "May a step read the total?",
+  "spec": [
+    "across.total"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn running(xs: &[u32; 8]) -> [u32; 8] {\n    let mut sum = 0u32;\n    pack for k in 0..8 across lanes { sum = sum.wrapping_add(xs[k]); sum }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a step cannot read the total `sum`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "May a plain `for` go over an array?",
+  "spec": [
+    "ops.for.array"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn total(a: [u32; 8]) -> u32 {\n    let mut sum = 0u32;\n    for x in a { sum = sum.wrapping_add(x); }\n    sum\n}\n"
+  }
+}

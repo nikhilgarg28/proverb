@@ -1,0 +1,17 @@
+{
+  "question": "May a lane compute with a struct of numbers?",
+  "spec": [
+    "lanes.body",
+    "lanes.mark"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Complex { re: u32, im: u32 }\nimpl Copy for Complex {}\n#[lane]\nfn mul(a: Complex, b: Complex) -> Complex {\n    Complex {\n        re: a.re.wrapping_mul(b.re).wrapping_sub(a.im.wrapping_mul(b.im)),\n        im: a.re.wrapping_mul(b.im).wrapping_add(a.im.wrapping_mul(b.re)),\n    }\n}\nfn squares(re: &[u32; 8], im: &[u32; 8]) -> ([u32; 8], [u32; 8]) {\n    pack for k in 0..8 across lanes {\n        let z = Complex { re: re[k], im: im[k] };\n        let s = mul(z, z);\n        (s.re, s.im)\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

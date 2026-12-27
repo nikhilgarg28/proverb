@@ -1,0 +1,17 @@
+{
+  "question": "Does a range that does not start at 0 give an array of as many elements as it has steps?",
+  "spec": [
+    "pack.steps",
+    "pack.value"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn part(xs: &[u8; 32]) -> [u8; 11] { pack for k in 5..16 across lanes { xs[k] } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

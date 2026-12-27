@@ -1,0 +1,20 @@
+{
+  "question": "May a lane call a function of the same package that has no `#[lane]`?",
+  "spec": [
+    "lanes.mark"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn upper(c: u8) -> u8 { if c >= 97 && c <= 122 { c - 32 } else { c } }\n\nfn all_upper(xs: &[u8; 32]) -> [u8; 32] { pack for k in 0..32 across lanes { upper(xs[k]) } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a lane can call only functions with `#[lane]`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}
