@@ -220,6 +220,12 @@ def checkStructuralHeads : IO Unit := do
     let head := headPattern w (.assoc model "M" [row])
     assertThat "only a structural projection is rigid" (head.isSome == !custom)
     assertThat "an unrelated projection stays abstract" (headPattern w (.assoc model "Other" [row])).isNone
+    for gives in [false, true] do
+      let pointer := fun t => Ty.fnPtr [.entry t gives] (.int "u32") false
+      assertThat "a contract entry in a head obeys the structural model exception"
+        (Founded.headNamesAssociated w (pointer (.assoc model "M" [row])) == custom)
+      assertThat "an ordinary projection in a contract entry is forbidden in a head"
+        (Founded.headNamesAssociated w (pointer (.assoc model "Other" [row])))
 
 def checkModelAtExit : IO Unit := do
   for exclusive in [true, false] do

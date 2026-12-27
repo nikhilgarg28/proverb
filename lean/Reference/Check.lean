@@ -6424,7 +6424,7 @@ partial def headNamesAssociated (w : World) : Ty → Bool
       | .adt k _ => (w.adts[k]?).any (·.kind == "UnionItem")
       | _ => false) || headNamesAssociated w s
   | .tuple ts | .adt _ ts => ts.any (headNamesAssociated w)
-  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => headNamesAssociated w e
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ | .entry e _ => headNamesAssociated w e
   | .arrow a b => headNamesAssociated w a || headNamesAssociated w b
   | .fnPtr ps r _ => ps.any (headNamesAssociated w) || headNamesAssociated w r
   | _ => false
