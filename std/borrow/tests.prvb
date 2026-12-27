@@ -77,3 +77,18 @@ fn owned_character() -> TestResult {
     c.borrow().clone_into(&mut dst);
     expect(dst == c.to_owned())
 }
+
+fn reverse_view<B: BorrowMut<[u32]>>(b: &mut B) -> usize {
+    let items = &mut b.borrow_mut();
+    items.reverse();
+    items.len()
+}
+
+#[test]
+fn mutable_array_views() -> TestResult {
+    let mut a = [7u32, 42u32];
+    let mut empty: [u32; 0] = [];
+    let len = reverse_view(&mut a);
+    let zero = reverse_view(&mut empty);
+    expect(len == 2 && zero == 0 && a[0] == 42 && a[1] == 7)
+}

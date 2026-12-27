@@ -1,5 +1,18 @@
 use std::proof::Goal;
-use std::logical::{ModelOf, Equiv, TotalOrder, congr, subst};
+use std::logical::{
+    ModelOf,
+    Equiv,
+    TotalOrder,
+    congr,
+    subst,
+    List,
+    snapshots,
+    take_list,
+    take_length,
+    project,
+    sym,
+};
+use std::slice::splice_whole;
 use std::lifetime::{Ref, Alive, Lifetime};
 use std::cmp::Ord;
 use std::hash::Hash;
@@ -395,6 +408,30 @@ pub fn borrowed<k: Lifetime, T: ToOwned>(x: Ref<k, T>) -> (r: Cow<Ref<k, T>, T::
     gives(@(r === Cow::Borrowed(x)))
 {
     Cow::Borrowed(x)
+}
+
+// The release proof receives the future snapshot of this exact range.
+// Its length is fixed, so overwriting the entire array restores the view.
+impl<T: ?Discard, const N: usize> BorrowMut<[T]> for [T; N] {
+    fn borrow_mut(&mut self) -> (r: &mut [T])
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        let n = self.len();
+        let xs: List<Snap<T>> = self.element_snapshots();
+        let size: @(length(xs) === self.len()) = self.snapshot_size();
+        let exact: @(length(take_list(n, xs)) === n) = take_length(xs, model!(n))(_);
+        self[..]
+            # (
+                _,
+                |x: Snap<[T]>| congr(
+                    sym(splice_whole(xs, snapshots<T>(x), model!(n), size, _)),
+                    |l: List<Snap<T>>| project(l, |v: Snap<T>| T::model(v)),
+                ),
+            )
+    }
 }
 
 #[cfg(test)]

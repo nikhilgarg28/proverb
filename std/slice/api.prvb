@@ -1006,3 +1006,12 @@ pub logic fn selection_write<X: Logical + Copy>(
         )
     )
 }
+
+// A whole-range overwrite agrees with its replacement when the extents match.
+pub(crate) logic fn splice_whole<X: Logical + Copy>(
+    old: List<X>,
+    xs: List<X>,
+    n: Nat,
+    size: @(length(old) === n),
+    full: @(length(xs) === n),
+) -> @(splice_list(old, 0, n, xs) === xs);
