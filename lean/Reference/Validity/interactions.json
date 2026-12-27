@@ -708,6 +708,15 @@
         ],
         "proof": "ProjectionRead.function_body",
         "scope": "The actual function checker uses one environment where every readable whole local of a free member type returns its contents and preserves state when copied exactly if the member is marked Copy, with core.check.copy on the opposite declaration. Opened binders must be fresh for the receiver."
+      },
+      {
+        "rules": [
+          "core.check.trait",
+          "core.ty.assoc",
+          "gen.assoc.copy"
+        ],
+        "proof": "BoundReach.binding",
+        "scope": "Every associated equality selected by the real Core lookup has a path of instantiated supertraits from a written bound of the same receiver. The endpoint has the selected binding and matching ordinary arguments."
       }
     ]
   }

@@ -176,6 +176,12 @@ body opens fresh names for the receiver. The interpretation of
 logical indices and the proof that admitted scopes have compatible
 equalities remain open.
 
+[BoundReach](BoundReach.lean) proves every bound returned by the inherited-bound
+search follows a path of declared supertraits. Every equality chosen by Core
+has such a path from a written bound of the receiver. The search covers all
+paths exactly when its result contains the immediate successors of each bound
+it returns. Establishing that closure for every admitted hierarchy is open.
+
 ## Reading a claim
 
 For each proof, the [clause index](clauses.json) quotes the part of a rule

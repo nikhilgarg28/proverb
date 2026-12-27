@@ -5,6 +5,7 @@ import Reference.Validity.Arithmetic
 import Reference.Validity.AssociatedAdmission
 import Reference.Validity.AssociatedBounds
 import Reference.Validity.AssociatedClassStage
+import Reference.Validity.BoundReach
 import Reference.Validity.CastSlot
 import Reference.Validity.Character
 import Reference.Validity.Configuration
