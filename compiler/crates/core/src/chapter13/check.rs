@@ -2350,21 +2350,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (None, None) => return Ok(inst),
                 (Some(LArg::Term { t }), Some((y, a))) => {
                     let want = k.subst(self.st, &inst, a);
-                    let t = self.term_here(s, t, &want).inspect_err(|err| {
-                        if let LogicalTy::Ty { r#type } = &want {
-                            let target = super::terms::unfold(self.st, *r#type);
-                            let proof = super::terms::unfold(self.st, *t);
-                            eprintln!("failure {err:?}\ntarget {target:?}\nproof {proof:?}");
-                            for (name, ty) in &s.logic {
-                                if let LogicalTy::Ty { r#type } = ty
-                                    && name.starts_with("%extent")
-                                {
-                                    let fact = super::terms::unfold(self.st, *r#type);
-                                    eprintln!("extent {name} {fact:?}");
-                                }
-                            }
-                        }
-                    })?;
+                    let t = self.term_here(s, t, &want)?;
                     self.proves(&s.logic, y, &t, &want)?;
                     inst = inst.bind(y, t);
                 }

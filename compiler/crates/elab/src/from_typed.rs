@@ -18248,7 +18248,11 @@ impl<'a> Body<'a> {
                 },
             );
         }
-        Ok(self.id(&proof))
+        // A hole inside the proof must refer to the actual release
+        // snapshot. Under the lambda it would be checked for an arbitrary
+        // slice, outside the extent assumption on the fresh snapshot.
+        let proof = self.id(&proof);
+        Ok(term::beta_head(self.st, proof))
     }
 
     fn entries(&mut self, node: t::NodeId, needs: &[t::Entry], yielding: bool) -> R<Vec<c::LArg>> {
