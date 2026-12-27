@@ -287,6 +287,11 @@ def run : IO Unit := do
   checkFinalInResult
   checkDeclaredEvidence
   checkStructuralHeads
+  let count := Ty.param 0
+  let indexed := Ty.array (.int "u16") count
+  let nested := Ty.fnPtr [.entry (.lent indexed false) false] (.array indexed (.number 4)) false
+  assertThat "array lengths in pointer entries and results retain every occurrence"
+    (constArguments default nested == [count, count, .number 4])
   let capture (e : Tree) := node "ModelExpr" [e]
   let modelCase (e : Tree) := node "FnItem" [tok "Logic" "logic", tok "Ident" "test",
     node "Params" [], block [letTree "x" (lit "1u32"), stmt (capture e) true]]

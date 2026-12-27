@@ -12,6 +12,7 @@ import Reference.Validity.Configuration
 import Reference.Validity.Constant
 import Reference.Validity.Conversion
 import Reference.Validity.CoreOverlap
+import Reference.Validity.ConstHead
 import Reference.Validity.Copy
 import Reference.Validity.CopyBound
 import Reference.Validity.CopyDeclaration

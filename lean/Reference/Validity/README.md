@@ -221,8 +221,14 @@ eligibility remain separate obligations. The current rule comes from the
 control extraction. Constant and logical arguments occupy slots but cannot
 choose an implementation. An array's count and nominal const arguments
 are likewise erased for overlap. Application still inspects constant
-arguments. The separate declaration-site rule that each constant must be
-an impl parameter appearing once remains open. For omitted trait arguments,
+arguments. For each resolved sequence of literals and parameter identities,
+the [declaration proof](ConstHead.lean) shows that the checker accepts
+exactly distinct parameters and retains their identities across the
+receiver and its trait arguments. A fixed array length always fails this
+check. Two fresh lengths produce the same array coherence pattern. The
+formation of all source const slots and Core agreement remain open.
+
+For omitted trait arguments,
 the generic-defaults decision records “infer first, then defaults.” A full
 rule for the expansion of defaults in an impl head, such as `impl Mix for
 Fast` with `trait Mix<R = Self>`, is missing. The compiler and Lean both

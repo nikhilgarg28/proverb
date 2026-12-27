@@ -252,47 +252,62 @@ def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) :=
       g.traitId == entry.1.traitId && overlap g.parts entry.1.parts
   ((conflicts.map fun entry => (entry.1.file, entry.1.node)).toArray, skipped)
 
-/-- The const arguments a type gives to structs and enums. -/
-partial def constArguments (w : World) : Ty → List Ty
+/-- The written array lengths and nominal const arguments in a type. -/
+-- spec: gen.impl.const
+def constArguments (w : World) : Ty → List Ty
   | .adt k ts =>
     let gs := ((w.adts[k]?).map (·.generics)).getD #[]
-    ts.zipIdx.flatMap fun (t, i) =>
-      if gs[i]?.any (·.kind == .const) then [t] else constArguments w t
-  | .tuple ts | .assoc _ _ ts => ts.flatMap (constArguments w)
-  | .array t _ | .slice t | .ptr t => constArguments w t
+    ts.attach.zipIdx.flatMap fun (t, i) =>
+      have _ := List.sizeOf_lt_of_mem t.property
+      if gs[i]?.any (·.kind == .const) then [t.val] else constArguments w t.val
+  | .tuple ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts =>
+    ts.attach.flatMap fun t =>
+      have _ := List.sizeOf_lt_of_mem t.property
+      constArguments w t.val
+  | .array t n => constArguments w t ++ [n]
+  | .slice t | .ptr t | .snap t | .lent t _ | .entry t _ | .hiddenValue t | .equal _ t => constArguments w t
   | .arrow a b => constArguments w a ++ constArguments w b
-  | .fnPtr ps r _ => (ps ++ [r]).flatMap (constArguments w)
+  | .fnPtr ps r _ | .any ps r =>
+    (ps.attach.flatMap fun t =>
+      have _ := List.sizeOf_lt_of_mem t.property
+      constArguments w t.val) ++ constArguments w r
   | _ => []
+termination_by t => sizeOf t
+decreasing_by all_goals simp_wf <;> omega
 
-/-- `gen.impl.const`: in the head of an implementation each const argument
-of a struct or enum is a const parameter, written once (`P0295`), as (file,
-the type that holds a wrong one). -/
-def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
-  let mut out := #[]
-  for fi in [:w.files.size] do
-    let tf := w.files[fi]!
-    let f := tf.src
-    for n in f.nodes 0 do
-      if f.kind n != "ImplItem" || w.completions.contains (fi,n) then continue
-      let sc : TyScope := { file := fi, generics := genericsOf w fi n, selfTy := none }
-      let heads := (f.nodes n).filter (fun c => isType (f.kind c))
-      let mut seen : List Ty := []
-      for (head, i) in heads.toList.zipIdx.reverse do
-        -- the implemented trait is no type: its arguments are
-        let types := if f.has n "For" && i == 0 then (argNodes f (segments f head).2).toList else [head]
-        for a in types.flatMap (fun t => constArguments w (readTy w sc t)) do
-          match a with
-          -- the first wrong one of each type is reported
-          | .number _ =>
-            out := out.push (fi, head)
-            break
-          | .param _ =>
-            if seen.contains a then
-              out := out.push (fi, head)
-              break
-            seen := a :: seen
-          | _ => pure ()
-  return out
+/-- Stop at the first literal or repeated parameter in a written head
+component. Retain the parameters already seen for the next component. -/
+-- spec: gen.impl.const
+def scanConsts (seen : List Nat) : List Ty → List Nat × Bool
+  | [] => (seen, true)
+  | .number _ :: _ => (seen, false)
+  | .param i :: ts => if i ∈ seen then (seen, false) else scanConsts (i :: seen) ts
+  | _ :: ts => scanConsts seen ts
+
+/-- Each written component has its own diagnostic location. Parameter
+identity is shared between the receiver and the trait arguments. -/
+-- spec: gen.impl.const
+def constGroupErrors (seen : List Nat) : List (Nat × List Ty) → List Nat
+  | [] => []
+  | (pos, ts) :: rest =>
+    let (next, ok) := scanConsts seen ts
+    if ok then constGroupErrors next rest else pos :: constGroupErrors next rest
+
+-- spec: gen.impl.const
+def writtenConstGroups (w : World) (fi n : Nat) : List (Nat × List Ty) :=
+  let f := w.files[fi]!.src
+  let sc : TyScope := { file := fi, generics := genericsOf w fi n, selfTy := none }
+  let heads := (f.nodes n).filter (fun c => isType (f.kind c))
+  heads.toList.zipIdx.reverse.map fun (head, i) =>
+    let types := if f.has n "For" && i == 0 then (argNodes f (segments f head).2).toList else [head]
+    (head, types.flatMap fun t => constArguments w (readTy w sc t))
+
+/-- The declarations rejected by the source head check, in source order. -/
+-- spec: gen.impl.const
+def constHeadErrors (w : World) : Array (Nat × Nat) :=
+  ((topLevelSites w).flatMap fun (fi,n) =>
+    if w.files[fi]!.src.kind n != "ImplItem" || w.completions.contains (fi,n) then []
+    else (constGroupErrors [] (writtenConstGroups w fi n)).map fun pos => (fi,pos)).toArray
 
 /-- The parameter a written argument names when it is a lone parameter:
 the token that declares it. -/

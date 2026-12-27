@@ -843,6 +843,14 @@
           "gen.impl.no-specialization"
         ],
         "scope": "Starting at all top-level sites in the selected files, the exact diagnostic locations are the later resolved heads with a common finite instance with some earlier same-trait head in source order. Equal declarations remain distinct occurrences."
+      },
+      {
+        "rules": [
+          "gen.impl.const",
+          "gen.impl.coherence"
+        ],
+        "proof": "ConstHead.fresh_lengths",
+        "scope": "Two array lengths pass the declaration check exactly when both name parameters fresh after checking the element. Their actual source coherence patterns then agree regardless of those parameter identities."
       }
     ]
   },

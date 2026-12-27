@@ -3199,14 +3199,20 @@ fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
             }
         }
         Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => each(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, count) => {
+            const_arguments(store, sigs, e, out);
+            out.push(count);
+        }
+        Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) | Kind::HiddenValue(e) => {
             const_arguments(store, sigs, e, out);
         }
+        Kind::Hidden(l, _) | Kind::Trait(_, l) => each(l),
+        Kind::Equal(_, value) => const_arguments(store, sigs, value, out),
         Kind::Arrow(a, b) => {
             const_arguments(store, sigs, a, out);
             const_arguments(store, sigs, b, out);
         }
-        Kind::FnPtr(l, r, _) => {
+        Kind::FnPtr(l, r, _) | Kind::Any(l, r) => {
             each(l);
             const_arguments(store, sigs, r, out);
         }
@@ -3214,8 +3220,8 @@ fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
     }
 }
 
-/// In the head of an implementation each const argument of a struct or
-/// enum is a const parameter, written once (`gen.impl.const`): a type's
+/// In an implementation head every array length and every const argument of
+/// a struct or enum is a const parameter, written once (`gen.impl.const`): a type's
 /// methods and implementations are the same whatever its numbers are.
 fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
@@ -3241,7 +3247,7 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             for a in consts {
                 let (message, label) = match sigs.interner.kind(a) {
                     Kind::Numeral(n) => (
-                        "a const argument in the head of an implementation is a const parameter"
+                        "an implementation cannot be for one value of a const parameter"
                             .to_string(),
                         format!("this names the number {n}"),
                     ),

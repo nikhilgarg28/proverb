@@ -1570,7 +1570,8 @@
           "SourceHead.array_pattern",
           "SourceHead.nominal_fields",
           "SourceHead.argument_map",
-          "SourceHead.reports"
+          "SourceHead.reports",
+          "ConstHead.fresh_lengths"
         ]
       },
       {
@@ -1585,8 +1586,23 @@
     ]
   },
   "gen.impl.const": {
-    "open": "Ground the separate declaration-site admissibility check that each const argument in every form of implementation head names its own const parameter exactly once, including arrays, nested nominal types and trait arguments. Relate all legal heads and the independent Core checker to constant erasure.",
+    "open": "Prove complete extraction of written const occurrences in every head form and formation of every resolved slot from a declared const parameter or a literal. Establish independent Core admission and value-independent member selection. The rule applies to implementation heads. Functions taking a particular length or nominal const argument are allowed.",
     "parts": [
+      {
+        "quote": "In the head of an `impl`, every const argument is a const parameter of the `impl`, and each is written there once.",
+        "scope": "For every sequence of resolved literals and parameter identities, the production declaration scan succeeds exactly for fresh parameters. Every group shares one history across the receiver and all trait arguments. The final state contains precisely the reversed parameter list followed by the initial history. Every file and rejected written component has a source location. An array contributes its element’s occurrences followed by its own length, including for nested arrays.",
+        "proofs": [
+          "ConstHead.scan",
+          "ConstHead.parameters",
+          "ConstHead.append",
+          "ConstHead.groups",
+          "ConstHead.declaration",
+          "ConstHead.array",
+          "ConstHead.reported",
+          "ConstHead.fixed_length",
+          "ConstHead.fresh_lengths"
+        ]
+      },
       {
         "quote": "it ignores const arguments, as it ignores logical ones.",
         "scope": "All parameter positions of the actual trait-argument extractor count for arity. Only ordinary types are read. Renaming, replacing or failing to read an erased value cannot change its result. The array head omits the length when checking coherence. These claims concern overlap and do not validate a head's const uses at its declaration. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth. Two extracted declarations with the same trait, receiver pattern and ordinary argument patterns cause the actual source report at the later location even when all their constant and logical arguments differ.",
@@ -1597,7 +1613,8 @@
           "SourceHead.array",
           "SourceHead.array_pattern",
           "SourceHead.nominal_fields",
-          "SourceHead.reports"
+          "SourceHead.reports",
+          "ConstHead.fresh_lengths"
         ]
       }
     ]

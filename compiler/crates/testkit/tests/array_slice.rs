@@ -837,14 +837,15 @@ trait Cell {
     fn cell(&self) -> &u32;
     fn cell_mut(&mut self) -> &mut u32;
 }
-impl Cell for [u32; 1] {
-    fn cell(&self) -> &u32 { &self[0] }
-    fn cell_mut(&mut self) -> &mut u32 { &mut self[0] }
+struct Cells { data: [u32; 1] }
+impl Cell for Cells {
+    fn cell(&self) -> &u32 { &self.data[0] }
+    fn cell_mut(&mut self) -> &mut u32 { &mut self.data[0] }
 }
 fn shared<T: Cell>(x: &T) -> &u32 { x.cell() }
 fn exclusive<T: Cell>(x: &mut T) -> &mut u32 { x.cell_mut() }
 fn main() -> u32 {
-    let mut a = [0u32];
+    let mut a = Cells { data: [0u32] };
     exclusive(&mut a) = 42;
     shared(&a)
 }
