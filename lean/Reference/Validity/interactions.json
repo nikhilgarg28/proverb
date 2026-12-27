@@ -457,6 +457,22 @@
           "core.check.copy"
         ],
         "scope": "Both acceptance and rejection occur on the same local, content and syntax when only the declared Copy flag changes."
+      },
+      {
+        "proof": "CopyDepth.copy_discard",
+        "rules": [
+          "types.class.copy",
+          "core.ctx.own.cell"
+        ],
+        "scope": "Copy entails Discard for any structural aggregate when it does so on all its nonstructural components, with both queries evaluated on the same program."
+      },
+      {
+        "proof": "CopyDepth.atomic_aggregate",
+        "rules": [
+          "types.class.copy",
+          "core.ctx.own.cell"
+        ],
+        "scope": "On all aggregates of supported scalar and pointer leaves, the actual Copy, plain and Discard queries simultaneously return true, irrespective of program declarations or nesting."
       }
     ]
   }

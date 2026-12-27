@@ -276,7 +276,7 @@
     ]
   },
   "core.check.copy": {
-    "open": "Close agreement of declarative and executable lookup for every place, including evidence elaboration, and show the kernel Copy classifier on the remaining type forms agrees with the Copy definition in core.ctx.own.cell on all admitted declarations and types. The classifier uses a fixed recursion budget (existing consistency audit CORE-21). No premise about declaration uniqueness or generator preservation is needed for the copy branch itself.",
+    "open": "Close agreement of declarative and executable lookup for every place, including evidence elaboration, and show the kernel Copy classifier on the remaining type forms agrees with the Copy definition in core.ctx.own.cell on all admitted declarations and types. Array and tuple inheritance is proved. Nominal and projection expansion still use a recursion budget (existing consistency audit CORE-21). No premise about declaration uniqueness or generator preservation is needed for the copy branch itself.",
     "parts": [
       {
         "proofs": [
@@ -673,16 +673,21 @@
     ]
   },
   "core.ctx.own.cell": {
-    "open": "Verify the ownership of cells, all plain and Copy classes including nominal and logical types, and declaration restrictions. The fixed budget in isCopy omits legal structural types.",
+    "open": "Verify cell ownership and the remaining leaf classifications, including nominal and logical types, declaration restrictions and the budget for unfolding declarations and projections. The tuple and array inheritance law is discharged for every element class decision.",
     "parts": [
       {
         "quote": "a tuple or array of Copy types",
-        "scope": "A finite Copy derivation exists at every nesting depth for length-one arrays of bool. Normalization preserves the type, and the actual classifier accepts whenever the supplied recursion budget exceeds the nesting depth. This implication leaves the public classifier’s completeness open.",
+        "scope": "The kernel class of every array equals the class of its element, regardless of length. A tuple is Copy exactly when every immediate component is Copy, including empty tuples. Flattening any finite nesting yields the same decision. Boolean arrays at every depth have independent Copy derivations and are accepted by the actual kernel.",
         "proofs": [
           "CopyDepth.normalized",
           "CopyDepth.every_depth",
-          "CopyDepth.sufficient"
-        ]
+          "CopyDepth.components",
+          "CopyDepth.copy",
+          "CopyDepth.array_copy",
+          "CopyDepth.tuple_copy",
+          "CopyDepth.all_depths"
+        ],
+        "exhaustive": "The equations quantify over every Core program, element type, array length, tuple arity and tuple proof list. Other constructors supply the component class judgments required by this structural clause."
       },
       {
         "quote": "a type parameter bounded `Copy`",
@@ -690,6 +695,23 @@
         "proofs": [
           "CopyBound.lookup",
           "CopyBound.abstract"
+        ]
+      },
+      {
+        "quote": "tuple or array of plain types",
+        "scope": "Across all tuple and array nesting the plain classifier requires every nonstructural component to be plain. At positive budget the Discard query likewise agrees with all components, and an implication from Copy to Discard on the leaves lifts to the containing type.",
+        "proofs": [
+          "CopyDepth.plain",
+          "CopyDepth.discard",
+          "CopyDepth.copy_discard"
+        ]
+      },
+      {
+        "quote": "A type is *Copy* when a value of it may be copied: a primitive, a pointer, a function pointer,",
+        "scope": "For every Core program, Boolean, integer, character, float, pointer, function pointer and external function types are Copy, plain and Discard. The same holds for every finite aggregate with only these leaves, including empty tuples.",
+        "proofs": [
+          "CopyDepth.atomic",
+          "CopyDepth.atomic_aggregate"
         ]
       }
     ]
@@ -1856,6 +1878,15 @@
         "scope": "Given the kernel class decision and a sized, readable whole Core local, a sequence of any finite length reads the same content with no change of generator or store.",
         "proofs": [
           "CopyBound.repeat_reads"
+        ]
+      },
+      {
+        "quote": "A `Copy` type is `Discard`",
+        "scope": "For any finite nesting of tuples and arrays, an implication from Copy to Discard for the component types gives that same implication for the enclosing type. Discharging it at every nonstructural type is open. The implication is discharged outright for Boolean, integer, character, float and pointer or function types and any array or tuple built from them.",
+        "proofs": [
+          "CopyDepth.copy_discard",
+          "CopyDepth.atomic",
+          "CopyDepth.atomic_aggregate"
         ]
       }
     ]

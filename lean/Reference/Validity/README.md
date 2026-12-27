@@ -73,9 +73,9 @@ establishes a conflict.
 
 The generated per-rule JSON reports two independent statuses. For
 `clauseCoverage`, a partial entry has quoted claims, unquoted passages
-in `unmapped`, and unresolved semantic requirements in `open`. A whole
-rule requires a positive review explaining why its current claims exhaust
-the English. The audit checks its text coverage and theorem references.
+in `unmapped`, and unresolved semantic requirements in `open`. An `exhaustive` entry explains why a proof covers the whole quoted
+requirement. A whole rule requires exhaustive coverage of all its clauses
+and a positive review of the English. The audit checks its text coverage and theorem references.
 A review still has to check that those theorems express the English.
 
 The [interaction register](interactions.json) lists decisions shared by
@@ -96,12 +96,12 @@ The first classifier dependency is a type parameter. [CopyBound](CopyBound.lean)
 provides a stage for that query with independent `Bound` derivations on
 the declaration scope. The actual kernel agrees on both Boolean answers.
 The same declaration evidence feeds the whole local read and arbitrary
-finite repetitions. [CopyDepth](CopyDepth.lean) gives a Copy derivation
-for nested Boolean arrays at every depth. The rule accepts the entire
-family. The kernel’s current fixed budget leaves completeness open.
-CORE-21 in the [existing audit](../../../issues/consistency-audit.md#core-21-fuel-caps-in-type-traversals)
-tracks the discrepancy. The acceptance proof explicitly identifies the
-depths that the classifier handles.
+finite repetitions. [CopyDepth](CopyDepth.lean) discharges the clause “a tuple
+or array of Copy types” for any tuple, array length and nesting depth.
+Its proof exposed the old classifier’s limit at 64 nested Boolean arrays.
+[The independent correction](https://github.com/nikhilgarg28/proverb/pull/937)
+lets the kernel and Rust traverse the finite syntax. Nominal and projection
+expansion remain open under CORE-21 in the [existing audit](../../../issues/consistency-audit.md#core-21-fuel-caps-in-type-traversals).
 
 ## Reading a claim
 

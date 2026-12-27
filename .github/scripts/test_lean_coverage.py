@@ -237,6 +237,9 @@ throw (CoreSpec.err rule "detail")
         part = dict(quote='A.', scope='Every input.', proofs=['Demo.go'])
         records = {'a': dict(parts=[part], complete='The stated decision is exhaustive.')}
         rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a'])]}
+        with self.assertRaisesRegex(ValueError, 'coverage of all text'):
+            audit.attach_clauses({'a': dict(english='A.')}, rows, records, {})
+        part['exhaustive'] = 'Both results on every input are covered.'
         audit.attach_clauses({'a': dict(english='A.')}, rows, records, {})
         with self.assertRaisesRegex(ValueError, 'coverage of all text'):
             audit.attach_clauses({'a': dict(english='A. B.')}, rows, records, {})

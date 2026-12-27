@@ -32,7 +32,9 @@ theorem lookup (x : String) (qs : List Kernel.TyParam) :
 theorem abstract (P : Program) (T : Ty) {x : String} (normal : normTy P T = .param x) :
     isCopy P T = true ↔ Bound x P.scope := by
   unfold isCopy
-  rw [isCopyF, normal]
+  have leaf (f : Ty → Bool) : structuralClass f T = f T := by
+    cases T <;> simp_all [structuralClass, normTy, normalizeTypeShape]
+  rw [isCopyF, leaf, normal]
   exact lookup x P.scope
 
 -- spec: types.param.copy types.class.copy.param

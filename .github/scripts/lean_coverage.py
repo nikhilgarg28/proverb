@@ -248,8 +248,11 @@ def attach_clauses(index, audit, records, changed):
         row['parts'] = record['parts']
         spans = []
         for part in record['parts']:
-            require(part.keys() - {'revisedBy'} == {'quote', 'scope', 'proofs'} and part['scope'].strip()
+            require(part.keys() - {'revisedBy', 'exhaustive'} == {'quote', 'scope', 'proofs'} and part['scope'].strip()
                     and part['proofs'] and part['quote'].strip(), f'{key}: incomplete clause')
+            if 'exhaustive' in part:
+                require(isinstance(part['exhaustive'], str) and part['exhaustive'].strip()
+                        and 'revisedBy' not in part, f'{key}: justify the exhaustive scope')
             if 'revisedBy' in part:
                 ref = part['revisedBy']
                 require(ref in index and ref != key, f'{key}: invalid replacement rule {ref}')
@@ -278,8 +281,8 @@ def attach_clauses(index, audit, records, changed):
         row['prior'] = [part for part in record['parts'] if 'revisedBy' in part]
         row['parts'] = [part for part in record['parts'] if 'revisedBy' not in part]
         if review == 'complete':
-            require(not row['unmapped'] and not row['prior'],
-                    f'{key}: whole-rule review requires current coverage of all text')
+            require(not row['unmapped'] and not row['prior'] and all('exhaustive' in p for p in row['parts']),
+                    f'{key}: whole-rule review requires exhaustive current coverage of all text')
     require(not unused, f'validity theorems missing clause scope: {sorted(unused)}')
 
 
@@ -545,9 +548,12 @@ def main():
         lines.append(f"{started} of {total} accepted or legacy rule IDs have a current scoped claim. "
                      f"{total - started} await their first current claim.")
         current = [row for row in index.values() if row['provenance']['group'] in {'accepted RFC', 'legacy'}]
+        exhaustive = sum('exhaustive' in part for row in current if not row.get('stale')
+                         for part in row.get('parts', []))
         completed = sum(row['clauseCoverage'] == 'complete' for row in current)
         joint = Counter(row['jointCoverage'] for row in current)
-        lines.append(f"{completed} current rule IDs have reviewed whole-clause coverage. "
+        lines.append(f"{exhaustive} quoted clauses have an exhaustive formalization. "
+                     f"{completed} current rule IDs have reviewed whole-clause coverage. "
                      f"Joint consistency: {joint['scoped']} have scoped proofs, "
                      f"{joint['pending']} are assigned to open obligations without a joint proof, "
                      f"{joint['unassessed']} await assessment.")
