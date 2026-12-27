@@ -276,7 +276,7 @@
     ]
   },
   "core.check.copy": {
-    "open": "Close agreement of declarative and executable lookup for every place, including evidence elaboration, and show the kernel Copy classifier agrees with the Copy definition in core.ctx.own.cell on all admitted declarations and types. The classifier uses a fixed recursion budget (existing consistency audit CORE-21). No premise about declaration uniqueness or generator preservation is needed for the copy branch itself.",
+    "open": "Close agreement of declarative and executable lookup for every place, including evidence elaboration, and show the kernel Copy classifier on the remaining type forms agrees with the Copy definition in core.ctx.own.cell on all admitted declarations and types. The classifier uses a fixed recursion budget (existing consistency audit CORE-21). No premise about declaration uniqueness or generator preservation is needed for the copy branch itself.",
     "parts": [
       {
         "proofs": [
@@ -292,10 +292,14 @@
           "Copy.derivation",
           "Copy.checked",
           "Copy.kernel",
-          "Copy.lookup_error"
+          "Copy.lookup_error",
+          "CopyBound.local_copy",
+          "CopyBound.repeat_reads",
+          "CopyBound.no_bound",
+          "CopyBound.witnesses"
         ],
         "quote": "G(p) = t T is Copy ---------------------------------------------- copy p has value t, and leaves G unchanged",
-        "scope": "Conditional on resolution and Copy agreement, the real copy branch is equivalent to OperandOk, including the exact value and unchanged store and generator. Its rejection rule is determined by prior resolution, wholeness, Copy, sizedness and read access. Discharged for all local and static roots, including a previously moved local. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup."
+        "scope": "Conditional on resolution and Copy agreement, the real copy branch is equivalent to OperandOk, including the exact value and unchanged store and generator. Its rejection rule is determined by prior resolution, wholeness, Copy, sizedness and read access. Discharged for all local and static roots, including a previously moved local. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. The same local can be read any finite number of times. Opposite bound declarations give both acceptance and the copy diagnostic in an explicit store."
       }
     ]
   },
@@ -356,7 +360,8 @@
           "Access.read_only",
           "Copy.derivation",
           "Copy.checked",
-          "Copy.kernel"
+          "Copy.kernel",
+          "CopyBound.local_copy"
         ],
         "quote": "While it is in force, a place that overlaps `p` is not used except through `x` if `M` is `&mut`, and is only read (copied, passed or held by `&`, branched on by `case &`) if `M` is `&`.",
         "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn. The actual operand branch requires read access on copy and write access on move, including the respective failure labels. Traversal through a payload opened for sharing rules out mutation even when nested. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup."
@@ -667,6 +672,28 @@
       }
     ]
   },
+  "core.ctx.own.cell": {
+    "open": "Verify the ownership of cells, all plain and Copy classes including nominal and logical types, and declaration restrictions. The fixed budget in isCopy omits legal structural types.",
+    "parts": [
+      {
+        "quote": "a tuple or array of Copy types",
+        "scope": "A finite Copy derivation exists at every nesting depth for length-one arrays of bool. Normalization preserves the type, and the actual classifier accepts whenever the supplied recursion budget exceeds the nesting depth. This implication leaves the public classifier’s completeness open.",
+        "proofs": [
+          "CopyDepth.normalized",
+          "CopyDepth.every_depth",
+          "CopyDepth.sufficient"
+        ]
+      },
+      {
+        "quote": "a type parameter bounded `Copy`",
+        "scope": "For a type normalizing to a parameter, the scope lookup decides its Copy bound. The qualification is discharged outright for the actual parameter syntax.",
+        "proofs": [
+          "CopyBound.lookup",
+          "CopyBound.abstract"
+        ]
+      }
+    ]
+  },
   "core.ctx.read": {
     "open": "Relate surface snapshot reads to these terms and prove old facts retain their interpretations under every enclosing step and binder, including calls.",
     "parts": [
@@ -925,7 +952,8 @@
           "Operands.cons",
           "Operands.accepts",
           "Operands.bind_error",
-          "Operands.errors"
+          "Operands.errors",
+          "CopyBound.repeat_reads"
         ],
         "quote": "op(o..; t..) a primitive operation",
         "scope": "The actual operand traversal agrees with OperandsOk whenever each local decision agrees with OperandOk and preserves the generator. A rejection has a valid prefix and the same rule ID as its first failure. All resolved constant lists satisfy the hypotheses. The theorem concerns the operand list alone."
@@ -1820,6 +1848,33 @@
       }
     ]
   },
+  "types.class.copy": {
+    "open": "Validate all field types, permissions, Drop and Discard restrictions and combinations of parameter bounds at declaration admission. Establish reachability from source uses.",
+    "parts": [
+      {
+        "quote": "A type declared `Copy` may be used by value any number of times.",
+        "scope": "Given the kernel class decision and a sized, readable whole Core local, a sequence of any finite length reads the same content with no change of generator or store.",
+        "proofs": [
+          "CopyBound.repeat_reads"
+        ]
+      }
+    ]
+  },
+  "types.class.copy.param": {
+    "open": "Verify class checking of nominal fields at their arguments, associated projections, recursive fields, permissions, logical types and declaration admission. Establish that body checking constructs the specified scope.",
+    "parts": [
+      {
+        "quote": "A type parameter is `Copy` where its bounds say so",
+        "scope": "For every Core program and parameter name, the real classifier returns exactly the Copy bit of its first matching scope entry. The same holds for any type normalizing to that parameter.",
+        "proofs": [
+          "CopyBound.lookup",
+          "CopyBound.abstract",
+          "CopyBound.parameter",
+          "CopyBound.independent"
+        ]
+      }
+    ]
+  },
   "types.literal.range": {
     "open": "Prove parsing, literal collection and type resolution, and that the reporting site reaches every out-of-range literal.",
     "parts": [
@@ -1887,6 +1942,37 @@
         ],
         "quote": "In logical code it is the value's model.",
         "scope": "For the kernel adapter, applying its unsigned index model to this parameter snapshot and reading its numeral form yields exactly the variable naming the parameter."
+      }
+    ]
+  },
+  "types.param.copy": {
+    "open": "Connect generic call admission to actual argument classes, unbounded moves and reinitialization, validation of class declarations and erasure. Repeated reads are shown for whole, readable locals in Core.",
+    "parts": [
+      {
+        "quote": "A parameter bounded `T: Copy` accepts only Copy types and permits repeated by-value uses of its values.",
+        "scope": "The abstract parameter class is exactly the first matching declaration’s Copy flag. For an initialized, readable local of a Copy type, every finite sequence of copies yields the same content and leaves the store and generator unchanged. Call admission is open.",
+        "proofs": [
+          "CopyBound.lookup",
+          "CopyBound.abstract",
+          "CopyBound.parameter",
+          "CopyBound.local_copy",
+          "CopyBound.repeat_reads",
+          "CopyBound.witnesses"
+        ]
+      },
+      {
+        "quote": "Without Copy evidence, a by-value use moves the value under the ordinary ownership rules; a later use requires reinitialization.",
+        "scope": "An explicit copy of a whole local of parameter type lacking the bound fails with core.check.copy. Choosing and carrying out the source move is open.",
+        "proofs": [
+          "CopyBound.no_bound"
+        ]
+      },
+      {
+        "quote": "Concrete callers do not add facts to a generic body.",
+        "scope": "Two arbitrary Core programs with the same parameter scope give the same answer for any abstract parameter, regardless of their declarations and callers.",
+        "proofs": [
+          "CopyBound.independent"
+        ]
       }
     ]
   },

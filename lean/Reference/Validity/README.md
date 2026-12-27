@@ -92,6 +92,17 @@ branch on an arbitrary place. The classifier and the meaning of place
 lookup are its two remaining dependencies. The registered interactions
 with size and holds retain those dependencies explicitly.
 
+The first classifier dependency is a type parameter. [CopyBound](CopyBound.lean)
+provides a stage for that query with independent `Bound` derivations on
+the declaration scope. The actual kernel agrees on both Boolean answers.
+The same declaration evidence feeds the whole local read and arbitrary
+finite repetitions. [CopyDepth](CopyDepth.lean) gives a Copy derivation
+for nested Boolean arrays at every depth. The rule accepts the entire
+family. The kernel’s current fixed budget leaves completeness open.
+CORE-21 in the [existing audit](../../../issues/consistency-audit.md#core-21-fuel-caps-in-type-traversals)
+tracks the discrepancy. The acceptance proof explicitly identifies the
+depths that the classifier handles.
+
 ## Reading a claim
 
 For each proof, the [clause index](clauses.json) quotes the part of a rule

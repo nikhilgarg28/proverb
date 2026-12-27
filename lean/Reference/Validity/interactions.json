@@ -419,5 +419,45 @@
         "scope": "The modeled far left shift agrees with its arithmetic bound."
       }
     ]
+  },
+  "Copy classification in generic bodies": {
+    "rules": [
+      "core.ctx.own.cell",
+      "types.class.copy",
+      "types.class.copy.param",
+      "types.param.copy",
+      "core.check.copy",
+      "core.check.hold",
+      "core.syntax.statements"
+    ],
+    "open": "Discharge generic call admission, source-to-Core binding and the remaining forms of structural Copy. Confirm classifier agreement over all well-founded declarations.",
+    "evidence": [
+      {
+        "proof": "CopyBound.parameter",
+        "rules": [
+          "types.param.copy",
+          "types.class.copy.param"
+        ],
+        "scope": "The class query of every abstract parameter is exactly its declared bound in the current Core scope."
+      },
+      {
+        "proof": "CopyBound.repeat_reads",
+        "rules": [
+          "types.class.copy",
+          "types.param.copy",
+          "core.check.copy",
+          "core.syntax.statements"
+        ],
+        "scope": "Any finite sequence of copies of the same readable whole local yields the same value each time and the original store."
+      },
+      {
+        "proof": "CopyBound.witnesses",
+        "rules": [
+          "types.param.copy",
+          "core.check.copy"
+        ],
+        "scope": "Both acceptance and rejection occur on the same local, content and syntax when only the declared Copy flag changes."
+      }
+    ]
   }
 }
