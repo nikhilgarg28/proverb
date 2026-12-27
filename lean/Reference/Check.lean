@@ -2224,6 +2224,33 @@ def noOperation : List String :=
   ["FieldExpr", "PathExpr", "Lit", "TupleExpr", "ArrayExpr", "RepeatExpr",
    "StructExpr"]
 
+/-- Fields counted by a representation (`layout.repr`). Inspect the
+declaration before substitution, since any type parameter may have bytes.
+An enum always has a tag for this test. A union only has its payloads.
+Memoize empty records too, treating cycles conservatively. -/
+private partial def reprBytes (w : World) (t : Ty) :
+    StateM (Std.HashMap String Bool) Bool := do
+  match t with
+  | .never | .nat | .prop | .proof | .logicInt | .snap _ | .arrow .. => return false
+  | .tuple ts => ts.anyM (reprBytes w)
+  | .array elem len => if len == .number 0 then return false else reprBytes w elem
+  | .assoc k .. => return w.lang.get? "model" != some k
+  | .adt key _ =>
+    if let some b := (← get)[key]? then return b
+    if w.kinds[key]? == some "PermItem" || w.kinds[key]? == some "PropItem" then return false
+    let some a := w.adts[key]? | return true
+    let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+    if hasClass w si decl "Phantom" || hasClass w si decl "Logical" then return false
+    modify fun cache => cache.insert key true
+    let b ← match a.kind with
+      | "StructItem" => a.fields.anyM fun f =>
+        if f.logical then pure false else reprBytes w f.ty
+      | "UnionItem" => a.variants.anyM fun v => v.2.anyM (reprBytes w)
+      | _ => pure true
+    modify fun cache => cache.insert key b
+    return b
+  | _ => return true
+
 mutual
 
 /-- An expression against what it is expected to be. -/
@@ -2541,7 +2568,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       let some tok := (f.children n).findRev? (fun t => f.kind t == "Ident" || f.kind t == "Int") | return false
       let some field := a.fields.find? (·.name == f.text tok) | return false
       return visibleFrom w field.vis a.file sc.file && !field.logical &&
-        field.ty != .proof && field.ty != .tuple [] && !(field.ty matches .array _ (.number 0))
+        (reprBytes w field.ty).run' {}
     if !ok then report "P0329" n
     expect n (.int "usize") exp
     return .int "usize"
@@ -4300,7 +4327,9 @@ partial def elementAccessor (n : Nat) (base : Ty) (i : Nat) (exp : Option Ty) : 
     else ("Index", "index")
   let base ← resolvedType base
   let (member, application) ← match ← shallow base with
-    | .unknown | .error | .never | .var _ => return none
+    -- Even an unsolved receiver has an Index::Output projection.
+    -- Its argument is usize until a bound supplies another type.
+    | .unknown | .error | .never => return none
     | .param _ | .assoc .. =>
       let candidates := (← boundMembers base name).filter fun (_, b) => isOpsTrait w b.key iface
       let #[(m, bound)] := candidates | return none
@@ -5643,7 +5672,11 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     -- a receiver whose type is not found yet: what it is will not be known
     if let .var _ := ← shallow rt then let _ ← unify rt .unknown
     unknownArgs n
-    return (if (← shallow rt) == .error then .error else .unknown)
+    -- Propagate a failed receiver to a still open result argument.
+    if (← shallow rt) == .error then
+      expect n .error exp
+      return .error
+    return .unknown
 
 partial def fieldOf (n : Nat) : B Ty := do
   let f ← file
@@ -8340,10 +8373,10 @@ def tagErrors (w : World) (a : Adt) : Array (String × Nat) := Id.run do
     return (n, names[1]? == some "C", t)
   let mut out := #[]
   if let some (n, c, _) := repr then
-    let bytes := fun t => t != Ty.proof && t != .tuple [] && !(t matches .array _ (.number 0))
+    let payload := a.variants.anyM fun v => v.2.anyM (reprBytes w)
     if hasClass w a.file a.node "Logical" || (a.kind == "EnumItem" &&
         (a.variants.isEmpty || hasClass w a.file a.node "Phantom" ||
-          (!c && a.variants.any (fun v => v.2.any bytes)))) then
+          (!c && payload.run' {}))) then
       out := out.push ("P0296", f.line n)
   let mut used : List Int := []
   let mut next : Int := 0
@@ -8730,11 +8763,10 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let g := w.files[si]!.src
     let leftOut := (f.child a.node "FieldList").any (f.has · "Elided")
     if let some (name, attr) := if leftOut then none else g.fixedRepr decl then
-      let fields := a.fields.filter fun field =>
-        !field.logical && field.ty != .tuple [] &&
-          !(field.ty matches .array _ (.number 0))
+      let fields := a.fields.filterM fun field =>
+        if field.logical then pure false else reprBytes w field.ty
       if f.has a.node "Extern" || hasClass w a.file a.node "Logical" ||
-          (name == "transparent" && fields.size > 1) then
+          (name == "transparent" && (fields.run' {}).size > 1) then
         out := out.modify si fun r => { r with errors := r.errors.push ("P0296", g.line attr) }
     if let some n := if leftOut then none else g.declaredAlign decl then
       let sc : TyScope := { file := si, generics := genericsOf w si decl, selfTy := none }

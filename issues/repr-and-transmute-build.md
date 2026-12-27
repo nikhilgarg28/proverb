@@ -406,3 +406,24 @@ Planned at the owner's request, after RFC 0111 was accepted.
   its elements have positive size. Lean checked the four boundary
   cases. Dropping the count bound in a temporary reader made the
   two-element example with limit one fail.
+- At 4ac74b82 CI passed Clippy, 1,856 Rust tests (five skipped), all
+  56 std tests, both replays and the repository checks. The local Lean
+  kernel tests passed for 1,149 programs and 1,021 JSON round trips.
+  On the layout corpus all 144 runs of 24 programs agreed with Lean.
+  Another 28 cases compared erasure only for a different target, and
+  the rules refused 18 policies. The PR guard against main still sees
+  the design from #603 as well as the build.
+- CI compared instruction counts on 4ac74b82 against its base. The
+  change was +1.48% for std per line and between -0.02% and +0.23%
+  for the other seven rows. The broader local benchmark on the build
+  baseline was stopped during package resolution. The final before
+  and after measurements are still open.
+- The reference agreed with the parser and with the 358,790 names and
+  554 diagnostics across 3,299 programs in CI. Type checking differed
+  for five examples at both widths. Follow nested declarations for
+  fields without bytes, including phantom records. Preserve an index
+  projection on an inference variable and propagate a failed method
+  receiver to its expected type. Reproduced all five locally and ran
+  them again on 32 and 64 bits. All 91 types and 11 errors now agreed
+  on each, with one unsupported trait requirement reported separately.
+  No expected answer or exclusion changed.
