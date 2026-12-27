@@ -855,6 +855,8 @@ with its mode, and what `enter` recorded on it
 structure Hold (Tm LT : Type) where
   name : String
   held : List (RPlace Tm × Mode)
+  /-- Components in order, before the caller can change them. -/
+  initial : List Tm := []
   kind : HoldKind Tm LT := .path
   entered : Bool := false
   /-- The hold's own place while a scope is entered through it by `&mut`:
@@ -877,6 +879,9 @@ to that value. -/
 structure State (Tm LT : Type) where
   locals : List (String × Local Tm LT) := []
   holds : List (Hold Tm LT) := []
+  /-- Newest first. Each edge relates a snapshot to the one whose
+  extent it must preserve (RFC 0176). -/
+  extents : List (Tm × Tm) := []
   logic : List (String × LT) := []
   known : List (RPlace Tm × String) := []
   payloads : List (RPlace Tm × String × Tm) := []
@@ -929,6 +934,72 @@ def fresh (S : State Tm LT) (x : String) : Prop := x ∉ S.names
 
 def addLogic (S : State Tm LT) (xs : List (String × LT)) : State Tm LT :=
   { S with logic := S.logic ++ xs }
+
+/-- Constrain a fresh snapshot to the extent of its loan. The proof
+name is fresh even when the caller supplied the other binder names. -/
+def constrain (K : Logic Tm LT) (S : State Tm LT) (T : CTy Tm LT) (old new : Tm) :
+    State Tm LT :=
+  let facts := match T with
+    | .slice _ =>
+      match K.eqAt S.logic (K.count T new) (K.count T old) with
+      | none => []
+      | some A =>
+        let name := (List.range (S.names.length + 1)).find? fun i =>
+          !S.names.contains s!"%extent{i}"
+        match name with
+        | some i => [(s!"%extent{i}", A)]
+        | none => []
+    | _ => []
+  { S with logic := S.logic ++ facts
+           extents := match T with
+             | .slice _ => (new, old) :: S.extents
+             | _ => S.extents }
+
+/-- Only links from an earlier state can justify a restoration. -/
+def preserves [DecidableEq Tm] (S : State Tm LT) (old new : Tm) : Bool :=
+  let step := fun (t : Tm) (e : Tm × Tm) =>
+    if t != old && t == e.1 then e.2 else t
+  S.extents.foldl step new == old
+
+/-- A single loan or one component of a tuple of loans. -/
+def component (l : Local Tm LT) (path : List String) : Option (CTy Tm LT × Tm) :=
+  match path, l.content with
+  | [], .whole t => some (l.ty, t)
+  | [f], .opened fs _ => do
+    let (T, .whole t) ← fs.lookup f | none
+    some (T, t)
+  | _, _ => none
+
+def listedSlice (S : State Tm LT) (x : Listed Tm) : Option (CTy Tm LT × Tm) := do
+  let (T@(.slice _), t) ← component (← S.lookup x.place) x.fields | none
+  some (T, t)
+
+def joinExtents (K : Logic Tm LT) (base S : State Tm LT) (xs : List (Listed Tm)) :
+    State Tm LT :=
+  xs.foldl (fun s x => match base.listedSlice x with
+    | some (T, t) => constrain K s T t (K.var x.var)
+    | none => s) S
+
+def arrivesWithExtents [DecidableEq Tm] (S base : State Tm LT) (xs : List (Listed Tm)) : Bool :=
+  xs.all fun x => match base.listedSlice x with
+    | none => true
+    | some (_, t) => (S.listedSlice x).any fun e => S.preserves t e.2
+
+/-- Element and range writes use List.modify and List.splice, which
+preserve length for every replacement. A whole-place write requires
+an edge from a checked call or reborrow. -/
+def partExtent (S : State Tm LT) (l : Local Tm LT) (c : Content Tm LT)
+    (path : List (RProj Tm)) : State Tm LT :=
+  let (fs, rest) := match path with
+    | .field f :: tail => ([f], tail)
+    | _ => ([], path)
+  let links := match rest with
+    | .elem _ :: _ | .range .. :: _ =>
+      match component l fs, component { l with content := c } fs with
+      | some (.slice _, t), some (_, u) => (u, t) :: S.extents
+      | _, _ => S.extents
+    | _ => S.extents
+  { S with extents := links }
 
 def addLocal (S : State Tm LT) (x : String) (l : Local Tm LT) : State Tm LT :=
   { S with locals := S.locals ++ [(x, l)] }
@@ -1138,7 +1209,7 @@ variable [DecidableEq Tm]
 (`core.check.static`). -/
 def WritesHere (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) (S' : State Tm LT) : Prop :=
   ∃ x l c1, p.root = .loc x ∧ S.lookup x = some l ∧ Replace K D l.ty l.content p.path c c1 ∧
-    S' = (S.setContent x c1).forget p
+    S' = ((S.partExtent l c1 p.path).setContent x c1).forget p
 
 /-- `core.check.case`: a write through a payload a `case` fixed first sets
 the place to the arm's value of it. -/

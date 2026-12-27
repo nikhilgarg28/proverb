@@ -136,6 +136,37 @@ inductive GroupComps (S : State Tm LT) : Inst Tm LT → List (String × CTy Tm L
       GroupComps S σ ((f, U) :: fs) (g :: parts) es (v :: vs)
 end
 
+/-- Each mutable place in a tuple has its own original snapshot. -/
+def futureParts (S : State Tm LT) (Ts : List (CTy Tm LT)) (ts : List Tm)
+    (ls : List (Lent Tm LT)) (v : String) : State Tm LT :=
+  let S := S.addLogic [(v, K.snap (.tuple (ls.map (·.ty))))]
+  ((Ts.zip (ts.zip ls)).zipIdx).foldl (fun s e =>
+    State.constrain K s e.1.1 e.1.2.1 (e.1.2.2.final (lentPart K (K.var v) e.2))) S
+
+/-- An exclusive scope entry or exit passes the same place on. -/
+def scopedWrite (S : State Tm LT) (x : String) (l : Local Tm LT) (w : String) :
+    State Tm LT :=
+  let S := S.rewritten K.snap K.var x l.ty w
+  match l.content with
+  | .whole t => State.constrain K S l.ty t (K.var w)
+  | _ => S
+
+/-- Final snapshots and their individual extent constraints. -/
+def future (S : State Tm LT) (cs : List (Bool × CTy Tm LT)) (ts : List Tm)
+    (vs : List String) : State Tm LT :=
+  let S := S.addLogic ((vs.zip cs).map fun e => (e.1, K.snap e.2.2))
+  (cs.zip (ts.zip vs)).foldl (fun s e => if e.1.1 then
+    State.constrain K s e.1.2 e.2.1 (K.var e.2.2) else s) S
+
+def heldExtents (S : State Tm LT) (l : Local Tm LT) (initial ts : List Tm) : Bool :=
+  let tys := match l.content with
+    | .opened fs _ => fs.map (fun (e : String × CTy Tm LT × Content Tm LT) => e.2.1)
+    | _ => [l.ty]
+  tys.length == ts.length && initial.length == ts.length &&
+    (tys.zip (initial.zip ts)).all fun e => match e.1 with
+      | .slice _ => S.preserves e.2.1 e.2.2
+      | _ => true
+
 /-- The runtime arguments of a call against its parameters
 (`core.check.call`). Each parameter is bound to its argument's value. A
 place passed by `&mut` gets a fresh variable for its content after the
@@ -161,7 +192,7 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
   | mut {S S2 p rp x T P t v l as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T (.whole t) → S.canWrite K rp → K.convTy S.logic [] T (K.substTy σ P) →
       LentOk K D S p rp T l → S.fresh v →
-      ArgsOk (S.addLogic [(v, K.snap l.ty)]) as ps
+      ArgsOk (State.constrain K (S.addLogic [(v, K.snap l.ty)]) T t (l.final (K.var v))) as ps
         ((σ.bind x t).bind (finalName x) (l.final (K.var v))) S2 σ2 ws used held →
       ArgsOk S (.mut p :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((l.place, K.var v) :: ws)
         ((rp, .mut) :: used) ((rp, .mut) :: held)
@@ -186,7 +217,7 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
   | muts {S S2 qs rps Ts ts ls x P v as ps σ σ2 ws used held} :
       PartsOk K D true S qs rps Ts ts →
       K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) → LentsOk K D S qs rps Ts ls → S.fresh v →
-      ArgsOk (S.addLogic [(v, K.snap (.tuple (ls.map (·.ty))))]) as ps
+      ArgsOk (futureParts K S Ts ts ls v) as ps
         ((σ.bind x (K.tuple (.tuple Ts) ts)).bind (finalName x) (lentTuple K Ts ls (K.var v)))
         S2 σ2 ws used held →
       ArgsOk S (.muts qs :: as) ((x, .mut, P) :: ps) σ S2 σ2
@@ -302,7 +333,7 @@ hold are as at the join statement (`core.check.join`,
 `core.check.hold.exit`). -/
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
   ∃ σ, ListedWhole K D S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params ∧
-    ListedAgree K D S sig.listed sig.base ∧
+    ListedAgree K D S sig.listed sig.base ∧ S.arrivesWithExtents sig.base sig.listed = true ∧
     unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) S =
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
@@ -337,7 +368,7 @@ def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
       (base.lookup e.1).isSome) ∧
     Forall₂ (fun (tT : Tm × CTy Tm LT) (vA : String × LT) => tT.1 = K.var vA.1 ∧ vA.2 = K.snap tT.2)
       (shaped.flatMap fun e => e.2.wholeLeaves .bool) shapeVars ∧
-    entered =
+    entered = State.joinExtents K base
       { locals := at_.locals.map (fun e =>
           match shaped.lookup e.1 with
           | some c => (e.1, { e.2 with content := c })
@@ -355,7 +386,7 @@ def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
         opened := base.opened
         openParams := base.openParams
         closedVars := base.closedVars
-        module := base.module }
+        module := base.module } listed
 
 /-! ## Trait values (chapter 25) -/
 
@@ -491,7 +522,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       h ∈ S.holds → h.name = x → h.entered = true → h.exited = false →
       h.exitFn = some f →
       h.own.isSome = exclusive → S.lookup x = some l → S.fresh w →
-      Sx = (if exclusive then S.rewritten K.snap K.var x l.ty w else S) →
+      Sx = (if exclusive then scopedWrite K S x l w else S) →
       arg = (if exclusive then .mut (.loc x) else .shr (.loc x)) →
       Passes K D
         { Sx with holds := Sx.holds.map fun h' =>
@@ -611,11 +642,13 @@ inductive Releases : State Tm LT → String → List String → State Tm LT → 
   | exclusive {S S1 x h rp l t} :
       h ∈ S.holds → h.name = x → h.kind = .path → h.held = [(rp, .mut)] → Free S x h →
       S.lookup x = some l → l.content = .whole t →
+      heldExtents S l h.initial [t] = true →
       Writes K D (S.dropHold x) rp (.whole t) S1 →
       Releases S x [] S1
   | accessor {S S1 S2 x h l σ σ' finals ws res ts zs} :
       h ∈ S.holds → h.name = x → h.kind = .accessor σ finals ws res → Free S x h →
       S.lookup x = some l → YieldedWhole l.content ts →
+      heldExtents S l h.initial ts = true →
       WritesAll K D (S.dropHold x) ws S1 →
       GivesOk K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals S2 σ' →
       Releases S x zs S2
@@ -868,6 +901,11 @@ def mutParams : List (Listed Tm) :=
   (if sig.dropDef then sig.params.drop 1 else sig.params).filterMap fun q =>
     if q.2.1 = .mut then some { place := q.1, var := finalName q.1 } else none
 
+def restoredExtents (S : State Tm LT) : Bool :=
+  (mutParams sig).all fun x => match S.listedSlice x with
+    | some (_, t) => S.preserves (K.var x.place) t
+    | none => true
+
 /-- `core.check.drop-def`: at a return of `drop`, `self` is whole or open,
 and a field still whole is one elaboration can drop. -/
 def DropSelf (S : State Tm LT) : Prop :=
@@ -1118,7 +1156,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       OperandOk K D S o T t S1 →
       K.convTy S1.logic [] T
         (if sig.results = 0 then R else K.substTy (resultsInst (sig.gives.take sig.results) gives) R) →
-      ListedWhole K D S1 (mutParams sig) {} σ →
+      ListedWhole K D S1 (mutParams sig) {} σ → restoredExtents K sig S1 = true →
       (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
       (∀ e ∈ S1.locals, e.2.content.hasAnyOpen = false) →
       DropSelf D sig S1 → S1.holds = [] →
@@ -1139,10 +1177,10 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       (∀ e ∈ S.locals, e.2.access = .owned → e.2.content.hasAnyOpen = false) →
       (∀ e ∈ S2.locals, e.2.content.hasAnyOpen = false) →
       fvs.length = cs.length → fvs.Nodup → (∀ v ∈ fvs, S.fresh v) →
-      WritesAll K D (S.addLogic ((fvs.zip cs).map fun e => (e.1, K.snap e.2.2)))
+      WritesAll K D (future K S cs ts fvs)
         ((rps.zip fvs).filterMap fun e => if e.1.2 then some (e.1.1, K.var e.2) else none) S1 →
       Unwinds K D S1 S2 →
-      ListedWhole K D S2 (mutParams sig) {} σ →
+      ListedWhole K D S2 (mutParams sig) {} σ → restoredExtents K sig S2 = true →
       JumpArgsOk K S2
         ((σ.bind sig.result (resultTerm K (.tuple (cs.map (·.2))) ts)).bind (finalName sig.result)
           (resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)))
@@ -1171,7 +1209,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J
         { S with
           locals := S.locals ++ [(x, { ty := T, access := .lent ex, content := .whole t })]
-          holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s →
+          holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)], initial := [t] }] } s →
       Checks J S (.hold x ex p us s)
   /-- `core.check.accessor`: the accessor is called as a call is, and its
   arguments stay held until the release. The entries of `gives` that do not
@@ -1190,7 +1228,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
           holds := S3.holds ++
             [{ name := x
                held := used.filter (·.2 ≠ .val)
-               kind := .accessor σ' (fs.gives.filter fun g => K.mentionsFinal g.2) ws fs.result }] }
+               initial := es.map K.var, kind := .accessor σ' (fs.gives.filter fun g => K.mentionsFinal g.2) ws fs.result }] }
         s →
       Checks J S (.holdCall x f args largs ys us s)
   /-- `core.check.release`. -/
@@ -1213,7 +1251,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       fs.params = [(self, (if exclusive then .mut else .shr), P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
       (if exclusive then S.canWrite K { root := .loc x } else S.canRead K { root := .loc x }) →
       fs.needs = [] → fs.ret = .owned R → S.fresh w →
-      Sx = (if exclusive then S.rewritten K.snap K.var x l.ty w else S) →
+      Sx = (if exclusive then scopedWrite K S x l w else S) →
       σx = (if exclusive then (σ0.bind self t).bind (finalName self) (K.var w) else σ0.bind self t) →
       GivesOk K Sx σx [key] (fs.gives.take 1) S0 σ1 →
       S0.fresh v →
