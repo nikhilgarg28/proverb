@@ -2314,7 +2314,7 @@ def Program.implNamed (P : Program) (m : String) : Option Impl :=
 are the two steps that may consult the mutually recursive evidence resolver. -/
 -- spec: core.ty.assoc
 def normalizeTypeShape (form : Form KTm KTy → Form KTm KTy)
-    (project : String → String → List Ty → List KTm → List Kernel.Ev → Ty) : Ty → Ty
+    (project : String → String → List Ty → List Ty → List KTm → List Kernel.Ev → Ty) : Ty → Ty
   | .ptr t => .ptr (normalizeTypeShape form project t)
   | .array t n => .array (normalizeTypeShape form project t) n
   | .slice t => .slice (normalizeTypeShape form project t)
@@ -2324,8 +2324,33 @@ def normalizeTypeShape (form : Form KTm KTy → Form KTm KTy)
   | .externFn ps r => .externFn (ps.map (normalizeTypeShape form project)) (normalizeTypeShape form project r)
   | .any bs ls body => .any bs ls (normalizeTypeShape form project body)
   | .logical a f => .logical a (form f)
-  | .assoc i n ts is es => project i n (ts.map (normalizeTypeShape form project)) is es
+  | .assoc i n ts is es => project i n ts (ts.map (normalizeTypeShape form project)) is es
   | t => t
+
+/-- Projection resolution and evidence substitution may consult other
+declarations. Ordinary type constructors and parameter lookup are structural. -/
+private structure FieldEvidence where
+  projection : List TyParam → List (String × List Ev) →
+    String → String → List Ty → List Ty → List KTm → List Ev → Ty
+  evidence : List (String × Ty) → List (String × KTm) → List (String × List Ev) →
+    List TyParam → Ev → Option Ev
+
+
+private instance : Nonempty FieldEvidence :=
+  ⟨⟨fun _ _ i n _ ts is es => .assoc i n ts is es, fun _ _ _ _ e => some e⟩⟩
+
+-- spec: core.check.evidence
+private def FieldEvidence.instantiate (ops : FieldEvidence) (params : List TyParam)
+    (types : List (String × Ty)) (evs : List (String × List Ev)) (indices : List (String × KTm))
+    (T : Ty) : Ty :=
+  let annotated := normalizeTypeShape id (ops.projection params evs) T
+  annotated.subst types (KTm.subst indices) (KTy.subst indices)
+    (fun e => (ops.evidence types indices evs params e).getD e)
+
+-- spec: types.class.copy.param core.check.evidence
+private def FieldEvidence.member (ops : FieldEvidence) (params : List TyParam) (args : List Ty)
+    (es : List Ev) (T : Ty) : Ty :=
+  ops.instantiate params ((params.map (·.name)).zip args) (evidenceFor params es) [] T
 
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
@@ -2418,7 +2443,7 @@ partial def fixedBy (P : Program) (seen : List Ty) (recv : Ty) (I N : String) (a
 `seen`: a binding that leads back to one of them leaves it as written, so
 normalizing ends. -/
 partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty :=
-  normalizeTypeShape (normForm P seen) (normalizeProjection P seen)
+  normalizeTypeShape (normForm P seen) (fun i n _ => normalizeProjection P seen i n)
 
 /-- Resolve a projection after normalizing its arguments in the current scope. -/
 -- spec: core.ty.assoc core.check.trait
@@ -2697,38 +2722,30 @@ one of `params` first takes the evidence of the bound it projects from, and
 that evidence then becomes the replacing type's, from `evs`. -/
 partial def Program.substTyEv (P : Program) (σ : List (String × Ty)) (ι : List (String × KTm))
     (evs : List (String × List Ev)) (params : List TyParam) (T : Ty) : Ty :=
-  (P.annotateEv params evs T).subst σ (KTm.subst ι) (KTy.subst ι) (fun e => (P.substEv σ ι evs params e).getD e)
+  P.fieldEvidence.instantiate params σ evs ι T
 
-/-- A type with each projection `a::N` of one of `params` that carries no
-evidence given the evidence of the bound of `a` it projects from: the first
-path from `a`'s bounds to the projection's trait at its arguments, as the
-bounds of `params` make both (`Program.pathTo`), where `evs` gives `a`
-evidence for that bound to carry. -/
-partial def Program.annotateEv (P : Program) (params : List TyParam)
-    (evs : List (String × List Ev)) : Ty → Ty
-  | .ptr T => .ptr (P.annotateEv params evs T)
-  | .array T n => .array (P.annotateEv params evs T) n
-  | .slice T => .slice (P.annotateEv params evs T)
-  | .tuple Ts ps => .tuple (Ts.map (P.annotateEv params evs)) ps
-  | .named n ts is es => .named n (ts.map (P.annotateEv params evs)) is es
-  | .fnPtr ms ps r => .fnPtr ms (ps.map (P.annotateEv params evs)) (P.annotateEv params evs r)
-  | .externFn ps r => .externFn (ps.map (P.annotateEv params evs)) (P.annotateEv params evs r)
-  | .any bs ls body => .any bs ls (P.annotateEv params evs body)
-  | .assoc I N written is es =>
-    let ts := written.map (P.annotateEv params evs)
-    match ts, es with
-    | (.param a) :: _, [] =>
-      let found := (params.find? (·.name == a)).bind fun q =>
-        -- `F: J<I::Item>` where `I: Src<Item = u32>` is a bound at `u32`
-        let read := normTyIn { P with scope := params } []
-        P.pathTo (.param a) q.bounds fun b => b.trait == I && b.args.map read == written.tail.map read
-      match found with
-      | some (k, via) =>
-        if ((evs.lookup a).bind (·[k]?)).isSome then .assoc I N ts is [.bound (.param a) k via]
-        else .assoc I N ts is es
-      | none => .assoc I N ts is es
-    | _, _ => .assoc I N ts is es
-  | T => T
+/-- Resolve the evidence of one projection. The bound comparison uses
+the arguments as written; the resulting type keeps the annotated arguments. -/
+-- spec: core.check.evidence
+private partial def Program.annotateProjection (P : Program) (params : List TyParam)
+    (evs : List (String × List Ev)) (I N : String) (written ts : List Ty) (is : List KTm)
+    (es : List Ev) : Ty :=
+  match ts, es with
+  | (.param a) :: _, [] =>
+    let found := (params.find? (·.name == a)).bind fun q =>
+      -- `F: J<I::Item>` where `I: Src<Item = u32>` is a bound at `u32`
+      let read := normTyIn { P with scope := params } []
+      P.pathTo (.param a) q.bounds fun b => b.trait == I && b.args.map read == written.tail.map read
+    match found with
+    | some (k, via) =>
+      if ((evs.lookup a).bind (·[k]?)).isSome then .assoc I N ts is [.bound (.param a) k via]
+      else .assoc I N ts is es
+    | none => .assoc I N ts is es
+  | _, _ => .assoc I N ts is es
+
+-- plumbing: supply the declaration-dependent operations to structural type substitution
+private partial def Program.fieldEvidence (P : Program) : FieldEvidence :=
+  ⟨P.annotateProjection, P.substEv⟩
 
 /-- The types of the logical parameters of the associated type `N` of `t`
 at the receiver `T` and the trait's arguments `args`, where `self` is the
@@ -2837,10 +2854,10 @@ partial def isPhantomF (P : Program) : Nat → Ty → Bool
     | .named nm args _ es =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ =>
-        d.phantom && d.fields.all fun f => isPhantomF P n (P.partTyAt d.typeParams args es f.2)
+        d.phantom && d.fields.all fun f => isPhantomF P n (P.fieldEvidence.member d.typeParams args es f.2)
       | none, some d =>
         d.phantom && !d.union && d.variants.length ≤ 1 &&
-          d.variants.all fun v => v.2.all fun u => isPhantomF P n (P.partTyAt d.typeParams args es u)
+          d.variants.all fun v => v.2.all fun u => isPhantomF P n (P.fieldEvidence.member d.typeParams args es u)
       | none, none => false
     | _ => false
 
@@ -2895,16 +2912,16 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .named n args _ es =>
       match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
       | some d, _ =>
-        let fields := struct (all (d.fields.map fun f => P.partTyAt d.typeParams args es f.2))
+        let fields := struct (all (d.fields.map fun f => P.fieldEvidence.member d.typeParams args es f.2))
         match d.align with
-        | some n => match P.partTyAt d.typeParams args es (.const n) with
+        | some n => match P.fieldEvidence.member d.typeParams args es (.const n) with
           | .const n => apps (c "Layout.aligned") [max, lenTm n, fields]
           | _ => unknown
         | none => fields
       | none, some d =>
         -- a Phantom enum has no tag (`erase.phantom`)
         if isPhantomF P 64 T then zero else
-        let variants := d.variants.map fun v => struct (all (v.2.map fun t => P.partTyAt d.typeParams args es t))
+        let variants := d.variants.map fun v => struct (all (v.2.map fun t => P.fieldEvidence.member d.typeParams args es t))
         let parts := variants.foldl (fun p t => apps (c "Layout.variant") [max, p, t]) noParts
         if d.union then whole parts else
         match variants with
@@ -3095,15 +3112,7 @@ carries evidence, each bounded type and projection taking what meets its
 bounds at `types` from `evs` (`core.check.evidence`). -/
 partial def Program.declTyAt (P : Program) (params : List TyParam) (types : List (String × Ty))
     (evs : List (String × List Ev)) (σ : List (String × KTm)) (T : Ty) : Ty :=
-  (P.annotateEv params evs T).subst types (KTm.subst σ) (KTy.subst σ)
-    (fun e => (P.substEv types σ evs params e).getD e)
-
-/-- `declTyAt` at the arguments and evidence of an instance, its indices
-left as the declaration writes them: enough for a layout or a class, which
-no index is part of. -/
-partial def Program.partTyAt (P : Program) (params : List TyParam) (args : List Ty) (es : List Ev)
-    (T : Ty) : Ty :=
-  P.declTyAt params ((params.map (·.name)).zip args) (evidenceFor params es) [] T
+  P.fieldEvidence.instantiate params types evs σ T
 
 /-- The fields of a struct at type arguments and indices; none where the
 number of indices or type arguments differs, or a bound is unmet. `read`
@@ -3401,6 +3410,20 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
   | _, _ => none
 end
 
+/-- Supply the bound evidence of each associated projection in a type. -/
+-- spec: core.check.evidence
+def Program.annotateEv (P : Program) (params : List TyParam) (evs : List (String × List Ev))
+    (T : Ty) : Ty :=
+  normalizeTypeShape id (P.annotateProjection params evs) T
+
+/-- `declTyAt` at the arguments and evidence of an instance, its indices
+left as the declaration writes them: enough for a layout or a class, which
+no index is part of. -/
+-- spec: types.class.copy.param core.check.evidence
+def Program.partTyAt (P : Program) (params : List TyParam) (args : List Ty) (es : List Ev)
+    (T : Ty) : Ty :=
+  P.fieldEvidence.member params args es T
+
 /-- A type with each associated type of a concrete receiver replaced by
 the type its implementation gives, and of a type parameter by the type a
 bound in scope fixes it to (`core.ty.assoc`, `core.check.trait`). Any other
@@ -3410,7 +3433,7 @@ Structural descent is total. Projection lookup and logical form expansion
 use the same recursive resolver as calls from inside the kernel. -/
 -- spec: core.ty.assoc core.check.trait
 def normTy (P : Program) : Ty → Ty :=
-  normalizeTypeShape (normForm P []) (normalizeProjection P [])
+  normalizeTypeShape (normForm P []) (fun i n _ => normalizeProjection P [] i n)
 
 /-- The snapshot type of a runtime type, from outside it. -/
 def shapeOfTy (P : Program) : Nat → Ty → Option Shape := shapeWithin P

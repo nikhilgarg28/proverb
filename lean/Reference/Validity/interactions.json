@@ -527,6 +527,33 @@
           "types.class.copy.param"
         ],
         "scope": "Both rules select the same declaration and check every instantiated field or payload against the same independent derivation on supported field types. The mark is necessary even when every field passes."
+      },
+      {
+        "proof": "CopyBound.function_scope",
+        "rules": [
+          "core.ctx.own.cell",
+          "types.class.copy.param",
+          "types.param.copy"
+        ],
+        "scope": "The actual function body checker and the independent bound judgment use the same scope. Neither the caller nor scopes opened later in the body change any declared parameter’s Copy decision."
+      },
+      {
+        "proof": "FieldArguments.local_read",
+        "rules": [
+          "core.check.copy",
+          "types.class.copy.param",
+          "core.ctx.own.cell"
+        ],
+        "scope": "The nominal derivation over written field types and real arguments is equivalent to a successful read of that application from a whole readable local, including return of the original term and store."
+      },
+      {
+        "proof": "FieldArguments.local_move",
+        "rules": [
+          "core.check.move",
+          "types.class.copy.param",
+          "core.ctx.own.cell"
+        ],
+        "scope": "On that same domain, precisely the complementary class decision makes a move legal. A writable local yields the term and is then moved out."
       }
     ]
   }

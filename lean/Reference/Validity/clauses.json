@@ -312,7 +312,8 @@
           "CopyBound.witnesses",
           "ParameterMove.empty_local",
           "ParameterMove.after_move",
-          "ParameterMove.choice"
+          "ParameterMove.choice",
+          "FieldArguments.local_read"
         ],
         "quote": "G(p) = t T is Copy ---------------------------------------------- copy p has value t, and leaves G unchanged",
         "scope": "Conditional on resolution and Copy agreement, the real copy branch is equivalent to OperandOk, including the exact value and unchanged store and generator. Its rejection rule is determined by prior resolution, wholeness, Copy, sizedness and read access. Discharged for all local and static roots, including a previously moved local. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. The same local can be read any finite number of times. Opposite bound declarations give both acceptance and the copy diagnostic in an explicit store."
@@ -378,7 +379,8 @@
           "Copy.checked",
           "Copy.kernel",
           "CopyBound.local_copy",
-          "ParameterMove.unbounded_move"
+          "ParameterMove.unbounded_move",
+          "ParameterMove.move_local"
         ],
         "quote": "While it is in force, a place that overlaps `p` is not used except through `x` if `M` is `&mut`, and is only read (copied, passed or held by `&`, branched on by `case &`) if `M` is `&`.",
         "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn. The actual operand branch requires read access on copy and write access on move, including the respective failure labels. Traversal through a payload opened for sharing rules out mutation even when nested. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup."
@@ -485,7 +487,9 @@
           "ParameterMove.empty_local",
           "ParameterMove.after_move",
           "ParameterMove.restored_move",
-          "ParameterMove.choice"
+          "ParameterMove.choice",
+          "ParameterMove.move_local",
+          "FieldArguments.local_move"
         ],
         "quote": "G(p) = t T not Copy ---------------------------------------------- move p has value t, and leaves G[p -> _|_]",
         "scope": "For resolved places the actual move is equivalent to OperandOk including write-back, and failures follow the first unmet requirement. The context requires Copy agreement and the write premises. For a local the content becomes moved, access and type stay fixed, other locals are unchanged, and a following move or copy is rejected with its operand label."
@@ -717,14 +721,18 @@
       },
       {
         "quote": "a type parameter bounded `Copy`",
-        "scope": "For a type normalizing to a parameter, the scope lookup decides its Copy bound. The qualification is discharged outright for the actual parameter syntax. In a binder list from the prepared program of an actually accepted Core input, that same Copy evidence implies plain and Discard.",
+        "scope": "For a type normalizing to a parameter, the scope lookup decides its Copy bound. The qualification is discharged outright for the actual parameter syntax. In a binder list from the prepared program of an actually accepted Core input, that same Copy evidence implies plain and Discard. The actual function checker uses the declared parameter list followed by opened body scopes. A declared parameter always has its original Copy answer regardless of the caller or body.",
         "proofs": [
           "CopyBound.lookup",
           "CopyBound.abstract",
           "CopyParameters.in_scope",
           "CopyParameters.admitted",
-          "CopyParameters.checked_program"
-        ]
+          "CopyParameters.checked_program",
+          "CopyBound.declared_first",
+          "CopyBound.function_scope",
+          "CopyBound.parameter"
+        ],
+        "exhaustive": "Every Core parameter name and every program scope is covered in both directions by the independent bound judgment, including an absent declaration. The body checker uses precisely its constructed scope and appended entries cannot override a signature binder. Class admission and associated projections have separate clauses."
       },
       {
         "quote": "tuple or array of plain types",
@@ -760,7 +768,7 @@
       },
       {
         "quote": "a struct or enum declared `Copy` whose fields or payloads are Copy at its arguments.",
-        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. The field substitution is shared with the kernel. Nested nominal fields may still exhaust the declaration budget.",
+        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. Nested nominal fields may still exhaust the declaration budget. For any struct, enum or union described by its written fields or payloads, Copy requires the mark and evidence for all used parameter occurrences. The proof follows every scalar and pointer leaf, parameter lookup, tuple, array and actual operand result. The supplied arguments may themselves be aggregates of scalars, pointers and parameters. It covers repeated or unused binders and all tuple arities. Projection resolution, recursively named fields and source translation remain open.",
         "proofs": [
           "NominalCopy.field_copy",
           "NominalCopy.unique",
@@ -768,7 +776,21 @@
           "NominalCopy.kernel",
           "NominalCopy.unmarked",
           "NominalCopy.empty",
-          "NominalCopy.union_witness"
+          "NominalCopy.union_witness",
+          "FieldArguments.lookup",
+          "FieldArguments.parameter",
+          "FieldArguments.scalar",
+          "FieldArguments.array",
+          "FieldArguments.tuple",
+          "FieldArguments.leaves",
+          "FieldArguments.weaken",
+          "FieldArguments.obligations",
+          "FieldArguments.decision",
+          "FieldArguments.instance_copy",
+          "FieldArguments.optional",
+          "FieldArguments.witnesses",
+          "FieldArguments.local_read",
+          "FieldArguments.local_move"
         ]
       }
     ]
@@ -1972,7 +1994,7 @@
     "parts": [
       {
         "quote": "A type parameter is `Copy` where its bounds say so",
-        "scope": "For every Core program and parameter name, the real classifier returns exactly the Copy bit of its first matching scope entry. The same holds for any type normalizing to that parameter. In a binder list from the prepared program of an actually accepted Core input, that same Copy evidence implies plain and Discard. For aggregates mixing scalar, pointer and parameter leaves, acceptance is equivalent to a bound derivation for each parameter leaf.",
+        "scope": "For every Core program and parameter name, the real classifier returns exactly the Copy bit of its first matching scope entry. The same holds for any type normalizing to that parameter. In a binder list from the prepared program of an actually accepted Core input, that same Copy evidence implies plain and Discard. For aggregates mixing scalar, pointer and parameter leaves, acceptance is equivalent to a bound derivation for each parameter leaf. The actual function checker uses the declared parameter list followed by opened body scopes. A declared parameter always has its original Copy answer regardless of the caller or body.",
         "proofs": [
           "CopyBound.lookup",
           "CopyBound.abstract",
@@ -1982,12 +2004,14 @@
           "CopyParameters.admitted",
           "CopyParameters.checked_program",
           "CopyParameters.aggregate",
-          "CopyParameters.checked_aggregate"
+          "CopyParameters.checked_aggregate",
+          "CopyBound.declared_first",
+          "CopyBound.function_scope"
         ]
       },
       {
         "quote": "A struct, enum or union declared `Copy` is `Copy` for exactly the arguments at which each of its fields is.",
-        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. The field substitution is shared with the kernel. Nested nominal fields may still exhaust the declaration budget.",
+        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. Nested nominal fields may still exhaust the declaration budget. For any struct, enum or union described by its written fields or payloads, Copy requires the mark and evidence for all used parameter occurrences. The proof follows every scalar and pointer leaf, parameter lookup, tuple, array and actual operand result. The supplied arguments may themselves be aggregates of scalars, pointers and parameters. It covers repeated or unused binders and all tuple arities. Projection resolution, recursively named fields and source translation remain open.",
         "proofs": [
           "NominalCopy.field_copy",
           "NominalCopy.unique",
@@ -1995,7 +2019,31 @@
           "NominalCopy.kernel",
           "NominalCopy.unmarked",
           "NominalCopy.empty",
-          "NominalCopy.union_witness"
+          "NominalCopy.union_witness",
+          "FieldArguments.lookup",
+          "FieldArguments.parameter",
+          "FieldArguments.scalar",
+          "FieldArguments.array",
+          "FieldArguments.tuple",
+          "FieldArguments.leaves",
+          "FieldArguments.weaken",
+          "FieldArguments.obligations",
+          "FieldArguments.decision",
+          "FieldArguments.instance_copy",
+          "FieldArguments.optional",
+          "FieldArguments.witnesses",
+          "FieldArguments.local_read",
+          "FieldArguments.local_move"
+        ]
+      },
+      {
+        "quote": "For other arguments its values are used as those of a type that is not declared `Copy`.",
+        "scope": "For a whole writable local on the supported field domain the actual move returns the original term and empties the local exactly when its nominal application lacks Copy. The copy on a readable local succeeds exactly on the complementary condition. This includes a single generic enum with the same marked declaration used at Boolean and abstract non-Copy arguments.",
+        "proofs": [
+          "FieldArguments.local_read",
+          "FieldArguments.local_move",
+          "FieldArguments.optional",
+          "FieldArguments.witnesses"
         ]
       }
     ]
@@ -2100,9 +2148,11 @@
       },
       {
         "quote": "Concrete callers do not add facts to a generic body.",
-        "scope": "Two arbitrary Core programs with the same parameter scope give the same answer for any abstract parameter, regardless of their declarations and callers.",
+        "scope": "Two arbitrary Core programs with the same parameter scope give the same answer for any abstract parameter, regardless of their declarations and callers. The actual function checker uses the declared parameter list followed by opened body scopes. A declared parameter always has its original Copy answer regardless of the caller or body.",
         "proofs": [
-          "CopyBound.independent"
+          "CopyBound.independent",
+          "CopyBound.declared_first",
+          "CopyBound.function_scope"
         ]
       }
     ]

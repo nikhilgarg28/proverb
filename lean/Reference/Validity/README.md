@@ -115,9 +115,15 @@ lets the kernel and Rust traverse the finite syntax.
 [NominalCopy](NominalCopy.lean) follows a named application's declaration
 through every field of a struct or payload of an enum or union. The full
 query has a sound and complete stage when the instantiated fields are
-aggregates of supported leaves. Field instantiation is still supplied by
-the kernel. Nested nominal and projection
-expansion remain open under CORE-21 in the [existing audit](../../../issues/consistency-audit.md#core-21-fuel-caps-in-type-traversals).
+aggregates of supported leaves.
+
+[FieldArguments](FieldArguments.lean) proves the substitution equations for
+parameters, arrays and tuples and the class of substituted scalars and
+pointers. It relates the written field requirements to a copy or move from
+a local. A single generic enum at two different arguments witnesses both
+class decisions. Associated projection evidence is still open.
+Nested nominal expansion remains bounded, as recorded in
+[CORE-21](../../../issues/consistency-audit.md#core-21-fuel-caps-in-type-traversals).
 
 ## Reading a claim
 

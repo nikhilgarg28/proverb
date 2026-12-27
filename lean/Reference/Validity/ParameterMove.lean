@@ -16,20 +16,28 @@ theorem root_write (P : Program) (S : State KTm KTy) (name : String) {l}
   simp [writes, Symbolic.no_payload, writesHere, found, replace]
   rfl
 
+-- spec: core.check.move core.check.hold
+theorem move_local (P : Program) (S : State KTm KTy) (g : Gen KTm KTy) (name : String)
+    {T a t} (found : S.lookup name = some ⟨T, a, .whole t⟩)
+    (sized : T.unsized = false) (data : T.isLogical = false)
+    (access : S.canWrite (logic P) ⟨.loc name, []⟩) :
+    Operands.one (logic P) (decls P) (oracle P) S g (.move (.loc name)) =
+      .ok ((T, t, (S.setContent name .moved).forget ⟨.loc name, []⟩), g) ↔ isCopy P T = false := by
+  rw [Read.move_run, place, found]
+  change Read.moveResult (logic P) (decls P) (oracle P) S ((⟨.loc name, []⟩, T, .whole t), g) = _ ↔ _
+  have cls : (oracle P).copy T = isCopy P T := rfl
+  cases mark : isCopy P T <;>
+    simp [Read.moveResult, cls, mark, sized, data, (Access.write (logic P) S _).mpr access,
+      root_write P S name found, Except.mapError, Functor.map, Except.map]
+
 -- spec: types.param.copy core.check.move core.check.hold
 theorem unbounded_move (P : Program) (S : State KTm KTy) (g : Gen KTm KTy) (name x : String)
     {a t} (found : S.lookup name = some ⟨.param x, a, .whole t⟩) (absent : ¬ Bound x P.scope)
     (access : S.canWrite (logic P) ⟨.loc name, []⟩) :
     Operands.one (logic P) (decls P) (oracle P) S g (.move (.loc name)) =
       .ok (((.param x : Ty), t, (S.setContent name .moved).forget ⟨.loc name, []⟩), g) := by
-  have missing : (oracle P).copy (.param x) = false :=
-    Bool.eq_false_iff.mpr (fun h => absent ((parameter P x).mp h))
-  rw [Read.move_run, place, found]
-  change Read.moveResult (logic P) (decls P) (oracle P) S
-    ((⟨.loc name, []⟩, .param x, .whole t), g) = _
-  simp [Read.moveResult, missing, CTy.unsized, CTy.isLogical,
-    (Access.write (logic P) S _).mpr access, root_write P S name found]
-  rfl
+  exact (move_local P S g name found rfl rfl access).mpr
+    (Bool.eq_false_iff.mpr (fun h => absent ((parameter P x).mp h)))
 
 -- spec: types.param.copy core.check.copy core.check.move
 theorem empty_local (P : Program) (S : State KTm KTy) (g : Gen KTm KTy) (name : String)

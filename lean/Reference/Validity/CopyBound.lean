@@ -37,7 +37,7 @@ theorem abstract (P : Program) (T : Ty) {x : String} (normal : normTy P T = .par
   rw [isCopyF, leaf, normal]
   exact lookup x P.scope
 
--- spec: types.param.copy types.class.copy.param
+-- spec: types.param.copy types.class.copy.param core.ctx.own.cell
 theorem parameter (P : Program) (x : String) : isCopy P (.param x) = true ↔ Bound x P.scope :=
   abstract P _ (by simp [normTy, normalizeTypeShape])
 
@@ -46,6 +46,30 @@ theorem independent (P Q : Program) (x : String) (same : P.scope = Q.scope) :
     isCopy P (.param x) = isCopy Q (.param x) := by
   apply Bool.eq_iff_iff.mpr
   rw [parameter, parameter, same]
+
+/-- Once a type parameter is declared, appending parameters for scopes
+opened in the body cannot replace its declared Copy evidence. -/
+-- spec: types.param.copy types.class.copy.param core.ctx.own.cell
+theorem declared_first (x : String) (ps tail : List Kernel.TyParam)
+    (declared : ∃ q ∈ ps, q.name = x) : Bound x (ps ++ tail) ↔ Bound x ps := by
+  rw [← lookup, ← lookup, List.find?_append]
+  have present : (ps.find? (·.name == x)).isSome := by
+    simpa only [List.find?_isSome, beq_iff_eq] using declared
+  cases found : ps.find? (·.name == x) with
+  | none => simp [found] at present
+  | some => rfl
+
+/-- The checker for the actual function body uses the declared binders
+first. For their Copy decisions the caller's program, its initial scope
+and every scope opened by this particular body are irrelevant. -/
+-- spec: types.param.copy types.class.copy.param core.ctx.own.cell
+theorem function_scope (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) :
+    ∃ Q, Kernel.checkFn P sig body = Proverb.CoreSpec.checkFn (logic Q) (decls Q) (oracle Q) sig body ∧
+      (∀ x, isCopy Q (.param x) = true ↔ Bound x (sig.typeParams ++ body.openedScope (logic P))) ∧
+      ∀ x, (∃ q ∈ sig.typeParams, q.name = x) → (isCopy Q (.param x) = true ↔ Bound x sig.typeParams) := by
+  let Q := {P with scope := sig.typeParams ++ body.openedScope (logic P)}
+  refine ⟨Q, rfl, parameter Q, fun x declared => ?_⟩
+  exact (parameter Q x).trans (declared_first x sig.typeParams _ declared)
 
 /-- A class query returns either Boolean answer. The negative answer
 has a meaning even when the query itself succeeds. -/
