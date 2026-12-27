@@ -2569,7 +2569,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         -- its initializer
         let w := (← read).w
         let hasBody := sig.logic &&
-          (sig.traitOwner.isSome || (w.files[sig.file]!.src.child sig.node "Block").isSome
+          (sig.traitOwner.isSome || w.hasBody sig
             || w.files[sig.file]!.src.kind sig.node == "ConstItem")
         if !hasBody then
           report "P0249" c
@@ -3163,7 +3163,7 @@ partial def strategyName (n : Nat) : B Unit := do
     let default := selected.any fun j => !supplies w w.instances[j]! s.name
     if permission || default then report "P0249" n
     return
-  if s.traitOwner.isNone && (df.child s.node "Block").isNone then
+  if s.traitOwner.isNone && !w.hasBody s then
     report "P0249" n
     return
   modify fun st => { st with unfolds := st.unfolds.push (n, s, selected) }
@@ -4846,9 +4846,14 @@ partial def qualifiedMember (n : Nat) : B (Option QualifiedMember) := do
       (.tuple (inst.application.receiver :: ordinary inst.application.arguments))
       (.tuple (actual :: ordinary arguments))
   let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
+  -- every type has a model (`types.logical.model`), so a type parameter
+  -- has the bound `Model` without writing it
+  let implicitModel := w.lang.get? "model" == some key &&
+    (match receiver with | .param _ => true | _ => false)
   let inherited := !explicit && candidates.size != 1 &&
-    (candidates.size > 1 || !(← bounds).isEmpty) &&
-    Queries.qualifiedEvidence w sc (← bounds) app (candidates.size > 1)
+    (implicitModel ||
+      ((candidates.size > 1 || !(← bounds).isEmpty) &&
+        Queries.qualifiedEvidence w sc (← bounds) app (candidates.size > 1)))
   -- a member of a trait the receiver, known exactly, does not implement:
   -- the missing implementation is the error (as `check.rs` does)
   if members.size == 1 && !explicit && !inherited && candidates.isEmpty &&

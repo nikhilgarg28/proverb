@@ -502,6 +502,9 @@ structure World where
   ptrIfaceMethods : Array Nat := #[]
   /-- Implementation blocks whose heads are declared in a paired spec. -/
   completions : Std.HashMap (Nat × Nat) Unit := {}
+  /-- Functions a spec declares in an `impl` block, by file and node, that
+  the paired implementation gives a body: the two are one function. -/
+  completedBodies : Std.HashMap (Nat × Nat) Unit := {}
   sequenceMethods : Std.HashMap (Bool × String) (Array Nat) := {}
   /-- Inherent functions on fixed scalar carriers, including the logical
   integer types. Their receiver has no type parameters. -/
@@ -518,6 +521,11 @@ structure World where
   /-- declarations by key, for what is neither of these -/
   kinds : Std.HashMap String String
   deriving Inhabited
+
+/-- Whether a function has a body, written with it or, for one a spec
+declares, in the paired implementation. -/
+def World.hasBody (w : World) (s : FnSig) : Bool :=
+  (w.files[s.file]!.src.child s.node "Block").isSome || w.completedBodies.contains (s.file, s.node)
 
 /-- A declaration's file and node, from its key. -/
 def World.locate (w : World) (key : String) : Option (Nat × Nat) := do
@@ -2119,7 +2127,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           key := keyOf tf n, file := fi, node := n, generics := genericsOf w fi n }
         w := { w with adts := w.adts.insert (keyOf tf n) a }
   let mut specs : Std.HashMap (String × List String × Array String) (Array String) := {}
-  for tf in files do
+  let mut specFns : Std.HashMap ((String × List String × Array String) × String) (Nat × Nat) := {}
+  for (tf, fi) in files.zipIdx do
     if tf.src.block != some "spec" then continue
     for n in tf.src.nodes 0 do
       if tf.src.kind n != "ImplItem" then continue
@@ -2128,7 +2137,9 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       if let some items := tf.src.child n "ItemList" then
         for m in tf.src.nodes items do
           if tf.src.kind m != "FnItem" then continue
-          if let some name := tf.src.child m "Ident" then names := names.push (tf.src.text name)
+          if let some name := tf.src.child m "Ident" then
+            names := names.push (tf.src.text name)
+            specFns := specFns.insert (key, tf.src.text name) (fi, m)
       specs := specs.insert key names
   let completes (tf : TFile) (n : Nat) :=
     tf.src.block == some "impl" && specs.contains (implHead tf n)
@@ -2278,7 +2289,11 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           w := { w with fns := w.fns.push sig }
           -- A paired impl can also define private helpers. Only a
           -- member declared by the spec already has a lookup entry.
-          if completing && (specs.getD (implHead tf n) #[]).contains sig.name then continue
+          if completing && (specs.getD (implHead tf n) #[]).contains sig.name then
+            if let some declared := specFns.get? (implHead tf n, sig.name) then
+              if f.has sig.node "Block" then
+                w := { w with completedBodies := w.completedBodies.insert declared () }
+            continue
           if let .adt k _ := selfTy then
             if iface then
               w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }
