@@ -1812,7 +1812,10 @@ A fresh reader of RFC 0175 showed that it didn't cover cut functions. New are:
 - the address of the caller's next piece, at the start of the frame, which a
   return reads;
 - stores of several bytes at once. Before, only a variable of one cell could
-  become live by a store.
+  become live by a store;
+- a loan that ends while the contents stay (`unlend`);
+- no two variables lent to one call share a byte. `sound` doesn't need this,
+  as a call is one step in the model. `lent_apart` says what it is for.
 
 Not in the model: blocks that are added when one is full, and that a lent
 variable lies below the extent, which the checker asks for all the same.

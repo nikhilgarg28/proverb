@@ -263,3 +263,55 @@ example : check through { off := fun s => if s = k then 0 else 8, extent := fun 
     { liveR := tbl [[0], [0], [0], [], [], [3]],
       liveS := live [[], [], [], [1], [], []],
       lent := tbl [[], [], [0], [0], [0], [0]] } = false := by decide
+
+/-- Two slots are lent to the same call, and nothing reads them afterwards. -/
+private def argAndResult : Fn where
+  size := fun s => if s = k then 8 else 1
+  link := k
+  params := [0]
+  code := [.store 0 0 [0], .lend 0, .scope 1, .lend 1, .call 1 100 [], .ret 1]
+
+private def argAndResultCert : Cert where
+  liveR := tbl [[0], [], [], [], [], [1]]
+  liveS := live [[], [0], [0], [0, 1], [0, 1], []]
+  lent := tbl [[], [], [0], [0], [0, 1], [0, 1]]
+
+example : check argAndResult { off := fun s => if s = k then 0 else 8 + s, extent := fun _ => 10 }
+    argAndResultCert = true := by decide
+
+-- L4: on one byte the callee would write its result over its argument.
+example : check argAndResult { off := fun s => if s = k then 0 else 8, extent := fun _ => 9 }
+    argAndResultCert = false := by decide
+
+/-- `buf` is lent to a call that waits, and is read when its loan is over. -/
+private def filled : Fn where
+  size := fun s => if s = k then 8 else 1
+  link := k
+  params := [0]
+  code := [
+    .scope 0,         -- 0  `buf`
+    .lend 0,          -- 1
+    .call 1 100 [],   -- 2  fills it
+    .unlend 0,        -- 3
+    .const 2 7,       -- 4
+    .store 1 0 [2],   -- 5  `other`
+    .load 3 0 0,      -- 6  reads `buf`
+    .load 4 1 0,      -- 7
+    .add 5 3 4,       -- 8
+    .ret 5 ]          -- 9
+
+private def filledCert (b : List Nat) : Cert where
+  liveR := tbl [[], [], [], [], [], [2], [], [3], [3, 4], [5]]
+  liveS := live [[], [0], [0], b, b, b, 1 :: b, [1], [], []]
+  lent := tbl [[], [], [0], [0], [], [], [], [], [], []]
+
+example : check filled { off := fun s => if s = k then 0 else 8 + s, extent := fun _ => 9 }
+    (filledCert [0]) = true := by decide
+
+-- The contents outlive the loan, so `other` can't have the byte.
+example : check filled { off := fun s => if s = k then 0 else 8, extent := fun _ => 9 }
+    (filledCert [0]) = false := by decide
+
+-- Nor may the certificate say that they don't.
+example : check filled { off := fun s => if s = k then 0 else 8, extent := fun _ => 9 }
+    (filledCert []) = false := by decide

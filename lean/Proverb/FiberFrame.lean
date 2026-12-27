@@ -49,9 +49,10 @@ machine code unless these hold.
   For a callee compiled from Proverb this is the same theorem one frame
   down; for the runtime it is trusted. The caller writes the callee's link at
   the extent, which counts as the callee's.
-* **A3, lending ends with the scope.** After `scope s`, nothing writes `s`
-  through an address taken before it. This is the source language's rule
-  that a reference does not outlive what it refers to.
+* **A3, loans end.** After `unlend s` or `scope s`, nothing reads or writes
+  `s` through an address taken before it. The first keeps the contents, as
+  after a call to which `&mut x` was given. This is the source language's
+  rule on how long a loan lasts.
 * **A4, addresses are not values.** `lend` records that a slot's address
   has left the function; the address itself is not a register value. A
   program that computes with addresses is outside the model.
@@ -60,11 +61,14 @@ machine code unless these hold.
 
 ## What the model does not show
 
-A lent slot must lie below the call's extent (L3). The checker requires it,
-but the theorem does not need it: the model's callee rewrites lent slots
-arbitrarily in both semantics, so it cannot tell a callee that wrote a lent
-slot on purpose from one whose own frame overlapped it. The model has one
-frame that is long enough, so it says nothing about blocks that are added.
+A call is a single step here, and its callee rewrites all lent slots in both
+semantics. So `sound` can't tell apart what the callee does on the way. The
+checker also asks that lent slots lie below the call's extent (L3) and share
+no byte with each other (L4). `lent_below` and `lent_apart` say what this
+gives a callee that reads and writes them in many steps.
+
+The model has one block that is long enough, so it says nothing about blocks
+that are added.
 -/
 namespace Proverb.FiberFrame
 
@@ -84,6 +88,8 @@ inductive Instr where
   | scope (s : Slot)
   /-- The address of `s` leaves the function. -/
   | lend (s : Slot)
+  /-- The loans of `s` have ended. It keeps its contents. -/
+  | unlend (s : Slot)
   /-- `r := f(args)`, where `f` may wait. Its frame lies in the block. -/
   | call (r : Reg) (f : Nat) (args : List Reg)
   /-- `r := f(args)`, where `f` can't wait. Its frame is on the thread's
@@ -172,6 +178,8 @@ inductive RStep (fn : Fn) : RState → Label → RState → Prop where
                  lent := σ.lent.filter (· ≠ s) }
   | lend {σ s} : fn.code[σ.pc]? = some (.lend s) →
       RStep fn σ .silent { σ with pc := σ.pc + 1, lent := s :: σ.lent }
+  | unlend {σ s} : fn.code[σ.pc]? = some (.unlend s) →
+      RStep fn σ .silent { σ with pc := σ.pc + 1, lent := σ.lent.filter (· ≠ s) }
   /-- The callee returns any `v` and leaves any `w` in the lent slots. It
   changes nothing else. -/
   | call {σ r f args} (v : Val) (w : Slot → Nat → Val) :
@@ -237,6 +245,8 @@ inductive LStep (fn : Fn) (L : Layout) : LState → Label → LState → Prop wh
         { σ with pc := σ.pc + 1, lent := σ.lent.filter (· ≠ s) }
   | lend {σ s} : fn.code[σ.pc]? = some (.lend s) →
       LStep fn L σ .silent { σ with pc := σ.pc + 1, lent := s :: σ.lent }
+  | unlend {σ s} : fn.code[σ.pc]? = some (.unlend s) →
+      LStep fn L σ .silent { σ with pc := σ.pc + 1, lent := σ.lent.filter (· ≠ s) }
   /-- The call returns any `v`. It leaves junk in every register, and any
   `g` in every cell at or past the extent and in every cell of a lent
   slot. -/
@@ -320,6 +330,10 @@ def OkAt (fn : Fn) (L : Layout) (C : Cert) (pc : Nat) : Instr → Prop
       Sub (C.liveR (pc + 1)) (C.liveR pc) ∧
       Sub (C.liveS (pc + 1)) (C.liveS pc) ∧
       Sub (C.lent pc) (C.lent (pc + 1)) ∧ s ∈ C.lent (pc + 1)
+  | .unlend s =>
+      Sub (C.liveR (pc + 1)) (C.liveR pc) ∧
+      Sub (C.liveS (pc + 1)) (C.liveS pc) ∧
+      SubExcept (C.lent pc) s (C.lent (pc + 1))
   | .call r _ args =>
       (∀ a ∈ args, a ∈ C.liveR pc) ∧
       -- B1: no register but the result is live after the call.
@@ -333,7 +347,9 @@ def OkAt (fn : Fn) (L : Layout) (C : Cert) (pc : Nat) : Instr → Prop
       (∀ t ∈ C.lent pc, L.off t + fn.size t ≤ L.extent pc) ∧
       -- L2: a slot the callee may write shares no cell with another slot
       -- live across the call.
-      (∀ s ∈ C.lent pc, ∀ t ∈ C.liveS (pc + 1), s ≠ t → Disj fn L s t)
+      (∀ s ∈ C.lent pc, ∀ t ∈ C.liveS (pc + 1), s ≠ t → Disj fn L s t) ∧
+      -- L4: nor with another slot that it may read or write.
+      (∀ s ∈ C.lent pc, ∀ t ∈ C.lent pc, s ≠ t → Disj fn L s t)
   | .plain r _ args =>
       (∀ a ∈ args, a ∈ C.liveR pc) ∧
       SubExcept (C.liveR (pc + 1)) r (C.liveR pc) ∧
@@ -341,7 +357,9 @@ def OkAt (fn : Fn) (L : Layout) (C : Cert) (pc : Nat) : Instr → Prop
       -- L1 and L2, as at a call that may wait.
       Sub (C.lent pc) (C.liveS pc) ∧
       Sub (C.lent pc) (C.lent (pc + 1)) ∧
-      (∀ s ∈ C.lent pc, ∀ t ∈ C.liveS (pc + 1), s ≠ t → Disj fn L s t)
+      (∀ s ∈ C.lent pc, ∀ t ∈ C.liveS (pc + 1), s ≠ t → Disj fn L s t) ∧
+      -- L4: nor with another slot that it may read or write.
+      (∀ s ∈ C.lent pc, ∀ t ∈ C.lent pc, s ≠ t → Disj fn L s t)
   | .jmp l => Flow C pc l
   | .br a l₁ l₂ => a ∈ C.liveR pc ∧ Flow C pc l₁ ∧ Flow C pc l₂
   | .ret a => a ∈ C.liveR pc ∧ fn.link ∈ C.liveS pc
@@ -477,8 +495,17 @@ theorem step_sim {fn : Fn} {L : Layout} {C : Cert} (ok : Ok fn L C)
       rcases List.mem_cons.mp ht with rfl | hm
       · exact hs
       · exact hT t (hlentOk t hm)
+  | @unlend s hi =>
+    obtain ⟨hR, hS, hT⟩ := ok.at hi
+    refine ⟨_, RStep.unlend (hpc ▸ hi),
+      Or.inl ⟨by simp [hpc], ?_, ?_, by simp [hlent], ?_⟩⟩
+    · intro x hx; exact hregs x (hR x hx)
+    · intro t ht j hj; exact hslots t (hS t ht) j hj
+    · intro t ht
+      obtain ⟨hm, hne⟩ := List.mem_filter.mp ht
+      exact hT t (hlentOk t hm) (by simpa using hne)
   | @call r f args v junk g hi =>
-    obtain ⟨hargs, hR, hS, hLS, hT, hE, _, hD⟩ := ok.at hi
+    obtain ⟨hargs, hR, hS, hLS, hT, hE, _, hD, _⟩ := ok.at hi
     have hargsEq : args.map ρ.regs = args.map σ.regs :=
       List.map_congr_left (fun a ha => hregs a (hargs a ha))
     have hseen : ρ.seen fn = σ.seen fn L := by
@@ -514,7 +541,7 @@ theorem step_sim {fn : Fn} {L : Layout} {C : Cert} (ok : Ok fn L C)
         exact hslots t (hS t ht) j hj
     · intro t ht; exact hT t (hlentOk t ht)
   | @plain r f args v g hi =>
-    obtain ⟨hargs, hR, hS, hLS, hT, hD⟩ := ok.at hi
+    obtain ⟨hargs, hR, hS, hLS, hT, hD, _⟩ := ok.at hi
     have hargsEq : args.map ρ.regs = args.map σ.regs :=
       List.map_congr_left (fun a ha => hregs a (hargs a ha))
     have hseen : ρ.seen fn = σ.seen fn L := by
@@ -644,5 +671,28 @@ theorem sound {fn : Fn} {L : Layout} {C : Cert} (ok : Ok fn L C)
 theorem check_sound {fn : Fn} {L : Layout} {C : Cert} (h : check fn L C = true) :
     Ok fn L C := by
   simpa [check] using h
+
+/-- What the callee may write: the lent slots of this function, and for one
+that may wait its own part of the block. L3 and L4 keep these apart while the
+callee runs, which `sound` can't show, since a call is a single step in it.
+A byte that is written in one lent slot is in no other, and in no frame above. -/
+theorem lent_apart {fn : Fn} {L : Layout} {C : Cert} (ok : Ok fn L C)
+    {pc r f : Nat} {args : List Reg}
+    (hi : fn.code[pc]? = some (.call r f args) ∨ fn.code[pc]? = some (.plain r f args))
+    {s t : Slot} (hs : s ∈ C.lent pc) (ht : t ∈ C.lent pc) (hne : s ≠ t)
+    {i j : Nat} (h1 : i < fn.size s) (h2 : j < fn.size t) :
+    L.off s + i ≠ L.off t + j := by
+  have hd : Disj fn L s t := by
+    rcases hi with hi | hi
+    · obtain ⟨_, _, _, _, _, _, _, _, h⟩ := ok.at hi; exact h s hs t ht hne
+    · obtain ⟨_, _, _, _, _, _, h⟩ := ok.at hi; exact h s hs t ht hne
+  unfold Disj at hd; omega
+
+theorem lent_below {fn : Fn} {L : Layout} {C : Cert} (ok : Ok fn L C)
+    {pc r f : Nat} {args : List Reg} (hi : fn.code[pc]? = some (.call r f args))
+    {s : Slot} (hs : s ∈ C.lent pc) {i : Nat} (h : i < fn.size s) :
+    L.off s + i < L.extent pc := by
+  obtain ⟨_, _, _, _, _, _, hb, _, _⟩ := ok.at hi
+  have := hb s hs; omega
 
 end Proverb.FiberFrame
