@@ -271,6 +271,10 @@ impl c::form::Types for Declared<'_, '_> {
 }
 
 impl c::exact::Declarations for Declared<'_, '_> {
+    fn large_inductive(&self, name: &str) -> bool {
+        self.tys.env.large_types.contains(name)
+    }
+
     fn normal(&self, st: &mut Store, t: &c::Ty) -> c::Ty {
         match (t, self.assoc(t)) {
             (_, Some(Assoc::Is(u))) => self.normal(st, u),

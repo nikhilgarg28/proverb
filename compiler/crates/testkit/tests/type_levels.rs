@@ -255,3 +255,135 @@ fn an_exact_type_names_its_phantom_argument_across_bounds() {
         "../../../../litmus/machine/right-through-two-bounds.accept.prvb"
     ));
 }
+
+#[test]
+fn indexed_trait_arguments_use_the_implementation_index() {
+    let header = "use std::alloc::AllocId;
+        struct Owned<a: AllocId> { v: u32 }
+        trait Tagged<by: AllocId> { fn tag(&self) -> u32; }
+        impl<a: AllocId> Tagged<a> for Owned<a> { fn tag(&self) -> u32 { self.v } }
+        trait Uses<by: AllocId, P: Tagged<by>> { fn n(&self, p: &P) -> u32; }";
+    accepted(&format!(
+        "{header}
+        impl<c: AllocId> Uses<c, Owned<c>> for bool {{
+            fn n(&self, p: &Owned<c>) -> u32 {{ p.tag() }}
+        }}"
+    ));
+    for index in ["d", "by"] {
+        let source = format!(
+            "{header}
+            impl<c: AllocId, {index}: AllocId> Uses<c, Owned<{index}>> for bool {{
+                fn n(&self, p: &Owned<{index}>) -> u32 {{ p.tag() }}
+            }}"
+        );
+        let report = litmus::report(&source);
+        let error = report.all().next().expect("accepted an unrelated index");
+        assert_eq!(error.code, "P0225", "{}", error.rendered);
+    }
+}
+
+#[test]
+fn logical_signatures_use_levels_independently_of_result_shape() {
+    accepted(
+        "use foundation::typed::Rec; use foundation::logical::{List,Int};
+        logic fn zero<A: Logical + Copy>(a: A) -> Int { 0 }
+        logic fn is_empty<A: Logical + Copy>(l: List<A>) -> bool {
+            match l { List::Nil => true, List::Cons(_, _) => false }
+        }
+        logic fn number(r: Rec) -> Int { zero<Rec>(r) }
+        logic fn empty(l: List<Rec>) -> bool { is_empty<Rec>(l) }",
+    );
+}
+
+#[test]
+fn logical_pair_of_records() {
+    accepted(
+        "use foundation::typed::Rec;
+        logic fn dup<A: Logical + Copy>(a: A) -> (A,A) { (a,a) }
+        logic fn pair(r: Rec) -> (Rec,Rec) { dup<Rec>(r) }",
+    );
+}
+
+#[test]
+fn charter_results_and_lists() {
+    accepted(
+        "use foundation::perm::Charter; use std::heap::HeapStake;
+        use foundation::logical::{List,Nat};
+        logic fn zero<A: Charter>(a: A) -> Nat { 0 }
+        logic fn count<A: Charter>(l: List<A>) -> Nat {
+            match l { List::Nil => 0, List::Cons(_, rest) => count(rest) + 1 }
+        }
+        logic fn number(a: HeapStake) -> Nat { zero<HeapStake>(a) }
+        logic fn size(l: List<HeapStake>) -> Nat { count<HeapStake>(l) }",
+    );
+}
+
+#[test]
+fn associated_stake_in_list() {
+    accepted(
+        "use foundation::corp::Corp; use std::heap::{Heap,HeapStake};
+        use foundation::logical::List;
+        logic fn all<K: Corp>(l: List<K::Stake>) -> List<K::Stake> { l }
+        logic fn stakes(l: List<HeapStake>) -> List<HeapStake> { all<Heap>(l) }",
+    );
+}
+
+#[test]
+fn box_with_phantom_stake() {
+    accepted(
+        "use std::heap::HeapStake; use std::perm::{Heap,Abort};
+        struct Plain<S> { n: u32 }
+        fn boxed(t: Plain<HeapStake>) -> Box<Plain<HeapStake>, Malloc> needs(&Heap,&Abort) {
+            Box::new(t).or_abort()
+        }",
+    );
+}
+
+#[test]
+fn logical_parameters_and_premises_keep_the_charter_level() {
+    accepted(
+        "use foundation::perm::Charter; use std::heap::HeapStake;
+        use foundation::logical::Nat;
+        logic fn keep<A: Charter, n: Nat>(a: A) -> A needs(@(n === n)) { a }
+        logic fn stake(a: HeapStake) -> HeapStake { keep<HeapStake, 0>(a) }",
+    );
+}
+
+#[test]
+fn phantom_carriers_keep_distinct_exact_names() {
+    let source = "use foundation::typed::{Rec, rec_of};
+        use foundation::logical::Snap;
+        use std::heap::HeapStake;
+        #[derive(Phantom, Copy)] struct Plain<S> {}
+        logic fn same(v: Snap<Plain<HeapStake>>, w: Snap<Plain<Rec>>) -> @(
+            rec_of<Plain<HeapStake>>(v, false) === rec_of<Plain<Rec>>(w, false)
+        ) { _ }";
+    let report = litmus::report(source);
+    let error = report
+        .all()
+        .next()
+        .expect("distinct carriers compared equal");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+}
+
+#[test]
+fn list_access_instantiates_the_premise_at_the_element_level() {
+    accepted(
+        "use foundation::typed::Rec;
+        use foundation::logical::{List, len, get};
+        logic fn first(xs: List<Rec>, h: @(0 < len(xs))) -> Rec { get(xs, 0) # (h) }",
+    );
+}
+
+#[test]
+fn an_ordinary_use_in_a_body_cannot_narrow_the_signature() {
+    let report = litmus::report(
+        "use foundation::logical::{List, Nat, length};
+        logic fn size<A: Logical + Copy>(xs: List<A>) -> Nat { length(xs) }",
+    );
+    let error = report
+        .all()
+        .next()
+        .expect("body narrowed a public parameter");
+    assert_eq!(error.code, "P0336", "{}", error.rendered);
+}

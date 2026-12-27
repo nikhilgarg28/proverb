@@ -9191,7 +9191,7 @@ impl Types<'_> {
                 return Ok(pred);
             }
         }
-        let proofs = self.needs_at(e, path, &args, needs, s)?;
+        let proofs = self.needs_at(e, path, instantiated.as_ref().or(ty), &args, needs, s)?;
         Ok(t_::apps(f, args.into_iter().chain(proofs)))
     }
 
@@ -9246,17 +9246,18 @@ impl Types<'_> {
         &self,
         e: &t::Expr,
         path: &str,
+        signature: Option<&c::TmTree>,
         args: &[c::TmTree],
         needs: &[t::Entry],
         s: &mut Scope,
     ) -> R<Vec<c::TmTree>> {
-        let Some(ty) = self.env.logic_types.get(path) else {
+        let Some(ty) = signature else {
             return unsupported(
                 e.node,
                 "a call of a logic fn whose definition does not lower",
             );
         };
-        let mut ty = ty.at(s.width_predecessor.is_some()).clone();
+        let mut ty = ty.clone();
         for a in args {
             let c::TmTree::Pi { body, .. } = ty else {
                 return unsupported(e.node, "a call of a logic fn with this many arguments");
@@ -12240,6 +12241,11 @@ impl super::Env {
                         });
                     }
                 }
+                // An applied lambda (e.g. the function in congruence)
+                // can itself contain occurrences of the type parameters.
+                if !matches!(head, T::Const { .. }) {
+                    new_head = self.with_field_levels(head, vars);
+                }
                 if !changed && new_head.is_none() {
                     return None;
                 }
@@ -12317,7 +12323,10 @@ impl super::Env {
         }
         let slots = if name == "funext" {
             vec![0, 1]
-        } else if name == "Eq" || name == "Eq.refl" {
+        } else if name == "Eq"
+            || name == "Eq.refl"
+            || (name == "False.elim" && levels.first() != Some(&0.into()))
+        {
             vec![0]
         } else {
             match self.function_slots(name) {
@@ -12343,7 +12352,18 @@ impl super::Env {
             *levels = slots
                 .into_iter()
                 .filter_map(|i| args.iter().rev().nth(i))
-                .map(|a| self.level_under(a, vars))
+                .enumerate()
+                .map(|(slot, a)| {
+                    // A closed telescope inside an unfolding already
+                    // carries its instantiation. Its de Bruijn variables
+                    // are outside the named environment used here.
+                    if matches!(&**a, T::Bound { .. })
+                        && let Some(level) = levels.get(slot)
+                    {
+                        return level.clone();
+                    }
+                    self.level_under(a, vars)
+                })
                 .chain(motive)
                 .collect();
         }

@@ -467,11 +467,23 @@ pub struct OwnModel {
     form: Option<c::Form>,
 }
 
+impl c::lower::ResultSorts for Env {
+    fn result_sort(&self, name: &str, arity: usize) -> Option<proverb_core::proof_kernel::Level> {
+        use proverb_core::proof_kernel::Level;
+        if name != "List" && name != "Asset" && !self.logical_adts.contains_key(name) {
+            return None;
+        }
+        let levels = (0..arity as u32).map(Level::param).collect::<Vec<_>>();
+        Some(self.level_of(&c::tree::at_levels(name, levels)))
+    }
+}
+
 impl Env {
     /// The type declarations, for lowering a closed term of the program
     /// (`c::kernel::lower_closed_at`).
     fn type_decls(&self) -> c::lower::TypeDecls<'_> {
         c::lower::TypeDecls {
+            pending: Some(self),
             inductives: &self.model_inductives,
             structs: &self.adts.0,
             enums: &self.adts.1,

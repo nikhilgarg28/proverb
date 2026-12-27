@@ -3986,7 +3986,7 @@ fn rewrite_within(
 ) -> Option<Tm> {
     let equations: Vec<Along> = known
         .iter()
-        .filter_map(|&(h, b)| eq_parts(st, b).map(|[ty, t, v]| Along::new(ty, t, v, h)))
+        .filter_map(|&(h, b)| super::term::equation(st, b).map(|(at, t, v)| at.along(t, v, h)))
         .collect();
     for e in &equations {
         let Along { ty, t, v, .. } = *e;
@@ -4191,7 +4191,7 @@ fn refine(
     // compared with the goal, and with `False`, in one pass each
     let (mut ats, mut proofs) = (vec![], vec![]);
     for &(h, b) in &props {
-        let Some([ty, x, v]) = eq_parts(st, b) else {
+        let Some((at_ty, x, v)) = super::term::equation(st, b) else {
             continue;
         };
         let Some(name) = mk::as_var(st, x).map(str::to_owned) else {
@@ -4208,7 +4208,7 @@ fn refine(
                 continue;
             };
             ats.push(subst_var(st, f, &name, v));
-            proofs.push(Along::new(ty, x, v, h).forward(st, body, g));
+            proofs.push(at_ty.along(x, v, h).forward(st, body, g));
         }
     }
     if ats.is_empty() {
@@ -4242,7 +4242,7 @@ fn split_and(st: &mut Store, p: Tm, t: Tm, out: &mut Vec<(Tm, Tm)>) {
 fn case_value_of(st: &mut Store, known: &Facts, mut g: Tm, mut f: Tm) -> Option<(Tm, Tm)> {
     let mut changed = false;
     for &(h, b) in known {
-        let Some([ty, x, v]) = eq_parts(st, b) else {
+        let Some((at_ty, x, v)) = super::term::equation(st, b) else {
             continue;
         };
         if !matches!(st.tm_view(x), View::Var { .. })
@@ -4255,7 +4255,7 @@ fn case_value_of(st: &mut Store, known: &Facts, mut g: Tm, mut f: Tm) -> Option<
         let (Some(body), Some(at)) = (abstract_term(st, f, x, 1), rewrite_term(st, f, x, v)) else {
             continue;
         };
-        g = Along::new(ty, x, v, h).forward(st, body, g);
+        g = at_ty.along(x, v, h).forward(st, body, g);
         f = at;
         changed = true;
     }
@@ -6655,12 +6655,12 @@ fn known_constructors(
 ) -> Vec<Along> {
     let mut out: Vec<Along> = vec![];
     for (h, b) in facts_after(k, st, l, from) {
-        let Some([ty, x, y]) = eq_parts(st, b) else {
+        let Some((at, x, y)) = super::term::equation(st, b) else {
             continue;
         };
         // a run-time constant's model is a projection of the value written out
         let [x, y] = [x, y].map(|v| super::linear::projected(k, st, v).unwrap_or(v));
-        let e = Along::new(ty, x, y, h);
+        let e = at.along(x, y, h);
         let e = if named_value(st, x) && case_pattern(k, st, y) {
             e
         } else if named_value(st, y) && case_pattern(k, st, x) {

@@ -18,6 +18,8 @@ use proverb_store::terms::Store;
 
 /// What computing an exact type reads.
 pub trait Declarations {
+    /// A closed inductive whose carrier cannot be given to ExactType.Value.
+    fn large_inductive(&self, name: &str) -> bool;
     /// `t` with its associated types resolved where they are known.
     fn normal(&self, st: &mut Store, t: &Ty) -> Ty;
     /// The form `f` with what `Snap` and `ModelOf` do at known types done
@@ -269,9 +271,20 @@ impl<D: Declarations> Walk<'_, D> {
                     if let Some(unnamed) = self.unnamed {
                         return unnamed;
                     }
-                    let of = Around::of(a);
-                    let (unit, star) = (unit_ty(self.st), c(self.st, "PUnit.unit", &[1]));
-                    let is = [self.value(&of, unit, star), self.form(around, form)];
+                    // A phantom type argument names this inductive without
+                    // storing a value of it. Keep the logical head and form
+                    // so a type name cannot alias an ordinary data type.
+                    let identity = if let View::Const { name, levels } = self.st.tm_view(a)
+                        && self.st.items(levels).is_empty()
+                        && self.d.large_inductive(self.st.name(name))
+                    {
+                        self.name(name_number(self.st.name(name)))
+                    } else {
+                        let of = Around::of(a);
+                        let (unit, star) = (unit_ty(self.st), c(self.st, "PUnit.unit", &[1]));
+                        self.value(&of, unit, star)
+                    };
+                    let is = [identity, self.form(around, form)];
                     self.head(Head::Logical, is)
                 }
                 _ => self.unknown(t),

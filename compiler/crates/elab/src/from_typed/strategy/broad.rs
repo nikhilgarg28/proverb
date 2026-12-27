@@ -215,7 +215,39 @@ impl Host<'_, '_> {
                     values.extend(gives.defines().map(|of| (*n, of.path)));
                 }
                 Gives::Definition(..) => opens.push(*n),
-                Gives::Lemma(rule) => lemmas.push((rule.says, rule.lemma)),
+                Gives::Lemma(rule) => {
+                    let start = lemmas.len();
+                    let st = &*self.logic.st;
+                    if let Some((name, head, us)) = rule.polymorphic_head(st) {
+                        let mut instances = vec![];
+                        let mut seen = FxMap::default();
+                        for root in
+                            std::iter::once(want).chain(l.iter().filter_map(|(_, p)| prop_of(p)))
+                        {
+                            super::super::term::any_part(st, root, &mut seen, &mut |t| {
+                                if matches!(st.tm_view(t), View::Const { .. })
+                                    && let Some((target, vs, _)) = spine(st, t)
+                                    && target == head
+                                    && vs.len() == us.len()
+                                    && !instances.contains(&vs)
+                                {
+                                    instances.push(vs);
+                                }
+                                false
+                            });
+                        }
+                        let name = name.to_owned();
+                        for vs in instances {
+                            let lemma = mk::c(self.logic.st, &name, &vs);
+                            if let Some(says) = self.logic.declared(lemma) {
+                                lemmas.push((says, lemma));
+                            }
+                        }
+                    }
+                    if start == lemmas.len() {
+                        lemmas.push((rule.says, rule.lemma));
+                    }
+                }
             }
         }
         let mut broad = Broad {
@@ -835,7 +867,16 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
                 }
                 for (mut set, age) in sets {
                     // a call of another type may have given a guess
-                    if loose && !self.typed(b, &rule.binders, &set) {
+                    // Structural matching erases levels. When a lemma
+                    // binds types, verify their sorts before making a
+                    // fact, even for an otherwise exact match.
+                    if (loose
+                        || rule
+                            .binders
+                            .iter()
+                            .any(|x| matches!(self.st().tm_view(x.ty), View::Sort { .. })))
+                        && !self.typed(b, &rule.binders, &set)
+                    {
                         continue;
                     }
                     set.sort_unstable();

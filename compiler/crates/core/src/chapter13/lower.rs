@@ -27,10 +27,18 @@ use proverb_store::terms::{Id, Info, Store, Sym};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// During elaboration, logical declarations can still be waiting for
+/// their constructors. Only their result sorts are needed for products.
+/// Core itself always reads the admitted declarations.
+pub trait ResultSorts: Sync {
+    fn result_sort(&self, name: &str, arity: usize) -> Option<crate::proof_kernel::Level>;
+}
+
 /// The type declarations of a program: what lowering reads of it
 /// (`Kernel.TypeDecls`).
 #[derive(Clone, Copy)]
 pub struct TypeDecls<'a> {
+    pub pending: Option<&'a dyn ResultSorts>,
     pub inductives: &'a LayeredVec<Inductive>,
     pub structs: &'a LayeredVec<StructDecl>,
     pub enums: &'a LayeredVec<EnumDecl>,
@@ -91,6 +99,7 @@ impl<'a> TypeDecls<'a> {
 impl Program {
     pub fn types(&self) -> TypeDecls<'_> {
         TypeDecls {
+            pending: None,
             inductives: &self.inductives,
             structs: &self.structs,
             enums: &self.enums,
@@ -737,6 +746,15 @@ impl<'a> Lo<'a> {
             return self.st.level_max(1, u);
         }
         let Some(i) = declared(self.scope.types.inductives, name) else {
+            if let Some(level) = self
+                .scope
+                .types
+                .pending
+                .and_then(|p| p.result_sort(name, self.st.items(levels).len()))
+            {
+                let u = level.intern(self.st)?;
+                return self.st.level_at(u, levels);
+            }
             // Snapshot declarations are available while their inductives
             // are still being constructed. Their result includes every
             // level argument, including the model slots.

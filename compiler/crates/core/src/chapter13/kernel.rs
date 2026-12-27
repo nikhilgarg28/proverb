@@ -34,6 +34,17 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 impl super::exact::Declarations for Kernel<'_> {
+    fn large_inductive(&self, name: &str) -> bool {
+        declared(&self.program.inductives, name).is_some_and(|i| {
+            matches!(
+                &*i.r#type,
+                Term::Sort {
+                    level: crate::proof_kernel::Level::Num(2)
+                }
+            )
+        })
+    }
+
     fn normal(&self, st: &mut Store, t: &Ty) -> Ty {
         self.norm_ty(st, t)
     }

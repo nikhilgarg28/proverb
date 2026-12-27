@@ -3111,7 +3111,16 @@ where
     | .logical A f =>
       let A := KTy.asType A
       if A.anyVar Γ.isPart || f.mentions "" (·.anyVar Γ.isPart) (·.anyVar Γ.isPart) then unknown
-      else unnamed.getD (head .logical [value { type := A } unitTy (c "PUnit.unit" [1]), form Γ f])
+      else
+        -- A closed large inductive is only a name here (RFC 0166).
+        -- Value would take its carrier as an ordinary type.
+        let identity := match A with
+          | .const n [] =>
+            if P.inductives.any (fun i => i.name == n && i.type == .sort 2)
+            then name (nameNumber n)
+            else value { type := A } unitTy (c "PUnit.unit" [1])
+          | _ => value { type := A } unitTy (c "PUnit.unit" [1])
+        unnamed.getD (head .logical [identity, form Γ f])
     | T@(.any ..) =>
       match anySkeleton T with
       | some (skeleton, holes) => head .any (name (nameNumber skeleton) :: holes.map (go Γ))

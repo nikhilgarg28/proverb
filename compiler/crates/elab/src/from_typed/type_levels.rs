@@ -9,9 +9,8 @@ use t::{DeclKind as D, Ty};
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Signature {
     pub params: Vec<(String, bool)>,
-    /// Type arguments of a directly polymorphic logical function, in
-    /// declaration order. Separate from the source marks: functions with
-    /// dictionaries or contracts still use the older calling convention.
+    /// Positions in the lowered telescope that supply level arguments.
+    /// Dictionary and proof binders occupy positions too.
     pub function_slots: Vec<usize>,
     /// Names of the type binders at function_slots, including the
     /// associated types brought into scope by trait bounds.
@@ -69,12 +68,15 @@ fn initial(d: &t::TypedDecl) -> Signature {
                 .map(|a| a.name.clone()),
         );
     }
+    let sequence = matches!(&d.kind, D::LogicFn(f) if f.body.is_none())
+        && d.lang.as_deref().is_some_and(|n| n.starts_with("list."));
     let all = matches!(d.kind, D::Struct(_) | D::Enum(_) | D::Prop(_));
-    sig.params.extend(
-        params(d)
-            .iter()
-            .map(|p| (p.name.clone(), !p.r#const && (all || p.logical))),
-    );
+    sig.params.extend(params(d).iter().map(|p| {
+        (
+            p.name.clone(),
+            !sequence && !p.r#const && (all || p.logical),
+        )
+    }));
     sig
 }
 
@@ -138,6 +140,70 @@ fn parts(d: &t::TypedDecl, table: &Table, ty: t::TyId, names: &mut BTreeSet<Stri
     }
 }
 
+/// During bootstrap the kernel's list operations have a fixed ABI over
+/// ordinary snapshots. Find the std adapters feeding those arguments,
+/// including indirect calls. Only edges reaching a primitive matter.
+/// Source declarations outside the sysroot use signatures alone.
+fn snapshot_adapters(table: &mut Table, ds: &[&t::TypedDecl]) {
+    struct Calls<'a> {
+        d: &'a t::TypedDecl,
+        calls: Vec<&'a t::Callee>,
+    }
+    impl<'a> Visit<'a> for Calls<'a> {
+        fn tree(&self) -> &'a t::TypedDecl {
+            self.d
+        }
+        fn ty(&mut self, _: t::TyId) {}
+        fn unread(&mut self) {}
+        fn call(&mut self, c: &'a t::Callee) {
+            self.calls.push(c);
+            self.exprs(&c.logical);
+        }
+    }
+    let mut fixed = BTreeSet::new();
+    let mut edges = vec![];
+    for &d in ds {
+        let D::LogicFn(f) = &d.kind else { continue };
+        let path = d.path_of(d.path);
+        if f.body.is_none() && d.lang.as_deref().is_some_and(|n| n.starts_with("list.")) {
+            fixed.insert((path, 0));
+        }
+        if !path.starts_with("std::") || f.type_params.is_empty() {
+            continue;
+        }
+        let Some(body) = &f.body else { continue };
+        let mut uses = Calls { d, calls: vec![] };
+        uses.block(body);
+        for c in uses.calls {
+            for (i, &ty) in c.types.iter().enumerate() {
+                let mut names = BTreeSet::new();
+                parts(d, table, ty, &mut names);
+                for (j, p) in f.type_params.iter().enumerate() {
+                    if names.contains(&p.name) {
+                        edges.push(((d.path_of(c.item), i), (path, j)));
+                    }
+                }
+            }
+        }
+    }
+    loop {
+        let before = fixed.len();
+        for &(to, from) in &edges {
+            if fixed.contains(&to) {
+                fixed.insert(from);
+            }
+        }
+        if before == fixed.len() {
+            break;
+        }
+    }
+    for (path, i) in fixed {
+        if let Some((_, marked)) = table.get_mut(path).and_then(|s| s.params.get_mut(i)) {
+            *marked = false;
+        }
+    }
+}
+
 pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
     // Inherent impls share their path with the type. Each of their
     // methods already carries the impl's parameters in its signature.
@@ -146,6 +212,7 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
         .map(Borrow::borrow)
         .filter(|d: &&t::TypedDecl| !matches!(&d.kind, D::Impl(i) if i.r#trait.is_none()))
         .collect();
+    let bootstrap = ds.iter().any(|d| d.lang.as_deref() == Some("list.length"));
     let mut owner = BTreeMap::new();
     for &d in &ds {
         let path = d.path_of(d.path);
@@ -270,6 +337,9 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
             break;
         }
     }
+    if bootstrap {
+        snapshot_adapters(table, &ds);
+    }
     // Members inherit their owner's marks. Their own parameters start
     // ordinary. A restriction in a member signature also binds its owner.
     loop {
@@ -321,44 +391,16 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
     // A parametric function has one type binder for each formal and
     // no additional snapshot, evidence, or dictionary binders. This depends
     // on the signature alone, even for a mutually recursive group.
-    fn parametric(d: &t::TypedDecl, ty: t::TyId) -> bool {
-        match d.ty(ty) {
-            Ty::Param(_) | Ty::Prop | Ty::Bool => true,
-            Ty::Adt { args, .. } => args.iter().all(|t| parametric(d, *t)),
-            Ty::Proof(p) if matches!(d.term(*p).kind, t::ExprKind::Apply { .. }) => true,
-            Ty::Proof(p) => matches!(&d.term(*p).kind, t::ExprKind::LogicOp {
-                op: t::LogicOp::StrictEq, args
-            } if args.iter().all(|a| matches!(d.ty(a.ty), Ty::Param(_)))),
-            Ty::Arrow { param, ret } => parametric(d, *param) && parametric(d, *ret),
-            _ => false,
-        }
-    }
     for &d in &ds {
         let D::LogicFn(f) = &d.kind else { continue };
         let path = d.path_of(d.path);
         if owner.contains_key(path)
-            || (d.lang.is_some() && f.attrs.lang.as_deref() != Some("funext"))
+            || (d.lang.is_some() && f.body.is_none() && f.attrs.lang.as_deref() != Some("funext"))
             || f.type_params.is_empty()
-            || !f.wheres.is_empty()
-            || !f
-                .generic
-                .iter()
-                .all(|(id, _)| parametric(d, f.locals[id.0 as usize].ty))
-            || !f.needs.is_empty()
-            || !f.gives.is_empty()
             || !f
                 .type_params
                 .iter()
-                .all(|q| q.logical && q.bounds.is_empty() && !q.r#const)
-            || (f
-                .params
-                .iter()
-                .any(|p| matches!(d.ty(p.ty), Ty::Adt { .. }))
-                && !matches!(d.ty(f.ret), Ty::Param(_) | Ty::Nat))
-            || !f.params.iter().all(|p| parametric(d, p.ty))
-            || (!parametric(d, f.ret)
-                && !matches!(d.ty(f.ret), Ty::Adt { .. } | Ty::Nat)
-                && f.attrs.lang.as_deref() != Some("funext"))
+                .all(|q| q.bounds.is_empty() && !q.r#const)
         {
             continue;
         }
@@ -882,124 +924,114 @@ pub(super) fn check(table: &Table, d: &t::TypedDecl) -> super::R<()> {
 /// skipping the witnesses and the outputs fixed by the caller.
 pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::TypedDecl>]) {
     use super::{Types, c};
-    for d in decls {
-        let d = d.borrow();
-        let D::LogicFn(f) = &d.kind else { continue };
-        let path = d.path_of(d.path);
-        // A default implementation abstracts over the same type
-        // arguments, in the same order, as its interface.
-        if let Some(member) = env.members.get(path) {
-            if f.body.is_some()
-                && let Some(iface) = env.interfaces.get(&member.r#trait)
-            {
-                let slots = super::logic::default_slots(env, iface, &member.name);
-                if let Some(sig) = env.type_levels.get_mut(path) {
-                    (sig.function_slots, sig.level_binders) = slots.into_iter().unzip();
-                }
-            }
-            continue;
-        }
-        if d.lang.is_some()
-            || f.type_params.iter().all(|p| p.bounds.is_empty())
-            || !f.generic.is_empty()
-            || !f.wheres.is_empty()
-            || !f.needs.is_empty()
-            || !f.gives.is_empty()
-            || !matches!(
-                d.ty(f.ret),
-                Ty::Proof(_) | Ty::Prop | Ty::Snap(_) | Ty::Param(_) | Ty::Assoc { .. }
-            )
-            || f.params.iter().any(|p| match d.ty(p.ty) {
-                Ty::Param(_)
-                | Ty::Assoc { .. }
-                | Ty::Proof(_)
-                | Ty::Bool
-                | Ty::Nat
-                | Ty::Arrow { .. }
-                | Ty::Snap(_) => false,
-                Ty::Adt { args, .. } => args
-                    .iter()
-                    .any(|a| !matches!(d.ty(*a), Ty::Snap(_) | Ty::Param(_))),
-                _ => true,
-            })
-        {
-            continue;
-        }
-        let Some(sig) = env.type_levels.get(path) else {
-            continue;
-        };
-        let mut marked: BTreeSet<_> = sig
-            .params
-            .iter()
-            .filter(|(_, m)| *m)
-            .map(|(n, _)| n.clone())
-            .collect();
-        // The sequence prelude still binds an ordinary element type.
-        // Check the signature for uses of those operations before choosing
-        // the level telescope, even when the list also occurs on its own.
-        let mut uses = Walk {
-            d,
-            table: &env.type_levels,
-            env: Some(env),
-            node: d.node,
-            problem: None,
-            checking: false,
-            ordinary: BTreeSet::new(),
-            seen: BTreeSet::new(),
-        };
-        uses.header();
-        marked.retain(|x| !uses.ordinary.contains(x));
-        for q in &f.type_params {
-            for (j, b) in q.bounds.iter().enumerate() {
-                let tr = d.path_of(b.r#trait);
-                // A dictionary's receiver must have the same sort as
-                // its interface's first argument.
-                if let Some(iface) = env.interfaces.get(tr)
-                    && !env.adt_slots(&iface.name).contains(&0)
+    // Exact arguments and dictionary receivers become known here.
+    // Propagate any further signature restrictions to callers before
+    // numbering binders, including across forward references.
+    loop {
+        let mut changed = false;
+        for d in decls {
+            let d = d.borrow();
+            let D::LogicFn(f) = &d.kind else { continue };
+            let path = d.path_of(d.path);
+            // A default implementation abstracts over the same type
+            // arguments, in the same order, as its interface.
+            if let Some(member) = env.members.get(path) {
+                if f.body.is_some()
+                    && let Some(iface) = env.interfaces.get(&member.r#trait)
                 {
-                    marked.remove(&q.name);
+                    let slots = super::logic::default_slots(env, iface, &member.name);
+                    if let Some(sig) = env.type_levels.get_mut(path) {
+                        (sig.function_slots, sig.level_binders) = slots.into_iter().unzip();
+                    }
                 }
-                let index = q.bounds[..j]
-                    .iter()
-                    .filter(|a| a.r#trait == b.r#trait)
-                    .count();
-                if let Some(t) = env.type_levels.get(tr) {
-                    for n in &t.assocs {
-                        if !b.bindings.iter().any(|(a, _)| a == n) {
-                            let name = c::kernel::assoc_name(
-                                &q.name,
-                                &c::kernel::slot_trait(tr, index),
-                                n,
-                            );
-                            if env
-                                .runtime_params
-                                .get(path)
-                                .is_some_and(|ns| ns.contains(&q.name))
-                            {
-                                marked.insert(c::kernel::model_name(&name));
+                continue;
+            }
+            if (d.lang.is_some() && f.body.is_none()) || f.type_params.is_empty() {
+                continue;
+            }
+            let Some(sig) = env.type_levels.get(path) else {
+                continue;
+            };
+            let mut marked: BTreeSet<_> = sig
+                .params
+                .iter()
+                .filter(|(_, m)| *m)
+                .map(|(n, _)| n.clone())
+                .collect();
+            let mut uses = Walk {
+                d,
+                table: &env.type_levels,
+                env: Some(env),
+                node: d.node,
+                problem: None,
+                checking: false,
+                ordinary: BTreeSet::new(),
+                seen: BTreeSet::new(),
+            };
+            uses.header();
+            marked.retain(|x| !uses.ordinary.contains(x));
+            for q in &f.type_params {
+                for (j, b) in q.bounds.iter().enumerate() {
+                    let tr = d.path_of(b.r#trait);
+                    // A dictionary's receiver must have the same sort as
+                    // its interface's first argument.
+                    if let Some(iface) = env.interfaces.get(tr)
+                        && !env.adt_slots(&iface.name).contains(&0)
+                    {
+                        marked.remove(&q.name);
+                    }
+                    let index = q.bounds[..j]
+                        .iter()
+                        .filter(|a| a.r#trait == b.r#trait)
+                        .count();
+                    if let Some(t) = env.type_levels.get(tr) {
+                        for n in &t.assocs {
+                            if !b.bindings.iter().any(|(a, _)| a == n) {
+                                let name = c::kernel::assoc_name(
+                                    &q.name,
+                                    &c::kernel::slot_trait(tr, index),
+                                    n,
+                                );
+                                if env
+                                    .runtime_params
+                                    .get(path)
+                                    .is_some_and(|ns| ns.contains(&q.name))
+                                {
+                                    marked.insert(c::kernel::model_name(&name));
+                                }
+                                marked.insert(name);
                             }
-                            marked.insert(name);
                         }
                     }
                 }
             }
+            let has_slots = !sig.function_slots.is_empty();
+            if sig.params.iter().any(|(n, m)| *m && !marked.contains(n)) {
+                for (n, m) in &mut env.type_levels.get_mut(path).unwrap().params {
+                    *m &= marked.contains(n);
+                }
+                changed = true;
+            }
+            if marked.is_empty() && !has_slots {
+                continue;
+            }
+            let Ok(vars) = Types::new(env, d).generic_binders(d.node, &f.type_params) else {
+                continue;
+            };
+            let Some(sig) = env.type_levels.get_mut(path) else {
+                continue;
+            };
+            (sig.function_slots, sig.level_binders) = vars
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, (n, t))| {
+                    (marked.contains(&n) && matches!(t, c::TmTree::Sort { .. })).then_some((i, n))
+                })
+                .unzip();
         }
-        if marked.is_empty() {
-            continue;
+        if !changed {
+            break;
         }
-        let Ok(vars) = Types::new(env, d).generic_binders(d.node, &f.type_params) else {
-            continue;
-        };
-        let Some(sig) = env.type_levels.get_mut(path) else {
-            continue;
-        };
-        (sig.function_slots, sig.level_binders) = vars
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, (n, t))| {
-                (marked.contains(&n) && matches!(t, c::TmTree::Sort { .. })).then_some((i, n))
-            })
-            .unzip();
     }
 }
 

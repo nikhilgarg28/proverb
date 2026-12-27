@@ -293,6 +293,21 @@ struct Rule {
     any: Vec<(Tm, Tm)>,
 }
 
+impl Rule {
+    // A named lemma is cached at ordinary levels. A call on the left
+    // can suggest another instance. The kernel supplies its statement
+    // and the strategy still matches all arguments and premises.
+    fn polymorphic_head<'a>(&self, st: &'a Store) -> Option<(&'a str, &'a str, Vec<u32>)> {
+        let (_, left, _) = self.states?;
+        let (name, levels, _) = spine(st, self.lemma)?;
+        if levels.is_empty() {
+            return None;
+        }
+        let (head, us, _) = spine(st, left)?;
+        (levels == us).then_some((name, head, us))
+    }
+}
+
 /// A value of the type `ty` for one of the variables of a type parameter
 /// that nothing reads: the type `Nat` for its snapshot type and its model,
 /// and then its model function from the one to the other.
@@ -937,6 +952,19 @@ impl Host<'_, '_> {
     ) -> R<Option<Equation>> {
         let gives = self.gives(name)?;
         if let Gives::Lemma(rule) = &*gives {
+            if let Some((name, head, us)) = rule.polymorphic_head(self.logic.st)
+                && let Some((target, vs, _)) = spine(self.logic.st, t)
+                && head == target
+                && us != vs
+                && us.len() == vs.len()
+            {
+                let name = name.to_owned();
+                let lemma = mk::c(self.logic.st, &name, &vs);
+                if let Some(says) = self.logic.declared(lemma) {
+                    let actual = self.rule(lemma, says);
+                    return self.applied(m, goal, &actual, t);
+                }
+            }
             return self.applied(m, goal, rule, t);
         }
         let l = self.goals[goal.0].l.clone();
