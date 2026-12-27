@@ -151,6 +151,10 @@ impl Level {
             (Self::Num(a), Self::Num(b)) => Self::Num(a.max(b)),
             (a, b) if a == b => a,
             (Self::Num(0), b) | (b, Self::Num(0)) => b,
+            // Parameters are positive. Match the store's normal form so
+            // declarations survive a binary round trip unchanged.
+            (Self::Num(1), p @ Self::Param { .. }) | (p @ Self::Param { .. }, Self::Num(1)) => p,
+            (p @ Self::Param { .. }, n @ Self::Num(_)) => n.join(p),
             (a, b) => Self::Max {
                 a: Box::new(a),
                 b: Box::new(b),

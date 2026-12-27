@@ -20,7 +20,8 @@ pub struct Signature {
     pub fields: BTreeSet<usize>,
     pub record: bool,
     /// One path through fields to a typed record, for P0336.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // Postcard encodes fields by position. Keep the tag even for None.
+    #[serde(default)]
     pub record_field: Option<String>,
     #[serde(default)]
     pub typed_record: bool,
@@ -286,7 +287,7 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
                 node: d.node,
                 problem: None,
                 checking: false,
-                prelude: None,
+                env: None,
                 ordinary: BTreeSet::new(),
                 seen: BTreeSet::new(),
             };
@@ -379,7 +380,7 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
 struct Walk<'a, 'b> {
     d: &'a t::TypedDecl,
     table: &'b Table,
-    prelude: Option<&'b LayeredMap<String, String>>,
+    env: Option<&'b super::Env>,
     node: t::NodeId,
     problem: Option<(t::NodeId, String)>,
     checking: bool,
@@ -388,6 +389,20 @@ struct Walk<'a, 'b> {
 }
 
 impl<'a> Walk<'a, '_> {
+    // ExactType.Value takes an ordinary carrier. An exact type names
+    // even a phantom argument, independently of the model's fields.
+    fn exact_argument(&mut self, ty: t::TyId) {
+        match self.d.ty(ty) {
+            Ty::Adt { args, .. } | Ty::Tuple(args) | Ty::Dependent { parts: args, .. } => {
+                for &arg in args {
+                    self.exact_argument(arg);
+                }
+            }
+            Ty::Ptr(t) | Ty::Slice(t) | Ty::Array { elem: t, .. } => self.exact_argument(*t),
+            _ => self.require_ordinary(ty),
+        }
+    }
+
     fn require_ordinary(&mut self, t: t::TyId) {
         if !self.checking {
             parts(self.d, self.table, t, &mut self.ordinary);
@@ -442,8 +457,8 @@ impl<'a> Walk<'a, '_> {
     fn args(&mut self, path: t::PathId, start: usize, ts: &[t::TyId]) {
         let path_name = self.d.path_of(path);
         let sequence = self
-            .prelude
-            .and_then(|fs| fs.get(path_name))
+            .env
+            .and_then(|env| env.prelude_fns.get(path_name))
             .is_some_and(|f| matches!(f.as_str(), "List.get" | "List.modify" | "List.length"));
         if let Some(sig) = self.table.get(path_name) {
             for (&ty, (_, marked)) in ts.iter().zip(sig.params.iter().skip(start)) {
@@ -787,6 +802,18 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
         }
     }
     fn call(&mut self, c: &'a t::Callee) {
+        use super::used_params::{Known, Used};
+        let path = self.d.path_of(c.item);
+        if let Some(env) = self.env
+            && let Some(runtime) = env.runtime_params.get(path)
+            && let Some(generics) = env.logic_generics.get(path)
+        {
+            for (i, (param, &ty)) in generics.iter().zip(&c.types).enumerate() {
+                if runtime.contains(&param.name) && env.of_fn(path, i) == Used::All {
+                    self.exact_argument(ty);
+                }
+            }
+        }
         self.args(c.item, 0, &c.types);
         self.exprs(&c.logical);
         self.exprs(c.agree.iter().map(|a| &a.term));
@@ -805,7 +832,7 @@ pub(super) fn check(table: &Table, d: &t::TypedDecl) -> super::R<()> {
         d,
         table,
         checking: true,
-        prelude: None,
+        env: None,
         node: d.node,
         ordinary: BTreeSet::new(),
         problem: None,
@@ -903,7 +930,7 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
         let mut uses = Walk {
             d,
             table: &env.type_levels,
-            prelude: Some(&env.prelude_fns),
+            env: Some(env),
             node: d.node,
             problem: None,
             checking: false,
@@ -964,4 +991,17 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
             })
             .unzip();
     }
+}
+
+#[test]
+fn cached_signatures_keep_fields_after_an_absent_record_path() {
+    let signature = Signature {
+        typed_record: true,
+        ..Signature::default()
+    };
+    let bytes = postcard::to_allocvec(&signature).unwrap();
+    assert_eq!(
+        postcard::from_bytes::<Signature>(&bytes).unwrap(),
+        signature
+    );
 }

@@ -248,3 +248,10 @@ fn unpacking_a_generic_record_preserves_the_asset_level() {
         "../../../../litmus/perm-charter/generic-charter-records.accept.prvb"
     ));
 }
+
+#[test]
+fn an_exact_type_names_its_phantom_argument_across_bounds() {
+    accepted(include_str!(
+        "../../../../litmus/machine/right-through-two-bounds.accept.prvb"
+    ));
+}
