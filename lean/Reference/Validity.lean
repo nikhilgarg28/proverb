@@ -2,6 +2,7 @@ import Lean.Util.CollectAxioms
 import Reference.Validity.Access
 import Reference.Validity.Apart
 import Reference.Validity.Arithmetic
+import Reference.Validity.AssociatedAdmission
 import Reference.Validity.AssociatedBounds
 import Reference.Validity.CastSlot
 import Reference.Validity.Character

@@ -151,7 +151,11 @@ from admission and relating derived Drop to source remain open.
 [AssociatedBounds](AssociatedBounds.lean) grounds the source query for both
 flags in the resolved names on an actual member declaration. It also
 characterizes the lookup the source checker uses on an abstract projection.
-Class declaration admission and the transfer into Core are separate steps.
+[AssociatedAdmission](AssociatedAdmission.lean) proves that Core admission
+checks membership of both marker lists against the original declarations.
+One [combined-marker case](../../../issues/associated-copy-and-relaxed-discard.md)
+prevents the unconditional generic Discard theorem. The source-to-Core
+transfer remains a separate obligation.
 
 ## Reading a claim
 

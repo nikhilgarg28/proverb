@@ -825,7 +825,7 @@
       },
       {
         "quote": "A Copy type has no cleanup",
-        "scope": "For every accepted Core program, every type, every function scope and every value, a positive Copy decision implies plain, and a whole local of that type passes the actual discardability test without a cleanup. This includes nominal types, projection normalization and opening Any binders. The implication holds at every expansion budget. It does not require completeness of the Copy classifier. The generic Discard classifier also accepts every Copy type at every depth when the type binders are compatible, the nominal class marks are lawful, and every associated type marked Copy is declared and permits Discard. Accepted program headers discharge the first two requirements. The last is vacuous for traits with no Copy-associated types. The proof covers union payloads, existential binders and arbitrary projection normalization.",
+        "scope": "For every accepted Core program, every type, every function scope and every value, a positive Copy decision implies plain, and a whole local of that type passes the actual discardability test without a cleanup. This includes nominal types, projection normalization and opening Any binders. The implication holds at every expansion budget. It does not require completeness of the Copy classifier. The generic Discard classifier also accepts every Copy type at every depth when the type binders are compatible, the nominal class marks are lawful, and every associated type marked Copy is declared and permits Discard. Accepted program headers discharge the first two requirements. The last is vacuous for traits with no Copy-associated types. The proof covers union payloads, existential binders and arbitrary projection normalization. The trait-membership premise follows from admission. Only the disjointness of Copy and ?Discard marks remains for abstract members (issues/associated-copy-and-relaxed-discard.md).",
         "proofs": [
           "CopyPlain.structural",
           "CopyPlain.at_depth",
@@ -836,7 +836,8 @@
           "CopyDiscard.header",
           "CopyDiscard.no_abstract_copy",
           "CopyDiscard.projection",
-          "CopyDiscard.projection_law"
+          "CopyDiscard.projection_law",
+          "AssociatedAdmission.compatible"
         ]
       },
       {
@@ -1190,11 +1191,11 @@
     ]
   },
   "gen.assoc.copy": {
-    "open": "Prove that normalization uses exactly the available equality or evidence, implementation satisfaction, source declaration admission, and which projections are kept abstract in generic bodies.",
+    "open": "Prove that normalization uses exactly the available equality or evidence, implementation satisfaction, source declaration admission, and which projections are kept abstract in generic bodies. See issues/associated-copy-and-relaxed-discard.md for the combined-marker decision.",
     "parts": [
       {
         "quote": "An abstract associated type is Copy only when its declared bounds or a known type equality establish Copy.",
-        "scope": "Given the selected trait and a projection preserved by normalization, Copy is equivalent to membership of that associated name in the trait’s Copy declarations. At that same abstract type the Copy-to-Discard law is equivalent to the explicit compatibility of its two declaration flags. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. Source checking looks up Copy on a trait member exactly when the located item has a type member with the requested identifier and that member has such a resolved bound.",
+        "scope": "Given the selected trait and a projection preserved by normalization, Copy is equivalent to membership of that associated name in the trait’s Copy declarations. At that same abstract type the Copy-to-Discard law is equivalent to the explicit compatibility of its two declaration flags. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. Source checking looks up Copy on a trait member exactly when the located item has a type member with the requested identifier and that member has such a resolved bound. In every accepted Core program, all names in both class lists of every original trait refer to its declared associated types. Preparation preserves the traits. The remaining compatibility condition is exactly disjointness of Copy and ?Discard marks; program admission currently allows them to overlap.",
         "proofs": [
           "CopyDiscard.projection",
           "CopyDiscard.projection_law",
@@ -1204,17 +1205,22 @@
           "AssociatedBounds.all_bounds",
           "AssociatedBounds.query",
           "AssociatedBounds.compatible",
-          "AssociatedBounds.member_lookup"
+          "AssociatedBounds.member_lookup",
+          "AssociatedAdmission.declarations",
+          "AssociatedAdmission.definitions",
+          "AssociatedAdmission.prepared",
+          "AssociatedAdmission.program",
+          "AssociatedAdmission.compatible"
         ]
       }
     ]
   },
   "gen.assoc.discard": {
-    "open": "Prove selection and normalization, implementation admission and preservation of ownership at all generic uses. Establish the compatibility of associated Copy and Discard declarations on every admitted input.",
+    "open": "Prove selection and normalization, implementation admission and preservation of ownership at all generic uses. Establish the compatibility of associated Copy and Discard declarations on every admitted input. See issues/associated-copy-and-relaxed-discard.md for the combined-marker decision.",
     "parts": [
       {
         "quote": "An associated type is Discard unless declared `type N: ?Discard`.",
-        "scope": "For a selected trait and a projection that remains abstract, the actual Discard query is true exactly when the associated name is declared and absent from its ?Discard list. The same projection’s Copy query depends on its Copy mark. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered.",
+        "scope": "For a selected trait and a projection that remains abstract, the actual Discard query is true exactly when the associated name is declared and absent from its ?Discard list. The same projection’s Copy query depends on its Copy mark. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. In every accepted Core program, all names in both class lists of every original trait refer to its declared associated types. Preparation preserves the traits. The remaining compatibility condition is exactly disjointness of Copy and ?Discard marks; program admission currently allows them to overlap.",
         "proofs": [
           "CopyDiscard.projection",
           "CopyDiscard.projection_law",
@@ -1223,7 +1229,12 @@
           "AssociatedBounds.transition",
           "AssociatedBounds.all_bounds",
           "AssociatedBounds.query",
-          "AssociatedBounds.compatible"
+          "AssociatedBounds.compatible",
+          "AssociatedAdmission.declarations",
+          "AssociatedAdmission.definitions",
+          "AssociatedAdmission.prepared",
+          "AssociatedAdmission.program",
+          "AssociatedAdmission.compatible"
         ]
       }
     ]
@@ -2073,7 +2084,7 @@
       },
       {
         "quote": "A `Copy` type is `Discard`",
-        "scope": "For any finite nesting of tuples and arrays, an implication from Copy to Discard for the component types gives that same implication for the enclosing type. Discharging it at every nonstructural type is open. The implication is discharged outright for Boolean, integer, character, float and pointer or function types and any array or tuple built from them. Every admitted parameter scope from a checked Core header gives both plain and Discard for its Copy parameters. A shared theorem composes the result for arbitrary mixtures and nesting of those leaves in an original program header. For every accepted Core program, every type, every function scope and every value, a positive Copy decision implies plain, and a whole local of that type passes the actual discardability test without a cleanup. This includes nominal types, projection normalization and opening Any binders. The implication holds at every expansion budget. It does not require completeness of the Copy classifier. The generic Discard classifier also accepts every Copy type at every depth when the type binders are compatible, the nominal class marks are lawful, and every associated type marked Copy is declared and permits Discard. Accepted program headers discharge the first two requirements. The last is vacuous for traits with no Copy-associated types. The proof covers union payloads, existential binders and arbitrary projection normalization.",
+        "scope": "For any finite nesting of tuples and arrays, an implication from Copy to Discard for the component types gives that same implication for the enclosing type. Discharging it at every nonstructural type is open. The implication is discharged outright for Boolean, integer, character, float and pointer or function types and any array or tuple built from them. Every admitted parameter scope from a checked Core header gives both plain and Discard for its Copy parameters. A shared theorem composes the result for arbitrary mixtures and nesting of those leaves in an original program header. For every accepted Core program, every type, every function scope and every value, a positive Copy decision implies plain, and a whole local of that type passes the actual discardability test without a cleanup. This includes nominal types, projection normalization and opening Any binders. The implication holds at every expansion budget. It does not require completeness of the Copy classifier. The generic Discard classifier also accepts every Copy type at every depth when the type binders are compatible, the nominal class marks are lawful, and every associated type marked Copy is declared and permits Discard. Accepted program headers discharge the first two requirements. The last is vacuous for traits with no Copy-associated types. The proof covers union payloads, existential binders and arbitrary projection normalization. The trait-membership premise follows from admission. Only the disjointness of Copy and ?Discard marks remains for abstract members (issues/associated-copy-and-relaxed-discard.md).",
         "proofs": [
           "CopyDepth.copy_discard",
           "CopyDepth.atomic",
@@ -2092,7 +2103,8 @@
           "CopyDiscard.header",
           "CopyDiscard.no_abstract_copy",
           "CopyDiscard.projection",
-          "CopyDiscard.projection_law"
+          "CopyDiscard.projection_law",
+          "AssociatedAdmission.compatible"
         ]
       },
       {

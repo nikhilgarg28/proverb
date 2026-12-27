@@ -435,7 +435,7 @@
       "gen.assoc.copy",
       "gen.assoc.discard"
     ],
-    "open": "Discharge generic call admission, source-to-Core binding and the remaining forms of structural Copy. Confirm classifier agreement over all well-founded declarations.",
+    "open": "Discharge generic call admission, source-to-Core binding and the remaining forms of structural Copy. Confirm classifier agreement over all well-founded declarations. Resolve the combined-marker decision in issues/associated-copy-and-relaxed-discard.md.",
     "evidence": [
       {
         "proof": "CopyBound.parameter",
@@ -637,6 +637,16 @@
           "gen.assoc.discard"
         ],
         "scope": "On the same source declaration, the queried Copy flag implies the Discard flag exactly when the written bounds do not contain both a resolved Copy and a relaxed Discard. Applies for any bound order or multiplicity. It does not decide admission of a declaration with conflicting marks."
+      },
+      {
+        "proof": "AssociatedAdmission.compatible",
+        "rules": [
+          "types.class.copy",
+          "core.ctx.own.cell",
+          "gen.assoc.copy",
+          "gen.assoc.discard"
+        ],
+        "scope": "In every accepted Core program, all original class-list entries name real associated types. The compatibility premise reduces to disjointness of the two marks. An admitted trait with both marks shows precisely why that premise cannot yet be dropped."
       }
     ]
   }
