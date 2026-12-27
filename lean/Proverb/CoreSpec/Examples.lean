@@ -380,7 +380,7 @@ example : FnChecks toy decls cellSig roundTrip := by
   · exact ListedWhole.nil
   · rfl
   · intro e he
-    simp [State.setContent, State.forget, State.partExtent, State.addLocal, State.addLogic] at he
+    simp [State.setContent, State.forget, State.partExtent, State.addLocal] at he
     rcases he with rfl | rfl <;> intro _ <;> exact Discardable.moved
   · side
   · side
@@ -427,16 +427,14 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   cases h with
   | pack hp _ _ hall _ _ _ _ =>
     obtain ⟨rfl, _, hl⟩ := hp.loc_inv
-    simp [State.lookup, State.setContent, State.forget, State.partExtent, State.addLocal, RPlace.push,
-      RPlace.prefixOf] at hl
+    simp [State.lookup, State.setContent, State.forget, State.partExtent, State.addLocal, RPlace.push] at hl
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hl
     cases hall with | cons _ hall =>
     cases hall with | cons hown _ =>
     simp at hown
   | packAny hp =>
     obtain ⟨rfl, _, hl⟩ := hp.loc_inv
-    simp [State.lookup, State.setContent, State.forget, State.partExtent, State.addLocal, RPlace.push,
-      RPlace.prefixOf] at hl
+    simp [State.lookup, State.setContent, State.forget, State.partExtent, State.addLocal, RPlace.push] at hl
 
 /-! ## A field of a whole struct is not moved (`core.check.move`,
 `core.check.destruct`, `core.check.end`) -/
@@ -521,7 +519,7 @@ example : FnChecks toy decls pairSig takeApart := by
   · rfl
   · intro e he
     simp [State.setContent, State.forget, State.partExtent, State.removeLocal, State.addLocal, State.addLogic,
-      RPlace.push, RPlace.prefixOf] at he
+      RPlace.push] at he
     subst he
     intro _
     refine Discardable.opened rfl ?_
@@ -645,8 +643,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · exact ListedWhole.cons (PlaceOk.loc rfl) trivial ListedWhole.nil
   · rfl
   · intro e he
-    simp [State.setContent, State.forget, State.partExtent, State.constrain, State.addLocal, State.addLogic, RPlace.push,
-      RPlace.prefixOf] at he
+    simp [State.setContent, State.forget, State.partExtent, State.constrain, State.addLocal, State.addLogic, RPlace.push] at he
     rcases he with rfl | rfl | rfl | rfl <;> intro h
     · cases h
     all_goals exact Discardable.plain trivial

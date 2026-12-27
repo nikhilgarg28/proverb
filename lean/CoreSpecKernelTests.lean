@@ -9,6 +9,7 @@ import Proverb.CoreSpec.Context
 import Proverb.CoreSpec.Rules
 import Proverb.CoreSpec.Lemmas
 import Proverb.CoreSpec.Examples
+import Proverb.CoreSpec.SliceExtentLitmus
 import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.ExecExamples
 import Proverb.CoreSpec.Kernel
@@ -289,6 +290,7 @@ example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 
 end
 
 def main : IO UInt32 := do
+  Proverb.CoreSpec.SliceExtentLitmus.runTrials
   let env ← Proverb.ProofKernel.initial
   let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
   let P := withDecls base

@@ -413,7 +413,7 @@ pub fn borrowed<k: Lifetime, T: ToOwned>(x: Ref<k, T>) -> (r: Cow<Ref<k, T>, T::
 
 // The release proof receives the future snapshot of this exact range.
 // Its length is fixed, so overwriting the entire array restores the view.
-impl<T: ?Discard, const N: usize> BorrowMut<[T]> for [T; N] {
+impl<T: ?Discard + Model, const N: usize> BorrowMut<[T]> for [T; N] {
     fn borrow_mut(&mut self) -> (r: &mut [T])
         gives(
             @(r === unfold!(Self::view(self))),
