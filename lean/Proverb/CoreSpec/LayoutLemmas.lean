@@ -143,7 +143,55 @@ theorem inside (ok fit : Bool) (used k width total count offset : Nat)
   And.intro (inherited ok fit h.left).right
     (NatLemmas.le_trans _ _ _ (add_le_add_right' _ _ width atMost) h.right)
 
+/-- Identical generic fields are represented by an array layout. Each
+prefix ends on an element boundary, so aligning it adds no padding. -/
+theorem scale (a b k : Nat) (h : Nat.le a b) : Nat.le (Nat.mul a k) (Nat.mul b k) := by
+  induction h with
+  | refl => exact Nat.le.refl
+  | @step n _ ih =>
+    exact NatLemmas.le_trans _ _ _ ih
+      (NatLemmas.le_trans _ _ _ (le_add _ k) (le_of_eq' _ _ (succ_mul' n k).symm))
+
+theorem aligned (used k q : Nat) (h : used = Nat.mul q (pow2' k)) :
+    Nat.mul (natDiv (Nat.sub (Nat.add used (pow2' k)) 1) (pow2' k)) (pow2' k) = used := by
+  let a := pow2' k
+  let m := Nat.sub (Nat.add used a) 1
+  let i := natDiv m a
+  apply le_antisymm' _ _ _ (rounded used k)
+  have hm : Nat.le 1 (Nat.add used a) :=
+    NatLemmas.le_trans _ _ _ (pow2_pos k) (NatLemmas.le_trans _ _ _ (le_add a used) (le_of_eq' _ _ (add_comm' a used)))
+  have hi : Nat.le (Nat.mul i a) m :=
+    NatLemmas.le_trans _ _ _ (le_add _ (natMod m a)) (le_of_eq' _ _ (div_mod_eq m a).symm)
+  have bound : Nat.le i q := le_of_not_lt _ _ fun out =>
+    let e := (congrArg (fun n => Nat.add n a) h).trans (succ_mul' q a).symm
+    let over := NatLemmas.le_trans _ _ _ (le_of_eq' _ _ ((sub_add_cancel' _ _ hm).trans e)) (scale _ _ a out)
+    not_succ_le_self' m (NatLemmas.le_trans _ _ _ over hi)
+  exact NatLemmas.le_trans _ _ _ (scale _ _ a bound) (le_of_eq' _ _ h.symm)
+
+theorem uniformStart (width : Nat) :
+    And (true = true) (0 = Nat.mul 0 width) :=
+  And.intro rfl (zero_mul' width).symm
+
+theorem uniformStep (used k m i : Nat) (ok fit : Bool)
+    (prev : And (ok = true) (used = Nat.mul i (Nat.mul m (pow2' k)))) (h : fit = true) :
+    And (Bool.rec (motive := fun _ => Bool) false fit ok = true)
+      (Nat.add (Nat.mul (natDiv (Nat.sub (Nat.add used (pow2' k)) 1) (pow2' k)) (pow2' k))
+        (Nat.mul m (pow2' k)) = Nat.mul (Nat.succ i) (Nat.mul m (pow2' k))) :=
+  let atBoundary := aligned used k (Nat.mul i m) (prev.right.trans (mul_assoc' _ _ _).symm)
+  And.intro (Eq.rec (motive := fun x _ => Bool.rec (motive := fun _ => Bool) false fit x = true) h prev.left.symm)
+    ((congrArg (fun n => Nat.add n (Nat.mul m (pow2' k))) (atBoundary.trans prev.right)).trans
+      (succ_mul' _ _).symm)
+
+theorem uniformEnd (used width i n total : Nat) (ok fit : Bool)
+    (prev : And (ok = true) (used = Nat.mul i width))
+    (arr : And (fit = true) (total = Nat.mul n width)) (le : Nat.le i n) :
+    And (ok = true) (Nat.le used total) :=
+  And.intro prev.left (NatLemmas.le_trans _ _ _ (le_of_eq' _ _ prev.right)
+    (NatLemmas.le_trans _ _ _ (scale _ _ width le) (le_of_eq' _ _ arr.right.symm)))
+
 #export_definitions exported [
+  "Layout.uniform_start", uniformStart; "Layout.uniform_step", uniformStep;
+  "Layout.uniform_end", uniformEnd;
   "Layout.checked_size", made; "Layout.repeat_size", array;
   "Layout.round_le", rounded; "Layout.made_le", madeLe; "Layout.cursor_le", cursor;
   "Layout.finish", finish; "Layout.previous", previous; "Layout.inside", inside]

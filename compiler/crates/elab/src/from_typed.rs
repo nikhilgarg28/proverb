@@ -193,6 +193,7 @@ pub struct Env {
     pub pointer_width: u32,
     /// How the target aligns scalars.
     pub scalar_align: proverb_target::ScalarAlign,
+    pub big_endian: bool,
     pub members: LayeredMap<String, Member>,
     pub structs: LayeredMap<String, StructFields>,
     /// Permission types, by path: values of these types are logical.
@@ -1492,6 +1493,7 @@ impl Env {
     pub fn on(target: proverb_target::Target) -> Env {
         Env {
             scalar_align: target.scalar_align,
+            big_endian: target.endian == proverb_target::Endian::Big,
             ..Env::empty(target.pointer_width.bits())
         }
     }
@@ -1502,6 +1504,7 @@ impl Env {
         Env {
             pointer_width,
             scalar_align: proverb_target::ScalarAlign::NATURAL,
+            big_endian: false,
             members: LayeredMap::new(),
             structs: LayeredMap::new(),
             perms: LayeredSet::new(),
@@ -5334,6 +5337,7 @@ pub(crate) fn elaborate_program_over<'b>(
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
         scalar_align: env.scalar_align,
+        big_endian: env.big_endian,
         scope_trait: env.scope_trait.clone(),
         scope_trait_mut: env.scope_trait_mut.clone(),
         ..Default::default()
@@ -5544,6 +5548,7 @@ fn semantic_memory(
         let context = c::Program {
             pointer_width: Some(env.pointer_width),
             scalar_align: env.scalar_align,
+            big_endian: env.big_endian,
             structs: p.structs.clone().after(&base.structs),
             enums: p.enums.clone().after(&base.enums),
             snaps: p.snaps.clone().after(&base.snaps),
@@ -5771,6 +5776,7 @@ fn declarations_of(p: &c::Program) -> c::Program {
     c::Program {
         pointer_width: p.pointer_width,
         scalar_align: p.scalar_align,
+        big_endian: p.big_endian,
         inductives: p.inductives.clone(),
         snaps: p.snaps.clone(),
         definitions: Default::default(),
@@ -9215,6 +9221,7 @@ fn prim_call_body(
 fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
     Some(match item {
         "mem.ptr_cast" => c::MemOp::PtrCast,
+        "mem.transmute" => c::MemOp::Transmute,
         "mem.offset" => c::MemOp::Offset,
         "mem.fresh_empty" => c::MemOp::FreshEmpty,
         "mem.reserve_system" => c::MemOp::ReserveSystem,

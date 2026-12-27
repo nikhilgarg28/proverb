@@ -349,6 +349,94 @@ partial def decodes (P : Kernel.Program) : Kernel.Ty → List Cell → Except St
     pure (true, rest)
   | _, _ => pure (false, [])
 
+/-- Translate between least-significant-first digits and target order.
+Floats are already held as their bit pattern, including the NaN payload. -/
+def nativeDigits (P : Kernel.Program) (bs : List Int) : List Int :=
+  if P.bigEndian then bs.reverse else bs
+
+/-- Consume exactly one value's cells. Writers never fill padding: only
+types without gaps have IntoBytes. The outer size check enforces this even
+for a one-field record with trailing alignment. -/
+partial def writeDigits (P : Kernel.Program) (T : Kernel.Ty) (cs : List Cell) :
+    Except Stop (List Int × List Cell) := do
+  let scalar (w : Nat) (v : Int) (rest : List Cell) :=
+    (nativeDigits P (Prim.toLeBytes w v), rest)
+  let fields (ts : List Kernel.Ty) : Except Stop (List Int × List Cell) := do
+    let mut rest := cs
+    let mut out := #[]
+    for t in ts do
+      let (bs, tail) ← writeDigits P t rest
+      out := out ++ bs.toArray
+      rest := tail
+    return (out.toList, rest)
+  match T, cs with
+  | .int w .., .int v :: rest | .float w, .int v :: rest => return scalar w v rest
+  | .bool, .bool v :: rest => return ([if v then 1 else 0], rest)
+  | .char, .char v :: rest => return scalar 32 v rest
+  | .logical .., _ => return ([], cs)
+  | .array t (.lit n), _ => fields (List.replicate n t)
+  | .tuple ts .., _ => fields ts
+  | .named name .., _ =>
+    if let some fs := fieldsOf P T then return ← fields (fs.map (·.2))
+    let some decl := P.enums.find? (·.name == name) | throw (.stuck "no byte writer for the type")
+    let some (.int w ..) := decl.tag | throw (.stuck "no declared tag")
+    let .tag i :: _ := cs | throw (.stuck "no variant")
+    let some v := decl.tagValues[i]? | throw (.stuck "no stored tag for the variant")
+    if decl.variants.any (fun v => !v.2.isEmpty) then throw (.stuck "enum writer with a payload")
+    return scalar w v (cs.drop (← size P T))
+  | _, _ => throw (.stuck "invalid source for transmute")
+
+/-- Read one target value out of the source bytes. Record and variant
+fields are aligned relative to their containing record. Unused portions
+of an enum occupy empty cells, independent of the input's padding. -/
+partial def readDigits (P : Kernel.Program) (T : Kernel.Ty) (bs : Array Int) (start : Nat) :
+    Except Stop (List Cell) := do
+  let number (width : Nat) (signed := false) : Int :=
+    Prim.fromLeBytes width signed (nativeDigits P (bs.extract start (start + width / 8)).toList)
+  let fields (ts : List Kernel.Ty) (base : Nat) : Except Stop (List Cell) := do
+    let mut pos := 0
+    let mut out := #[]
+    for t in ts do
+      let (width, align) ← bytesOf P t
+      pos := alignUp pos align
+      out := out ++ (← readDigits P t bs (base + pos)).toArray
+      pos := pos + width
+    return out.toList
+  match T with
+  | .int w s _ => return [.int (number w s)]
+  | .float w => return [.int (number w)]
+  | .bool =>
+    let v := number 8
+    if v > 1 then throw (.stuck "invalid boolean representation")
+    return [.bool (v == 1)]
+  | .char =>
+    let c := (number 32).toNat
+    unless c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000) do
+      throw (.stuck "invalid character representation")
+    return [.char c]
+  | .logical .. => return []
+  | .array t (.lit n) => fields (List.replicate n t) start
+  | .tuple ts .. => fields ts start
+  | .named name .. =>
+    if let some fs := fieldsOf P T then return ← fields (fs.map (·.2)) start
+    let some decl := P.enums.find? (·.name == name) | throw (.stuck "no byte reader for the type")
+    let some (.int w ..) := decl.tag | throw (.stuck "no declared tag")
+    let i := decl.tagValues.idxOf (number w).toNat
+    let some vs := variantsOf P T | throw (.stuck "no variant layouts")
+    let some (_, ts) := vs[i]? | throw (.stuck "invalid tag representation")
+    let layouts ← vs.mapM fun v => bytesTuple P v.2
+    let align := layouts.foldl (fun a l => max a l.2) 1
+    let payload ← fields ts (start + alignUp (w / 8) align)
+    return .tag i :: (payload ++ List.replicate ((← size P T) - 1 - payload.length) .empty)
+  | _ => throw (.stuck "invalid target for transmute")
+
+def transmute (P : Kernel.Program) (A B : Kernel.Ty) (cs : List Cell) : Except Stop (List Cell) := do
+  let (n, _) ← bytesOf P A
+  if n != (← bytesOf P B).1 then throw (.stuck "transmute requires equal byte lengths")
+  let (bs, extra) ← writeDigits P A cs
+  if !extra.isEmpty || bs.length != n then throw (.stuck "incomplete source representation")
+  readDigits P B bs.toArray 0
+
 /-- The integer whose every byte is `b`, of `w` bits. -/
 def repeatByte (b w : Nat) (signed : Bool) : Int :=
   let u := (List.range (w / 8)).foldl (fun v _ => v * 256 + b) 0
@@ -756,6 +844,14 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
   let ptrAt (b : Binding) : M Loc := do
     let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"
     pure ⟨blk, off⟩
+  if op == .transmute then
+    let [_, U] := types | stuck "transmute without a target type"
+    let [src] := args | stuck "transmute without a source"
+    -- A slice's cells are the elements themselves, not its descriptor.
+    if let (.slice t, .at l _ (some n)) := (T, src) then
+      let cs ← readCells l (n * (← sizeM P t))
+      return .ret (← liftM (transmute P (.array t (.lit n)) U cs))
+    return .ret (← liftM (transmute P T U (← read P src)))
   if op == .ptrCast then
     let [p] := args | stuck "a pointer cast with the wrong arguments"
     let l ← ptrAt p

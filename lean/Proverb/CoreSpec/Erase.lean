@@ -2740,6 +2740,37 @@ def byteAddress (p : IPlace) : LM IOperand := do
   emit (.assign ⟨tmp, []⟩ (.pointerCast (.read p) it))
   pure (.read ⟨tmp, []⟩)
 
+/-- A representation copy. In a shared body either end can have its
+own layout witness. No typed load is performed at the source address.
+An empty slice need not have even a first element. -/
+def transmute (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option IOperand) : LM IValue := do
+  let ([a, b], [.shr p]) := (types, as) | throwE (unsupported "invalid transmute")
+  let (bytes, _) ← liftM (witness P b)
+  let (dst, result) ← match dest with
+    | some d => pure (d, IValue.use .unit)
+    | none => do
+      let rt ← liftE (rty P b)
+      if !rt.isRuntime then return .use .unit
+      let tmp ← liftM (temp rt)
+      let addr ← addressOf ⟨tmp, []⟩ rt
+      pure (← byteAddress P addr, IValue.use (.read ⟨tmp, []⟩))
+  match ← place P p with
+  | .dyn l _ => emit (.copyBytes dst (.read ⟨l, []⟩) bytes)
+  | .erased _ => pure ()
+  | .whole path _ =>
+    if let .slice (.int 8 false false) := a then
+      let empty ← liftM (temp .bool)
+      emit (.assign ⟨empty, []⟩ (.prim .eq .checked bytes (← liftM (wordC 0))))
+      let ptr ← liftM (temp bytePtr)
+      let src := (path.then (.element (.literal 0))).ir
+      emit (.ite (.read ⟨empty, []⟩) (.block []) (.block [
+        .assign ⟨ptr, []⟩ (.address src), .copyBytes dst (.read ⟨ptr, []⟩) bytes]))
+    else
+      let addr ← addressOf path.ir (← liftE (rty P a))
+      emit (.copyBytes dst (← byteAddress P addr) bytes)
+  | _ => throwE (unsupported "transmute of a split place")
+  return result
+
 /-- A valid byte pointer for a value of a logical type, which has no bytes:
 the address of a byte of the frame. -/
 def noBytes : LM IOperand := do
@@ -3032,6 +3063,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       let l ← dynSource P o
       return some (← dropDyn P l t)
     if let some (.mem op) := sig.intrinsic then
+      if op == .transmute then return some (← transmute P types as dest)
       -- The pointer selects the layout, independently of the extra
       -- type arguments for the Corp and its stake.
       if op matches .load | .take | .store then
@@ -3061,6 +3093,7 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
   -- `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
   -- layout; a type with no runtime part has size 0 and alignment 1.
   if let some (.mem op) := i then
+    if op == .transmute then return some (← transmute P types as none)
     if op matches .sizeOf | .alignOf then
       let [t] := types | throwE (unsupported "a layout query without its type")
       let rt ← liftE (rty P t)

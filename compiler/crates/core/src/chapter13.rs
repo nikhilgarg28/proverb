@@ -1541,6 +1541,9 @@ pub enum MemOp {
     StaticMark,
     StaticStorage,
     StaticUnmark,
+    /// Copy a shared source's representation into fresh target storage.
+    /// The source can be an unaligned byte slice.
+    Transmute,
 }
 
 impl MemOp {
@@ -1957,6 +1960,9 @@ pub struct Program {
     /// How the target aligns scalars (`Kernel.ScalarAlign`).
     #[serde(default, skip_serializing_if = "terms::omit_natural")]
     pub scalar_align: proverb_target::ScalarAlign,
+    /// Omitted on the original little-endian targets.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub big_endian: bool,
     /// The logical inductive types (RFC 0031), admitted before the
     /// definitions.
     #[serde(default)]
@@ -2139,6 +2145,7 @@ impl Program {
         Some(Program {
             pointer_width: self.pointer_width,
             scalar_align: self.scalar_align,
+            big_endian: self.big_endian,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
             definitions: self.definitions.suffix(base.definitions.len()),
             snaps: self.snaps.into_suffix(base.snaps.len()).collect(),
@@ -2185,6 +2192,7 @@ impl Program {
         let Program {
             pointer_width: _,
             scalar_align: _,
+            big_endian: _,
             inductives,
             definitions,
             snaps,
@@ -2224,7 +2232,8 @@ impl Program {
             // a base that names no width, as the prelude, is for every target
             (base.pointer_width.is_none()
                 || (self.pointer_width == base.pointer_width
-                    && self.scalar_align == base.scalar_align))
+                    && self.scalar_align == base.scalar_align
+                    && self.big_endian == base.big_endian))
                 && keeps(&self.scope_trait, &base.scope_trait)
                 && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
                 && self.inductives.starts_with(&base.inductives)
@@ -2262,6 +2271,7 @@ impl Program {
         Program {
             pointer_width: self.pointer_width.or(prelude.pointer_width),
             scalar_align: self.scalar_align,
+            big_endian: self.big_endian,
             inductives: self.inductives.after(&prelude.inductives),
             definitions: self.definitions.after(&prelude.definitions),
             snaps: self.snaps.after(&prelude.snaps),

@@ -555,6 +555,10 @@ inductive MemOp where
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf
+  /-- Copy the source representation into fresh storage of the target
+  type. The source can be a byte slice and need not be aligned for the
+  target. Validity and equal byte lengths are foundation's premises. -/
+  | transmute
   deriving Repr, DecidableEq, Inhabited, BEq
 
 /-- The operation hands out the bytes of a mem block, so that a program is

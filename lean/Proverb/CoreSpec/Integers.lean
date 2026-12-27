@@ -981,6 +981,33 @@ proof obligation; no extra data goes in the layout. -/
 def prefixBound (m p r : N) : N :=
   ap (.c "And") [isTrue (partsInRange p), nle (partsBytes p) (ap (.c "Layout.size") [m, r])]
 
+/-- A prefix of identical fields. The whole record uses Layout.array,
+while offset_of still places fields one at a time. -/
+def uniformPrefix (m p l i : N) : N :=
+  ap (.c "And") [isTrue (partsInRange p),
+    eqT nat (partsBytes p) (nmul i (ap (.c "Layout.size") [m, l]))]
+
+def layoutUniform (finish : Bool) : ProofKernel.Definition :=
+  let (m, p, l, i, n) : N × N × N × N × N := (.v "max", .v "p", .v "l", .v "i", .v "n")
+  let size := fun x => ap (.c "Layout.size") [m, x]
+  let arr := ap (.c "Layout.array") [m, l, n]
+  let full := ap (.c "Layout.field") [m, p, l]
+  let valid := isTrue (inRangeOf m arr)
+  let prev := uniformPrefix m p l i
+  let sizes := ap (.c "Layout.array_size") [m, l, n, .v "h"]
+  defn (if finish then "Layout.uniform_bound" else "Layout.uniform_next")
+    (.pi "max" nat <| .pi "p" partsTy <| .pi "l" (layoutTy m) <| .pi "i" nat <| .pi "n" nat <|
+      .pi "_" valid <| .pi "_" prev <|
+        if finish then .pi "_" (nle i n) (prefixBound m p arr)
+        else uniformPrefix m full l (succ i)) <|
+    .lam "max" nat <| .lam "p" partsTy <| .lam "l" (layoutTy m) <| .lam "i" nat <| .lam "n" nat <|
+      .lam "h" valid <| .lam "prev" prev <|
+        if finish then ap (.c "Layout.uniform_end")
+          [partsBytes p, size l, i, n, size arr, partsInRange p, inRangeOf m l, .v "prev", sizes]
+        else ap (.c "Layout.uniform_step")
+          [partsBytes p, logOf m l, countOf m l, i, partsInRange p, inRangeOf m l, .v "prev",
+           ap (.c "And.left") [isTrue (inRangeOf m l), eqT nat (size arr) (nmul n (size l)), sizes]]
+
 def layoutWholeBound : ProofKernel.Definition :=
   let (m, p) : N × N := (.v "max", .v "p")
   let r := ap (.c "Layout.whole") [m, p]
@@ -1136,7 +1163,7 @@ def definitions : List ProofKernel.Definition :=
   Exported.merge (Exported.merge BoolLemmas.definitions
     (Exported.merge NatLemmas.definitions LinLemmas.definitions)) LayoutLemmas.definitions ++
   [octet, layoutMadeSize false, layoutMadeSize true, layoutArraySize,
-   layoutWholeBound, layoutFieldBound false, layoutFieldBound true]
+   layoutUniform false, layoutUniform true, layoutWholeBound, layoutFieldBound false, layoutFieldBound true]
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

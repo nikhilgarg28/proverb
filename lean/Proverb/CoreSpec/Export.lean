@@ -408,6 +408,7 @@ structure Exported where
   pointerWidth? : Option Nat := none
   /-- Written where some scalar is not aligned to its size. -/
   scalarAlign? : Option ScalarAlign := none
+  bigEndian? : Option Bool := none
   inductives : List ProofKernel.Inductive := []
   definitions : List ProofKernel.Definition := []
   structs : List StructDecl := []
@@ -426,13 +427,14 @@ structure Exported where
 
 def Program.exported (P : Program) : Exported :=
   { pointerWidth? := P.pointerWidth?, scalarAlign? := if P.scalarAlign == {} then none else some P.scalarAlign
+    bigEndian? := if P.bigEndian then some true else none
     inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     fns := P.fns
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
     scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
-  { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
+  { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}, bigEndian := E.bigEndian?.getD false
     inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     fns := E.fns
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
@@ -449,7 +451,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     else throw s!"the program's {kind} do not begin with the prelude's"
   return {
     pointerWidth? := E.pointerWidth?
-    scalarAlign? := E.scalarAlign?
+    scalarAlign? := E.scalarAlign?, bigEndian? := E.bigEndian?
     inductives := ← rest "inductives" E.inductives prelude.inductives
     definitions := ← rest "definitions" E.definitions prelude.definitions
     structs := ← rest "structs" E.structs prelude.structs
@@ -467,7 +469,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
-  { pointerWidth? := E.pointerWidth?, scalarAlign? := E.scalarAlign?
+  { pointerWidth? := E.pointerWidth?, scalarAlign? := E.scalarAlign?, bigEndian? := E.bigEndian?
     inductives := prelude.inductives ++ E.inductives
     definitions := prelude.definitions ++ E.definitions
     structs := prelude.structs ++ E.structs

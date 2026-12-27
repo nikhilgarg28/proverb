@@ -4382,7 +4382,27 @@ def layoutCases : List TraitCase :=
       apps (c "Layout.whole_bound") [max, fields, h]]
   let field (h : KTm) := apps (c "Layout.field_bound") [max, placed, A, whole, previous h]
   let contains (w : KTm) := apps (c "And") [valid A, natLe (apps (c "Nat.add") [offset, w]) (bytes whole)]
-  [case "field bounds, generic middle field"
+  -- A repeated record shares its layout with an array. Its second
+  -- offset still places the first field before placing the second.
+  let zero := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
+  let one := extend zero A
+  let two := extend one A
+  let repeated (n : Nat) := apps (c "Layout.array") [max, A, .nat n]
+  let second (n : Nat) :=
+    let off := bytes (apps (c "Layout.offset") [max, one, A, repeated n])
+    KTm.pi (valid (repeated n)) (apps (c "And")
+      [valid A, natLe (apps (c "Nat.add") [off, size]) (bytes (repeated n))])
+  let twice (n : Nat) :=
+    let start := apps (c "Layout.uniform_start") [size]
+    let step (p : KTm) (i : Nat) (prev : KTm) :=
+      apps (c "Layout.uniform_next") [max, p, A, .nat i, .nat n, .bound 0, prev]
+    let done := step one 1 (step zero 0 start)
+    let bound := apps (c "Layout.uniform_bound") [max, two, A, .nat 2, .nat n, .bound 0, done,
+      apps (c "Nat.ble.sound") [.nat 2, .nat n, good]]
+    KTm.lam (valid (repeated n)) (apps (c "Layout.field_bound") [max, one, A, repeated n, bound])
+  [case "field bounds, second repeated field" (second 2) (twice 2) "ok",
+   case "field bounds, repeated field beyond end" (second 1) (twice 1) "core.check.join",
+   case "field bounds, generic middle field"
      (.pi (valid whole) (contains size)) (.lam (valid whole) (field (.bound 0))) "ok",
    case "field bounds, larger width"
      (.pi (valid whole) (contains (.app (c "Nat.succ") size)))

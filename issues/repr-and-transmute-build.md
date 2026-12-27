@@ -816,3 +816,28 @@ Planned at the owner's request, after RFC 0111 was accepted.
 - Reran the recorded type checks without writing the results. The full
   litmus comparison and both coverage comparisons passed. The litmus
   coverage run shared the checked library prefix between programs.
+
+### Byte copies in the model and compiler
+
+- The core now carries target endianness through exports, library
+  snapshots, incremental comparisons and erasure. The model encodes
+  an initialized source and decodes a destination in that order.
+  It checks the length, scalar range, tag and payload. Field padding
+  is skipped. The first form of the private operation borrows its
+  source, including an unaligned byte slice for a checked field.
+- The Lean interpreter and all three model erasures preserved
+  0x7fc01234 through an f32. The same example agreed in all twelve
+  backend runs including shared generic bodies. The focused model
+  checks in both byte orders exercised sparse tags, nonzero padding,
+  invalid scalars and unequal lengths. The public conversion still
+  needs a consuming source, its contract and proof search.
+- Added the kernel proof that a repeated field fits its enclosing
+  array layout, with an example for the second field and a rejection
+  for going past the end. All 30 Lean layout checks passed. The Rust
+  checker matched the ten focused model cases. The prelude, printer
+  and JSON checks passed with 1,484 cases. Clippy passed for core
+  and erasure with warnings denied.
+- Checked 4a1b00b5 against a local combination of its prerequisites
+  and main at 6537054e. The repository checks reported 0 errors,
+  3 warnings and no diagnostic wording failures. With the expectation
+  flag, pr-check reported 0 errors and 12 expectation changes.

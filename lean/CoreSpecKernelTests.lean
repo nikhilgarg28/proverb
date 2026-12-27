@@ -134,6 +134,10 @@ private def memShapeChecks : Bool := Id.run do
         !memOpOk op byValue phantom && !memOpOk op wrongWay phantom do
       return false
   if memOpOk .freshEmpty (MemRunLitmus.memSig .freshEmpty) phantom then return false
+  let read := MemRunLitmus.memSig .transmute
+  if !memOpOk .transmute read phantom ||
+      memOpOk .transmute {read with ret := .owned (.param "T")} phantom ||
+      memOpOk .transmute {read with params := [("x", .val, .param "T")]} phantom then return false
   return memOpOk .ptrCast (MemRunLitmus.memSig .ptrCast) phantom
 
 -- Run raw memory operations independently of the contracts. Check byte
@@ -224,6 +228,39 @@ private def sourceSystemChecks (P : Program) : Bool :=
   (sourceSystem P 1 {fuel := 100} matches .error (.stuck "a memory operation outside its block")) &&
   (sourceSystem P 2 {fuel := 100} matches .error (.stuck "free of a pointer the allocator did not give")) &&
   (sourceSystem P 3 {fuel := 100} matches .error (.stuck "free of a retired block"))
+
+/-- Decode deliberately nonzero padding and a sparse tag in either
+byte order. An invalid scalar or tag must stop the reference run. -/
+private def representationChecks (P : Program) (big : Bool) : Bool := Id.run do
+  let byte := MemRunLitmus.u8
+  let word := MemRunLitmus.u32
+  let packet : Ty := .named "Packet" [] [] []
+  let tag : EnumDecl :=
+    { name := "Packet", tag := some byte, tagValues := [17, 253],
+      variants := [("Empty", []), ("Pair", [.bool, word])] }
+  let P := { P with enums := tag :: P.enums, bigEndian := big }
+  let bytes (n : Nat) : Ty := .array byte (.lit n)
+  let data := [1, 2, 3, 4].map Run.Cell.int
+  let expected : Int := if big then 0x01020304 else 0x04030201
+  let .ok [.int n] := Run.transmute P (bytes 4) word data | return false
+  if n != expected then return false
+  let .ok [.int 1, .int 2, .int 3, .int 4] := Run.transmute P word (bytes 4) [.int n] | return false
+  let frame (t v : Int) : List Run.Cell :=
+    [t, 255, 255, 255, v, 255, 255, 255].map Run.Cell.int ++ data
+  let .ok [.tag 1, .bool true, .int payload] := Run.transmute P (bytes 12) packet (frame 253 1)
+    | return false
+  if payload != expected then return false
+  unless Run.transmute P (bytes 12) packet (frame 17 2) matches .ok (.tag 0 :: _) do return false
+  for (t, v) in [(1, 1), (253, 2)] do
+    unless (Run.transmute P (bytes 12) packet (frame t v) matches .error _) do return false
+  for bits in [0, 0x80000000, 0x7f800000, 0xff800000, 0x7fc01234, 0x7f801234] do
+    let .ok f := Run.transmute P word (.float 32) [.int bits] | return false
+    let .ok [.int out] := Run.transmute P (.float 32) word f | return false
+    if out != bits then return false
+  return (Run.transmute P byte word [.int 0] matches .error _) &&
+    (Run.transmute P word .char [.int 0xd800] matches .error _) &&
+    (Run.transmute P word .char [.int 0x110000] matches .error _) &&
+    (Run.transmute P (bytes 0) (.tuple []) [] matches .ok [])
 
 private def syntheticRange (P : Program) (n : Nat) : Run.M Unit := do
   let .ret [.ptr a 0] ← Run.memOp P .freshEmpty [] [] | Run.stuck "missing synthetic pointer"
@@ -324,6 +361,9 @@ def main : IO UInt32 := do
     bad := bad + 1
   unless wrapperChecks env do
     IO.println "FAIL generic implementation snapshot bindings"
+    bad := bad + 1
+  unless representationChecks base false && representationChecks base true do
+    IO.println "FAIL transmute representation, byte order or validity"
     bad := bad + 1
   unless memShapeChecks do
     IO.println "FAIL run-time shape of a memory operation that takes a claim"

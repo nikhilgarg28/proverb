@@ -45,6 +45,10 @@ def memSig (op : MemOp) : Sg :=
   | .reserveSystem | .returnSystem | .enterInline | .leaveInline | .inlineBytes | .inlineBlock
   | .staticMark | .staticStorage | .staticUnmark
   | .freshEmpty => { params := [], ret := .owned unit, intrinsic := some (.mem op) }
+  | .transmute =>
+    { typeParams := [{ name := "T" }, { name := "U" }]
+      params := [("x", .shr, T)], ret := .owned (.param "U")
+      intrinsic := some (.mem .transmute) }
   | .ptrCast =>
     { typeParams := [{ name := "T" }, { name := "U" }]
       params := [("p", .val, ptr)], ret := .owned (.ptr (.param "U"))
@@ -319,7 +323,26 @@ def offsets (base : Program) : Program :=
     fns := base.fns ++ [("addSize", sizeOp .add), ("second", sig), ("main", { params := [], ret := .owned usize })]
     bodies := base.bodies ++ [("second", body), ("main", main)] }
 
+/-- The first copy is unaligned for the result, the second goes
+through a shared function. Both preserve the float payload. -/
+def bits (base : Program) : Program :=
+  let bytes : Ty := .array u8 (.lit 4)
+  let f : Ty := .float 32
+  let sig : Sg :=
+    { typeParams := [{ name := "T" }, { name := "U" }],
+      params := [("x", .shr, T)], ret := .owned (.param "U") }
+  let read (x : String) (a b : Ty) := call "read" [a, b] [.shr (loc x)]
+  let body := let_ "y" (.param "U") (read "x" T (.param "U")) <| .ret (.move (loc "y")) []
+  let main := let_ "b" bytes (.array u8 ([52, 18, 192, 127].map fun v => int v 8 false)) <|
+    let_ "f" f (read "b" bytes f) <|
+    let_ "n" u32 (call "convert" [f, u32] [.shr (loc "f")]) <|
+    .ret (.copy (loc "n")) []
+  { base with
+    fns := base.fns ++ [("read", memSig .transmute), ("convert", sig), ("main", { params := [], ret := .owned u32 })]
+    bodies := base.bodies ++ [("convert", body), ("main", main)] }
+
 def programs (base : Program) : List (String × Program) :=
+  ("memory runs, transmute through a float", bits base) ::
   ("memory runs, field offset at two layouts", offsets base) ::
   cases.map fun (name, E, R, body) => (s!"memory runs, {name}", program base E R body)
 

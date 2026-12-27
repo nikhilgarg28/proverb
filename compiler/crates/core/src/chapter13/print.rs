@@ -1067,6 +1067,7 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::WriteBytes => "write_bytes",
             MemOp::Offset => "offset",
             MemOp::PtrCast => "ptr_cast",
+            MemOp::Transmute => "transmute",
             MemOp::FreshEmpty => "fresh_empty",
             MemOp::ReserveSystem => "reserve_system",
             MemOp::ReturnSystem => "return_system",

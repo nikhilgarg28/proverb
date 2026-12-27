@@ -968,6 +968,77 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
+    /// Copy the representation directly between byte pointers. A shared
+    /// function can receive either address from its caller. When given
+    /// a slice, use the first byte, never the descriptor or a typed load.
+    pub(super) fn transmute(
+        &mut self,
+        types: &[Ty],
+        args: &[CArg],
+        dest: Option<Operand>,
+    ) -> Result<Value> {
+        let ([a, b], [CArg::Shr { p }]) = (types, args) else {
+            return Err(unsupported("invalid transmute"));
+        };
+        let (bytes, _) = self.witness(b)?;
+        let (dst, result) = if let Some(d) = dest {
+            (d, Value::Use(Operand::Unit))
+        } else {
+            let rt = self.rty(b)?;
+            if !rt.is_runtime() {
+                return Ok(Value::Use(Operand::Unit));
+            }
+            let tmp = self.temp(rt);
+            let ptr = self.address_of(Place::local(tmp), rt);
+            (
+                self.byte_address(ptr),
+                Value::Use(Operand::Read(Place::local(tmp))),
+            )
+        };
+        match self.place(p)? {
+            PlaceL::Dyn(l, _) => {
+                self.emit(Stmt::CopyBytes(dst, Operand::Read(Place::local(l)), bytes));
+            }
+            PlaceL::Erased(_) => (),
+            PlaceL::Whole(path, _) if matches!(a, Ty::Slice { elem } if matches!(**elem, Ty::Int { width: 8, signed: false, size: false })) =>
+            {
+                // Empty slices need no first element, even for taking its address.
+                let empty = self.temp(RTy::bool());
+                self.emit(Stmt::Assign(
+                    Place::local(empty),
+                    Value::Prim(
+                        Op::Eq,
+                        Overflow::Checked,
+                        bytes.clone(),
+                        self.cx.usize_const(0),
+                    ),
+                ));
+                let ptr = self.temp(byte_ptr());
+                let first = path.then(Proj::Element(Index::Literal(0)));
+                let address = self.emit(Stmt::Assign(Place::local(ptr), Value::Address(first)));
+                let copy = self.emit(Stmt::CopyBytes(
+                    dst,
+                    Operand::Read(Place::local(ptr)),
+                    bytes,
+                ));
+                self.branch_arms.extend([address.0, copy.0]);
+                self.branch(
+                    Operand::Read(Place::local(empty)),
+                    Stmt::Block(vec![]),
+                    Stmt::Block(vec![address, copy]),
+                );
+            }
+            PlaceL::Whole(path, _) => {
+                let rt = self.rty(a)?;
+                let ptr = self.address_of(path, rt);
+                let src = self.byte_address(ptr);
+                self.emit(Stmt::CopyBytes(dst, src, bytes));
+            }
+            _ => return Err(unsupported("transmute of a split place")),
+        }
+        Ok(result)
+    }
+
     /// A memory operation (RFC 0082 `mach.model`) at a type parameter `T` in
     /// a shared body (`Erase.memDyn`): byte copies of `T`'s size from its
     /// record. A loaded value goes to the dynamic place `dest`; a stored one
@@ -1006,6 +1077,9 @@ impl Fx<'_, '_> {
                 return Err(unsupported("a static mut without its mark"));
             };
             return self.mark_static(op, mark.then(FULL), ret);
+        }
+        if op == c::MemOp::Transmute {
+            return self.transmute(types, args, dest);
         }
         if op == c::MemOp::PtrCast {
             let ([t, u], [p]) = (types, args) else {

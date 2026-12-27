@@ -121,6 +121,7 @@ said! {
     rest {
         pointer_width,
         scalar_align,
+        big_endian,
         field_witnesses,
         awaited,
         lifted_models,

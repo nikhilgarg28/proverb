@@ -791,6 +791,13 @@ impl Fx<'_, '_> {
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
             return self.drop_call(&types, args).map(Some);
         }
+        if sig.intrinsic
+            == Some(c::Intrinsic::Mem {
+                op: c::MemOp::Transmute,
+            })
+        {
+            return self.transmute(&types, args, None).map(Some);
+        }
         // `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
         // layout; a type with no runtime part has size 0 and alignment 1.
         if let Some(c::Intrinsic::Mem {

@@ -6231,6 +6231,9 @@ fn mem_op_ok(
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
+        (M::Transmute, [t, u], [(Mode::Shr, p)]) => {
+            is_param(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if is_param(ty,u))
+        }
         (M::PtrCast, [t, u], [(Mode::Val, p)]) => {
             ptr(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if ptr(ty,u))
         }
@@ -8442,6 +8445,7 @@ impl Snapshot {
         let environment = Program {
             pointer_width: p.pointer_width,
             scalar_align: p.scalar_align,
+            big_endian: p.big_endian,
             inductives: p.inductives.clone(),
             definitions: p.definitions.frozen_prefix(),
             snaps: p.snaps.clone(),
@@ -8506,6 +8510,7 @@ impl Snapshot {
             same_environment!(
                 pointer_width,
                 scalar_align,
+                big_endian,
                 snaps,
                 structs,
                 enums,

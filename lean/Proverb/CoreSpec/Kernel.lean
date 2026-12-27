@@ -1652,6 +1652,8 @@ structure Program where
   pointerWidth? : Option Nat := none
   /-- How the target aligns scalars. -/
   scalarAlign : ScalarAlign := {}
+  /-- Byte order of a scalar representation in the reference run. -/
+  bigEndian : Bool := false
   /-- The standard library's declarations bound to the prelude's by
   language item (`core.check.bound`): each prelude inductive's name, with
   the library's declaration of it as elaboration lowered it. -/
