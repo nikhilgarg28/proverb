@@ -12,6 +12,7 @@
 use super::tree::{apps, c, nat, var};
 use super::typeid;
 use super::{EnumDecl, Len, StructDecl, TmTree as Tm, Ty};
+use std::cell::Cell;
 
 /// How deep a type's fields may nest by value (`Kernel.fuel`).
 const DEPTH: u32 = 64;
@@ -55,7 +56,7 @@ pub fn layout_type(w: u32) -> Tm {
 
 /// The layout of every logical type: none takes any bytes.
 pub fn logical(w: u32) -> Tm {
-    Rule(w).term(Layout::ZERO)
+    Rule(w, None).term(Layout::ZERO)
 }
 
 /// The layout of `t` as a term; none where a part's is not known.
@@ -66,18 +67,28 @@ pub fn layout_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
     let mut walk = Walk {
         d,
         found: Default::default(),
+        exceeded: None,
     };
     let layout = of(&mut walk, DEPTH, t.clone())?;
-    Some(Rule(walk.d.width()).term(layout))
+    Some(Rule(walk.d.width(), None).term(layout))
 }
 
 /// A field offset known without a run-time layout argument (`layout.offset`).
 /// The caller has checked the field's visibility and the declaration's
 /// representation. An oversized record has the empty layout in a proof.
-pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Option<Tm> {
+pub struct FieldOffset {
+    pub value: Tm,
+    /// A part can exceed the limit even if the record's proof layout
+    /// fits after replacing that part by the empty layout.
+    pub exceeded: bool,
+}
+
+pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Option<FieldOffset> {
+    let exceeded = Cell::new(false);
     let mut walk = Walk {
         d,
         found: Default::default(),
+        exceeded: Some(&exceeded),
     };
     let t = walk.d.normal(t.clone());
     let Ty::Named {
@@ -96,7 +107,16 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
         .map(|p| p.name.clone())
         .zip(args.iter().cloned())
         .collect();
-    let rule = Rule(walk.d.width());
+    // Check the entire record even for an offset known to be zero.
+    // A field after the requested one can make the record oversized.
+    let whole = of(&mut walk, DEPTH, t.clone());
+    let offset = |n| {
+        Some(FieldOffset {
+            value: nat(n),
+            exceeded: exceeded.get(),
+        })
+    };
+    let rule = Rule(walk.d.width(), walk.exceeded);
     let mut placed = Parts::NONE;
     for (name, ty) in &decl.fields {
         if matches!(ty, Ty::Logical { .. }) {
@@ -105,14 +125,14 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
         // Zero rounded to any alignment is still zero. This also
         // holds when the enclosing record exceeds the size limit.
         if name == field && matches!(placed, Parts::Known { bytes: 0, .. }) {
-            return Some(nat(0));
+            return offset(0);
         }
         let ty = walk.d.part(&decl.type_params, &types, &evidence.0, ty);
         let next = of(&mut walk, DEPTH - 1, ty)?;
         if name == field {
-            let whole = of(&mut walk, DEPTH, t.clone())?;
+            let whole = whole?;
             if matches!(whole, Layout::Known { count: 0, .. }) {
-                return Some(nat(0));
+                return offset(0);
             }
             let Parts::Known { bytes, .. } = placed else {
                 return None;
@@ -125,7 +145,7 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
             let Layout::Known { log, .. } = next else {
                 return None;
             };
-            return Some(nat(units(bytes, log) << log));
+            return offset(units(bytes, log) << log);
         }
         placed = rule.field(placed, next);
     }
@@ -192,9 +212,18 @@ fn units(bytes: u128, log: u32) -> u128 {
 
 /// The prelude's `Layout` definitions at a pointer width.
 #[derive(Clone, Copy)]
-struct Rule(u32);
+struct Rule<'a>(u32, Option<&'a Cell<bool>>);
 
-impl Rule {
+impl Rule<'_> {
+    /// Proof terms use the empty layout on overflow (mach.value.size).
+    /// Keep the build decision separate from that reduction.
+    fn oversized(self) -> Layout {
+        if let Some(exceeded) = self.1 {
+            exceeded.set(true);
+        }
+        Layout::ZERO
+    }
+
     fn call(self, name: &str, args: impl IntoIterator<Item = Tm>) -> Tm {
         apps(
             c(name, &[]),
@@ -244,7 +273,7 @@ impl Rule {
                 count,
                 pointer: false,
             },
-            false => Layout::ZERO,
+            false => self.oversized(),
         }
     }
 
@@ -282,7 +311,8 @@ impl Rule {
             (Layout::Known { count: 0, .. }, Len::Lit { .. }) => return Layout::ZERO,
             (Layout::Known { log, count, .. }, Len::Lit { n }) => {
                 return match count.checked_mul(u128::from(*n)) {
-                    Some(0) | None => Layout::ZERO,
+                    Some(0) => Layout::ZERO,
+                    None => self.oversized(),
                     Some(count) => self.make(*log, count),
                 };
             }
@@ -413,6 +443,7 @@ impl Rule {
 struct Walk<'w, D> {
     d: &'w mut D,
     found: Found,
+    exceeded: Option<&'w Cell<bool>>,
 }
 
 /// Layouts by the type and the depth left, for types with arguments: one that
@@ -442,7 +473,7 @@ fn of<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option
 
 /// The layout of `t`, whose associated types are resolved.
 fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option<Layout> {
-    let rule = Rule(w.d.width());
+    let rule = Rule(w.d.width(), w.exceeded);
     let align = w.d.scalar_align();
     // a declaration's parameters, and the types and evidence it is at
     type At<'t> = (&'t [super::TyParam], &'t [(String, Ty)], &'t [super::Ev]);

@@ -3938,10 +3938,10 @@ pub(crate) fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) 
 /// Read the signatures of every declaration of the packages: each file's
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
-pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
+pub(crate) fn collect(resolved: &Resolved, threads: usize, target: proverb_target::Target) -> Sigs {
     let identities =
         std::sync::Arc::new(crate::identity::Identities::new(&resolved.world, threads));
-    collect_with_cache(resolved, identities, threads, None, false, None, None).0
+    collect_with_cache(resolved, identities, threads, target, None, None, None).0
 }
 
 /// The signatures of every file, each reused from `cache` where it can be.
@@ -3952,13 +3952,13 @@ pub(crate) fn collect_with_cache(
     resolved: &Resolved,
     identities: std::sync::Arc<crate::identity::Identities>,
     threads: usize,
-    cache: Option<(&dyn SourceCache, &Revisions)>,
-    verify: bool,
+    target: proverb_target::Target,
+    cache: Option<(&dyn SourceCache, &Revisions, bool)>,
     prefix: Option<&Merged>,
     resident: Option<&mut crate::replay::ResidentBodies>,
 ) -> (Sigs, Reuse, Vec<FileId>) {
     let (mut sigs, reuse, differs) =
-        collect_merged(resolved, threads, cache, verify, prefix, resident);
+        collect_merged(resolved, threads, target, cache, prefix, resident);
     sigs.identities = identities;
     // Only the merged table knows the final FnIds. Resolution already
     // associates top-level and foreign declarations with items. Methods
@@ -4001,8 +4001,8 @@ impl Merged {
 fn collect_merged(
     resolved: &Resolved,
     threads: usize,
-    cache: Option<(&dyn SourceCache, &Revisions)>,
-    verify: bool,
+    target: proverb_target::Target,
+    cache: Option<(&dyn SourceCache, &Revisions, bool)>,
     prefix: Option<&Merged>,
     mut resident: Option<&mut crate::replay::ResidentBodies>,
 ) -> (Sigs, Reuse, Vec<FileId>) {
@@ -4043,8 +4043,11 @@ fn collect_merged(
         todo.div_ceil(runs).max(1)
     };
     // what collecting a file may record reads no signatures
-    let empty = Sigs::default();
-    let current = cache.map(|(_, revisions)| {
+    let empty = Sigs {
+        target,
+        ..Default::default()
+    };
+    let current = cache.map(|(_, revisions, _)| {
         crate::keys::Current::new(
             resolved,
             revisions,
@@ -4054,11 +4057,15 @@ fn collect_merged(
             Default::default(),
         )
     });
-    let cache = cache.map(|(cache, _)| cache);
+    let verify = cache.is_some_and(|(_, _, verify)| verify);
+    let cache = cache.map(|(cache, _, _)| cache);
     let parts = proverb_resolve::in_parallel(todo.div_ceil(per), threads, |r| {
         let start = done + r * per;
         let end = (start + per).min(world.files.len());
+        // Array lengths and pointer-sized discriminants are checked while
+        // collecting individual files, before their signatures are merged.
         let mut sigs = Sigs {
+            target,
             short_heads: heads.clone(),
             ..Default::default()
         };
@@ -4068,6 +4075,7 @@ fn collect_merged(
             let file = FileId(start as u32);
             let shard = crate::replay::Shard::new(current, file);
             if let Some((mut previous, saved)) = shard.lookup(cache)
+                && previous.target == target
                 && previous.interner.standalone()
             {
                 let mut differs = false;
@@ -4131,6 +4139,7 @@ fn collect_merged(
         |id| world.item(id).file,
     );
     let mut sigs = sigs;
+    sigs.target = target;
     sigs.short_heads = heads;
     (sigs, reuse, differs)
 }

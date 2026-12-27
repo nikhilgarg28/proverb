@@ -232,3 +232,53 @@ fn main() -> u32 {
         refused(source, "P0329", "no known offset");
     }
 }
+
+#[test]
+fn oversized_offsets_are_zero_in_proofs_but_cannot_be_built() {
+    let big = "
+#[repr(C)]
+struct Big { a: [u8; 9223372036854775807], b: u32 }
+logic fn proof() -> @(offset_of!(Big, b) === 0) { _ }
+";
+    let w = workspace::Workspace::new();
+    w.write("main.prvb", format!("{big}fn main() {{}}"));
+    let out = w.run(&["build", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Even the first field has to check the rest of the record. A part
+    // exceeding the limit can itself have size zero in the proof layout.
+    for (record, field) in [("Big", "b"), ("Big", "a"), ("Nested", "last")] {
+        w.write(
+            "main.prvb",
+            format!(
+                "{big}
+#[repr(C)]
+struct Nested {{ first: u8, middle: Big, last: u8 }}
+fn main() -> u32 {{ if offset_of!({record}, {field}) == 0 {{ 1 }} else {{ 2 }} }}"
+            ),
+        );
+        let out = w.run(&["build", "main.prvb"]);
+        let shown = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{record}.{field}");
+        assert!(
+            shown.contains("P0901") && shown.contains("size limit"),
+            "{record}.{field}: {shown}"
+        );
+    }
+}
+
+#[test]
+fn unsupported_alignment_identifies_the_expression() {
+    refused(
+        "use std::mem::size_of;
+         struct B { x: u32 }
+         #[repr(align(size_of<B>()))] struct S { n: u8 }
+         fn main() {}",
+        "P0300",
+        "this alignment expression",
+    );
+}

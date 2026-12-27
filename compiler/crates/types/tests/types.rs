@@ -2905,3 +2905,87 @@ fn declared_tags_are_distinct_and_fit_before_conversion_to_bits() {
         assert!(shown.contains("P0298"), "{source}\n{shown}");
     }
 }
+
+#[test]
+fn representation_counts_instantiated_fields_and_open_parameters() {
+    let declarations = "
+        struct Un<T> { x: T }
+        struct Bytes<const N: usize> { buffer: [u8; N] }
+    ";
+    for (case, expected) in [
+        ("#[repr(transparent)] struct S { a: u32, b: Un<()> }", None),
+        (
+            "#[repr(transparent)] struct S { x: Un<Un<()>>, y: Un<u32> }",
+            None,
+        ),
+        (
+            "#[repr(transparent)] struct S { a: Bytes<0>, b: Bytes<1> }",
+            None,
+        ),
+        ("#[repr(u8)] enum E { A, B(Un<()>) }", None),
+        ("#[repr(u8)] enum E { A, B(Un<u32>) }", Some("P0296")),
+        (
+            "#[repr(transparent)] struct S { x: Un<()>, y: Un<u32>, z: u8 }",
+            Some("P0296"),
+        ),
+        (
+            "#[repr(transparent)] struct S<T> { a: u32, b: [T; 0] }",
+            Some("P0296"),
+        ),
+        (
+            "#[repr(transparent)] struct S<const N: usize> { a: u32, b: [(); N] }",
+            Some("P0296"),
+        ),
+        (
+            "#[repr(C)] struct R { a: u32, b: Un<()> } fn offset() -> usize { offset_of!(R, b) }",
+            Some("P0329"),
+        ),
+    ] {
+        let source = format!("{declarations}\n{case}");
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(
+            checked.errors(),
+            usize::from(expected.is_some()),
+            "{case}\n{shown}"
+        );
+        if let Some(code) = expected {
+            assert!(shown.contains(code), "{case}\n{shown}");
+        }
+    }
+}
+
+#[test]
+fn alignment_follows_only_parts_stored_by_value() {
+    for (query, cycle) in [
+        ("align_of<(S, u8)>()", true),
+        ("size_of<[S; 2]>()", true),
+        ("align_of<Outer>()", true),
+        ("size_of<Pair<S>>()", true),
+        ("size_of<Alias>()", true),
+        ("size_of<Ptr<S>>()", false),
+        ("align_of<Indirect<S>>()", false),
+        ("size_of<Pair<u32>>()", false),
+    ] {
+        let source = format!(
+            "use std::mem::{{size_of, align_of, Ptr}};
+            struct Pair<T> {{ left: T, right: T }}
+            struct Outer {{ inner: Pair<S> }}
+            struct Indirect<T> {{ ptr: Ptr<T> }}
+            type Alias = [S; 2];
+            #[repr(align({query}))]
+            struct S {{ n: u8 }}"
+        );
+        let (r, c) = after_prefix(PackageSource::from_example(&source));
+        assert_eq!(r.errors(), 0, "{query}: {}", r.render());
+        assert_eq!(c.errors(), usize::from(cycle), "{query}: {}", c.render(&r));
+        if cycle {
+            let out = c.render(&r);
+            assert!(
+                out.contains("P0296") && out.contains("depends on its own layout"),
+                "{query}: {out}"
+            );
+        }
+    }
+}

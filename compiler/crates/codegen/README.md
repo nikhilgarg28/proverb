@@ -246,10 +246,13 @@ The driver reports retained checks as `verified-ir-body`.
 `cargo test -p proverb-codegen --test layout_abi` compares the Rust kernel's
 closed layouts and field offsets with the layout used by the backends. A
 fixed seed generates 10,000 nested types per target. Each batch starts at
-the four unsigned integer widths and refers only to earlier declarations.
+the four unsigned integer widths, a pointer and an empty array. Later types
+can refer to earlier declarations. Cases include generic records, logical
+fields, raised alignments, nullable pointers in both variant orders and
+sparse three-way tags with signed, unsigned and pointer-sized types.
 
-To check the same sizes, alignments and offsets against the Lean model and
-C11 static assertions, use Clang with the x86, Arm and SystemZ targets
+The model job in CI also checks the same layouts against Lean and C11
+static assertions. To run it locally, use Clang with the x86, Arm and SystemZ targets
 enabled. Set `CLANG` to the compiler path if it is not named `clang`.
 From the repository root run
 

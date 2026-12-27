@@ -231,6 +231,13 @@ jobs:
       - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: python3 run-tests.py
+      - name: Compare layouts on four targets with Lean and Clang
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          (cd lean && lake build Proverb.CoreSpec.Layout)
+          export LEAN_PATH="$PWD/lean/.lake/build/lib/lean"
+          cd compiler
+          PROVERB_LAYOUT_ORACLES=1 cargo test -p proverb-codegen --test layout_abi
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |

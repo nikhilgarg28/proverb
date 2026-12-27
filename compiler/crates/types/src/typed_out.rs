@@ -1355,9 +1355,9 @@ impl<'a> Emit<'a> {
         id
     }
 
-    /// An array's length, `n` in `Kind::Array(_, n)`.
-    fn length(&mut self, at: Node<'_>, n: Ty, args: Option<&[t::TyId]>) -> R<t::LenKey> {
-        let known = match (self.view.kind(n), args) {
+    /// A const argument for an array length or a declared alignment.
+    fn len_key(&self, n: Ty, args: Option<&[t::TyId]>) -> Option<t::LenKey> {
+        match (self.view.kind(n), args) {
             (Kind::Numeral(n), _) => Some(t::LenKey::Lit(n)),
             (Kind::Param(i), Some(args)) => {
                 args.get(i as usize)
@@ -1372,8 +1372,12 @@ impl<'a> Emit<'a> {
                 .filter(|g| g.counts)
                 .map(|_| t::LenKey::Param(param_name(self.generics, i as usize))),
             _ => None,
-        };
-        known.ok_or_else(|| Unsupported::new(at.index(), "this array length"))
+        }
+    }
+
+    fn length(&self, at: Node<'_>, n: Ty, args: Option<&[t::TyId]>) -> R<t::LenKey> {
+        self.len_key(n, args)
+            .ok_or_else(|| Unsupported::new(at.index(), "this array length"))
     }
 
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
@@ -8235,7 +8239,13 @@ pub fn emit_adt(
             let fields = out;
             e.type_impls(decl)?;
             let locals = std::mem::take(&mut e.locals);
-            let align = (adt.align.map(|n| e.length(decl, n, None))).transpose()?;
+            let align = adt
+                .align
+                .map(|n| {
+                    e.len_key(n, None)
+                        .ok_or_else(|| Unsupported::new(decl.index(), "this alignment expression"))
+                })
+                .transpose()?;
             t::DeclKind::Struct(t::StructDecl {
                 ambient: adt.ambient,
                 align,

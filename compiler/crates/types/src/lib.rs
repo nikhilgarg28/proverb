@@ -387,8 +387,7 @@ struct DeclStart {
 impl TypesPrefix {
     pub fn new(std: &proverb_resolve::StdPrefix, threads: usize) -> TypesPrefix {
         let resolved = std.resolved();
-        let mut sigs = items::collect(resolved, threads);
-        sigs.target = std.target();
+        let mut sigs = items::collect(resolved, threads, std.target());
         std::sync::Arc::make_mut(&mut sigs.identities).freeze();
         let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
@@ -728,12 +727,11 @@ fn run(
             resolved,
             identities.clone(),
             threads,
-            incremental,
-            verify,
+            target,
+            incremental.map(|(cache, revisions)| (cache, revisions, verify)),
             prefix.map(|p| &p.merged),
             resident.as_mut(),
         );
-        sigs.target = target;
         if scope.is_some() {
             sigs.report_reads = ReportReads::kept();
         }
@@ -2300,45 +2298,66 @@ pub(crate) fn snap_reduce<S: ty::Store>(
     }
 }
 
-/// The fields that count toward a transparent representation. Look up
-/// declarations after collection so forward references work too.
-fn repr_bytes(sigs: &Sigs, t: Ty, seen: &mut FastMap<ItemId, bool>) -> bool {
+/// An argument contributes one bit to this query: a type has storage,
+/// or a const length is nonzero. Keying by those bits distinguishes
+/// `Un<()>` from `Un<u32>` without expanding recursive declarations.
+type StoredFields = FastMap<(ItemId, Vec<bool>), bool>;
+
+/// At the declaration site an open field counts even at length zero.
+/// Logical and phantom fields are exempt (`layout.repr`).
+fn repr_bytes(sigs: &Sigs, t: Ty, seen: &mut StoredFields) -> bool {
+    if logical_value(sigs, t)
+        || matches!(sigs.interner.global_kind(t), Kind::Adt(id, _) if sigs.adts.get(&id).is_some_and(|a| a.phantom))
+    {
+        return false;
+    }
+    sigs.interner.mentions_parameter(t) || stored_bytes(sigs, t, &[], seen)
+}
+
+fn stored_bytes(sigs: &Sigs, t: Ty, args: &[bool], seen: &mut StoredFields) -> bool {
     let types = &sigs.interner;
     match types.global_kind(t) {
+        Kind::Param(i) => args.get(i as usize).copied().unwrap_or(true),
+        Kind::Numeral(n) => n != 0,
         Kind::Tuple(parts) => types
             .global_list(parts)
             .iter()
-            .any(|&t| repr_bytes(sigs, t, seen)),
+            .any(|&t| stored_bytes(sigs, t, args, seen)),
         Kind::Array(elem, n) => {
-            !matches!(types.global_kind(n), Kind::Numeral(0)) && repr_bytes(sigs, elem, seen)
+            stored_bytes(sigs, n, args, seen) && stored_bytes(sigs, elem, args, seen)
         }
-        Kind::Adt(id, _) => {
+        Kind::Adt(id, actual) => {
             let Some(adt) = sigs.adts.get(&id) else {
                 return true;
             };
             if adt.logical || adt.phantom {
                 return false;
             }
-            // A diamond of empty records should take time proportional
-            // to the declarations it visits. Treat an unfinished entry
-            // conservatively until the recursive-type check rejects it.
-            if let Some(&bytes) = seen.get(&id) {
+            let bits: Vec<_> = types
+                .global_list(actual)
+                .iter()
+                .map(|&t| stored_bytes(sigs, t, args, seen))
+                .collect();
+            let key = (id, bits);
+            if let Some(&bytes) = seen.get(&key) {
                 return bytes;
             }
-            seen.insert(id, true);
+            // Treat unfinished entries conservatively until the finite
+            // type check rejects a recursive declaration.
+            seen.insert(key.clone(), true);
             let bytes = match adt.kind {
                 AdtKind::Enum => true,
                 AdtKind::Struct => adt
                     .fields
                     .iter()
-                    .any(|f| !f.logical && repr_bytes(sigs, f.ty, seen)),
+                    .any(|f| !f.logical && stored_bytes(sigs, f.ty, &key.1, seen)),
                 AdtKind::Union => adt
                     .variants
                     .iter()
                     .flat_map(|v| &v.payload)
-                    .any(|&t| repr_bytes(sigs, t, seen)),
+                    .any(|&t| stored_bytes(sigs, t, &key.1, seen)),
             };
-            seen.insert(id, bytes);
+            seen.insert(key, bytes);
             bytes
         }
         Kind::Never => false,

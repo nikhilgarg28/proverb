@@ -2224,32 +2224,51 @@ def noOperation : List String :=
   ["FieldExpr", "PathExpr", "Lit", "TupleExpr", "ArrayExpr", "RepeatExpr",
    "StructExpr"]
 
-/-- Fields counted by a representation (`layout.repr`). Inspect the
-declaration before substitution, since any type parameter may have bytes.
-An enum always has a tag for this test. A union only has its payloads.
-Memoize empty records too, treating cycles conservatively. -/
-private partial def reprBytes (w : World) (t : Ty) :
-    StateM (Std.HashMap String Bool) Bool := do
-  match t with
-  | .never | .nat | .prop | .proof | .logicInt | .snap _ | .arrow .. => return false
-  | .tuple ts => ts.anyM (reprBytes w)
-  | .array elem len => if len == .number 0 then return false else reprBytes w elem
-  | .assoc k .. => return w.lang.get? "model" != some k
-  | .adt key _ =>
-    if let some b := (← get)[key]? then return b
-    if w.kinds[key]? == some "PermItem" || w.kinds[key]? == some "PropItem" then return false
-    let some a := w.adts[key]? | return true
+private def erasedField (w : World) : Ty → Bool
+  | .nat | .prop | .proof | .logicInt | .snap _ | .arrow .. => true
+  | .assoc k .. => w.lang.get? "model" == some k
+  | .adt key _ => Id.run do
+    if w.kinds[key]? == some "PermItem" || w.kinds[key]? == some "PropItem" then return true
+    let some a := w.adts[key]? | return false
     let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
-    if hasClass w si decl "Phantom" || hasClass w si decl "Logical" then return false
-    modify fun cache => cache.insert key true
+    return hasClass w si decl "Phantom" || hasClass w si decl "Logical"
+  | _ => false
+
+/-- For a closed field only one bit per argument matters: a type has
+storage, or a const length is nonzero. Using those bits as the key also
+bounds recursion through malformed declarations such as S<S<T>>. -/
+private partial def storedBytes (w : World) (args : Array Bool) (t : Ty) :
+    StateM (Std.HashMap (String × List Bool) Bool) Bool := do
+  if erasedField w t then return false
+  match t with
+  | .never => return false
+  | .param i => return args[i]?.getD true
+  | .number n => return n != 0
+  | .tuple ts => ts.anyM (storedBytes w args)
+  | .array elem len =>
+    if ← storedBytes w args len then storedBytes w args elem else return false
+  | .adt key ts =>
+    let some a := w.adts[key]? | return true
+    let bits ← ts.mapM (storedBytes w args)
+    if let some b := (← get)[(key, bits)]? then return b
+    modify fun cache => cache.insert (key, bits) true
+    let field := storedBytes w bits.toArray
     let b ← match a.kind with
-      | "StructItem" => a.fields.anyM fun f =>
-        if f.logical then pure false else reprBytes w f.ty
-      | "UnionItem" => a.variants.anyM fun v => v.2.anyM (reprBytes w)
+      | "StructItem" => a.fields.anyM fun f => if f.logical then pure false else field f.ty
+      | "UnionItem" => a.variants.anyM fun v => v.2.anyM field
       | _ => pure true
-    modify fun cache => cache.insert key b
+    modify fun cache => cache.insert (key, bits) b
     return b
   | _ => return true
+
+/-- An erased field is exempt. Otherwise a parameter in the written
+field type counts even in an array of length zero (layout.repr). -/
+private def reprBytes (w : World) (t : Ty) :
+    StateM (Std.HashMap (String × List Bool) Bool) Bool := do
+  if erasedField w t then return false
+  -- Substitution with no arguments replaces exactly the parameters by .error.
+  if t.subst #[] != t then return true
+  storedBytes w #[] t
 
 mutual
 
@@ -8336,6 +8355,22 @@ partial def logicalArgErrors (w : World) (sc : TyScope) (found : String → Opti
     out := out.push (f.line n)
   return out
 
+/-- Only parts stored by value need their own layout. In particular
+a pointer to the owner does not make a cycle. -/
+private partial def needsLayout (w : World) (owner : String) (busy : List String) (t : Ty) :
+    Bool := Id.run do
+  match t with
+  | .tuple ts => return ts.any (needsLayout w owner busy)
+  | .array ty _ => return needsLayout w owner busy ty
+  | .adt key args =>
+    if key == owner then return true
+    if busy.contains key || erasedField w t then return false
+    let some a := w.adts[key]? | return false
+    let part := fun (ty : Ty) => needsLayout w owner (key :: busy) (ty.subst args.toArray)
+    return a.fields.any (fun f => !f.logical && part f.ty) ||
+      a.variants.any (fun v => v.2.any part)
+  | _ => return false
+
 /-- An alignment may name a constant, which can name another constant.
 Follow the resolved names to layout queries on the declaration itself. -/
 private partial def selfAlignment (w : World) (owner : String) (fi n : Nat)
@@ -8343,9 +8378,8 @@ private partial def selfAlignment (w : World) (owner : String) (fi n : Nat)
   let tf := w.files[fi]!
   let f := tf.src
   let named := fun t => (segments f t).1.back?.bind (tf.names[·]?)
-  let own := fun t => match named t with
-    | some (.item k) => k == owner
-    | _ => false
+  let sc : TyScope := { file := fi, generics := #[], selfTy := none }
+  let own := fun t => needsLayout w owner [] (readTy w sc t)
   if f.kind n == "OffsetExpr" then return (f.nodes n)[0]?.any own
   if f.kind n == "PathExpr" || f.kind n == "PathType" then
     if let some (.item key) := named n then

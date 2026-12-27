@@ -427,3 +427,40 @@ Planned at the owner's request, after RFC 0111 was accepted.
   them again on 32 and 64 bits. All 91 types and 11 errors now agreed
   on each, with one unsupported trait requirement reported separately.
   No expected answer or exclusion changed.
+
+### Claude's review of 4ac74b82 on PR 914
+
+- Reproduced all four source examples in the review. A proof still sees
+  zero for an oversized record. A build that asks for its offset now
+  fails with P0901, including the first field and an oversized part of
+  another record. The driver test built the proof alone and refused
+  all three run-time uses.
+- The model job now enables both independent layout comparisons.
+  Locally, with Lean and Clang enabled, the layout test passed 10,000
+  cases each on x86-64, i686, Armv7 and s390x. These include pointers,
+  both orders of the nullable enum, an explicitly tagged counterpart,
+  empty and logical fields, generic triples and raised alignments from
+  1 to 128. Tags include sparse signed and pointer-sized values and
+  three-way enums.
+- In separate temporary copies of the test, stored a tag for a nullable
+  pointer, kept a proof, gave an empty field bytes, dropped the third
+  field of a triple, flipped a negative tag, narrowed a pointer-sized
+  tag to 16 bits, dropped the third variant, and fixed the alignment
+  at 16. The control passed and each of the eight changes failed.
+- Check a closed field with its actual type and length arguments. A
+  parameter in a field at the declaration still counts even in an array
+  of length zero. The type tests cover transparent records, offsets and
+  tags. No expectation changed.
+- The first comparison of the review programs disagreed on the large
+  array at 32 bits. Signature collection was using the host target for
+  both lengths and discriminants. The new width test failed before the
+  change and passed after it. The alignment cycle test also failed
+  before the change and passed with nested fields, arrays, tuples,
+  aliases and pointer controls. A call outside the supported constant
+  expressions is still unsupported.
+- Rebuilt the Lean reference. All 18 programs compared at each width
+  with 137 types, 21 errors on 32 bits and 18 on 64 bits, no differences.
+  One unrepresented trait requirement was reported separately at each
+  width. Workspace Clippy passed with warnings denied.
+- The driver test for P0300 passed. Its message now identifies the
+  unsupported alignment expression.

@@ -2498,15 +2498,17 @@ impl Env {
     /// The layout of the run-time type `t` (`mach.value`), that of each type
     /// parameter given by `open`; none where a part's is not known.
     fn layout(&self, t: &c::Ty, open: &dyn Fn(&str) -> Option<c::TmTree>) -> Option<c::TmTree> {
-        self.layout_query(t, open, None)
+        c::layout::layout_of(&mut self.layout_declarations(open), t)
     }
 
-    fn layout_query(
-        &self,
-        t: &c::Ty,
-        open: &dyn Fn(&str) -> Option<c::TmTree>,
-        field: Option<&str>,
-    ) -> Option<c::TmTree> {
+    fn offset(&self, t: &c::Ty, field: &str) -> Option<c::layout::FieldOffset> {
+        c::layout::offset_of(&mut self.layout_declarations(&|_| None), t, field)
+    }
+
+    fn layout_declarations<'a>(
+        &'a self,
+        open: &'a dyn Fn(&str) -> Option<c::TmTree>,
+    ) -> impl c::layout::Declarations<'a> {
         struct Declarations<'a> {
             env: &'a Env,
             open: &'a dyn Fn(&str) -> Option<c::TmTree>,
@@ -2547,11 +2549,7 @@ impl Env {
                 }
             }
         }
-        let mut decls = Declarations { env: self, open };
-        match field {
-            Some(f) => c::layout::offset_of(&mut decls, t, f),
-            None => c::layout::layout_of(&mut decls, t),
-        }
+        Declarations { env: self, open }
     }
 
     /// A value of the type exists only in checking.
@@ -7709,8 +7707,27 @@ impl Types<'_> {
         Ok(match lit {
             t::Lit::Offset { record, field } => {
                 let t = self.ty(st, e.node, *record)?;
-                let Some(c::TmTree::Nat { n }) = self.env.layout_query(&t, &|_| None, Some(field))
-                else {
+                let Some(offset) = self.env.offset(&t, field) else {
+                    return unsupported(e.node, "a field offset that depends on a type parameter");
+                };
+                if offset.exceeded {
+                    return Err(Unsupported {
+                        node: e.node,
+                        file: None,
+                        construct: "a field offset".into(),
+                        internal: false,
+                        diagnostic: Some(SourceError {
+                            file: self.d.file,
+                            code: crate::codes::NOT_BUILT.0,
+                            message: SourceMessage::Plain(
+                                "this field offset cannot be built because the record or a part of it exceeds the target's size limit",
+                            ),
+                            help: "Reduce the record or its fields to at most `isize::MAX` bytes."
+                                .into(),
+                        }),
+                    });
+                }
+                let c::TmTree::Nat { n } = offset.value else {
                     return unsupported(e.node, "a field offset that depends on a type parameter");
                 };
                 return self.literal(st, e, &t::Lit::Int(n));

@@ -6272,7 +6272,7 @@ impl Types<'_> {
     pub(super) fn lit_at(&self, node: t::NodeId, ty: t::TyId, l: &t::Lit) -> R<c::TmTree> {
         if let t::Lit::Offset { record, field } = l {
             let t = self.layout_type(node, *record, &RefCell::new(vec![]))?;
-            let Some(c::TmTree::Nat { n }) = self.env.layout_query(&t, &|_| None, Some(field))
+            let Some(c::TmTree::Nat { n }) = self.env.offset(&t, field).map(|offset| offset.value)
             else {
                 return unsupported(node, "a field offset that depends on a type parameter");
             };
