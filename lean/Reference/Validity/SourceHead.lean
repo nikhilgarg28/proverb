@@ -52,7 +52,7 @@ theorem declaration {α : Type} (read : α → Option Pattern) (receiver : α)
 on success, failure or the resulting head. -/
 -- spec: gen.impl.coherence gen.impl.const
 theorem ignored {α : Type} (read : α → Option Pattern) (positions : List (GKind × α × α))
-    (same : ∀ pos ∈ positions, pos.1 = .type → pos.2.1 = pos.2.2) :
+    (same : ∀ pos ∈ positions, pos.1 = .type → read pos.2.1 = read pos.2.2) :
     headArguments .coherence read (positions.map (·.1)) (positions.map (·.2.1)) =
       headArguments .coherence read (positions.map (·.1)) (positions.map (·.2.2)) := by
   induction positions with
@@ -62,7 +62,7 @@ theorem ignored {α : Type} (read : α → Option Pattern) (positions : List (GK
     have rest := ih fun q mem => same q (List.mem_cons_of_mem _ mem)
     cases g with
     | type =>
-      have eq : x = y := same (.type,x,y) List.mem_cons_self rfl
+      have eq : read x = read y := same (.type,x,y) List.mem_cons_self rfl
       simp [headArguments, HeadUse.keeps, rest, eq]
     | const | other | logical => simpa [headArguments, HeadUse.keeps] using rest
 
@@ -102,6 +102,29 @@ theorem nominal_fields (w : World) (name : String) (args : List Ty) (data : Adt)
   rw [headPatternFor, ← arguments]
   simp only [found, Option.bind_some, projection]
   cases headArguments .coherence (headPatternFor w .coherence) (data.generics.toList.map (·.kind)) args <;> simp
+
+/-- If two declarations produce the same ordinary arguments and receiver,
+erased values cannot make the later registered head escape the real
+source checker. The heads may themselves contain type variables. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization gen.impl.const
+theorem reports (w : World) (earlier later : ImplHead) (n : Nat)
+    (current : (later,n) ∈ (implementationHeads w).1.toList.zipIdx)
+    (prior : earlier ∈ (implementationHeads w).1.toList.take n)
+    (traitEq : earlier.traitId = later.traitId)
+    {α : Type} (read : α → Option Pattern) (r s : α) (receiver : read r = read s)
+    (slots : List (GKind × α × α))
+    (same : ∀ pos ∈ slots, pos.1 = .type → read pos.2.1 = read pos.2.2)
+    (left : declarationPatterns read r (slots.map (·.1)) (slots.map (·.2.1)) = some earlier.parts)
+    (right : declarationPatterns read s (slots.map (·.1)) (slots.map (·.2.2)) = some later.parts) :
+    (later.file,later.node) ∈ (coherenceErrors w).1.toList := by
+  unfold declarationPatterns at left right
+  rw [ignored read slots same, receiver] at left
+  have eq := Option.some.inj (left.symm.trans right)
+  apply (HeadUnification.source_reports w _).mpr
+  refine ⟨(later,n), current, ⟨earlier, prior, traitEq, ?_⟩, rfl⟩
+  change HeadInstance.Common earlier.parts later.parts
+  rw [eq]
+  exact ⟨fun _ => .node "" [], fun _ => .node "" [], rfl⟩
 
 -- The executable extractor must apply the mode at every nesting level.
 #guard headPatternFor default .coherence (.ptr (.array .bool .unknown)) ==

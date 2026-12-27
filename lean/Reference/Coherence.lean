@@ -115,9 +115,9 @@ def headPatternFor (w : World) (use : HeadUse) : Ty → Option Pattern
     return .node k (← headArguments use read (adt.generics.toList.map (·.kind)) args.attach)
   | .proof => some (.node "@" [])
   | .arrow a b => do return .node "arrow" [← headPatternFor w use a, ← headPatternFor w use b]
-  | .assoc traitName member [t@(.adt _ _)] => do
-    guard (structuralSource w (.assoc traitName member [t])).isSome
-    return .node "structural-model" [← headPatternFor w use t]
+  | .assoc traitName member [.adt key args] => do
+    guard (structuralSource w (.assoc traitName member [.adt key args])).isSome
+    return .node "structural-model" [← headPatternFor w use (.adt key args)]
   | _ => none
 termination_by t => sizeOf t
 decreasing_by

@@ -1498,7 +1498,7 @@
     ]
   },
   "gen.impl.coherence": {
-    "open": "Discharge coverage of source head extraction across the selected build graph, Core unifier agreement, index erasure, and correctness of bounds, ownership and the remaining admission conditions.",
+    "open": "Cover source head extraction over the selected build graph, projected types, the status and expansion of omitted trait defaults, and agreement with Core beyond the nominal fragment. Prove ownership, applicability, index erasure and the remaining admission conditions.",
     "parts": [
       {
         "quote": "The frontend diagnoses overlap across the selected build graph before bodies are checked, and the core checks it independently even without a use.",
@@ -1519,7 +1519,7 @@
       },
       {
         "quote": "Implementations of one trait may not have overlapping receiver and ordinary trait-argument patterns, ignoring logical indices.",
-        "scope": "Once the trait parameter kinds and syntax arguments are known, the actual frontend declaration extractor consumes exactly one argument per parameter and reads only ordinary type arguments. Its receiver and all ordinary arguments must produce structural patterns in order. Arbitrarily changing const or logical arguments cannot affect the answer. In coherence an array's length cannot select its head; ordinary applicability still reads the length. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth.",
+        "scope": "Once the trait parameter kinds and syntax arguments are known, the actual frontend declaration extractor consumes exactly one argument per parameter and reads only ordinary type arguments. Its receiver and all ordinary arguments must produce structural patterns in order. Arbitrarily changing const or logical arguments cannot affect the answer. In coherence an array's length cannot select its head; ordinary applicability still reads the length. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth. Two extracted declarations with the same trait, receiver pattern and ordinary argument patterns cause the actual source report at the later location even when all their constant and logical arguments differ.",
         "proofs": [
           "SourceHead.arguments",
           "SourceHead.declaration",
@@ -1527,7 +1527,8 @@
           "SourceHead.array",
           "SourceHead.array_pattern",
           "SourceHead.nominal_fields",
-          "SourceHead.argument_map"
+          "SourceHead.argument_map",
+          "SourceHead.reports"
         ]
       }
     ]
@@ -1537,20 +1538,21 @@
     "parts": [
       {
         "quote": "it ignores const arguments, as it ignores logical ones.",
-        "scope": "All parameter positions of the actual trait-argument extractor count for arity. Only ordinary types are read. Renaming, replacing or failing to read an erased value cannot change its result. The array head omits the length when checking coherence. These claims concern overlap and do not validate a head's const uses at its declaration. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth.",
+        "scope": "All parameter positions of the actual trait-argument extractor count for arity. Only ordinary types are read. Renaming, replacing or failing to read an erased value cannot change its result. The array head omits the length when checking coherence. These claims concern overlap and do not validate a head's const uses at its declaration. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth. Two extracted declarations with the same trait, receiver pattern and ordinary argument patterns cause the actual source report at the later location even when all their constant and logical arguments differ.",
         "proofs": [
           "SourceHead.arguments",
           "SourceHead.declaration",
           "SourceHead.ignored",
           "SourceHead.array",
           "SourceHead.array_pattern",
-          "SourceHead.nominal_fields"
+          "SourceHead.nominal_fields",
+          "SourceHead.reports"
         ]
       }
     ]
   },
   "gen.impl.no-specialization": {
-    "open": "Relate all legal source declarations to extracted patterns, characterize the independent Core unifier on Core types, and connect both to concrete evidence selection, including projected and const-generic heads.",
+    "open": "Relate every legal declaration to source extraction, the independent Core unifier and concrete evidence selection. Ordinary, const and logical slots of an explicit trait argument list are covered. Source projections and omitted trailing defaults remain open. The accepted text does not specify the generic-default expansion in `impl Mix for Fast` when `Mix<R = Self>` is declared (consistency audit FE-4).",
     "parts": [
       {
         "quote": "There is no specialization: no implementation overrides another.",
@@ -1590,7 +1592,8 @@
           "HeadUnification.coherent_iff",
           "HeadUnification.first_clash",
           "HeadUnification.query_registry",
-          "HeadUnification.clear"
+          "HeadUnification.clear",
+          "SourceHead.reports"
         ]
       }
     ]

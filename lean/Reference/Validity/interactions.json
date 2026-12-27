@@ -818,6 +818,15 @@
           "gen.impl.coherence"
         ],
         "scope": "For a whole list of trait parameters, replacing every const and logical input at once preserves the result of source coherence extraction, even if their ordinary reader would fail. Ordinary slots and arity are retained."
+      },
+      {
+        "proof": "SourceHead.reports",
+        "rules": [
+          "gen.impl.coherence",
+          "gen.impl.no-specialization",
+          "gen.impl.const"
+        ],
+        "scope": "In the actual source report a later same-trait declaration must conflict if its receiver pattern and ordinary argument patterns agree with an earlier one, at any arity and with arbitrary different constant and logical values. A common instance is constructed even when the heads contain repeated variables."
       }
     ]
   }

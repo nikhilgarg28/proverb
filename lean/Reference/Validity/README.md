@@ -212,7 +212,12 @@ control extraction. Constant and logical arguments occupy slots but cannot
 choose an implementation. An array's count and nominal const arguments
 are likewise erased for overlap. Application still inspects constant
 arguments. The separate declaration-site rule that each constant must be
-an impl parameter appearing once remains open.
+an impl parameter appearing once remains open. For omitted trait arguments,
+the generic-defaults decision records “infer first, then defaults.” A full
+rule for the expansion of defaults in an impl head, such as `impl Mix for
+Fast` with `trait Mix<R = Self>`, is missing. The compiler and Lean both
+contain behavior here. [Frontend audit FE-4](../../../issues/consistency-audit.md)
+records the gap. Head completeness for such declarations is open.
 [CoreOverlap](CoreOverlap.lean) follows the separate Core algorithm through
 the receiver and all ordinary arguments, with the substitution from each
 step passed to the next. For a nominal head, its name and arguments enter
