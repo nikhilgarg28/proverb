@@ -320,6 +320,47 @@ fn $Name(d: &mut Mem<u$F>, s: u$F)
     gives(@(final!(d) === Mem::Set(s)));
 
 #end
+//# two neighbours of $F bits, $B bytes each
+#table pairs L F B R
+''    | 64 | 8 | ''
+32    | 32 | 4 | :32
+#end
+#each pairs
+// `a` and `b` from memory, from two places next to each other, with 0 in the
+// bits above.
+#[instruction("ldp {a$R}, {b$R}, {s}")]
+pub trusted "Arm ARM, LDP"
+fn ldp$L<A: General, B: General>(a: &mut Gpr<A>, b: &mut Gpr<B>, s: u$F, t: u$F)
+    needs(@(unfold!(adjacent(operand!(s), operand!(t), $B))))
+    gives(@(final!(a) === Gpr::Set(s)), @(final!(b) === Gpr::Set(t)));
+
+// `d = s` and `e = t` in memory, in two places next to each other.
+#[instruction("stp {s}, {t}, {d}")]
+pub trusted "Arm ARM, STP"
+fn stp$L(d: &mut Mem<u$F>, e: &mut Mem<u$F>, s: u$F, t: u$F)
+    needs(
+        @(unfold!(adjacent(operand!(d), operand!(e), $B))),
+        @(unfold!(only_register(operand!(s)))),
+        @(unfold!(only_register(operand!(t)))),
+    )
+    gives(@(final!(d) === Mem::Set(s)), @(final!(e) === Mem::Set(t)));
+
+#end
+// `a` and `b` from memory, from two places next to each other, with the highest
+// bit of each in the bits above.
+#[instruction("ldpsw {a}, {b}, {s}")]
+pub trusted "Arm ARM, LDPSW"
+fn ldpsw<A: General, B: General>(a: &mut Gpr<A>, b: &mut Gpr<B>, s: u32, t: u32)
+    needs(@(unfold!(adjacent(operand!(s), operand!(t), 4))))
+    gives(
+        @(matches!(final!(a), Gpr::Set(_))),
+        @(s < 2147483648 ==> final!(a).get() === s),
+        @(2147483648 <= s ==> final!(a).get() === s + 18446744069414584320),
+        @(matches!(final!(b), Gpr::Set(_))),
+        @(t < 2147483648 ==> final!(b).get() === t),
+        @(2147483648 <= t ==> final!(b).get() === t + 18446744069414584320),
+    );
+
 //# from F bits, whose values with highest bit 1 start at Half; the bits of `d`
 //# above are then 1, which adds Ones
 #table extend Name Op Kind F R W Half Ones

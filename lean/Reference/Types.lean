@@ -424,6 +424,11 @@ structure FnSig where
   erase : Bool := false
   /-- `#[instruction("..")]`: one machine instruction (`asm.instr`) -/
   instruction : Bool := false
+  /-- For one that loads or stores two neighbours, as `ldp` and `stp` of
+  aarch64 do: how many of them the constant in an address may count upwards,
+  for each parameter. There is room for 63 in the text, which has the address
+  of the first, so the second is at most 64 away. -/
+  neighbours : List Int := []
   /-- the type of the `impl` block it is in -/
   owner : Option Ty
   traitOwner : Option String := none
@@ -1985,7 +1990,10 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
           else let (m, ty) := modeTy w sc t; (m, ty, [])
         | none => (.val, unit, [])
   let name := (f.child n "Ident").map f.text |>.getD ""
-  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
+  let pair := ["ldp", "ldpsw", "stp"].any fun i => f.attrStarts n s!"instruction(\"{i}{"{"}"
+  let neighbours := if !pair then [] else params.toList.map fun p =>
+    if f.attrHas n s!"{"{"}{p.name}}" then (63 : Int) else 64
+  return { vis := visibility f n, visFile := fi, name, neighbours, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
            logic := f.has n "Logic", erase := f.attrStarts n "attr(Erase",
            instruction := f.attrStarts n "instruction(", owner, traitContext,
            -- Closure lowering can put a where bound on an associated

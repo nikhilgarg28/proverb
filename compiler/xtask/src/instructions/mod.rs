@@ -70,6 +70,24 @@ struct State {
     taken: bool,
 }
 
+impl State {
+    /// What is in memory from byte `at` of an operand there.
+    fn loaded(&self, operand: usize, at: u32) -> u64 {
+        let [low, high] = self.memory[operand].map(u128::from);
+        ((high << 64 | low) >> (8 * at)) as u64
+    }
+
+    /// The same memory, but for the `bits` from byte `at` of an operand, which
+    /// are those of `other`.
+    fn restore(&mut self, other: &State, operand: usize, at: u32, bits: u32) {
+        let mask = (u128::MAX >> (128 - bits)) << (8 * at);
+        for (n, word) in self.memory[operand].iter_mut().enumerate() {
+            let mask = (mask >> (64 * n)) as u64;
+            *word = *word & !mask | other.memory[operand][n] & mask;
+        }
+    }
+}
+
 /// What an instruction reads or writes by a name of its signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -77,6 +95,8 @@ enum Place {
     Flag(usize),
     /// One of the two operands in memory.
     Memory(usize),
+    /// The place so many bytes after the start of one of them.
+    Neighbour(usize, u32),
     Constant(u64),
     /// `[base + index * 4 + 24]`
     Address(usize, usize),
@@ -421,9 +441,13 @@ fn places<'a>(
     // two that are written are never one register
     let mut used: Vec<Place> = i.entries.iter().filter_map(|e| e.fixed).collect();
     let mut memory = 0;
+    // two operands in memory are next to each other
+    let adjacent = i.needs.iter().any(|e| e.text(text).contains("adjacent("));
+    let mut last = None;
     for p in &i.operands {
         let any = |random: &mut Random| random.below(arch.registers.len());
         let place = match p.ty {
+            _ if adjacent && let Some(Place::Memory(m)) = last => Place::Neighbour(m, p.bits / 8),
             "Label" => Place::Label,
             "Address" => Place::Address(any(random), any(random)),
             ty if ty.starts_with("Mem<") => Place::Memory(0),
@@ -441,6 +465,7 @@ fn places<'a>(
         if p.written {
             used.push(place);
         }
+        last = Some(place);
         places.insert(p.name, place);
     }
     if memory > 1 {
@@ -470,6 +495,7 @@ fn operands<'a>(arch: &Arch, places: &BTreeMap<&'a str, Place>) -> BTreeMap<&'a 
         let (name, n) = match *p {
             Place::Register(r) => ("Register", (arch.number)(r)),
             Place::Memory(m) => ("Memory", 64 * (1 + m as u64)),
+            Place::Neighbour(m, at) => ("Memory", 64 * (1 + m as u64) + u64::from(at)),
             Place::Constant(c) => ("Constant", c),
             _ => return None,
         };
@@ -518,7 +544,8 @@ fn scope<'a>(
                 let v = match place {
                     Place::Register(r) => low(s.registers[r]),
                     Place::Flag(f) => Value::Bool(s.flags[f]),
-                    Place::Memory(m) => low(s.memory[m][0]),
+                    Place::Memory(m) => low(s.loaded(m, 0)),
+                    Place::Neighbour(m, at) => low(s.loaded(m, at)),
                     Place::Constant(c) => low(c),
                     Place::Address(base, index) => {
                         let index = s.registers[index].wrapping_mul(4);
@@ -597,6 +624,9 @@ fn line(arch: &Arch, i: &Instruction, places: &BTreeMap<&str, Place>) -> Result<
         out.push_str(&match places[name] {
             Place::Register(r) => (arch.part)(arch.registers[r], bits),
             Place::Memory(m) => (arch.memory)(m, bits),
+            Place::Neighbour(..) => {
+                return Err(format!("the text of `{}` has the address of one", i.name));
+            }
             Place::Constant(c) => (arch.constant)(c, bits),
             Place::Address(base, index) => {
                 (arch.address)(arch.registers[base], arch.registers[index])
@@ -625,10 +655,8 @@ fn undeclared(
         match place {
             Place::Register(r) => expected.registers[r] = before.registers[r],
             Place::Flag(f) => expected.flags[f] = before.flags[f],
-            Place::Memory(m) => {
-                let kept = u64::MAX.checked_shl(bits).unwrap_or(0);
-                expected.memory[m][0] = expected.memory[m][0] & kept | before.memory[m][0] & !kept;
-            }
+            Place::Memory(m) => expected.restore(before, m, 0, bits),
+            Place::Neighbour(m, at) => expected.restore(before, m, at, bits),
             _ => {}
         }
     }

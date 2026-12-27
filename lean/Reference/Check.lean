@@ -67,6 +67,9 @@ structure BSt where
   /-- the place that a memory operand lends is being checked: its indices are
   logical (`asm.mem.right`) -/
   asmPlace : Bool := false
+  /-- how far the address of one of two neighbours may count upwards, for an
+  argument that is one (`FnSig.neighbours`) -/
+  asmNeighbours : Option Int := none
   vars : Array (Option Ty) := #[]
   vkinds : Array VKind := #[]
   /-- numerals of logical code that no arithmetic used: they may be values
@@ -4054,6 +4057,10 @@ partial def addressOf (base : Nat) (steps : List Nat) (holds : Ty) : B Unit := d
   let size : Int ← match ← shallow holds with
     | .int name => pure ((((intBits name).getD 64) / 8 : Nat) : Int)
     | _ => if ← takesAddress holds then pure 8 else return
+  if let some most := (← get).asmNeighbours then
+    if scale.isSome || offset % size != 0 || !within (-64 * size) offset (most * size + 1) then
+      refuse
+    return
   let room := match scale with
     | some k => offset == 0 && (k == 1 || k == size)
     | none => within (-256) offset 256 || (offset % size == 0 && within 0 offset (4096 * size))
@@ -5163,7 +5170,8 @@ partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
 
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/
-partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
+partial def args (n : Nat) (params : Array (Mode × Ty)) (neighbours : List Int := []) :
+    B Unit := do
   let f ← file
   let some a := f.child n "Args" | return
   let given := f.nodes a
@@ -5171,7 +5179,11 @@ partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
   for i in [0:given.size] do
     let g := given[i]!
     match params[i]? with
-    | some (m, t) => paramArg g m t
+    | some (m, t) =>
+      let outside := (← get).asmNeighbours
+      modify fun st => { st with asmNeighbours := neighbours[i]? }
+      paramArg g m t
+      modify fun st => { st with asmNeighbours := outside }
     | none =>
       let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
       let _ ← expr inner (some .unknown)
@@ -5285,7 +5297,7 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
       | some (m, _), some o => #[(m, o.subst vs)] ++ ps
       | _, _ => ps
     else ps
-  args n ps
+  args n ps s.neighbours
   if !s.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
   let t := s.ret.subst vs

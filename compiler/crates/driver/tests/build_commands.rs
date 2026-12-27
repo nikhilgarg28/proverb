@@ -12021,7 +12021,8 @@ fn asm_blocks_for_arm64_are_built_as_c() {
     w.write(
         "main.prvb",
         r#"use foundation::arch::aarch64::{
-    add_lsl, b_ne, cmp, csel_lt, ldr, msub, mul, ror, str, subs, udiv, X0, X1,
+    add, add_lsl, b_ne, cmp, csel_lt, ldp, ldp32, ldpsw, ldr, msub, mul, ror, stp, stp32, str, subs,
+    udiv, X0, X1,
 };
 
 fn power(b: u64, n: u64) -> u64 needs(@(0 < n)) {
@@ -12074,10 +12075,39 @@ fn kept(a: u64) -> u64 {
     }
 }
 
+fn swap(xs: &mut [u32; 2]) {
+    asm aarch64 [x0 = xs.ptr()] {
+        ldp32(&mut x2, &mut x3, x0.mem(&xs[0]), x0.at(4).mem(&xs[1]));
+        stp32(x0.mem(&mut xs[0]), x0.at(4).mem(&mut xs[1]), x3.u32(), x2.u32());
+    }
+}
+
+fn signed_sum(xs: &[u32; 2]) -> u64 {
+    asm aarch64 [x0 = xs.ptr()] {
+        ldpsw(&mut x2, &mut x3, x0.mem(&xs[0]), x0.at(4).mem(&xs[1]));
+        add(&mut x0, x2, x3);
+        x0.get()
+    }
+}
+
+// The two are farther from the start than the text of a pair can say.
+fn through_a_variable(a: u64, b: u64) -> u64 {
+    let mut s: [u64; 80] = [0; 80];
+    asm aarch64 [x0 = a, x1 = b] {
+        stp(&mut s[70], &mut s[71], x0, x1);
+        ldp(&mut x2, &mut x3, s[70], s[71]);
+        add(&mut x0, x2, x3);
+        x0.get()
+    }
+}
+
 fn main() -> u32 {
     let xs: [u64; 2] = [7, 9];
+    let mut ys: [u32; 2] = [4294967295, 3];
+    swap(&mut ys);
     let ok = power(3, 5) == 243 && less(18446744073709551615, 1) == 1 && less(1, 18446744073709551615) == 0
-        && remainder(100, 7) == 2 && mix(16, 2) == 2 && second(&xs) == 9 && kept(77) == 77;
+        && remainder(100, 7) == 2 && mix(16, 2) == 2 && second(&xs) == 9 && kept(77) == 77
+        && ys[0] == 3 && ys[1] == 4294967295 && signed_sum(&ys) == 2 && through_a_variable(5, 6) == 11;
     if ok { 42 } else { 1 }
 }
 "#,
@@ -12092,6 +12122,8 @@ fn main() -> u32 {
         r#""add x0, x0, x1, lsl 3\n" "ror x0, x0, 4\n""#,
         r#""ldr x1, [x0, #8]\n" : "=r"(pv_x1) : "r"(pv_x0) : "cc", "memory""#,
         r#""str x0, [x17]\n" "ldr x19, [x17]\n""#,
+        r#""ldp w2, w3, [x0]\n" "stp w3, w2, [x0]\n""#,
+        r#""stp x0, x1, [x17]\n" "ldp x2, x3, [x17]\n" "add x0, x2, x3\n""#,
     ] {
         assert!(c.contains(line), "{line}");
     }

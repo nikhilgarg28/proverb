@@ -777,6 +777,10 @@ struct Fcx<'c, 'r> {
     /// checking the place that a memory operand lends: its indices are
     /// logical (`asm.mem.right`)
     asm_place: bool,
+    /// checking an argument of an instruction that loads or stores two
+    /// neighbours: how many of them the constant in its address may count
+    /// upwards (`asm_memory::neighbours`)
+    asm_neighbours: Option<i64>,
     /// the types of the parameters written without one of each proof closure
     /// being checked (`logic.prop.forall`)
     hypotheses: Vec<Ty>,
@@ -1170,6 +1174,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             asm_code: false,
             asm_arch: None,
             asm_place: false,
+            asm_neighbours: None,
             hypotheses: Vec::new(),
             logic_literals: Vec::new(),
             open_holes: Vec::new(),
@@ -10145,6 +10150,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let d = self.point(d, f.file, f.name_span, "declared here".to_string());
             self.report(d);
         }
+        let outside = self.asm_neighbours;
         for (pos, (&argument, &(name, mode, formal, span, file))) in
             args.iter().zip(&params).enumerate()
         {
@@ -10167,9 +10173,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }),
                 );
             } else {
+                self.asm_neighbours = asm_memory::neighbours(f, name);
                 self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file));
             }
         }
+        self.asm_neighbours = outside;
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
         self.logical_arguments_from_impls(f, &targs);
         // An ordinary argument can determine another type through an

@@ -534,6 +534,59 @@ fn strb(d: &mut Mem<u8>, s: u8)
     needs(@(unfold!(only_register(operand!(s)))))
     gives(@(final!(d) === Mem::Set(s)));
 
+// `a` and `b` from memory, from two places next to each other, with 0 in the
+// bits above.
+#[instruction("ldp {a}, {b}, {s}")]
+pub trusted "Arm ARM, LDP"
+fn ldp<A: General, B: General>(a: &mut Gpr<A>, b: &mut Gpr<B>, s: u64, t: u64)
+    needs(@(unfold!(adjacent(operand!(s), operand!(t), 8))))
+    gives(@(final!(a) === Gpr::Set(s)), @(final!(b) === Gpr::Set(t)));
+
+// `d = s` and `e = t` in memory, in two places next to each other.
+#[instruction("stp {s}, {t}, {d}")]
+pub trusted "Arm ARM, STP"
+fn stp(d: &mut Mem<u64>, e: &mut Mem<u64>, s: u64, t: u64)
+    needs(
+        @(unfold!(adjacent(operand!(d), operand!(e), 8))),
+        @(unfold!(only_register(operand!(s)))),
+        @(unfold!(only_register(operand!(t)))),
+    )
+    gives(@(final!(d) === Mem::Set(s)), @(final!(e) === Mem::Set(t)));
+
+// `a` and `b` from memory, from two places next to each other, with 0 in the
+// bits above.
+#[instruction("ldp {a:32}, {b:32}, {s}")]
+pub trusted "Arm ARM, LDP"
+fn ldp32<A: General, B: General>(a: &mut Gpr<A>, b: &mut Gpr<B>, s: u32, t: u32)
+    needs(@(unfold!(adjacent(operand!(s), operand!(t), 4))))
+    gives(@(final!(a) === Gpr::Set(s)), @(final!(b) === Gpr::Set(t)));
+
+// `d = s` and `e = t` in memory, in two places next to each other.
+#[instruction("stp {s}, {t}, {d}")]
+pub trusted "Arm ARM, STP"
+fn stp32(d: &mut Mem<u32>, e: &mut Mem<u32>, s: u32, t: u32)
+    needs(
+        @(unfold!(adjacent(operand!(d), operand!(e), 4))),
+        @(unfold!(only_register(operand!(s)))),
+        @(unfold!(only_register(operand!(t)))),
+    )
+    gives(@(final!(d) === Mem::Set(s)), @(final!(e) === Mem::Set(t)));
+
+// `a` and `b` from memory, from two places next to each other, with the highest
+// bit of each in the bits above.
+#[instruction("ldpsw {a}, {b}, {s}")]
+pub trusted "Arm ARM, LDPSW"
+fn ldpsw<A: General, B: General>(a: &mut Gpr<A>, b: &mut Gpr<B>, s: u32, t: u32)
+    needs(@(unfold!(adjacent(operand!(s), operand!(t), 4))))
+    gives(
+        @(matches!(final!(a), Gpr::Set(_))),
+        @(s < 2147483648 ==> final!(a).get() === s),
+        @(2147483648 <= s ==> final!(a).get() === s + 18446744069414584320),
+        @(matches!(final!(b), Gpr::Set(_))),
+        @(t < 2147483648 ==> final!(b).get() === t),
+        @(2147483648 <= t ==> final!(b).get() === t + 18446744069414584320),
+    );
+
 // `d = s`, with the highest bit of `s` in the 64-bit register above it.
 #[instruction("ldrsb {d}, {s}")]
 pub trusted "Arm ARM"

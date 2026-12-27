@@ -3,7 +3,7 @@
 
 use super::{BuiltinOp, Exp, Fcx, Origin, exprs, first_expr};
 use crate::codes;
-use crate::items::{AdtKind, Mode};
+use crate::items::{AdtKind, FnSig, Mode};
 use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 
@@ -15,6 +15,17 @@ pub(crate) fn method<'r>(call: Node<'r>) -> Option<Node<'r>> {
     call.children()
         .skip_while(|c| c.kind() != K::Dot)
         .find(|c| c.kind() == K::Ident)
+}
+
+/// For an instruction that loads or stores two neighbours, as `ldp` and `stp`
+/// of aarch64 do: how many of them the constant in the address `parameter` may
+/// count upwards. The instruction has room for 63 in its text, which has the
+/// address of the first, so the second is at most 64 away.
+pub(super) fn neighbours(f: &FnSig, parameter: &str) -> Option<i64> {
+    let text = f.instruction.as_deref()?;
+    matches!(text.split(' ').next(), Some("ldp" | "ldpsw" | "stp")).then_some(())?;
+    let first = text.contains(&format!("{{{parameter}}}"));
+    Some(if first { 63 } else { 64 })
 }
 
 /// The place `p` of `p.ptr()`.
@@ -602,6 +613,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let at = m.steps.last().map_or(m.base, |(name, _)| *name);
+        if let Some(most) = self.asm_neighbours {
+            if index.is_some() {
+                let message =
+                    "an address of two neighbours has no register to add: `add` makes it first";
+                self.no_room(message.to_owned(), at);
+            } else if offset % size != 0 || !(-64 * size..=most * size).contains(&offset) {
+                self.no_room(
+                    format!("{offset} does not fit in an address of two neighbours"),
+                    at,
+                );
+            }
+            return;
+        }
         let message = if index.is_some() && offset != 0 {
             "an address has a register or a constant to add here, not both".to_owned()
         } else if let Some((_, scale)) = index
