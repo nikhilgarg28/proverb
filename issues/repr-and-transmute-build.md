@@ -321,3 +321,8 @@ Planned at the owner's request, after RFC 0111 was accepted.
   corpus. Examples using the byte traits or conversions wait for those
   milestones. Retiring the old fn-determined package also needs the
   example link in RFC 0003 updated on the design side.
+- Proved the array and slice equations for concatenation, indexing,
+  validity and decoding in `Proverb.Machine.ByteSequences`. An array
+  reader counts elements even at stride zero. The reverse round trip
+  requires exact element reads and does not apply to ignored padding.
+  The external layout oracle test also passed under Cargo.
