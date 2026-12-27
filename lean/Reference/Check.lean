@@ -2,6 +2,7 @@ import Reference.Foreign
 import Reference.Coherence
 import Reference.GenericQueries
 import Reference.Usefulness
+import Reference.Whenever
 
 /-!
 The bodies of functions: what type each expression has, and whether each
@@ -7487,6 +7488,60 @@ def tables (w : World) : Tables := Id.run do
           bounds := w.instances.map (instanceBounds w),
           fixed := w.instances.map (fixedParameters w)}
 
+open Proverb.GenericHead in
+/-- Check heads with ordinary structural patterns. Keep free subjects
+symbolic. Guard implementations are freshened apart from the whole region,
+including every other guard. Only provider parameters may be specialized.
+Class entailment and associated bindings are separate from this head test. -/
+private partial def coveredHeads (w : World) (tb : Tables) (pkg key : String)
+    (head : List Pattern) (guards : List (Nat × String)) : Bool := Id.run do
+  let next := guards.find? fun (slot, _) =>
+    match head[slot]? with
+    | some (.node ..) => true
+    | _ => false
+  if let some (slot, guardKey) := next then
+    let remaining := guards.erase (slot, guardKey)
+    if metByEvery w guardKey then return coveredHeads w tb pkg key head remaining
+    let fresh := head.map (rename 0)
+    for ix in tb.byTrait.getD guardKey #[] do
+      let candidate := w.instances[ix]!
+      let some other := headPattern w candidate.application.receiver | continue
+      match Whenever.intersect fresh[slot]! (rename 1 other) fresh [] [] with
+      | .disjoint => continue
+      | .unsupported => return false
+      | .region region =>
+        if !coveredHeads w tb pkg key region remaining then return false
+    return true
+  for ix in tb.byTrait.getD key #[] do
+    let provider := w.instances[ix]!
+    if w.files[provider.file]!.pkg != pkg then continue
+    let app := provider.application
+    let some pattern := (app.receiver :: app.arguments.toList).mapM (headPattern w) | continue
+    if Whenever.covers head [] pattern [] then return true
+  return false
+
+/-- Lower a resolved clause to the head model. This check runs on unused
+implementations too. The ordinary requirements pass checks each provider. -/
+def conditionalHeads (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.run do
+  let mut out := #[]
+  for (key, _) in tb.traits.toList do
+    let some (fi, decl, sc) := traitScope w key | continue
+    let f := w.files[fi]!.src
+    if (f.child decl "WheneverClause").isNone then continue
+    let some b := ((f.child decl "Bounds").map f.nodes).getD #[] |>.find? (fun n => f.kind n == "Bound") | continue
+    let some anchor := boundApplication w sc (.param 0) b | continue
+    let guards := (clauseBounds w sc decl "WheneverClause").toList.filterMap fun g =>
+      match g.receiver with
+      | .param i => some (i,g.key)
+      | _ => none
+    for ix in tb.byTrait.getD anchor.key #[] do
+      let i := w.instances[ix]!
+      let app := i.application
+      let some head := (app.receiver :: app.arguments.toList).mapM (headPattern w) | continue
+      if !coveredHeads w tb w.files[i.file]!.pkg key head guards then
+        out := out.push (i.file, "P0225", i.node)
+  return out
+
 /-- The form checks of each implementation, as (file, code, node), and the
 traits whose implementations define an associated type against the rule. -/
 def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List String := Id.run do
@@ -8422,7 +8477,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   let tb := Founded.tables w
   let (prepared, founded) := Founded.prepare w tb
   w := prepared
-  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w ++ Growth.check w ++
+  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Founded.conditionalHeads w tb ++ Finite.check w ++ Growth.check w ++
       Recursive.check w (fun fi => !alone && files[fi]!.standard) ++
       Finite.traitValues w (fun fi => !alone && files[fi]!.standard) do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}

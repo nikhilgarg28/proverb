@@ -79,3 +79,75 @@ fn copied_parameter_bounds_are_checked_even_without_an_implementation() {
         Some("copy the anchor"),
     );
 }
+
+#[test]
+fn associated_outputs_refine_the_whole_head() {
+    let base = "trait Src { type Item; } trait Base<Q> {} trait Mark {}
+        trait Extra<Q>: Base<Q> whenever Self: Mark {}
+        struct W<T> { x: T }
+        impl<U, T: Src<Item = U>> Base<U> for W<T> {}
+        impl<T: Src<Item = u32>> Mark for W<T> {}";
+    verify(base, Some("Extra<u32>"));
+    verify(
+        &format!("{base} impl<T: Src<Item = u32>> Extra<u32> for W<T> {{}}"),
+        None,
+    );
+    let conflict = "trait Src { type Item; } trait Base {} trait Mark {}
+        trait Extra: Base whenever Self: Mark {} struct W<T> { x: T }
+        impl<T: Src<Item = bool>> Base for W<T> {}
+        impl<T: Src<Item = u32>> Mark for W<T> {}";
+    verify(conflict, None);
+    verify(
+        &conflict.replace("u32", "bool"),
+        Some("no implementation covers"),
+    );
+}
+
+#[test]
+fn constructed_provider_argument_must_meet_its_class() {
+    let text = "trait Base {} trait Mark {} trait Other {}
+        trait Extra: Base whenever Self: Mark {}
+        struct Bag<U: ?Discard> { x: U } struct Cup<T: ?Discard> { x: T }
+        impl<U: ?Discard> Base for Cup<Bag<Bag<U>>> {}
+        impl<U: ?Discard> Mark for Cup<Bag<Bag<U>>> {}
+        impl<T> Other for Bag<T> {}
+        impl<U: ?Discard> Extra for Cup<Bag<Bag<U>>> where Bag<Bag<U>>: Other {}";
+    verify(text, Some("would also need"));
+    verify(
+        &text.replace("impl<T> Other", "impl<T: ?Discard> Other"),
+        None,
+    );
+}
+
+#[test]
+fn models_match_by_the_source_declaration_and_its_arguments() {
+    let text = "use std::logical::ModelOf; struct G<T> { x: T }
+        trait Base {} trait Mark {} trait Extra: Base whenever Self: Mark {}
+        impl<T> Base for ModelOf<G<T>> {}
+        impl<U> Mark for ModelOf<G<U>> {}
+        impl<V> Extra for ModelOf<G<V>> {}";
+    verify(text, None);
+    verify(
+        &text.replace("impl<V> Extra for ModelOf<G<V>> {}", ""),
+        Some("no implementation covers"),
+    );
+}
+
+#[test]
+#[ignore = "scaling benchmark, run with --ignored --nocapture"]
+fn many_anchors() {
+    use std::fmt::Write;
+    for n in [1_000, 2_000, 4_000] {
+        let mut items = String::new();
+        for i in 0..n {
+            writeln!(&mut items,"struct K{i} {{}} impl Base for K{i} {{}} impl Mark for K{i} {{}} impl Extra for K{i} {{}}").unwrap();
+        }
+        for clause in ["+ Mark", "whenever Self: Mark"] {
+            let text =
+                format!("trait Base {{}} trait Mark {{}} trait Extra: Base {clause} {{}}\n{items}");
+            let start = std::time::Instant::now();
+            verify(&text, None);
+            eprintln!("{n} anchors {clause} {:?}", start.elapsed());
+        }
+    }
+}

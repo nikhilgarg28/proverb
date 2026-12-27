@@ -101,6 +101,35 @@ impl FileAnswer {
     }
 }
 
+/// RFC 0173. Exercise the actual source checkers on the diagonal test
+/// from WheneverTests.lean. There are 18 equal pairs and 306 unequal
+/// ones. Each pair is a different anchor, including types with the
+/// same outer constructor. Only equal pairs intersect the guard.
+fn whenever_heads() -> Case {
+    use std::fmt::Write;
+    let mut text = String::from(
+        "trait Base {} trait Mark {} trait Extra: Base whenever Self: Mark {}\n\
+         struct Pair<A,B> { a: A, b: B } struct At<A> { value: A }\n\
+         impl<T> Mark for Pair<T,T> {}\n",
+    );
+    let mut terms = vec!["bool".to_string(), "u32".to_string()];
+    for i in 0..8 {
+        writeln!(text, "struct X{i} {{}}").unwrap();
+        terms.push(format!("X{i}"));
+        terms.push(format!("At<X{i}>"));
+    }
+    for a in &terms {
+        for b in &terms {
+            writeln!(text, "impl Base for Pair<{a},{b}> {{}}").unwrap();
+        }
+    }
+    Case {
+        pointer_bits: 64,
+        name: "whenever/diagonal".into(),
+        packages: PackageSource::from_example(&text),
+    }
+}
+
 /// The programs compared: the litmus programs, the test cases of the
 /// stages after parsing and the examples of the diagnostic pages, each with
 /// no syntax error, and the standard library alone.
@@ -148,6 +177,7 @@ fn corpus(root: &Path) -> Vec<Case> {
             });
         }
     }
+    cases.push(whenever_heads());
     // the examples of bounds on associated types, each a package of one file
     for path in repo::files(&root.join("litmus-packages/projected-bounds"), "json") {
         let case: serde_json::Value =

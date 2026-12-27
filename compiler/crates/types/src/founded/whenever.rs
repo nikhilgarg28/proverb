@@ -503,10 +503,7 @@ impl Region {
                 (Kind::FnPtr(_, _, x), Kind::FnPtr(_, _, y))
                 | (Kind::Lent(_, x), Kind::Lent(_, y))
                 | (Kind::Entry(_, x), Kind::Entry(_, y))
-                    if x == y =>
-                {
-                    ()
-                }
+                    if x == y => {}
                 (Kind::Associated(..), _) | (_, Kind::Associated(..)) => {
                     // Only structural model heads are injective (RFC 0072).
                     let source = |t| crate::projection::structural_source(sigs, store, t);
