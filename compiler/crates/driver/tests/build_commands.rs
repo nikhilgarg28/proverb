@@ -3795,6 +3795,40 @@ fn trait_methods_require_lexical_access_and_inherent_methods_take_precedence() {
 
 /// The same rule for types that no crate declares.
 #[test]
+fn trait_methods_on_arrays_select_the_element_and_length_through_a_borrow() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+trait One {
+    fn one(&self) -> u32;
+}
+impl One for [u8; 2] {
+    fn one(&self) -> u32 { 21 }
+}
+trait Other {
+    fn one(&self) -> u32;
+}
+impl Other for [u8; 3] {
+    fn one(&self) -> u32 { 3 }
+}
+impl Other for [u32; 2] {
+    fn one(&self) -> u32 { 4 }
+}
+fn read(a: &[u8; 2]) -> u32 { a.one() }
+fn main() -> u32 {
+    let a: [u8; 2] = [0, 1];
+    if a.one() == 21 && read(&a) == 21 { 42 } else { 0 }
+}
+"#,
+    );
+    for backend in backends() {
+        let run = w.run(&["run", "--backend", backend, "main.prvb"]);
+        assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    }
+}
+
+#[test]
 fn trait_methods_of_primitive_types_require_lexical_access() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

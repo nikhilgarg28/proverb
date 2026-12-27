@@ -5568,13 +5568,19 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     | .array .. => some true
     | .slice _ => some false
     | _ => none
+  -- A sequence can implement a trait just as a tuple can. Filter on
+  -- the whole receiver, including its element type and array length.
   if let some array := sequence then
-    if let some candidates := w.sequenceMethods[(array, name)]? then
-      if candidates.size != 1 then
-        report "P0219" ((f.child n "Ident").getD n)
-        unknownArgs n
-        return .error
-      return ← concreteCall n recv rt (candidates[0]!, none) exp
+    let own := w.sequenceMethods.getD (array, name) #[]
+    let candidates ← concreteMembers (← zonk rt) name own #[]
+    if let some i := oneTraitMember w candidates then
+      return ← concreteCall n recv rt (i, none) exp
+    if candidates.size > 1 then
+      report "P0219" ((f.child n "Ident").getD n)
+      unknownArgs n
+      return .error
+    if let some choice := candidates[0]? then
+      return ← concreteCall n recv rt choice exp
   let primitive := match ← shallow rt with
     | .int _ | .bool | .char | .float _ | .tuple _ | .ptr _ => true
     | _ => false

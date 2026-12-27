@@ -12165,7 +12165,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .and_then(|m| m.get(name));
         let receiver = Some(self.mk(kind));
         let mut candidates = methods.cloned().unwrap_or_default();
-        if let Kind::Tuple(_) | Kind::Std(..) = kind {
+        // The method index groups all arrays, and all slices. Select the
+        // implementation by the full receiver (including array length).
+        if let Kind::Tuple(_) | Kind::Std(..) | Kind::Array(..) | Kind::Slice(_) = kind {
             let receiver = self.mk(kind);
             let receiver = self.zonk(receiver);
             let sigs = self.cx.sigs;
