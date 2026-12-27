@@ -108,7 +108,7 @@ The test may be left out only for a function that calls through no pointer and i
 such as those through a pointer or a table, the function has a second entry that tests.
 
 Two variables may share bytes if they are never needed at once. A mistake here would quietly corrupt a value, so the compiler doesn't trust its own layout. Each one is
-checked by a small checker, whose rules are proved in Lean to be enough (`sound` in the model of PR 111). A rule that only looks at calls would be
+checked by a small checker, whose rules are proved in Lean to be enough (`sound` in `lean/Proverb/FiberFrame.lean`). A rule that only looks at calls would be
 wrong:
 
 ```text
