@@ -885,7 +885,7 @@ partial def bound : P Unit := do
   modify fun s => { s with boundArgs := false }
   discard <| close b "Bound"
 
-partial def whereClause : P Unit := do
+partial def predicates (kind : String) : P Unit := do
   let m ← openN
   bump
   repeat
@@ -896,7 +896,9 @@ partial def whereClause : P Unit := do
     discard <| close w "WherePred"
     if !(← eat "Comma") then break
     if !(← atTypeStart) then break
-  discard <| close m "WhereClause"
+  discard <| close m kind
+
+partial def whereClause : P Unit := predicates "WhereClause"
 
 /-- What follows the name of a struct, enum, union or trait, up to its body.
 Whether it read the fields of a tuple struct. -/
@@ -918,6 +920,7 @@ partial def header (indices : Bool) : P Bool := do
     if cls then fail OLD_SPELLING (← tok 0).start
     bump
     bounds
+  if !cls && (← atWord 0 "whenever") then predicates "WheneverClause"
   if ← at_ "Where" then whereClause
   return tuple
 

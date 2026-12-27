@@ -11681,7 +11681,7 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
 /// the first error of each rejected case.
 #[test]
 fn whenever_packages_reach_their_verdicts() {
-    assert_eq!(packages_reach_their_verdicts("whenever", &[]), 54);
+    assert_eq!(packages_reach_their_verdicts("whenever", &[]), 61);
 }
 
 #[test]

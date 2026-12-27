@@ -11,7 +11,7 @@ use crate::{
 };
 use proverb_resolve::{Def, FileId, ItemId, PackageId};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 struct Rule {
     anchor: ItemId,
@@ -203,8 +203,14 @@ fn declaration(
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     let mut public = None;
-    // Even an unchanged anchor may gain a guard implementation in a
-    // different file. Recheck the selected graph on declaration changes.
+    // An edit to a function alone cannot affect declaration coverage.
+    if sigs
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.impls.is_empty() && p.traits.is_empty() && p.adts.is_empty())
+    {
+        return out;
+    }
     for (&id, tr) in &sigs.traits {
         let Some(clause) = reader.node(tr.file, tr.node).child(K::WheneverClause) else {
             continue;
@@ -356,6 +362,7 @@ struct Region {
     independent: Vec<Vec<usize>>,
     conditions: Vec<Goal>,
     equalities: Vec<(Ty, Ty)>,
+    classes: Vec<(Ty, bool, bool)>,
 }
 
 const LIMIT: &str = "the conditions are too large to check for complete coverage";
@@ -388,6 +395,11 @@ impl Region {
     }
 
     fn assume(&mut self, store: &mut Types<'_>, imp: &ImplSig, args: &[Ty]) {
+        for (g, &arg) in imp.generics.iter().zip(args) {
+            if g.kind == GenericKind::Type && (g.copy || !g.maybe_linear) {
+                self.classes.push((arg, g.copy, !g.maybe_linear));
+            }
+        }
         self.conditions
             .extend(imp.bounds.iter().map(|b| at(store, b, args)));
         for e in &imp.equalities {
@@ -398,10 +410,48 @@ impl Region {
         }
     }
 
+    // Two requirements for the same output are equations on the whole
+    // region. Resolving one may give another projection a concrete receiver.
+    fn bindings(&mut self, sigs: &Sigs, store: &mut Types<'_>) -> Result<bool, String> {
+        if self.equalities.is_empty() {
+            return Ok(true);
+        }
+        let solver = Solver::new(sigs, None);
+        for _ in 0..=self.subst.len() {
+            let before = self.subst.clone();
+            let mut outputs = HashMap::new();
+            for i in 0..self.equalities.len() {
+                let (projection, value) = self.equalities[i];
+                let projection = store.subst(projection, &self.subst);
+                let left = solver.resolve(store, projection, 0);
+                let value = store.subst(value, &self.subst);
+                let right = solver.resolve(store, value, 0);
+                let known = if matches!(store.kind(left), Kind::Associated(..))
+                    && crate::projection::structural_source(sigs, store, left).is_none()
+                {
+                    let Some(other) = outputs.insert(left, right) else {
+                        continue;
+                    };
+                    other
+                } else {
+                    left
+                };
+                if !self.intersect(sigs, store, &[known], &[right])? {
+                    return Ok(false);
+                }
+            }
+            if before == self.subst {
+                return Ok(true);
+            }
+        }
+        Err(LIMIT.into())
+    }
+
     // Robinson unification on both headers. Eliminate each variable from
     // the whole substitution, including other guard subjects and bounds.
     fn intersect(
         &mut self,
+        sigs: &Sigs,
         store: &mut Types<'_>,
         left: &[Ty],
         right: &[Ty],
@@ -458,7 +508,25 @@ impl Region {
                     ()
                 }
                 (Kind::Associated(..), _) | (_, Kind::Associated(..)) => {
-                    return Err("cannot determine whether these associated types coincide".into());
+                    // Only structural model heads are injective (RFC 0072).
+                    let source = |t| crate::projection::structural_source(sigs, store, t);
+                    match (source(a), source(b)) {
+                        (Some(x), Some(y)) => {
+                            todo.push((x, y));
+                            continue;
+                        }
+                        (Some(_), None) if !matches!(store.kind(b), Kind::Associated(..)) => {
+                            return Ok(false);
+                        }
+                        (None, Some(_)) if !matches!(store.kind(a), Kind::Associated(..)) => {
+                            return Ok(false);
+                        }
+                        _ => {
+                            return Err(
+                                "cannot determine whether these associated types coincide".into()
+                            );
+                        }
+                    }
                 }
                 _ => return Ok(false),
             }
@@ -496,7 +564,26 @@ fn check_anchors(
     let mut store = Types::new(&sigs.interner);
     let mut invalid = HashSet::new();
     for (interface, is_anchor) in [(id, false), (rule.anchor, true)] {
-        for imp in implementations(sigs, interface) {
+        for &index in sigs.implementations(interface) {
+            let i = index.0 as usize;
+            // The revision pass adds unchanged rows which read an edited
+            // set, including unsuccessful guard and provider lookups.
+            if let Some(p) = &sigs.pending
+                && p.traits.is_empty()
+                && p.adts.is_empty()
+                && p.impls.binary_search(&i).is_err()
+            {
+                continue;
+            }
+            let _row = sigs.report_reads.note(crate::revise::Row::Impl(i));
+            let imp = &sigs.impls[i];
+            if sigs.diags.iter().any(|(file, d)| {
+                *file == imp.file
+                    && d.code == codes::UNFOUNDED_QUERY
+                    && d.primary.span == header(reader, imp.file, imp.node)
+            }) {
+                continue;
+            }
             let result = uniform(sigs, &store, imp).and_then(|()| {
                 if !is_anchor {
                     return Ok(());
@@ -531,10 +618,11 @@ fn check_anchors(
                     invalid.insert(reader.package(imp.file));
                 }
                 let diagnostic = Diagnostic::new(
-                    codes::GENERIC_REQUIREMENT,reason,
-                    header(reader,imp.file,imp.node),
-                    format!("checking the conditions of `{}` here",reader.item(id).name),
-                ).help("cover the entire case in this crate without adding bounds or restricting indices");
+                    codes::GENERIC_REQUIREMENT,
+                    reason,
+                    header(reader, imp.file, imp.node),
+                    format!("checking the conditions of `{}` here", reader.item(id).name),
+                );
                 out.push((imp.file, diagnostic));
             }
         }
@@ -572,6 +660,9 @@ impl Search<'_, '_> {
         let mut todo = vec![(first, rule.guards.clone())];
         let mut budget = BOUND_LIMIT;
         while let Some((mut region, mut guards)) = todo.pop() {
+            if !region.bindings(self.sigs, store)? {
+                continue;
+            }
             let actual = original
                 .iter()
                 .map(|&t| store.subst(t, &region.subst))
@@ -590,12 +681,22 @@ impl Search<'_, '_> {
                     budget = budget.checked_sub(1).ok_or(LIMIT)?;
                     let mut branch = region.clone();
                     let candidate = branch.include(store, imp)?;
-                    if !branch.intersect(store, &[actual[i]], &candidate)? {
+                    if !branch.intersect(self.sigs, store, &[actual[i]], &candidate)? {
                         continue;
                     }
                     uniform(self.sigs, store, imp)?;
                     todo.push((branch, guards.clone()));
                 }
+                continue;
+            }
+            let before = region.subst.clone();
+            if !self.prerequisites(store, &mut region, &mut budget)?
+                || !region.bindings(self.sigs, store)?
+            {
+                continue;
+            }
+            if before != region.subst {
+                todo.push((region, guards));
                 continue;
             }
             let assumed = guards
@@ -606,9 +707,7 @@ impl Search<'_, '_> {
                     arguments: vec![],
                 })
                 .collect::<Vec<_>>();
-            if self.prerequisites(store, &mut region, &mut budget)? {
-                self.provider(store, &region, &actual, assumed)?;
-            }
+            self.provider(store, anchor.file, &region, &actual, assumed)?;
         }
         Ok(())
     }
@@ -659,7 +758,7 @@ impl Search<'_, '_> {
                 } else {
                     let mut probe = region.clone();
                     let candidate = probe.include(store, imp)?;
-                    if probe.intersect(store, &actual, &candidate)? {
+                    if probe.intersect(self.sigs, store, &actual, &candidate)? {
                         uniform(self.sigs, store, imp)?;
                         possible = true;
                     }
@@ -680,9 +779,81 @@ impl Search<'_, '_> {
         Ok(true)
     }
 
+    // Ordinary class rules are conjunctions of requirements on fields.
+    // Test the strongest assignment first to distinguish impossibility,
+    // then relax one parameter at a time to find the necessary conjuncts.
+    // This uses the ordinary rules for Drop, unions, and unused parameters.
+    fn reduce_classes(
+        &self,
+        store: &mut Types<'_>,
+        file: FileId,
+        region: &Region,
+        scope: &mut [Generic],
+        facts: &[Goal],
+    ) -> Result<bool, String> {
+        for &(arg, copy, discard) in &region.classes {
+            let arg = store.subst(arg, &region.subst);
+            let t = Solver::new(self.sigs, None).resolve(store, arg, 0);
+            if let Kind::Param(i) = store.kind(t) {
+                scope[i as usize].copy |= copy;
+                scope[i as usize].maybe_linear &= !discard;
+                continue;
+            }
+            if let Kind::Associated(id, ..) = store.kind(t) {
+                // A symbolic projection can acquire stronger classes at
+                // instantiation. Its lack of a guarantee proves no exclusion.
+                if Some(id) == self.sigs.model_trait
+                    || crate::projection::structural_source(self.sigs, store, t).is_none()
+                {
+                    continue;
+                }
+            }
+            let holds = |params: &[Generic]| {
+                crate::queries::associated_value_classes(
+                    self.reader,
+                    self.sigs,
+                    store,
+                    (file, params, facts),
+                    t,
+                    copy,
+                    discard,
+                )
+                .map(|missing| missing.is_none())
+                .map_err(|_| "cannot determine the class requirements of this region".to_string())
+            };
+            if holds(scope)? {
+                continue;
+            }
+            let mut best = scope.to_vec();
+            let mut vars = super::params(store, scope, &[t]);
+            vars.sort_unstable();
+            vars.dedup();
+            for &i in &vars {
+                best[i].copy = true;
+                best[i].maybe_linear = false;
+            }
+            if !holds(&best)? {
+                if super::names_associated(store, t) {
+                    continue;
+                }
+                return Ok(false);
+            }
+            for i in vars {
+                best[i].copy = false;
+                scope[i].copy |= !holds(&best)?;
+                best[i].copy = true;
+                best[i].maybe_linear = true;
+                scope[i].maybe_linear &= holds(&best)?;
+                best[i].maybe_linear = false;
+            }
+        }
+        Ok(true)
+    }
+
     fn provider(
         &self,
         store: &mut Types<'_>,
+        file: FileId,
         region: &Region,
         actual: &[Ty],
         mut facts: Vec<Goal>,
@@ -709,12 +880,15 @@ impl Search<'_, '_> {
                 param.logical |= g.logical;
             }
         }
+        if !self.reduce_classes(store, file, region, &mut scope, &facts)? {
+            return Ok(());
+        }
         let show = |store: &Types<'_>, t| crate::show_in(self.reader, store, &scope, t);
         let args: Vec<_> = actual[1..].iter().map(|&t| show(store, t)).collect();
         let name = crate::show_bound(self.reader, self.id, &args);
         let needed = format!("{name} for {}", show(store, actual[0]));
         let mut found = false;
-        for imp in implementations(self.sigs, self.id) {
+        for imp in self.candidates(self.id, store.kind(actual[0])) {
             if self.reader.package(imp.file) != self.owner {
                 continue;
             }
@@ -768,7 +942,16 @@ impl Search<'_, '_> {
             }
             for b in &imp.bounds {
                 let goal = at(store, b, &args);
-                if !solver.requirement(self.reader, store, &goal, &|_, _| true) {
+                if !solver.requirement(self.reader, store, &goal, &|store, root| {
+                    crate::queries::implementation_classes(
+                        self.reader,
+                        self.sigs,
+                        store,
+                        (file, &scope, &facts),
+                        root,
+                    )
+                    .is_ok()
+                }) {
                     if solver.endless {
                         return Err(LIMIT.into());
                     }
@@ -792,6 +975,26 @@ impl Search<'_, '_> {
             }
         }
         if !found {
+            for guard in &facts {
+                let Kind::Param(i) = store.kind(guard.receiver) else {
+                    continue;
+                };
+                if !actual[1..].contains(&guard.receiver) || mentions_param(store, actual[0], i) {
+                    continue;
+                }
+                let projected = region
+                    .equalities
+                    .iter()
+                    .any(|&(_, t)| store.subst(t, &region.subst) == guard.receiver);
+                let why = if projected {
+                    "a bound on the projected output does not supply the guard on this parameter"
+                } else {
+                    "the guard parameter does not occur in the receiver"
+                };
+                return Err(format!(
+                    "no implementation covers `{needed}` in this crate: {why}, and a direct bound would fail the occurrence test (P0236)"
+                ));
+            }
             return Err(format!("no implementation covers `{needed}` in this crate"));
         }
         Ok(())
