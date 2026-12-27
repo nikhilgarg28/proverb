@@ -224,9 +224,16 @@ are likewise erased for overlap. Application still inspects constant
 arguments. For each resolved sequence of literals and parameter identities,
 the [declaration proof](ConstHead.lean) shows that the checker accepts
 exactly distinct parameters and retains their identities across the
-receiver and its trait arguments. A fixed array length always fails this
+receiver and its trait arguments. A derivation from the resolved receiver
+and arguments enumerates the actual const slots in order and preserves
+repeated occurrences. A fixed array length always fails this
 check. Two fresh lengths produce the same array coherence pattern. The
 formation of all source const slots and Core agreement remain open.
+The earlier [array chapter](../../../spec/array.md#const-lengths-in-implementation-heads)
+distinguishes fixed array types and discusses overlap with a fixed length.
+For source declarations, [RFC 0138](../../../spec/138-proposed-constants.md#const-parameters)
+explicitly rejects an implementation for a literal length. An ordinary
+function can still take an array of that length.
 
 For omitted trait arguments,
 the generic-defaults decision records “infer first, then defaults.” A full

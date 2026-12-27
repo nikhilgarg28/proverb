@@ -1586,12 +1586,19 @@
     ]
   },
   "gen.impl.const": {
-    "open": "Prove complete extraction of written const occurrences in every head form and formation of every resolved slot from a declared const parameter or a literal. Establish independent Core admission and value-independent member selection. The rule applies to implementation heads. Functions taking a particular length or nominal const argument are allowed.",
+    "open": "Prove formation of every resolved slot from the written source, including correct const-parameter ownership, aliases and constant expressions. Establish independent Core admission and value-independent member selection. An ordinary function taking a concrete array or nominal type is outside the head restriction.",
     "parts": [
       {
         "quote": "In the head of an `impl`, every const argument is a const parameter of the `impl`, and each is written there once.",
-        "scope": "For every sequence of resolved literals and parameter identities, the production declaration scan succeeds exactly for fresh parameters. Every group shares one history across the receiver and all trait arguments. The final state contains precisely the reversed parameter list followed by the initial history. Every file and rejected written component has a source location. An array contributes its element’s occurrences followed by its own length, including for nested arrays.",
+        "scope": "A derivation over the resolved receiver and argument types enumerates every array length and nominal const slot in written order, preserving repetitions through every type constructor. On positions resolved to literals or parameter identities, the production declaration check succeeds exactly for a derivation using fresh parameters throughout. Its final state is the reversed list of identities followed by the initial history. The source stage and its rejection locations are checked. Zero is treated like every other literal.",
         "proofs": [
+          "ConstHead.layer",
+          "ConstHead.sound",
+          "ConstHead.collect",
+          "ConstHead.complete",
+          "ConstHead.occurrences",
+          "ConstHead.root_inputs",
+          "ConstHead.source",
           "ConstHead.scan",
           "ConstHead.parameters",
           "ConstHead.append",
