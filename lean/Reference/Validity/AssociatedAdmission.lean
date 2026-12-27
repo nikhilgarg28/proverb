@@ -1,3 +1,4 @@
+import Reference.Validity.AssociatedClassStage
 import Reference.Validity.CopyDiscard
 
 /-! References to associated members in class lists must name a declaration.
@@ -9,24 +10,23 @@ open Proverb.CoreSpec Proverb.CoreSpec.Kernel
 def Declared (P : Program) : Prop :=
   ∀ t ∈ P.traits, (∀ n ∈ t.copyAssocs, n ∈ t.assocs) ∧ (∀ n ∈ t.maybeLinearAssocs, n ∈ t.assocs)
 
--- spec: gen.assoc.copy gen.assoc.discard
-theorem declarations (P : Program) (ok : P.implsOk = .ok ()) : Declared P := by
+-- spec: gen.assoc.copy gen.assoc.discard types.class.copy core.check.trait
+theorem headers (P : Program) (ok : P.implsOk = .ok ()) : ∀ t ∈ P.traits, AssociatedClassStage.Valid t := by
   unfold Program.implsOk at ok
   obtain ⟨_, traversed, _⟩ := (bind_ok _ _ _).mp ok
   intro t m
-  have yes := visits P.traits _ (fun tr _ h => by
-    cases relaxed : tr.maybeLinearAssocs.all (tr.assocs.contains ·) <;>
-      cases copy : tr.copyAssocs.all (tr.assocs.contains ·)
-    all_goals simp only [relaxed, copy, Bool.false_eq_true, ↓reduceIte] at h
-    all_goals first
-      | solve | cases h
-      | obtain ⟨_, _, fail⟩ := (bind_ok _ _ _).mp h; cases fail) traversed t m
-  cases relaxed : t.maybeLinearAssocs.all (t.assocs.contains ·) <;>
-    cases copy : t.copyAssocs.all (t.assocs.contains ·)
-  all_goals simp only [relaxed, copy, Bool.false_eq_true, ↓reduceIte] at yes
-  all_goals first
-    | solve | cases yes
-    | exact ⟨by simpa using copy, by simpa using relaxed⟩
+  have step := visits P.traits _ (fun tr _ h => by
+    obtain ⟨_, _, rest⟩ := (bind_ok _ _ _).mp h
+    obtain ⟨_, _, fail⟩ := (bind_ok _ _ _).mp rest
+    cases fail) traversed t m
+  obtain ⟨_, marked, _⟩ := (bind_ok _ _ _).mp step
+  exact (AssociatedClassStage.accepts t).mp marked
+
+-- spec: gen.assoc.copy gen.assoc.discard
+theorem declarations (P : Program) (ok : P.implsOk = .ok ()) : Declared P := by
+  intro t m
+  have h := headers P ok t m
+  exact ⟨h.1, h.2.1⟩
 
 -- spec: gen.assoc.copy gen.assoc.discard
 theorem checked_impls (P : Program) (ok : P.checkDefinitions = .ok ()) : P.implsOk = .ok () := by
@@ -130,7 +130,7 @@ theorem outputs (P : Program) (ok : P.implsOk = .ok ()) (i : Impl) (registered :
         simpa [notRelaxed] using discardGuard
 
 
--- spec: gen.assoc.copy gen.assoc.discard
+-- spec: gen.assoc.copy gen.assoc.discard gen.assoc core.check.trait
 theorem program_outputs (P : Program) (ok : P.check = .ok ()) :
     ∃ Q, P.prepareTypes = .ok Q ∧ ∀ i ∈ P.impls,
       ∃ tr, P.traits.find? (·.name == i.trait) = some tr ∧
@@ -149,5 +149,28 @@ theorem compatible (P : Program) (ok : P.check = .ok ()) :
   have known := program P ok
   exact ⟨fun h tr m n copy => (h tr m n copy).2,
     fun no tr m n cp => ⟨(known tr m).1 n cp, no tr m n cp⟩⟩
+
+-- spec: gen.assoc.copy gen.assoc.discard types.class.copy core.check.trait core.ctx.own.cell
+theorem admitted_members (P : Program) (ok : P.check = .ok ()) : CopyDiscard.Associated P := by
+  obtain ⟨Q, _, checked, tr, _⟩ := environment P ok
+  intro t mt n copy
+  rw [← tr] at mt
+  have h := headers Q checked t mt
+  exact ⟨h.1 n copy, h.2.2 n copy⟩
+
+-- spec: types.class.copy core.ctx.own.cell gen.assoc.copy gen.assoc.discard
+theorem copy_classes (P : Program) (ok : P.check = .ok ()) (name : String)
+    (ps : List Kernel.TyParam) (listed : (name, ps) ∈ P.copyParameterLists) (t : Ty) :
+    let Q := {P with scope := ps}
+    isCopy Q t = true → isPlain Q t = true ∧ isDiscardF Q 64 t = true :=
+  CopyDiscard.header P ok name ps listed (admitted_members P ok) t
+
+-- spec: types.class.copy gen.assoc.copy gen.assoc.discard core.check.trait gen.assoc
+theorem conflict_rejects (P : Program) (t : TraitDecl) (mt : t ∈ P.traits) (n : String)
+    (copy : n ∈ t.copyAssocs) (relaxed : n ∈ t.maybeLinearAssocs) :
+    ∃ e, P.check = .error e := by
+  cases result : P.check with
+  | error e => exact ⟨e, rfl⟩
+  | ok _ => exact False.elim ((admitted_members P result t mt n copy).2 relaxed)
 
 end Reference.Validity.AssociatedAdmission

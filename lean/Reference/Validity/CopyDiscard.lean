@@ -13,7 +13,7 @@ def Associated (P : Program) : Prop :=
 
 /-- For a projection that remains abstract after normalization, the two
 class decisions depend on the flags of the very same selected trait. -/
--- spec: types.class.copy core.ctx.own.cell gen.assoc.copy gen.assoc.discard
+-- spec: types.class.copy core.ctx.own.cell gen.assoc.copy gen.assoc.discard core.check.trait
 theorem projection (P : Program) (trait member : String) (args : List Ty)
     (indices : List KTm) (es : List Kernel.Ev) (tr : TraitDecl)
     (found : P.traits.find? (·.name == trait) = some tr)

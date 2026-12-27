@@ -149,4 +149,23 @@ theorem member_lookup (w : World) (owner name : String) :
     · rintro ⟨fi', n', ⟨rfl,rfl⟩, a, ma, kind, ident, cp⟩
       exact ⟨a, ma, ⟨kind, ident⟩, (query w _ a).1.mpr cp⟩
 
+/-- The diagnostic selects exactly the name of the member with the two conflicting written bounds. -/
+-- spec: gen.assoc.copy gen.assoc.discard types.class.copy gen.assoc
+theorem conflict (w : World) (fi m tok : Nat) :
+    let tf := w.files[fi]!
+    associatedClassConflict w fi m = some tok ↔
+      tf.src.kind m = "TypeItem" ∧ (∃ b ∈ Written tf m, Marks tf b "Copy") ∧
+      (∃ b ∈ Written tf m, Relaxes tf b) ∧ tf.src.child m "Ident" = some tok := by
+  dsimp only
+  obtain ⟨cp, ds⟩ := query w fi m
+  have relax : (Queries.associatedClass w fi m).2 = false ↔
+      ∃ b ∈ Written w.files[fi]! m, Relaxes w.files[fi]! b := by
+    rw [← Bool.not_eq_true, ds]
+    simp
+  rw [← cp, ← relax]
+  cases flags : Queries.associatedClass w fi m with
+  | mk c d =>
+    by_cases ty : w.files[fi]!.src.kind m = "TypeItem" <;> cases c <;> cases d <;>
+      simp [associatedClassConflict, flags, ty, guard, failure, Alternative.failure, Option.bind]
+
 end Reference.Validity.AssociatedBounds

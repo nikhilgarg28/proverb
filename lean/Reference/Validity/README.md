@@ -143,19 +143,22 @@ with an empty Core drop slot. [CopyPlain](CopyPlain.lean) uses these
 declaration facts to show that **every** type the checker accepts as Copy
 is plain and passes the whole-local discardability check. The argument
 covers all type forms and does not assume that the classifier found every
-Copy type. [CopyDiscard](CopyDiscard.lean) proves the separate generic
-Discard query at every type form, given compatible associated declarations.
-For a projection that stays abstract, the proof identifies exactly which
-flags that implication needs on its selected trait. Deriving those flags
-from admission and relating derived Drop to source remain open.
-[AssociatedBounds](AssociatedBounds.lean) grounds the source query for both
-flags in the resolved names on an actual member declaration. It also
-characterizes the lookup the source checker uses on an abstract projection.
-[AssociatedAdmission](AssociatedAdmission.lean) proves that Core admission
-checks membership of both marker lists against the original declarations.
-One [combined-marker case](../../../issues/associated-copy-and-relaxed-discard.md)
-prevents the unconditional generic Discard theorem. The source-to-Core
-transfer remains a separate obligation.
+Copy type. [CopyDiscard](CopyDiscard.lean) relates the generic
+Discard decision to Copy at every Core type. In every admitted struct,
+enum or function parameter scope, the implication holds for all types,
+including projections that remain abstract.
+
+[AssociatedBounds](AssociatedBounds.lean) characterizes the source class
+query and the exact member name selected for a conflicting-bound diagnostic.
+[AssociatedClassStage](AssociatedClassStage.lean) proves both verdicts of
+the Core header check and constructs a joint interpretation for every legal
+header. Each member has one generic guarantee, including when its two
+marks appear in either order or when different members carry different
+marks. [AssociatedAdmission](AssociatedAdmission.lean) derives compatibility
+from whole-program admission. It also proves that every implementation in
+that program supplies a type for each associated member and satisfies both
+required class checks in its own scope. The source-to-Core transfer and
+the generic ownership actions remain open. [Declaration fix](https://github.com/nikhilgarg28/proverb/pull/939).
 
 ## Reading a claim
 

@@ -1,8 +1,8 @@
 # Copy and relaxed Discard on the same associated type
 
 - **Kind:** task
-- **Status:** open
-- **Blocks:** an unconditional proof that the generic Discard query accepts every Copy type in every admitted program
+- **Status:** closed
+- **Resolution:** source and Core reject at declaration, and admission supplies the class compatibility used in the generic Discard theorem
 - **Rules:** `gen.assoc`, `types.class.copy`, `gen.assoc.copy`, `gen.assoc.discard`, `core.check.trait`
 
 ## Required behavior
@@ -45,3 +45,12 @@ The owner confirmed rejection at the declaration, matching ordinary type
 parameters. The existing rules already establish this outcome.
 [Associated types](../spec/07-generics.md) and
 [Copy declarations](../spec/02-types.md).
+
+
+### 2026-12-27, implementation and proof
+
+[PR #939](https://github.com/nikhilgarg28/proverb/pull/939) adds the source
+and Core declaration checks. The four-case check now rejects exactly the
+combined marks. The grounding branch proves the two outcomes of the
+actual Core header checker against a joint model and derives class
+compatibility in every admitted program.

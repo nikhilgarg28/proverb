@@ -433,7 +433,9 @@
       "core.check.assign",
       "erase.phantom",
       "gen.assoc.copy",
-      "gen.assoc.discard"
+      "gen.assoc.discard",
+      "gen.assoc",
+      "core.check.trait"
     ],
     "open": "Discharge generic call admission, source-to-Core binding and the remaining forms of structural Copy. Confirm classifier agreement over all well-founded declarations. Resolve the combined-marker decision in issues/associated-copy-and-relaxed-discard.md.",
     "evidence": [
@@ -646,7 +648,38 @@
           "gen.assoc.copy",
           "gen.assoc.discard"
         ],
-        "scope": "In every accepted Core program, all original class-list entries name real associated types. The compatibility premise reduces to disjointness of the two marks. An admitted trait with both marks shows precisely why that premise cannot yet be dropped."
+        "scope": "In every accepted Core program, all original class-list entries name declared associated types. The compatibility premise reduces to disjointness of the two marks."
+      },
+      {
+        "proof": "AssociatedClassStage.model",
+        "rules": [
+          "gen.assoc",
+          "gen.assoc.copy",
+          "gen.assoc.discard",
+          "types.class.copy",
+          "core.check.trait"
+        ],
+        "scope": "The three generic guarantees give a joint model for every member of each legal header, including arbitrarily many distinct or repeated marks. Such a model exists exactly when the two lists of declared names are disjoint."
+      },
+      {
+        "proof": "AssociatedAdmission.copy_classes",
+        "rules": [
+          "types.class.copy",
+          "core.ctx.own.cell",
+          "gen.assoc.copy",
+          "gen.assoc.discard"
+        ],
+        "scope": "For every Core type in each admitted struct, enum or function header scope, a positive Copy verdict implies plain and generic Discard. Whole-program admission now establishes all premises on associated declarations."
+      },
+      {
+        "proof": "AssociatedAdmission.program_outputs",
+        "rules": [
+          "gen.assoc",
+          "gen.assoc.copy",
+          "gen.assoc.discard",
+          "core.check.trait"
+        ],
+        "scope": "An accepted program supplies a single prepared environment where every original implementation provides all its member values and satisfies the Copy and Discard requirements together."
       }
     ]
   }
