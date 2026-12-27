@@ -25,6 +25,19 @@ class Coverage(unittest.TestCase):
         file.write_text(text)
         return path
 
+    def test_current_claim_counts(self):
+        def row(group, **evidence):
+            return dict(provenance=dict(group=group), **evidence)
+
+        index = {
+            'active': row('accepted RFC', parts=[{}, {}]),
+            'old': row('legacy', prior=[{}]),
+            'changed': row('legacy', parts=[{}], stale=True),
+            'future': row('proposal only', parts=[{}]),
+            'replaced': row('historical', parts=[{}]),
+        }
+        self.assertEqual(audit.current_claim_counts(index), (1, 3))
+
     def test_core_label_sites_ignore_comments_and_strings(self):
         source = r'''def err (rule detail : String) : CoreError := { rule, detail }
 -- err "line.comment"

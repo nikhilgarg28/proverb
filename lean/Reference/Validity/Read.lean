@@ -278,4 +278,25 @@ theorem logical (U : CTy Tm LT) :
   rename_i body
   cases body <;> simp
 
+/-- The static rule forbids moving even an existing, whole, sized static.
+The executable checker reports the earliest failed operand requirement. -/
+-- spec: core.check.static core.check.move
+theorem static_move (x : String) :
+    Operands.one K D O S g (.move (.stat x)) = .error
+      (match D.statics x with
+       | none => "core.check.static"
+       | some (T, _) =>
+         if O.copy T then "core.check.move"
+         else if T.unsized then "core.ctx.unsized"
+         else if T.isLogical then "core.check.put"
+         else "core.check.hold") := by
+  rw [move_run, place]
+  cases D.statics x with
+  | none => rfl
+  | some entry =>
+    obtain ⟨T, t⟩ := entry
+    change moveResult K D O S ((⟨.stat x, []⟩, T, .whole t), g) = _
+    simp only [moveResult, canWrite, exclusive, Bool.and_false]
+    cases O.copy T <;> cases T.unsized <;> cases T.isLogical <;> rfl
+
 end Reference.Validity.Read

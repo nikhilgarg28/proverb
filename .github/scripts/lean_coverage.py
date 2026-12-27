@@ -217,6 +217,14 @@ def attach_provenance(index, records):
             "Prior authority and open decisions still need review.")
 
 
+def current_claim_counts(index):
+    """Count each accepted or legacy ID once, including IDs awaiting their first claim."""
+    current = [row for row in index.values()
+               if row['provenance']['group'] in {'accepted RFC', 'legacy'}]
+    started = sum(bool(row.get('parts')) and not row.get('stale') for row in current)
+    return started, len(current)
+
+
 def attach_clauses(index, audit, records, changed):
     """Locate each scoped claim and leave all unmatched prose visible."""
     edges = Counter((key, Path(path).stem + '.' + row['name'])
@@ -495,6 +503,9 @@ def main():
         lines.append(f"Refresh English anchors for {', '.join(stale)}.")
     if args.provenance:
         lines.append(attach_provenance(index, read(args.provenance)))
+        started, total = current_claim_counts(index)
+        lines.append(f"{started} of {total} accepted or legacy rule IDs have a current scoped claim. "
+                     f"{total - started} await their first current claim.")
     if args.runs:
         lines += dashboard(index)
     if args.surrounding:

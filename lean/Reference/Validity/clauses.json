@@ -429,6 +429,13 @@
         ],
         "quote": "G(p) = t T not Copy ---------------------------------------------- move p has value t, and leaves G[p -> _|_]",
         "scope": "For resolved places the actual move is equivalent to OperandOk including write-back, and failures follow the first unmet requirement. The context requires Copy agreement and the write premises. For a local the content becomes moved, access and type stay fixed, other locals are unchanged, and a following move or copy is rejected with its operand label."
+      },
+      {
+        "proofs": [
+          "Read.static_move"
+        ],
+        "quote": "a static are never moved",
+        "scope": "For every static name, table, oracle and state, the actual operand checker rejects a move of that static. The theorem identifies the reported rule for missing names and each earlier operand check."
       }
     ]
   },
@@ -573,10 +580,11 @@
         "proofs": [
           "Access.root",
           "Write.here",
-          "Write.root_error"
+          "Write.root_error",
+          "Read.static_move"
         ],
         "quote": "It is never the operand of `move`, the target of `:=`, opened, passed or held by `&mut`, the place of a `take` or `put`, or ended.",
-        "scope": "A static root has no exclusive access. The direct write stage cannot update one and reports core.check.static. Some callers reject such uses earlier at the access test."
+        "scope": "A static root has no exclusive access. The direct write stage cannot update one and reports core.check.static. Some callers reject such uses earlier at the access test. The move operand always rejects a static, including a whole, sized static whose type permits an ordinary local move."
       },
       {
         "proofs": [
