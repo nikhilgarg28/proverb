@@ -139,7 +139,7 @@ private theorem length_bound (left : List String) (x : String) (mem : x ∈ left
   | cons n ns ih =>
     rcases List.mem_cons.mp mem with rfl | later
     · exact Nat.le_max_left ..
-    · exact (ih later).trans (Nat.le_max_right ..)
+    · exact Nat.le_trans (ih later) (Nat.le_max_right ..)
 
 /-- Every transformed right-hand name differs from every left-hand name,
 including arbitrary Core names that already contain apostrophes. -/
