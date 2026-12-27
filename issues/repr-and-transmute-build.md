@@ -1255,3 +1255,12 @@ facts supplied in either direction. These test comparison only, before
 the call obligations and the backend tests. The Lean exporter, runner,
 erasure and library comparison executable built. The prelude, printer
 and round trip agreed, and workspace Clippy passed with warnings denied.
+
+### Parsing generated declarations and resolving a single name
+
+Store the token cursor at an open event so a close finds the final
+token directly. Resolve a bare name without setting up a walk through
+modules. The diagnostic for a module used as a value is shared. The
+20-copy Callgrind run took 9,215,881,470 instructions, down from
+9,367,236,652 and still 11.3% above the base. The resolver unit tests
+and all tests in the syntax and formatter crates passed.

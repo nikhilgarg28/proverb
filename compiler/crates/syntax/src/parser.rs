@@ -537,7 +537,7 @@ impl<'a> P<'a> {
     /// Turn what was recorded into a tree.
     pub(crate) fn finish(mut self) -> (Tree, Vec<Diagnostic>) {
         let mut elems: Vec<Elem> = Vec::with_capacity(self.events.len());
-        let mut stack: Vec<usize> = Vec::new();
+        let mut stack = Vec::new();
         // Forward parents occur only on wrapped nodes. Reuse their scratch
         // space instead of allocating a one-element vector for every node.
         let mut parents = Vec::new();
@@ -562,7 +562,7 @@ impl<'a> P<'a> {
                         }
                     }
                     for kind in parents.iter().rev().copied().chain([kind]) {
-                        stack.push(elems.len());
+                        stack.push((elems.len(), tok));
                         let start = start_of(tok, self.toks);
                         elems.push(Elem {
                             kind,
@@ -573,18 +573,14 @@ impl<'a> P<'a> {
                     }
                 }
                 Event::Close => {
-                    let node = stack.pop().expect("a close has an open");
+                    let (node, first) = stack.pop().expect("a close has an open");
                     let end = elems.len();
-                    // a node spans its tokens; one with none is empty
-                    if end > node + 1 {
+                    // The last consumed token ends this node, even if it
+                    // has empty children located at the following token.
+                    if tok > first {
+                        elems[node].end = self.toks[tok - 1].end;
+                    } else if end > node + 1 {
                         elems[node].end = elems[end - 1].end.max(elems[node].start);
-                        let last_token = elems[node + 1..end]
-                            .iter()
-                            .rev()
-                            .find(|e| e.kind.is_token());
-                        if let Some(t) = last_token {
-                            elems[node].end = t.end;
-                        }
                     }
                     elems[node].next = end as u32;
                 }

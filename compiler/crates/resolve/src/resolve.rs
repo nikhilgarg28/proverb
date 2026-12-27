@@ -1613,6 +1613,7 @@ impl<'w> R<'w> {
         self.select_name(name, lookup)
     }
 
+    #[inline]
     fn select_name(&mut self, name: Node<'w>, lookup: Lookup) -> Option<Def> {
         match lookup {
             Lookup::Missing => None,
@@ -2111,20 +2112,36 @@ impl<'w> R<'w> {
             self.used(*name, def);
         }
         if let Def::Module(m) = def {
-            let last = *names.last().expect("a path has a name");
-            self.error(
-                Diagnostic::new(
-                    codes::NOT_A_VALUE,
-                    format!("`{}` is a module", self.text(last)),
-                    last.span(),
-                    "a module, where a value or a type is needed",
-                )
-                .help(format!(
-                    "name something the module declares: `{}::Name`",
-                    self.text(last)
-                ))
-                .note(format!("it is the module `{}`", self.w.module(m).shown())),
-            );
+            self.module_as_value(*names.last().expect("a path has a name"), m);
+        }
+        def
+    }
+
+    #[cold]
+    fn module_as_value(&mut self, last: Node<'w>, m: ModuleId) {
+        self.error(
+            Diagnostic::new(
+                codes::NOT_A_VALUE,
+                format!("`{}` is a module", self.text(last)),
+                last.span(),
+                "a module, where a value or a type is needed",
+            )
+            .help(format!(
+                "name something the module declares: `{}::Name`",
+                self.text(last)
+            ))
+            .note(format!("it is the module `{}`", self.w.module(m).shown())),
+        );
+    }
+
+    // A bare name has no qualifier to look up in a different namespace.
+    // Keep that common case out of the multi-segment path walk.
+    fn bare_name(&mut self, name: Node<'w>) -> Def {
+        let def = self.lookup(name);
+        self.used(name, def);
+        self.check_exposed(name, def);
+        if let Def::Module(m) = def {
+            self.module_as_value(name, m);
         }
         def
     }
@@ -3370,7 +3387,7 @@ impl<'w> R<'w> {
             && let Some(name) = segment.only_child()
             && is_name(name.kind())
         {
-            return self.path(&[name], false);
+            return self.bare_name(name);
         }
         let mut segments = n
             .children()
