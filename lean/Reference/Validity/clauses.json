@@ -114,6 +114,18 @@
       }
     ]
   },
+  "core.any.held": {
+    "open": "Prove the home and transfer restrictions, the classification of the body, Discard and linearity, snapshot interpretation and all logical-context effects.",
+    "parts": [
+      {
+        "proofs": [
+          "Read.logical"
+        ],
+        "quote": "A value of a logical trait value type is always a logical variable of `L` handled as a permission is",
+        "scope": "The actual prohibition used for move classifies logical types and trait values with a logical body together."
+      }
+    ]
+  },
   "core.any.open": {
     "open": "Validate binders, scope, recorded access, closing, control flow and the prohibitions during open. The write relation alone confers no authority to mutate.",
     "parts": [
@@ -125,6 +137,14 @@
         ],
         "quote": "The open place `p` has one component, the payload place `p@any`",
         "scope": "On previously opened contents, replacement through the payload recurses on that one component and preserves the recorded access and original term. Includes failure at an incompatible step."
+      },
+      {
+        "proofs": [
+          "Access.shared",
+          "Access.read_only"
+        ],
+        "quote": "With read access `p@any` is only read",
+        "scope": "Through any chain of open fields and trait payloads a step through a shared payload makes canWrite false. The structural test is equivalent to the existence of such a step."
       }
     ]
   },
@@ -199,21 +219,67 @@
         ],
         "quote": "Afterwards the content of `r` is its old content with the part replaced by the fresh variable `v`",
         "scope": "Given the replacement term, the actual checker computes exactly Replace, WritesHere, Writes and WritesAll, including updates through open fields and payloads. Characterizes the first obstruction and its rule label after any valid prefix. The judgment uses the same symbolic withPath constructor and state update operations."
+      },
+      {
+        "proofs": [
+          "Symbolic.logic_here",
+          "Symbolic.logic",
+          "Symbolic.all_logic"
+        ],
+        "quote": "Facts stated before the call keep their meaning",
+        "scope": "The writes alone leave the logical context unchanged, including writes through an arm's payload and sequences of updates. Proving the relation to the enclosing call and the meaning of terms remains open."
       }
     ]
   },
   "core.check.case": {
-    "open": "Connect knowledge and invalidation to each arm, including move behavior, the may-meet predicate and updates of overlapping indices. The current proofs take payloadUnder and forget as state operations.",
+    "open": "Establish case entry, binding and scrutinee mode. Show how nested arms order payload entries and prove that all reachable stores preserve precisely the usable facts through writes.",
     "parts": [
       {
         "proofs": [
           "Write.payload",
           "Write.one",
           "Write.one_error",
-          "Write.first_error"
+          "Write.first_error",
+          "Retention.under_iff",
+          "Retention.selected",
+          "Retention.absent",
+          "Symbolic.no_payload",
+          "Symbolic.logic"
         ],
         "quote": "G[p@Vi -> ti.payload]",
-        "scope": "Given separated enum and union tables, payload lookup agrees with the declarative alternatives. When a write is under a recorded arm payload, the real checker first installs the arm value and then updates the place. A failure at either step has its own cause, also within a write sequence."
+        "scope": "Given separated enum and union tables, payload lookup agrees with the declarative alternatives. When a write is under a recorded arm payload, the real checker first installs the arm value and then updates the place. A failure at either step has its own cause, also within a write sequence. The first entry whose payload path is a prefix is selected exactly, with no such entry at a root. This preserves the logical context. Justifying the order for nested cases remains open."
+      },
+      {
+        "proofs": [
+          "Retention.indexed",
+          "Retention.reach",
+          "Retention.affects",
+          "Retention.known",
+          "Retention.payload",
+          "Retention.write"
+        ],
+        "quote": "Two paths may meet where they take equal steps up to a step that is an element or range step in both, whatever the two index terms are, since two indices not proved apart may name one position.",
+        "scope": "The directed path test accepts prefixes and pairs with any two index steps after an equal prefix. On a direct write the known variants and payload terms each retain exactly the facts outside this relation. A write through a recorded payload accounts for the arm update too."
+      }
+    ]
+  },
+  "core.check.copy": {
+    "open": "Derive Copy membership from declarations, establish availability through projections and show that all source copies reach these clauses with a valid store.",
+    "parts": [
+      {
+        "proofs": [
+          "Read.kernelContext",
+          "Read.copy_run",
+          "Read.copy_ok",
+          "Read.copy_accepts",
+          "Read.copy_fault",
+          "Read.copy_errors",
+          "Read.single",
+          "Symbolic.cannot_reuse",
+          "Symbolic.reuse_labels"
+        ],
+        "quote": "G(p) = t T is Copy ---------------------------------------------- copy p has value t, and leaves G unchanged",
+        "scope": "Conditional on resolution and Copy agreement, the real copy branch is equivalent to OperandOk, including the exact value and unchanged store and generator. Its rejection rule is determined by prior resolution, wholeness, Copy, sizedness and read access. Discharged for all local and static roots, including a previously moved local."
       }
     ]
   },
@@ -246,7 +312,7 @@
     ]
   },
   "core.check.hold": {
-    "open": "Verify hold construction, name binding, mode selection, index freezing, changes through aliases and release. Establish the shared-open restriction directly from the nesting and access rules.",
+    "open": "Verify hold construction, name binding, mode selection, index freezing, changes through aliases and release. Show how open establishes the recorded access.",
     "parts": [
       {
         "proofs": [
@@ -254,10 +320,18 @@
           "Access.yielded",
           "Access.root",
           "Access.read",
-          "Access.write"
+          "Access.write",
+          "Read.copy_run",
+          "Read.move_run",
+          "Read.copy_ok",
+          "Read.move_ok",
+          "Read.copy_fault",
+          "Read.move_fault",
+          "Access.shared",
+          "Access.read_only"
         ],
         "quote": "While it is in force, a place that overlaps `p` is not used except through `x` if `M` is `&mut`, and is only read (copied, passed or held by `&`, branched on by `case &`) if `M` is `&`.",
-        "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn."
+        "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn. The actual operand branch requires read access on copy and write access on move, including the respective failure labels. Traversal through a payload opened for sharing rules out mutation even when nested."
       }
     ]
   },
@@ -304,10 +378,11 @@
           "Constant.agrees",
           "Literal.annotation",
           "Literal.fits",
-          "Operands.constants"
+          "Operands.constants",
+          "Read.single"
         ],
         "quote": "An integer constant carries a supported resolved integer type and a value in that type's representable range.",
-        "scope": "For every integer spelling on 32- and 64-bit targets the expected annotation is supported. The operand check on resolved constants has exactly the declarative successes with unchanged state and generator. Absence of a permitted result implies rejection, with core.check.literal on bad integer payloads. The range premise for signed zero width is excluded by resolution."
+        "scope": "For every integer spelling on 32- and 64-bit targets the expected annotation is supported. The operand check on resolved constants has exactly the declarative successes with unchanged state and generator. Absence of a permitted result implies rejection, with core.check.literal on bad integer payloads. The range premise for signed zero width is excluded by resolution. Resolved constants compose with copies and moves via the same local premise for the actual list checker."
       },
       {
         "proofs": [
@@ -327,7 +402,7 @@
     ]
   },
   "core.check.move": {
-    "open": "Derive the operand decision including contents, Copy, size, permission and access checks and establish each excluded projection from valid state invariants.",
+    "open": "Prove the Copy classification, cover all projections, and establish the exclusions and initialized-content invariant for every reachable store.",
     "parts": [
       {
         "proofs": [
@@ -335,6 +410,25 @@
         ],
         "quote": "Moving a field of a whole struct place requires `unpack` first.",
         "scope": "At the replacement boundary a nonempty path cannot replace a part of a whole value with moved-out content. The obstruction is labeled core.check.move."
+      },
+      {
+        "proofs": [
+          "Read.kernelContext",
+          "Read.move_run",
+          "Read.move_ok",
+          "Read.move_accepts",
+          "Read.move_fault",
+          "Read.move_errors",
+          "Read.single",
+          "Symbolic.update",
+          "Symbolic.no_payload",
+          "Symbolic.root_effect",
+          "Symbolic.moved",
+          "Symbolic.cannot_reuse",
+          "Symbolic.reuse_labels"
+        ],
+        "quote": "G(p) = t T not Copy ---------------------------------------------- move p has value t, and leaves G[p -> _|_]",
+        "scope": "For resolved places the actual move is equivalent to OperandOk including write-back, and failures follow the first unmet requirement. The context requires Copy agreement and the write premises. For a local the content becomes moved, access and type stay fixed, other locals are unchanged, and a following move or copy is rejected with its operand label."
       }
     ]
   },
@@ -457,6 +551,21 @@
       }
     ]
   },
+  "core.check.put": {
+    "open": "Prove the semantics of put and its logical transfer, the ban on assignment, pack-time field checks and agreement with the source permission classification.",
+    "parts": [
+      {
+        "proofs": [
+          "Read.logical",
+          "Read.move_run",
+          "Read.move_ok",
+          "Read.move_fault"
+        ],
+        "quote": "A place whose type is a permission type is never the operand of `move`",
+        "scope": "The move branch rejects all logical places, including logical trait values, after the wholeness, class and size checks. Its exact failure label then is core.check.put."
+      }
+    ]
+  },
   "core.check.static": {
     "open": "Prove initializer typing, copy and shared uses, accessor paths, permission exclusion and all forbidden uses at their call sites.",
     "parts": [
@@ -468,6 +577,13 @@
         ],
         "quote": "It is never the operand of `move`, the target of `:=`, opened, passed or held by `&mut`, the place of a `take` or `put`, or ended.",
         "scope": "A static root has no exclusive access. The direct write stage cannot update one and reports core.check.static. Some callers reject such uses earlier at the access test."
+      },
+      {
+        "proofs": [
+          "Place.staticName"
+        ],
+        "quote": "`static X` is a place of the static's type whose content is the term of its initializer.",
+        "scope": "Static resolution returns the declared type and whole term from the static table with the generator preserved. An absent declaration gives core.check.static. Relating that table to initialization remains open."
       }
     ]
   },
@@ -477,15 +593,39 @@
       {
         "proofs": [
           "Write.here",
-          "Write.root_error"
+          "Write.root_error",
+          "Place.localName",
+          "Symbolic.update",
+          "Symbolic.root_effect"
         ],
         "quote": "`G` | Locals and held names to a type and a *content*",
-        "scope": "Direct writes require a local entry and use its type and content. A missing root gives core.ctx. Store lookup, update and forgetting are shared with the judgment."
+        "scope": "Direct writes require a local entry and use its type and content. A missing root gives core.ctx. Store lookup, update and forgetting are shared with the judgment. The real place checker resolves an existing local to its type and content exactly, without a generator change, or reports core.ctx. Updating a root replaces only that local's content in the lookup map."
+      }
+    ]
+  },
+  "core.ctx.read": {
+    "open": "Relate surface snapshot reads to these terms and prove old facts retain their interpretations under every enclosing step and binder, including calls.",
+    "parts": [
+      {
+        "proofs": [
+          "Symbolic.moved"
+        ],
+        "quote": "the content term of `x` in `G`",
+        "scope": "A successful move of a local yields its prior whole content and leaves that local empty. Its other bindings and the logical context remain unchanged."
+      },
+      {
+        "proofs": [
+          "Symbolic.logic_here",
+          "Symbolic.logic",
+          "Symbolic.all_logic"
+        ],
+        "quote": "it is unaffected by later writes.",
+        "scope": "The logical context is exactly preserved by direct symbolic writes, writes through recorded payloads and the full sequence of writes."
       }
     ]
   },
   "core.ctx.unsized": {
-    "open": "Verify the place and declaration restrictions, move, copy, held parameters, length stability and string projection.",
+    "open": "Verify unsized declaration and argument restrictions, held parameters, length stability, string projection and reachability of the covered operand cases.",
     "parts": [
       {
         "proofs": [
@@ -494,10 +634,17 @@
           "Constant.sized",
           "Constant.accepts",
           "Constant.errors",
-          "Operands.constants"
+          "Operands.constants",
+          "Read.unsized",
+          "Read.copy_run",
+          "Read.move_run",
+          "Read.copy_ok",
+          "Read.move_ok",
+          "Read.copy_fault",
+          "Read.move_fault"
         ],
         "quote": "A place of type `[T]` or `str` is never declared by `var`, is never the operand of `move` or `copy`, the target of `:=`, a field, or an argument by value.",
-        "scope": "At the constant operand boundary, a string accepted by the shared payload helper is rejected as unsized. All declaratively valid constant operands are sized. This covers no place projections or call dispatch."
+        "scope": "At the constant operand boundary, a string accepted by the shared payload helper is rejected as unsized. All declaratively valid constant operands are sized. This covers no place projections or call dispatch. The unsized predicate selects exactly slices and strings. Once the preceding whole-content and class checks succeed, both real operand branches reject those types with core.ctx.unsized."
       }
     ]
   },
@@ -630,7 +777,7 @@
     ]
   },
   "core.syntax.places": {
-    "open": "Verify place projections, copies, moves, function addresses, arguments and the enclosing statement checker.",
+    "open": "Discharge the resolution premise for projections. Verify function addresses, const parameters, arguments and the enclosing statement checker.",
     "parts": [
       {
         "proofs": [
@@ -639,10 +786,16 @@
           "Constant.accepts",
           "Constant.declarative",
           "Constant.agrees",
-          "Operands.constants"
+          "Operands.constants",
+          "Read.copy_accepts",
+          "Read.copy_errors",
+          "Read.move_accepts",
+          "Read.move_errors",
+          "Read.single",
+          "Symbolic.reuse_labels"
         ],
         "quote": "o ::= copy p | move p | c operands; c a constant",
-        "scope": "For every resolved constant the real operand checker agrees with OperandOk on the type, content and final state and preserves the generator. This also supplies the single-operand premise of the list traversal."
+        "scope": "For every resolved constant the real operand checker agrees with OperandOk on the type, content and final state and preserves the generator. This also supplies the single-operand premise of the list traversal. The same traversal covers arbitrary mixed lists with local and static copies and moves, preserving the generator across state changes. A second use of a just-moved local fails with the operand's label."
       },
       {
         "proofs": [
@@ -650,6 +803,22 @@
         ],
         "quote": "p.f a field or tuple component",
         "scope": "A write through an opened component requires a field with that name. A missing field is diagnosed at the first obstructed step."
+      },
+      {
+        "proofs": [
+          "Place.localName",
+          "Place.staticName",
+          "Place.root"
+        ],
+        "quote": "p ::= x a local, or a name bound by `hold` | static X a static",
+        "scope": "The executable resolver agrees with PlaceOk on roots, including missing declarations. This takes the current local and static tables as given."
+      },
+      {
+        "proofs": [
+          "Retention.under_iff"
+        ],
+        "quote": "p@V the payload of variant V (valid where the variant is known)",
+        "scope": "The resolved path prefix test recognizes exactly extensions of the recorded root and path by that payload step and any suffix."
       }
     ]
   },

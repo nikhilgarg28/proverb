@@ -48,10 +48,12 @@ structure RPlace (Tm : Type) where
 def RPlace.push (p : RPlace Tm) (j : RProj Tm) : RPlace Tm := { p with path := p.path ++ [j] }
 
 /-- `a` is `b` or a place that `b` is a part of. -/
+-- spec: core.check.case
 def RPlace.prefixOf [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
   a.root = b.root && a.path.isPrefixOf b.path
 
 /-- An element or range step, whose index may name any position. -/
+-- spec: core.check.case
 def RProj.indexed : RProj Tm → Bool
   | .elem _ | .range _ _ => true
   | _ => false
@@ -60,6 +62,7 @@ def RProj.indexed : RProj Tm → Bool
 equal steps, until both take an index step, after which they may meet
 whatever their index terms (two indices are one at run time unless proved
 apart). -/
+-- spec: core.check.case
 def mayLead [DecidableEq Tm] : List (RProj Tm) → List (RProj Tm) → Bool
   | [], _ => true
   | _ :: _, [] => false
@@ -67,6 +70,7 @@ def mayLead [DecidableEq Tm] : List (RProj Tm) → List (RProj Tm) → Bool
 
 /-- `a` may be `b` or a place that `b` is a part of, at whichever positions
 their indices name. -/
+-- spec: core.check.case
 def RPlace.mayLead [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
   a.root = b.root && Proverb.CoreSpec.mayLead a.path b.path
 
@@ -402,10 +406,12 @@ def Bound.subst (b : Bound Tm LT) (types : List (String × CTy Tm LT)) : Bound T
            bindings := b.bindings.map fun (n, t) => (n, t.subst types id id) }
 
 /-- `core.ctx.unsized`. -/
+-- spec: core.ctx.unsized
 def CTy.unsized : CTy Tm LT → Bool
   | .slice _ | .str => true
   | _ => false
 
+-- spec: core.check.put core.any.held
 def CTy.isLogical : CTy Tm LT → Bool
   | .logical .. => true
   -- a logical trait value type (`core.any.held`)
@@ -700,6 +706,7 @@ inductive Content (Tm LT : Type) where
 
 /-- The path goes into the payload of a trait value place opened with read
 access, which `p@any` keeps (`core.any.open`): nothing there is changed. -/
+-- spec: core.any.open core.check.hold
 def Content.sharedOpenOn : Content Tm LT → List (RProj Tm) → Bool
   | .opened fs _, .field f :: π =>
     match fs.lookup f with
@@ -917,8 +924,10 @@ abbrev Joins (Tm LT : Type) := List (String × JoinSig Tm LT)
 
 namespace State
 
+-- spec: core.ctx core.ctx.read
 def lookup (S : State Tm LT) (x : String) : Option (Local Tm LT) := S.locals.lookup x
 
+-- spec: core.ctx core.check.move core.check.call.part
 def setContent (S : State Tm LT) (x : String) (c : Content Tm LT) : State Tm LT :=
   { S with locals := S.locals.map fun e => if e.1 = x then (e.1, { e.2 with content := c }) else e }
 
@@ -986,6 +995,7 @@ def close (S : State Tm LT) (xs : List String) : State Tm LT :=
 
 /-- The variant facts that survive a change of the place `p`: those about
 places `p` is no part of at any positions its indices may name. -/
+-- spec: core.check.case
 def forget [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) : State Tm LT :=
   { S with
     known := S.known.filter fun e => !p.mayLead e.1
@@ -1268,6 +1278,7 @@ mutual
 (`core.syntax.places`, `core.check.element`, `core.check.static`,
 `core.check.select`). A field of a whole struct is read at the struct's
 content; its type has each sibling replaced by the sibling's value. -/
+-- spec: core.syntax.places core.ctx core.check.static core.check.case core.check.select core.check.element core.any.open
 inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → Content Tm LT → Prop
   | loc {S x T a c} : S.lookup x = some { ty := T, access := a, content := c } →
       PlaceOk S (.loc x) ⟨.loc x, []⟩ T c
@@ -1308,6 +1319,7 @@ inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → 
 place whose type is a permission type is never moved, and a place inside a
 whole value is not either: `Writes` moves out only a local or a field of an
 open place. -/
+-- spec: core.syntax.places core.check.literal core.ctx.unsized core.check.copy core.check.move core.check.fn-address core.check.put core.check.hold
 inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → State Tm LT → Prop
   | copy {S p rp T t} :
       PlaceOk S p rp T (.whole t) → D.copy T → T.unsized = false → S.canRead K rp →

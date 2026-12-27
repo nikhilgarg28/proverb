@@ -14,13 +14,17 @@ import Reference.Validity.Literal
 import Reference.Validity.Obligation
 import Reference.Validity.Operands
 import Reference.Validity.Orphan
+import Reference.Validity.Place
 import Reference.Validity.Primitive
+import Reference.Validity.Read
 import Reference.Validity.Resolution
+import Reference.Validity.Retention
 import Reference.Validity.Runtime
 import Reference.Validity.Shift
 import Reference.Validity.Signature
 import Reference.Validity.Stage
 import Reference.Validity.Storage
+import Reference.Validity.Symbolic
 import Reference.Validity.Testing
 import Reference.Validity.Traversal
 import Reference.Validity.Write

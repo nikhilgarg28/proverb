@@ -109,4 +109,40 @@ theorem write (S : State Tm LT) (p : RPlace Tm) :
     canWrite K S p = true ↔ S.canWrite K p := by
   simp [canWrite, State.canWrite, root, ← overlap K]
 
+-- spec: core.any.open core.check.hold
+inductive Shared : Content Tm LT → List (RProj Tm) → Prop where
+  | root : Shared (.anyOpen .shr t U c) (.any :: rest)
+  | field : fs.lookup f = some (U, c) → Shared c rest →
+      Shared (.opened fs ob) (.field f :: rest)
+  | nested : Shared c rest → Shared (.anyOpen m t U c) (.any :: rest)
+
+omit [DecidableEq Tm] in
+-- spec: core.any.open core.check.hold
+theorem shared {c : Content Tm LT} : c.sharedOpenOn xs = true ↔ Shared c xs := by
+  constructor
+  · induction xs generalizing c with
+    | nil => intro h; cases c <;> contradiction
+    | cons j xs ih =>
+      intro h
+      cases c <;> cases j <;> try contradiction
+      · rw [Content.sharedOpenOn] at h
+        split at h <;> try contradiction
+        exact .field (by assumption) (ih h)
+      · simp only [Content.sharedOpenOn, Bool.or_eq_true, beq_iff_eq] at h
+        rcases h with rfl | inner
+        · exact .root
+        · exact .nested (ih inner)
+  · intro deriv
+    induction deriv with
+    | root => rfl
+    | field find _ ih => simp [Content.sharedOpenOn, find, ih]
+    | nested _ ih => simp [Content.sharedOpenOn, ih]
+
+-- spec: core.any.open core.check.hold
+theorem read_only {S : State Tm LT} {x : String} {l : Local Tm LT}
+    (h : S.lookup x = some l) (seen : Shared l.content xs) :
+    canWrite K S ⟨.loc x, xs⟩ = false := by
+  have blocked := shared.mpr seen
+  simp [canWrite, exclusive, h, blocked]
+
 end Reference.Validity.Access

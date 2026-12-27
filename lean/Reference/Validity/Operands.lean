@@ -83,7 +83,7 @@ theorem accepts (all : ∀ o ∈ os, Local K D O F o) (Ts ts S' g') :
 
 omit [DecidableEq Tm] [DecidableEq LT] in
 -- spec: core.syntax.statements
-private theorem bind_error {α β : Type} (x : Except String α) (f : α → Except String β) (e : String) :
+theorem bind_error {α β : Type} (x : Except String α) (f : α → Except String β) (e : String) :
     x >>= f = Except.error e ↔ x = .error e ∨ ∃ a, x = .ok a ∧ f a = .error e := by
   cases x <;> simp [Bind.bind, Except.bind]
 

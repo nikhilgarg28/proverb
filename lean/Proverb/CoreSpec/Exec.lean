@@ -698,6 +698,7 @@ def apartAll (S : State Tm LT) : List (RPlace Tm × Mode) → List Tm → M Tm L
 
 mutual
 /-- `PlaceOk`. -/
+-- spec: core.syntax.places core.ctx core.check.static core.check.case core.check.select core.check.element core.any.open
 def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT × Content Tm LT)
   | .loc x =>
     match S.lookup x with
@@ -762,7 +763,7 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     pure (rp.push .any, U, c)
 
 /-- `OperandOk`. -/
--- spec: core.syntax.places core.check.literal core.ctx.unsized core.check.copy core.check.move core.check.fn-address
+-- spec: core.syntax.places core.check.literal core.ctx.unsized core.check.copy core.check.move core.check.fn-address core.check.put core.check.hold
 def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
   | .copy p => do
     let (rp, T, c) ← place S p
