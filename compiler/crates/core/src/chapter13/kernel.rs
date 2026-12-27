@@ -1977,6 +1977,38 @@ fn admit_definition(
     env.admit_following().map_err(Unadmitted::inductive)
 }
 
+/// Called only inside the initializer. The shared prelude is published
+/// after this returns, so its own admission always checks every body.
+pub(super) fn check_prelude(st: &mut Store, program: &Program) -> Result<(), Unadmitted> {
+    admit(st, program).map(drop)
+}
+
+/// The exact layer checked when the prelude was read. A change to a
+/// definition (even just its opaque body) or an inductive detaches the
+/// layer. Never use this across reservations or with types withheld.
+fn checked_prelude(program: &Program, waiting: &BTreeSet<String>) -> usize {
+    let Some((base, _)) = super::PRELUDE.get() else {
+        return 0;
+    };
+    if waiting.is_empty()
+        && program.reserved == base.reserved
+        && program.inductives.shared_prefix_len(&base.inductives) == base.inductives.len()
+    {
+        program.definitions.shared_prefix_len(&base.definitions)
+    } else {
+        0
+    }
+}
+
+fn replay_definition(
+    env: &mut CheckedLogicEnv,
+    d: &std::sync::Arc<Definition>,
+) -> Result<(), Unadmitted> {
+    env.replay(d)
+        .map_err(|e| Unadmitted::definition(&d.name, e, None))?;
+    env.admit_following().map_err(Unadmitted::inductive)
+}
+
 /// The kernel environment of a program's inductive types and definitions,
 /// in order; an error names the first declaration not admitted.
 fn admit(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
@@ -1989,10 +2021,15 @@ pub(super) fn admit_prefix(
     program: &Program,
     count: usize,
 ) -> Result<(), Unadmitted> {
+    let checked = checked_prelude(program, &BTreeSet::new());
     let mut env = declared_types(st, program, &BTreeSet::new())?;
     env.with_store(st, |env| {
-        for d in program.definitions.iter().take(count) {
-            admit_definition(env, d)?;
+        for (index, d) in program.definitions.0.iter().take(count).enumerate() {
+            if index < checked {
+                replay_definition(env, d)?;
+            } else {
+                admit_definition(env, d)?;
+            }
         }
         Ok(())
     })
@@ -2033,6 +2070,7 @@ fn admit_except(
     prefix_len: usize,
     waiting: &BTreeSet<String>,
 ) -> Result<CheckedLogicEnv, Unadmitted> {
+    let checked = checked_prelude(program, waiting);
     let mut env = declared_types(st, program, waiting)?;
     env.with_store(st, |env| {
         for (index, d) in program.definitions.0.iter().enumerate() {
@@ -2040,6 +2078,8 @@ fn admit_except(
                 env.admit_checked_shared(d.clone())
                     .map_err(|e| Unadmitted::definition(&d.name, e, None))?;
                 env.admit_following().map_err(Unadmitted::inductive)?;
+            } else if index < checked {
+                replay_definition(env, d)?;
             } else {
                 admit_definition(env, d)?;
             }
@@ -8978,6 +9018,40 @@ fn fields_bound(st: &mut Store, d: &StructDecl) -> StructDecl {
 mod image_tests {
     use super::*;
     use crate::chapter13::{Ev, Evidence};
+    #[test]
+    fn only_the_unchanged_prelude_reuses_admission() {
+        let base = crate::chapter13::prelude();
+        let p = Program::default().after(base);
+        let empty = BTreeSet::new();
+        assert_eq!(checked_prelude(&p, &empty), base.definitions.len());
+        let mut st = crate::chapter13::new_store();
+        admit(&mut st, &p).unwrap();
+
+        let mut changed = p.clone();
+        let mut d = changed.definitions.get(0).unwrap().clone();
+        d.value = crate::proof_kernel::Term::Bound { index: 0 }.into();
+        changed.definitions.set(0, d);
+        assert_eq!(checked_prelude(&changed, &empty), 0);
+        assert!(admit(&mut st, &changed).is_err());
+        assert!(admit_prefix(&mut st, &changed, 1).is_err());
+
+        let mut altered = p.clone();
+        altered.inductives.make_mut().swap(0, 1);
+        assert_eq!(checked_prelude(&altered, &empty), 0);
+        let mut reserved = p.clone();
+        reserved.reserved.push(base.inductives[0].name.clone());
+        assert_eq!(checked_prelude(&reserved, &empty), 0);
+        let waiting = BTreeSet::from([base.inductives[0].name.clone()]);
+        assert_eq!(checked_prelude(&p, &waiting), 0);
+
+        let mut extra = p;
+        let mut d = extra.definitions.get(0).unwrap().clone();
+        d.name = "not_in_the_prelude".into();
+        d.value = crate::proof_kernel::Term::Bound { index: 0 }.into();
+        extra.definitions.push(d);
+        assert_eq!(checked_prelude(&extra, &empty), base.definitions.len());
+        assert!(admit(&mut st, &extra).is_err());
+    }
 
     fn named(name: &str, args: Vec<Ty>, evidence: Evidence) -> Ty {
         Ty::Named {

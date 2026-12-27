@@ -851,3 +851,16 @@ Planned at the owner's request, after RFC 0111 was accepted.
 - Added checked proofs that a nonempty array has the product size and
   that the value of a snapshot with a range proof determines the pair.
   The latter uses equality transport and proof irrelevance.
+- The [CI run on 4a1b00b5](https://github.com/nikhilgarg28/proverb/actions/runs/52114335827)
+  passed the model, incremental and reproducibility jobs. Repository
+  checks passed up to the guard against main. The checker cost on small
+  grew 5.84% and fill grew 7.61%. The two increases were nearly equal
+  in instructions as the exported prelude grew.
+- Check the embedded prelude once at load time in a scratch store,
+  then reuse that admission only for the shared definition and
+  inductive layers. A regression test detaches and corrupts a proof,
+  changes a type, withholds a declaration, adds a reservation and
+  supplies a bad client. The detached proof and bad client fail
+  admission. The four focused tests passed, including JSON and printer
+  agreement on the corpus and the prelude numbering check. The
+  before and after measurements are pending.

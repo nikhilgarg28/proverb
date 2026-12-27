@@ -1925,17 +1925,24 @@ pub fn prelude() -> &'static Program {
     &prelude_parts().0
 }
 
-/// The prelude with the store its terms are in, read once.
-fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::Store>) {
-    static PRELUDE: std::sync::OnceLock<(Program, std::sync::Arc<proverb_store::terms::Store>)> =
-        std::sync::OnceLock::new();
+type Prelude = (Program, std::sync::Arc<proverb_store::terms::Store>);
+static PRELUDE: std::sync::OnceLock<Prelude> = std::sync::OnceLock::new();
+
+/// Read and check the embedded terms once. A private store for the
+/// admission keeps the term numbering of the exported program intact.
+fn prelude_parts() -> &'static Prelude {
     PRELUDE.get_or_init(|| {
         let mut st = proverb_store::terms::Store::new();
-        let program: Program = terms::with_store(&mut st, || {
+        let mut program: Program = terms::with_store(&mut st, || {
             serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
         })
         .expect("the exported prelude reads as a program");
-        (program, std::sync::Arc::new(st))
+        let store = std::sync::Arc::new(st);
+        let mut scratch = proverb_store::terms::Store::over_sealed(store.clone());
+        kernel::check_prelude(&mut scratch, &program).expect("the exported prelude checks");
+        program.inductives.freeze();
+        program.definitions.freeze();
+        (program, store)
     })
 }
 
