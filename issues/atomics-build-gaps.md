@@ -31,6 +31,9 @@
    that it stays on one thread (`Reach`). Both must be there before `spawn` is.
 7. **The rule for circles** (`types.owner.circle`) and `Keeps<S>` have a Lean
    model, `lean/Proverb/Owners.lean`, and no Rust.
+   A permission's proof of what it is over needs the exact type that a stored
+   value has (RFC 0166). No type of std can be part of a circle before there is
+   a `Mutex`.
 8. **Statics.** `static N: Atomic<u64> = 0;` comes with `static.shared`.
 
 The trusted functions `no_claim`, `end_claim`, `begin`, `finish`, `holding_of`

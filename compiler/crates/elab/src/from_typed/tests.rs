@@ -4133,15 +4133,51 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
         name: "identity".into(),
         ty: trees::prop(st, &key),
     });
+    // A step that gives several places, one of them another permission
+    // declared for the owner.
+    let step = "lib::fetch";
+    e.semantic_access.insert(step.into());
+    e.carrier_records.insert("lib::Taken".into());
+    e.lifted_models.insert(
+        "lib::Taken.model".into(),
+        "$semantic.lib::Taken.model".into(),
+    );
+    let generic = || {
+        vec![
+            c::Ty::Param { name: "S".into() },
+            c::Ty::Param { name: "K".into() },
+        ]
+    };
+    let mut several = sig.clone();
+    several.ret = c::FnResult::Places {
+        components: vec![
+            (false, c::Ty::unit()),
+            (false, holding("lib::Holding", generic())),
+            (false, holding("lib::Taken", generic())),
+        ],
+    };
     let mut base = c::prelude().clone();
     base.fns.push((path.into(), sig));
+    base.fns.push((step.into(), several));
     assert!(semantic_memory(st, &e, &d, &base, &p).is_empty());
     p.impls.push(charter);
     let instances = semantic_memory(st, &e, &d, &base, &p);
-    let [(name, sig)] = instances.as_slice() else {
-        panic!("one instance")
+    let [(name, sig), (step, several)] = instances.as_slice() else {
+        panic!("one instance of each")
     };
     assert_eq!(name, "$semantic.lib::Ledger.lib::store_at");
+    assert_eq!(step, "$semantic.lib::Ledger.lib::fetch");
+    let at_record = |name| (false, holding(name, vec![stake.clone(), issuer.clone()]));
+    assert_eq!(
+        several.ret,
+        c::FnResult::Places {
+            components: vec![
+                (false, c::Ty::unit()),
+                at_record("$semantic.lib::Holding"),
+                at_record("$semantic.lib::Taken"),
+            ]
+        }
+    );
     assert_eq!(sig.type_params.len(), 1);
     assert_eq!(sig.needs.len(), 2);
     let identity = trees::prop_of(st, &sig.needs[1].ty).unwrap();

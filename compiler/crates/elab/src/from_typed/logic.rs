@@ -4156,7 +4156,25 @@ impl Types<'_> {
                     };
                     at.push(self.type_arg_terms(node, ty)?[k].clone());
                 }
-                let value = t_::apps(t_::c(default, &[]), at);
+                // A default is written for a small carrier. At a large one it
+                // is its body there, as for a call of a logic fn.
+                let value = if args[..iface.params.len()].iter().any(|a| self.env.large(a)) {
+                    let given: Vec<_> = at.iter().collect();
+                    let body = self
+                        .definition(default)
+                        .filter(|def| def.holes.is_empty() && !def.opaque && !def.elided)
+                        .and_then(|def| Self::specialized_lambda(&def.ty, &def.value, &given));
+                    let Some(mut body) = body else {
+                        return unsupported(
+                            node,
+                            "a trait's own version of a logical member at a type this large",
+                        );
+                    };
+                    self.specialize_large(&mut body, 16);
+                    body
+                } else {
+                    t_::apps(t_::c(default, &[]), at)
+                };
                 fields.push(value);
                 continue;
             };
