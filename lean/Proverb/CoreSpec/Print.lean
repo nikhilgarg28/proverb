@@ -367,6 +367,7 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
       | .ptrCast => "ptr_cast" | .ptrAddress => "ptr_address" | .transmute => "transmute"
+      | .coerce => "coerce" | .coerceRef => "coerce_ref" | .coerceMut => "coerce_mut"
       | .view => "view" | .viewMut => "view_mut"
       | .zeroed => "zeroed"
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"

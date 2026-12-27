@@ -53,23 +53,23 @@ bytes-class/slice-too-long.reject.prvb:10 P0312: reported
 bytes-class/without-derive.reject.prvb:14 P0225: reported
 bytes-class/without-repr.reject.prvb:7 P0297: reported
 bytes-class/written-by-hand.reject.prvb:12 P0223: reported
-coerce/drop.reject.prvb:17 P0312: wrong: reports P0203
+coerce/drop.reject.prvb:17 P0312: reported
 coerce/empty-arrays-say-nothing.reject.prvb:8 P0312: wrong: reports P0270
 coerce/empty-vec-size.reject.prvb:11 P0312: wrong: reports P0203
-coerce/newtype-mut-proof.reject.prvb:14 P0312: wrong: reports P0203
-coerce/newtype-without-proof.reject.prvb:14 P0312: wrong: reports P0203
-coerce/other-type.reject.prvb:8 P0312: wrong: reports P0203
-coerce/permission.reject.prvb:15 P0312: wrong: reports P0203
-coerce/regroup-count.reject.prvb:8 P0312: stopped: P0100 on line 5
-coerce/regroup-empty.reject.prvb:8 P0312: stopped: P0100 on line 5
-coerce/regroup-inner-empty.reject.prvb:8 P0312: stopped: P0100 on line 5
-coerce/regroup-proofs.reject.prvb:14 P0312: stopped: P0100 on line 5
-coerce/regroup-rest.reject.prvb:8 P0312: stopped: P0100 on line 5
+coerce/newtype-mut-proof.reject.prvb:14 P0312: reported
+coerce/newtype-without-proof.reject.prvb:14 P0312: reported
+coerce/other-type.reject.prvb:8 P0312: reported
+coerce/permission.reject.prvb:15 P0312: reported
+coerce/regroup-count.reject.prvb:8 P0312: reported
+coerce/regroup-empty.reject.prvb:8 P0312: reported
+coerce/regroup-inner-empty.reject.prvb:8 P0312: reported
+coerce/regroup-proofs.reject.prvb:14 P0312: reported
+coerce/regroup-rest.reject.prvb:8 P0312: reported
 coerce/same-type-lengths.reject.prvb:8 P0312: reported
 coerce/same-type-lifetime.reject.prvb:11 P0225: reported
-coerce/same-type-untested.reject.prvb:9 P0312: wrong: reports P0203
+coerce/same-type-untested.reject.prvb:9 P0312: reported
 coerce/text-by-value.reject.prvb:10 P0263: reported
-coerce/whole-vec.reject.prvb:15 P0312: wrong: reports P0203
+coerce/whole-vec.reject.prvb:15 P0312: reported
 conservative-extern/alias-target.reject.prvb:6 P0222: reported
 conservative-extern/borrow.reject.prvb:4 P0221: reported
 conservative-extern/elided-gives.reject.prvb:4 P0221: reported

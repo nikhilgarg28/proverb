@@ -636,7 +636,49 @@ def borrowView (P : Kernel.Program) (src : Binding) (target : Kernel.Ty) : M Bin
       pure none
   return .view origin target count
 
-def viewField (P : Kernel.Program) (v : BytePlace) (T : Kernel.Ty) (f : String) : M Binding := do
+/-- A transparent record around a descriptor carries the length of its
+payload. Its proof and unit fields do not carry that length. -/
+def payload (P : Kernel.Program) (T : Kernel.Ty) : Option (String × Kernel.Ty) := do
+  let .named name .. := T | none
+  let d ← P.structs.find? (·.name == name)
+  (← fieldsOf P T)[← d.coerceField]?
+
+def payloadLen (P : Kernel.Program) (T : Kernel.Ty) (f : String) (n : Option Nat) : Option Nat :=
+  if n.isSome && (payload P T).any (·.1 == f) then n else none
+
+/-- Recompute only the outer count of a loan, after specialization.
+The checker has already enforced visibility at the call site. -/
+def regroup (P : Kernel.Program) (T U : Kernel.Ty) : Except String (Option (Bool × Nat)) := do
+  let openP := {P with structs := P.structs.map fun s => {s with sealed := none}}
+  let some row := MatchParts.compare openP none [] T U
+    | throw "incompatible concrete parts"
+  let rec count : MatchParts.Row → Except String (Option (Bool × Nat))
+    | .field _ next => count next
+    | .group join (.lit (n+1)) _ => pure (some (join, n+1))
+    | .group .. => throw "a group without a positive concrete length"
+    | _ => pure none
+  count row
+
+def borrowParts (P : Kernel.Program) (src : Binding) (U : Kernel.Ty) : M Binding := do
+  let (T, len) ← src.object
+  let mut n := len
+  if let some k := len then
+    let .ok ratio := regroup P T U | stuck "incompatible concrete parts"
+    if let some (join, stride) := ratio then
+      if !join && k % stride != 0 then stuck "an incomplete group"
+      let m := if join then k * stride else k / stride
+      if m ≥ 2 ^ P.usize then stuck "a slice length overflow"
+      n := some m
+  match src with
+  | .at l .. => return .at l U n
+  | .view v .. => return .view v U n
+  | .parts .. => stuck "a tuple of places in coerce"
+
+def viewField (P : Kernel.Program) (v : BytePlace) (T : Kernel.Ty) (f : String)
+    (len : Option Nat) : M Binding := do
+  if let some n := payloadLen P T f len then
+    let some (_, U) := payload P T | stuck "missing payload"
+    return .view v U (some n)
   let some fs := fieldsOf P T | stuck "a field of a non-record view"
   let mut pos := 0
   for (name, U) in fs do
@@ -683,10 +725,10 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
     | none => stuck s!"{x} is not a static"
   | .field p f => do
     match ← place P fr p with
-    | .at l T _ => do
+    | .at l T len => do
       let (off, U) ← component P T f
-      pure (.at ⟨l.block, l.off + off⟩ U none)
-    | .view v T _ => viewField P v T f
+      pure (.at ⟨l.block, l.off + off⟩ U (payloadLen P T f len))
+    | .view v T len => viewField P v T f len
     | .parts bs _ =>
       match f.toNat?.bind (bs[·]?) with
       | some b => pure b
@@ -982,6 +1024,13 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let [_, U] := types | stuck "a view without its target"
     let [src] := args | stuck "a view without its source"
     return .retPlaces [← borrowView P src U]
+  if op == .coerce then
+    let [src] := args | stuck "coerce without a source"
+    return .ret (← read P src)
+  if op == .coerceRef || op == .coerceMut then
+    let [_, U] := types | stuck "coerce without a target"
+    let [src] := args | stuck "coerce without a source"
+    return .retPlaces [← borrowParts P src U]
   if op == .transmute then
     let (T, U) ← match types with
       | [U] => pure ((.slice (.int 8 false false) : Kernel.Ty), U)

@@ -11182,6 +11182,7 @@ impl Types<'_> {
         let mut fuel = None;
         let mut recursive = false;
         let mut pending = false;
+        let mut primitive_prop = false;
         // a proposition is lowered with the marks that a decider reads, which
         // its value is without
         let states = self.sort(node, f.ret).ok() == Some(Sort::Prop);
@@ -11302,6 +11303,21 @@ impl Types<'_> {
                     t_::slice_ty(width, e.clone()),
                     t_::slice_list(width, e, t_::bound(0)),
                 )
+            }
+            // A primitive relation has no equation and cannot be
+            // unfolded. Give the kernel an opaque proposition, never
+            // evidence of it. Only coerce.match introduces evidence.
+            (None, Some(item))
+                if matches!(
+                    item.as_str(),
+                    "parts.coerces" | "parts.takes" | "parts.returns" | "parts.same"
+                ) =>
+            {
+                if !states || f.type_params.len() != 2 {
+                    return unsupported(node, "a malformed parts relation");
+                }
+                primitive_prop = true;
+                super::opaque_proposition(&domains)
             }
             (None, Some(item)) => match logic_lang_item(item) {
                 Some(name @ "Layout.same_array") => {
@@ -11606,6 +11622,7 @@ impl Types<'_> {
             parameters.push(self.d_fn_local(node, *x)?.name);
         }
         let opaque = step
+            || primitive_prop
             || pending
             || !own
                 && self

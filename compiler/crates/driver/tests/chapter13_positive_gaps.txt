@@ -2,16 +2,7 @@ allocator/box-new-in.accept.prvb P0300
 allocator/global-is-ambient.accept.prvb P0300
 allocator/origin-alias-of-named.accept.prvb P0908
 bytes-class/round-trip.accept.prvb P0100
-coerce/generic-pair.accept.prvb P0100
 coerce/inner.accept.prvb P0203
-coerce/newtype-generic-proof.accept.prvb P0100
-coerce/newtype-shared-proof.accept.prvb P0100
-coerce/newtype.accept.prvb P0100
-coerce/regroup-arrays.accept.prvb P0100
-coerce/regroup.accept.prvb P0100
-coerce/same-type.accept.prvb P0100
-coerce/slice.accept.prvb P0100
-coerce/text.accept.prvb P0100
 conservative-extern/private-callback.accept.prvb P0300
 const-item/const-static-text.accept.prvb P0100
 core-semantics/charter-empty.accept.prvb P0312

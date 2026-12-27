@@ -1,6 +1,7 @@
 //! Structural comparison for coerce.match (RFC 0111). The result is a
 //! derivation, not just a boolean. Each step determines what to prove
 //! about a value and which equations a successful conversion gives.
+pub(super) mod rules;
 use super::{Len, Ty, kernel::Kernel, lookup::declared};
 use proverb_store::terms::Store;
 

@@ -2286,7 +2286,34 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             match a {
                 LArg::Term { t } => {
                     let want = k.subst(self.st, &inst, &q.ty);
-                    let t = self.term_here(&s, t, &want).map_err(|err| {
+                    let mut mismatch = None;
+                    let want = if matches!(
+                        fs.intrinsic,
+                        Some(super::Intrinsic::Mem {
+                            op: super::MemOp::CoerceRef
+                                | super::MemOp::CoerceMut
+                                | super::MemOp::Coerce
+                        })
+                    ) {
+                        super::coerce::rules::entry(
+                            k,
+                            self.st,
+                            self.module.as_deref(),
+                            &s.logic,
+                            &inst,
+                            &want,
+                            &mut mismatch,
+                        )
+                        .unwrap_or(want)
+                    } else {
+                        want
+                    };
+                    let t = self.term_here(&s, t, &want).map_err(|mut err| {
+                        if err.why.is_none()
+                            && let Some(note) = mismatch
+                        {
+                            err.why = Some(Box::new(Why::Note(note.into_boxed_str())));
+                        }
                         // A hole inside a supplied proof can ask for a different fact.
                         if err.rule == Rule::ElabHole && super::terms::hole(self.st, *t).is_some() {
                             proof_argument_error(fs, err)
@@ -2325,6 +2352,23 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         for (x, (w, a)) in xs.iter().zip(gs) {
             need!(!s.has_name(x), Rule::CheckCall, "the name {x} is not fresh");
             let a = k.subst(self.st, &inst, a);
+            let a = if let LogicalTy::Ty { r#type } = a
+                && let View::App { f, .. } = self.st.tm_view(r#type)
+                && mk::as_const(self.st, f) == Some("foundation::mem::same_parts")
+            {
+                super::coerce::rules::entry(
+                    k,
+                    self.st,
+                    self.module.as_deref(),
+                    &s.logic,
+                    &inst,
+                    &a,
+                    &mut None,
+                )
+                .unwrap_or(a)
+            } else {
+                a
+            };
             s.logic.push((x.clone(), a));
             inst = inst.bind(w, var(self.st, x));
         }
@@ -6303,8 +6347,8 @@ fn mem_op_ok(
         (M::Zeroed, [t], []) => matches!(&sig.ret, FnResult::Owned{ty} if is_param(ty,t)),
         (M::SliceBound, [t], [(Mode::Shr, Ty::Slice { elem })]) => unit && is_param(elem, t),
         (M::SliceBound, [t], [(Mode::Shr, a)]) => unit && is_param(a, t),
-        (M::View, [t, u], [(Mode::Shr, p)]) => is_param(p, t) && place(false, u),
-        (M::ViewMut, [t, u], [(Mode::Mut, p)]) => is_param(p, t) && place(true, u),
+        (M::View | M::CoerceRef, [t, u], [(Mode::Shr, p)]) => is_param(p, t) && place(false, u),
+        (M::ViewMut | M::CoerceMut, [t, u], [(Mode::Mut, p)]) => is_param(p, t) && place(true, u),
         (M::Transmute, [u], [(Mode::Shr, Ty::Slice { elem })]) => {
             matches!(
                 **elem,
@@ -6315,7 +6359,8 @@ fn mem_op_ok(
                 }
             ) && matches!(&sig.ret,FnResult::Owned{ty} if is_param(ty,u))
         }
-        (M::Transmute, [t, u], [(Mode::Val | Mode::Shr, p)]) => {
+        (M::Coerce, [t, u], [(Mode::Val, p)])
+        | (M::Transmute, [t, u], [(Mode::Val | Mode::Shr, p)]) => {
             is_param(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if is_param(ty,u))
         }
         (M::PtrAddress, [], [(Mode::Shr, Ty::Slice { elem })]) => {

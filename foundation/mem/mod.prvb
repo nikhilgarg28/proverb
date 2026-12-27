@@ -231,6 +231,57 @@ pub logic fn part(b: List<Snap<u8>>, i: Nat, n: Nat) -> List<Snap<u8>> {
     logical::drop_list(i, logical::take_list(i + n, b))
 }
 
+// Opaque relations of coerce.match. Their argument includes the exact
+// type even when two types have the same model and memory layout.
+#[attr(Lang { item: "parts.coerces" })]
+pub logic fn coerces<A: ?Discard, B: ?Discard>() -> Prop;
+
+#[attr(Lang { item: "parts.takes" })]
+pub logic fn takes<A: ?Discard, B: ?Discard>(a: Snap<A>) -> Prop;
+
+#[attr(Lang { item: "parts.returns" })]
+pub logic fn returns<A: ?Discard, B: ?Discard>() -> Prop;
+
+#[attr(Lang { item: "parts.same" })]
+pub logic fn same_parts<A: ?Discard, B: ?Discard>(a: Snap<A>, b: Snap<B>) -> Prop;
+
+pub trait Coerce {
+    fn coerce<B: ?Discard>(self) -> (b: B)
+        needs(@(coerces<Self, B>()), @(takes<Self, B>(snap!(self))))
+        gives(@(same_parts<Self, B>(snap!(self), snap!(b))));
+
+    fn coerce_ref<B: ?Discard>(&self) -> (b: &B)
+        needs(@(coerces<Self, B>()), @(takes<Self, B>(snap!(self))))
+        gives(@(same_parts<Self, B>(snap!(self), snap!(b))));
+
+    fn coerce_mut<B: ?Discard>(&mut self) -> (b: &mut B)
+        needs(@(coerces<Self, B>()), @(takes<Self, B>(snap!(self))), @(returns<Self, B>()))
+        gives(
+            @(same_parts<Self, B>(snap!(self), snap!(b))),
+            @(same_parts<Self, B>(snap!(final!(self)), snap!(final!(b)))),
+        );
+}
+
+derive impl<T: ?Discard> Coerce for T {
+    #[attr(Lang { item: "mem.coerce" })]
+    fn coerce<B: ?Discard>(self) -> (b: B)
+        needs(@(coerces<T, B>()), @(takes<T, B>(snap!(self))))
+        gives(@(same_parts<T, B>(snap!(self), snap!(b))));
+
+    #[attr(Lang { item: "mem.coerce_ref" })]
+    fn coerce_ref<B: ?Discard>(&self) -> (b: &B)
+        needs(@(coerces<T, B>()), @(takes<T, B>(snap!(self))))
+        gives(@(same_parts<T, B>(snap!(self), snap!(b))));
+
+    #[attr(Lang { item: "mem.coerce_mut" })]
+    fn coerce_mut<B: ?Discard>(&mut self) -> (b: &mut B)
+        needs(@(coerces<T, B>()), @(takes<T, B>(snap!(self))), @(returns<T, B>()))
+        gives(
+            @(same_parts<T, B>(snap!(self), snap!(b))),
+            @(same_parts<T, B>(snap!(final!(self)), snap!(final!(b)))),
+        );
+}
+
 // The classes of values and their representations (RFC 0111).
 // Deriving one is a promise about every field, including empty fields.
 #[attr(Lang { item: "bytes.into" })]

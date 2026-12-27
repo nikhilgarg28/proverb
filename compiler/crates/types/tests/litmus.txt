@@ -27,22 +27,11 @@ bytes-class/round-trip.accept.prvb: P0225
 bytes-class/without-derive.reject.prvb: P0225
 bytes-class/without-repr.reject.prvb: P0297
 bytes-class/written-by-hand.reject.prvb: P0225 P0223
-coerce/drop.reject.prvb: P0203
 coerce/empty-arrays-say-nothing.reject.prvb: P0270
 coerce/empty-vec-size.reject.prvb: P0230 P0203
 coerce/inner.accept.prvb: P0203
-coerce/newtype-generic-proof.accept.prvb: P0203
-coerce/newtype-mut-proof.reject.prvb: P0203
-coerce/newtype-shared-proof.accept.prvb: P0203
-coerce/newtype-without-proof.reject.prvb: P0203
-coerce/newtype.accept.prvb: P0203 P0203 P0203
-coerce/other-type.reject.prvb: P0203
-coerce/permission.reject.prvb: P0203
 coerce/same-type-lifetime.reject.prvb: P0225
-coerce/same-type-untested.reject.prvb: P0203
-coerce/same-type.accept.prvb: P0203
 coerce/text-by-value.reject.prvb: P0263
-coerce/whole-vec.reject.prvb: P0203
 conservative-extern/alias-target.reject.prvb: P0222
 conservative-extern/borrow.reject.prvb: P0221
 conservative-extern/elided-gives.reject.prvb: P0221

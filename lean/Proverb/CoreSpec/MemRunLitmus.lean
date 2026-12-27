@@ -47,15 +47,15 @@ def memSig (op : MemOp) : Sg :=
   | .freshEmpty => { params := [], ret := .owned unit, intrinsic := some (.mem op) }
   | .zeroed =>
     { typeParams := [{ name := "T" }], params := [], ret := .owned T, intrinsic := some (.mem op) }
-  | .view | .viewMut =>
+  | .coerceRef | .coerceMut | .view | .viewMut =>
     { typeParams := [{ name := "T" }, { name := "U" }]
-      params := [("x", if op == .view then .shr else .mut, T)]
-      ret := .places [(op == .viewMut, .param "U")]
+      params := [("x", if op == .view || op == .coerceRef then .shr else .mut, T)]
+      ret := .places [(op == .viewMut || op == .coerceMut, .param "U")]
       intrinsic := some (.mem op) }
-  | .transmute =>
+  | .coerce | .transmute =>
     { typeParams := [{ name := "T" }, { name := "U" }]
-      params := [("x", .shr, T)], ret := .owned (.param "U")
-      intrinsic := some (.mem .transmute) }
+      params := [("x", if op == .coerce then .val else .shr, T)], ret := .owned (.param "U")
+      intrinsic := some (.mem op) }
   | .sameType =>
     { typeParams := [{name := "T"}, {name := "U"}], params := [], ret := .owned .bool
       intrinsic := some (.mem .sameType) }
@@ -438,7 +438,32 @@ def sameTypes (base : Program) : Program :=
                         ("main", { params := [], ret := .owned u32 })]
     bodies := base.bodies ++ [("isWord", test), ("main", body)] }
 
+/-- A loan of two triples of units becomes six units and then three
+pairs. Byte counts cannot distinguish the three slice lengths. -/
+def groups (base : Program) : Program :=
+  let triple : Ty := .array unit (.lit 3)
+  let pair : Ty := .array unit (.lit 2)
+  let grid : Ty := .array triple (.lit 2)
+  let inside := apps (c "And.intro") [natLe (.nat 0) (.nat 2), natLe (.nat 2) (.nat 2),
+    embed (numeralLe 0 2), embed (numeralLe 2 2)]
+  let range : Place KTm KTy := .range (loc "xs") (ixc 0) (ixc 2) inside
+  let main := let_ "u" unit (.tuple []) <|
+    let_ "t" triple (.repeated (.copy (loc "u")) (.lit 3)) <|
+    let_ "xs" grid (.repeated (.copy (loc "t")) (.lit 2)) <|
+    .holdCall "a" { callee := .fn "join", types := [.slice triple, .slice unit] }
+      [.mut range] [] [] [] <|
+    .holdCall "b" { callee := .fn "cut", types := [.slice unit, .slice pair] }
+      [.shr (loc "a")] [] [] [] <|
+    let_ "n" usize (.len (loc "b")) <|
+    .release "b" [] <|
+    .release "a" [] <| .ret (.copy (loc "n")) []
+  { base with
+    fns := base.fns ++ [("join", memSig .coerceMut), ("cut", memSig .coerceRef),
+                        ("main", { params := [], ret := .owned usize })]
+    bodies := base.bodies ++ [("main", main)] }
+
 def programs (base : Program) : List (String × Program) :=
+  ("memory runs, zero-sized slice groups", groups base) ::
   ("memory runs, type keys distinguish signed words", sameTypes base) ::
   ("memory runs, addresses count bytes", addresses base) ::
   ("memory runs, array loan in a subrange", arrayLoans base) ::

@@ -45,6 +45,32 @@ pub(super) struct Opened {
     tables: Vec<(String, LocalId)>,
 }
 
+// Visibility has already been checked at the call site. Recompute the
+// grouping after substitution, including for a generic fact about private types.
+struct Concrete<'a, 'p>(&'a Cx<'p>);
+
+impl c::coerce::Context for Concrete<'_, '_> {
+    fn field(&mut self, t: &Ty) -> Option<Ty> {
+        self.payload(t).map(|(_, t)| t)
+    }
+    fn same_type_id(&self, _: &Ty, _: &Ty) -> bool {
+        false
+    }
+    fn coerces(&self, _: &Ty, _: &Ty) -> bool {
+        false
+    }
+}
+
+impl Concrete<'_, '_> {
+    fn payload(&self, t: &Ty) -> Option<(String, Ty)> {
+        let Ty::Named { name, .. } = t else {
+            return None;
+        };
+        let i = declared(&self.0.p.structs, name)?.coerce_field?;
+        self.0.struct_fields(t).ok()?.into_iter().nth(i)
+    }
+}
+
 pub(super) fn view_element(t: &Ty) -> Option<Ty> {
     match t {
         Ty::Slice { elem } => Some((**elem).clone()),
@@ -714,6 +740,35 @@ impl Fx<'_, '_> {
                     tag_values: vec![],
                 }
             }
+            // A shared body receives the element witness. Array elements
+            // have no intervening padding. The empty array has alignment
+            // one, irrespective of the element.
+            Ty::Array {
+                elem,
+                len: c::Len::Lit { n },
+            } => {
+                let (size, align) = if *n == 0 {
+                    (self.cx.usize_const(0), self.cx.usize_const(1))
+                } else {
+                    let (stride, align) = self.witness(elem)?;
+                    let bytes = self.entry_u64(Value::Prim(
+                        Op::Mul,
+                        Overflow::Checked,
+                        stride,
+                        self.cx.usize_const(*n),
+                    ));
+                    (bytes, align)
+                };
+                Layout {
+                    size,
+                    align,
+                    fields: vec![],
+                    variants: vec![],
+                    nullable: None,
+                    tag_bits: 32,
+                    tag_values: vec![],
+                }
+            }
             Ty::Tuple { elems, .. } => self.tuple_layout(elems)?,
             Ty::Named { name, .. } if declared(&self.cx.p.structs, name).is_some() => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
@@ -1037,6 +1092,81 @@ impl Fx<'_, '_> {
         Ok((out, size))
     }
 
+    /// Locate the descriptor inside any transparent wrappers. Only the
+    /// descriptor itself is copied. Its address is never the data address.
+    fn descriptor_path(&mut self, mut path: Place, mut t: Ty) -> Result<(Place, Ty)> {
+        loop {
+            if let Some(elem) = view_element(&t) {
+                return Ok((path, elem));
+            }
+            let (name, u) = Concrete(self.cx)
+                .payload(&t)
+                .ok_or_else(|| unsupported("a non-transparent descriptor"))?;
+            let PlaceL::Whole(next, _) = self.field(path, &t, &name)? else {
+                return Err(unsupported("an erased descriptor"));
+            };
+            path = next;
+            t = u;
+        }
+    }
+
+    /// The outer count changes by the array length of a join or cut,
+    /// even if each element occupies zero bytes.
+    pub(super) fn hold_coerce(&mut self, x: &str, types: &[Ty], args: &[CArg]) -> Result<()> {
+        use c::coerce::{Side, Step};
+        let ([a, b], [CArg::Shr { p } | CArg::Mut { p }]) = (types, args) else {
+            return Err(unsupported("invalid coerce"));
+        };
+        if !self.cx.descriptor(a)? {
+            return self.hold_view(x, types, args);
+        }
+        let PlaceL::Whole(src, _) = self.place(p)? else {
+            return Err(unsupported("a split descriptor"));
+        };
+        let (src, _) = self.descriptor_path(src, a.clone())?;
+        let desc = Place::local(self.temp(self.rty(b)?));
+        let (dst, elem) = self.descriptor_path(desc.clone(), b.clone())?;
+        let len = self.temp(self.cx.usize_rty());
+        self.emit(Stmt::Assign(
+            Place::local(len),
+            Value::Len(src.clone(), self.cx.target.pointer_width.bits()),
+        ));
+        let mut row = c::coerce::compare(&mut Concrete(self.cx), a, b)
+            .map_err(|_| unsupported("incompatible concrete parts"))?;
+        while let Step::Field(_, next) = row {
+            row = *next;
+        }
+        if let Step::Group(side, stride, _) = row {
+            let c::Len::Lit { n: n @ 1.. } = stride else {
+                return Err(unsupported("a group without a positive concrete length"));
+            };
+            let op = if side == Side::Source {
+                Op::Mul
+            } else {
+                Op::Div
+            };
+            self.emit(Stmt::Assign(
+                Place::local(len),
+                Value::Prim(
+                    op,
+                    Overflow::Proved,
+                    Operand::Read(Place::local(len)),
+                    self.cx.usize_const(n),
+                ),
+            ));
+        }
+        let addr = self.temp(byte_ptr());
+        self.emit(Stmt::Assign(Place::local(addr), Value::SliceData(src)));
+        let ptr = self.typed_pointer(addr, self.rty(&elem)?);
+        self.emit(Stmt::Assign(
+            dst,
+            Value::Range(Place::local(ptr), Index::Literal(0), Index::Local(len)),
+        ));
+        self.names
+            .insert(x.to_owned(), Bind::Place(desc, b.clone()));
+        Ok(())
+    }
+
     /// A view is another path to the same place. In particular there is
     /// no copy to write back at release, even for a nested mutable view.
     pub(super) fn hold_view(&mut self, x: &str, types: &[Ty], args: &[CArg]) -> Result<()> {
@@ -1231,7 +1361,10 @@ impl Fx<'_, '_> {
             };
             return self.mark_static(op, mark.then(FULL), ret);
         }
-        if matches!(op, c::MemOp::Transmute | c::MemOp::Zeroed) {
+        if matches!(
+            op,
+            c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed
+        ) {
             return self.representation(types, args, dest);
         }
         if op == c::MemOp::PtrAddress {
@@ -1819,6 +1952,16 @@ impl Fx<'_, '_> {
         };
         let start = self.stmts.len();
         let sig = &shared_sig(self.cx, self.read_sig(g))?;
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::CoerceRef | c::MemOp::CoerceMut
+            })
+        ) {
+            self.hold_coerce(x, &types, args)?;
+            self.flush(start, out);
+            return Ok(true);
+        }
         if matches!(
             sig.intrinsic,
             Some(c::Intrinsic::Mem {
@@ -3576,11 +3719,12 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     // Size and alignment do not determine a type key. Propagate the
     // need for concrete types up calls with open arguments, as for
     // other operations without a shared implementation.
-    if sig.intrinsic
-        == Some(c::Intrinsic::Mem {
-            op: c::MemOp::SameType,
+    if matches!(
+        sig.intrinsic,
+        Some(c::Intrinsic::Mem {
+            op: c::MemOp::SameType | c::MemOp::CoerceRef | c::MemOp::CoerceMut,
         })
-    {
+    ) {
         return Some(Requirement::concrete());
     }
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {

@@ -4551,7 +4551,7 @@ def indexNumeral : KTm → KTm
 def rangeCovers (lo hi n : KTm) : Bool :=
   indexNumeral lo == .nat 0 && indexNumeral hi == indexNumeral n
 
-def logic (P : Program) : Logic KTm KTy where
+def baseLogic (P : Program) : Logic KTm KTy where
   var := .var
   hasType L t A := accepted (check P L t A) = true
   snap T :=
@@ -4886,6 +4886,210 @@ def isSealedFrom (P : Program) (t : Ty) (m : Option String) : Bool :=
       | some p => !withinModule p m
       | none => false
   | _ => false
+
+/-! ## The table of coerce.match
+
+The comparison determines a derivation before considering any of the
+propositions on values. In particular, failure to prove a field does
+not authorize a different comparison. -/
+namespace MatchParts
+
+inductive Row where
+  | same | byId | given
+  | each (next : Row)
+  | field (source : Bool) (next : Row)
+  | group (join : Bool) (n : Len) (next : Row)
+  deriving Inhabited
+
+abbrev Facts := List (String × KTy)
+
+def call : KTm → List KTm → Option (String × List KTm)
+  | .app f a, xs => call f (a :: xs)
+  | .const name _, xs => some (name, xs)
+  | _, _ => none
+
+def key (e : KTm) : Option KTm := do
+  let some ("foundation::marker::typeid", xs) := call e [] | none
+  guard (xs.length == 9)
+  xs[4]?
+
+def fact (L : Facts) (e : KTm) : Option (Bool × KTm × KTm) := do
+  match ← call e [] with
+  | ("foundation::mem::coerces", xs) =>
+    guard (xs.length == 16)
+    return (false, ← xs[4]?, ← xs[12]?)
+  | _ =>
+    let mut p := e
+    if let some ("And", [.pi h q, _]) := call e [] then
+      let some ("Eq", [.const "Bool" _, x, .const "Bool.true" _]) := call h [] | none
+      guard (L.any fun (_, t) => t == .ty h || t == .ty (.isBool x true))
+      p := q
+    let some ("Eq", [.const "TypeId" _, a, b]) := call p [] | none
+    return (true, ← key a, ← key b)
+
+def known (P : Program) (L : Facts) (byId : Bool) (A B : Ty) : Bool :=
+  L.any fun
+  | (_, .ty e) =>
+    (fact L e).any fun (id, a, b) =>
+      id == byId && ((a == exactTerm P A && b == exactTerm P B) ||
+                     (b == exactTerm P A && a == exactTerm P B))
+  | _ => false
+
+def field (P : Program) (m : Option String) (T : Ty) :
+    Option (StructDecl × String × Ty) := do
+  let .named name .. := T | none
+  let d ← P.structs.find? (·.name == name)
+  let i ← d.coerceField
+  guard (d.plain && !d.linear && d.drop.isNone && !d.phantom && d.align.isNone && !isSealedFrom P T m)
+  guard (d.fields.zipIdx.all fun ((f, t), j) =>
+    (j == i) != (d.proofs.contains f || (t matches .tuple [] _)))
+  let (f, u) ← (← fieldsOf P T)[i]?
+  return (d, f, u)
+
+partial def chain (P : Program) (m : Option String) (T : Ty) (seen : List Ty := []) : List Ty :=
+  match field P m T with
+  | some (_, _, U) => if U == T || seen.contains U then [T] else T :: chain P m U (T :: seen)
+  | none => [T]
+
+def group : Ty → Ty → Option (Ty × Len × Ty)
+  | .array (.array T n) m, .array U k => do
+    guard (n != .lit 0)
+    if let (.lit r, .lit s, .lit t) := (m, n, k) then guard (r * s == t)
+    return (T, n, U)
+  | .slice (.array T n), .slice U => if n == .lit 0 then none else some (T, n, U)
+  | _, _ => none
+
+def directly (P : Program) (L : Facts) (A B : Ty) : Option Row :=
+  if A == B then some .same else if known P L true A B then some .byId else none
+
+partial def compare (P : Program) (m : Option String) (L : Facts) (A B : Ty) : Option Row := do
+  if let some r := directly P L A B then return r
+  let recurse := compare P m L
+  match A, B with
+  | .array T n, .array U k =>
+    if n == k then
+      if let some r := recurse T U then return .each r
+  | .slice T, .slice U =>
+    if let some r := recurse T U then return .each r
+  | _, _ => pure ()
+  let xs := chain P m A
+  let ys := chain P m B
+  let wrap (i j : Nat) (r : Row) :=
+    (List.range i).foldl (fun row _ => Row.field true row)
+      ((List.range j).foldl (fun row _ => Row.field false row) r)
+  if xs.length > 1 || ys.length > 1 then
+    for (x, i) in xs.zipIdx do
+      for (y, j) in ys.zipIdx do
+        if let some r := directly P L x y then return wrap i j r
+    if let some r := recurse (← xs.getLast?) (← ys.getLast?) then
+      return wrap (xs.length - 1) (ys.length - 1) r
+  if let some (T, n, U) := group A B then
+    if let some r := recurse T U then return .group true n r
+  if let some (U, n, T) := group B A then
+    if let some r := recurse T U then return .group false n r
+  guard (known P L false A B)
+  return .given
+
+def positive : Ty → Bool
+  | .int .. | .bool | .char | .float .. | .ptr .. => true
+  | .array T (.lit n) => n != 0 && positive T
+  | _ => false
+
+def coerces := "foundation::mem::coerces"
+def takes := "foundation::mem::takes"
+def returns := "foundation::mem::returns"
+def sameParts := "foundation::mem::same_parts"
+
+def construct (K : Logic KTm KTy) (P : Program) (T : Ty) (d : StructDecl)
+    (v : KTm) : Option (Option KTm × List KTm) := do
+  let mut values : List (String × KTm) := []
+  let mut goals := []
+  for ((f, t), i) in (← fieldsOf P T).zipIdx do
+    if d.coerceField == some i then
+      values := values ++ [(f, v)]
+    else if d.proofs.contains f then
+      let .logical A _ := t | none
+      let .ty p := K.subst (.fields values) A | none
+      goals := goals ++ [p]
+    else
+      values := values ++ [(f, K.tuple t [])]
+  return (if d.proofs.isEmpty then some (K.struct T values) else none, goals)
+
+def conditions (K : Logic KTm KTy) (P : Program) (m : Option String) (kind : String) :
+    Row → Ty → Ty → Option KTm → Option (Option KTm × List KTm)
+  | .same, _, _, x => some (x, [])
+  | .byId, _, _, _ => some (none, [])
+  | .given, _, _, _ => if kind == coerces then some (none, []) else none
+  | .field true r, A, B, x => do
+    let (d, f, T) ← field P m A
+    guard (kind != returns || d.proofs.isEmpty)
+    conditions K P m kind r T B (x.map fun v => K.part v (.field f))
+  | .field false r, A, B, x => do
+    let (d, _, U) ← field P m B
+    let (v, ps) ← conditions K P m kind r A U x
+    if kind != takes then return (none, ps)
+    match v with
+    | none => guard d.proofs.isEmpty; return (none, ps)
+    | some a =>
+      let (u, qs) ← construct K P B d a
+      return (u, ps ++ qs)
+  | .each r, A, B, _ => do
+    let (T, U) ← match A, B with
+      | .array T _, .array U _ | .slice T, .slice U => some (T, U)
+      | _, _ => none
+    let (_, ps) ← conditions K P m kind r T U none
+    return (none, ps)
+  | .group join n r, A, B, x => do
+    let (g, flat) := if join then (A, B) else (B, A)
+    let (leaf, _, elem) ← group g flat
+    let width := lenTm n
+    let mut goals : List KTm := []
+    if kind == coerces then
+      goals := [natLt (.nat 0) width]
+      if let (.array _ a, .array _ b) := (g, flat) then
+        goals := goals ++ [eq (c "Nat") (apps (c "Nat.mul") [lenTm a, width]) (lenTm b)]
+    else if kind == takes && (A matches .slice _) then
+      let count := K.count A (← x)
+      if !join then
+        goals := [eq (c "Nat") (apps (c "Nat.mod") [count, width]) (.nat 0)]
+      else if !positive leaf then
+        goals := [natLe (apps (c "Nat.mul") [count, width]) (.nat P.usizeMax)]
+    let (T, U) := if join then (leaf, elem) else (elem, leaf)
+    let (_, ps) ← conditions K P m kind r T U none
+    return (none, goals ++ ps)
+
+def all : List KTm → KTm
+  | [] => c "True"
+  | [p] => p
+  | p :: ps => andProp p (all ps)
+
+def entry (K : Logic KTm KTy) (P : Program) (result : Bool)
+    (m : Option String) (L : Facts) (σ : Inst KTm KTy) (a : KTy) : Option KTy := do
+  let .ty p := a | none
+  let (kind, args) ← call p []
+  guard (if result then kind == sameParts else [coerces, takes, returns].contains kind)
+  let [(_, A), (_, B)] := σ.types | none
+  guard (args[4]? == some (exactTerm P A) && args[12]? == some (exactTerm P B))
+  if !result then
+    for (_, ty) in L do
+      if let .ty e := ty then
+        if let some (name, xs) := call e [] then
+          if name == kind && xs.length == args.length && args[4]? == xs[4]? && args[12]? == xs[12]? then
+            if kind != takes then return ty
+            if accepted (sameIn P L (← args[16]?) (← xs[16]?)) then return ty
+  let step ← compare P m L A B
+  if result then
+    let (.slice _, .each _) := (A, step) | none
+    let len := eq (c "Nat") (K.count B (← args[17]?)) (K.count A (← args[16]?))
+    return .ty (andProp len p)
+  let (_, goals) ← conditions K P m kind step A B args[16]?
+  return .ty (all goals)
+
+end MatchParts
+
+def logic (P : Program) : Logic KTm KTy :=
+  let K := baseLogic P
+  { K with partsEntry := fun result m L σ a => (MatchParts.entry K P result m L σ a).getD a }
 
 mutual
 /-- A runtime type determines its entry once it has no type parameter or

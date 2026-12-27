@@ -815,7 +815,7 @@ impl Fx<'_, '_> {
         if matches!(
             sig.intrinsic,
             Some(c::Intrinsic::Mem {
-                op: c::MemOp::Transmute | c::MemOp::Zeroed,
+                op: c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed,
             })
         ) {
             return self.representation(&types, args, None).map(Some);
@@ -2132,6 +2132,16 @@ impl Fx<'_, '_> {
         let Some((g, types, evs, sig)) = self.target(f)? else {
             return Err(unsupported("an erased accessor"));
         };
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::CoerceRef | c::MemOp::CoerceMut
+            })
+        ) {
+            self.hold_coerce(x, &types, args)?;
+            self.flush(start, out);
+            return Ok(());
+        }
         if matches!(
             sig.intrinsic,
             Some(c::Intrinsic::Mem {

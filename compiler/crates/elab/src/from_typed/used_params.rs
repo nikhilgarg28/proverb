@@ -256,7 +256,8 @@ impl<'d> Uses<'d> {
 fn start(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Used> {
     let lang = f.attrs.lang.as_deref();
     let layout = lang.is_some_and(|l| l.starts_with("layout."));
-    let record = lang == Some("typed.record.mk");
+    let record =
+        lang == Some("typed.record.mk") || lang.is_some_and(|name| name.starts_with("parts."));
     let opaque = lang.is_none() && f.body.is_none();
     let signed = |a: &str| {
         let locals = f.locals.iter().map(|l| l.ty);

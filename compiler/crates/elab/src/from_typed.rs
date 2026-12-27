@@ -1732,6 +1732,8 @@ impl Env {
                         f.attrs.lang.as_deref(),
                         Some(
                             "mem.view"
+                                | "mem.coerce_ref"
+                                | "mem.coerce_mut"
                                 | "mem.view_mut"
                                 | "mem.checked_view"
                                 | "mem.checked_view_mut"
@@ -4180,10 +4182,7 @@ fn elaborate_with_reads(
                 .iter()
                 .rev()
                 .fold(c::TmTree::Sort { u: 0 }, |r, a| c::tree::pi(a.clone(), r));
-            let value = domains
-                .iter()
-                .rev()
-                .fold(c::tree::c("True", &[]), |r, a| c::tree::lam(a.clone(), r));
+            let value = opaque_proposition(&domains);
             let lower = |st: &mut Store, t: &c::TmTree| {
                 c::tree::lower_closed_at(st, env.type_decls(), t).or_else(|_| {
                     unsupported(d.node, "a proposition the proof checker does not represent")
@@ -4199,6 +4198,15 @@ fn elaborate_with_reads(
         }
         _ => unsupported(d.node, "this kind of declaration"),
     }
+}
+
+/// The hidden body of a primitive proposition (logic.prop.opaque).
+/// Its type is Prop, never a proof. No equation may be exported for it.
+fn opaque_proposition(domains: &[c::TmTree]) -> c::TmTree {
+    domains
+        .iter()
+        .rev()
+        .fold(c::tree::c("True", &[]), |r, a| c::tree::lam(a.clone(), r))
 }
 
 const RECEIVER_SNAPSHOT: &str = "$receiver_snapshot";
@@ -9403,10 +9411,13 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
     Some(match item {
         "mem.zeroed" => c::MemOp::Zeroed,
         "mem.slice_bound" => c::MemOp::SliceBound,
+        "mem.coerce_ref" => c::MemOp::CoerceRef,
         "mem.view" | "mem.checked_view" => c::MemOp::View,
+        "mem.coerce_mut" => c::MemOp::CoerceMut,
         "mem.view_mut" | "mem.checked_view_mut" => c::MemOp::ViewMut,
         "mem.ptr_address" | "mem.slice_address" => c::MemOp::PtrAddress,
         "mem.ptr_cast" => c::MemOp::PtrCast,
+        "mem.coerce" => c::MemOp::Coerce,
         "mem.transmute" | "mem.read_representation" => c::MemOp::Transmute,
         "mem.offset" => c::MemOp::Offset,
         "mem.fresh_empty" => c::MemOp::FreshEmpty,

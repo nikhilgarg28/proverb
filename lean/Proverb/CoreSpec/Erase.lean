@@ -1231,7 +1231,8 @@ partial def forcedSpecialize : List String :=
   let required := P.fns.filterMap fun (n, sig) =>
     -- A size and an alignment do not determine a type. Propagate
     -- specialization to callers with open arguments to same_type.
-    if sig.intrinsic matches some (.mem .sameType) then some n
+    if sig.intrinsic matches some (.mem .sameType) | some (.mem .coerceRef) | some (.mem .coerceMut)
+    then some n
     else if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
     else if hasAccessorTable P sig || returnsDescriptor P sig.ret ||
         sig.typeParams.any (·.byteExtent) ||
@@ -3135,7 +3136,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       let l ← dynSource P o
       return some (← dropDyn P l t)
     if let some (.mem op) := sig.intrinsic then
-      if op == .transmute || op == .zeroed then return some (← transmute P types as dest)
+      if op == .transmute || op == .coerce || op == .zeroed then return some (← transmute P types as dest)
       -- The pointer selects the layout, independently of the extra
       -- type arguments for the Corp and its stake.
       if op matches .load | .take | .store then
@@ -3165,7 +3166,7 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
   -- `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
   -- layout; a type with no runtime part has size 0 and alignment 1.
   if let some (.mem op) := i then
-    if op == .transmute || op == .zeroed then return some (← transmute P types as none)
+    if op == .transmute || op == .coerce || op == .zeroed then return some (← transmute P types as none)
     if op == .sameType then
       let [a, b] := types | throwE (unsupported "a type comparison needs two types")
       let some x := TypeKey.genc ktmKeys a | throwE (unsupported "the first type has no key")
@@ -3517,6 +3518,35 @@ def holdView (x : String) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) : L
     else
       setName x (.erased b)
 
+/-- Locate the only runtime field in each transparent wrapper around
+text or a slice. Project both descriptors, never the storage they point at. -/
+partial def descriptorPath (path : Path) (T : Kernel.Ty) : LM (Path × Kernel.Ty) := do
+  if let some elem := viewElement T then return (path, elem)
+  let some (name, _) := Run.payload P T | throwE (unsupported "a non-transparent descriptor")
+  let .whole p U ← field P path T name | throwE (unsupported "an erased descriptor")
+  descriptorPath p U
+
+def holdCoerce (x : String) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) : LM Unit := do
+  let [a, b] := types | throwE (unsupported "coerce without a target")
+  unless ← liftE (descriptor P a) do return ← holdView P x types as
+  let p ← match as with
+    | [.shr p] | [.mut p] => pure p
+    | _ => throwE (unsupported "coerce without a source")
+  let .whole src _ ← place P p | throwE (unsupported "a split descriptor")
+  let (src, _) ← descriptorPath P src a
+  let desc ← liftM (temp (← liftE (rty P b)))
+  let (dst, elem) ← descriptorPath P ⟨desc, []⟩ b
+  let len ← liftM (temp (← liftM wordR))
+  emit (.assign ⟨len, []⟩ (.len src.ir (← getThe Fx).word))
+  if let some (join, stride) ← liftE (Run.regroup P a b) then
+    let op := if join then IOp.mul else IOp.div
+    emit (.assign ⟨len, []⟩ (.prim op .proved (.read ⟨len, []⟩) (← liftM (wordC stride))))
+  let addr ← liftM (temp bytePtr)
+  emit (.assign ⟨addr, []⟩ (.sliceData src.ir))
+  let ptr ← typedPointer P addr (← liftE (rty P elem))
+  emit (.assign dst.ir (.range ⟨ptr, []⟩ (.literal 0) (.local len)))
+  setName x (.place ⟨desc, []⟩ b)
+
 /-- `hold x = f(..)` in a shared body, where `f` is called at dynamic type
 arguments: a call of its shared body, each yielded place bound by the
 pointer it comes back as. False for any other hold. -/
@@ -3532,6 +3562,9 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
     | .fn g => if types.any mentionsParam then pure g else return false
   let some sig := sharedSig P g
     | throwE (unsupported "a call of a function the program does not declare")
+  if sig.intrinsic matches some (.mem .coerceRef) | some (.mem .coerceMut) then
+    holdCoerce P x types as
+    return true
   if sig.intrinsic matches some (.mem .view) | some (.mem .viewMut) then
     holdView P x types as
     return true
@@ -3566,6 +3599,8 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
 def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Unit := do
   if ← holdShared P x f as then return
   let some (g, types, params, ret, i) ← target P f | throwE (unsupported "an erased accessor")
+  if i matches some (.mem .coerceRef) | some (.mem .coerceMut) then
+    return ← holdCoerce P x types as
   if i matches some (.mem .view) | some (.mem .viewMut) then
     return ← holdView P x types as
   let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")

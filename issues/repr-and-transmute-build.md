@@ -1276,3 +1276,34 @@ also name the new home of Abort and one now has the typed tree for the
 Pair model constructor. No program, error code or rejection changed.
 The trust-report case, the byte-classes UI case and the full typed-tree
 fixture test passed on rerun.
+
+### Calling Coerce and running it
+
+The four relations are opaque. At a call, the model and Core compare
+the two types before search. They consult visible fields and facts
+already in scope, check the target's proof fields and prevent writing
+back through a source whose invariant could be lost. The mismatch
+diagnostic names the inner pair. This step handles direct guards and
+the length of corresponding slices. Obligations under binders and the
+remaining equations on results still need work.
+
+Coercion has its own memory operations. It preserves typed cells,
+including pointer cells. A reference retains the original data address
+and changes a slice length by the group count, never by dividing byte
+sizes. The descriptor of a newtype around text travels by value. The
+model's two triples of units become six units and then three pairs.
+The six backend runs on this case agreed with the model. Eight driver
+tests passed, including both profiles on C, Cranelift and LLVM for
+zero-sized parts, a text wrapper, mutable regrouping and a generic call
+guarded by same_type. The Lean build included the kernel tests, both
+runners and the library checker.
+
+Of 119 accepted programs in the six affected directories, 104 now
+reach erasure. The only remaining positive coerce gap uses Vec.
+The empty Vec negative case also needs that method. In the empty-array
+negative case, RFC 0101 rejects the bare `prove!(_)` with P0270 before
+the intended P0312. A separate run with just `_` reached P0312.
+
+The owner allows a documented compile-time-change exception if the
+measurements still call for it after optimization. Keep collecting
+the stage costs and record the explanation on the pull request.

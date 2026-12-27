@@ -569,6 +569,9 @@ inductive MemOp where
   type. The source can be a byte slice and need not be aligned for the
   target. Validity and equal byte lengths are foundation's premises. -/
   | transmute
+  /-- Rename parts without decoding bytes. Slice lengths count elements,
+  including when each part occupies no storage. -/
+  | coerce | coerceRef | coerceMut
   /-- Borrow the same extent at a different type. The mode of the loan
   is preserved. Its proof obligations belong to the library signature. -/
   | view | viewMut

@@ -437,12 +437,15 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .zeroed, [T], [] => match sig.ret with | .owned r => isParam T r | _ => false
   | .sliceBound, [T], [(.shr, .slice t)] => isParam T t && unit sig.ret
   | .sliceBound, [T], [(.shr, t)] => isParam T t && unit sig.ret
+  | .coerceRef, [T, U], [(.shr, p)]
   | .view, [T, U], [(.shr, p)] =>
     isParam T p && (match sig.ret with | .places [(false, r)] => isParam U r | _ => false)
+  | .coerceMut, [T, U], [(.mut, p)]
   | .viewMut, [T, U], [(.mut, p)] =>
     isParam T p && (match sig.ret with | .places [(true, r)] => isParam U r | _ => false)
   | .transmute, [U], [(.shr, .slice (.int 8 false false))] =>
     match sig.ret with | .owned r => isParam U r | _ => false
+  | .coerce, [T, U], [(.val, p)]
   | .transmute, [T, U], [(.val, p)] | .transmute, [T, U], [(.shr, p)] =>
     isParam T p && (match sig.ret with | .owned r => isParam U r | _ => false)
   | .ptrAddress, [], [(.shr, .slice (.int 8 false false))] =>
@@ -977,14 +980,16 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
 
 /-- `LArgsOk`. -/
-def largs (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
+def largs (primitive : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
     M Tm LT (Inst Tm LT)
   | [], [], σ => pure σ
   | .term t :: as, q :: qs, σ => do
-    let t ← termHere K O S t (K.subst σ q.ty)
-    need (O.hasType S.logic t (K.subst σ q.ty))
+    let A := K.subst σ q.ty
+    let A := if primitive then K.partsEntry false S.module S.logic σ A else A
+    let t ← termHere K O S t A
+    need (O.hasType S.logic t A)
       (err "core.check.call" s!"the term for {q.name} does not check")
-    largs S as qs (σ.bind q.name t)
+    largs primitive S as qs (σ.bind q.name t)
   | _, _, _ => throw (err "core.check.call" "the logical arguments do not match the needs block")
 
 /-- `GivesOk`. -/
@@ -993,7 +998,7 @@ def gives (S : State Tm LT) : Inst Tm LT → List String → List (String × LT)
   | σ, [], [] => pure (S, σ)
   | σ, x :: xs, (w, A) :: gs => do
     need (decide (x ∉ S.names)) (err "core.check.call" s!"the name {x} is not fresh")
-    gives (S.addLogic [(x, K.subst σ A)]) (σ.bind w (K.var x)) xs gs
+    gives (S.addLogic [(x, K.partsEntry true S.module S.logic σ (K.subst σ A))]) (σ.bind w (K.var x)) xs gs
   | _, _, _ => throw (err "core.check.call" "the names bound differ in number from the gives block")
 
 /-- The message for a callee with no signature (`core.check.call`,
@@ -1026,7 +1031,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   need (fs.intrinsic != some .drop || f.types.all O.droppable)
     (err "core.ctx.drop" "no drop exists for the type")
   let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
-  let σ2 ← largs K O S1 ls fs.needs σ1
+  let σ2 ← largs K O (partsPrimitive fs) S1 ls fs.needs σ1
   apartAll K O S used us
   pure (fs, σ2, S1, ws, held)
 

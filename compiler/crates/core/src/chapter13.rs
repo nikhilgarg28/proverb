@@ -1555,6 +1555,10 @@ pub enum MemOp {
     /// Copy a shared source's representation into fresh target storage.
     /// The source can be an unaligned byte slice.
     Transmute,
+    /// Rename parts without interpreting their bytes (RFC 0111).
+    Coerce,
+    CoerceRef,
+    CoerceMut,
     /// Reborrow the same region, retaining its mode.
     View,
     ViewMut,
