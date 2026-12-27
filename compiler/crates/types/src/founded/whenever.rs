@@ -440,6 +440,9 @@ impl Region {
                             }
                         }
                     }
+                    // Binding a variable consumes this equation. Only
+                    // decompose two matching constructor applications.
+                    continue;
                 }
                 (Kind::Adt(x, _), Kind::Adt(y, _)) if x == y => (),
                 (Kind::Std(x, _), Kind::Std(y, _)) if x == y => (),
@@ -491,6 +494,7 @@ fn check_anchors(
     out: &mut Vec<(FileId, Diagnostic)>,
 ) {
     let mut store = Types::new(&sigs.interner);
+    let mut invalid = HashSet::new();
     for (interface, is_anchor) in [(id, false), (rule.anchor, true)] {
         for imp in implementations(sigs, interface) {
             let result = uniform(sigs, &store, imp).and_then(|()| {
@@ -498,6 +502,11 @@ fn check_anchors(
                     return Ok(());
                 }
                 let owner = reader.package(imp.file);
+                if invalid.contains(&owner) {
+                    // An invalid provider has its own diagnostic. Do not also
+                    // report that its anchor has no matching implementation.
+                    return Ok(());
+                }
                 let mut available = HashSet::new();
                 let mut todo = vec![owner];
                 let world = &reader.unrecorded().world;
@@ -518,6 +527,9 @@ fn check_anchors(
                 search.cover(&mut store, imp, rule)
             });
             if let Err(reason) = result {
+                if !is_anchor {
+                    invalid.insert(reader.package(imp.file));
+                }
                 let diagnostic = Diagnostic::new(
                     codes::GENERIC_REQUIREMENT,reason,
                     header(reader,imp.file,imp.node),
