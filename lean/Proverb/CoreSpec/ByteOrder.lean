@@ -28,6 +28,34 @@ private theorem digits_succ (n v : Nat) :
   simp only [digits, List.range_succ_eq_map, List.map_cons, List.map_map, Function.comp_def,
     Nat.pow_zero, Nat.div_one, Nat.pow_succ', Nat.div_div_eq_div_mul]
 
+/-- The recursive writer in foundation::mem takes one low octet at
+a time. In big endian order that octet goes after the remaining digits. -/
+def writeDigits (be : Bool) (v : Nat) : Nat → List Int
+  | 0 => []
+  | n + 1 =>
+    let rest := writeDigits be (v / 256) n
+    let b : Int := v % 256
+    if be then rest ++ [b] else b :: rest
+
+private theorem writeDigits_eq (be : Bool) (n v : Nat) :
+    writeDigits be v n = orderBytes be (digits n v) := by
+  induction n generalizing v with
+  | zero => simp [writeDigits, digits, orderBytes]
+  | succ n ih =>
+    rw [writeDigits, digits_succ, ih]
+    cases be <;> simp [orderBytes]
+
+/-- Agreement with the interpreter at any width, including a leading
+zero octet, either order, and negative signed inputs. -/
+theorem writer_agrees (be : Bool) (n : Nat) (x : Int) :
+    writeDigits be (bits (8 * n) x) n = orderBytes be (toLeBytes (8 * n) x) := by
+  rw [writeDigits_eq]
+  simp only [digits, toLeBytes, Nat.mul_div_cancel_left n (by decide : 0 < 8)]
+
+#guard writeDigits true 0x0102 4 == [0, 0, 1, 2]
+#guard writeDigits false 0x0102 4 == [2, 1, 0, 0]
+#guard writeDigits true (bits 16 (-2)) 2 == [255, 254]
+
 private theorem sum_digits (n v : Nat) (h : v < 256 ^ n) :
     sumBytes (digits n v) = v := by
   induction n generalizing v with

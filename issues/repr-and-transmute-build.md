@@ -574,3 +574,14 @@ Planned at the owner's request, after RFC 0111 was accepted.
   failed two guards and the proof of the length bound.
 - These are the model rules. The source-level members, the executable
   checks generated from them and the independent comparison are still due.
+
+### Native byte order
+
+- In `Proverb.CoreSpec.ByteOrder`, `writer_agrees` proves that the recursive
+  writer in `foundation::mem` agrees with the interpreter's byte extraction
+  for any integral number of bytes, in both byte orders. It takes the
+  low byte with a remainder and divides by 256 even when higher bytes are
+  zero. The existing positional sum and two inverse laws apply to the
+  resulting list.
+- `lake build Proverb.CoreSpec.ByteOrder` passed. Three guards check
+  leading zero bytes in either order and the bits of a negative integer.
