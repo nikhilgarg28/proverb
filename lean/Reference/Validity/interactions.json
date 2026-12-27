@@ -435,7 +435,8 @@
       "gen.assoc.copy",
       "gen.assoc.discard",
       "gen.assoc",
-      "core.check.trait"
+      "core.check.trait",
+      "core.ty.assoc"
     ],
     "open": "Discharge generic call admission, source-to-Core binding and the remaining forms of structural Copy. Confirm classifier agreement over all well-founded declarations. Resolve the combined-marker decision in issues/associated-copy-and-relaxed-discard.md.",
     "evidence": [
@@ -680,6 +681,23 @@
           "core.check.trait"
         ],
         "scope": "An accepted program supplies a single prepared environment where every original implementation provides all its member values and satisfies the Copy and Discard requirements together."
+      },
+      {
+        "rules": [
+          "core.ty.assoc",
+          "gen.assoc.copy"
+        ],
+        "proof": "ProjectionBinding.abstract_copy",
+        "scope": "When the accessible bounds never assign this member, a parameter receiver at canonical arguments stays abstract and only the trait declaration controls its Copy verdict, even with concrete implementation evidence present."
+      },
+      {
+        "rules": [
+          "core.ty.assoc",
+          "gen.assoc.copy",
+          "gen.assoc.discard"
+        ],
+        "proof": "ProjectionBinding.known_atomic",
+        "scope": "A parameter receiver whose known binding normalizes to a scalar, logical, pointer or function type passes both actual class queries regardless of the member’s declared marks."
       }
     ]
   }

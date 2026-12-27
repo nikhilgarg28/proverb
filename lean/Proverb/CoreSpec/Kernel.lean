@@ -2352,6 +2352,38 @@ private def FieldEvidence.member (ops : FieldEvidence) (params : List TyParam) (
     (es : List Ev) (T : Ty) : Ty :=
   ops.instantiate params ((params.map (·.name)).zip args) (evidenceFor params es) [] T
 
+/-- The type a bound in scope on the type parameter `recv` fixes its
+associated type `I<args>::N` to, through the supertraits the bound brings. -/
+-- spec: core.ty.assoc gen.assoc.copy
+def bindingForProjection (P : Program) (normalize : Ty → Ty) (recv : Ty) (I N : String) (args : List Ty) :
+    Option Ty :=
+  match recv with
+  | .param a =>
+    ((P.scope.filter (·.name == a)).flatMap fun q => q.bounds.flatMap (P.closureAt recv)).findSome? fun c =>
+      if c.trait == I && c.args.length == args.length && c.args.map normalize == args
+      then c.bindings.lookup N else none
+  | _ => none
+
+/-- A parameter uses the equalities in its bound closure. A concrete
+receiver can use the implementation evidence carried by the projection. -/
+-- spec: core.ty.assoc gen.assoc.copy
+def resolveProjection (P : Program) (normalize : List Ty → Ty → Ty)
+    (concrete : String → String → Ty → List Ty → List KTm → List Ev → Ty)
+    (seen : List Ty) (I N : String) (ts : List Ty) (is : List KTm) (es : List Ev) : Ty :=
+  let me : Ty := .assoc I N ts is es
+  match ts with
+  | [] => me
+  | recv :: args =>
+    match recv with
+    | .param _ =>
+      if seen.contains me then me
+      else
+        let next := seen ++ [me]
+        match bindingForProjection P (normalize next) recv I N args with
+        | some T => normalize next T
+        | none => me
+    | _ => concrete I N recv args is es
+
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
 partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv : Ty)
@@ -2427,51 +2459,24 @@ partial def meets (P : Program) (T : Ty) (b : Bound) (indexed : Bool := true) : 
   implementsTy P T b.trait b.args (if indexed then some b.indices else none) &&
     b.bindings.all fun (n, u) => normTyIn P [] (.assoc b.trait n (T :: b.args) [] []) == normTyIn P [] u
 
-/-- The type a bound in scope on the type parameter `recv` fixes its
-associated type `I<args>::N` to, through the supertraits the bound brings;
-`seen` as in `normTyIn`. -/
-partial def fixedBy (P : Program) (seen : List Ty) (recv : Ty) (I N : String) (args : List Ty) :
-    Option Ty :=
-  match recv with
-  | .param a =>
-    ((P.scope.filter (·.name == a)).flatMap fun q => q.bounds.flatMap (P.closureAt recv)).findSome? fun c =>
-      if c.trait == I && c.args.length == args.length && c.args.map (normTyIn P seen) == args
-      then c.bindings.lookup N else none
-  | _ => none
-
 /-- `normTy`, with the projections of type parameters being replaced now in
 `seen`: a binding that leads back to one of them leaves it as written, so
 normalizing ends. -/
 partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty :=
-  normalizeTypeShape (normForm P seen) (fun i n _ => normalizeProjection P seen i n)
+  normalizeTypeShape (normForm P seen) (fun i n _ =>
+    resolveProjection P (normTyIn P) (concreteProjection P seen) seen i n)
 
-/-- Resolve a projection after normalizing its arguments in the current scope. -/
--- spec: core.ty.assoc core.check.trait
-partial def normalizeProjection (P : Program) (seen : List Ty) (I N : String)
-    (ts : List Ty) (is : List KTm) (es : List Ev) : Ty :=
-  match ts with
-  | recv :: args =>
-    match recv with
-    | .param _ =>
-      let me : Ty := .assoc I N ts is es
-      if seen.contains me then me
-      else
-        let seen := seen ++ [me]
-        match fixedBy P seen recv I N args with
-        | some T => normTyIn P seen T
-        | none => me
-    | _ =>
-      match es with
-      -- by its evidence (`core.check.evidence`): the implementation's
-      -- definition, once the evidence proves the receiver meets the trait
-      | [e@(.impl m types idx reqs)] =>
-        match P.evAssoc e recv I args N is m types idx reqs with
-        | some T => normTyIn P seen T
-        | none => .assoc I N ts is es
-      -- a bound's stays abstract, and so does one without evidence: no
-      -- implementation is looked for
-      | _ => .assoc I N ts is es
-  | [] => .assoc I N ts is es
+/-- Resolve a concrete receiver using the implementation evidence carried by the projection. -/
+-- spec: core.ty.assoc core.check.evidence
+partial def concreteProjection (P : Program) (seen : List Ty) (I N : String)
+    (recv : Ty) (args : List Ty) (is : List KTm) (es : List Ev) : Ty :=
+  let me : Ty := .assoc I N (recv :: args) is es
+  match es with
+  | [e@(.impl m types idx reqs)] =>
+    match P.evAssoc e recv I args N is m types idx reqs with
+    | some T => normTyIn P seen T
+    | none => me
+  | _ => me
 
 /-- The form of a type of the logic with everything done that `Snap` and
 `ModelOf` do at a type that is known (`types.logical.snapshot`,
@@ -3423,6 +3428,17 @@ no index is part of. -/
 def Program.partTyAt (P : Program) (params : List TyParam) (args : List Ty) (es : List Ev)
     (T : Ty) : Ty :=
   P.fieldEvidence.member params args es T
+
+/-- The equality available in the receiver's bound closure at this visit. -/
+-- spec: core.ty.assoc gen.assoc.copy
+def fixedBy (P : Program) (seen : List Ty) (recv : Ty) (I N : String) (args : List Ty) : Option Ty :=
+  bindingForProjection P (normTyIn P seen) recv I N args
+
+/-- Resolve an associated member after normalizing its arguments. -/
+-- spec: core.ty.assoc gen.assoc.copy
+def normalizeProjection (P : Program) (seen : List Ty) (I N : String)
+    (ts : List Ty) (is : List KTm) (es : List Ev) : Ty :=
+  resolveProjection P (normTyIn P) (concreteProjection P seen) seen I N ts is es
 
 /-- A type with each associated type of a concrete receiver replaced by
 the type its implementation gives, and of a type parameter by the type a
