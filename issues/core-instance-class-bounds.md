@@ -46,3 +46,9 @@ for positive and negative cases in both checkers.
 Claude flagged the possibility while investigating an invalid supertrait
 implementation. Both independent Rust Core probes above reproduced it on
 the Core code of `a0ee53b`. The Lean Core verdict is still to be checked.
+
+### 2026-12-27, overlap with PR #886
+[PR #886](https://github.com/nikhilgarg28/proverb/pull/886) already
+adds the missing Core class checks alongside `Send`. Verify both probes
+against that change before closing this issue. At `52d31d1` its source
+supertrait check still passes an unconditional success predicate.
