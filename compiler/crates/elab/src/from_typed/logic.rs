@@ -4373,7 +4373,7 @@ impl Types<'_> {
                     let x = k::assoc_name(a, &k::slot_trait(tr, index), n);
                     if runtime_a {
                         // hidden snapshot types are no binders of a
-                        // run-time parameter's; an associated type has five
+                        // run-time parameter's.
                         if n.starts_with('$') {
                             continue;
                         }
@@ -9363,7 +9363,7 @@ impl Types<'_> {
             .type_levels
             .get(tr)
             .is_some_and(|s| s.assocs.contains(n));
-        vars.into_iter().take(if logical { 4 } else { 8 })
+        vars.into_iter().take(type_var_count(logical))
     }
 
     pub(super) fn generic_args(
@@ -9479,7 +9479,7 @@ impl Types<'_> {
                         .collect::<Vec<_>>()
                 };
                 // a run-time parameter's open associated types: their
-                // five terms each, and no binder for a hidden snapshot type
+                // terms, with no binder for a hidden snapshot type
                 let open: Vec<&String> = iface
                     .assocs
                     .iter()
@@ -11832,6 +11832,13 @@ pub(super) fn default_slots(
     slots
 }
 
+/// Snapshot, model, reader and layout are available at every level.
+/// A marked type cannot supply any of the exact types, including the
+/// forms of its snapshot and model. Defaults and witnesses must agree.
+fn type_var_count(marked: bool) -> usize {
+    if marked { 4 } else { 4 + ExactAs::ALL.len() }
+}
+
 /// The variables a trait's logical default takes after its interface's
 /// parameters and the fields before it: those of [`type_var_binders`], for
 /// `Self`, each parameter of the trait and each associated type, that the
@@ -11858,10 +11865,8 @@ fn default_vars<'a>(
         let Some(a) = model.strip_suffix(&k::model_name("")) else {
             continue;
         };
-        for (i, (x, ty)) in type_var_binders(w, a).into_iter().enumerate() {
-            if i == 4 && marked.contains(&position) {
-                continue;
-            }
+        let count = type_var_count(marked.contains(&position));
+        for (i, (x, ty)) in type_var_binders(w, a).into_iter().take(count).enumerate() {
             if !iface.params.contains(&x) {
                 out.push((of, i, x, ty));
             }
