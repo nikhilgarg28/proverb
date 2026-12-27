@@ -4510,8 +4510,11 @@ impl<'a> Emit<'a> {
         }
         let e = self.expr(n)?;
         // a proof is not moved or copied, nor a proposition: each is a term;
-        // nor is the place an accessor yields
+        // nor is the place an accessor yields. A logical index reads
+        // an element from a list or a snapshot, even at a return site.
+        // It has no runtime place from which to move a value.
         if self.yields.contains(&n.index())
+            || (self.logic && n.kind() == K::IndexExpr && matches!(e.role, t::Role::Term))
             || !self.place_expr(n)
             || matches!(e.role, t::Role::Proof | t::Role::Prop)
         {

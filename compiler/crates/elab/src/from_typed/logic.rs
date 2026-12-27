@@ -5219,6 +5219,22 @@ impl Types<'_> {
                 self.model_of(e.node, *word, self.term(inner, s)?)
             }
             K::Model(inner) => self.model(inner, s),
+            K::Builtin { name, args } if name == "sequence.snapshot_index" => {
+                let [base, index] = args.as_slice() else {
+                    return unsupported(e.node, "a malformed snapshot index");
+                };
+                let t::Ty::Snap(ty) = self.d.ty(base.ty) else {
+                    return unsupported(e.node, "an index into a non-snapshot");
+                };
+                let (elem, len) = match self.d.ty(*ty) {
+                    t::Ty::Array { elem, len } => (*elem, Some(len_tm(len))),
+                    t::Ty::Slice(elem) => (*elem, None),
+                    _ => return unsupported(e.node, "a snapshot without elements"),
+                };
+                let value = self.term(base, s)?;
+                let i = self.term(index, s)?;
+                self.element(e.node, elem, len, value, i, s)
+            }
             // Array snapshots are dependent pairs. Both projections
             // are ordinary terms checked by the proof kernel.
             K::Builtin { name, args }

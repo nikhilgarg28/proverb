@@ -614,6 +614,25 @@ impl<'a> Emit<'a> {
             return unsupported(n, "an index in logical code without std's `List`");
         };
         let list = self.term(base)?;
+        // A captured sequence already holds snapshots. Reading one
+        // element must not take its model or snapshot a second time.
+        if let t::Ty::Snap(t) = self.tys[list.ty.0 as usize]
+            && matches!(
+                self.tys[t.0 as usize],
+                t::Ty::Array { .. } | t::Ty::Slice(_)
+            )
+        {
+            let ty = self.expr_ty(n)?;
+            return Ok(t::Expr {
+                node: t::NodeId(n.index()),
+                ty,
+                role: self.role(ty),
+                kind: t::ExprKind::Builtin {
+                    name: "sequence.snapshot_index".into(),
+                    args: vec![list, self.term(idx)?],
+                },
+            });
+        }
         let elem = match &self.tys[list.ty.0 as usize] {
             t::Ty::Adt { args, .. } if args.len() == 1 => args[0],
             _ => return unsupported(base, "an index of something other than a list"),

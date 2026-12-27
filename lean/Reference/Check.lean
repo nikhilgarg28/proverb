@@ -2492,6 +2492,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if (← get).logic && f.kind i != "RangeExpr" && w.lang.contains "list.get" then
       let elem ← match ← shallow base with
         | .array e _ | .slice e => pure (some e)
+        | .snap (.array e _) | .snap (.slice e) => pure (some (← snapTy e))
         | .adt k [e] => pure (if w.lang.get? "list" == some k then some e else none)
         | _ => pure none
       if let some e := elem then

@@ -13202,6 +13202,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logic && idx.kind() != K::RangeExpr {
             let elem = match self.kind(bty) {
                 Kind::Array(e, _) | Kind::Slice(e) => Some(e),
+                Kind::Std(Std::Snap, args) => match self.kind(self.tys.at(args, 0)) {
+                    Kind::Array(e, _) | Kind::Slice(e) => Some(self.snap(e)),
+                    _ => None,
+                },
                 Kind::Adt(id, l) if self.cx.reader.is_lang(id, "list") => match self.tys.list(l) {
                     [e] => Some(*e),
                     _ => None,

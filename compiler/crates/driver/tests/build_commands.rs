@@ -14757,3 +14757,17 @@ fn main() {}
     }
     assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
 }
+
+#[test]
+fn indexing_captured_arrays_uses_the_snapshot_and_checks_the_bound() {
+    let w = Workspace::new();
+    let source = "logic fn first(x: Snap<[u8; 2]>) -> Snap<u8> { x[0] }
+        logic fn second<T>(x: Snap<[T; 2]>) -> Snap<T> { x[1] }
+        fn main() {}";
+    w.write("main.prvb", source);
+    success(w.run(&["check", "main.prvb"]));
+    w.write("main.prvb", source.replace("x[1]", "x[2]"));
+    let output = w.run(&["check", "main.prvb"]);
+    assert!(!output.status.success());
+    assert!(text(&output).contains("P0312"), "{}", text(&output));
+}
