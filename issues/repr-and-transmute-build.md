@@ -634,3 +634,16 @@ Planned at the owner's request, after RFC 0111 was accepted.
   Reversing character byte order in a temporary copy failed against
   Lean on U+D7FF. These are two of the three comparisons for milestone
   2. Running generated Proverb checks on the same inputs is still open.
+
+### Repository rerun through da140598
+
+- Run 52085816685 passed lint, 1,874 Rust tests and the incremental,
+  reproducible-C and compile-time jobs. Five Rust tests were skipped.
+  Two Rust tests failed. All 18 differences in the typed-tree test
+  were implementation IDs, the same stable-tag issue as the model job.
+  Comparing the CI output to the files with just those IDs removed
+  gave an exact match. No tree was re-recorded.
+- The new unsized-wrapper unit test still expected the unannotated
+  slice field to be rejected after da140598 restored that case. Split
+  it into an accepted ordinary record and a rejected C record. The
+  wrapper test and both byte-derive unit tests passed locally.

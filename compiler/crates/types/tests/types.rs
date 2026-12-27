@@ -3005,7 +3005,10 @@ fn unsized_wrappers_are_places() {
         ("fn take(p: Path) {}", false),
         ("fn give(p: &Buffer<u8>) -> Buffer<u8> { p }", false),
         ("fn local(p: &Path) { let x = p; }", false),
-        ("struct Entry { bytes: [u8] }", false),
+        // Plain records keep the existing slice descriptor. Only the
+        // transparent tail may be unsized in a fixed layout.
+        ("struct Entry { bytes: [u8] }", true),
+        ("#[repr(C)] struct Entry { bytes: [u8] }", false),
         ("struct Entry { path: Path }", false),
         (
             "#[repr(transparent)] struct Bad { text: str, marker: () }",
