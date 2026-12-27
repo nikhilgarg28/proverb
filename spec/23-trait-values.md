@@ -227,8 +227,9 @@ in `std::any` beside `Any` and is in the prelude (`mod.prelude`), in the
 namespace of types; the binder form of `syntax.any.type` is read after the
 prelude's `Some` as after the prelude's `Any`. It is not a keyword. The
 variant `Some` of `Option` is in the namespace of values, and neither
-hides the other. `gen.any.layout`, `gen.any.closed` and `gen.any.fn-type` (RFC 0062)
-do not apply to a `Some` type: its body may hold a hidden type inline, its
+hides the other. `gen.any.layout`, `gen.any.closed` and the proposed
+`gen.any.fn-type` (RFC 0062 has not landed) do not apply to a `Some` type:
+its body may hold a hidden type inline, its
 hidden types need not be `Closed`, and its body may hold a hidden type at a
 call boundary. A `Some` type belongs to a class (`Copy`, `Discard`) when its
 body does with each binder an opaque type (`gen.some.opaque`), so a class
@@ -237,7 +238,7 @@ is `Copy` because every code type is, and `Some<|S: Show| -> S>` is not
 `Copy` even when it hides `u32`.
 
 ```
-fn evens(n: u32) -> Some<|S: Iterator<Item = u32>| -> S> { Evens { i: 0, n } }   // accepted
+fn evens(n: u32) -> Some<|S: Iterator<Item = u32, Needs = ()>| -> S> { Evens { i: 0, n } }   // accepted
 fn pair() -> Some<|S: Show| -> (S, S)> { (Num { n: 1 }, Num { n: 2 }) }        // accepted: held inline
 fn live() -> Some<|k: Lifetime| -> Token<k>> { .. }                               // rejected: a logical binder
 ```
@@ -295,7 +296,8 @@ comparison and not from the order of the code. Its model is opaque
 (`gen.any.model`). An opaque type may be hidden again in a `Some` or an
 `Any` type whose bound it satisfies.
 
-For `gen.any.closed`, `gen.any.keys` and `fn.pointer.generic` (RFC 0062), an opaque
+For `gen.any.closed`, `gen.any.keys` and the proposed
+`fn.pointer.generic` (RFC 0062 has not landed), an opaque
 type is a name that mentions what stands behind it, and is open or closed
 as that is: an opaque type of a function's result mentions exactly what
 the generic arguments of the call mention, so it is closed, and `Closed`,
@@ -376,7 +378,7 @@ values meet.
 let mut a = evens(3);
 let b = evens(4);
 a = b;                        // accepted: the same function at the same arguments
-let c: Some<|S: Iterator<Item = u32>| -> S> = evens(5);
+let c: Some<|S: Iterator<Item = u32, Needs = ()>| -> S> = evens(5);
 a = c;                        // rejected: the let's own opaque type
 ```
 
