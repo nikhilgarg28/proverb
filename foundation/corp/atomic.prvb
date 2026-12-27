@@ -9,7 +9,7 @@
 use foundation::bytes::Block;
 use foundation::corp::atomic::known::Known;
 use foundation::corp::{Corp, Holding, View, exchanges, view, view_recs_at};
-use foundation::logical::{Exists, Model, Nat, Snap, congr, funext, pow, subst, to_nat, trans};
+use foundation::logical::{Exists, Model, Nat, Snap, bit_and, bit_or, bit_xor, funext, integer_bits, pow, subst, to_nat, trans};
 use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, id_eq, id_eq_of, typeid};
 use foundation::mem::{Ptr, layout_size};
 use foundation::option::Option;
@@ -69,11 +69,25 @@ impl Known for AcqRel {}
 
 impl Known for SeqCst {}
 
-impl Known for usize {}
+impl Known for u8 {}
+
+impl Known for u16 {}
+
+impl Known for u32 {}
 
 impl Known for u64 {}
 
-impl Known for u32 {}
+impl Known for usize {}
+
+impl Known for i8 {}
+
+impl Known for i16 {}
+
+impl Known for i32 {}
+
+impl Known for i64 {}
+
+impl Known for isize {}
 
 impl Known for bool {}
 
@@ -427,11 +441,71 @@ fn fence_acquiring<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder,
 ) -> Holding<S, K, x>
     needs(@(F::acquires() === true));
 
-// The unsigned integers that steps count with. They wrap at `modulus`.
+// The integers that steps compute with, each as the number that its bits
+// spell. Sums and differences wrap at `modulus`, for signed integers too.
 pub trait Counter: Known {
     logic fn number(v: Snap<Self>) -> Nat;
 
     logic fn modulus() -> Nat;
+
+    // The place of a number among all of them, from the least on.
+    logic fn rank(n: Nat) -> Nat;
+}
+
+impl Counter for u8 {
+    logic fn number(v: Snap<u8>) -> Nat {
+        u8::model(v)
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<u8>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        n
+    }
+}
+
+impl Counter for u16 {
+    logic fn number(v: Snap<u16>) -> Nat {
+        u16::model(v)
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<u16>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        n
+    }
+}
+
+impl Counter for u32 {
+    logic fn number(v: Snap<u32>) -> Nat {
+        u32::model(v)
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<u32>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        n
+    }
+}
+
+impl Counter for u64 {
+    logic fn number(v: Snap<u64>) -> Nat {
+        u64::model(v)
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<u64>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        n
+    }
 }
 
 impl Counter for usize {
@@ -441,6 +515,80 @@ impl Counter for usize {
 
     logic fn modulus() -> Nat {
         pow(2, 8 * layout_size<usize>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        n
+    }
+}
+
+impl Counter for i8 {
+    logic fn number(v: Snap<i8>) -> Nat {
+        integer_bits(pow(2, 8 * layout_size<i8>()), i8::model(v))
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<i8>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        (n + pow(2, 8 * layout_size<i8>() - 1)) % pow(2, 8 * layout_size<i8>())
+    }
+}
+
+impl Counter for i16 {
+    logic fn number(v: Snap<i16>) -> Nat {
+        integer_bits(pow(2, 8 * layout_size<i16>()), i16::model(v))
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<i16>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        (n + pow(2, 8 * layout_size<i16>() - 1)) % pow(2, 8 * layout_size<i16>())
+    }
+}
+
+impl Counter for i32 {
+    logic fn number(v: Snap<i32>) -> Nat {
+        integer_bits(pow(2, 8 * layout_size<i32>()), i32::model(v))
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<i32>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        (n + pow(2, 8 * layout_size<i32>() - 1)) % pow(2, 8 * layout_size<i32>())
+    }
+}
+
+impl Counter for i64 {
+    logic fn number(v: Snap<i64>) -> Nat {
+        integer_bits(pow(2, 8 * layout_size<i64>()), i64::model(v))
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<i64>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        (n + pow(2, 8 * layout_size<i64>() - 1)) % pow(2, 8 * layout_size<i64>())
+    }
+}
+
+impl Counter for isize {
+    logic fn number(v: Snap<isize>) -> Nat {
+        integer_bits(pow(2, 8 * layout_size<isize>()), isize::model(v))
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<isize>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        (n + pow(2, 8 * layout_size<isize>() - 1)) % pow(2, 8 * layout_size<isize>())
     }
 }
 
@@ -526,6 +674,227 @@ fn fetch_sub<
         seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
     );
 
+pub logic fn lesser<T: Counter>(v: Nat, n: Nat) -> Nat {
+    if decide!(T::rank(v) <= T::rank(n)) {
+        v
+    } else {
+        n
+    }
+}
+
+pub logic fn greater<T: Counter>(v: Nat, n: Nat) -> Nat {
+    if decide!(T::rank(v) <= T::rank(n)) {
+        n
+    } else {
+        v
+    }
+}
+
+#[attr(Lang { item: "atomic.fetch_and" })]
+pub trusted "A backend makes one instruction of it, which keeps the bits that `n` has too and has this order"
+fn fetch_and<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (
+    l: S,
+    d: S,
+    old: T,
+    got: Holding<S, K, free>,
+    more: Taken<S, K, O, l>,
+)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(
+                p.loc(), x, s, free, late, left, e,
+                |v: Nat| bit_and(v, T::number(snap!(n))),
+            )
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+#[attr(Lang { item: "atomic.fetch_or" })]
+pub trusted "A backend makes one instruction of it, which sets the bits of `n` and has this order"
+fn fetch_or<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (
+    l: S,
+    d: S,
+    old: T,
+    got: Holding<S, K, free>,
+    more: Taken<S, K, O, l>,
+)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(
+                p.loc(), x, s, free, late, left, e,
+                |v: Nat| bit_or(v, T::number(snap!(n))),
+            )
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+#[attr(Lang { item: "atomic.fetch_xor" })]
+pub trusted "A backend makes one instruction of it, which flips the bits of `n` and has this order"
+fn fetch_xor<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (
+    l: S,
+    d: S,
+    old: T,
+    got: Holding<S, K, free>,
+    more: Taken<S, K, O, l>,
+)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(
+                p.loc(), x, s, free, late, left, e,
+                |v: Nat| bit_xor(v, T::number(snap!(n))),
+            )
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+#[attr(Lang { item: "atomic.fetch_min" })]
+pub trusted "A backend makes one instruction of it, which leaves the smaller of the two and has this order"
+fn fetch_min<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (
+    l: S,
+    d: S,
+    old: T,
+    got: Holding<S, K, free>,
+    more: Taken<S, K, O, l>,
+)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(
+                p.loc(), x, s, free, late, left, e,
+                |v: Nat| lesser<T>(v, T::number(snap!(n))),
+            )
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+#[attr(Lang { item: "atomic.fetch_max" })]
+pub trusted "A backend makes one instruction of it, which leaves the larger of the two and has this order"
+fn fetch_max<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (
+    l: S,
+    d: S,
+    old: T,
+    got: Holding<S, K, free>,
+    more: Taken<S, K, O, l>,
+)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(
+                p.loc(), x, s, free, late, left, e,
+                |v: Nat| greater<T>(v, T::number(snap!(n))),
+            )
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
 // ---------------------------------------------------------------------
 // Orders of a load and of a store
 // ---------------------------------------------------------------------
@@ -578,26 +947,71 @@ impl StoreOrder for SeqCst {
 // What lies at a place for atomic steps
 // ---------------------------------------------------------------------
 
-// The types that atomic steps read and write.
+// The types that atomic steps read and write. No pointers yet: a
+// `compare_exchange` compares addresses, and a pointer to a block that is gone
+// may have the address of one to a new block, so for them equal words would
+// say too much.
 pub trait Atom: Known {
     logic fn word(v: Snap<Self>) -> Word;
 }
 
-impl Atom for usize {
-    logic fn word(v: Snap<usize>) -> Word {
-        Word::Bits(usize::model(v))
+impl Atom for u8 {
+    logic fn word(v: Snap<u8>) -> Word {
+        Word::Bits(u8::number(v))
     }
 }
 
-impl Atom for u64 {
-    logic fn word(v: Snap<u64>) -> Word {
-        Word::Bits(u64::model(v))
+impl Atom for u16 {
+    logic fn word(v: Snap<u16>) -> Word {
+        Word::Bits(u16::number(v))
     }
 }
 
 impl Atom for u32 {
     logic fn word(v: Snap<u32>) -> Word {
-        Word::Bits(u32::model(v))
+        Word::Bits(u32::number(v))
+    }
+}
+
+impl Atom for u64 {
+    logic fn word(v: Snap<u64>) -> Word {
+        Word::Bits(u64::number(v))
+    }
+}
+
+impl Atom for usize {
+    logic fn word(v: Snap<usize>) -> Word {
+        Word::Bits(usize::number(v))
+    }
+}
+
+impl Atom for i8 {
+    logic fn word(v: Snap<i8>) -> Word {
+        Word::Bits(i8::number(v))
+    }
+}
+
+impl Atom for i16 {
+    logic fn word(v: Snap<i16>) -> Word {
+        Word::Bits(i16::number(v))
+    }
+}
+
+impl Atom for i32 {
+    logic fn word(v: Snap<i32>) -> Word {
+        Word::Bits(i32::number(v))
+    }
+}
+
+impl Atom for i64 {
+    logic fn word(v: Snap<i64>) -> Word {
+        Word::Bits(i64::number(v))
+    }
+}
+
+impl Atom for isize {
+    logic fn word(v: Snap<isize>) -> Word {
+        Word::Bits(isize::number(v))
     }
 }
 
