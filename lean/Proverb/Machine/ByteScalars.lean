@@ -92,6 +92,19 @@ def scalar (bigEndian : Bool) (bs : List AByte) : Bool :=
     decide (n < 0xd800 ∨ 0xe000 ≤ n ∧ n ≤ 0x10ffff)
   | _ => false
 
+/-- A runtime reader need not build an unchecked character to validate
+it. Once the length is four, the three most significant bytes suffice.
+The low byte is arbitrary even at both ends of the surrogate interval. -/
+theorem scalar_digits (bigEndian : Bool) (a b c d : UInt8) :
+    scalar bigEndian (if bigEndian then [.data d, .data c, .data b, .data a]
+      else [.data a, .data b, .data c, .data d]) = true ↔
+    d.toNat = 0 ∧ c.toNat ≤ 16 ∧
+      (c.toNat = 0 → ¬(216 ≤ b.toNat ∧ b.toNat < 224)) := by
+  have ha := a.toNat_lt
+  have hb := b.toNat_lt
+  have hc := c.toNat_lt
+  cases bigEndian <;> simp [scalar] <;> omega
+
 def character (bigEndian : Bool) := checked (bits 4 (scalar bigEndian))
 
 /-- Text is represented by the UTF-8 bytes themselves, with a target

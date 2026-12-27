@@ -612,3 +612,11 @@ Planned at the owner's request, after RFC 0111 was accepted.
   This exercised numbers, slices, arrays, ASCII and test reporting.
   Both modules had 86 definitions and 24,092 lines. This measures code
   reachable from those entry points, not every generic instantiation.
+
+### Connecting the character check to the model
+
+- `ByteScalars.scalar_digits` proves the check on the three most
+  significant bytes equivalent to the model's numerical Unicode
+  predicate for every four-byte input in both orders. Lean checked the
+  file. A separate source program proved the little-endian branch of
+  that check using three indexed reads and no unchecked character.
