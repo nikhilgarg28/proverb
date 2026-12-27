@@ -4675,7 +4675,7 @@ fn variant_tags(
     text: &str,
     tag: Option<IntTy>,
     target: proverb_target::Target,
-) -> Result<Vec<u64>, Diagnostic> {
+) -> Result<Vec<u64>, Box<Diagnostic>> {
     let mut values = Vec::new();
     let mut used = FastMap::default();
     let mut next = 0i128;
@@ -4688,13 +4688,15 @@ fn variant_tags(
         let written = variant.child(K::Int);
         let Some(tag) = tag else {
             if let Some(n) = written {
-                return Err(Diagnostic::new(
-                    codes::VARIANT_TAG,
-                    "a tag needs an enum with an integer `repr`",
-                    n.span(),
-                    "no integer tag here",
-                )
-                .help("leave out the tag or give the enum an integer representation"));
+                return Err(Box::new(
+                    Diagnostic::new(
+                        codes::VARIANT_TAG,
+                        "a tag needs an enum with an integer `repr`",
+                        n.span(),
+                        "no integer tag here",
+                    )
+                    .help("leave out the tag or give the enum an integer representation"),
+                ));
             }
             continue;
         };
@@ -4717,23 +4719,27 @@ fn variant_tags(
             }),
         };
         let Some(value) = value.filter(|n| (min..limit).contains(n)) else {
-            return Err(Diagnostic::new(
-                codes::VARIANT_TAG,
-                format!("this tag does not fit `{}`", tag.name()),
-                at,
-                "outside the tag type",
-            )
-            .help(format!("choose a tag from {min} to {}", limit - 1)));
+            return Err(Box::new(
+                Diagnostic::new(
+                    codes::VARIANT_TAG,
+                    format!("this tag does not fit `{}`", tag.name()),
+                    at,
+                    "outside the tag type",
+                )
+                .help(format!("choose a tag from {min} to {}", limit - 1)),
+            ));
         };
         if let Some(earlier) = used.insert(value, at) {
-            return Err(Diagnostic::new(
-                codes::VARIANT_TAG,
-                format!("two variants have the tag {value}"),
-                at,
-                "the same tag again",
-            )
-            .also(earlier, "the first variant with this tag")
-            .help("give the second variant a different tag"));
+            return Err(Box::new(
+                Diagnostic::new(
+                    codes::VARIANT_TAG,
+                    format!("two variants have the tag {value}"),
+                    at,
+                    "the same tag again",
+                )
+                .also(earlier, "the first variant with this tag")
+                .help("give the second variant a different tag"),
+            ));
         }
         next = value + 1;
         values.push(value.rem_euclid(1i128 << bits) as u64);
@@ -4782,7 +4788,7 @@ fn data(
         Vec::new()
     } else {
         variant_tags(decl, text, tag, sigs.target).unwrap_or_else(|d| {
-            sigs.diags.push((file, d));
+            sigs.diags.push((file, *d));
             vec![]
         })
     };
