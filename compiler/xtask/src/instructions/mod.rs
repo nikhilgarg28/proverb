@@ -124,6 +124,18 @@ struct Instruction<'a> {
     needs: Vec<Node<'a>>,
     gives: Vec<Node<'a>>,
     result: Option<&'a str>,
+    flow: Flow,
+}
+
+/// Where control goes after an instruction, by its signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    /// It takes no label.
+    On,
+    /// It takes a label, and its result says whether it went there.
+    Either,
+    /// Its result is `!`.
+    Label,
 }
 
 /// An instruction with its operands chosen.
@@ -300,6 +312,8 @@ fn test(arch: &Arch, shared: &Source, source: &Source, seed: u64) -> Result<Repo
         }
     };
     let mut wrong: BTreeMap<usize, String> = BTreeMap::new();
+    // whether each instruction went to its label, and whether it went on
+    let mut went = vec![(false, false); instructions.len()];
     for ((n, before, unset), after) in runs.iter().zip(&outputs) {
         let form = &forms[*n];
         let i = &instructions[form.of];
@@ -308,7 +322,11 @@ fn test(arch: &Arch, shared: &Source, source: &Source, seed: u64) -> Result<Repo
         }
         let scope = scope(arch, i, form, before, Some(after), *unset);
         let false_one = holds(&contracts, text, &i.gives, &scope)?;
+        let went = &mut went[form.of];
+        *went = (went.0 | after.taken, went.1 | !after.taken);
         let why = match (false_one, undeclared(arch, i, form, before, after)) {
+            _ if i.flow == Flow::Label && !after.taken => "it does not jump".to_string(),
+            _ if i.flow == Flow::On && after.taken => "it jumps, and takes no label".to_string(),
             (Some(e), _) => format!("`{}` is false", e.text(text)),
             (None, Some(changed)) => format!("it changes {changed}, which it does not name"),
             (None, None) => continue,
@@ -323,6 +341,13 @@ fn test(arch: &Arch, shared: &Source, source: &Source, seed: u64) -> Result<Repo
             form.of,
             format!("`{line}`: {why}\n  before: {from}\n  after: {to}"),
         );
+    }
+    // an input for each way that it can go
+    for (of, i) in instructions.iter().enumerate() {
+        if i.flow == Flow::Either && went[of] != (true, true) && !wrong.contains_key(&of) {
+            let way = if went[of].0 { "always" } else { "never" };
+            wrong.insert(of, format!("`{}` {way} jumped in these runs", i.name));
+        }
     }
     report.wrong.extend(wrong.into_values());
     Ok(report)
@@ -393,6 +418,7 @@ fn instruction<'a>(
         needs: vec![],
         gives: vec![],
         result: None,
+        flow: Flow::On,
     };
     let items = |kind| {
         let list = f.child(kind).into_iter().flat_map(Node::children);
@@ -418,6 +444,14 @@ fn instruction<'a>(
     }
     i.gives = items(Kind::Gives).filter_map(proof).collect();
     let result = f.child(Kind::Ret).and_then(|r| r.child(Kind::NamedRet));
+    let never = f
+        .child(Kind::Ret)
+        .is_some_and(|r| r.child(Kind::NeverType).is_some());
+    i.flow = match i.operands.iter().any(|x| x.ty == "Label") {
+        true if never => Flow::Label,
+        true => Flow::Either,
+        false => Flow::On,
+    };
     i.result = result.and_then(|r| r.child(Kind::Param)).and_then(ident);
     Ok(Some(i))
 }
@@ -812,6 +846,19 @@ mod tests {
         );
         let four = FLAGS.replace(", p: &mut Parity", "");
         one(sub(&four, "", RIGHT), "changes a flag");
+        // a jump that goes on, and one that goes one way only
+        let jump = |text: &str, result: &str| {
+            wrong(&format!(
+                "pub struct Label {{ }}
+                #[instruction(\"{text}\")]
+                pub trusted \"SDM\" fn jump(to: Label) -> {result};"
+            ))
+        };
+        assert_eq!(jump("jmp {to}", "!"), Vec::<String>::new());
+        one(jump("nop", "!"), "does not jump");
+        assert_eq!(jump("jc {to}", "(taken: bool)"), Vec::<String>::new());
+        one(jump("jmp {to}", "(taken: bool)"), "always jumped");
+        one(jump("nop", "(taken: bool)"), "never jumped");
         // no encoding takes two operands in memory
         let mov = "#[instruction(\"mov {d}, {s}\")]
             pub trusted \"SDM\" fn mov(d: &mut Mem<u32>, s: u32) needs(NEEDS)

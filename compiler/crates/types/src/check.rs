@@ -15,6 +15,7 @@ pub(crate) mod asm;
 pub(crate) mod asm_jump;
 pub(crate) mod asm_memory;
 pub(crate) mod asm_names;
+pub(crate) mod asm_registers;
 mod by;
 pub(crate) mod chain;
 mod decided;
@@ -632,6 +633,8 @@ pub(crate) struct Cx<'r> {
     /// some implementation's bound fixes an associated type,
     /// `impl<I: Tr<N = U>> ..`, which each use of it must meet
     pub impl_equalities: bool,
+    /// where registers' types can come into others (`asm.reg.only`)
+    pub registers: &'r asm_registers::Registers,
     /// `Ref` and `RefMut`, which a `using` head sees through
     pub shared_reference: Option<ItemId>,
     pub mutable_reference: Option<ItemId>,
@@ -4302,6 +4305,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // a variable's own type says more than a later call that needs it
         self.undetermined_locals();
+        self.register_values(&calls);
         for (node, fid, arguments) in &mut calls {
             let callee = &self.cx.sigs.fns[fid.0 as usize];
             let mut contract = Vec::new();
@@ -6136,8 +6140,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.named_call = init.map(|e| Self::outermost_call(e).index());
             }
             // in asm code, `let n: Nat = rax.get();` is logical code
+            let logical = annotated.is_some_and(|(ty, _)| self.logical_type(ty));
+            if let Some(e) = init
+                && !self.asm_let_stands(s, e)
+            {
+                let error = self.error_ty();
+                if let Some(p) = pat {
+                    self.pattern(p, annotated.map_or(error, |(ty, _)| ty), Mode::Val);
+                }
+                self.bind_proof_names(s.child(K::PermBinds));
+                return self.unit();
+            }
             let asm_code = self.asm_code;
-            self.asm_code = asm_code && !annotated.is_some_and(|(ty, _)| self.logical_type(ty));
+            self.asm_code = asm_code && !logical;
             let ty = match init {
                 Some(e) => self.check(e, exp.as_ref()),
                 None => exp
@@ -8385,6 +8400,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             Some(Def::Variant(id, i)) => match self.cx.sigs.adts.get(&id) {
                 Some(adt) => {
+                    self.register_made(n, id);
                     let v = &adt.variants[i as usize];
                     if !v.payload.is_empty() {
                         let msg = format!(
@@ -8985,6 +9001,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         None => self.unchecked_args(&args),
                     };
                 };
+                self.register_made(n, id);
                 let (mut targs, model) = self.adt_arguments(id, expected);
                 // a dependent tuple argument of the type expected: the
                 // payload is checked against it, so a tuple written there
@@ -10033,6 +10050,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if f.instruction.is_some() && !self.asm_code {
             self.instruction_outside(&f.name, at);
+            return self.unchecked_args(args);
+        }
+        // an element of an array or a slice is a part of it, and no call
+        let element = n.kind() == K::IndexExpr
+            && receiver
+                .is_some_and(|(ty, _)| matches!(self.kind(ty), Kind::Array(..) | Kind::Slice(_)));
+        if !element && self.runs_in_asm(f, at) {
             return self.unchecked_args(args);
         }
         if self

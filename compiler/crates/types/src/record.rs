@@ -43,7 +43,7 @@ pub enum Dep {
     /// require themselves, 1 the traits with invalid associated types, 2
     /// the extern types and their layouts, 3 the implementations whose
     /// receiver is not known, 4 whether any implementation has equality
-    /// bounds
+    /// bounds, 5 the types that a register's type can come in by
     Derived(u8),
 }
 

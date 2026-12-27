@@ -1,0 +1,8 @@
+use foundation::arch::x86_64::mov_mem;
+
+fn lent(x: &mut u64) {
+    asm x86_64 [rdi = x.ptr()] { mov_mem(rdi.mem(&mut x), 9); }
+    prove!(x === 9);
+}
+
+fn main() {}

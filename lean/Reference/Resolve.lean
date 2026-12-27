@@ -438,6 +438,13 @@ def reexportSites (w : World) : Array (Nat × List String × String) := Id.run d
           else out := out.push (wf.module, segs ++ [f.text t], (a.getD t) |> f.text)
   return out
 
+/-- The enum that a module declares by this name. -/
+def enumNamed (w : World) (m : Nat) (name : String) : Option Nat :=
+  (w.named m name).find? fun i => w.items[i]!.kind == "EnumItem"
+
+def variantNamed (w : World) (i : Nat) (name : String) : Option Def :=
+  (w.items[i]!.variants.findIdx? (· == name)).map (Def.variant i)
+
 /-- Settle the re-exports in rounds: a target may itself be re-exported. -/
 def withReexports (w : World) : World := Id.run do
   let sites := w.reexportSites
@@ -452,6 +459,12 @@ def withReexports (w : World) : World := Id.run do
       let mods := (path.drop 1).dropLast
       let target := mods.foldlM (fun mi seg =>
         (w.modules[mi]!.children.find? (·.1 == seg)).map (·.2)) w.roots[pkg]!
+      -- a variant, through its enum
+      if let some enum := mods.getLast? then
+        let holder := mods.dropLast.foldlM (fun mi seg =>
+          (w.modules[mi]!.children.find? (·.1 == seg)).map (·.2)) w.roots[pkg]!
+        if let some d := (holder.bind (w.enumNamed · enum)).bind (w.variantNamed · last) then
+          w := { w with reexports := w.reexports.push (m, name, d) }
       if let some tm := target then
         if let some d := w.preludeIn tm last true <|> w.reexport tm last then
           w := { w with reexports := w.reexports.push (m, name, d) }
@@ -1899,11 +1912,12 @@ partial def visit (n : Nat) : M Unit := do
       | some l => (f.nodes l).filter (f.kind · == "AsmInput")
       | none => #[]
     let outer ← get
-    modify fun s => { s with asmInput := arch }
-    for i in inputs do
-      for c in f.nodes i do visit c
-    modify fun s => { s with asmInput := outer.asmInput }
+    -- nothing in code for another architecture is looked up (`asm.arch`)
     if let some arch := arch then
+      modify fun s => { s with asmInput := some arch }
+      for i in inputs do
+        for c in f.nodes i do visit c
+      modify fun s => { s with asmInput := outer.asmInput }
       push
       let mut seen : Array String := #[]
       for i in inputs do
@@ -2084,6 +2098,8 @@ def imports : M Unit := do
       continue
     let count := if list.isSome then segs.size else segs.size - 1
     let mut ok := true
+    -- the enum that ends the path, whose variants are named
+    let mut enum : Option Nat := none
     for k in [1:count] do
       let t := segs[k]!
       if !ok then continue
@@ -2095,18 +2111,28 @@ def imports : M Unit := do
         continue
       match c.w.modules[mod]!.children.find? (·.1 == f.text t) with
       | some (_, m) => mod := m; use t (.module m)
-      | none => report "P0103" t; ok := false
+      | none =>
+        enum := if k + 1 == count then c.w.enumNamed mod (f.text t) else none
+        match enum with
+        | some i => use t (.item i)
+        | none => report "P0103" t; ok := false
     if !ok then continue
+    let targets := fun (t : Nat) => match enum with
+      | none => importTargets mod t
+      | some i => do
+        match c.w.variantNamed i (f.text t) with
+        | some d => use t d; return #[d]
+        | none => report "P0103" t; return #[]
     match list with
     | none =>
       let tok := alias.getD segs.back!
       if segs.size == 1 then bring tok (.module mod)
-      else for d in (← importTargets mod segs.back!) do bring tok d
+      else for d in (← targets segs.back!) do bring tok d
     | some es =>
       -- each entry, `name [as alias]`; `self` is the module itself
       for (t, a) in es do
         if f.kind t == "SelfLower" then bring (a.getD segs.back!) (.module mod)
-        else for d in (← importTargets mod t) do bring (a.getD t) d
+        else for d in (← targets t) do bring (a.getD t) d
 
 /-- A module loaded from its module roots imports for all its files: a
 file there sees the imports its module's other files write (`mod.use`),

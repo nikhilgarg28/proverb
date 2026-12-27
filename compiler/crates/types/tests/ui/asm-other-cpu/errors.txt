@@ -5,3 +5,28 @@ error[P0100]: this code is for x86_64, and this build is for aarch64
   |         ^^^^^^ for another architecture
 help: put it under `#[cfg(target_arch = "x86_64")]`, or in a branch of `if cfg!(target_arch = "x86_64")`
 
+error[P0100]: this code is for x86_64, and this build is for aarch64
+ --> app/main.prvb:8:20
+  |
+8 | fn unknown() { asm x86_64 [rax = not_there(1 + true)] { what(); } }
+  |                    ^^^^^^ for another architecture
+help: put it under `#[cfg(target_arch = "x86_64")]`, or in a branch of `if cfg!(target_arch = "x86_64")`
+
+warning[W0002]: the parameter `p` is never used
+ --> app/main.prvb:4:9
+  |
+4 | fn load(p: &Pair, x: u64) {
+  |         ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+4 | fn load(_p: &Pair, x: u64) {
+
+warning[W0002]: the parameter `x` is never used
+ --> app/main.prvb:4:19
+  |
+4 | fn load(p: &Pair, x: u64) {
+  |                   ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+4 | fn load(p: &Pair, _x: u64) {
+

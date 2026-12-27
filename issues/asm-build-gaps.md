@@ -86,6 +86,16 @@ and falls short of a rule or an example.
    does not use it as a step of an arithmetic proof unless `p` stands in scope as written, though it
    splits an `||` for that. This is so in all code. So a contract of an instruction says what happens
    where a number wraps by one equation, as `add` and `inc` do, or by an `||`, as `dec` and `loop_` do.
+11. **A jump that does not reach** (`asm.exact`). `jrcxz`, `loop_`, `tbz` and the conditional jumps of
+   ARM64 and RISC-V reach only so far. With 128 `nop` between `jrcxz` and its label, the assembler
+   refuses the block, and the error is about the generated code. It has to point at the instruction in
+   the source, which needs a map from the lines of a block to its statements.
+12. **The table's tests.** What an emulator does wrong passes for what the CPU does: `ctzw` of RISC-V
+   differs between versions 7.2 and 10.0 of QEMU. The run does not record which version it used.
+13. **What `popcnt` counts.** Its contract bounds the count and says when it is 0, not which number it
+   is. That is true, but too weak for a proof of a population count. It needs a logical bit count that
+   proofs can work with. The table's tests check a contract as it is, so they don't notice what it
+   leaves out; a contract weaker than the instruction's meaning should say so where it is declared.
 
 ## Verification
 
@@ -185,3 +195,10 @@ address of the first alone, so it is checked against the shorter reach of a pair
 one step more (`neighbours`). `swap` of two elements by `ldp` and `stp` runs, but a contract that says
 that the elements are swapped is not proved, for two stores one after the other and for ordinary
 assignments of elements too.
+
+### 2026-12-27, a review of the build
+A review of pull request 922 found five things that the rules refuse and the compiler took, and a wrong
+jump that the table's tests let pass. They are fixed: calls inside arguments, fields and proofs of a
+block; registers in structs, variables, type arguments and associated types; a second error in a block for
+another CPU; and facts about a place written through an address. What is left of the review is in 11,
+12 and 13.

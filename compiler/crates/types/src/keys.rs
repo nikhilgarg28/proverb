@@ -6,6 +6,7 @@
 //! had when the result was computed. A key whose declaration no longer
 //! exists has no revision, and the result is not reused.
 
+use crate::check::asm_registers::Registers;
 use crate::foreign;
 use crate::identity::{Identities, Identity};
 use crate::record::Dep;
@@ -76,7 +77,7 @@ pub struct Current<'a> {
     imports: Vec<OnceLock<Revision>>,
     impls_of: Vec<OnceLock<Revision>>,
     impls_of_trait: Vec<OnceLock<Revision>>,
-    derived: [OnceLock<Revision>; 5],
+    derived: [OnceLock<Revision>; 6],
     whole: OnceLock<Revision>,
 }
 
@@ -127,11 +128,12 @@ impl<'a> Current<'a> {
         resolved: &'a Resolved,
         revisions: &'a Revisions,
         sigs: &'a Sigs,
-        layouts: Revision,
+        [layouts, registers]: [Revision; 2],
         impl_equalities: bool,
     ) -> Self {
-        let derived: [OnceLock<Revision>; 5] = Default::default();
+        let derived: [OnceLock<Revision>; 6] = Default::default();
         let _ = derived[2].set(layouts);
+        let _ = derived[5].set(registers);
         let items = resolved.world.items.len();
         Self {
             resolved,
@@ -454,7 +456,8 @@ impl<'a> Current<'a> {
                 all.sort_unstable();
                 hash(&(3u8, all))
             }
-            _ => hash(&(4u8, self.impl_equalities)),
+            4 => hash(&(4u8, self.impl_equalities)),
+            _ => unreachable!("the types that name registers are given"),
         }
     }
 
@@ -477,6 +480,20 @@ pub(crate) fn layouts(
         .collect();
     all.sort_unstable();
     hash(&(2u8, all))
+}
+
+/// The revision of the types that a register's type can come in by
+/// (`Key::Derived(5)`).
+pub(crate) fn registers(
+    identities: &Identities,
+    world: &proverb_resolve::World,
+    registers: &Registers,
+) -> Revision {
+    let mut all: Vec<_> = (registers.named_by.iter())
+        .map(|id| identities.item(world, *id))
+        .collect();
+    all.sort_unstable();
+    hash(&(5u8, all, registers.projected))
 }
 
 /// The stored form of the key lists of one text (RFC 0056).

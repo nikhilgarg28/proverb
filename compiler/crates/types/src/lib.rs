@@ -44,6 +44,7 @@ pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
 pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
+use crate::check::asm_registers::Registers;
 use crate::ty::{FastMap, Store};
 use items::Reader;
 use proverb_resolve::{FileId, ItemId, Resolved};
@@ -107,7 +108,8 @@ pub struct Checked {
 /// body's stored entry recorded.
 pub struct Incremental {
     revisions: replay::Revisions,
-    layouts: replay::Revision,
+    /// what `keys::Current::new` takes of the kind
+    given: [replay::Revision; 2],
     impl_equalities: bool,
     body_keys: Vec<Option<BodyKeys>>,
     /// each function's content hash, where its body was checked
@@ -133,7 +135,7 @@ impl Checked {
             resolved,
             &incremental.revisions,
             &self.sigs,
-            incremental.layouts,
+            incremental.given,
             incremental.impl_equalities,
         ))
     }
@@ -434,7 +436,14 @@ pub struct SourceReuse {
 /// source transformation. The expanded program still requires a full check.
 pub fn provisional_body(resolved: &Resolved, checked: &Checked, id: FnId) -> Option<Body> {
     let foreign = foreign::Values::new(&checked.sigs);
-    let cx = body_context(Reader::new(resolved), &checked.sigs, &foreign, true);
+    let registers = Registers::new(&resolved.world, &checked.sigs);
+    let cx = body_context(
+        Reader::new(resolved),
+        &checked.sigs,
+        &foreign,
+        &registers,
+        true,
+    );
     check::check_fn(&cx, id).body
 }
 
@@ -442,6 +451,7 @@ fn body_context<'r>(
     reader: Reader<'r>,
     sigs: &'r Sigs,
     foreign: &'r foreign::Values<'r>,
+    registers: &'r Registers,
     locals: bool,
 ) -> check::Cx<'r> {
     let world = &reader.resolved().world;
@@ -452,6 +462,7 @@ fn body_context<'r>(
         reader,
         sigs,
         locals,
+        registers,
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     }
 }
@@ -513,10 +524,14 @@ fn run(
     let reader = Reader::new(resolved);
     derive(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
-    let cx = body_context(reader, &sigs, &foreign, locals);
-    let layouts = keys::layouts(&identities, &resolved.world, &foreign);
+    let registers = Registers::new(&resolved.world, &sigs);
+    let cx = body_context(reader, &sigs, &foreign, &registers, locals);
+    let given = [
+        keys::layouts(&identities, &resolved.world, &foreign),
+        keys::registers(&identities, &resolved.world, &registers),
+    ];
     let current = incremental.map(|(_, revisions)| {
-        keys::Current::new(resolved, revisions, &sigs, layouts, cx.impl_equalities)
+        keys::Current::new(resolved, revisions, &sigs, given, cx.impl_equalities)
     });
     // These all read the same sealed signatures. Do not start three
     // separate worker pools or dispatch bodies supplied by the prefix.
@@ -1122,7 +1137,7 @@ fn run(
             identities: table.as_ref().map(|table| table.identities.clone()),
             incremental: table.map(|revisions| Incremental {
                 revisions,
-                layouts,
+                given,
                 impl_equalities,
                 body_keys,
                 contents,

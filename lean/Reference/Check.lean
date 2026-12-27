@@ -901,6 +901,12 @@ def registerType (w : World) (a : Adt) : Bool :=
   let tf := w.files[a.file]!
   tf.standard && tf.src.dirs.head? == some "arch" && a.variants.any (·.1 == "Set")
 
+/-- The types of what a value of a struct, enum or union holds at run time, as
+they are declared. -/
+def runtimeParts (a : Adt) : List Ty :=
+  ((a.fields.filter fun f => !f.logical).map fun f => f.ty).toList
+    ++ a.variants.toList.flatMap fun v => v.2
+
 /-- The register type that `t` is, or is the model of. -/
 def registerKey (t : Ty) : B (Option String) := do
   let w := (← read).w
@@ -3317,6 +3323,7 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
   | .variant key v =>
     match w.adts[key]? with
     | some a =>
+      registerMade n a
       match a.variants[v]? with
       | some (_, []) =>
         let (args, model) ← adtArguments key a.generics mexp
@@ -3443,6 +3450,10 @@ partial def letStmt (n : Nat) : B Bool := do
       -- only a place is named (`values.alias`, `P0220`)
       if (← placeRoot (f.nodes e)[0]!).isNone then report "P0220" e
       else if mode == .mut then changeable (f.nodes e)[0]! e
+    else if !(← letStandsInAsm n e) then
+      if let some p := pat then pattern p (annTy.getD .error) .val
+      bindProofNames (f.child n "PermBinds")
+      return false
     else
       -- in asm code, `let n: Nat = rax.get();` is logical code
       let asmCode := (← get).asmCode
@@ -3872,6 +3883,22 @@ partial def readsRegister (n : Nat) : B Bool := do
   if f.kind n != "MethodCall" then return false
   return isRead (← methodName n) && (← namesRegister (f.nodes n)[0]!)
 
+/-- Whether a value of this type holds a register at run time
+(`asm.reg.only`). -/
+partial def containsRegister (t : Ty) (depth : Nat := 0) (seen : List Ty := []) : B Bool := do
+  let t ← resolvedType t
+  if (← registerHolds t).isSome || depth > 32 then return true
+  if seen.contains t || (← asmLogical t) then return false
+  let w := (← read).w
+  let parts := match t with
+    | .adt key args => ((w.adts[key]?).map fun a => (runtimeParts a).map fun (u : Ty) => u.subst args.toArray).getD []
+    | .tuple args => args
+    | .array t _ | .slice t | .ptr t => [t]
+    | _ => []
+  for part in parts do
+    if ← containsRegister part (depth + 1) (t :: seen) then return true
+  return false
+
 /-- A type whose values are not there at run time. -/
 partial def asmLogical (t : Ty) : B Bool := do
   let w := (← read).w
@@ -4084,6 +4111,10 @@ partial def memoryArgument (g : Nat) (m : Mode) (exp : Option Ty)
     return formal
   let holds := memory.getD formal
   addressOf base steps holds
+  let call := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
+  if (← methodName call) == "mem" && (((f.child call "Args").map f.nodes).getD #[]).size > 1 then
+    report "P0299" g
+    return formal
   let some lent := lent.filter (f.kind · == "RefExpr") | do
     report "P0299" g
     return formal
@@ -4128,19 +4159,19 @@ partial def asmBlock (n : Nat) (exp : Option Ty) : B Ty := do
   -- that this build is not for
   let known := (← read).w.files.any fun tf =>
     tf.standard && tf.src.dirs == ["arch", arch]
+  if !known || body.isNone then return .error
   for i in inputs do
     let some value := (f.nodes i)[0]? | continue
     let found ← match ← asmPointer value with
       | some t => pure t
       | none => expr value none
-    if known && body.isSome then
+    if body.isSome then
       let some tok := f.child i "Ident" | continue
       let register ← asmRegister arch tok
       if let some held ← registerHolds register then
         let address := held == .int "u64" && (← isPointer found)
         if !address && !(← unify held found) then report "P0200" value
   let some body := body | return .error
-  if !known then return .error
   for i in [body : f.elems[body]!.next] do
     if f.kind i == "PathExpr" then
       if let #[tok] := pathToks f i then
@@ -4336,6 +4367,15 @@ partial def asmStatement (n : Nat) : B Unit := do
   | "MethodCall" => report "P0299" n
   | _ => asmOther n
 
+/-- A `let` in asm code that names what its value proves takes an instruction
+(`asm.code`). -/
+partial def letStandsInAsm (n e : Nat) : B Bool := do
+  let st ← get
+  if !st.asmCode || st.logic || ((← file).child n "PermBinds").isNone then return true
+  let before := st.errors.size
+  asmStatement e
+  return (← get).errors.size == before
+
 /-- A call in asm code is one of an instruction, or runs nothing. -/
 partial def asmCall (n : Nat) : B Unit := do
   let f ← file
@@ -4362,8 +4402,30 @@ partial def asmValue (n : Nat) : B Unit := do
   | "MethodCall" =>
     let name ← methodName n
     if !isRead name && name != "ptr" then asmStatement n
-  | "PathExpr" | "Lit" | "FieldExpr" => return
+  | "PathExpr" | "Lit" => return
+  | "FieldExpr" => asmPart n
   | _ => asmOther n
+
+/-- `x.f.g` runs nothing only if `x` is a variable, or logical code. -/
+partial def asmPart (n : Nat) : B Unit := do
+  let f ← file
+  let mut root := n
+  while f.kind root == "FieldExpr" || f.kind root == "ParenExpr" do
+    root := (f.nodes root)[0]!
+  if f.kind root != "PathExpr" then asmStatement root
+
+/-- Refuses a call of a function that runs and is no instruction, wherever in
+asm code it stands (`asm.code`). `at_` is its name. -/
+partial def runsInAsm (s : FnSig) (at_ : Nat) : B Bool := do
+  let st ← get
+  if st.asmArch == "" || st.logic || s.instruction || s.logic || s.erase then return false
+  report "P0299" at_
+  return true
+
+/-- A register's `Set` or `Unset` as a value of code that runs
+(`asm.reg.only`). -/
+partial def registerMade (n : Nat) (a : Adt) : B Unit := do
+  if !(← get).logic && registerType (← read).w a then report "P0299" n
 
 /-- What runs in asm code and is no instruction. -/
 partial def asmOther (n : Nat) : B Unit := do
@@ -4700,6 +4762,9 @@ partial def elementAccessor (n : Nat) (base : Ty) (i : Nat) (exp : Option Ty) : 
       let some m := members.find? (w.fns[·]!.name == name) | return none
       pure (m, #[base, .int "usize"])
   let sig := w.fns[member]!
+  if ← runsInAsm sig n then
+    let _ ← expr i (some .unknown)
+    return some .error
   let vs ← genericArguments n sig none
   for (v, t) in vs.toList.zip application.toList do
     let _ ← unify v t
@@ -5121,9 +5186,20 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
     let operands := ["PathExpr", "Lit", "FieldExpr", "IndexExpr", "RefExpr", "LabelExpr",
       -- logical code, whose value no instruction takes
       "SnapExpr", "ModelExpr", "OperandExpr"]
+    if f.kind g == "MethodCall" && !(← readsRegister g) then
+      -- a method of the program is refused as what it is (`runsInAsm`)
+      let before := (← get).errors.size
+      let t ← expr g (some .unknown)
+      if (← get).errors.size == before then asmOther g
+      return t
     if number.isNone && !operands.contains (f.kind g) && !(← readsRegister g) then
       asmOther g
       return ← expr g (some .unknown)
+    if f.kind g == "FieldExpr" && !(← isPlaceExpr g) then
+      let before := (← get).errors.size
+      let t ← expr g (some .unknown)
+      if (← get).errors.size == before then asmPart g
+      return t
   if place.isSome then
     -- the place in memory that an instruction writes
     if !(← isPlaceExpr inner) || (← namesRegister inner) then
@@ -5281,12 +5357,19 @@ partial def illegalRuntimeCall (n : Nat) (s : FnSig) : B Bool := do
 
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
+  let f ← file
   rememberCallMode n s.retMode
   modify fun st => { st with lastCall := some (n, s) }
   if ← illegalRuntimeCall n s then return .unknown
   -- an instruction is called only in asm code (`asm.instr`)
   if s.instruction && !(← get).asmCode then
     report "P0299" n
+    uncheckedArgs n
+    return .unknown
+  let name := match f.kind n with
+    | "MethodCall" => (f.child n "Ident").getD n
+    | _ => ((f.nodes n)[0]?.bind (fun c => (pathToks f c).back?)).getD n
+  if ← runsInAsm s name then
     uncheckedArgs n
     return .unknown
   let vs ← callTypes n s
@@ -5503,6 +5586,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         return .error
     | .variant key v =>
       if let some a := w.adts[key]? then
+        registerMade n a
         let mexp ← modelExpected exp
         let (vs, model) ← adtArguments key a.generics mexp
         let payload := (a.variants[v]?.map (·.2)).getD []
@@ -5918,6 +6002,9 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
     report "P0203" tok
     return .error
   if ← illegalRuntimeCall n sig then return .unknown
+  if ← runsInAsm sig tok then
+    uncheckedArgs n
+    return .unknown
   let vs ← callTypes n sig
   if let some j := choice.2 then
     let inst := w.instances[j]!
@@ -5951,6 +6038,11 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
   if (← get).asmCode && !(← get).logic then
     if let some held ← registerHolds rt then
+      let given := ((f.child n "Args").map f.nodes).getD #[]
+      if isRead name && !given.isEmpty then
+        report "P0201" ((f.child n "Args").getD n)
+        uncheckedArgs n
+        return .error
       let read : Option Ty :=
         if name == "get" then some held
         else if name == "bool" then some .bool
@@ -6070,6 +6162,9 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       report "P0203" tok
       return .error
     if ← illegalRuntimeCall n sig then return .unknown
+    if ← runsInAsm sig tok then
+      uncheckedArgs n
+      return .unknown
     let vs ← callTypes n sig
     for (v,t) in vs.toList.zip (bound.receiver :: bound.arguments.toList) do
       let _ ← unify v t
@@ -7211,6 +7306,27 @@ partial def openParts : Ty → List Nat
   | .fnPtr ps r _ => ps.flatMap openParts ++ openParts r
   | _ => []
 
+/-- No variable of code that runs holds a register, and no function that runs
+is called at a type that does (`asm.reg.only`). -/
+def registerValues : B Unit := do
+  for (d, l) in (← get).locals.toList.mergeSort (·.1 ≤ ·.1) do
+    if l.mode == .val && l.origin == .binding && !l.unaddressed then
+      if ← containsRegister l.ty then report "P0299" d
+  let f ← file
+  for (n, callee, arguments) in (← get).requirements do
+    if callee.logic || callee.erase || callee.instruction then continue
+    let given := (callee.generics.toList.zip arguments.toList).filterMap fun (g, t) =>
+      if g.kind == .logical then none else some t
+    let projected := (callee.bounds.map (·.receiver)).toList.filter (· matches .assoc ..)
+    let mut holds := false
+    for t in given ++ projected.map (·.subst arguments) do
+      if !holds then holds := ← containsRegister t
+    if holds then
+      let at_ := match f.kind n with
+        | "MethodCall" => (f.child n "Ident").getD n
+        | _ => n
+      report "P0299" at_
+
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
 def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : B Unit := do
@@ -7310,6 +7426,7 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       let open_ := openParts t
       if open_.any (!openKnown.contains ·) then report "P0334" d
       openKnown := open_ ++ openKnown
+  if !s.logic && !s.erase && !s.instruction then registerValues
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
     let actual ← arguments.mapM zonk
@@ -7464,29 +7581,24 @@ def mixedResult (f : SFile) (decl : Nat) : Option Nat := do
   if parts.all (f.kind · == "RefType") then none
   parts.find? (f.kind · == "RefType")
 
-/-- Whether a value of this type holds a register at run time. -/
-partial def containsRegister (w : World) : Ty → Bool
+/-- Whether a type names one of a register, outside logical parts of the types
+in it. -/
+partial def namesRegisterType (w : World) (seen : List String) : Ty → Bool
   | .adt key args =>
-    (w.adts[key]?).any (fun a =>
-      let tf := w.files[a.file]!
-      tf.standard && tf.src.dirs.head? == some "arch" && a.variants.any (·.1 == "Set"))
-      || args.any (containsRegister w)
-  | .tuple args => args.any (containsRegister w)
-  | .array t _ | .slice t => containsRegister w t
+    (w.adts[key]?).any (fun a => registerType w a || (!seen.contains key &&
+      (runtimeParts a).any (namesRegisterType w (key :: seen))))
+      || args.any (namesRegisterType w seen)
+  | .tuple args => args.any (namesRegisterType w seen)
+  | .array t _ | .slice t | .ptr t => namesRegisterType w seen t
   | _ => false
 
-/-- What asm code refuses in a signature: an instruction declared outside
-`foundation::arch` (`asm.instr`), and a register's type where a value of
-code that runs stands (`asm.reg.only`). -/
-def asmSignature (w : World) (s : FnSig) : Array Nat :=
+/-- The types that asm code refuses in the signature of a function that runs
+(`asm.reg.only`), each with where it is written. -/
+def asmSignature (w : World) (s : FnSig) : Array (Nat × Ty) :=
   let tf := w.files[s.file]!
-  if s.instruction then
-    if tf.standard && tf.src.dirs.head? == some "arch" then #[]
-    else #[((tf.src.child s.node "Attr").getD s.node)]
-  else if s.logic || s.erase then #[]
-  else
-    (s.params.filter (fun p => containsRegister w p.ty || isLabelType w p.ty)).map (·.decl)
-      ++ (if containsRegister w s.ret || isLabelType w s.ret then #[(tf.src.child s.node "Ret").getD s.node] else #[])
+  if s.instruction || s.logic || s.erase then #[]
+  else s.params.map (fun p => (p.decl, p.ty)) |>.push
+    ((tf.src.child s.node "Ret").getD ((tf.src.child s.node "Ident").getD s.node), s.ret)
 
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except String BSt) := do
@@ -7504,13 +7616,23 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
   let props := signaturePropositions f w.files[s.file]!.names s.node
   if let some place := mixedResult f s.node then
     return .ok { errors := #[("P0211", f.line place)] }
-  let faults := asmSignature w s
-  if !faults.isEmpty then
-    return .ok { errors := faults.map fun n => ("P0299", f.line n) }
-  if runtime.isNone && props.isEmpty then none
+  -- an instruction is declared in `foundation::arch` (`asm.instr`)
+  let ours := w.files[s.file]!
+  if s.instruction && !(ours.standard && ours.src.dirs.head? == some "arch") then
+    return .ok { errors := #[("P0299", f.line ((f.child s.node "Attr").getD s.node))] }
+  let places := asmSignature w s
+  if runtime.isNone && props.isEmpty &&
+      !places.any (fun (_, t) => isLabelType w t || namesRegisterType w [] t) then none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
   if unsupportedShortAssociated w sc s.node then
     return .error "short associated lookup uses an unrepresented receiver, application or visibility context"
+  let project := Founded.project w tb sc s
+  -- with a register in the signature the body is not checked
+  let refused : B Unit := for (at_, t) in places do
+    if isLabelType w t then report "P0299" at_
+    if ← containsRegister t then report "P0299" at_
+  let ((), faults) := (refused { w, fi := s.file, sig := s, sc, project }).run {}
+  if !faults.errors.isEmpty then return .ok { errors := faults.errors }
   let run : B Unit := do
     impliedWhereBounds
     for p in s.params do
@@ -7586,7 +7708,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let _ ← exprR b (some s.ret) true
     finishChecks w tb s sc
     if runtime.isSome then unusedLocals
-  let ((), st) := (run { w, fi := s.file, sig := s, sc, project := Founded.project w tb sc s }).run {}
+  let ((), st) := (run { w, fi := s.file, sig := s, sc, project }).run {}
   match st.unsupported with
   | some why => some (.error why)
   | none =>

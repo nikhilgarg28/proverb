@@ -847,8 +847,8 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
 }
 
 /// How many programs are resolved and given to the reference at once: each
-/// takes about 40 MB.
-const CHUNK: usize = 128;
+/// takes up to 250 MB for the types.
+const CHUNK: usize = 32;
 
 fn compare_target(
     root: &Path,

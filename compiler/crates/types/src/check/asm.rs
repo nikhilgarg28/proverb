@@ -9,7 +9,7 @@
 
 use super::{Exp, Fcx, Local, Mode, Origin, exprs, first_expr, last_segment, segments};
 use crate::codes;
-use crate::items::Sigs;
+use crate::items::{FnSig, Sigs};
 use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use proverb_resolve::asm::Arch;
 use proverb_resolve::{Def, ItemId, ItemKind, LocalKind};
@@ -53,12 +53,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .and_then(|name| proverb_resolve::asm::arch(name.text(self.text)))
             .filter(|arch| self.cx.reader.std().arch_module(arch.name).is_some());
         let (Some(arch), Some(body)) = (arch, n.child(K::Block)) else {
-            // reported where the names are looked up, or by the parser
-            for value in inputs.iter().filter_map(|i| first_expr(*i)) {
-                if !self.asm_pointer(value) {
-                    self.check(value, None);
-                }
-            }
+            // reported where the names are looked up, or by the parser, and
+            // nothing in it is checked (`asm.arch`)
             return self.error_ty();
         };
         for input in inputs {
@@ -356,12 +352,51 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             K::CallExpr => self.asm_call(e),
-            // whether it reads a register is known with the types
+            // whether it reads a register is known with the types, where a
+            // method of the program is refused (`runs_in_asm`)
             K::MethodCall if is_read(self.method_name(e)) || self.method_name(e) == "ptr" => {}
             K::MethodCall => self.asm_statement(e),
-            K::PathExpr | K::Lit | K::FieldExpr => {}
+            K::PathExpr | K::Lit => {}
+            K::FieldExpr => self.asm_part(e),
             _ => self.asm_other(e),
         }
+    }
+
+    /// `x.f.g`, which runs nothing only if `x` is a variable, or logical code.
+    fn asm_part(&mut self, e: Node<'r>) {
+        let mut root = e;
+        while matches!(root.kind(), K::FieldExpr | K::ParenExpr)
+            && let Some(inner) = first_expr(root)
+        {
+            root = inner;
+        }
+        if root.kind() != K::PathExpr {
+            self.asm_statement(root);
+        }
+    }
+
+    /// Refuse a call of a function that runs and is no instruction, wherever
+    /// in asm code it stands (`asm.code`). `at` is its name.
+    pub(super) fn runs_in_asm(&mut self, f: &FnSig, at: Node<'r>) -> bool {
+        let runs = self.asm_arch.is_some()
+            && !self.logic
+            && !(f.instruction.is_some() || f.logic || f.erase);
+        if runs {
+            self.not_an_instruction(at);
+        }
+        runs
+    }
+
+    /// The value of a `let` in asm code that names what it proves: an
+    /// instruction. False if it is anything else that runs. In the value of
+    /// a logical variable `runs_in_asm` finds what runs.
+    pub(super) fn asm_let_stands(&mut self, s: Node<'r>, init: Node<'r>) -> bool {
+        if !self.asm_code || self.logic || s.child(K::PermBinds).is_none() {
+            return true;
+        }
+        let before = self.diags.len();
+        self.asm_statement(init);
+        self.diags.len() == before
     }
 
     /// A construct that runs and is no instruction, or logical code.
@@ -538,6 +573,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.in_the_frame(a, formal, "&");
                 Some(if self.is_pointer(held) { formal } else { held })
             }
+            K::FieldExpr if !self.is_place(a) => {
+                self.asm_part(a);
+                let t = self.check(a, None);
+                self.absorb(t);
+                Some(formal)
+            }
+            // a method of the program is refused as what it is (`runs_in_asm`)
+            K::MethodCall => {
+                let before = self.diags.len();
+                let t = self.check(a, None);
+                self.absorb(t);
+                if self.diags.len() == before {
+                    self.asm_other(a);
+                }
+                Some(formal)
+            }
             K::PathExpr | K::Lit | K::FieldExpr | K::IndexExpr | K::RefExpr | K::LabelExpr => None,
             // logical code, whose value no instruction takes
             K::SnapExpr | K::ModelExpr | K::OperandExpr => None,
@@ -676,6 +727,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `r.get()` as an operand or a value of asm code (`asm.reg.read`).
     pub(super) fn asm_read(&mut self, n: Node<'r>, name: &str, register: Ty) -> Option<Ty> {
         let holds = self.register_holds(register)?;
+        if name != "ptr" && is_read(name) {
+            let args = Self::args_of(n);
+            if !args.is_empty() {
+                self.report(
+                    Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!("`{name}` reads a register and takes no argument"),
+                        n.child(K::Args).map_or(n.span(), |a| a.span()),
+                        format!("{} given", args.len()),
+                    )
+                    .help(format!("write `.{name}()`")),
+                );
+                self.unchecked_args(&args);
+                return Some(self.error_ty());
+            }
+        }
         if name == "get" {
             return Some(holds);
         }
@@ -811,57 +878,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             )
             .note("what an instruction does is trusted, so all of them are in one place"),
         );
-    }
-
-    /// `asm.reg.only`: no parameter or result of a function that runs has
-    /// a register's type, but for an instruction's.
-    pub(super) fn register_types(&mut self) {
-        let f = self.sig;
-        if f.logic || f.erase || f.instruction.is_some() {
-            return;
-        }
-        let params = f.params.iter().map(|p| (p.ty, p.span));
-        let result = f.ret_span.map(|span| (f.ret, span));
-        let world = &self.cx.reader.unrecorded().world;
-        for (ty, span) in params.chain(result).collect::<Vec<_>>() {
-            if matches!(self.tys.kind(ty), Kind::Adt(id, _) if world.is_label(id)) {
-                self.report(
-                    Diagnostic::new(
-                        codes::ASM_CODE,
-                        "only an instruction takes a `Label`",
-                        span,
-                        "a label is a place in one `asm` block",
-                    )
-                    .help("write the block and its jumps in one function"),
-                );
-            }
-            if self.contains_register(ty) {
-                self.report(
-                    Diagnostic::new(
-                        codes::ASM_CODE,
-                        "a register's type stands only in the signature of an instruction and in logical code",
-                        span,
-                        "a register is a place of an `asm` block",
-                    )
-                    .help("take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`"),
-                );
-            }
-        }
-    }
-
-    /// Whether a value of this type holds a register at run time.
-    fn contains_register(&mut self, ty: Ty) -> bool {
-        if self.register_holds(ty).is_some() {
-            return true;
-        }
-        match self.kind(ty) {
-            Kind::Adt(_, args) | Kind::Tuple(args) => {
-                let args = self.tys.list(args).to_vec();
-                args.into_iter().any(|t| self.contains_register(t))
-            }
-            Kind::Array(t, _) | Kind::Slice(t) => self.contains_register(t),
-            _ => false,
-        }
     }
 }
 

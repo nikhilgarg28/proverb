@@ -442,7 +442,7 @@ impl Body<'_> {
                     ..
                 } if args
                     .iter()
-                    .any(|a| matches!(a, c::Arg::Mem { p, .. } if names(super::root(p)))) =>
+                    .any(|a| matches!(a, c::Arg::Mem { p, .. } | c::Arg::MemAt { p, .. } if names(super::root(p)))) =>
                 {
                     ended.extend(binds.iter().cloned());
                 }

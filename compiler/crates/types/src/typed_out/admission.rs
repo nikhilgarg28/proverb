@@ -141,7 +141,14 @@ pub fn declaration_errors(
         .peekable();
     if values.peek().is_some() {
         let foreign = crate::foreign::Values::new(&checked.sigs);
-        let cx = crate::body_context(crate::Reader::new(resolved), &checked.sigs, &foreign, false);
+        let registers = crate::Registers::new(world, &checked.sigs);
+        let cx = crate::body_context(
+            crate::Reader::new(resolved),
+            &checked.sigs,
+            &foreign,
+            &registers,
+            false,
+        );
         for (&id, &ty) in values {
             let item = world.item(id);
             let diagnostics = crate::check::check_initializer(&cx, id, ty);

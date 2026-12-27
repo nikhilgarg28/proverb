@@ -611,6 +611,13 @@ impl<'g> Types<'g> {
         Types { global, local }
     }
 
+    pub fn view(&self) -> View<'_> {
+        View {
+            global: self.global,
+            local: &self.local,
+        }
+    }
+
     pub fn into_local(self) -> Interner {
         self.local
     }

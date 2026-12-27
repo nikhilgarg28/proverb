@@ -4,3 +4,7 @@ struct Pair { a: u32, b: u32 }
 fn load(p: &Pair, x: u64) {
     asm x86_64 [rsi = p.b.ptr(), rdi = x] {}
 }
+
+fn unknown() { asm x86_64 [rax = not_there(1 + true)] { what(); } }
+
+fn main() { }

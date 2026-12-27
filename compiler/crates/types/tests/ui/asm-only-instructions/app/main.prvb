@@ -1,0 +1,52 @@
+use foundation::arch::x86_64::{add, mov, nop};
+
+struct Pair { a: u64, b: u64 }
+struct Proved { h: @(1 === 1), n: u64 }
+struct Counter { n: u64 }
+
+impl Counter { fn get(&self) -> u64 { self.n } }
+
+fn work() -> u64 { 7 }
+fn pair() -> Pair { Pair { a: 1, b: 2 } }
+fn proved() -> Proved { Proved { h: _, n: 3 } }
+fn told(x: u64) gives(@(x === x)) { }
+fn proof(x: u64) -> @(x === x) { _ }
+
+// A call that runs is refused wherever in a block it stands.
+fn arguments_of_reads() {
+    asm x86_64 [rcx = 0] { mov(&mut rax, rcx.get(work())); }
+    asm x86_64 [rcx = 0] { nop(); rcx.u32(work()) };
+}
+
+fn fields_and_methods(c: Counter) {
+    asm x86_64 { mov(&mut rax, pair().a); }
+    asm x86_64 { mov(&mut rax, c.get()); }
+    asm x86_64 { nop(); pair().b };
+    asm x86_64 { nop(); (work(), 1).0 };
+    asm x86_64 { nop(); (1, proved().n) };
+}
+
+fn proofs() {
+    asm x86_64 { let () # (h) = told(work()); nop(); }
+    asm x86_64 { let h: @(3 === 3) = proof(3); nop(); }
+    asm x86_64 { let h: @(1 === 1) = proved().h; nop(); }
+}
+
+fn places(x: &u64) {
+    asm x86_64 [rdi = x.ptr()] { mov(&mut rax, rdi.mem(&x, work())); }
+}
+
+// What runs nothing stays.
+fn controls(p: Pair, x: &u64) -> (u64, u32) {
+    let table = [1u64, 2];
+    asm x86_64 [rdi = x.ptr(), rcx = 5] {
+        mov(&mut rax, rdi.mem(&x));
+        add(&mut rax, p.a);
+        add(&mut rax, table[1]);
+        let n: Nat = rcx.get();
+        prove!(n === 5);
+        (p.b, rax.u32())
+    }
+}
+
+fn main() { }

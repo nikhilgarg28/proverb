@@ -80,6 +80,13 @@ error[P0299]: asm code has no operators; compute this before the block
 34 |     asm x86_64 { mov(&mut rax, x + 1); }
    |                                ^^^^^ not an instruction
 
+error[P0299]: `sum` is not an instruction
+  --> app/main.prvb:35:32
+   |
+35 |     asm x86_64 { mov(&mut rax, sum(x, x).0); }
+   |                                ^^^ asm code calls only instructions
+help: call it before or after the block
+
 error[P0299]: asm code has no operators; compute this before the block
   --> app/main.prvb:36:18
    |
@@ -135,6 +142,13 @@ warning[W0003]: `saved` is never used
 help: begin the name with `_`, or remove it
    |
 51 |     asm x86_64 [rax = x] { let _saved = rax; }
+
+error[P0299]: `saved` would hold a register outside an `asm` block
+  --> app/main.prvb:51:32
+   |
+51 |     asm x86_64 [rax = x] { let saved = rax; }
+   |                                ^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
 
 error[P0299]: `saved` would be a register without a name: name `rax` with `&`, or copy it with `mov`
   --> app/main.prvb:51:40

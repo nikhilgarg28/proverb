@@ -44,6 +44,8 @@ pub(crate) struct Operand<'r> {
     pub(crate) steps: Vec<(Node<'r>, Vec<Node<'r>>)>,
     /// What `mem` lends.
     pub(crate) lent: Option<Node<'r>>,
+    /// `mem` has more arguments than that.
+    surplus: bool,
 }
 
 impl<'r> Operand<'r> {
@@ -51,9 +53,12 @@ impl<'r> Operand<'r> {
     /// address alone is one that lends nothing.
     pub(crate) fn of(e: Node<'r>, text: &str) -> Option<Self> {
         let arguments = |call: Node<'r>| call.child(K::Args).map(exprs).unwrap_or_default();
-        let (mut base, lent) = match method(e)?.text(text) {
-            "mem" => (first_expr(e)?, arguments(e).first().copied()),
-            "at" | "index" => (e, None),
+        let (mut base, lent, surplus) = match method(e)?.text(text) {
+            "mem" => {
+                let given = arguments(e);
+                (first_expr(e)?, given.first().copied(), given.len() > 1)
+            }
+            "at" | "index" => (e, None, false),
             _ => return None,
         };
         let mut steps = vec![];
@@ -66,6 +71,7 @@ impl<'r> Operand<'r> {
             base: (base.kind() == K::PathExpr).then_some(base)?,
             steps,
             lent,
+            surplus,
         })
     }
 
@@ -77,6 +83,7 @@ impl<'r> Operand<'r> {
                 base: e,
                 steps: vec![],
                 lent: None,
+                surplus: false,
             });
         }
         Self::of(e, text).filter(|_| method(e).is_some_and(|m| m.text(text) != "mem"))
@@ -404,6 +411,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let holds = memory.unwrap_or(formal);
         self.address(m, holds);
+        if m.surplus {
+            self.report(
+                Diagnostic::new(
+                    codes::ASM_CODE,
+                    "`mem` takes one argument, the place that it lends",
+                    a.span(),
+                    "more than one argument",
+                )
+                .help("lend one place, as in `rdi.mem(&x)`"),
+            );
+            return formal;
+        }
         let Some((place, mutable)) = m.place() else {
             self.report(Diagnostic::new(
                 codes::ASM_CODE,

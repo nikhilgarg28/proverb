@@ -3905,8 +3905,12 @@ impl<'w> R<'w> {
             .filter(|c| c.kind() == Kind::AsmInput)
             .collect();
         let named = n.child(Kind::Ident);
-        let arch = named.and_then(|name| self.asm_arch(name));
-        let outside = std::mem::replace(&mut self.asm_input, arch);
+        // nothing in code for another architecture is looked up: the error at
+        // the architecture stands for it (`asm.arch`)
+        let Some(arch) = named.and_then(|name| self.asm_arch(name)) else {
+            return;
+        };
+        let outside = self.asm_input.replace(arch);
         for value in inputs
             .iter()
             .flat_map(|i| i.children())
@@ -3915,9 +3919,6 @@ impl<'w> R<'w> {
             self.walk(value);
         }
         self.asm_input = outside;
-        // the names in code for another architecture are not looked up:
-        // the error at the architecture stands for them (`asm.arch`)
-        let Some(arch) = arch else { return };
         let scope = self.locals.len();
         for name in inputs.iter().filter_map(|i| i.child(Kind::Ident)) {
             self.register_input(arch, scope, name);
