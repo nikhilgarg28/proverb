@@ -1,0 +1,10 @@
+//~ question: May distinct associated types on one trait have different class guarantees?
+//~ spec: gen.assoc, gen.assoc.copy, gen.assoc.discard, types.class.copy
+
+trait Family {
+    type Key: Copy;
+    type Item: ?Discard;
+    type Other;
+}
+
+fn main() { }

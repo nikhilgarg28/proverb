@@ -55,6 +55,8 @@ struct FileAnswer {
     trust_sites: BTreeMap<u32, Option<u32>>,
     owned_assumptions: BTreeMap<u32, (u32, u32)>,
     errors: BTreeMap<(String, u32), usize>,
+    /// Diagnostics covered at specific syntax sites for a partially modeled code.
+    covered_sites: BTreeMap<(String, u32), usize>,
     /// parts of the file the reference did not check, and why: from and to
     /// in the tree, and the first and last line
     skipped: Vec<Skipped>,
@@ -728,10 +730,23 @@ fn type_facts(r: &Resolved, checked: &proverb_types::Checked, alone: bool) -> An
         let source = proverb_syntax::Source::new(&file.path, &file.text);
         let fa = out.files.entry(file_key(w, f)).or_default();
         for d in &ft.diags {
+            let code = d.code.to_string();
+            // The reference checks P0215 for an associated declaration.
+            // Use the member's name span before reducing errors to lines,
+            // so an unrelated class error on the same line stays distinct.
             let (line, _) = source.line_col(d.primary.span.start);
-            *fa.errors
-                .entry((d.code.to_string(), line as u32))
-                .or_default() += 1;
+            let key = (code, line as u32);
+            if d.code == proverb_types::codes::COPY_FIELD
+                && (&sigs.traits).into_iter().any(|(_, tr)| {
+                    tr.file == f
+                        && tr.associated.iter().any(|member| {
+                            file.parsed.tree.node(member.token).span() == d.primary.span
+                        })
+                })
+            {
+                *fa.covered_sites.entry(key.clone()).or_default() += 1;
+            }
+            *fa.errors.entry(key).or_default() += 1;
         }
     }
     out
@@ -1003,12 +1018,16 @@ fn compare_target(
         });
         for ((case, resolved_case), mut ours) in cases.iter().zip(&resolved).zip(answers) {
             for f in ours.files.values_mut() {
-                f.errors.retain(|(code, _), n| {
-                    let keep = codes.contains(code);
-                    if !keep {
-                        *omitted.entry(code.clone()).or_default() += *n;
+                f.errors.retain(|key, count| {
+                    if codes.contains(&key.0) {
+                        return true;
                     }
-                    keep
+                    let compared = f.covered_sites.get(key).copied().unwrap_or(0);
+                    if *count > compared {
+                        *omitted.entry(key.0.clone()).or_default() += *count - compared;
+                    }
+                    *count = compared;
+                    compared > 0
                 });
             }
             let Some(t) = theirs.get(&case.name) else {
