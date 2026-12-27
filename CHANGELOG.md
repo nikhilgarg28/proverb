@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-27
 
-### Four more steps for claims (RFC 0174, proposed)
+### Four more steps for claims (RFC 0174, accepted)
 
 - A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state
   lends its stake (`corp.trait`, `corp.claim`, `env.birth`). Authors of types such as `Arc` need these.

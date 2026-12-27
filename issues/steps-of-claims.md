@@ -1,7 +1,8 @@
 # Four more trusted functions on claims
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0174, accepted 2026-12-27
 - **Blocks:** merging the build of atomics and `Arc` (milestone M4 of RFC 0134)
 - **Rules:** `corp.trait`, `corp.claim`, `env.birth`
 
@@ -24,3 +25,4 @@ them?
   `corp.claim` and `env.birth` didn't mention them, the change to RFC 0168 wasn't named as one, and a rejected example
   tested an older function. All corrected. The first three are now proved in the Lean model by the build.
 - Not checked: code on an ARM CPU, and loans shared by threads in the Lean model.
+- 2026-12-27: the owner accepted RFC 0174.

@@ -1,6 +1,6 @@
 # RFC 0174: Four more steps for claims
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/steps-of-claims.md
 - **Supersedes:** none
 
