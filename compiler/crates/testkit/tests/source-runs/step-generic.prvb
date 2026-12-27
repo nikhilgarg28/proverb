@@ -47,7 +47,7 @@ fn main() -> u32 needs(Heap, Abort) {
     let known = same(&b, &new) && !same(&b, &old);
     let n = led(&b);
     let mut h = Held { a: get(&b), n: 1 };
-    b.into_inner();
+    let _ = b.into_inner();
     let sum = h.a.wrapping_add(h.n);
     if known && n == 41 {
         sum

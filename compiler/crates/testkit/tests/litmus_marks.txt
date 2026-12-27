@@ -1366,7 +1366,7 @@ values-exclusive/exclusive-field-last-value-variant-2.reject.prvb:11 P0312: repo
 values-exclusive/exclusive-field-last-value-variant-3.reject.prvb:20 P0312: reported
 values-exclusive/two-mut-one-place.reject.prvb:8 P0307: stopped: P0311 on line 6
 values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: reported
-values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: wrong: reports P0225
+values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: stopped: P0230 on line 7
 values-fresh-field/assigned.reject.prvb:10 P0220: reported
 values-fresh-field/dependent-field.reject.prvb:10 P0200: reported
 values-fresh-field/drop-type.reject.prvb:12 P0304: reported
