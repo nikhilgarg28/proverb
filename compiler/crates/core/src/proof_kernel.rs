@@ -5598,14 +5598,16 @@ mod take_tests {
         };
         let definition = |name: &str, value: Term| Definition {
             name: name.into(),
-            r#type: Term::Sort { level: 0 }.into(),
+            level_params: 0,
+            r#type: Term::Sort { level: 0.into() }.into(),
             value: value.into(),
             opaque_body: false,
         };
         let shown = |name: &str, after: &str| Inductive {
             name: name.into(),
+            level_params: 0,
             params: 0,
-            r#type: Term::Sort { level: 0 }.into(),
+            r#type: Term::Sort { level: 0.into() }.into(),
             ctors: vec![Ctor {
                 name: format!("{name}.Arm"),
                 r#type: Term::Pi {
