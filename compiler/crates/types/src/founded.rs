@@ -759,7 +759,22 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 .collect();
             let own = store.mk_list(&own);
             let goal = bound_at(&mut store, r, &head, own);
-            if solver.requirement(reader, &mut store, &goal, &|_, _| true) {
+            let missing = std::cell::Cell::new(None);
+            if solver.requirement(reader, &mut store, &goal, &|store, root| {
+                match crate::queries::implementation_classes(
+                    reader,
+                    sigs,
+                    store,
+                    (imp.file, &imp.generics, &imp.bounds),
+                    root,
+                ) {
+                    Ok(()) => true,
+                    Err(reason) => {
+                        missing.set(reason);
+                        false
+                    }
+                }
+            }) {
                 continue;
             }
             let trait_name = &reader.item(app.interface).name;
@@ -769,6 +784,20 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if gave_up {
                 let at = header(reader, imp.file, imp.node);
                 out.push((imp.file, endless(&format!("`{shown}`"), at)));
+                continue;
+            }
+            if let Some((ty, class)) = missing.get() {
+                let ty = crate::show_in(reader, &store, &imp.generics, ty);
+                let class = match class {
+                    crate::queries::Class::Copy => "Copy",
+                    crate::queries::Class::Discard => "Discard",
+                };
+                out.push((imp.file, Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("this implementation of `{trait_name}` needs `{shown}`"),
+                    header(reader, imp.file, imp.node),
+                    format!("the matching implementation requires `{ty}: {class}`"),
+                ).help(format!("require `{ty}: {class}` here or provide an implementation that also works without this bound"))));
                 continue;
             }
             let written = show_goal(reader, sigs, &tr_scope(tr), r);
