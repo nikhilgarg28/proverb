@@ -5720,7 +5720,7 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
     fields (fun _ => some .unknown)
     return .error
   let mexp ← modelExpected exp
-  let (vs, model) ← builtArguments n key a.generics mexp
+  let (vs, model) ← builtArguments path key a.generics mexp
   let mut seen : Std.HashMap String Unit := {}
   for fi in f.nodes n do
     if f.kind fi != "FieldInit" then continue
