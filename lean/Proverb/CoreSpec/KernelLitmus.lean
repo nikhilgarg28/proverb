@@ -4365,7 +4365,15 @@ def layoutCases : List TraitCase :=
   let record := apps (c "Layout.whole") [max, apps (c "Layout.field") [max, placed, over]]
   let tagged := apps (c "Layout.tagged") [max, apps (c "Layout.variant") [max, placed, over]]
   let low (n : Nat) := apps (c "PSigma.fst" [1, 0]) [c "Nat", c (fitsName 8 false), .app (c "Bytes.octet") (.nat n)]
-  [case "low byte, the upper limit" (eqN (low 255) (.nat 255)) (refl (c "Nat") (.nat 255)) "ok",
+  let product (n : Nat) := apps (c "Nat.mul") [.nat n, size]
+  let law (n : Nat) := apps (c "Layout.array_size") [max, A, .nat n]
+  let extent (n m : Nat) :=
+    let l := apps (c "Layout.array") [max, A, .nat n]
+    KTm.pi (valid l) (apps (c "And") [valid A, eqN (apps (c "Layout.size") [max, l]) (product m)])
+  [case "array size, empty" (extent 0 0) (law 0) "ok",
+   case "array size, nonempty" (extent 3 3) (law 3) "ok",
+   case "array size, other count" (extent 3 4) (law 3) "core.check.join",
+   case "low byte, the upper limit" (eqN (low 255) (.nat 255)) (refl (c "Nat") (.nat 255)) "ok",
    case "low byte, the next digit" (eqN (low 257) (.nat 1)) (refl (c "Nat") (.nat 1)) "ok",
    case "low byte, the whole number" (eqN (low 257) (.nat 257)) (refl (c "Nat") (.nat 257)) "core.check.join",
    case "layout fits, the empty type" (valid empty) good "ok",

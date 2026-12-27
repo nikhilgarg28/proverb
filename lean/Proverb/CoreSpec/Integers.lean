@@ -2,6 +2,7 @@ import Proverb.CoreSpec.Kernel
 import Proverb.CoreSpec.BoolLemmas
 import Proverb.CoreSpec.NatLemmas
 import Proverb.CoreSpec.LinLemmas
+import Proverb.CoreSpec.LayoutLemmas
 
 /-!
 # Integer order and arithmetic in the model's logic
@@ -857,6 +858,41 @@ def layoutArray : ProofKernel.Definition :=
       inheritRange max (inRangeOf max l) <| casesNat (layoutTy max) count (.app (.c "Layout.zero") max) "p"
         (ap (.c "Layout.make") [max, logOf max l, succ (.v "p")])
 
+/-- A successful pair of bounds checks leaves exactly the proposed
+size. The proof is independent of the proof fields of the extent. -/
+def layoutMadeSize : ProofKernel.Definition :=
+  let (max, k, m) : N × N × N := (.v "max", .v "k", .v "m")
+  let (size, align, top) := (nmul m (npow k), npow k, succ max)
+  let (a, b) := (ap (.c "Nat.ble") [size, max], ap (.c "Nat.ble") [align, top])
+  let pass : N := .lam "h" (isTrue a) <| .lam "g" (isTrue b) <|
+    layoutMk max k m (ap (.c "And.intro")
+      [nle size max, nle align top, ap (.c "Nat.ble.sound") [size, max, .v "h"],
+       ap (.c "Nat.ble.sound") [align, top, .v "g"]])
+  let made := ap (.c "Layout.make") [max, k, m]
+  defn "Layout.made_size"
+    (.pi "max" nat <| .pi "k" nat <| .pi "m" nat <|
+      .pi "_" (isTrue (inRangeOf max made)) (eqT nat (ap (.c "Layout.size") [max, made]) size)) <|
+    .lam "max" nat <| .lam "k" nat <| .lam "m" nat <|
+      ap (.c "Layout.checked_size") [layoutTy max, .lam "l" (layoutTy max) (inRangeOf max (.v "l")),
+        .app (.c "Layout.size") max, a, b, .app (.c "Layout.overflow") max, pass, size,
+        reflT bool no, .lam "_" (isTrue a) (.lam "_" (isTrue b) (reflT nat size))]
+
+/-- Over the actual layout, including the zero and overflow cases. -/
+def layoutArraySize : ProofKernel.Definition :=
+  let (max, l, n) : N × N × N := (.v "max", .v "l", .v "n")
+  let k := logOf max l
+  let arr := ap (.c "Layout.array") [max, l, n]
+  let size := fun a => ap (.c "Layout.size") [max, a]
+  defn "Layout.array_size"
+    (.pi "max" nat <| .pi "l" (layoutTy max) <| .pi "n" nat <|
+      .pi "_" (isTrue (inRangeOf max arr)) <|
+        ap (.c "And") [isTrue (inRangeOf max l), eqT nat (size arr) (nmul n (size l))]) <|
+    .lam "max" nat <| .lam "l" (layoutTy max) <| .lam "n" nat <|
+      ap (.c "Layout.repeat_size")
+        [layoutTy max, .lam "x" (layoutTy max) (inRangeOf max (.v "x")), .app (.c "Layout.size") max,
+         .app (.c "Layout.zero") max, ap (.c "Layout.make") [max, k], npow k, reflT nat (.nat 0),
+         ap (.c "Layout.made_size") [max, k], n, ap (.c "Layout.count") [max, l], inRangeOf max l]
+
 /-- Parts being placed, `(bytes, k, pointer)`: the bytes used so far, the
 exponent of the largest alignment, and whether the parts so far are one
 pointer and nothing else. -/
@@ -1040,7 +1076,9 @@ def definitions : List ProofKernel.Definition :=
    refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false,
    eqNe true, eqNe false, ofBits] ++
   classicalLemmas ++
-   Exported.merge BoolLemmas.definitions (Exported.merge NatLemmas.definitions LinLemmas.definitions) ++ [octet]
+  Exported.merge (Exported.merge BoolLemmas.definitions
+    (Exported.merge NatLemmas.definitions LinLemmas.definitions)) LayoutLemmas.definitions ++
+  [octet, layoutMadeSize, layoutArraySize]
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

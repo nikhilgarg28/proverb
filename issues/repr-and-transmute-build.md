@@ -705,3 +705,35 @@ Planned at the owner's request, after RFC 0111 was accepted.
   uses of slices in `Index`, `Part`, `Split` and the lifetime accessors.
   Included these operations in both checkers and added a read and write
   through brackets. The whole library resolved and type checked again.
+
+### Array lengths and field readers
+
+- Proved `Layout.array_size` over the constructors used by the proof
+  kernel. If the array is in range, so is its element type, and the size
+  is the count times the element size. There is no assumed equation for
+  overflow. Added a private library lemma that applies that proof. The
+  compiler accepted the library with it.
+- All 20 focused layout examples passed in Lean. The new three exercise
+  empty and nonempty arrays and reject the wrong multiplier. The serial
+  compiler comparison passed on the 1,467-case snapshot. Two tests that
+  counted files while new fixtures were being added failed in that old
+  test process. Rebuilt with 1,473 cases and reran both. The round trip,
+  printer and embedded prelude comparisons all passed. The coverage
+  count gained one declaration and passed a fresh check. Formatting and
+  workspace Clippy passed.
+- The 32-bit reference rerun agrees on all 418 compared types and 28
+  errors. Thirteen functions still have unrepresented trait requirements.
+- In isolated programs, scalar and array readers and a UTF-8 state machine
+  checked against their contracts. The UTF-8 test exercised 28 inputs,
+  including overlong, incomplete and surrogate encodings. That test and
+  a two-field reader returned 42 on all six backend and profile pairs.
+  These are prototypes. Integrating the readers and deriving them is
+  still in progress.
+
+### CI on cfc7ecae
+
+- Run 52094354679 passed all 1,877 Rust tests run, five skipped. This
+  includes the two failures on da140598. The repository checks gave
+  zero errors and three warnings. The compile-time, incremental and
+  reproducible-C jobs passed. The guard against main still reports the
+  stacked design and build and the approved RFC 0028 diagnostic change.

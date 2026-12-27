@@ -11102,6 +11102,23 @@ impl Types<'_> {
                 )
             }
             (None, Some(item)) => match logic_lang_item(item) {
+                // The checked array law takes the element layout, the count
+                // and a proof of representability. Its remaining argument
+                // is supplied at the source call.
+                Some(name @ "Layout.array_size") => {
+                    let [elem, count] = f.type_params.as_slice() else {
+                        return unsupported(node, "the array size lemma's type and count");
+                    };
+                    let max = layout::max_size(self.env.pointer_width);
+                    t_::apps(
+                        t_::c(name, &[]),
+                        [
+                            c::TmTree::Nat { n: max.to_string() },
+                            t_::var(&k::layout_name(&elem.name)),
+                            t_::var(&count.name),
+                        ],
+                    )
+                }
                 // a layout at the target's largest size of a value,
                 // `isize::MAX` (`mach.value`, layout-bound-by-target)
                 Some(
@@ -12003,6 +12020,7 @@ pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
         "layout.log" => "Layout.log",
         "layout.count" => "Layout.count",
         "layout.fits" => "Layout.in_range",
+        "layout.array_size" => "Layout.array_size",
         "bytes.octet" => "Bytes.octet",
         // function extensionality (`logic.funext`)
         "funext" => "funext",

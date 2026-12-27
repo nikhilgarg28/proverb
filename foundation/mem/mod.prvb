@@ -24,6 +24,13 @@ pub logic fn layout_align<T: ?Discard>() -> Nat;
 #[attr(Lang { item: "layout.fits" })]
 pub logic fn layout_fits<T: ?Discard>() -> Prop;
 
+// This is Layout.array_size from the kernel's checked prelude. The
+// premise includes the element's layout even at a count of zero.
+#[attr(Lang { item: "layout.array_size" })]
+logic fn array_size<T, const N: usize>(_f: @(layout_fits<[T; N]>())) -> @(
+    layout_fits<T>() && layout_size<[T; N]>() === N * layout_size<T>()
+);
+
 // The exponent of `T`'s alignment, and its size in units of its alignment:
 // the kernel's `Layout.log` and `Layout.count`, of which `layout_align`
 // and `layout_size` are made.
