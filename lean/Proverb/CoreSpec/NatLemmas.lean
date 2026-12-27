@@ -1253,7 +1253,7 @@ theorem bitLength_upper (w : Nat) : ∀ u, Nat.le (Nat.succ u) (pow2' w) →
 
 #export_definitions exported [
   "Int.signed_bytes", signed_bytes;
-  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le; "Nat.mod_le", mod_le; "Int.fits_of_bounds", fits_of_bounds; "Int.wrap_fits", wrap_fits;
+  "Nat.pow2_pos", pow2_pos; "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le; "Nat.mod_le", mod_le; "Int.fits_of_bounds", fits_of_bounds; "Int.wrap_fits", wrap_fits;
   "Nat.land_le_left", land_le_left; "Nat.land_le_right", land_le_right;
   "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;
   "Int.land_fits", land_fits; "Int.lor_fits", lor_fits; "Int.xor_fits", xor_fits; "Int.lnot_fits", lnot_fits;

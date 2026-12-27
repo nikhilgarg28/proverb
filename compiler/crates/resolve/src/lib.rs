@@ -128,19 +128,19 @@ pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
         .iter()
         .filter(|p| cached(p).is_none())
         .flat_map(|p| {
-            let order = match &p.layout {
-                package::Layout::Embedded(_, order) => Some(*order),
+            let target = match &p.layout {
+                package::Layout::Embedded(_, target) => Some(*target),
                 _ => None,
             };
-            p.files.iter().map(move |(_, text)| (text, order))
+            p.files.iter().map(move |(_, text)| (text, target))
         })
         .collect();
     let mut parsed = in_parallel(texts.len(), threads, |i| {
-        let (text, order) = texts[i];
-        if let Some(little_endian) = order {
+        let (text, target) = texts[i];
+        if let Some(target) = target {
             // Reparse an edited embedded library with its original
-            // configuration. Otherwise both endian variants are visible.
-            let cfg = organization::library_configuration(false, little_endian);
+            // configuration. Otherwise every target variant is visible.
+            let cfg = organization::library_configuration(false, target);
             proverb_syntax::configuration::select(
                 proverb_syntax::parse_direct_captures(text),
                 text,
@@ -445,12 +445,12 @@ pub fn organized_foundation_for(target: proverb_target::Target) -> organization:
 }
 
 fn embedded_foundation(target: proverb_target::Target) -> &'static organization::OrganizedCrate {
-    // The digits of a scalar in foundation::mem follow the target.
-    // Never reuse the selected definition across byte orders.
-    static VARIANTS: [std::sync::OnceLock<organization::OrganizedCrate>; 2] =
-        [const { std::sync::OnceLock::new() }; 2];
-    let little = target.endian == proverb_target::Endian::Little;
-    VARIANTS[usize::from(little)].get_or_init(|| {
+    // The order of digits and the extent of a word both follow the target.
+    static VARIANTS: [std::sync::OnceLock<organization::OrganizedCrate>; 4] =
+        [const { std::sync::OnceLock::new() }; 4];
+    let index = usize::from(target.pointer_width == proverb_target::PointerWidth::W64)
+        + 2 * usize::from(target.endian == proverb_target::Endian::Big);
+    VARIANTS[index].get_or_init(|| {
         let files: Vec<_> = proverb_std::FOUNDATION_FILES
             .iter()
             .map(|(path, text)| (path.to_string(), text.to_string()))
@@ -461,7 +461,7 @@ fn embedded_foundation(target: proverb_target::Target) -> &'static organization:
             "foundation".into(),
             files,
             parsed,
-            &organization::library_configuration(false, little),
+            &organization::library_configuration(false, target),
         )
         .expect("the compiler embeds a complete foundation module tree")
     })
@@ -491,7 +491,7 @@ fn embedded_standard(target: proverb_target::Target) -> &'static organization::O
             "std".into(),
             files,
             parsed,
-            &organization::library_configuration(false, target.endian == Endian::Little),
+            &organization::library_configuration(false, target),
         )
         .expect("the compiler embeds a complete standard module tree")
     })
@@ -517,7 +517,7 @@ pub fn configured_standard_at(
         &directory,
         std::path::Path::new("lib.prvb"),
         "std",
-        &organization::library_configuration(test, target.endian == proverb_target::Endian::Little),
+        &organization::library_configuration(test, target),
     )?;
     library.source.standard = true;
     // Specialize only the exact shipped declarations selected by this root.
@@ -545,8 +545,7 @@ fn embedded_source(
     target: proverb_target::Target,
 ) -> PackageSource {
     let mut source = input.source.clone();
-    source.layout =
-        package::Layout::Embedded(input, target.endian == proverb_target::Endian::Little);
+    source.layout = package::Layout::Embedded(input, target);
     source
 }
 

@@ -635,6 +635,15 @@ impl Verify<'_> {
                 }
                 self.ty(Type::Slice(t))
             }
+            Value::SliceData(p) => {
+                if !matches!(self.p.types[self.place(p)?.0], Type::Slice(_)) {
+                    return Err("slice data requires a descriptor".into());
+                }
+                if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
+                    return Err("slice data requires a pointer destination".into());
+                }
+                Ok(expected)
+            }
             Value::Len(p, bits) => {
                 if !matches!(
                     self.p.types[self.place(p)?.0],

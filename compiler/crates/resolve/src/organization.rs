@@ -12,14 +12,22 @@ use std::sync::Arc;
 
 /// The std build script and the resolver must select exactly the same files.
 pub fn standard_configuration(test: bool) -> Configuration {
-    library_configuration(test, cfg!(target_endian = "little"))
+    library_configuration(test, proverb_target::Target::host())
 }
 
 /// The build script uses the host only for module discovery. When
 /// selecting the declarations in those modules use the requested ABI.
-pub(crate) fn library_configuration(test: bool, little_endian: bool) -> Configuration {
+pub(crate) fn library_configuration(test: bool, target: proverb_target::Target) -> Configuration {
     use proverb_syntax::configuration::Atom;
     let mut cfg = Configuration::default();
+    let little_endian = target.endian == proverb_target::Endian::Little;
+    for width in [32, 64] {
+        let atom = Atom::Value("target_pointer_width".into(), width.to_string());
+        cfg.declared.insert(atom.clone());
+        if target.pointer_width.bits() == width {
+            cfg.enabled.insert(atom);
+        }
+    }
     for order in ["little", "big"] {
         let atom = Atom::Value("target_endian".into(), order.into());
         cfg.declared.insert(atom.clone());

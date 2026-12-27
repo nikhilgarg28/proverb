@@ -355,6 +355,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     if p.uses_slot_stack() {
         slot_stack(&mut out);
     }
+    out.push_str("#ifdef __clang__\n#pragma clang diagnostic pop\n#endif\n");
     target_assertions(p, &mut out);
     for i in 0..p.structs.len() {
         if p.types
@@ -614,6 +615,12 @@ typedef void pv_unit;
 #define PV_SYMBOL(name) __asm__(PV_TEXT_OF(__USER_LABEL_PREFIX__) #name)
 /* The address of a value with no bytes: a pointer is never null. */
 #define PV_NO_BYTES ((void *)(UINTPTR_MAX / 2 + 1))
+/* The arithmetic library includes all operations of each width.
+   Clang diagnoses even unused inline helpers in the main file. */
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#endif
 _Noreturn static inline void pv_abort(const char *reason) {
   fputs("proverb: ", stderr); fputs(reason, stderr); fputc('\n', stderr);
   abort();

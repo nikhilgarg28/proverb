@@ -437,6 +437,12 @@ pub fn place(st: &Store, p: &Place) -> String {
                 term(st, proof)
             )
         }
+        Place::Fixed { p, width, proof } => format!(
+            "{}[; {}; {}]",
+            place(st, p),
+            const_arg(width),
+            term(st, proof)
+        ),
         Place::Range { p, lo, hi, proof } => {
             format!(
                 "{}[{}..{}; {}]",
@@ -1067,11 +1073,15 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::WriteBytes => "write_bytes",
             MemOp::Offset => "offset",
             MemOp::PtrCast => "ptr_cast",
+            MemOp::View => "view",
+            MemOp::ViewMut => "view_mut",
+            MemOp::Zeroed => "zeroed",
             MemOp::Transmute => "transmute",
             MemOp::FreshEmpty => "fresh_empty",
             MemOp::ReserveSystem => "reserve_system",
             MemOp::ReturnSystem => "return_system",
             MemOp::EnterInline => "enter_inline",
+            MemOp::SliceBound => "slice_bound",
             MemOp::LeaveInline => "leave_inline",
             MemOp::InlineBytes => "inline_bytes",
             MemOp::InlineBlock => "inline_block",

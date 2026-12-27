@@ -753,7 +753,11 @@ fn eligible_body(
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
                     Value::Convert(_, o, to) if scalar(&p.types[to.0]) => operand(o)?,
-                    Value::Address(_) | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
+                    Value::Address(_)
+                    | Value::SliceData(_)
+                    | Value::Load(_)
+                    | Value::Range(..)
+                    | Value::Len(..) => {}
                     Value::EmptyPtr | Value::NullPtr => {}
                     Value::SlotMark => uses_slots = true,
                     Value::Slot(size, align) => {

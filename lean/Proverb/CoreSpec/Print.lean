@@ -186,6 +186,7 @@ partial def place : Place KTm KTy → String
   | .stat x => "static " ++ x
   | .field p f => place p ++ "." ++ f
   | .elem p o t => place p ++ "[" ++ operand o ++ "; " ++ term t ++ "]"
+  | .fixed p n t => place p ++ "[; " ++ len n ++ "; " ++ term t ++ "]"
   | .range p lo hi t => place p ++ "[" ++ operand lo ++ ".." ++ operand hi ++ "; " ++ term t ++ "]"
   | .payload p v => place p ++ "@" ++ v
   | .anyPayload p => place p ++ "@any"
@@ -366,8 +367,10 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
       | .ptrCast => "ptr_cast" | .transmute => "transmute"
+      | .view => "view" | .viewMut => "view_mut"
+      | .zeroed => "zeroed"
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
-      | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
+      | .enterInline => "enter_inline" | .leaveInline => "leave_inline" | .sliceBound => "slice_bound"
       | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"
       | .staticMark => "static_mark" | .staticStorage => "static_storage" | .staticUnmark => "static_unmark"
       | .freshEmpty => "fresh_empty"

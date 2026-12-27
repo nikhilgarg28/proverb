@@ -362,6 +362,7 @@ inductive IValue where
   | struct (name : String) (os : List IOperand)
   | enum (name : String) (v : Nat) (os : List IOperand)
   | address (p : IPlace)
+  | sliceData (p : IPlace)
   | array (os : List IOperand)
   | arrayRepeat (o : IOperand)
   | range (p : IPlace) (lo hi : Index)
@@ -426,6 +427,7 @@ structure IProgram where
   word : Nat := 64
   /-- How the target aligns scalars. -/
   scalarAlign : Kernel.ScalarAlign := {}
+  bigEndian : Bool := false
   /-- The runtime statics in declaration order: name, storage, initializer. -/
   statics : List (String × IType × IInit)
   structs : List (String × List (String × IType))
@@ -2013,6 +2015,20 @@ partial def readGroup (bs : List Bind) (t : Kernel.Ty) : LM (Option IOperand) :=
   emit (.assign ⟨tmp, []⟩ (.struct rt.show ops))
   pure (some (.read ⟨tmp, []⟩))
 
+/-- Address and extent of the contents of a slice. A zero-width
+projection never asks for the address of an element. -/
+def sliceStorage (path : Path) (elem : Kernel.Ty) : LM (Nat × IOperand) := do
+  let out ← liftM (temp bytePtr)
+  let word ← liftM wordR
+  let len ← liftM (temp word)
+  emit (.assign ⟨len, []⟩ (.len path.ir (← getThe Fx).word))
+  let size ← liftM (temp word)
+  let stride := (← liftM (witness P elem)).1
+  emit (.assign ⟨size, []⟩ (.prim .mul .proved (.read ⟨len, []⟩) stride))
+  -- Even a length-zero subrange keeps its original address for try_view.
+  emit (.assign ⟨out, []⟩ (.sliceData path.ir))
+  return (out, .read ⟨size, []⟩)
+
 mutual
 
 partial def place : Place KTm KTy → LM PlaceL
@@ -2077,6 +2093,17 @@ partial def place : Place KTm KTy → LM PlaceL
       | _ => throwE (unsupported "an element of a value that is not an array")
     let ix ← indexOf index
     pure (.whole (path.then (.element ix)) elem)
+  | .fixed p n _ => do
+    let .whole path (.slice elem) ← place p | throwE (unsupported "an array loan without a slice")
+    let t ← liftM (closeTy P (.array elem n))
+    if mentionsParam t then return .dyn (← sliceStorage P path elem).1 t
+    let rt ← liftE (rty P t)
+    if !rt.isRuntime then return .erased t
+    let (addr, _) ← sliceStorage P path elem
+    let it ← liftM (typeOf P (.ptr rt))
+    let ptr ← liftM (temp (.ptr rt))
+    emit (.assign ⟨ptr, []⟩ (.pointerCast (.read ⟨addr, []⟩) it))
+    return .whole ⟨ptr, [.deref]⟩ t
   | .range p lo hi _ => do
     let .whole path t ← place p | throwE (unsupported "a range of a place that is not whole")
     let (slice, rt) ← match t with
@@ -2512,7 +2539,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
   if i matches .abort then
     emit .abort
     return .use .unit
-  if i matches .mem .leaveInline then return .use .unit
+  if i matches .mem .leaveInline | .mem .sliceBound then return .use .unit
   if i matches .mem .staticMark | .mem .staticStorage | .mem .staticUnmark then
     let (some S, [.shared place]) := (ins.head?, as)
       | throwE (unsupported "a step on a static mut without its place")
@@ -2679,6 +2706,7 @@ shared body: byte copies of `T`'s size from its record. A loaded value goes
 to the dynamic place `dest`; a stored one comes from its dynamic place. -/
 def memDyn (op : MemOp) (types : List Kernel.Ty) (ret : Result KTm KTy) (as : List (Arg KTm KTy))
     (dest : Option IOperand) : LM IValue := do
+  if op == .sliceBound then return .use .unit
   if op matches .staticMark | .staticStorage | .staticUnmark then
     let .shr p :: _ := as | throwE (unsupported "a step on a static mut without its place")
     let .dyn l S ← place P p | throwE (unsupported "a step on a static mut of a known type")
@@ -2744,11 +2772,11 @@ def byteAddress (p : IPlace) : LM IOperand := do
 own layout witness. No typed load is performed at the source address.
 An empty slice need not have even a first element. -/
 def transmute (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option IOperand) : LM IValue := do
-  let [src] := as | throwE (unsupported "invalid transmute input")
-  let (a, b) ← match types with
-    | [b] => pure ((.slice (.int 8 false false) : Kernel.Ty), b)
-    | [a, b] => pure (a, b)
-    | _ => throwE (unsupported "invalid transmute")
+  let (a, b, src) ← match types, as with
+    | [b], [] => pure ((.tuple [] [] : Kernel.Ty), b, none)
+    | [b], [src] => pure ((.slice (.int 8 false false) : Kernel.Ty), b, some src)
+    | [a, b], [src] => pure (a, b, some src)
+    | _, _ => throwE (unsupported "invalid representation operation")
   let (bytes, _) ← liftM (witness P b)
   let (dst, result) ← match dest with
     | some d => pure (d, IValue.use .unit)
@@ -2758,6 +2786,9 @@ def transmute (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option 
       let tmp ← liftM (temp rt)
       let addr ← addressOf ⟨tmp, []⟩ rt
       pure (← byteAddress P addr, IValue.use (.read ⟨tmp, []⟩))
+  let some src := src | do
+    emit (.setBytes dst (.integer 8 false 0) bytes)
+    return result
   let p ← match src with
     | .shr p | .val (.move p) | .val (.copy p) => pure p
     | .val _ => do
@@ -3079,7 +3110,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       let l ← dynSource P o
       return some (← dropDyn P l t)
     if let some (.mem op) := sig.intrinsic then
-      if op == .transmute then return some (← transmute P types as dest)
+      if op == .transmute || op == .zeroed then return some (← transmute P types as dest)
       -- The pointer selects the layout, independently of the extra
       -- type arguments for the Corp and its stake.
       if op matches .load | .take | .store then
@@ -3109,7 +3140,7 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
   -- `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
   -- layout; a type with no runtime part has size 0 and alignment 1.
   if let some (.mem op) := i then
-    if op == .transmute then return some (← transmute P types as none)
+    if op == .transmute || op == .zeroed then return some (← transmute P types as none)
     if op matches .sizeOf | .alignOf then
       let [t] := types | throwE (unsupported "a layout query without its type")
       let rt ← liftE (rty P t)
@@ -3406,6 +3437,58 @@ def hold (x : String) (p : Place KTm KTy) : LM Unit := do
     | .dyn l t => pure (.dyn l t)
   setName x b
 
+/-- At a view, only the description of a place changes. A descriptor
+is built from the address of its elements, never from that of the
+two-word descriptor itself. -/
+def viewElement : Kernel.Ty → Option Kernel.Ty
+  | .slice t => some t
+  | .str => some (.int 8 false false)
+  | _ => none
+
+def viewOrigin (p : Place KTm KTy) (a : Kernel.Ty) : LM (Nat × IOperand) := do
+  let path ← place P p
+  let zero ← liftM (wordC 0)
+  let out ← liftM (temp bytePtr)
+  match path with
+  | .erased _ =>
+    emit (.assign ⟨out, []⟩ .emptyPtr)
+    return (out, zero)
+  | .dyn l _ =>
+    emit (.assign ⟨out, []⟩ (.use (.read ⟨l, []⟩)))
+    return (out, (← liftM (witness P a)).1)
+  | .whole path _ =>
+    if let some elem := viewElement a then
+      return ← sliceStorage P path elem
+    let addr ← addressOf path.ir (← liftE (rty P a))
+    let b ← liftM (typeOf P bytePtr)
+    emit (.assign ⟨out, []⟩ (.pointerCast (.read addr) b))
+    return (out, (← liftM (witness P a)).1)
+  | _ => throwE (unsupported "a view of a split place")
+
+def holdView (x : String) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) : LM Unit := do
+  let [a, b] := types | throwE (unsupported "a view without its target")
+  let p ← match as with
+    | [.shr p] | [.mut p] => pure p
+    | _ => throwE (unsupported "a view without its source")
+  let (addr, bytes) ← viewOrigin P p a
+  if let some elem := viewElement b then
+    let ptr ← typedPointer P addr (← liftE (rty P elem))
+    let n ← liftM (temp (← liftM wordR))
+    let stride := (← liftM (witness P elem)).1
+    emit (.assign ⟨n, []⟩ (.prim .div .proved bytes stride))
+    let desc ← liftM (temp (← liftE (rty P b)))
+    emit (.assign ⟨desc, []⟩ (.range ⟨ptr, []⟩ (.literal 0) (.local n)))
+    setName x (.place ⟨desc, []⟩ b)
+  else if mentionsParam b then
+    setName x (.dyn addr b)
+  else
+    let rt ← liftE (rty P b)
+    if rt.isRuntime then
+      let ptr ← typedPointer P addr rt
+      setName x (.place ⟨ptr, [.deref]⟩ b)
+    else
+      setName x (.erased b)
+
 /-- `hold x = f(..)` in a shared body, where `f` is called at dynamic type
 arguments: a call of its shared body, each yielded place bound by the
 pointer it comes back as. False for any other hold. -/
@@ -3421,6 +3504,9 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
     | .fn g => if types.any mentionsParam then pure g else return false
   let some sig := sharedSig P g
     | throwE (unsupported "a call of a function the program does not declare")
+  if sig.intrinsic matches some (.mem .view) | some (.mem .viewMut) then
+    holdView P x types as
+    return true
   -- `via`, `via_mut` at a type parameter: the dynamic place at the pointer.
   if sig.intrinsic matches some (.mem .via) | some (.mem .viaMut) then
     let (T :: _, p :: _) := (types, as) | throwE (unsupported "via without its pointer")
@@ -3451,7 +3537,9 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
 
 def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Unit := do
   if ← holdShared P x f as then return
-  let some (g, _, params, ret, i) ← target P f | throwE (unsupported "an erased accessor")
+  let some (g, types, params, ret, i) ← target P f | throwE (unsupported "an erased accessor")
+  if i matches some (.mem .view) | some (.mem .viewMut) then
+    return ← holdView P x types as
   let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
   let as ← args P params as
   let rt ← liftE (resultRty P ret)
@@ -4427,7 +4515,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     reg := r
     statics := statics ++ [(name, ty, init)]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
-  pure { word, scalarAlign := P.scalarAlign, statics, structs := byName reg.structs, enums := byName reg.enums
+  pure { word, scalarAlign := P.scalarAlign, bigEndian := P.bigEndian, statics, structs := byName reg.structs, enums := byName reg.enums
          untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, aligned := byName reg.aligned
          tags := byName reg.tags, tagValues := byName reg.tagValues
          shared := reg.shared.toArray.qsort (· < ·) |>.toList
@@ -4502,6 +4590,7 @@ def IValue.json : IValue → Json
   | .struct n os => tagged "struct" (arr [toJson n, arr (os.map IOperand.json)])
   | .enum n v os => tagged "enum" (arr [toJson n, toJson v, arr (os.map IOperand.json)])
   | .address p => tagged "address" p.json
+  | .sliceData p => tagged "sliceData" p.json
   | .array os => tagged "array" (arr (os.map IOperand.json))
   | .arrayRepeat o => tagged "arrayRepeat" o.json
   | .range p lo hi => tagged "range" (arr [p.json, lo.json, hi.json])

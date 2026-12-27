@@ -38,6 +38,7 @@ impl Place {
             | Place::Payload { p: q, .. }
             | Place::AnyPayload { p: q } => q.mentions(p),
             Place::Elem { p: q, index, proof } => q.mentions(p) || index.mentions(p) || p.tm(proof),
+            Place::Fixed { p: q, proof, .. } => q.mentions(p) || p.tm(proof),
             Place::Range {
                 p: q,
                 lo,

@@ -36,6 +36,14 @@ use foundation::logical::{
     view_length,
 };
 
+// Even a replacement std can rely on this limit. In particular the
+// bound of a borrowed byte slice needs it in Foundation itself.
+#[cfg(target_pointer_width = "32")]
+pub const USIZE_MAX: usize = 4294967295usize;
+
+#[cfg(target_pointer_width = "64")]
+pub const USIZE_MAX: usize = 18446744073709551615usize;
+
 // A type's layout as proofs see it (RFC 0082 `mach.value`): the size and
 // alignment of `T` itself, not of its snapshot type: `Snap<u32>` has
 // `u32`'s snapshot type and takes no bytes. Those of a type without type
@@ -192,6 +200,11 @@ pub logic fn value_size<T: ?Discard>(_x: Snap<T>) -> Nat {
     layout_size<T>()
 }
 
+// The byte extent of a borrowed slice fits the address space
+// (transmute.view). There is no such law for an arbitrary snapshot.
+#[attr(Lang { item: "mem.slice_bound" })]
+fn slice_bound<T: ?Discard>(s: &[T]) gives(@(value_size<[T]>(snap!(s)) <= USIZE_MAX));
+
 // The bytes of a field or element, in address order (`bytes.value`).
 // The empty range is also the input to a zero-sized field's reader.
 pub logic fn part(b: List<Snap<u8>>, i: Nat, n: Nat) -> List<Snap<u8>> {
@@ -215,6 +228,40 @@ pub trait IntoBytes {
     {
         take_representation<Self, B>(self) # (size, valid)
     }
+
+    #[attr(Lang { item: "bytes.view" })]
+    fn view<B: ?Discard + TryFromBytes>(&self) -> (b: &B)
+        needs(
+            size: @(fits<B>(value_size<Self>(snap!(self)))),
+            align: @(layout_align<B>() <= layout_align<Self>()),
+            valid: @(B::valid(Self::bytes(snap!(self)))),
+        )
+        gives(
+            @(value_size<B>(snap!(b)) === value_size<Self>(snap!(self))),
+            @(B::reads(Self::bytes(snap!(self)), snap!(b))),
+        )
+    {
+        borrow_view<Self, B>(&self) # (size, align, valid)
+    }
+
+    #[attr(Lang { item: "bytes.view_mut" })]
+    fn view_mut<B: ?Discard + IntoBytes + TryFromBytes>(&mut self) -> (b: &mut B)
+    where Self: FromBytes
+        needs(
+            size: @(fits<B>(value_size<Self>(snap!(self)))),
+            source: @(fits<Self>(value_size<Self>(snap!(self)))),
+            align: @(layout_align<B>() <= layout_align<Self>()),
+            valid: @(B::valid(Self::bytes(snap!(self)))),
+        )
+        gives(
+            @(value_size<B>(snap!(b)) === value_size<Self>(snap!(self))),
+            @(B::reads(Self::bytes(snap!(self)), snap!(b))),
+            @(Self::reads(B::bytes(snap!(final!(b))), snap!(final!(self)))),
+        )
+    {
+        borrow_view_mut<Self, B>(&mut self) # (size, source, align, valid)
+    }
+
 }
 
 pub logic fn bytes_len<T: IntoBytes>(x: Snap<T>) -> @(len(T::bytes(x)) === value_size<T>(x)) {
@@ -237,6 +284,34 @@ pub trait TryFromBytes {
 pub trait FromBytes: TryFromBytes {
     logic fn any(b: List<Snap<u8>>, n: @(fits<Self>(len(b)))) -> @(Self::valid(b));
 }
+
+#[attr(Lang { item: "mem.view" })]
+fn borrow_view<A: ?Discard + IntoBytes, B: ?Discard + TryFromBytes>(a: &A) -> (b: &B)
+    needs(
+        @(fits<B>(value_size<A>(snap!(a)))),
+        @(layout_align<B>() <= layout_align<A>()),
+        @(B::valid(A::bytes(snap!(a)))),
+    )
+    gives(
+        @(value_size<B>(snap!(b)) === value_size<A>(snap!(a))),
+        @(B::reads(A::bytes(snap!(a)), snap!(b))),
+    );
+
+#[attr(Lang { item: "mem.view_mut" })]
+fn borrow_view_mut<A: ?Discard + IntoBytes + FromBytes, B: ?Discard + IntoBytes + TryFromBytes>(
+    a: &mut A,
+) -> (b: &mut B)
+    needs(
+        @(fits<B>(value_size<A>(snap!(a)))),
+        @(fits<A>(value_size<A>(snap!(a)))),
+        @(layout_align<B>() <= layout_align<A>()),
+        @(B::valid(A::bytes(snap!(a)))),
+    )
+    gives(
+        @(value_size<B>(snap!(b)) === value_size<A>(snap!(a))),
+        @(B::reads(A::bytes(snap!(a)), snap!(b))),
+        @(A::reads(B::bytes(snap!(final!(b))), snap!(final!(a)))),
+    );
 
 // The consuming operation moves its source. A checked field uses the
 // same representation copy through a borrow of its byte slice.
@@ -2400,9 +2475,9 @@ impl TryFromBytes for str {
         let _bytes = byte_slice(snap!(b));
         let yes = check_utf8(&b);
         let n = b.len();
-        let _limit = prove!(n <= usize::MAX);
+        let _limit = prove!(n <= USIZE_MAX);
         let _width = prove!(len(snapshots(snap!(b))) === n);
-        let _size = prove!(len(snapshots(snap!(b))) <= usize::MAX);
+        let _size = prove!(len(snapshots(snap!(b))) <= USIZE_MAX);
         let _fits = prove!(fits<str>(len(snapshots(snap!(b)))));
         let opened: @(yes <==> unfold!(<str as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
         let _proved: @(yes <==> <str as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
@@ -2531,7 +2606,7 @@ pub fn both(a: bool, b: bool) -> (ok: bool) gives(@(ok <==> (a && b))) {
 // the remainder from the upper bound. The proof uses the same rounded
 // size as Layout.field, even for a field of size zero.
 pub fn payload_offset<T>(n: usize) -> (at: usize)
-    needs(_align: @(1 <= layout_align<T>()), _size: @(n + layout_align<T>() <= usize::MAX))
+    needs(_align: @(1 <= layout_align<T>()), _size: @(n + layout_align<T>() <= USIZE_MAX))
     gives(
         @(at === (n + pred(layout_align<T>())) / layout_align<T>() * layout_align<T>()),
         @(at <= n + layout_align<T>()),
@@ -3946,4 +4021,132 @@ pub logic fn signed_bytes(
     logical::integer_bits(h + h, x) < h + h && signed_bits(h, logical::integer_bits(h + h, x)) === x
 ) {
     ..
+}
+
+// The class is sealed. For a proof field, the derive must establish
+// the proposition at the zero snapshots of all earlier fields.
+#[attr(Lang { item: "bytes.zero" })]
+pub trait Zeroable {
+    logic fn zero() -> Snap<Self>;
+}
+
+#[attr(Lang { item: "mem.zeroed" })]
+pub fn zeroed<T: Zeroable>() -> (x: T) gives(@(snap!(x) === T::zero()));
+
+impl Zeroable for u8 {
+    logic fn zero() -> Snap<u8> {
+        0
+    }
+}
+
+impl Zeroable for u16 {
+    logic fn zero() -> Snap<u16> {
+        0
+    }
+}
+
+impl Zeroable for u32 {
+    logic fn zero() -> Snap<u32> {
+        0
+    }
+}
+
+impl Zeroable for u64 {
+    logic fn zero() -> Snap<u64> {
+        0
+    }
+}
+
+impl Zeroable for u128 {
+    logic fn zero() -> Snap<u128> {
+        0
+    }
+}
+
+impl Zeroable for usize {
+    logic fn zero() -> Snap<usize> {
+        0
+    }
+}
+
+impl Zeroable for i8 {
+    logic fn zero() -> Snap<i8> {
+        0
+    }
+}
+
+impl Zeroable for i16 {
+    logic fn zero() -> Snap<i16> {
+        0
+    }
+}
+
+impl Zeroable for i32 {
+    logic fn zero() -> Snap<i32> {
+        0
+    }
+}
+
+impl Zeroable for i64 {
+    logic fn zero() -> Snap<i64> {
+        0
+    }
+}
+
+impl Zeroable for i128 {
+    logic fn zero() -> Snap<i128> {
+        0
+    }
+}
+
+impl Zeroable for isize {
+    logic fn zero() -> Snap<isize> {
+        0
+    }
+}
+
+impl Zeroable for f32 {
+    logic fn zero() -> Snap<f32> {
+        snap!(0.0f32)
+    }
+}
+
+impl Zeroable for f64 {
+    logic fn zero() -> Snap<f64> {
+        snap!(0.0f64)
+    }
+}
+
+impl Zeroable for char {
+    logic fn zero() -> Snap<char> {
+        snap!('\0')
+    }
+}
+
+impl Zeroable for () {
+    logic fn zero() -> Snap<()> {
+        snap!(())
+    }
+}
+
+impl Zeroable for bool {
+    logic fn zero() -> Snap<bool> {
+        false
+    }
+}
+
+impl<T: ?Discard> Zeroable for Option<Ptr<T>> {
+    logic fn zero() -> Snap<Option<Ptr<T>>> {
+        None
+    }
+}
+
+impl<T: Zeroable, const N: usize> Zeroable for [T; N] {
+    logic fn zero() -> Snap<[T; N]> {
+        [T::zero(); N]
+    }
+}
+
+pub logic fn zeros(n: Nat) -> List<Snap<u8>> {
+    logical::repeat(n, snap!(0u8))
 }

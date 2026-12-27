@@ -221,6 +221,7 @@ impl Emit<'_> {
                 let bits = self.p.pointer_bits();
                 format!("{{ .data = {address}, .len = (uint{bits}_t)({hi} - {lo}) }}")
             }
+            Value::SliceData(p) => format!("((void *)({}).data)", self.place(p)),
             Value::Len(p, bits) => match self.p.types[self.p.place_ty(self.f, p).0] {
                 Type::Array(_, n) => format!("UINT{bits}_C({n})"),
                 Type::Slice(_) => format!("({}).len", self.place(p)),

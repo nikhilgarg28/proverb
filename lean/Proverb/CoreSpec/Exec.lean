@@ -254,6 +254,8 @@ def through : CTy Tm LT → List (RProj Tm) → Bool
     match elemTy T with
     | some U => through U π
     | none => false
+  | .slice U, .fixed n _ :: π => through (.array U n) π
+  | _, .fixed .. :: _ => false
   | T, .range _ _ :: π =>
     match elemTy T with
     | some U => through (.slice U) π
@@ -432,6 +434,12 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .staticUnmark, [T], [(.shr, s), (.val, f)] =>
     (staticMut s).any (isParam T) && phantom f && unit sig.ret
   | .freshEmpty, [], [] => match sig.ret with | .owned data => block data | _ => false
+  | .zeroed, [T], [] => match sig.ret with | .owned r => isParam T r | _ => false
+  | .sliceBound, [T], [(.shr, .slice t)] => isParam T t && unit sig.ret
+  | .view, [T, U], [(.shr, p)] =>
+    isParam T p && (match sig.ret with | .places [(false, r)] => isParam U r | _ => false)
+  | .viewMut, [T, U], [(.mut, p)] =>
+    isParam T p && (match sig.ret with | .places [(true, r)] => isParam U r | _ => false)
   | .transmute, [U], [(.shr, .slice (.int 8 false false))] =>
     match sig.ret with | .owned r => isParam U r | _ => false
   | .transmute, [T, U], [(.val, p)] | .transmute, [T, U], [(.shr, p)] =>
@@ -718,6 +726,17 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     let pr ← termHere K O S pr (K.inBounds i n)
     need (O.hasType S.logic pr (K.inBounds i n)) (err "core.check.element" "the index is not shown in bounds")
     pure (rp.push (.elem i), U, .whole (K.elem T t i pr))
+  | .fixed p n pr => do
+    let (rp, .slice U, .whole t) ← place S p
+      | throw (err "core.check.array-loan" "an array loan needs a whole slice")
+    let sized := match n with
+      | .lit k => decide (k < 2 ^ D.usize)
+      | .param a => O.hasType S.logic (K.constParam a) (K.snap (.int D.usize false true))
+    need sized (err "core.check.array-loan" "the width does not fit usize")
+    let goal := K.widthEq (K.count (.slice U) t) n
+    let proof ← termHere K O S pr goal
+    need (O.hasType S.logic proof goal) (err "core.check.array-loan" "the length is not the array width")
+    pure (rp.push (.fixed n proof), .array U n, .whole (K.fixed U t n proof))
   | .range p o1 o2 pr => do
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.element" "a range of a place that is not whole")
@@ -1548,7 +1567,7 @@ def depended (S : State Tm LT) : Place Tm LT → M Tm LT Bool
       | some fs => fs.any fun (_, U) => mentionsName K U (fieldName f)
       | none => false
     if mentioned then pure true else depended S q
-  | .elem q _ _ | .range q _ _ _ | .payload q _ | .anyPayload q => depended S q
+  | .elem q _ _ | .fixed q _ _ | .range q _ _ _ | .payload q _ | .anyPayload q => depended S q
 
 /-- `Yields`. -/
 def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (Bool × CTy Tm LT) →

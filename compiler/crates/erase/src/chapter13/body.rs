@@ -398,6 +398,27 @@ impl Fx<'_, '_> {
                 let ix = self.index(index)?;
                 PlaceL::Whole(path.then(Proj::Element(ix)), elem)
             }
+            c::Place::Fixed { p, width, .. } => {
+                let PlaceL::Whole(path, Ty::Slice { elem }) = self.place(p)? else {
+                    return Err(unsupported("an array loan without a slice"));
+                };
+                let t = self.close(&Ty::Array {
+                    elem: elem.clone(),
+                    len: width.clone(),
+                });
+                if shared::mentions_param(&t) {
+                    PlaceL::Dyn(self.slice_storage(path, *elem)?.0, t)
+                } else {
+                    let rt = self.rty(&t)?;
+                    if rt.is_runtime() {
+                        let (addr, _) = self.slice_storage(path, *elem)?;
+                        let ptr = self.typed_pointer(addr, rt);
+                        PlaceL::Whole(Place::local(ptr).deref(), t)
+                    } else {
+                        PlaceL::Erased(t)
+                    }
+                }
+            }
             c::Place::Range { p, lo, hi, .. } => {
                 let PlaceL::Whole(path, t) = self.place(p)? else {
                     return Err(unsupported("a range of a place that is not whole"));
@@ -791,12 +812,13 @@ impl Fx<'_, '_> {
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
             return self.drop_call(&types, args).map(Some);
         }
-        if sig.intrinsic
-            == Some(c::Intrinsic::Mem {
-                op: c::MemOp::Transmute,
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::Transmute | c::MemOp::Zeroed,
             })
-        {
-            return self.transmute(&types, args, None).map(Some);
+        ) {
+            return self.representation(&types, args, None).map(Some);
         }
         // `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
         // layout; a type with no runtime part has size 0 and alignment 1.
@@ -1246,7 +1268,7 @@ impl Fx<'_, '_> {
         args: Vec<Arg>,
     ) -> Result<Value> {
         if let c::Intrinsic::Mem {
-            op: c::MemOp::LeaveInline,
+            op: c::MemOp::LeaveInline | c::MemOp::SliceBound,
         } = i
         {
             return Ok(Value::Use(Operand::Unit));
@@ -2065,6 +2087,16 @@ impl Fx<'_, '_> {
         let Some((g, types, evs, sig)) = self.target(f)? else {
             return Err(unsupported("an erased accessor"));
         };
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::View | c::MemOp::ViewMut
+            })
+        ) {
+            self.hold_view(x, &types, args)?;
+            self.flush(start, out);
+            return Ok(());
+        }
         let FnResult::Places { components } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));
         };

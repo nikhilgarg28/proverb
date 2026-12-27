@@ -1057,3 +1057,26 @@ Planned at the owner's request, after RFC 0111 was accepted.
   The small and long Core checks used 36.87% and 11.04% fewer.
   Proof filling used 48.38% fewer. The standard library check cost
   4.46% more per line.
+
+### Array loans, writing through views and zero values
+
+- A borrowed slice supplies the bound on its byte length. An arbitrary
+  logical snapshot does not. The limit is a Foundation constant chosen
+  for the target's pointer width, even with an empty replacement std.
+  Keep the ordinary folded layouts for field bounds, and preserve the
+  structure of layouts in associated bindings and named snapshots.
+- Both generic reader regressions now pass, as do the isolated library
+  proof test and all seven driver regressions from the run on 4d46bfaf.
+  The last group includes the boxed point, which returns 42.
+- Added shared and exclusive array loans, including zero-width elements,
+  and checked the address and length of the original run through erasure.
+  Two executable examples agreed with Lean in 12 native runs. The
+  generated view tests also agreed on six seeds with GCC and Clang in
+  72 native runs, including the sanitizer builds. CI requests 64 seeds.
+- Zero constructors now prove the selected variant's fields and the
+  record's proof fields. The driver tests include a bad proof field and
+  a conflicting borrow. The Lean kernel tests and local runs of the
+  zero and nested-view tests passed.
+- On 2e3297a2, the compile-time gate measured +19.44% for the package and
+  +9.37% for types. Local profiles show the extra generated declarations
+  in both stages, including the cost of parsing their token streams.

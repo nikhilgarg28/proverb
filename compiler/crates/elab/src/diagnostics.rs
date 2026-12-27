@@ -84,6 +84,17 @@ pub fn elaboration(
         && let Some(f) = resolved.world.files.get(error.file as usize)
     {
         let tree = &f.parsed.tree;
+        if error.code == 312
+            && let Some((site, field)) = f.zero_proof(tree.node(node.0).span().start, |n| matches!(resolved.files[error.file as usize].uses.def(n), Some(proverb_resolve::Def::Item(id)) if resolved.world.is_lang(id, "bytes.zero")))
+        {
+            let d = Diagnostic::new(
+                proverb_types::codes::BYTE_DERIVE,
+                format!("cannot prove `{field}` for the zero value"),
+                site,
+                format!("the proof of `{field}` does not follow for these zero fields"),
+            ).help("construct the value with an explicit proof, or remove the Zeroable derive");
+            return Ok((error.file, d));
+        }
         return Ok((error.file, source_error(error, tree.node(node.0), tree)));
     }
     let failure = if stop.internal {

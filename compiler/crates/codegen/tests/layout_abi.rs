@@ -306,6 +306,7 @@ fn random_aggregate_layouts() {
                                     bounds: vec![],
                                     maybe_linear: false,
                                     copy: true,
+                                    byte_extent: false,
                                     phantom: false,
                                 }]
                             } else {

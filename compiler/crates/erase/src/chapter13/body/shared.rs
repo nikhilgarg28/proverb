@@ -45,6 +45,18 @@ pub(super) struct Opened {
     tables: Vec<(String, LocalId)>,
 }
 
+fn view_element(t: &Ty) -> Option<Ty> {
+    match t {
+        Ty::Slice { elem } => Some((**elem).clone()),
+        Ty::Str => Some(Ty::Int {
+            width: 8,
+            signed: false,
+            size: false,
+        }),
+        _ => None,
+    }
+}
+
 impl Fx<'_, '_> {
     fn opened_witness(&self, name: &str) -> Option<&Opened> {
         self.opened.iter().rev().find(|w| w.name == name)
@@ -243,7 +255,7 @@ pub(crate) fn byte_ptr() -> RTy {
 }
 
 /// Whether a type mentions a type parameter.
-fn mentions_param(t: &Ty) -> bool {
+pub(super) fn mentions_param(t: &Ty) -> bool {
     super::super::ty::any_component(t, &|u| matches!(u, Ty::Param { .. }))
 }
 
@@ -968,19 +980,116 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
-    /// Copy the representation directly between byte pointers. A shared
+    /// Loan of the data, excluding the descriptor. Never form an
+    /// element address in an empty slice or one with no runtime bytes.
+    pub(super) fn slice_storage(&mut self, path: Place, elem: Ty) -> Result<(LocalId, Operand)> {
+        let out = self.temp(byte_ptr());
+        let read = |l| Operand::Read(Place::local(l));
+        let word = self.cx.usize_rty();
+        let len = self.temp(word);
+        self.emit(Stmt::Assign(
+            Place::local(len),
+            Value::Len(path.clone(), self.cx.target.pointer_width.bits()),
+        ));
+        let size = self.temp(word);
+        let stride = self.witness(&elem)?.0;
+        self.emit(Stmt::Assign(
+            Place::local(size),
+            Value::Prim(Op::Mul, Overflow::Proved, read(len), stride),
+        ));
+        // Asking for a zero-length range's address must preserve its
+        // alignment without forming a reference to an absent element.
+        self.emit(Stmt::Assign(Place::local(out), Value::SliceData(path)));
+        Ok((out, read(size)))
+    }
+
+    /// The data address and the byte extent of a borrowed place.
+    /// Descriptors describe the source. They are never part of its data.
+    fn view_origin(&mut self, p: &c::Place, a: &Ty) -> Result<(LocalId, Operand)> {
+        let path = self.place(p)?;
+        let zero = self.cx.usize_const(0);
+        let out = self.temp(byte_ptr());
+        let read = |l| Operand::Read(Place::local(l));
+        let size = match path {
+            PlaceL::Erased(_) => {
+                self.emit(Stmt::Assign(Place::local(out), Value::EmptyPtr));
+                zero
+            }
+            PlaceL::Dyn(l, _) => {
+                self.emit(Stmt::Assign(Place::local(out), Value::Use(read(l))));
+                self.witness(a)?.0
+            }
+            PlaceL::Whole(path, _) => {
+                if let Some(elem) = view_element(a) {
+                    return self.slice_storage(path, elem);
+                } else {
+                    let addr = self.address_of(path, self.rty(a)?);
+                    let bytes = self.type_id(byte_ptr());
+                    self.emit(Stmt::Assign(
+                        Place::local(out),
+                        Value::PointerCast(Operand::Read(addr), bytes),
+                    ));
+                    self.witness(a)?.0
+                }
+            }
+            _ => return Err(unsupported("a view of a split place")),
+        };
+        Ok((out, size))
+    }
+
+    /// A view is another path to the same place. In particular there is
+    /// no copy to write back at release, even for a nested mutable view.
+    pub(super) fn hold_view(&mut self, x: &str, types: &[Ty], args: &[CArg]) -> Result<()> {
+        let ([a, b], [CArg::Shr { p } | CArg::Mut { p }]) = (types, args) else {
+            return Err(unsupported("invalid view"));
+        };
+        let (addr, bytes) = self.view_origin(p, a)?;
+        let binding = if let Some(elem) = view_element(b) {
+            let ptr = self.typed_pointer(addr, self.rty(&elem)?);
+            let n = self.temp(self.cx.usize_rty());
+            let stride = self.witness(&elem)?.0;
+            self.emit(Stmt::Assign(
+                Place::local(n),
+                Value::Prim(Op::Div, Overflow::Proved, bytes, stride),
+            ));
+            let desc = Place::local(self.temp(self.rty(b)?));
+            self.emit(Stmt::Assign(
+                desc.clone(),
+                Value::Range(Place::local(ptr), Index::Literal(0), Index::Local(n)),
+            ));
+            Bind::Place(desc, b.clone())
+        } else if mentions_param(b) {
+            Bind::Dyn(addr, b.clone())
+        } else {
+            let rt = self.rty(b)?;
+            if rt.is_runtime() {
+                let ptr = self.typed_pointer(addr, rt);
+                Bind::Place(Place::local(ptr).then(Proj::Deref), b.clone())
+            } else {
+                Bind::Erased(b.clone())
+            }
+        };
+        self.names.insert(x.to_owned(), binding);
+        Ok(())
+    }
+
+    /// Copy or zero the representation directly in the output storage. A shared
     /// function can receive either address from its caller. When given
     /// a slice, use the first byte, never the descriptor or a typed load.
-    pub(super) fn transmute(
+    pub(super) fn representation(
         &mut self,
         types: &[Ty],
         args: &[CArg],
         dest: Option<Operand>,
     ) -> Result<Value> {
+        let Some(b) = types.last() else {
+            return Err(unsupported("a representation without its target"));
+        };
         let slice;
-        let (a, b, src) = match (types, args) {
-            ([a, b], [src]) => (a, b, src),
-            ([b], [src @ CArg::Shr { .. }]) => {
+        let source = match (types, args) {
+            ([_], []) => None,
+            ([a, _], [src]) => Some((a, src)),
+            ([_], [src @ CArg::Shr { .. }]) => {
                 slice = Ty::Slice {
                     elem: Box::new(Ty::Int {
                         width: 8,
@@ -988,7 +1097,7 @@ impl Fx<'_, '_> {
                         size: false,
                     }),
                 };
-                (&slice, b, src)
+                Some((&slice, src))
             }
             _ => return Err(unsupported("invalid transmute")),
         };
@@ -1006,6 +1115,15 @@ impl Fx<'_, '_> {
                 self.byte_address(ptr),
                 Value::Use(Operand::Read(Place::local(tmp))),
             )
+        };
+        let Some((a, src)) = source else {
+            let zero = Operand::Integer {
+                bits: 8,
+                signed: false,
+                value: crate::IntegerValue::Unsigned(0),
+            };
+            self.emit(Stmt::SetBytes(dst, zero, bytes));
+            return Ok(result);
         };
         let p = match src {
             CArg::Shr { p }
@@ -1084,6 +1202,9 @@ impl Fx<'_, '_> {
         dest: Option<Operand>,
     ) -> Result<Value> {
         use c::MemOp::{StaticMark, StaticStorage, StaticUnmark};
+        if op == c::MemOp::SliceBound {
+            return Ok(Value::Use(Operand::Unit));
+        }
         if matches!(op, StaticMark | StaticStorage | StaticUnmark) {
             let Some(CArg::Shr { p }) = args.first() else {
                 return Err(unsupported("a step on a static mut without its place"));
@@ -1110,8 +1231,8 @@ impl Fx<'_, '_> {
             };
             return self.mark_static(op, mark.then(FULL), ret);
         }
-        if op == c::MemOp::Transmute {
-            return self.transmute(types, args, dest);
+        if matches!(op, c::MemOp::Transmute | c::MemOp::Zeroed) {
+            return self.representation(types, args, dest);
         }
         if op == c::MemOp::PtrCast {
             let ([t, u], [p]) = (types, args) else {
@@ -1681,6 +1802,16 @@ impl Fx<'_, '_> {
         };
         let start = self.stmts.len();
         let sig = &shared_sig(self.cx, self.read_sig(g))?;
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::View | c::MemOp::ViewMut
+            })
+        ) {
+            self.hold_view(x, &types, args)?;
+            self.flush(start, out);
+            return Ok(true);
+        }
         // `via`, `via_mut` at a type parameter: the dynamic place at the
         // pointer.
         if matches!(

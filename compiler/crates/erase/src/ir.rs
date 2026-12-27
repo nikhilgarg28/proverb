@@ -568,6 +568,8 @@ pub enum Value {
     Struct(usize, Vec<Operand>),
     Enum(usize, usize, Vec<Operand>),
     Address(Place),
+    /// The data pointer stored in a slice descriptor, even for an empty range.
+    SliceData(Place),
     Load(LocalId),
     /// Internal layout adapter: object pointers only, never function pointers.
     /// Erasure introduces this after the original generic body was checked.
@@ -744,7 +746,7 @@ macro_rules! globals {
                         Value::Array(os) => {
                             for o in os { operand(o, &mut visit)?; }
                         }
-                        Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
+                        Value::Address(p) | Value::SliceData(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
                             place(p, &mut visit)?;
                         }
                         Value::EmptyPtr | Value::NullPtr | Value::SlotMark | Value::Load(_) => {}
@@ -811,6 +813,7 @@ impl Stmt {
                     os.iter().for_each(visit)
                 }
                 Value::Address(_)
+                | Value::SliceData(_)
                 | Value::Load(_)
                 | Value::Range(..)
                 | Value::Len(..)

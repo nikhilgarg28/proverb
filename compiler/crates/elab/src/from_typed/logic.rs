@@ -3484,7 +3484,12 @@ impl Types<'_> {
                 };
                 let mut at = self.generic_args(node, f, &callee, interface)?;
                 at.extend(indices.into_iter().map(|(_, t)| t));
-                Ok((t_::apps(t_::c(f, &[]), at), None))
+                // The remaining parameters are in the caller's context.
+                // In particular, a proof hole in `<[T] as FromBytes>::any`
+                // needs the domain after applying the element dictionaries.
+                let member = t_::apps(t_::c(f, &[]), at);
+                let ty = self.call_result(f, &member);
+                Ok((member, ty))
             }
             Some(t::ImplRef::Bound(by, ty)) => {
                 let (args, dict) = self.bound_witness(node, by, *ty, interface)?;
@@ -3841,7 +3846,9 @@ impl Types<'_> {
             // The interface abstracts over unsized receivers too. In a
             // default executable method Self has a runtime type binder,
             // with the same size and fits bindings as any other parameter.
-            if a == "Self" && interface.is_none() && n == super::RECEIVER_SIZE {
+            if let Some(extent) = self.extent_binding(a, n) {
+                args.push(extent);
+            } else if a == "Self" && interface.is_none() && n == super::RECEIVER_SIZE {
                 args.push(t_::lam(
                     t_::var(a),
                     super::receiver_layout_size(self.env.pointer_width, a),
@@ -3942,6 +3949,9 @@ impl Types<'_> {
                     ),
                 }),
             };
+        }
+        if let Some(extent) = self.extent_binding(a, n) {
+            return Ok(extent);
         }
         if n == super::RECEIVER_LAYOUT {
             return Ok(t_::var(&k::layout_name(a)));
@@ -5400,6 +5410,11 @@ impl Types<'_> {
             // where a `Snap<Grant<..>>` is due): the snapshot's record, its
             // fields the logical values given, in declaration order
             // (`types.logical.snapshot`)
+            K::Repeat { value, len } => Ok(t_::array_repeated(
+                self.logical_type(value.node, value.ty)?,
+                len_tm(len),
+                self.term(value, s)?,
+            )),
             K::Struct { fields, base: None } if let t::Ty::Snap(u) = self.d.ty(e.ty) => {
                 let shape = self.snapshot_shape(e.node, *u)?;
                 let Some(decl) = self.env.fields_of(&shape) else {
@@ -9133,6 +9148,18 @@ impl Types<'_> {
         // Lower the argument even when its value will drop out. It may
         // have obligations of its own, for example an index bound.
         let input = self.term(arg, s)?;
+        if let t::Ty::Param(p) = self.d.ty(ty)
+            && let Some(query) = self.extent_binding(
+                p,
+                if fits {
+                    super::RECEIVER_FITS
+                } else {
+                    super::RECEIVER_SIZE
+                },
+            )
+        {
+            return Ok(t_::app(query, input));
+        }
         if s.interface.is_some() && matches!(self.d.ty(ty), t::Ty::Param(p) if p=="Self") {
             let query = if fits {
                 super::RECEIVER_FITS
@@ -9221,6 +9248,26 @@ impl Types<'_> {
     ) -> R<c::TmTree> {
         let path = self.d.path_of(callee.item);
         let goal = s.goal.take();
+        if self.env.layout_align.as_deref() == Some(path)
+            && let [ty] = callee.types.as_slice()
+        {
+            match self.d.ty(*ty) {
+                t::Ty::Param(a) if self.byte_view() => {
+                    return Ok(t_::var(&format!("{a}::place_align")));
+                }
+                t::Ty::Str => return Ok(t_::nat(1)),
+                t::Ty::Slice(elem) => {
+                    return Ok(t_::apps(
+                        t_::c("Layout.align", &[]),
+                        [
+                            t_::nat(layout::max_size(self.env.pointer_width)),
+                            self.binding_layout(e.node, *elem)?,
+                        ],
+                    ));
+                }
+                _ => {}
+            }
+        }
         let fits = self.env.byte_fits.as_deref() == Some(path);
         if (fits || self.env.value_size.as_deref() == Some(path))
             && let ([ty], [arg], []) = (callee.types.as_slice(), args, needs)
@@ -9868,6 +9915,10 @@ impl Types<'_> {
                     // image, and the fn takes no binder for it.
                     if let Some((_, u)) = b.bindings.iter().find(|(m, _)| m == n) {
                         args.push(self.image(node, *u)?);
+                        continue;
+                    }
+                    if let Some(extent) = self.extent_binding(&q.name, n) {
+                        args.push(extent);
                         continue;
                     }
                     if n == super::RECEIVER_LAYOUT {
@@ -11144,6 +11195,13 @@ impl Types<'_> {
             (None, Some(item)) if item == "bytes.scalar" => {
                 t_::lam(t_::char_ty(), t_::char_model(t_::bound(0)))
             }
+            (None, Some(item)) if item == "bytes.scalar_range" => t_::lam(
+                t_::char_ty(),
+                t_::apps(
+                    t_::c("PSigma.snd", &[1, 0]),
+                    [t_::c("Nat", &[]), t_::char_range(), t_::bound(0)],
+                ),
+            ),
             (None, Some(item)) if item == "bytes.text" => {
                 let byte = t_::int_ty(8, false);
                 let width = self.env.pointer_width;
@@ -11157,7 +11215,22 @@ impl Types<'_> {
             (None, Some(item))
                 if matches!(
                     item.as_str(),
-                    "bytes.same_u8" | "bytes.same_u32" | "bytes.same_array"
+                    "bytes.same_u8"
+                        | "bytes.same_u16"
+                        | "bytes.same_u32"
+                        | "bytes.same_u64"
+                        | "bytes.same_u128"
+                        | "bytes.same_usize"
+                        | "bytes.same_i8"
+                        | "bytes.same_i16"
+                        | "bytes.same_i32"
+                        | "bytes.same_i64"
+                        | "bytes.same_i128"
+                        | "bytes.same_isize"
+                        | "bytes.same_f32"
+                        | "bytes.same_f64"
+                        | "bytes.same_char"
+                        | "bytes.same_array"
                 ) =>
             {
                 let Some(("PSigma", [1, 0], args)) = domains.first().and_then(super::trees::spine)

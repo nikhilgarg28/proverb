@@ -86,6 +86,21 @@ fn layout_term<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, binding: bool) -> Opt
     Some(Rule(walk.d.width(), None, binding).term(layout))
 }
 
+/// An accessor cannot lend storage for a type whose parts do not fit.
+/// Inspect the actual calculation, even when proof layout maps an
+/// oversized array to zero. Unknown generic sizes stay open.
+pub fn exceeds_limit<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> bool {
+    let exceeded = Cell::new(false);
+    let mut walk = Walk {
+        d,
+        found: Default::default(),
+        exceeded: Some(&exceeded),
+        binding: false,
+    };
+    let _ = of(&mut walk, DEPTH, t.clone());
+    exceeded.get()
+}
+
 /// The size or alignment of a layout fits `usize` by `Layout.fits`
 /// (`Kernel.primValue`). The offset of a field is the size of the
 /// prefix padded to that field's alignment, bounded by the same rule.

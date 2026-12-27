@@ -245,6 +245,22 @@ impl File {
             .any(|&n| self.parsed.tree.node(n).span() == origin.at)
     }
 
+    /// A generated zero proof points to the proof annotation it must
+    /// establish. Only the generated item has this expansion origin.
+    pub fn zero_proof(&self, pos: u32, is_zero: impl Fn(u32) -> bool) -> Option<(Span, &str)> {
+        let at = self.expansion.as_ref()?.origin(pos)?.at;
+        let field = self.parsed.tree.root().subtree().find(|n| {
+            n.kind() == Kind::Field && n.proof_annotation().is_some_and(|p| p.span() == at)
+        })?;
+        let decl = field.parent()?.parent()?;
+        let bound = decl.child(Kind::Bounds)?.children().find(|b| {
+            b.kind() == Kind::Bound
+                && b.subtree()
+                    .any(|tok| tok.kind() == Kind::Ident && is_zero(tok.index()))
+        })?;
+        Some((bound.span(), field.child(Kind::Ident)?.text(&self.text)))
+    }
+
     /// A generated test belongs to a particular proof field. Match the
     /// expansion's source span, never a generated name or diagnostic text.
     pub fn field_test(&self, pos: u32) -> Option<(Span, &str)> {

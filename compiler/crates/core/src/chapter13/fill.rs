@@ -88,6 +88,10 @@ impl Place {
                 index.map(m);
                 *proof = m.tm(*proof);
             }
+            Place::Fixed { p, proof, .. } => {
+                p.map(m);
+                *proof = m.tm(*proof);
+            }
             Place::Range { p, lo, hi, proof } => {
                 p.map(m);
                 lo.map(m);

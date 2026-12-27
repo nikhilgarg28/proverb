@@ -168,6 +168,7 @@ impl Canon<'_> {
                 json!([self.p.enums[*e].name, v, self.operands(os)?]),
             ),
             Value::Address(p) => tagged("address", self.place(p)?),
+            Value::SliceData(p) => tagged("sliceData", self.place(p)?),
             Value::Array(os) => tagged("array", self.operands(os)?),
             Value::ArrayRepeat(o) => tagged("arrayRepeat", self.operand(o)?),
             Value::Range(p, lo, hi) => tagged(

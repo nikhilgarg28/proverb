@@ -21,8 +21,46 @@ use std::logical::{
     index_cases,
 };
 
+#[attr(Lang { item: "slice.as_array" })]
+fn lend_array<T: ?Discard, const N: usize>(s: &[T]) -> (a: &[T; N])
+    needs(h: @(s.len() === N))
+    gives(@(a[..] === s));
+
+#[attr(Lang { item: "slice.as_mut_array" })]
+fn lend_mut_array<T: ?Discard, const N: usize>(s: &mut [T]) -> (a: &mut [T; N])
+    needs(h: @(s.len() === N))
+    gives(@(a[..] === s), @(final!(s) === final!(a)[..]));
+
+fn as_array<T: ?Discard, const N: usize>(s: &[T]) -> (a: &[T; N])
+    needs(h: @(s.len() === N))
+    gives(@(a[..] === s))
+{
+    lend_array<T, N>(&s)
+}
+
+fn as_mut_array<T: ?Discard, const N: usize>(s: &mut [T]) -> (a: &mut [T; N])
+    needs(h: @(s.len() === N))
+    gives(@(a[..] === s), @(final!(s) === final!(a)[..]))
+{
+    lend_mut_array<T, N>(&mut s)
+}
+
 // Borrowed, initialized elements. Contracts are indexed in spec/slice.md.
 impl<T: ?Discard> [T] {
+    fn as_array<const N: usize>(&self) -> (a: &[T; N])
+        needs(h: @(self.len() === N))
+        gives(@(a[..] === self))
+    {
+        as_array<T, N>(&self)
+    }
+
+    fn as_mut_array<const N: usize>(&mut self) -> (a: &mut [T; N])
+        needs(h: @(self.len() === N))
+        gives(@(a[..] === self), @(final!(self) === final!(a)[..]))
+    {
+        as_mut_array<T, N>(&mut self)
+    }
+
     fn is_empty(&self) -> (empty: bool)
         gives(@(empty <==> self.len() === 0), @(!empty ==> 0 < self.len()))
     {

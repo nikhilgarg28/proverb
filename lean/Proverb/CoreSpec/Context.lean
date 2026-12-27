@@ -29,6 +29,7 @@ inductive RProj (Tm : Type) where
   | field (f : String)
   | elem (i : Tm)
   | range (lo hi : Tm)
+  | fixed (width : Len) (proof : Tm)
   | payload (v : String)
   /-- `p@any` (`core.any.open`). -/
   | any
@@ -53,7 +54,7 @@ def RPlace.prefixOf [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
 
 /-- An element or range step, whose index may name any position. -/
 def RProj.indexed : RProj Tm → Bool
-  | .elem _ | .range _ _ => true
+  | .elem _ | .range _ _ | .fixed _ _ => true
   | _ => false
 
 /-- Paths `a` and `b` may reach a common position from `a`'s end down:
@@ -483,6 +484,9 @@ structure Logic (Tm LT : Type) where
   count : CTy Tm LT → Tm → Tm
   /-- The length an array type gives. -/
   lenOf : Len → Tm
+  /-- The exact length and the snapshot for a fixed-width loan. -/
+  widthEq : Tm → Len → LT
+  fixed : CTy Tm LT → Tm → Len → Tm → Tm
   /-- The content of the element at the index model `i` of an array or a
   slice of content `t`, given `h : @(i < len)` (`core.check.element`). -/
   elem : CTy Tm LT → Tm → Tm → Tm → Tm
@@ -1106,6 +1110,7 @@ inductive Through : CTy Tm LT → List (RProj Tm) → Prop
   | field {T fs f U π} : D.fieldsOf T = some fs → fs.lookup f = some U → ¬ D.dependedOn T f →
       Through U π → Through T (.field f :: π)
   | elem {T t U n i π} : K.elems T t = some (U, n) → Through U π → Through T (.elem i :: π)
+  | fixed {U n pr π} : Through (.array U n) π → Through (.slice U) (.fixed n pr :: π)
   | range {T t U n lo hi π} : K.elems T t = some (U, n) → Through (.slice U) π →
       Through T (.range lo hi :: π)
   | payload {T vs V Us π} : (D.variants T = some vs ∨ D.union T = some vs) →
@@ -1118,6 +1123,9 @@ def stepTy (T : CTy Tm LT) : RProj Tm → CTy Tm LT
   | .elem _ =>
     match T with
     | .array U _ | .slice U => U
+    | _ => T
+  | .fixed n _ => match T with
+    | .slice U => .array U n
     | _ => T
   | .range _ _ =>
     match T with
@@ -1287,6 +1295,15 @@ inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → 
       K.hasType S.logic pr (K.inBounds (K.indexModel w i) n) →
       PlaceOk S (.elem p o pr) (rp.push (.elem (K.indexModel w i))) U
         (.whole (K.elem T t (K.indexModel w i) pr))
+  /-- `core.check.array-loan`: the width fits this target and is the current
+  length, even when the element has no representation. -/
+  | fixed {S p rp U t n pr} :
+      PlaceOk S p rp (.slice U) (.whole t) →
+      (match n with
+       | .lit k => k < 2 ^ D.usize
+       | .param a => K.hasType S.logic (K.constParam a) (K.snap (.int D.usize false true))) →
+      K.hasType S.logic pr (K.widthEq (K.count (.slice U) t) n) →
+      PlaceOk S (.fixed p n pr) (rp.push (.fixed n pr)) (.array U n) (.whole (K.fixed U t n pr))
   | range {S p rp T t U n o1 o2 w z lo hi pr} :
       PlaceOk S p rp T (.whole t) → K.elems T t = some (U, n) →
       OperandOk S o1 (.int w false z) lo S → OperandOk S o2 (.int w false z) hi S →

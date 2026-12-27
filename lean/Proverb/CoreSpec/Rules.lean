@@ -658,6 +658,7 @@ def Place.noStatic : Place Tm LT → Bool
   | .stat _ => false
   | .field p _ => p.noStatic
   | .elem p o _ => p.noStatic && o.noStatic
+  | .fixed p _ _ => p.noStatic
   | .range p lo hi _ => p.noStatic && lo.noStatic && hi.noStatic
   | .payload p _ => p.noStatic
   | .anyPayload p => p.noStatic

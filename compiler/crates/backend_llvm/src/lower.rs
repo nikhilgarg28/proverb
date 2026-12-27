@@ -955,6 +955,13 @@ impl Lower<'_> {
                     v: ptr,
                 }
             }
+            Value::SliceData(p) => {
+                let (address, _) = self.place(p);
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("load ptr, ptr {address}, align 1")),
+                }
+            }
             Value::Len(p, _) => {
                 let (address, ty) = self.place(p);
                 let v = match self.p.types[ty.0] {

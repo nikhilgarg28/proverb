@@ -44,6 +44,7 @@ def toy : Logic String LTy where
   part
     | t, .field f => t ++ "." ++ f
     | t, .elem i => t ++ "[" ++ i ++ "]"
+    | t, .fixed .. => t
     | t, .range lo hi => t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
     | t, .payload v => t ++ "@" ++ v
     | t, .any => t ++ "@any"
@@ -57,6 +58,8 @@ def toy : Logic String LTy where
     | .lit n => toString n
     | .param n => n
   elem _ t i _ := t ++ "[" ++ i ++ "]"
+  widthEq i n := .prop (i ++ " = " ++ reprStr n)
+  fixed _ t _ _ := t
   range _ t lo hi _ := t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
   indexFits _ t := t ++ " fits"
   struct _ fs := "{" ++ ", ".intercalate (fs.map fun f => f.1 ++ " = " ++ f.2) ++ "}"

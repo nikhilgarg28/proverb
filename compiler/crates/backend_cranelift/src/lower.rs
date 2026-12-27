@@ -958,6 +958,13 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
+            proverb_erase::Value::SliceData(p) => {
+                let (ptr, _) = self.place(p);
+                Value {
+                    ty: expected,
+                    value: self.b.ins().load(types::I64, MemFlagsData::new(), ptr, 0),
+                }
+            }
             proverb_erase::Value::Len(p, _) => {
                 let (ptr, ty) = self.place(p);
                 let value = match self.shared.p.types[ty.0] {

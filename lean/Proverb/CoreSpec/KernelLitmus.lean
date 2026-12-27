@@ -5117,7 +5117,15 @@ def seqCases : List TraitCase :=
                gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat want)))] }
       body := lenBody (.stat "%text") (refl (c "Nat") (.nat want))
       expect }
-  [textLength 6 "ok", textLength 2 "core.check.join",
+  let loan (name : String) (width : Nat) (ex : Bool) (expect : String) : TraitCase :=
+    let h := eq (c "Nat") (listLen E8 sList) (.nat 2)
+    case name
+      { params := [("s", .shr, .slice u8)], ret := .owned .bool, needs := [{ name := "h", ty := .ty h }] }
+      (.hold "a" ex (.fixed (loc "s") (.lit width) (v "h")) [] (.release "a" [] (retBool true))) expect
+  [loan "a slice lent at its exact width" 2 false "ok",
+   loan "a slice lent with evidence for a different width" 1 false "core.check.array-loan",
+   loan "an array loan cannot upgrade a shared slice" 2 true "core.check.hold",
+   textLength 6 "ok", textLength 2 "core.check.join",
    case "a slice's len is its list's length" (lenSig (listLen E8 sList))
      (lenBody (loc "s") (refl (c "Nat") (listLen E8 sList))) "ok",
    case "a slice's len said to be zero" (lenSig (.nat 0))

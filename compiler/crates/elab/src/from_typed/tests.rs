@@ -4002,6 +4002,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         r#const: false,
         bounds: vec![bound],
         copy: false,
+        byte_extent: false,
         phantom: false,
         maybe_linear: false,
     };

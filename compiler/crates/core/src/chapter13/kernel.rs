@@ -300,6 +300,7 @@ pub fn tuple_scope_impl(
                 bounds: vec![Bound::new(i)],
                 maybe_linear: false,
                 copy: false,
+                byte_extent: false,
                 phantom: false,
             })
             .collect(),
@@ -371,6 +372,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         // body never drops a `Self` value.
         maybe_linear: true,
         copy: false,
+        byte_extent: false,
         phantom: false,
     })
     .chain(t.params.iter().map(|p| TyParam {
@@ -379,6 +381,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         bounds: vec![],
         maybe_linear: false,
         copy: false,
+        byte_extent: false,
         phantom: false,
     }))
     .collect()
@@ -4975,6 +4978,7 @@ impl<'p> Kernel<'p> {
             bounds,
             maybe_linear: false,
             copy: false,
+            byte_extent: false,
             phantom: false,
         }])
         .find_scope_context(st)
@@ -5346,7 +5350,12 @@ impl<'p> Kernel<'p> {
         // function for `m` or the trait a default (`core.check.trait`)
         let mut types = vec![("Self".to_string(), recv.clone())];
         types.extend(t.params.iter().cloned().zip(args.iter().cloned()));
-        let lead = lead(st, t);
+        let mut lead = lead(st, t);
+        // The receiver borrows its contents for a view. Other default
+        // methods of the same trait (e.g. a consuming conversion) stay sized.
+        if sig.type_params.iter().any(|q| q.byte_extent) {
+            lead[0].byte_extent = true;
+        }
         let evs = vec![("Self".to_string(), this.into_iter().cloned().collect())];
         Some(self.subst_sig(st, &types, &lead, sig, &given, &evs))
     }
@@ -5532,6 +5541,76 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// A byte view borrows the contents, never the descriptor. Preserve
+    /// all three queries when the actual type is itself a view parameter.
+    fn extent_terms(&self, st: &mut Store, a: &str, t: &Ty) -> [(String, Tm); 3] {
+        use super::tree as tr;
+        let s = format!("{a}::value_size");
+        let f = format!("{a}::fits_bytes");
+        let align = format!("{a}::place_align");
+        if let Ty::Param { name } = t
+            && self.scope.iter().any(|q| q.byte_extent && q.name == *name)
+        {
+            return [
+                (align, mk::var(st, &format!("{name}::place_align"))),
+                (s, mk::var(st, &format!("{name}::value_size"))),
+                (f, mk::var(st, &format!("{name}::fits_bytes"))),
+            ];
+        }
+        let w = self.usize();
+        let size = |st: &mut Store, u: &Ty| {
+            let l = self.binding_layout(st, u);
+            tr::apps(
+                tr::c("Layout.size", &[]),
+                [tr::nat(super::layout::max_size(w)), tr::tree(st, l)],
+            )
+        };
+        let n = tr::bound(0);
+        let count = |e: super::TmTree| tr::list_len(e.clone(), tr::slice_list(w, e, n.clone()));
+        let limit = tr::nat((1u128 << w) - 1);
+        let nat = tr::c("Nat", &[]);
+        let (measure, fits) = match t {
+            Ty::Str => (count(tr::int_ty(8, false)), tr::nat_le(n, limit)),
+            Ty::Slice { elem } => {
+                let e = self.image(st, elem);
+                let step = size(st, elem);
+                let op = |name| tr::apps(tr::c(name, &[]), [n.clone(), step.clone()]);
+                (
+                    tr::apps(
+                        tr::c("Nat.mul", &[]),
+                        [count(tr::tree(st, e)), step.clone()],
+                    ),
+                    tr::and_prop(
+                        tr::nat_lt(tr::nat(0), step.clone()),
+                        tr::and_prop(
+                            tr::eq(nat.clone(), op("Nat.mod"), tr::nat(0)),
+                            tr::nat_le(op("Nat.div"), limit),
+                        ),
+                    ),
+                )
+            }
+            _ => {
+                let bytes = size(st, t);
+                (bytes.clone(), tr::eq(nat.clone(), n, bytes))
+            }
+        };
+        let place = if t == &Ty::Str {
+            tr::nat(1)
+        } else {
+            let l = self.binding_layout(st, if let Ty::Slice { elem } = t { elem } else { t });
+            tr::apps(
+                tr::c("Layout.align", &[]),
+                [tr::nat(super::layout::max_size(w)), tr::tree(st, l)],
+            )
+        };
+        let snap = self.image(st, t);
+        [
+            (align, tr::id(st, &place)),
+            (s, tr::id(st, &tr::lam(tr::tree(st, snap), measure))),
+            (f, tr::id(st, &tr::lam(nat, fits))),
+        ]
+    }
+
     /// Arguments as terms for the logical variables of the parameters
     /// `params` (`Kernel.typeTermsWith`): a const parameter's
     /// ([`const_var_terms`]); snapshot types, and with `models` model types
@@ -5597,6 +5676,9 @@ impl<'p> Kernel<'p> {
                 continue;
             }
             vars(st, &mut out, a.clone(), t);
+            if params.iter().any(|q| q.byte_extent && q.name == *a) {
+                out.extend(self.extent_terms(st, a, t));
+            }
             if !wanted.bounds(params) {
                 continue;
             }
@@ -6979,6 +7061,22 @@ impl<'p> Kernel<'p> {
         let mut dicts = vec![];
         for a in self.scope.iter().filter(|a| !a.r#const) {
             out.extend(type_var_context(st, self.usize(), &a.name));
+            if a.byte_extent {
+                use super::tree as tr;
+                let nat = tr::c("Nat", &[]);
+                for (key, ty) in [
+                    ("place_align", nat.clone()),
+                    ("value_size", tr::pi(tr::var(&a.name), nat.clone())),
+                    ("fits_bytes", tr::pi(nat, super::TmTree::Sort { u: 0 })),
+                ] {
+                    out.push((
+                        format!("{}::{key}", a.name),
+                        LogicalTy::Ty {
+                            r#type: tr::id(st, &ty),
+                        },
+                    ));
+                }
+            }
             let me = Ty::Param {
                 name: a.name.clone(),
             };
@@ -7816,7 +7914,7 @@ impl<'p> Kernel<'p> {
                 }
                 mk::field(st, *t, f)
             }
-            RProj::Elem(_) | RProj::Range(..) => {
+            RProj::Elem(_) | RProj::Range(..) | RProj::Fixed(..) => {
                 mk::unrepresented(st, "an element of a sequence, read by elem")
             }
             RProj::Payload(w) => {
@@ -7879,6 +7977,17 @@ impl<'p> Kernel<'p> {
     pub fn part_written(&self, st: &mut Store, ty: &Ty, t: &Tm, j: &RProj) -> Tm {
         match j {
             RProj::Elem(_) => mk::bound(st, 0),
+            RProj::Fixed(width, proof) => {
+                let Ty::Slice { elem } = ty else {
+                    return mk::unrepresented(st, "an array loan requires a slice");
+                };
+                let e = self.image(st, elem);
+                let sr = slice_range(st, self.usize(), e);
+                let xs = seq_list(st, e, sr, *t);
+                let n = len_term(st, width);
+                let ar = array_range(st, e, n);
+                seq_mk(st, e, ar, xs, *proof)
+            }
             RProj::Range(lo, hi) => {
                 let Some((e, r, _, _)) = self.seq_parts(st, ty) else {
                     return mk::unrepresented(st, "a range of a non-sequence");
@@ -7972,6 +8081,26 @@ impl<'p> Kernel<'p> {
                 let body = super::terms::shift(st, r, 1);
                 let family = mk::lam(st, r, body);
                 mk::cases(st, s, *t, family, 1, &arms)
+            }
+            RProj::Fixed(width, _) => {
+                let Ty::Slice { elem } = ty else {
+                    return mk::unrepresented(st, "an array loan requires a slice");
+                };
+                // Reconstruct the slice from the final array, including a
+                // wholesale assignment. A surrounding range splices it back.
+                let e = self.image(st, elem);
+                let sr = slice_range(st, self.usize(), e);
+                let n = len_term(st, width);
+                let ar = array_range(st, e, n);
+                let xs = seq_list(st, e, ar, inner);
+                let had = seq_proof(st, e, ar, inner);
+                let fits = match width {
+                    Len::Lit { n } => embed(st, &numeral_le(u128::from(*n), self.usize_max())),
+                    Len::Param { name } => mk::var(st, &fits_var(name)),
+                };
+                let max = mk::nat(st, self.usize_max());
+                let h = whole_fits(st, max, e, xs, n, had, fits);
+                seq_mk(st, e, sr, xs, h)
             }
             RProj::Range(lo, hi) => match self.seq_parts(st, ty) {
                 Some((e, r, l, _)) => {

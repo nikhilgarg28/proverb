@@ -615,6 +615,12 @@ pub enum Place {
     AnyPayload {
         p: Box<Place>,
     },
+    /// A slice of exactly the requested width, borrowed as an array.
+    Fixed {
+        p: Box<Place>,
+        width: Len,
+        proof: Tm,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1371,6 +1377,11 @@ pub struct TyParam {
     /// runtime representation.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
+    /// A byte view borrows the contents of a slice or text as well as
+    /// sized values. Its contract is generic in the extent of those
+    /// contents, independent of the size of the descriptor.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub byte_extent: bool,
 }
 
 impl TyParam {
@@ -1544,6 +1555,13 @@ pub enum MemOp {
     /// Copy a shared source's representation into fresh target storage.
     /// The source can be an unaligned byte slice.
     Transmute,
+    /// Reborrow the same region, retaining its mode.
+    View,
+    ViewMut,
+    /// Initialize a value whose class admits the all-zero representation.
+    Zeroed,
+    /// Only memory, as witnessed by a real borrow, has this bound.
+    SliceBound,
 }
 
 impl MemOp {

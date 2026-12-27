@@ -3690,7 +3690,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         };
         let imp = &sigs.impls[imp_id.0 as usize];
-        // The three definitions in bytes.value are fixed by the
+        // The definitions in bytes.value and transmute.zeroed are fixed by the
         // language. They may be opened where all the fields are visible.
         // A bound still supplies no body, and other members keep their
         // ordinary implementation access rules.
@@ -3702,6 +3702,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ),
                 (Some(crate::bytes::Class::Into), "bytes")
                     | (Some(crate::bytes::Class::Try), "valid" | "reads")
+                    | (Some(crate::bytes::Class::Zero), "zero")
             )
         {
             if let Kind::Adt(id, _) = sigs.interner.global_kind(imp.self_ty) {
@@ -4687,14 +4688,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
             } else {
                 call_impls.push(None);
             }
-            if callee.generics.is_empty()
-                || self.diags.iter().any(|(file, d)| {
-                    *file == self.file
-                        && !d.is_warning()
-                        && d.primary.span.start >= span.start
-                        && d.primary.span.start < span.end
-                })
-            {
+            if callee.generics.is_empty() {
+                continue;
+            }
+            let file = self.file;
+            let here = |(f, d): &(FileId, Diagnostic)| {
+                *f == file
+                    && !d.is_warning()
+                    && (span.start..span.end).contains(&d.primary.span.start)
+            };
+            if let Some((_, d)) = self.diags.iter().find(|d| here(d)) {
+                // Adding a borrow cannot make an unsized type admissible
+                // for a sized parameter. Diagnose the type argument first.
+                if d.code == codes::WRONG_MODE
+                    && self.unsized_arguments(span, *fid, callee, arguments)
+                {
+                    self.diags
+                        .retain(|d| !here(d) || d.1.code != codes::WRONG_MODE);
+                }
                 continue;
             }
             // what a call leaves open makes its bounds unknown too

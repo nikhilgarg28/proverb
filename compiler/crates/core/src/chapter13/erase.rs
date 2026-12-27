@@ -22,6 +22,7 @@ fn place_ok(p: &Place) -> bool {
         Place::Stat { .. } => false,
         Place::Field { p, .. } | Place::Payload { p, .. } | Place::AnyPayload { p } => place_ok(p),
         Place::Elem { p, index, .. } => place_ok(p) && operand_ok(index),
+        Place::Fixed { p, .. } => place_ok(p),
         Place::Range { p, lo, hi, .. } => place_ok(p) && operand_ok(lo) && operand_ok(hi),
     }
 }

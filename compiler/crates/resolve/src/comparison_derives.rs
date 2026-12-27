@@ -107,7 +107,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                 let Some(&Def::Item(id)) = defs.get(&path.index()) else {
                     continue;
                 };
-                if let Some(key) = ["bytes.into", "bytes.try", "bytes.from"]
+                if let Some(key) = ["bytes.into", "bytes.try", "bytes.from", "bytes.zero"]
                     .into_iter()
                     .find(|key| world.is_lang(id, key))
                 {
@@ -233,13 +233,28 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             let logical = std_name("LogicalModule");
             let mem = std_name("MemModule");
             let goal = std_name("Goal");
-            if key == "bytes.into" {
+            if matches!(key, "bytes.into" | "bytes.zero") {
                 imports.insert("logical", quote!("use foundation::logical as "[logical]";"));
                 imports.insert("mem", quote!("use foundation::mem as "[mem]";"));
-                imports.insert("goal", quote!("use foundation::proof::Goal as "[goal]";"));
+                if key == "bytes.into" {
+                    imports.insert("goal", quote!("use foundation::proof::Goal as "[goal]";"));
+                }
             }
-            let item = if key == "bytes.into" || (decl.kind() == K::EnumItem && key == "bytes.from")
-            {
+            let item = if key == "bytes.zero" {
+                let (item, proofs) = input.zero_impl(&prefix, &receiver, &logical, &mem, &goal);
+                if !proofs.is_empty() {
+                    imports.insert("goal", quote!("use foundation::proof::Goal as "[goal]";"));
+                }
+                for (body, site, field) in proofs {
+                    generate(
+                        &mut suffix,
+                        body,
+                        site,
+                        format!("the zero proof for `{field}`"),
+                    );
+                }
+                item
+            } else if key == "bytes.into" || (decl.kind() == K::EnumItem && key == "bytes.from") {
                 input.byte_class(key, &path, &receiver, &logical, &mem, &goal)
             } else {
                 let check = std_name("Check");

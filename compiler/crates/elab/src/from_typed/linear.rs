@@ -994,6 +994,29 @@ impl<'a, 'k> Scope<'a, 'k> {
         let Some((head, args)) = spine(st, a) else {
             return;
         };
+        // A generic layout need not reduce to a numeral. Its stored bound
+        // and power-of-two alignment still apply, including at stride zero.
+        if matches!(head, "Layout.size" | "Layout.align")
+            && let [max, layout] = args[..]
+        {
+            let size_query = head == "Layout.size";
+            let size = tm!(st, ["Layout.size" max layout]);
+            let align = tm!(st, ["Layout.align" max layout]);
+            let size_bound = tm!(st, ["Nat.le" size max]);
+            let end = tm!(st, ["Nat.succ" max]);
+            let align_bound = tm!(st, ["Nat.le" align end]);
+            let facts = tm!(st, ["Layout.fits" max layout]);
+            if size_query {
+                let proof = tm!(st, ["And.left" size_bound align_bound facts]);
+                taken.push(Fact::Le(a, max, proof));
+            } else {
+                let proof = tm!(st, ["And.right" size_bound align_bound facts]);
+                taken.push(Fact::Le(a, end, proof));
+                let positive = tm!(st, ["Nat.pow2_pos" ["Layout.log" max layout]]);
+                taken.push(Fact::Le(num(st, 1), a, positive));
+            }
+            return;
+        }
         let fst = head == "PSigma.fst";
         let to_nat = head == "Int.toNat";
         if fst && let [ty, fam, r] = args[..] {

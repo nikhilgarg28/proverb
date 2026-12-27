@@ -894,6 +894,7 @@ fn moving_a_signature_preserves_associated_bindings() {
         }],
         maybe_linear: false,
         copy: false,
+        byte_extent: false,
         phantom: false,
     });
     sig.needs.push(NeedsParam {
@@ -1873,6 +1874,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         ),
     ] {
         let scoped = k.scoped(vec![TyParam {
+            byte_extent: false,
             phantom: false,
             name: "T".into(),
             maybe_linear: false,
@@ -1947,6 +1949,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         ..decl(interface, "key", vec![at("Base", vec![])])
     });
     let k = Kernel::new(st, &program).scoped(vec![TyParam {
+        byte_extent: false,
         phantom: false,
         name: "T".into(),
         r#const: false,

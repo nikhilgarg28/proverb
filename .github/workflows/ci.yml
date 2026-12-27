@@ -300,6 +300,14 @@ jobs:
           (cd lean && lake build export core-run)
           cd compiler
           cargo xtask diff-run --fuzz 200
+      - name: Nested views against both interpreters, with GCC and Clang sanitizers
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          out=$(mktemp -d)
+          (cd lean && .lake/build/bin/export views 0 64 "$out")
+          cd compiler
+          CC=gcc cargo xtask diff-run --corpus "$out"
+          CC=clang cargo xtask diff-run --corpus "$out"
       - name: Save the Lean toolchain and build
         if: always() && github.ref == 'refs/heads/main' && steps.lean-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

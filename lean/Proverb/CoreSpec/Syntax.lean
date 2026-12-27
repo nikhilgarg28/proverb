@@ -220,6 +220,8 @@ inductive Place (Tm LT : Type) where
   | elem (p : Place Tm LT) (index : Operand Tm LT) (proof : Tm)
   /-- `p[o..o; t]`; `t` proves the range is in bounds. -/
   | range (p : Place Tm LT) (lo hi : Operand Tm LT) (proof : Tm)
+  /-- The same elements as an array. The proof is at the current length. -/
+  | fixed (p : Place Tm LT) (width : Len) (proof : Tm)
   /-- `p@V`, the payload of variant `V`. -/
   | payload (p : Place Tm LT) (variant : String)
   /-- `p@any`, the payload of an open trait value place (`core.any.open`). -/
@@ -462,6 +464,10 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
+  /-- A view accepts the contents of a slice or text as well as a sized
+  value. The byte extent and its admissibility are parameters of its
+  contract, independent of the representation of a borrow. -/
+  byteExtent : Bool := false
 
 /-- The parameter as an argument: what its declaration is applied to at its
 own parameters. -/
@@ -559,6 +565,14 @@ inductive MemOp where
   type. The source can be a byte slice and need not be aligned for the
   target. Validity and equal byte lengths are foundation's premises. -/
   | transmute
+  /-- Borrow the same extent at a different type. The mode of the loan
+  is preserved. Its proof obligations belong to the library signature. -/
+  | view | viewMut
+  /-- Initialize a value with the zero representation. -/
+  | zeroed
+  /-- The byte count of an actual borrowed slice fits a machine word.
+  The call has no result at run time. -/
+  | sliceBound
   deriving Repr, DecidableEq, Inhabited, BEq
 
 /-- The operation hands out the bytes of a mem block, so that a program is

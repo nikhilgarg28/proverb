@@ -3457,12 +3457,54 @@ def indexedVarContext (maxSize : Nat) (v : String) (As : List KTm) : List (Strin
 def typeVarTerms (P : Program) (image : Ty → KTm) (v : String) (T : Ty) : List (String × KTm) :=
   varTerms P image (modelImage P) (modelFn P) v T
 
+/-- An accessor reborrows the contents of a slice, never its descriptor.
+Only the type parameters of a byte view carry these two variables. -/
+def extentContext (q : TyParam) : List (String × KTy) :=
+  if !q.byteExtent then [] else
+  [(q.name ++ "::value_size", .ty (.pi (.var q.name) (c "Nat"))),
+   (q.name ++ "::fits_bytes", .ty (.pi (c "Nat") (.sort 0))),
+   (q.name ++ "::place_align", .ty (c "Nat"))]
+
+def extentTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
+    (params : List TyParam) : List (String × KTm) := Id.run do
+  let mut out := []
+  for q in params do
+    if !q.byteExtent then continue
+    let some t := types.lookup q.name | continue
+    let size (a : Ty) := apps (c "Layout.size") [.nat P.maxSize, layoutTerm P a]
+    let n := KTm.bound 0
+    let count (e : KTm) := listLen e (seqList e (sliceRange P.usize e) n)
+    let bind (s f : KTm) := (KTm.lam (image t) s, KTm.lam (c "Nat") f)
+    let (s, f) := match t with
+      | .param x => if P.scope.any (fun p => p.name == x && p.byteExtent) then
+          (KTm.var (x ++ "::value_size"), KTm.var (x ++ "::fits_bytes"))
+        else bind (size t) (eq (c "Nat") n (size t))
+      | .str => bind (count (intTy 8 false)) (natLe n (.nat P.usizeMax))
+      | .slice e =>
+        let step := size e
+        let op (k : String) := apps (c k) [n, step]
+        bind (apps (c "Nat.mul") [count (image e), step])
+          (andProp (natLt (.nat 0) step) (andProp (eq (c "Nat") (op "Nat.mod") (.nat 0))
+            (natLe (op "Nat.div") (.nat P.usizeMax))))
+      | _ => bind (size t) (eq (c "Nat") n (size t))
+    let align (a : Ty) := apps (c "Layout.align") [.nat P.maxSize, layoutTerm P a]
+    let place := match t with
+      | .slice e => align e
+      | .str => KTm.nat 1
+      | .param x => if P.scope.any (fun p => p.name == x && p.byteExtent) then
+          KTm.var (x ++ "::place_align") else align t
+      | _ => align t
+    out := (q.name ++ "::place_align", place) :: (q.name ++ "::value_size", s) ::
+      (q.name ++ "::fits_bytes", f) :: out
+  return out
+
 /-- Type arguments as terms for every logical variable of the type
 parameters `params`: snapshot types, model types, model functions,
 layouts and dictionaries. -/
 def typeModelTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
     (params : List TyParam) (evs : List (String × List Ev) := []) : List (String × KTm) :=
-  typeTermsWith P (typeVarTerms P image) (typeVarTerms P image) types params evs
+  typeTermsWith P (typeVarTerms P image) (typeVarTerms P image) types params evs ++
+    extentTerms P image types params
 
 /-- The fields of a struct type. -/
 def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
@@ -3557,7 +3599,7 @@ def scopeContext (P : Program) : List (String × KTy) :=
     P.assocIndexTys t N (.param a.name) b.args
       (P.broughtEv a (boundsEv [a]) (Bound.isAt b.trait b.args))
   let types := scope.flatMap fun (a, slots) =>
-    typeVarContext P.maxSize a.name ++ (slotOrder P slots).flatMap fun (key, b) =>
+    typeVarContext P.maxSize a.name ++ extentContext a ++ (slotOrder P slots).flatMap fun (key, b) =>
       match P.traits.find? (·.name == b.trait) with
       | some t => t.assocs.flatMap fun N =>
           match indexTys a t b N with
@@ -4460,7 +4502,7 @@ def partOf (D : TypeDecls) : KTm → RProj KTm → KTm
   -- a field of a value with a field replaced
   | .setField t g v, .field f => if g == f then v else partOf D t (.field f)
   | t, .field f => .field t f
-  | _, .elem _ | _, .range _ _ => .unrepresented "an element of a sequence, read by elem"
+  | _, .fixed _ _ | _, .elem _ | _, .range _ _ => .unrepresented "an element of a sequence, read by elem"
   | .variant s v ys, .payload w =>
     match (D.variantsOf s "").toOption.bind (·.2.lookup v) with
     | some fs => if v == w then .record (.record v fs) ys else .unrepresented "the payload of another variant"
@@ -4552,6 +4594,19 @@ def logic (P : Program) : Logic KTm KTy where
       match shapeOfTy P fuel T with
       | some s => withPayload P.types s t v g
       | none => .unrepresented "a payload of a value that is not an enum"
+    | .slice U, t, .fixed width proof, g =>
+      let E := image P U
+      let n := lenTm width
+      let r := arrayRange E n
+      let s := sliceRange P.usize E
+      let after := g (seqMk E r (seqList E s t) proof)
+      let xs := seqList E r after
+      let bound := match width with
+        | .lit m => embed (numeralLe m P.usizeMax)
+        | .param a => KTm.var (fitsVar a)
+      seqMk E s xs (apps (c "Nat.le_trans") [listLen E xs, n, .nat P.usizeMax,
+        apps (c "Nat.le_of_eq'") [listLen E xs, n, seqProof E r after], bound])
+    | _, _, .fixed .., _ => .unrepresented "an array loan requires a slice"
     | T, t, .range lo hi, g =>
       match seqParts P T with
       | some (E, R, L, _) =>
@@ -4583,6 +4638,10 @@ def logic (P : Program) : Logic KTm KTy where
     | some (E, R, _, _) => listLen E (seqList E R t)
     | none => .unrepresented "the length of text"
   lenOf := lenTm
+  widthEq count n := .ty (eq (c "Nat") count (lenTm n))
+  fixed U t n h :=
+    let E := image P U
+    seqMk E (arrayRange E (lenTm n)) (seqList E (sliceRange P.usize E) t) h
   offsetOf := offsetTerm P
   constParam n := constArg P (.param n)
   elem T t i h :=
@@ -4974,7 +5033,12 @@ def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) (idx : List
   -- that the receiver implements the trait is the call's first piece of
   -- evidence (`core.check.evidence`); every implementation names a function
   -- for `m` or the trait a default (`core.check.trait`)
-  some (substSig P (("Self", recv) :: t.params.zip args) (t.lead) sig
+  -- The receiver is a view parameter exactly when the member takes
+  -- a view target. Other methods of the same trait stay sized.
+  let lead := if sig.typeParams.any (·.byteExtent) then
+      t.lead.map fun q => {q with byteExtent := q.name == "Self"}
+    else t.lead
+  some (substSig P (("Self", recv) :: t.params.zip args) lead sig
     ((t.indices.map (·.1)).zip idx) [("Self", self)])
 
 /-- What a type holds inline (`types.decl.finite`): declarations by name,
@@ -5601,6 +5665,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
             && fs.params.map (fun q => (q.2.1, normTy P q.2.2)) == msig.params.map (fun q => (q.2.1, normTy P q.2.2))
             && (match fs.ret, msig.ret with
                 | .owned a, .owned b => normTy P a == normTy P b
+                | .places a, .places b =>
+                  a.map (fun (m,t) => (m, normTy P t)) == b.map (fun (m,t) => (m, normTy P t))
                 | _, _ => false)
             && fs.erased == msig.erased do
           throw (err "core.check.trait" s!"{f} does not have the signature of {t.name}::{m} over Self")

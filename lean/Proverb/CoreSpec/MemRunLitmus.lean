@@ -45,6 +45,13 @@ def memSig (op : MemOp) : Sg :=
   | .reserveSystem | .returnSystem | .enterInline | .leaveInline | .inlineBytes | .inlineBlock
   | .staticMark | .staticStorage | .staticUnmark
   | .freshEmpty => { params := [], ret := .owned unit, intrinsic := some (.mem op) }
+  | .zeroed =>
+    { typeParams := [{ name := "T" }], params := [], ret := .owned T, intrinsic := some (.mem op) }
+  | .view | .viewMut =>
+    { typeParams := [{ name := "T" }, { name := "U" }]
+      params := [("x", if op == .view then .shr else .mut, T)]
+      ret := .places [(op == .viewMut, .param "U")]
+      intrinsic := some (.mem op) }
   | .transmute =>
     { typeParams := [{ name := "T" }, { name := "U" }]
       params := [("x", .shr, T)], ret := .owned (.param "U")
@@ -62,6 +69,7 @@ def memSig (op : MemOp) : Sg :=
     { typeParams := [{ name := "T" }]
       params := [("p", .val, ptr), ("c", .mut, permission)], ret := .places [(true, T)]
       intrinsic := some (.mem .viaMut) }
+  | .sliceBound => one [("s", .shr, .slice T)] (.owned unit)
   | .sizeOf | .alignOf => one [] (.owned usize)
 
 def memFns : List (String × Sg) :=
@@ -342,7 +350,62 @@ def bits (base : Program) : Program :=
       ("convert", sig), ("main", { params := [], ret := .owned u32 })]
     bodies := base.bodies ++ [("convert", body), ("main", main)] }
 
+/-- A loan of a loan still points to the original bytes. Check both
+directions, including an individual byte of a slice. -/
+def views (base : Program) : Program :=
+  let f : Ty := .float 32
+  let bytes : Ty := .slice u8
+  let four : Ty := .named "Octets" [] [] []
+  let octets : StructDecl := {
+    name := "Octets", plain := true, copy := true,
+    fields := [("a", u8), ("b", u8), ("c", u8), ("d", u8)]}
+  let loan (x y : String) (a b : Ty) (s : S) :=
+    Stmt.holdCall x { callee := .fn "view_mut", types := [a, b] } [.mut (loc y)] [] [] [] s
+  let main := let_ "word" u32 (call "zeroed" [u32] []) <|
+    loan "float" "word" u32 f <|
+    loan "octets" "float" f four <|
+    let_ "old" u8 (.replace (.field (loc "octets") "b") (int 42 8 false)) <|
+    .release "octets" [] <|
+    .release "float" [] <|
+    .holdCall "b" { callee := .fn "view", types := [u32, bytes] } [.shr (loc "word")] [] [] [] <|
+    .holdCall "c" { callee := .fn "view", types := [bytes, four] } [.shr (loc "b")] [] [] [] <|
+    let_ "out" u8 (.use (.copy (.field (loc "c") "b"))) <|
+    .release "c" [] <|
+    .release "b" [] <|
+    .ret (.copy (loc "out")) []
+  { base with
+    structs := octets :: base.structs
+    fns := base.fns ++ [("zeroed", memSig .zeroed), ("view", memSig .view), ("view_mut", memSig .viewMut),
+      ("main", { params := [], ret := .owned u8 })]
+    bodies := base.bodies ++ [("main", main)] }
+
+/-- Replace a whole array obtained from a proper subrange, then borrow
+an empty trailing range. The return must read the replacement in the
+original storage. Neither projection allocates a new array. -/
+def arrayLoans (base : Program) : Program :=
+  let four : Ty := .array u32 (.lit 4)
+  let two : Ty := .array u32 (.lit 2)
+  let part (lo hi : Nat) : Place KTm KTy :=
+    let inside := apps (c "And.intro") [natLe (.nat lo) (.nat hi), natLe (.nat hi) (.nat 4),
+      embed (numeralLe lo hi), embed (numeralLe hi 4)]
+    .fixed (.range (loc "xs") (ixc lo) (ixc hi) inside) (.lit (hi - lo))
+      (refl (c "Nat") (.nat (hi - lo)))
+  let main : S := let_ "xs" four (.array u32 [u32c 7, u32c 8, u32c 9, u32c 10]) <|
+    .hold "a" true (part 1 3) [] <|
+    let_ "new" two (.array u32 [u32c 41, u32c 42]) <|
+    let_ "old" two (.replace (loc "a") (.copy (loc "new"))) <|
+    .release "a" [] <|
+    .hold "empty" false (part 4 4) [] <|
+    .release "empty" [] <|
+    let_ "out" u32 (.use (.copy (.elem (loc "xs") (ixc 2) (embed (numeralLe 3 4))))) <|
+    .ret (.copy (loc "out")) []
+  { base with
+    fns := base.fns ++ [("main", { params := [], ret := .owned u32 })]
+    bodies := base.bodies ++ [("main", main)] }
+
 def programs (base : Program) : List (String × Program) :=
+  ("memory runs, array loan in a subrange", arrayLoans base) ::
+  ("memory runs, nested views of a zero value", views base) ::
   ("memory runs, transmute through a float", bits base) ::
   ("memory runs, field offset at two layouts", offsets base) ::
   cases.map fun (name, E, R, body) => (s!"memory runs, {name}", program base E R body)

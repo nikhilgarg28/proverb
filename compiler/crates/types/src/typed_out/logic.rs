@@ -718,6 +718,26 @@ impl<'a> Emit<'a> {
                 }
             },
             K::FieldExpr => return self.read(n),
+            K::CallExpr if self.tuple_constructor(n).is_some() => {
+                let id = self.tuple_constructor(n).unwrap();
+                let adt = &self.sigs.adts[&id];
+                let names = adt
+                    .fields
+                    .iter()
+                    .map(|f| f.name.clone())
+                    .collect::<Vec<_>>();
+                let mut fields = Vec::new();
+                for (arg, name) in n
+                    .child(K::Args)
+                    .into_iter()
+                    .flat_map(|l| l.children())
+                    .filter(|c| !c.is_token())
+                    .zip(names)
+                {
+                    fields.push((name, self.term(arg)?));
+                }
+                t::ExprKind::Struct { fields, base: None }
+            }
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr if self.applies_function(n) => self.apply_function(n)?,
@@ -846,6 +866,21 @@ impl<'a> Emit<'a> {
                 self.decided_call(n, kind)?
             }
             K::StructExpr => self.logic_struct(n)?,
+            K::RepeatExpr => {
+                let Some(inner) = n.children().find(|c| !c.is_token()) else {
+                    return unsupported(n, "a repeated array without a value");
+                };
+                let value = Box::new(self.term(inner)?);
+                let ty = self.expr_ty(n)?;
+                let array = match self.tys[ty.0 as usize] {
+                    t::Ty::Snap(ty) => ty,
+                    _ => ty,
+                };
+                let t::Ty::Array { len, .. } = self.tys[array.0 as usize].clone() else {
+                    return unsupported(n, "a repeated value of another type than an array");
+                };
+                t::ExprKind::Repeat { value, len }
+            }
             K::TupleExpr => t::ExprKind::Tuple(
                 n.children()
                     .filter(|c| !c.is_token())
@@ -1320,6 +1355,19 @@ impl<'a> Emit<'a> {
     }
 
     /// The variant a call in logical code constructs, if its callee is one.
+    // Tuple struct literals are calls only in the syntax. A logical
+    // constructor builds the same record as a named-field literal.
+    fn tuple_constructor(&self, n: Node<'a>) -> Option<proverb_resolve::ItemId> {
+        let f = n.children().find(|c| !c.is_token())?;
+        if f.kind() != K::PathExpr {
+            return None;
+        }
+        let Def::Item(id) = self.variant_def(f)? else {
+            return None;
+        };
+        self.sigs.adts.get(&id)?.tuple.then_some(id)
+    }
+
     fn variant_callee(&mut self, n: Node<'a>) -> Option<(proverb_resolve::ItemId, u32)> {
         let f = n.children().find(|c| !c.is_token())?;
         if f.kind() != K::PathExpr {

@@ -118,7 +118,7 @@ fn fits_uses_the_count_limit_and_stride_of_the_original_type() {
 
 #[test]
 fn a_byte_bound_on_an_ordinary_parameter_still_requires_a_sized_argument() {
-    for call in ["raw<str>(&s)", "raw(&s)"] {
+    for call in ["raw<str>(&s)", "raw(&s)", "raw<str>(s)"] {
         refused(
             &format!(
                 "use foundation::mem::IntoBytes;
@@ -842,4 +842,203 @@ fn numeric_conversions() -> String {
     )
     .unwrap();
     source
+}
+
+#[test]
+fn only_the_selected_variant_has_to_have_zero_fields() {
+    accepted(include_str!(
+        "../../../../litmus/transmute/zeroed.accept.prvb"
+    ));
+    accepted(include_str!(
+        "../../../../litmus/transmute/zeroed-pointer.accept.prvb"
+    ));
+    refused(
+        include_str!("../../../../litmus/transmute/zeroed-present-pointer.reject.prvb"),
+        "P0297",
+        "`p`",
+    );
+    refused(
+        "use foundation::mem::Zeroable;
+        #[repr(i16)] #[derive(Zeroable)] enum Missing { A = -1, B = 1 }
+        fn main() {}",
+        "P0297",
+        "tag 0",
+    );
+    refused(
+        "use foundation::mem::Zeroable;
+        #[derive(Zeroable)] enum Unspecified { A, B }
+        fn main() {}",
+        "P0297",
+        "integer representation",
+    );
+    runs::runs(
+        r#"
+use foundation::mem::{Zeroable, zeroed};
+
+#[derive(Zeroable)]
+struct Message {
+    data: Option<Ptr<u8>>,
+    bits: u64,
+    live: bool,
+    code: char,
+}
+
+#[repr(C, i16)]
+#[derive(Zeroable)]
+enum State {
+    // Only the variant with tag 0 has to be Zeroable.
+    Busy(Ptr<u8>) = -1,
+    Idle(u32, Message),
+    Other = 9,
+}
+
+#[derive(Zeroable)]
+struct Pair<T: Zeroable>(T, i32);
+
+fn main() -> u32 {
+    let a: [Message; 3] = zeroed();
+    let s: State = zeroed();
+    let pair: Pair<u32> = zeroed();
+    match s {
+        State::Idle(n, m) => match m.data {
+            None => if n == 0 && a[2].bits == 0 && m.bits == 0 && !m.live && m.code == '\0' && pair.0 == 0 && pair.1 == 0 {
+                42
+            } else { 1 },
+            Some(_) => 2,
+        },
+        _ => 3,
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn zero_must_establish_each_proof_before_construction() {
+    refused(
+        include_str!("../../../../litmus/transmute/zeroed-proof.reject.prvb"),
+        "P0297",
+        "`h`",
+    );
+    accepted(
+        r#"
+use foundation::mem::{Zeroable, zeroed};
+
+#[derive(Zeroable)]
+struct Empty { n: u32, h: @(n === 0) }
+
+fn main() -> u32 {
+    let x: Empty = zeroed();
+    let _h: @(x.n === 0) = x.h;
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn the_view_holds_the_original_place_until_release() {
+    refused(
+        include_str!("../../../../litmus/transmute/view-holds-the-place.reject.prvb"),
+        "P0307",
+        "held",
+    );
+    for source in [
+        include_str!("../../../../litmus/transmute/view-mut-unchecked.reject.prvb"),
+        include_str!("../../../../litmus/transmute/view-unaligned.reject.prvb"),
+    ] {
+        refused(source, "P0312", "prove");
+    }
+    for source in [
+        include_str!("../../../../litmus/transmute/view-page.accept.prvb"),
+        include_str!("../../../../litmus/transmute/view-mut-row.accept.prvb"),
+        include_str!("../../../../litmus/transmute/view-mut-checked.accept.prvb"),
+    ] {
+        accepted(source);
+    }
+}
+
+#[test]
+fn nested_loans_write_the_original_word() {
+    runs::runs(
+        r#"
+use foundation::mem::IntoBytes;
+
+fn main() -> u32 {
+    let mut word = 0u32;
+    {
+        let float = &mut word.view_mut<f32>();
+        float.view_mut<u32>() = 42;
+    }
+    word
+}
+"#,
+    );
+}
+
+#[test]
+fn only_borrowed_slices_get_the_machine_size_bound() {
+    runs::runs(
+        r#"
+use foundation::mem::IntoBytes;
+
+fn flat(p: &[[u32; 2]]) -> (r: &[u32])
+    gives(@(r.len() === p.len() * 2))
+{
+    p.view()
+}
+
+fn update(p: &mut [[u32; 2]]) {
+    let r = &mut p.view_mut<[u32]>();
+    if r.len() == 4 {
+        r[2] = 42;
+    }
+}
+
+fn main() -> u32 {
+    let mut rows = [[1u32, 2], [3, 4]];
+    update(&mut rows[0..2]);
+    let ns = &flat(&rows[0..2]);
+    if ns.len() != 4 || ns[1] != 2 || ns[3] != 4 {
+        return 1;
+    }
+    ns[2]
+}
+"#,
+    );
+    refused(
+        r#"
+use foundation::mem::value_size;
+use foundation::logical::Snap;
+
+logic fn too_much(x: Snap<[[u32; 2]]>) -> @(value_size<[[u32; 2]]>(x) <= usize::MAX) {
+    _
+}
+
+fn main() {}
+"#,
+        "P0312",
+        "prove",
+    );
+}
+
+#[test]
+fn homogeneous_writers_account_for_the_whole_record() {
+    accepted(include_str!(
+        "../../../../litmus/bytes-class/generic-one-type.accept.prvb"
+    ));
+    accepted(include_str!(
+        "../../../../litmus/layout-repr/c-one-type-generic.accept.prvb"
+    ));
+    runs::runs(
+        "use foundation::mem::IntoBytes;
+         #[repr(C)]
+         #[derive(IntoBytes)]
+         struct Quad<T: IntoBytes> { a: T, b: T, c: T, d: T }
+         fn main() -> u32 {
+            let q = Quad { a: 1u16, b: 2u16, c: 3u16, d: 42u16 };
+            let a: [u16; 4] = q.transmute();
+            if a[0] == 1 && a[1] == 2 && a[2] == 3 && a[3] == 42 { 42 } else { 1 }
+         }",
+    );
 }

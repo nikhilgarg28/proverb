@@ -2,6 +2,7 @@
 //! and bound paths. No lookup or string parsing happens in these templates.
 mod reader;
 mod tagged;
+mod zero;
 pub(super) use reader::Reader;
 
 use proverb_syntax::{
@@ -147,7 +148,32 @@ impl<'a> Declaration<'a> {
         {
             let n = Tokens::integer(parts.len() as u128);
             let ty = Tokens::capture(t, self.text);
-            facts.splice(&quote!("let _product = "[m]"::nonempty_array<"[ty]","[n]">(_);"));
+            // The fields may each fit when the aggregate does not. In
+            // that case its writer is empty. Reduce the branch in the
+            // writer with the proof of the test, and use the product
+            // equation only in the nonempty branch.
+            let size = quote!([m]"::value_size<"[receiver]">(x)");
+            let bytes = quote!("<"[receiver]" as "[path]">::bytes(x)");
+            let reduce = quote!("|q: bool| "[bytes]" === if q {"[l]"::List::Nil} else {"[acc]"}");
+            let finish = quote!("prove!(_) by |g:"[goal]"| g.substitute().check()");
+            return quote!(
+                "let expanded = prove!("[bytes]" === unfold!("[bytes]"));
+                if decide!("[size]" === 0) {
+                    let zero: @(decide!("[size]" === 0) === true) = _;
+                    let _bytes: @("[bytes]" === "[l]"::List::Nil) =
+                        "[l]"::subst(zero, "[reduce]", expanded);
+                    let _empty = "[l]"::len_nil<"[l]"::Snap<u8>>();
+                    "[finish]"
+                } else {
+                    let positive: @(decide!("[size]" === 0) === false) = _;
+                    let _bytes: @("[bytes]" === "[acc]") =
+                        "[l]"::subst(positive, "[reduce]", expanded);
+                    "[facts]"
+                    let _product = "[m]"::nonempty_array<"[ty]","[n]">(_);
+                    let _total: @("[l]"::len("[acc]") === "[size]") = _;
+                    "[finish]"
+                }"
+            );
         }
         // First account for the appended lists, then reduce the
         // writer's zero-size branch. Substitution must see the inner

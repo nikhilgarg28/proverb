@@ -1,4 +1,4 @@
-//! The declaration checks behind the compiler's three byte derives
+//! The declaration checks behind the compiler's byte and zero derives
 //! (bytes.class.derive). Check authority to construct every field before
 //! looking at storage: a zero-sized private token still needs the class.
 use crate::{
@@ -12,6 +12,7 @@ pub(super) enum Class {
     Into,
     Try,
     From,
+    Zero,
 }
 
 impl Class {
@@ -20,6 +21,7 @@ impl Class {
             ("bytes.into", Self::Into),
             ("bytes.try", Self::Try),
             ("bytes.from", Self::From),
+            ("bytes.zero", Self::Zero),
         ]
         .into_iter()
         .find_map(|(key, class)| r.is_lang(id, key).then_some(class))
@@ -30,6 +32,7 @@ impl Class {
             Self::Into => "IntoBytes",
             Self::Try => "TryFromBytes",
             Self::From => "FromBytes",
+            Self::Zero => "Zeroable",
         }
     }
 
@@ -61,6 +64,11 @@ fn has(r: &Reader<'_>, sigs: &Sigs, a: &AdtSig, t: Ty, c: Class) -> bool {
     let types = &sigs.interner;
     match types.global_kind(t) {
         Kind::Int(_) | Kind::Float(_) => true,
+        Kind::Str | Kind::Slice(_) if c == Class::Zero => false,
+        Kind::Adt(id, args) if c == Class::Zero && r.is_lang(id, "option") => {
+            matches!(types.global_list(args), [inner] if matches!(types.global_kind(*inner),
+                Kind::Std(crate::ty::Std::Ptr, _) | Kind::FnPtr(..)))
+        }
         Kind::Bool | Kind::Char | Kind::Str => c != Class::From,
         Kind::Tuple(xs) => types.global_list(xs).is_empty(),
         Kind::Array(elem, _) | Kind::Slice(elem) => has(r, sigs, a, elem, c),
@@ -275,7 +283,7 @@ fn validate(
     if sigs.drop_impl(a.item).is_some() {
         return Err(format!("`{}` implements `Drop`", a.name));
     }
-    if a.fixed_repr.is_none() && !a.foreign && a.tag.is_none() {
+    if c != Class::Zero && a.fixed_repr.is_none() && !a.foreign && a.tag.is_none() {
         let mut seen = FastMap::default();
         if a.align.is_none()
             || a.fields
@@ -299,7 +307,18 @@ fn validate(
         if c == Class::From {
             return Err("an enum requires a valid tag".into());
         }
-        for v in &a.variants {
+        let variants = if c == Class::Zero {
+            if a.tag.is_none() {
+                return Err("the enum needs an integer representation".into());
+            }
+            let Some(i) = a.tag_values.iter().position(|&t| t == 0) else {
+                return Err("the enum has no variant with tag 0".into());
+            };
+            &a.variants[i..=i]
+        } else {
+            &a.variants[..]
+        };
+        for v in variants {
             if c == Class::Into && !v.payload.is_empty() {
                 return Err(format!("`{}` has a payload", v.name));
             }
@@ -323,7 +342,7 @@ fn validate(
         } else if f.logical {
             return Err(format!("`{}` is a logical field", f.name));
         } else {
-            require(f.ty)?;
+            require(f.ty).map_err(|why| format!("field `{}`: {why}", f.name))?;
         }
     }
     if c == Class::Into {
@@ -378,6 +397,9 @@ pub(super) fn check(r: &Reader<'_>, sigs: &Sigs, a: &AdtSig, out: &mut Vec<(File
         };
         let name = class.name();
         let help = match class {
+            Class::Zero => {
+                "use fields with a zero value and an integer tag of 0 for the zero variant"
+            }
             Class::From => "use `TryFromBytes` if only some byte sequences are values",
             Class::Try => {
                 "use a fixed layout, provide a test for each proof, and require every other field to be `TryFromBytes`"

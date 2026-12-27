@@ -1191,6 +1191,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Some(u) => self.through(u, rest),
                 None => false,
             },
+            RProj::Fixed(width, _) => match t {
+                Ty::Slice { elem } => self.through(
+                    &Ty::Array {
+                        elem: elem.clone(),
+                        len: width.clone(),
+                    },
+                    rest,
+                ),
+                _ => false,
+            },
             RProj::Range(..) => match elem_ty(t) {
                 Some(u) => self.through(
                     &Ty::Slice {
@@ -1217,6 +1227,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .fields_of(self.st, t)
                 .and_then(|fs| lookup(&fs, f.as_str()).cloned()),
             RProj::Elem(_) => elem_ty(t).cloned(),
+            RProj::Fixed(width, _) => match t {
+                Ty::Slice { elem } => Some(Ty::Array {
+                    elem: elem.clone(),
+                    len: width.clone(),
+                }),
+                _ => None,
+            },
             RProj::Range(..) => elem_ty(t).map(|u| Ty::Slice {
                 elem: Box::new(u.clone()),
             }),
@@ -1588,6 +1605,51 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Ok((
                     rp.push(RProj::Elem(i)),
                     Cow::Owned(u),
+                    Cow::Owned(Content::Whole(part)),
+                ))
+            }
+            Place::Fixed { p, width, proof } => {
+                use super::kernel::{eq, len_term, usize_max};
+                let (rp, t, c) = self.place_in(s, p)?;
+                let (Ty::Slice { elem }, Content::Whole(w)) = (&*t, &*c) else {
+                    fail!(Rule::CheckArrayLoan, "an array loan needs a whole slice")
+                };
+                let sized = match width {
+                    super::Len::Lit { n } => u128::from(*n) <= usize_max(k.usize()),
+                    super::Len::Param { name } => {
+                        let v = k.const_param(self.st, name);
+                        let of = k.snap(
+                            self.st,
+                            &Ty::Int {
+                                width: k.usize(),
+                                signed: false,
+                                size: true,
+                            },
+                        );
+                        k.has_type(self.st, &s.logic, &v, &of)
+                    }
+                };
+                need!(sized, Rule::CheckArrayLoan, "the width does not fit usize");
+                let count = k.count(self.st, &t, w);
+                let n = len_term(self.st, width);
+                let nat = mk::c(self.st, "Nat", &[]);
+                let want = LogicalTy::Ty {
+                    r#type: eq(self.st, nat, count, n),
+                };
+                let proof = self.term_here(s, proof, &want)?;
+                need!(
+                    k.has_type(self.st, &s.logic, &proof, &want),
+                    Rule::CheckArrayLoan,
+                    "the length is not the array width"
+                );
+                let j = RProj::Fixed(width.clone(), proof);
+                let part = k.part_written(self.st, &t, w, &j);
+                Ok((
+                    rp.push(j),
+                    Cow::Owned(Ty::Array {
+                        elem: elem.clone(),
+                        len: width.clone(),
+                    }),
                     Cow::Owned(Content::Whole(part)),
                 ))
             }
@@ -3790,6 +3852,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
             }
             Place::Elem { p: q, .. }
+            | Place::Fixed { p: q, .. }
             | Place::Range { p: q, .. }
             | Place::Payload { p: q, .. }
             | Place::AnyPayload { p: q } => self.depended(s, q),
@@ -5506,8 +5569,15 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                     .collect()
             };
             let ret = |st: &mut Store, s: &FnSig| match &s.ret {
-                FnResult::Owned { ty } => Some(k.norm_ty(st, ty)),
-                _ => None,
+                FnResult::Owned { ty } => FnResult::Owned {
+                    ty: k.norm_ty(st, ty),
+                },
+                FnResult::Places { components } => FnResult::Places {
+                    components: components
+                        .iter()
+                        .map(|(m, t)| (*m, k.norm_ty(st, t)))
+                        .collect(),
+                },
             };
             // and the trait's indices first among its logical parameters
             let n = t.indices.len();
@@ -5529,7 +5599,6 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 && fs.generic.len() == n + msig.generic.len()
                 && fs.generic[..n] == t.indices[..]
                 && params(st, &fs) == params(st, msig)
-                && ret(st, &fs).is_some()
                 && ret(st, &fs) == ret(st, msig)
                 && fs.erased == msig.erased;
             if !ok {
@@ -6231,6 +6300,10 @@ fn mem_op_ok(
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
+        (M::Zeroed, [t], []) => matches!(&sig.ret, FnResult::Owned{ty} if is_param(ty,t)),
+        (M::SliceBound, [t], [(Mode::Shr, Ty::Slice { elem })]) => unit && is_param(elem, t),
+        (M::View, [t, u], [(Mode::Shr, p)]) => is_param(p, t) && place(false, u),
+        (M::ViewMut, [t, u], [(Mode::Mut, p)]) => is_param(p, t) && place(true, u),
         (M::Transmute, [u], [(Mode::Shr, Ty::Slice { elem })]) => {
             matches!(
                 **elem,
