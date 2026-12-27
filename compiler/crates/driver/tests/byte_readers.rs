@@ -209,7 +209,13 @@ fn readers_agree_on_native_values_and_field_boundaries() {
         let id = match pick(3) {
             0 => {
                 let count = pick(5);
-                cases.add(a.size * count, a.align, Kind::Array(i, count))
+                // Even an aligned element makes a zero-length array
+                // of alignment one (types.zero-size).
+                cases.add(
+                    a.size * count,
+                    if count == 0 { 1 } else { a.align },
+                    Kind::Array(i, count),
+                )
             }
             1 => {
                 let off = a.size.next_multiple_of(b.align);

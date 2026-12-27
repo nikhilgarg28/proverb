@@ -768,3 +768,11 @@ Planned at the owner's request, after RFC 0111 was accepted.
   passed. Increasing the field width or dropping the range premise
   made the proof fail. The printer, prelude and round-trip comparisons
   passed with 1,481 exported programs.
+
+### Empty arrays in the reader comparison
+
+- The input generator kept the element alignment on a zero-length
+  array. Changed it to one, as required by `types.zero-size`. This
+  affects where the next field starts in some of the generated types.
+  With the same seed, Lean and the independent decoder agreed on 528
+  types and 8,167 inputs (1,114 accepted and 7,053 rejected).
