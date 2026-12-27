@@ -1345,3 +1345,21 @@ increase fell from +19.93% and types from +9.92%. The generated
 readers and proofs and the checking of the library's byte laws still
 have a cost. Documented the owner's exception and applied the
 compile-time-change label to PR 914. Repeat the measurements at close.
+
+### Owned memory, exact type records
+
+Machine/OwnedCast.lean models the change to the records separately
+from the transfer of the permission. A partial conversion changes
+the exact type at each initialized cell, preserves the ghost and its
+holdings and leaves the other cells alone. The key includes the cell
+index at stride zero. With the source encoding and matching parts,
+observing the destination gives the destination value.
+
+Recasting a carve changes the keys as well as the types. Validity of
+the live prefix suffices for reading every target element, including
+one with padding. Spare capacity stays uninitialized. Records outside
+both sets of keys are unchanged, as are the raw block and its tag.
+Retiring only the old plain records preserves the holdings. Lean
+checked these proofs. Omitting the change of type in a separate copy
+broke the proof of coerce_full. The std permission operations and
+container methods still have to be connected to these results.
