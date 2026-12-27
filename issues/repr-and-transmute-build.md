@@ -362,3 +362,21 @@ Planned at the owner's request, after RFC 0111 was accepted.
   requested count, as in `ByteSequences.part`. Checked the full library
   with a client asking for a zero-length part. The four examples using
   it now resolve that name and still need the byte classes.
+- Checked all seven `litmus-packages/layout-repr` cases in the driver,
+  including the tag values in P0298 and the spec/implementation split.
+  Removed the eleven `unparsed` markers for the tag grammar. The older
+  RFC 0028 case for a variant with an explicit value still expects a
+  syntax error. RFC 0111 now parses it and rejects it with P0298.
+- The first Lean comparison reported four differences at each pointer
+  width. Record the type argument of `offset_of!` in the reference and
+  include P0329 and P0298 among its compared diagnostics. Regenerated
+  the 74 layout examples after the export check failed. The 33 changed
+  programs differ only in their functions, with the single-field layout
+  written directly. No verdict or expected error changed.
+- `linear` now takes a size or alignment the kernel reduces to a numeral
+  as a coefficient. The driver checked a size of 2 and an alignment of 4,
+  and rejected a size of 4 or an unknown size in place of 2. A trait's
+  method on an array and a borrow of one selected the implementation
+  with the right element type and length on C, Cranelift and LLVM.
+  After these changes the name and type diagnostics for all 2,767
+  programs matched the recorded lists with the shared std prefix.
