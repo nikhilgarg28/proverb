@@ -259,10 +259,7 @@ pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<
 }
 
 /// The value of an implementation's associated constant, `usize::MAX`.
-pub(crate) fn associated_value(
-    cx: ConstCx<'_, '_>,
-    constant: &Constant<'_>,
-) -> R<ConstValue> {
+pub(crate) fn associated_value(cx: ConstCx<'_, '_>, constant: &Constant<'_>) -> R<ConstValue> {
     Eval::new(cx).associated(constant)
 }
 
@@ -296,10 +293,7 @@ pub(crate) fn count(cx: ConstCx<'_, '_>, (file, e): (FileId, Node<'_>)) -> R<Cou
 /// constant by its name, for an expression that no body checks: each is one
 /// that a value of the type has. Gives the indices, which are counts
 /// themselves.
-pub(crate) fn reads<'r>(
-    cx: ConstCx<'_, 'r>,
-    (file, e): (FileId, Node<'r>),
-) -> R<Vec<Node<'r>>> {
+pub(crate) fn reads<'r>(cx: ConstCx<'_, 'r>, (file, e): (FileId, Node<'r>)) -> R<Vec<Node<'r>>> {
     let eval = Eval::new(cx);
     let mut indices = vec![];
     let mut e = unparenthesized(e);
@@ -1540,8 +1534,8 @@ impl<'e, 'r> Eval<'e, 'r> {
                 _ => Err(NoValue::Unsupported),
             },
             (ConstValue::Int(a), ConstValue::Int(b), Some(int)) => {
-                let result =
-                    arithmetic::binary(&op, int, self.cx.target, a, b).ok_or(NoValue::Unsupported)?;
+                let result = arithmetic::binary(&op, int, self.cx.target, a, b)
+                    .ok_or(NoValue::Unsupported)?;
                 self.settled((file, e), int, || format!("{a} {op} {b}"), result)
             }
             (a, b, _) => Err(self.defined(file, e, &[&a, &b])),

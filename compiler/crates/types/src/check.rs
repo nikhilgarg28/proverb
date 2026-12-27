@@ -9296,7 +9296,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(of) = of.filter(|of| !sigs.has_function(*of, last.text(self.text))) else {
                 return self.unknown();
             };
-            self.report(crate::constants::no_constant(&self.cx.reader, of, self.file, path));
+            self.report(crate::constants::no_constant(
+                &self.cx.reader,
+                of,
+                self.file,
+                path,
+            ));
             return self.error_ty();
         };
         let owner = &sigs.impls[imp.0 as usize];
