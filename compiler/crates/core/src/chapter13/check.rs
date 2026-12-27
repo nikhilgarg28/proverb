@@ -2374,6 +2374,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         if self.k.has_type(self.st, logic, t, want) {
             return Ok(());
         }
+        if logic.iter().any(|(name, _)| name == "%extent0")
+            && let LogicalTy::Ty { r#type } = want
+        {
+            let result = self.k.check(self.st, logic, t, want);
+            let target = super::terms::unfold(self.st, *r#type);
+            let proof = super::terms::unfold(self.st, *t);
+            eprintln!("release {y}: {result:?}\ntarget {target:?}\nproof {proof:?}");
+        }
         let error = CoreError::new(Rule::CheckJoin, format!("the proof for {y} does not check"));
         Err(if self.k.proof_type(self.st, logic, want) {
             error.because(Cause::JoinProof)
