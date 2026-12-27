@@ -1719,6 +1719,22 @@ partial def notTypes (w : World) (fi : Nat) (n : Nat) : Array Nat := Id.run do
       out := out ++ notTypes w fi c
   return out
 
+/-- The const expression positions introduced by this type node. Its
+children are visited separately so that nested array and nominal arguments
+are both accounted for. -/
+-- spec: types.arg.const
+def writtenCounts (w : World) (fi n : Nat) : List Nat := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  if f.kind n == "ArrayType" then return (f.nodes n)[1]?.toList
+  if f.kind n != "PathType" then return []
+  let (segs, args) := segments f n
+  let some (.item key) := segs.back?.bind (tf.names[·]?) | return []
+  if (f.child n "ValueArgs").isSome && takesNoIndices w (.item key) then return []
+  let some a := w.adts[key]? | return []
+  return (a.generics.zip (argNodes f args)).toList.filterMap fun (g, pos) =>
+    if g.kind == .const then some pos else none
+
 /-- The errors of a written type: a name that is not a type (`P0209`), and
 a type given the wrong number of arguments (`P0201`). -/
 partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope := none) : Array (String × Nat) := Id.run do
@@ -1751,12 +1767,10 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
               | none => 0
             let required := (a.generics.filter (·.default.isNone)).size
             if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
-            for (g, node) in a.generics.zip (argNodes f gargs) do
-              if g.kind == .const then acc := acc ++ countError w fi node scope
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
             if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
-    if f.kind n == "ArrayType" then
-      if let some len := (f.nodes n)[1]? then acc := acc ++ countError w fi len scope
+    for pos in writtenCounts w fi n do
+      acc := acc ++ countError w fi pos scope
     -- inside a trait value type, its binders are in scope
     if let some form := anyFormOf w fi n then
       let params := (f.nodes form).filter (f.kind · == "Param")

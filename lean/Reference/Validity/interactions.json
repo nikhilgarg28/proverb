@@ -925,6 +925,15 @@
           "ops.int.bits"
         ],
         "scope": "For in-range usize operands the two checked source shifts agree with multiplication and floor division by powers of two for all widths and counts."
+      },
+      {
+        "proof": "CountSource.invalid_length",
+        "rules": [
+          "const.eval",
+          "types.arg.const",
+          "gen.impl.const"
+        ],
+        "scope": "A source evaluation error in a written array length survives the construction of its enclosing implementation head, including unused declarations."
       }
     ]
   }

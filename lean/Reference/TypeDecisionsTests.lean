@@ -228,6 +228,15 @@ def checkWrittenCounts : IO Unit := do
     let arraySite := (f.src.child head "ArrayType").get!
     assertThat "const head declaration diagnostic"
       ((constHeadErrors w).toList == expected.map (fun _ => (0, arraySite)))
+  for (count, code) in [(bin (path "N") "+" (lit "1"), "P0294"),
+      (bin (lit "1") "/" (lit "0"), "P0207"), (bin (lit "1") "<<" (lit "200"), "P0207")] do
+    let f := sourceFile [node "TraitItem" [tok "Ident" "Tag", node "ItemList" []],
+      node "ImplItem" [param, ty "Tag", tok "For" "for", array u count, node "ItemList" []]]
+    let impl := (f.src.nodes 0)[1]!
+    let paramName := (genericsIn f.src impl)[0]!.decl
+    let (reports, gaps) := checkAll #[named f "N" (.loc paramName "generic")] false 64
+    assertThat "invalid array length reaches the type stage"
+      (gaps.isEmpty && reports[0]!.skipped.isEmpty && reports[0]!.errors.map Prod.fst == #[code])
   let source := sourceFile [bin (lit "1") "<<" (lit "200"), bin (lit "0") "<<" (lit "200"),
     bin (lit "1") "/" (lit "0")]
   let w := build #[source]

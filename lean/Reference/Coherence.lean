@@ -310,6 +310,26 @@ def writtenConstRoots (w : World) (fi n : Nat) : List (Nat × List Ty) :=
 def writtenConstGroups (w : World) (fi n : Nat) : List (Nat × List Ty) :=
   (writtenConstRoots w fi n).map fun (head, ts) => (head, ts.flatMap (constArguments w))
 
+/-- Read each written length or nominal const expression in a head.
+The formation error or open expression would otherwise disappear once the
+enclosing type is represented by an error or an unknown type. -/
+-- spec: types.arg.const gen.impl.const const.eval
+def headCountSites (w : World) (fi impl : Nat) : List Nat :=
+  let f := w.files[fi]!.src
+  ((writtenConstSites w fi impl).flatMap Prod.snd).flatMap fun root =>
+    (List.range (f.elems[root]!.next - root)).flatMap fun i =>
+      writtenCounts w fi (root + i)
+
+/-- The position and diagnostic of each ill-formed count. An absent code
+marks a source expression outside the reference evaluator. -/
+-- spec: types.arg.const gen.impl.const const.eval
+def headCountProblems (w : World) (fi impl : Nat) : List (Nat × Option String) :=
+  let sc : TyScope := {file := fi, generics := genericsOf w fi impl, selfTy := none}
+  (headCountSites w fi impl).filterMap fun site =>
+    match readCount w sc site with
+    | .ok _ => none
+    | .error code => some (site, code)
+
 /-- The declarations rejected by the source head check, in source order. -/
 -- spec: gen.impl.const
 def constHeadErrors (w : World) : Array (Nat × Nat) :=

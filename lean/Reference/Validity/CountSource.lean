@@ -312,4 +312,44 @@ theorem rejected (w : World) (fi impl pos n e c v : Nat) (sites : List Nat)
     exact List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨(pos, sites), head, rfl⟩, rfl⟩
   · exact List.mem_flatMap.mpr ⟨_, List.mem_map.mpr ⟨n, root, rfl⟩, fixed⟩
 
+/-- The actual diagnostics table retains the precise count position and
+distinguishes an unsupported length from a rejection with a source code. -/
+-- spec: gen.impl.const types.arg.const const.eval
+theorem problems (w : World) (fi impl count : Nat) (code : Option String) :
+    (count,code) ∈ headCountProblems w fi impl ↔ count ∈ headCountSites w fi impl ∧
+      readCount w {file := fi, generics := genericsOf w fi impl, selfTy := none} count = .error code := by
+  unfold headCountProblems
+  rw [List.mem_filterMap]
+  constructor
+  · rintro ⟨site, member, keeps⟩
+    split at keeps <;> cases keeps
+    exact ⟨member, by assumption⟩
+  · rintro ⟨member, err⟩
+    exact ⟨count, member, by simp [err]⟩
+
+/-- A written array length yielding a source error reaches the type
+stage even when its containing impl introduces no methods. -/
+-- spec: gen.impl.const types.arg.const const.eval
+theorem invalid_length (w : World) (fi impl root n c : Nat) (code : String)
+    (site : root ∈ (writtenConstSites w fi impl).flatMap Prod.snd)
+    (inside : root ≤ n ∧ n < w.files[fi]!.src.elems[root]!.next)
+    (tag : w.files[fi]!.src.kind n = "ArrayType") (len : (w.files[fi]!.src.nodes n)[1]? = some c)
+    (closed : ∀ i, ¬ Selected w {file := fi, generics := genericsOf w fi impl, selfTy := none} c i)
+    (err : CountEval.Evaluation w fi c [] (.error (some code))) :
+    (c, some code) ∈ headCountProblems w fi impl := by
+  apply (problems w fi impl c (some code)).mpr
+  constructor
+  · apply List.mem_flatMap.mpr
+    refine ⟨root, site, List.mem_flatMap.mpr ⟨n-root, List.mem_range.mpr (by omega), ?_⟩⟩
+    have same : root + (n - root) = n := by omega
+    simp [same, writtenCounts, tag, len]
+  · let sc : TyScope := {file := fi, generics := genericsOf w fi impl, selfTy := none}
+    have absent : countParameter w sc c = none := by
+      cases at_ : countParameter w sc c with
+      | none => rfl
+      | some i => exact (closed i ((selected w sc c i).mp at_)).elim
+    change readCount w sc c = _
+    have diagnostic := (CountEval.diagnostic w fi c [] code).mpr err
+    simp [readCount, absent, sc, diagnostic] at *
+
 end Reference.Validity.CountSource

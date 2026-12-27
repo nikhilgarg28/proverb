@@ -8388,6 +8388,17 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   -- the type's bounds (`core.check.drop-def`)
   for (fi, pos) in dropHeadErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0259", w.files[fi]!.src.line pos) }
+  for (fi, impl) in topLevelSites w do
+    let f := files[fi]!.src
+    if f.kind impl != "ImplItem" || w.completions.contains (fi, impl) then continue
+    for (pos, reason) in headCountProblems w fi impl do
+      match reason with
+      | some code =>
+        out := out.modify fi fun r => {r with errors := r.errors.push (code, f.line pos)}
+      | none =>
+        let stop := f.elems[pos]!.next
+        let skipped := (pos, stop, f.line pos, f.line (stop - 1), "const argument in implementation head", false)
+        out := out.modify fi fun r => {r with skipped := r.skipped.push skipped}
   for (fi, pos) in constHeadErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0295", w.files[fi]!.src.line pos) }
   for (fi, pos) in headSkipped do
