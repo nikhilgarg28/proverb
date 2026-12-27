@@ -559,7 +559,20 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         Ty::Char => rule.scalar(32, 4),
         Ty::Ptr { .. } => rule.word().marked(true),
         Ty::FnPtr { .. } | Ty::ExternFn { .. } => rule.word(),
-        Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.word(), rule.word()]),
+        Ty::Slice { elem } => {
+            let descriptor = rule.r#struct([rule.word(), rule.word()]);
+            // Descriptor placement never inspects the borrowed storage.
+            // In proofs a slice inherits its element's range condition
+            // even when substituted for a trait's abstract Self.
+            if w.exceeded.is_none()
+                && let Layout::Open(element) = of(w, depth, *elem)?
+            {
+                Layout::Open(rule.call("Layout.slice", [element, rule.term(descriptor)]))
+            } else {
+                descriptor
+            }
+        }
+        Ty::Str => rule.r#struct([rule.word(), rule.word()]),
         Ty::Never | Ty::Logical { .. } => Layout::ZERO,
         Ty::Const { .. } => return None,
         Ty::Array { elem, len } => {

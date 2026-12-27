@@ -4370,7 +4370,14 @@ def layoutCases : List TraitCase :=
   let extent (n m : Nat) :=
     let l := apps (c "Layout.array") [max, A, .nat n]
     KTm.pi (valid l) (apps (c "And") [valid A, eqN (apps (c "Layout.size") [max, l]) (product m)])
-  [case "array size, empty" (extent 0 0) (law 0) "ok",
+  let slice (l : KTm) := apps (c "Layout.slice") [max, l, apps (c "Layout.make") [max, .nat 3, .nat 2]]
+  [case "slice layout, inherits the element premise"
+     (.pi (valid A) (valid (slice A))) (.lam (valid A) (.bound 0)) "ok",
+   case "slice layout, no unconditional premise" (valid (slice A)) good "core.check.join",
+   case "slice layout, oversized element" (valid (slice over)) good "core.check.join",
+   case "slice layout, descriptor extent" (eqN (apps (c "Layout.size") [max, slice over]) (.nat 16))
+     (refl (c "Nat") (.nat 16)) "ok",
+   case "array size, empty" (extent 0 0) (law 0) "ok",
    case "array size, nonempty" (extent 3 3) (law 3) "ok",
    case "array size, other count" (extent 3 4) (law 3) "core.check.join",
    case "low byte, the upper limit" (eqN (low 255) (.nat 255)) (refl (c "Nat") (.nat 255)) "ok",

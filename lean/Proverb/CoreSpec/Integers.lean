@@ -842,6 +842,15 @@ def layoutMarked : ProofKernel.Definition :=
 
 def marked (max pointer l : N) : N := ap (.c "Layout.marked") [max, pointer, l]
 
+/-- A slice parameter still occupies a pair of words. Its range
+condition, including at a trait's abstract Self, is the element's:
+no value of the element type is stored in the descriptor. -/
+def layoutSlice : ProofKernel.Definition :=
+  let m : N := .v "max"
+  defn "Layout.slice" (.pi "max" nat (.pi "elem" (layoutTy m) (.pi "descriptor" (layoutTy m) (layoutTy m)))) <|
+    .lam "max" nat <| .lam "elem" (layoutTy m) <| .lam "descriptor" (layoutTy m) <|
+      layoutAs m no (inRangeOf m (.v "elem")) (extentOf m (.v "descriptor"))
+
 /-- One pointer, of `2^k` bytes. -/
 def layoutPointer : ProofKernel.Definition :=
   defn "Layout.pointer" (.pi "max" nat (.pi "k" nat (layoutTy (.v "max")))) <|
@@ -1033,7 +1042,7 @@ def layoutPackage : ProofKernel.Definition :=
 
 def layoutDefinitions : List ProofKernel.Definition :=
   [layoutFamily, layoutIsPointer, layoutInRange, layoutInherit, layoutLog, layoutCount, layoutAlign, layoutSize, layoutFitsProof, layoutZero,
-   layoutOverflow, layoutMake, layoutScalar, layoutMarked, layoutPointer, layoutArray, layoutParts, layoutPlaced, layoutField, layoutOffset,
+   layoutOverflow, layoutMake, layoutScalar, layoutMarked, layoutSlice, layoutPointer, layoutArray, layoutParts, layoutPlaced, layoutField, layoutOffset,
    layoutVariant, layoutWhole, layoutTagged, layoutEither, layoutExponent, layoutAligned, layoutPackage]
 
 /-- The range of an integer type (`Kernel.fitsName`): `v <= 2^W - 1`, or

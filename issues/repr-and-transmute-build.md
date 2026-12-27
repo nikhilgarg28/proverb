@@ -737,3 +737,19 @@ Planned at the owner's request, after RFC 0111 was accepted.
   zero errors and three warnings. The compile-time, incremental and
   reproducible-C jobs passed. The guard against main still reports the
   stacked design and build and the approved RFC 0028 diagnostic change.
+
+### Slice layouts in byte contracts
+
+- Substituting a slice for a trait's `Self` used to lose the range
+  premise on its element. A method repeating the trait's contract
+  then failed with P0200. A slice keeps its two-word descriptor and
+  takes its range premise from its element, including for a generic
+  element. The Lean checker and compiler use the same constructor.
+- A small trait without the byte code reproduced P0200 on d1edeff0.
+  Its driver test passed after this change. All 24 Lean layout cases
+  passed. The Rust checker agreed on the four new cases and the three
+  array size cases. All 1,477 exported programs round-tripped and the
+  printer and embedded prelude comparisons passed. The earlier run
+  over 1,467 programs passed the serial and parallel verdict checks
+  but failed two counts after new exports appeared during the run.
+  The two checks above reran those comparisons on the new corpus.

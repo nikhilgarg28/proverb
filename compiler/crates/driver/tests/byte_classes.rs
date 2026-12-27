@@ -217,3 +217,22 @@ fn a_law_can_require_the_receivers_own_byte_count() {
         "condition required",
     );
 }
+
+#[test]
+fn a_slice_contract_uses_the_elements_size_limit() {
+    accepted(
+        "use foundation::mem::layout_fits;
+         trait Region {
+             fn test(b: &[u8]) -> (ok: bool)
+                 gives(@(layout_fits<Self>() ==> (ok <==> b.len() === 0)));
+         }
+         impl<T> Region for [T] {
+             fn test(b: &[u8]) -> (ok: bool)
+                 gives(@(layout_fits<[T]>() ==> (ok <==> b.len() === 0)))
+             {
+                 b.len() == 0
+             }
+         }
+         fn main() {}",
+    );
+}
