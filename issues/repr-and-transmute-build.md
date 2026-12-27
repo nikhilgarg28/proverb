@@ -895,3 +895,17 @@ Planned at the owner's request, after RFC 0111 was accepted.
   branches and main, with the expectation changes allowed, found zero
   errors in 288 changed files. The repository check found zero errors and
   three warnings across 1,191 rules, 2,767 examples and 353 issues.
+
+### Machine steps for a view
+
+- Proved the alignment of each element from the base alignment and the
+  element stride. A read lowers to a single raw read of the destination
+  width and alignment at its byte offset, also for readers with padding.
+- Proved that a write lowers to one raw write at the destination
+  alignment. It leaves the block's tag, exact type records and bytes
+  outside that part unchanged. The original run is still readable, and
+  the destination reader sees the value written. This covers a write
+  spanning several source elements as well as part of one.
+- `lake build Proverb.Machine.ByteViews` passed (15 jobs). This is the
+  machine argument. The core projections, source accessors and generated
+  code remain to be connected to it.

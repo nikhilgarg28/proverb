@@ -249,6 +249,68 @@ theorem write_part (d : Writer V t A) (any : d.toReader.Any) {b : Block V} {a : 
   refine ⟨fun i => (one i).choose, fun i hi => (one i).choose_spec hi, ?_⟩
   exact (run_read d fun i hi => (one i).choose_spec hi).symm
 
+/-! ### Accessing a view
+
+The offset of an access is in bytes, even if the original place and the
+view have different strides. Its alignment belongs to the destination
+type. No record for that type is installed at the projected location. -/
+
+/-- The alignment of a view at its base is enough for each of its
+    elements. This also covers a slice split on a destination boundary. -/
+theorem view_fits {b : Block V} {a n i : Nat}
+    (bounds : a + n ≤ b.size) (inside : i * V.size u + V.size u ≤ n)
+    (base : a % V.align u = 0) (aligned : V.align u ∣ b.align) :
+    fits b u (a + i * V.size u) := by
+  refine ⟨by omega, Nat.mod_eq_zero_of_dvd ?_, aligned⟩
+  exact Nat.dvd_add (Nat.dvd_of_mod_eq_zero base)
+    (Nat.dvd_trans (V.align_dvd_size u) (Nat.dvd_mul_left _ i))
+
+/-- A read is one machine step on precisely the destination bytes.
+    Padding of the destination is allowed. -/
+theorem view_read_step (src : Writer V t A) (dst : Reader V u B)
+    {m : Mem V} {b : Block V} {a : Loc} {n k : Nat} {xs : Nat → A} {y : B}
+    (live : m.live a.addr.blk = some b) (run : ValueRun src.toReader b a n xs)
+    (inside : k + V.size u ≤ n * V.size t) (fit : fits b u (a.addr.off + k))
+    (read : dst.read (((runBytes src.toReader n xs).drop k).take (V.size u)) = some y) :
+    ∃ bs, Raw.Step m.raw (.read ⟨a.addr.blk, a.addr.off + k⟩ (V.size u) (V.align u))
+      (.bytes bs) m.raw ∧ V.decode u bs dst.g = some (dst.repr y) := by
+  exact ⟨_, .read _ _ _ _ _ (Mem.raw_live live) fit, view_element src dst run inside read⟩
+
+theorem Block.read_poke (b : Block V) (off : Nat) (bs : List AByte) :
+    (b.poke off bs).read off bs.length = bs := by
+  apply List.ext_getElem (by rw [Block.read_length])
+  intro i _ hi
+  rw [Block.read_get, Block.poke_inside _ _ _ _ hi]
+
+/-- A write through a view followed by a read sees the new value. The
+    original typed run still exists, including its exact type records.
+    No other byte, even in a partly overwritten source element, changes. -/
+theorem view_write_step (src : Writer V t A) (dst : Writer V u B) (any : src.toReader.Any)
+    {m : Mem V} {b : Block V} {a : Loc} {n k : Nat} {xs : Nat → A} (y : B)
+    (live : m.live a.addr.blk = some b) (run : ValueRun src.toReader b a n xs)
+    (inside : k + V.size u ≤ n * V.size t) (fit : fits b u (a.addr.off + k)) :
+    let off := a.addr.off + k
+    let bs := V.encode (dst.repr y)
+    let after := b.poke off bs
+    Raw.Step m.raw (.write ⟨a.addr.blk, off⟩ bs (V.align u)) .unit
+      (m.set a.addr.blk after).raw ∧
+    after.recs = b.recs ∧ after.tag = b.tag ∧
+    (∀ j, j < off ∨ off + V.size u ≤ j → after.bytes j = b.bytes j) ∧
+    ∃ ys, ValueRun src.toReader after a n ys ∧
+      dst.read (((runBytes src.toReader n ys).drop k).take (V.size u)) = some y := by
+  have width := V.encode_len _ _ (dst.typed y)
+  obtain ⟨ys, hr, hb⟩ := write_part (k := k) src any run (dst.data y)
+  refine ⟨?_, rfl, rfl, ?_, ys, hr, ?_⟩
+  · rw [Mem.raw_set]
+    exact .write _ _ _ _ _ (Mem.raw_live live) ⟨by rw [width]; exact fit.1, fit.2⟩
+  · intro j hj
+    exact Block.poke_outside _ _ _ _ (by rw [width]; exact hj)
+  · rw [hb, ← Block.read_part _ _ _ _ _ inside]
+    have back := Block.read_poke b (a.addr.off + k) (V.encode (dst.repr y))
+    rw [width] at back
+    rw [back]
+    exact dst.toReader.inverse y
+
 /-- When the loan of one value ends, its parts add up to one write of the
     whole value: the memory is the one that a store of the new value gives.
     So `Machine/Reinterpret.lean`'s `writeback` accounts for all of them, and
