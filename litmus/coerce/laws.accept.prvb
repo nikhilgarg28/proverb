@@ -1,6 +1,5 @@
 //~ question: Can a generic client use the matching laws without seeing the fields?
 //~ spec: coerce.match
-//~ rfc: 0111
 
 use foundation::logical::{len, snapshots};
 use foundation::mem::{

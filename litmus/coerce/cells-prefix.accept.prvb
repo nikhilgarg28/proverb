@@ -1,6 +1,5 @@
 //~ question: Can I change the type of the first cells without giving up the rest?
 //~ spec: coerce.inner, heap.grants
-//~ rfc: 0111
 
 use foundation::logical::{Nat, get, len, take};
 use foundation::mem::{FULL, Loc, coerces};
