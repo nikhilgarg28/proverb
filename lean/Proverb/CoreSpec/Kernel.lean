@@ -6039,6 +6039,13 @@ def Program.check (P : Program) : Chk Unit := do
   unless P.scalarAlign.valid P.usize do
     throw { rule := "core.syntax.decls", detail := "unsupported scalar alignment" }
   -- A lookup must have one answer, independent of serialization order.
+  -- A named type selects one declaration in D (core.ctx), including
+  -- when the enum and union lookup functions are used separately.
+  let mut dataNames : Std.HashSet String := {}
+  for name in P.structs.map (·.name) ++ P.enums.map (·.name) do
+    if dataNames.contains name then
+      throw { decl := name, rule := "core.syntax.decls", detail := "duplicate type declaration" }
+    dataNames := dataNames.insert name
   let mut seen : Std.HashSet String := {}
   for (name, _) in P.sigs do
     if seen.contains name then

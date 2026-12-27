@@ -261,6 +261,21 @@ private def wrapperChecks (env : Lean.Environment) : Bool :=
   let s := intTy 32 false
   test s s && !test (c "Nat") s && !test s (c "Nat")
 
+-- The same type name must not select two entries in D, including
+-- an enum through one lookup and a union through another.
+private def dataNamesOk (base : Program) : Bool :=
+  let kinds : List (String → Program → Program) := [
+    fun n p => { p with structs := {name := n, fields := [], plain := true} :: p.structs },
+    fun n p => { p with enums := {name := n, variants := [("Some", [.bool])]} :: p.enums },
+    fun n p => { p with enums := {name := n, variants := [("Other", [.char])], union := true} :: p.enums }]
+  kinds.all fun first => kinds.all fun second =>
+    let p := first "Item" base
+    ((second "OtherModule::Item" p).check matches .ok _) &&
+    match (second "Item" p).check with
+    | .error e => e.rule == "core.syntax.decls" && e.decl == "Item" &&
+        e.detail == "duplicate type declaration"
+    | .ok _ => false
+
 /-- Whether `P` is refused, however it is compiled, since it has a run-time
 type that is declared with a number that is no alignment. -/
 def misaligned (P : Program) : Bool :=
@@ -320,6 +335,9 @@ def main : IO UInt32 := do
   unless (growing.check matches .ok _) &&
       (match Erase.link growing with | .ok _ => false | .error e => e.message == stopped) do
     IO.println "FAIL erasure of a struct that holds itself at larger arguments"
+    bad := bad + 1
+  unless dataNamesOk { env } do
+    IO.println "FAIL data type declaration names"
     bad := bad + 1
   unless wrapperChecks env do
     IO.println "FAIL generic implementation snapshot bindings"
