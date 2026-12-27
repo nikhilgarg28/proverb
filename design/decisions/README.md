@@ -61,6 +61,7 @@ when it is out of date.
 | [Atomics have all orders from the start, and one that is too weak is a compile error](atomics-have-all-orders.md) | 2026-12-25 07:41Z | `mach.atomic`, `mach.atomic.step` (proposed) | — |
 | [A labeled block gives a value, beside the proofs of its `gives`](blocks-give-values.md) | 2026-12-25 04:24Z | `ops.block.label` (proposed) | — |
 | [`trait Corp` has no law that the books hold with a stake missing, and the Heap's books account for all of its live memory](books-account-for-every-claim.md) | 2026-12-24 00:47Z | `corp.trait`, `mach.model`, `env.birth` | — |
+| [Allow borrow-only trait arguments and keep by-value generics sized](borrow-only-trait-arguments.md) | 2026-12-27 | `types.param.type`, `types.static`, `types.slice` | — |
 | [Decision 9: borrowed bindings use place syntax; `*` only for dereference](borrowed-bindings-use-place-syntax.md) | 2026-12-15 | ch31 | D93 |
 | [A trait that leaves borrowed permissions to its implementations, `Allocator` included, states them as `Needs` and `NeedsMut`, not as a list with modes, and `Drop` adds `Gives`](borrowed-permissions-are-stated-in-two-types.md) | 2026-12-10 09:10Z | `gen.trait.perm.modes`, `mem.alloc.needs`, `values.drop.contract` (proposed) | — |
 | [Require bounds for Index observations and separate independent cells from general IndexMut](bounded-index-observation.md) | 2026-12-21 | `ops.index`, std | — |
