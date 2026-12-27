@@ -6231,6 +6231,16 @@ fn mem_op_ok(
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
+        (M::Transmute, [u], [(Mode::Shr, Ty::Slice { elem })]) => {
+            matches!(
+                **elem,
+                Ty::Int {
+                    width: 8,
+                    signed: false,
+                    size: false
+                }
+            ) && matches!(&sig.ret,FnResult::Owned{ty} if is_param(ty,u))
+        }
         (M::Transmute, [t, u], [(Mode::Val | Mode::Shr, p)]) => {
             is_param(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if is_param(ty,u))
         }

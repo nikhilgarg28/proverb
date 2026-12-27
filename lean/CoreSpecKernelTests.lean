@@ -135,7 +135,12 @@ private def memShapeChecks : Bool := Id.run do
       return false
   if memOpOk .freshEmpty (MemRunLitmus.memSig .freshEmpty) phantom then return false
   let read := MemRunLitmus.memSig .transmute
-  if !memOpOk .transmute read phantom ||
+  let slice := {read with
+    typeParams := [{name := "U"}]
+    params := [("x", .shr, .slice (.int 8 false false))]}
+  if !memOpOk .transmute slice phantom ||
+      memOpOk .transmute {slice with params := [("x", .shr, .slice (.int 16 false false))]} phantom ||
+      !memOpOk .transmute read phantom ||
       memOpOk .transmute {read with ret := .owned (.param "T")} phantom ||
       !memOpOk .transmute {read with params := [("x", .val, .param "T")]} phantom ||
       memOpOk .transmute {read with params := [("x", .mut, .param "T")]} phantom then return false

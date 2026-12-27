@@ -845,7 +845,10 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"
     pure ⟨blk, off⟩
   if op == .transmute then
-    let [_, U] := types | stuck "transmute without a target type"
+    let (T, U) ← match types with
+      | [U] => pure ((.slice (.int 8 false false) : Kernel.Ty), U)
+      | [A, U] => pure (A, U)
+      | _ => stuck "transmute without a target type"
     let [src] := args | stuck "transmute without a source"
     -- A slice's cells are the elements themselves, not its descriptor.
     if let (.slice t, .at l _ (some n)) := (T, src) then

@@ -864,3 +864,9 @@ Planned at the owner's request, after RFC 0111 was accepted.
   admission. The four focused tests passed, including JSON and printer
   agreement on the corpus and the prelude numbering check. The
   before and after measurements are pending.
+- A byte reader can now declare the source of the memory operation
+  as `&[u8]` and quantify only over the result. The Lean signature
+  test accepts it and rejects `&[u16]`. The interpreter probe passed
+  in both byte orders. A Proverb caller read a u32 at byte offset 1
+  on all three backends in dev and release. A separate round trip
+  through the consuming operation preserved the NaN payload on all six.

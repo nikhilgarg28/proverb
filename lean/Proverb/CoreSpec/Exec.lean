@@ -432,6 +432,8 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .staticUnmark, [T], [(.shr, s), (.val, f)] =>
     (staticMut s).any (isParam T) && phantom f && unit sig.ret
   | .freshEmpty, [], [] => match sig.ret with | .owned data => block data | _ => false
+  | .transmute, [U], [(.shr, .slice (.int 8 false false))] =>
+    match sig.ret with | .owned r => isParam U r | _ => false
   | .transmute, [T, U], [(.val, p)] | .transmute, [T, U], [(.shr, p)] =>
     isParam T p && (match sig.ret with | .owned r => isParam U r | _ => false)
   | .ptrCast, [T, U], [(.val, p)] =>

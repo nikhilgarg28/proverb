@@ -2744,7 +2744,11 @@ def byteAddress (p : IPlace) : LM IOperand := do
 own layout witness. No typed load is performed at the source address.
 An empty slice need not have even a first element. -/
 def transmute (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option IOperand) : LM IValue := do
-  let ([a, b], [src]) := (types, as) | throwE (unsupported "invalid transmute")
+  let [src] := as | throwE (unsupported "invalid transmute input")
+  let (a, b) ← match types with
+    | [b] => pure ((.slice (.int 8 false false) : Kernel.Ty), b)
+    | [a, b] => pure (a, b)
+    | _ => throwE (unsupported "invalid transmute")
   let (bytes, _) ← liftM (witness P b)
   let (dst, result) ← match dest with
     | some d => pure (d, IValue.use .unit)

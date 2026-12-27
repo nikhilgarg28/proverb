@@ -977,8 +977,20 @@ impl Fx<'_, '_> {
         args: &[CArg],
         dest: Option<Operand>,
     ) -> Result<Value> {
-        let ([a, b], [src]) = (types, args) else {
-            return Err(unsupported("invalid transmute"));
+        let slice;
+        let (a, b, src) = match (types, args) {
+            ([a, b], [src]) => (a, b, src),
+            ([b], [src @ CArg::Shr { .. }]) => {
+                slice = Ty::Slice {
+                    elem: Box::new(Ty::Int {
+                        width: 8,
+                        signed: false,
+                        size: false,
+                    }),
+                };
+                (&slice, b, src)
+            }
+            _ => return Err(unsupported("invalid transmute")),
         };
         let (bytes, _) = self.witness(b)?;
         let (dst, result) = if let Some(d) = dest {
