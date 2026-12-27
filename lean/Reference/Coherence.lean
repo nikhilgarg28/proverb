@@ -36,10 +36,42 @@ def structuralSource (w : World) (t : Ty) : Option Ty := do
   guard (!replacedModel w a && !hasClass w data.file data.node "Logical")
   return a
 
+/-- Applicability may inspect a constant argument at a use. Coherence
+compares the declaration patterns after erasing constant and logical slots. -/
+-- spec: gen.impl.coherence gen.impl.const
+inductive HeadUse | applicability | coherence
+
+-- spec: gen.impl.coherence gen.impl.const
+def HeadUse.keeps : HeadUse → GKind → Bool
+  | _, .type => true
+  | _, .logical => false
+  | .applicability, .const | .applicability, .other => true
+  | .coherence, .const | .coherence, .other => false
+
+/-- Arity is checked even for erased positions. Erased values are never
+passed to the reader. All ordinary arguments keep their original order. -/
+-- spec: gen.impl.coherence gen.impl.const
+def headArguments {α : Type} (use : HeadUse) (read : α → Option Pattern) :
+    List GKind → List α → Option (List Pattern)
+  | [], [] => some []
+  | g :: gs, a :: as =>
+    if use.keeps g then do
+      return (← read a) :: (← headArguments use read gs as)
+    else headArguments use read gs as
+  | _, _ => none
+
+-- spec: gen.impl.coherence gen.impl.const
+def arrayHead (use : HeadUse) (element : Option Pattern) (count : Unit → Option Pattern) : Option Pattern := do
+  let t ← element
+  match use with
+  | .coherence => return .node "array" [t]
+  | .applicability => return .node "array" [t, ← count ()]
+
 /-- The constructor at the head of a type, with the patterns of its
 arguments. None for a type that may be equal to one with another head, as a
 projection may. -/
-partial def headPattern (w : World) : Ty → Option Pattern
+-- spec: gen.impl.coherence gen.impl.const
+partial def headPatternFor (w : World) (use : HeadUse) : Ty → Option Pattern
   | .param n => some (.variable n)
   | .int n => some (.node n [])
   | .float n => some (.node s!"f{n}" [])
@@ -50,34 +82,32 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .char => some (.node "char" [])
   | .str => some (.node "str" [])
   | .never => some (.node "!" [])
-  | .tuple ts => do return .node "tuple" (← ts.mapM (headPattern w))
-  | .array t n => do return .node "array" [← headPattern w t, ← headPattern w n]
+  | .tuple ts => do return .node "tuple" (← ts.mapM (headPatternFor w use))
+  | .array t n => arrayHead use (headPatternFor w use t) (fun _ => headPatternFor w use n)
   | .number n => some (.node s!"number:{n}" [])
-  | .slice t => do return .node "slice" [← headPattern w t]
-  | .ptr t => do return .node "Ptr" [← headPattern w t]
+  | .slice t => do return .node "slice" [← headPatternFor w use t]
+  | .ptr t => do return .node "Ptr" [← headPatternFor w use t]
   -- one implementation for `fn(&P)` and one for `fn() needs(&P)` would be
   -- for one type of the core, whose pointers have the entries as their last
   -- parameters and results
   | .fnPtr ps r ext => do
-    let inputs ← (ps.filter (fun | .entry _ true => false | _ => true)).mapM (headPattern w)
-    let results ← (ps.filter (fun | .entry _ true => true | _ => false)).mapM (headPattern w)
-    let r ← headPattern w r
+    let inputs ← (ps.filter (fun | .entry _ true => false | _ => true)).mapM (headPatternFor w use)
+    let results ← (ps.filter (fun | .entry _ true => true | _ => false)).mapM (headPatternFor w use)
+    let r ← headPatternFor w use r
     let r := if results.isEmpty then r else .node "tuple" (r :: results)
     return .node s!"fn:{ext}" (inputs ++ [r])
-  | .lent t m => do return .node s!"lent:{m}" [← headPattern w t]
-  | .entry t _ => headPattern w t
-  | .snap t => do return .node "Snap" [← headPattern w t]
+  | .lent t m => do return .node s!"lent:{m}" [← headPatternFor w use t]
+  | .entry t _ => headPatternFor w use t
+  | .snap t => do return .node "Snap" [← headPatternFor w use t]
   | .adt k args => do
     let adt ← w.adts[k]?
-    if args.length != adt.generics.size then none else do
-      let mut out := []
-      for (g,t) in adt.generics.toList.zip args do
-        if g.kind == .logical then continue
-        out := out ++ [← headPattern w t]
-      return .node k out
+    return .node k (← headArguments use (headPatternFor w use) (adt.generics.toList.map (·.kind)) args)
   | .proof => some (.node "@" [])
-  | .arrow a b => do return .node "arrow" [← headPattern w a, ← headPattern w b]
-  | t => do return .node "structural-model" [← headPattern w (← structuralSource w t)]
+  | .arrow a b => do return .node "arrow" [← headPatternFor w use a, ← headPatternFor w use b]
+  | t => do return .node "structural-model" [← headPatternFor w use (← structuralSource w t)]
+
+-- spec: gen.impl.coherence
+def headPattern (w : World) := headPatternFor w .applicability
 
 partial def rigidReceiver : Pattern → Pattern
   | .variable n => .node s!"abstract:{n}" []
@@ -111,6 +141,14 @@ structure ImplHead where
   parts : List Pattern
   deriving Inhabited
 
+/-- Read one implementation's receiver and the ordinary trait arguments.
+The same extraction is used for every recognized implementation in the world. -/
+-- spec: gen.impl.coherence gen.impl.const
+def declarationPatterns {α : Type} (read : α → Option Pattern) (receiver : α)
+    (kinds : List GKind) (args : List α) : Option (List Pattern) := do
+  let parts ← headArguments .coherence read kinds args
+  return (← read receiver) :: parts
+
 /-- Return known structural heads and explicitly unsupported declarations.
 Bounds and associated outputs deliberately never enter the patterns. -/
 def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id.run do
@@ -133,14 +171,8 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
       let sc : TyScope := { file := fi, generics := genericsOf w fi n, selfTy := none }
       let parameters := genericsOf w declFile declNode
       let args := argNodes f (segments f tys[0]!).2
-      let found : Option (List Pattern) := do
-        if args.size != parameters.size then none else do
-          let mut parts := [← headPattern w (readTy w sc tys[1]!)]
-          for (g,a) in parameters.toList.zip args.toList do
-            if g.kind == .logical then continue
-            if g.kind matches .const | .other then return ← none
-            parts := parts ++ [← headPattern w (readTy w sc a)]
-          return parts
+      let read := fun a => headPatternFor w .coherence (readTy w sc a)
+      let found := declarationPatterns read tys[1]! (parameters.toList.map (·.kind)) args.toList
       match found with
       | none => skipped := skipped.push (fi,n)
       | some parts => heads := heads.push {file := fi, node := n, traitId := key, parts}

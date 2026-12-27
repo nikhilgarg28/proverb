@@ -207,6 +207,12 @@ pairs with common instances. The proof covers every extracted source head. The n
 accepts exactly when every declaration has a structural head and no earlier
 head of the same trait has a common instance. Its first-overlap diagnostic
 names the earliest conflicting declaration.
+[SourceHead](SourceHead.lean) checks how a declaration's trait parameters
+control extraction. Constant and logical arguments occupy slots but cannot
+choose an implementation. An array's count and nominal const arguments
+are likewise erased for overlap. Application still inspects constant
+arguments. The separate declaration-site rule that each constant must be
+an impl parameter appearing once remains open.
 [CoreOverlap](CoreOverlap.lean) follows the separate Core algorithm through
 the receiver and all ordinary arguments, with the substitution from each
 step passed to the next. For a nominal head, its name and arguments enter

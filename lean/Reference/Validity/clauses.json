@@ -1516,6 +1516,31 @@
           "HeadUnification.first_clash",
           "HeadUnification.query_registry"
         ]
+      },
+      {
+        "quote": "Implementations of one trait may not have overlapping receiver and ordinary trait-argument patterns, ignoring logical indices.",
+        "scope": "Once the trait parameter kinds and syntax arguments are known, the actual frontend declaration extractor consumes exactly one argument per parameter and reads only ordinary type arguments. Its receiver and all ordinary arguments must produce structural patterns in order. Arbitrarily changing const or logical arguments cannot affect the answer. In coherence an array's length cannot select its head; ordinary applicability still reads the length.",
+        "proofs": [
+          "SourceHead.arguments",
+          "SourceHead.declaration",
+          "SourceHead.ignored",
+          "SourceHead.array"
+        ]
+      }
+    ]
+  },
+  "gen.impl.const": {
+    "open": "Ground the separate declaration-site admissibility check that each const argument in every form of implementation head names its own const parameter exactly once, including arrays, nested nominal types and trait arguments. Relate all legal heads and the independent Core checker to constant erasure.",
+    "parts": [
+      {
+        "quote": "it ignores const arguments, as it ignores logical ones.",
+        "scope": "All parameter positions of the actual trait-argument extractor count for arity. Only ordinary types are read. Renaming, replacing or failing to read an erased value cannot change its result. The array head omits the length when checking coherence. These claims concern overlap and do not validate a head's const uses at its declaration.",
+        "proofs": [
+          "SourceHead.arguments",
+          "SourceHead.declaration",
+          "SourceHead.ignored",
+          "SourceHead.array"
+        ]
       }
     ]
   },

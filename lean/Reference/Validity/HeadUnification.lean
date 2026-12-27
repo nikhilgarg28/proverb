@@ -356,14 +356,20 @@ theorem register (previous : List RegisteredHead) (impls : List Proverb.ImplDecl
       cases hit : previous.find? (fun old => old.1 == d.application.name && overlap old.2.2 h) with
       | none =>
         have apart := (clear previous d.application.name h).mp hit
-        simp [checkRegistry, Registry, structural, hit, apart, ih]
+        simp [checkRegistry, Registry, structural, hit, ih]
+        intro _ a b ps mem eq
+        exact apart (a,b,ps) mem eq
       | some old =>
         have conflict : ¬ (∀ entry ∈ previous, entry.1 = d.application.name → ¬ Common entry.2.2 h) := by
           intro apart
           have miss := (clear previous d.application.name h).mpr apart
           rw [hit] at miss
           contradiction
-        simp [checkRegistry, Registry, structural, hit, conflict]
+        simp [checkRegistry, Registry, structural, hit]
+        intro all _
+        apply conflict
+        rintro ⟨a,b,ps⟩ mem eq
+        exact all a b ps mem eq
 
 /-- The first earlier conflicting declaration is named, even if an
 arbitrary suffix contains more conflicts. -/

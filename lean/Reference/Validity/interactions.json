@@ -733,7 +733,8 @@
     "rules": [
       "gen.impl.no-specialization",
       "gen.impl.coherence",
-      "core.check.trait"
+      "core.check.trait",
+      "gen.impl.const"
     ],
     "open": "Connect the exact structural decision to all legal source heads, the independent Core unifier, and concrete evidence selection.",
     "evidence": [
@@ -809,6 +810,14 @@
           "gen.impl.no-specialization"
         ],
         "scope": "Every successful source generic query receives a program whose complete reachable registry satisfies structural head admission and pairwise disjointness. Other component checks can still reject an otherwise coherent registry."
+      },
+      {
+        "proof": "SourceHead.ignored",
+        "rules": [
+          "gen.impl.const",
+          "gen.impl.coherence"
+        ],
+        "scope": "For a whole list of trait parameters, replacing every const and logical input at once preserves the result of source coherence extraction, even if their ordinary reader would fail. Ordinary slots and arity are retained."
       }
     ]
   }
