@@ -50,6 +50,7 @@ private def aliases : Std.HashMap Name String :=
    (`Proverb.CoreSpec.NatLemmas.natMod, "Nat.mod"), (`Proverb.CoreSpec.NatLemmas.natDiv, "Nat.div"),
    (`Nat.mod, "Nat.mod"), (`Nat.div, "Nat.div"),
    (`Bool.not, "Bool.not"), (`Bool.and, "Bool.and"), (`Bool.or, "Bool.or"), (`Bool.xor, "Bool.xor"),
+   (`Proverb.CoreSpec.NatLemmas.toBits, "Int.toBits"),
    (`Proverb.CoreSpec.NatLemmas.ofBits, "Int.ofBits"), (`Proverb.CoreSpec.NatLemmas.pow2', "pow2"),
    (`Proverb.CoreSpec.NatLemmas.bitwiseGo, "Nat.bitwiseGo"), (`Proverb.CoreSpec.NatLemmas.natLand, "Nat.land"),
    (`Proverb.CoreSpec.NatLemmas.natLor, "Nat.lor"), (`Proverb.CoreSpec.NatLemmas.natXor, "Nat.xor"),

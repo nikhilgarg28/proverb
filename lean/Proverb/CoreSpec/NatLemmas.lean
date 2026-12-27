@@ -909,6 +909,67 @@ theorem lt_of_le_pred' (n h : Nat) (h1 : Nat.le 1 h) (k : Nat.le n (Nat.pred h))
   | zero => exact False.elim (not_succ_le_zero' 0 h1)
   | succ j => exact succ_le_succ' _ _ k
 
+/-- The prelude's Int.toBits. For a negative input the number after
+the sign is the complement of its unsigned representation. -/
+noncomputable def toBits (m : Nat) (x : Int) : Nat :=
+  Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => Nat.sub (Nat.pred m) n) x
+
+/-- In the negative half of the range, complementing the stored
+value recovers the argument of negSucc. -/
+theorem signed_negative (h n : Nat) (pos : Nat.le 1 h) (fits : Nat.le n (Nat.pred h)) :
+    And (Nat.le (Nat.succ (toBits (Nat.add h h) (Int.negSucc n))) (Nat.add h h))
+        (ofBits h (toBits (Nat.add h h) (Int.negSucc n)) = Int.negSucc n) := by
+  have whole := le_add h h
+  let top := Nat.pred (Nat.add h h)
+  let r := Nat.sub top n
+  have inTop : Nat.le n top := le_trans _ _ _ fits (pred_le_pred' _ _ whole)
+  have dec : Nat.sub top r = n := by
+    have e : Nat.add r n = top := sub_add_cancel' _ _ inTop
+    exact Eq.trans (congrArg' Nat Nat (fun a => Nat.sub a r) _ _ (Eq.symm e))
+      (add_sub_cancel_left' r n)
+  have halves : Nat.sub top (Nat.pred h) = h := by
+    have e : Nat.add (Nat.pred h) h = top := by
+      unfold top
+      cases h with
+      | zero => rfl
+      | succ k =>
+        show Nat.add k (Nat.succ k) = Nat.add (Nat.succ k) k
+        exact add_comm' _ _
+    rw [← e, add_sub_cancel_left']
+  have above : Nat.le h r := le_trans _ _ _ (le_of_eq' _ _ (Eq.symm halves))
+    (sub_le_sub_left' top _ _ fits)
+  refine And.intro (lt_of_le_pred' r _ (le_trans _ _ _ pos whole) (sub_le top n)) ?_
+  show ofBits h r = Int.negSucc n
+  unfold ofBits
+  cases b : Nat.ble (Nat.succ r) h with
+  | false => exact congrArg' Nat Int Int.negSucc _ _ dec
+  | true =>
+    exact False.elim (not_succ_le_self' r (le_trans _ _ _ (ble_true_le _ _ b) above))
+
+/-- A signed input in range has an unsigned encoding in range, and
+decoding that encoding recovers the signed input. In particular this
+includes the most negative representable value, whose encoding is h. -/
+theorem signed_bytes (h : Nat) (x : Int) (pos : Nat.le 1 h)
+    (lo : intLe (intSub (Int.ofNat 0) (Int.ofNat h)) x) (hi : intLt x (Int.ofNat h)) :
+    And (Nat.le (Nat.succ (toBits (Nat.add h h) x)) (Nat.add h h))
+        (ofBits h (toBits (Nat.add h h) x) = x) := by
+  have low : intLe (Int.negSucc (Nat.pred h)) x := by
+    cases h with
+    | zero => exact False.elim (not_succ_le_zero' 0 pos)
+    | succ k => exact lo
+  have whole := le_add h h
+  cases x with
+  | ofNat n =>
+    have below : Nat.le (Nat.succ n) h := hi
+    refine And.intro (le_trans _ _ _ below whole) ?_
+    show ofBits h n = Int.ofNat n
+    unfold ofBits
+    cases b : Nat.ble (Nat.succ n) h with
+    | true => rfl
+    | false =>
+      exact False.elim (not_succ_le_self' h (le_trans _ _ _ (ble_false_lt _ _ b) below))
+  | negSucc n => exact signed_negative h n pos low
+
 theorem land_fits (k : Nat) (a b : Int) (ha : Nat.le (mag a) (Nat.pred (pow2' k)))
     (hb : Nat.le (mag b) (Nat.pred (pow2' k))) : Nat.le (mag (intLand a b)) (Nat.pred (pow2' k)) := by
   have lt (n : Nat) (h : Nat.le n (Nat.pred (pow2' k))) := lt_of_le_pred' n _ (pow2_pos k) h
@@ -1191,6 +1252,7 @@ theorem bitLength_upper (w : Nat) : ∀ u, Nat.le (Nat.succ u) (pow2' w) →
       exact le_trans _ _ _ (le_of_eq' _ _ e2) k2
 
 #export_definitions exported [
+  "Int.signed_bytes", signed_bytes;
   "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le; "Nat.mod_le", mod_le; "Int.fits_of_bounds", fits_of_bounds; "Int.wrap_fits", wrap_fits;
   "Nat.land_le_left", land_le_left; "Nat.land_le_right", land_le_right;
   "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;

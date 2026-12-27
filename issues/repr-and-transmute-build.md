@@ -877,3 +877,21 @@ Planned at the owner's request, after RFC 0111 was accepted.
   build completed 218 jobs. Rust agreed with all seven array-size
   fixtures, and the prelude, printer and JSON tests passed with the
   new count of 1,488 programs.
+
+### Signed bytes in the checked prelude
+
+- Proved the round trip through two's complement. For a signed
+  integer in range, the unsigned code fits the full width and
+  decoding it recovers the integer. The negative case uses the
+  complement of the stored bits, including at the minimum value.
+- Lean built 218 jobs. The Rust kernel agreed with all six exported
+  cases. The minimum, minus one, zero and maximum pass. A wrong code
+  and an input below the minimum fail. The JSON and printer round
+  trips and prelude numbering test passed with 1,494 programs.
+- [CI on a367ff56](https://github.com/nikhilgarg28/proverb/actions/runs/52124478837)
+  passed the Rust suite, model comparisons, compile-time check, incremental
+  checks and C reproducibility. The remaining failure was the pull request
+  guard against main. Checking c7bade3b locally above the two prerequisite
+  branches and main, with the expectation changes allowed, found zero
+  errors in 288 changed files. The repository check found zero errors and
+  three warnings across 1,191 rules, 2,767 examples and 353 issues.

@@ -4154,8 +4154,27 @@ def classicalSplit (P : KTm) : KTm :=
      side "Bool.false" "Or.inr" "refute", side "Bool.true" "Or.inl" "sound",
      value, refl boolTy value]
 
+/-- Apply the signed-byte theorem to an i8. The result specifies both
+the unsigned code and the integer decoded from that code. -/
+def signedByteCase (label : String) (z : Int) (u : Nat) (expect : String) : Case :=
+  let good := refl boolTy (c "Bool.true")
+  let x := intNum z
+  let proof := apps (c "Int.signed_bytes") [.nat 128, x,
+    apps (c "Nat.ble.sound") [.nat 1, .nat 128, good],
+    apps (c "Int.ble.sound") [intNum (-128), x, good],
+    apps (c "Int.blt.sound") [x, intNum 128, good]]
+  let fact := andProp (natLe (.nat (u + 1)) (.nat 256))
+    (eq (c "Int") (apps (c "Int.ofBits") [.nat 128, .nat u]) x)
+  ⟨s!"signed bytes, {label}", nowSig, factBody fact proof, expect⟩
+
 /-- Arithmetic of the prelude on numerals, which the kernel computes. -/
 def arithCases : List Case := [
+  signedByteCase "minimum" (-128) 128 "ok",
+  signedByteCase "minus one" (-1) 255 "ok",
+  signedByteCase "zero" 0 0 "ok",
+  signedByteCase "maximum" 127 127 "ok",
+  signedByteCase "wrong code" (-1) 254 "core.syntax.terms",
+  signedByteCase "below minimum" (-129) 127 "core.syntax.terms",
   ⟨"a let keeps its value", nowSig, letBody 5, "ok"⟩,
   ⟨"a let's value is not another", nowSig, letBody 6, "core.syntax.terms"⟩,
   ⟨"Int division rounds toward zero", nowSig, factBody (intFact "Int.tdiv" (-7) 3 (-2)).1 (intFact "Int.tdiv" (-7) 3 (-2)).2, "ok"⟩,

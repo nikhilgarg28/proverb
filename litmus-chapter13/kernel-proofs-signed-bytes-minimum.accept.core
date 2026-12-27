@@ -1,0 +1,44 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+enum Opt { None, Some(bool) }
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn main() -> (result: val bool) {
+    let e: @2f168942 := @40edb6f7;
+    return (true)
+}
+
+@2f168942 := And (Nat.le 129 256) (Eq.{1} Int (Int.ofBits 128 128) (Int.negSucc 127))
+@4f8b2b13 := Int.ble.sound (Int.negSucc 127) (Int.negSucc 127) (Eq.refl.{1} Bool Bool.true)
+@0ece543b := Int.blt.sound (Int.negSucc 127) (Int.ofNat 128) (Eq.refl.{1} Bool Bool.true)
+@40edb6f7 := Int.signed_bytes 128 (Int.negSucc 127) (Nat.ble.sound 1 128 (Eq.refl.{1} Bool Bool.true)) @4f8b2b13 @0ece543b
