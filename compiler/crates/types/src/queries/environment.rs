@@ -460,6 +460,12 @@ impl<'p> Environment<'p> {
             self.meets_classes(parameter, t)?;
         }
         for (i, b) in d.bounds.iter().enumerate() {
+            // Model asks nothing of the actual type. Do this only when
+            // checking a prerequisite: it does not make the concrete
+            // model projection into an abstract bound.
+            if self.interface(b.interface)?.universal {
+                continue;
+            }
             let b = m.substitution.application(b);
             self.follow(&b, d.projected.contains(&i))?;
         }
@@ -793,6 +799,7 @@ mod tests {
                 fungible: false,
                 scope: false,
                 typed: false,
+                universal: false,
                 parameters: vec![],
                 indices: vec![Param::At(0)],
                 bounds: vec![],

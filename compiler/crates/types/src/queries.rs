@@ -611,6 +611,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             bounds,
             associated,
             typed: Some(id) == self.sigs.typed_trait,
+            universal: self.sigs.met_by_every(id),
         };
         let mut implementations = vec![];
         // Every candidate is represented, including unused implementations.
