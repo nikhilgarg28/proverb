@@ -106,7 +106,7 @@ pub logic fn sound_part(x: Parts, y: Parts, v: @(sound(merge(x, y)))) -> @(sound
 }
 
 pub logic fn sound_none() -> @(sound(none())) {
-    let out: @(forall |i: Nat| <Part as Charter>::valid(<Part as Charter>::empty())) =
+    let out: @(forall |_i: Nat| <Part as Charter>::valid(<Part as Charter>::empty())) =
         |_i: Nat| <Part as Charter>::valid_empty();
     out
 }

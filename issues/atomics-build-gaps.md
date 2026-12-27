@@ -36,17 +36,12 @@
    a `Mutex`.
 8. **Statics.** `static N: Atomic<u64> = 0;` comes with `static.shared`.
 
-The trusted functions `no_claim`, `end_claim`, `begin`, `finish`, `holding_of`
-and `exchange_beside` are not named in chapter 134. Each has the reason why it
-is right in its declaration: a claim to the empty stake is made or dropped,
-the first write and the last read of a shared place are plain ones, a claim
-can be used with the location worked out, and an exchange may look at a lent
-claim beside it. The chapter should say so.
+The trusted functions `no_claim`, `end_claim`, `exchange_beside` and
+`holding_of` come from RFC 0174. So is the fence for the compiler alone
+that keeps a relaxed read before later stores on x86-64. The first three
+functions are proved in `lean/Proverb/Machine/Corp.lean`, for one thread.
 
-On x86-64 a relaxed read is kept before what follows it by a fence for the
-compiler alone. RFC 0168 describes an empty piece of assembly that takes the
-value. That holds the same order, but it keeps the value in a register, and a
-count then compiles to `lock xadd` in place of `lock inc`.
+Nothing here has run on an ARM CPU. The ARM code was read, not run.
 
 ## Log
 

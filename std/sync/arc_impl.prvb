@@ -477,7 +477,7 @@ fn count_up<x: Parts>(p: Ptr<usize>, h: &Holding<Parts, Counted, x>, free: Parts
     let here: @(steps_at<Counted, usize>(merge(x, z), p.loc())) = _;
     let ok = up_as(p.loc(), x, z, free, zn, k);
     let sends: @(z === none() || Relaxed::releases() === true) = _;
-    let (l, d, old, got, more) # (came, seen) =
+    let (l, _d, old, got, more) # (came, seen) =
         fetch_add(
             p,
             1,

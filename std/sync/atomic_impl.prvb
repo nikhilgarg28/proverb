@@ -350,7 +350,7 @@ fn stop<T: Atom + Copy + Typed, a: Loc>(p: Ptr<T>, c: Claim<Heap, Loc, Shared<T>
             ),
             shared_ends<T>(a),
         );
-    let (d, y, v, h) # (came, seen) =
+    let (_d, y, v, h) # (came, seen) =
         finish<
             T,
             HeapStake,
@@ -493,7 +493,7 @@ fn load_at<T: Atom + Copy + Typed, O: LoadOrder, a: Loc>(
     let here = steps_there<T>(a, p.loc(), shared_cell<T>(a), at, _);
     let q: @(forall |u: Snap<T>| loads<Heap>(p.loc(), shared_cell<T>(a), idle(), T::word(u))) =
         |u: Snap<T>| quiet_load(p.loc(), shared_cell<T>(a), T::word(u));
-    let (x, d, v, more) # (came, seen) =
+    let (x, _d, v, more) # (came, seen) =
         load(
             p,
             order,
@@ -574,7 +574,7 @@ fn swap_at<T: Atom + Copy + Typed, O: StepOrder, a: Loc>(
     ) =
         |u: Snap<T>| quiet_from(p.loc(), shared_cell<T>(a), T::word(u), T::word(snap!(v)));
     let hand = nothing_held();
-    let (l, d, old, got, more) # (came, seen) =
+    let (l, _d, old, got, more) # (came, seen) =
         swap(
             p,
             v,
@@ -801,7 +801,7 @@ fn add_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
     let q =
         quiet_steps(p.loc(), shared_cell<T>(a), |v: Nat| (v + T::number(snap!(n))) % T::modulus());
     let hand = nothing_held();
-    let (l, d, old, got, more) # (came, seen) =
+    let (l, _d, old, got, more) # (came, seen) =
         fetch_add(
             p,
             n,
@@ -845,7 +845,7 @@ fn sub_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
             |v: Nat| atomic::back(v, T::number(snap!(n)), T::modulus()),
         );
     let hand = nothing_held();
-    let (l, d, old, got, more) # (came, seen) =
+    let (l, _d, old, got, more) # (came, seen) =
         fetch_sub(
             p,
             n,
@@ -884,7 +884,7 @@ fn and_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
     let here = steps_there<T>(a, p.loc(), shared_cell<T>(a), at, _);
     let q = quiet_steps(p.loc(), shared_cell<T>(a), |v: Nat| bit_and(v, T::number(snap!(n))));
     let hand = nothing_held();
-    let (l, d, old, got, more) # (came, seen) =
+    let (l, _d, old, got, more) # (came, seen) =
         fetch_and(
             p,
             n,
@@ -923,7 +923,7 @@ fn or_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
     let here = steps_there<T>(a, p.loc(), shared_cell<T>(a), at, _);
     let q = quiet_steps(p.loc(), shared_cell<T>(a), |v: Nat| bit_or(v, T::number(snap!(n))));
     let hand = nothing_held();
-    let (l, d, old, got, more) # (came, seen) =
+    let (l, _d, old, got, more) # (came, seen) =
         fetch_or(
             p,
             n,
@@ -962,7 +962,7 @@ fn xor_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
     let here = steps_there<T>(a, p.loc(), shared_cell<T>(a), at, _);
     let q = quiet_steps(p.loc(), shared_cell<T>(a), |v: Nat| bit_xor(v, T::number(snap!(n))));
     let hand = nothing_held();
-    let (l, d, old, got, more) # (came, seen) =
+    let (l, _d, old, got, more) # (came, seen) =
         fetch_xor(
             p,
             n,
@@ -1002,7 +1002,7 @@ fn min_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
     let q =
         quiet_steps(p.loc(), shared_cell<T>(a), |v: Nat| atomic::lesser<T>(v, T::number(snap!(n))));
     let hand = nothing_held();
-    let (l, d, old, got, more) # (came, seen) =
+    let (l, _d, old, got, more) # (came, seen) =
         fetch_min(
             p,
             n,
@@ -1046,7 +1046,7 @@ fn max_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
             |v: Nat| atomic::greater<T>(v, T::number(snap!(n))),
         );
     let hand = nothing_held();
-    let (l, d, old, got, more) # (came, seen) =
+    let (l, _d, old, got, more) # (came, seen) =
         fetch_max(
             p,
             n,
