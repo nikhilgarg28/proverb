@@ -42,9 +42,7 @@ fn-closure/for-filter-captures-ref.accept.prvb: P0203
 fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order.accept.prvb: P0201 P0201 P0201 P0201 P0201
-fn-contract/default-after-context.accept.prvb: P0200
 fn-contract/inferred-from-a-later-block.reject.prvb: P0201
-fn-contract/inferred-from-a-later-use.accept.prvb: P0201
 fn-contract/let-names-no-operation.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/let-names-too-many.reject.prvb: P0201 P0201
 fn-contract/logical-context-own-candidates.reject.prvb: P0230
@@ -53,10 +51,7 @@ fn-contract/logical-requirements-kept.reject.prvb: P0225
 fn-contract/mutable-primitive-requirements-variant-3.reject.prvb: P0334 P0334
 fn-contract/mutable-primitive-requirements-variant-4.reject.prvb: P0210
 fn-contract/mutable-primitive-requirements-variant-7.accept.prvb: P0334 P0334
-fn-contract/needed-permission-from-context.accept.prvb: P0201
-fn-contract/result-index-from-context.accept.prvb: P0201
 fn-contract/result-index-not-from-scope.reject.prvb: P0201
-fn-contract/result-type-from-context.accept.prvb: P0201 P0201 P0201 P0201
 fn-contract/return-entries-count.reject.prvb: P0201
 fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0224
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
