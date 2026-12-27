@@ -51,18 +51,41 @@ def replace (v : Nat) (replacement : Pattern) :=
 def propagate (v : Nat) (t : Pattern) (eqs : List (Pattern × Pattern)) :=
   eqs.map fun e => (replace v t e.1, replace v t e.2)
 
-/-- First-order unification with an occurs check. Eliminate a variable by
-substitution through the remaining equations, independently of Rust's
-binding environment implementation. No arbitrary query-depth limit. -/
-partial def solve : List (Pattern × Pattern) → Bool
-  | [] => true
-  | (a,b) :: rest =>
-    if a == b then solve rest else
-    match a,b with
-    | .variable v, t | t, .variable v =>
-      !occurs v t && solve (propagate v t rest)
-    | .node x xs, .node y ys =>
-      x == y && xs.length == ys.length && solve (xs.zip ys ++ rest)
+abbrev Equations := List (Pattern × Pattern)
+
+inductive Reduction where
+  | stop (answer : Bool)
+  | simplify (next : Equations)
+  | bindVar (v : Nat) (next : Equations)
+
+-- spec: core.check.trait
+def bindVariable (v : Nat) (t : Pattern) (rest : Equations) : Reduction :=
+  if occurs v t then .stop false else .bindVar v (propagate v t rest)
+
+/-- One first-order unification step. A variable already equal to itself
+discharges the equation. Two constructors compare their names and arities
+before their corresponding arguments become equations. -/
+-- spec: core.check.trait
+def reduce : Equations → Reduction
+  | [] => .stop true
+  | (.variable x, .variable y) :: rest =>
+    if x = y then .simplify rest else bindVariable x (.variable y) rest
+  | (.variable x, t@(.node ..)) :: rest => bindVariable x t rest
+  | (t@(.node ..), .variable x) :: rest => bindVariable x t rest
+  | (.node f xs, .node g ys) :: rest =>
+    if f = g ∧ xs.length = ys.length then .simplify (xs.zip ys ++ rest) else .stop false
+
+/-- The partial fixpoint supplies an unfolding equation in the kernel.
+The validity proof establishes termination on all finite heads. -/
+-- spec: core.check.trait
+def solve? (eqs : Equations) : Option Bool :=
+  match reduce eqs with
+  | .stop answer => some answer
+  | .simplify next | .bindVar _ next => solve? next
+partial_fixpoint
+
+-- spec: core.check.trait
+def solve (eqs : Equations) : Bool := (solve? eqs).getD false
 
 def overlap (left right : List Pattern) : Bool :=
   left.length == right.length &&

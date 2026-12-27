@@ -735,7 +735,7 @@
       "gen.impl.coherence",
       "core.check.trait"
     ],
-    "open": "Relate successful matching of the same application to the common-instance judgment used by source and Core declaration checking. Prove coverage of head extraction and of concrete associated-type resolution.",
+    "open": "Connect the exact structural decision to all legal source heads, the independent Core unifier, and concrete evidence selection.",
     "evidence": [
       {
         "proof": "NoSpecialization.source",
@@ -760,6 +760,14 @@
           "gen.impl.no-specialization"
         ],
         "scope": "Two finite structural heads have a common instance under independent substitutions exactly when they have the same arity and one substitution satisfies the actual equations formed after assigning their variables disjoint names."
+      },
+      {
+        "proof": "HeadUnification.source_reports",
+        "rules": [
+          "gen.impl.no-specialization",
+          "gen.impl.coherence"
+        ],
+        "scope": "On every extracted source head, a diagnostic has a pair of declarations and a common-instance witness in the finite structural algebra. Every such earlier/later pair forces the later declaration's location into the report."
       }
     ]
   }

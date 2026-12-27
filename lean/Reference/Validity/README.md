@@ -199,8 +199,13 @@ both assignments must produce the same receiver and arguments. The
 unifier's even/odd renaming represents exactly that condition. Splitting
 constructor equations and substituting for a variable preserve
 satisfiability. A variable cannot equal a tree containing it below a
-constructor. Agreement of the full recursive solver with that judgment
-and the coverage of source head extraction remain open.
+constructor. [HeadUnification](HeadUnification.lean) proves that every step preserves the
+existence of a solution or gives the final verdict. Substitution removes a
+variable from a finite supply, and each remaining step removes syntax.
+Thus the production solver always terminates and reports precisely the
+pairs with common instances. The proof covers every extracted source head.
+Coverage of extraction and agreement of the independent Core unifier with
+concrete Core evidence remain open.
 
 ## Reading a claim
 

@@ -22,6 +22,7 @@ import Reference.Validity.FieldArguments
 import Reference.Validity.FieldMove
 import Reference.Validity.Formula
 import Reference.Validity.HeadInstance
+import Reference.Validity.HeadUnification
 import Reference.Validity.Index
 import Reference.Validity.Integer
 import Reference.Validity.Literal

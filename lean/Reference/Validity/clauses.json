@@ -718,7 +718,7 @@
       },
       {
         "quote": "Two implementations of one trait whose heads unify, with their parameters renamed apart, are rejected, so at most one applies.",
-        "scope": "Whole-program Core admission requires exactly one overlapping declaration occurrence for each original implementation, including unused ones. The semantic characterization of the overlap predicate and its relationship to concrete evidence remain open. In the finite structural-pattern algebra, variable renaming preserves and reflects common instances. Constructor decomposition and fresh-variable substitution preserve the solutions required by overlap testing. A variable occurring under a constructor cannot equal that finite tree.",
+        "scope": "Whole-program Core admission requires exactly one overlapping declaration occurrence for each original implementation, including unused ones. In the source structural algebra, the complete overlap decision is equivalent to a common finite-tree instance under independent substitutions. The kernel's separate unifier and its relationship to concrete evidence still need the corresponding result for Core types.",
         "proofs": [
           "NoSpecialization.counted",
           "NoSpecialization.admitted",
@@ -738,7 +738,27 @@
           "HeadInstance.eliminate",
           "HeadInstance.occurs_bound",
           "HeadInstance.occurs_bound_args",
-          "HeadInstance.cyclic"
+          "HeadInstance.cyclic",
+          "HeadUnification.swap",
+          "HeadUnification.orient",
+          "HeadUnification.bind_step",
+          "HeadUnification.nodes_iff",
+          "HeadUnification.transition",
+          "HeadUnification.work_append",
+          "HeadUnification.token_occurs",
+          "HeadUnification.token_occurs_args",
+          "HeadUnification.subst_tokens",
+          "HeadUnification.subst_arg_tokens",
+          "HeadUnification.propagated_work",
+          "HeadUnification.zip_work",
+          "HeadUnification.bind_scope",
+          "HeadUnification.scoped_head",
+          "HeadUnification.bind_decreases",
+          "HeadUnification.decreasing",
+          "HeadUnification.decides_scoped",
+          "HeadUnification.decides",
+          "HeadUnification.solved",
+          "HeadUnification.overlap_iff"
         ]
       }
     ]
@@ -1445,23 +1465,25 @@
     ]
   },
   "gen.impl.coherence": {
-    "open": "Prove structural overlap equivalent to existence of a common instance, coverage of source head extraction across the build graph, index erasure, and correctness of bounds, ownership and the remaining admission conditions.",
+    "open": "Discharge coverage of source head extraction across the selected build graph, Core unifier agreement, index erasure, and correctness of bounds, ownership and the remaining admission conditions.",
     "parts": [
       {
         "quote": "The frontend diagnoses overlap across the selected build graph before bodies are checked, and the core checks it independently even without a use.",
-        "scope": "For every source world the report on successfully extracted heads contains exactly the locations with an earlier same-trait head accepted by the structural overlap test. This does not establish that every declaration is extracted.",
+        "scope": "On all extracted source heads, every reported location and only those locations have an earlier head of the same trait with a common structural instance. The real unifier terminates on every equation list. All legal heads must still be connected to extraction, and Core has its own unifier.",
         "proofs": [
-          "NoSpecialization.source"
+          "NoSpecialization.source",
+          "HeadUnification.overlap_iff",
+          "HeadUnification.source_reports"
         ]
       }
     ]
   },
   "gen.impl.no-specialization": {
-    "open": "Characterize when two independently instantiated heads share an application. Connect that judgment to source head extraction, Core overlap and evidence selection, including projected and const-generic heads.",
+    "open": "Relate all legal source declarations to extracted patterns, characterize the independent Core unifier on Core types, and connect both to concrete evidence selection, including projected and const-generic heads.",
     "parts": [
       {
         "quote": "There is no specialization: no implementation overrides another.",
-        "scope": "The generic selector returns exactly the sole matching declaration occurrence and its substitution. Permuting the declarations preserves every successful answer. Two matches anywhere force ambiguity. On extracted source heads and admitted Core declarations the overlap checks run independently of use. Both matching and structural overlap still need to be related to common instances. In the finite structural-pattern algebra, variable renaming preserves and reflects common instances. Constructor decomposition and fresh-variable substitution preserve the solutions required by overlap testing. A variable occurring under a constructor cannot equal that finite tree.",
+        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open.",
         "proofs": [
           "NoSpecialization.singleton",
           "NoSpecialization.selects",
@@ -1473,7 +1495,12 @@
           "HeadInstance.repeated",
           "HeadInstance.renamed",
           "HeadInstance.eliminate",
-          "HeadInstance.cyclic"
+          "HeadInstance.cyclic",
+          "HeadUnification.transition",
+          "HeadUnification.decides",
+          "HeadUnification.solved",
+          "HeadUnification.overlap_iff",
+          "HeadUnification.source_reports"
         ]
       }
     ]
