@@ -232,3 +232,130 @@ fn main() -> u32 {
 "#,
     );
 }
+
+#[test]
+fn a_call_passes_on_the_equations_for_fields_and_groups() {
+    runs::runs(
+        r#"
+use foundation::mem::{coerces, takes, same_parts, Coerce};
+
+#[repr(transparent)]
+struct Word {
+    n: u32,
+}
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn relay<T: ?Discard, U: ?Discard>(a: T) -> (b: U)
+    needs(@(coerces<T, U>()), @(takes<T, U>(snap!(a))))
+    gives(@(same_parts<T, U>(snap!(a), snap!(b))))
+{
+    a.coerce()
+}
+
+fn wrap(x: u32) -> (w: Word) gives(@(w.n === x)) {
+    relay(x)
+}
+
+fn pass<T, U>(xs: &[T]) -> (ys: &[U])
+    needs(@(coerces<T, U>()), @(forall |i: Nat| i < xs.len() ==> takes<T, U>(snap!(xs)[i])))
+    gives(@(xs.len() === ys.len()))
+{
+    xs.coerce_ref()
+}
+
+fn words(xs: &[u32]) -> &[Word] {
+    pass(&xs)
+}
+
+fn fields(a: &[u32]) -> (b: &[Word])
+    gives(
+        @(a.len() === b.len()),
+        @(forall |i: Nat| i < a.len() ==> i < b.len() ==> snap!(a)[i] === snap!(b)[i].n),
+    )
+{
+    a.coerce_ref()
+}
+
+fn checked(a: &[u32]) -> &[NonZero] needs(@(forall |i: Nat| i < a.len() ==> a[i] !== 0)) {
+    a.coerce_ref()
+}
+
+fn cut(xs: &[u32]) -> (ws: &[[u32; 3]])
+    needs(@(xs.len() % 3 === 0))
+    gives(@(xs.len() === ws.len() * 3))
+{
+    xs.coerce_ref()
+}
+
+fn main() -> u32 {
+    let xs = [3u32, 42, 6];
+    let ws = &words(&xs[..]);
+    let gs = &cut(&xs[..]);
+    let fs = &fields(&xs[..]);
+    if ws.len() != 3 {
+        return 1;
+    }
+    if gs.len() != 1 {
+        return 2;
+    }
+    if fs[1].n != gs[0][1] {
+        return 3;
+    }
+    wrap(ws[1].n).n
+}
+"#,
+    );
+}
+
+#[test]
+fn a_quantified_requirement_keeps_the_target_guard() {
+    runs::refused(
+        r#"
+use foundation::mem::{coerces, takes, Coerce};
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn pass<T, U>(xs: &[T]) -> &[U]
+    needs(@(coerces<T, U>()), @(forall |i: Nat| i < xs.len() ==> takes<T, U>(snap!(xs)[i])))
+{
+    xs.coerce_ref()
+}
+
+fn missing(a: &[u32]) -> &[NonZero] {
+    pass(&a)
+}
+
+fn main() {}
+"#,
+        "P0312",
+        "cannot prove the condition",
+    );
+}
+
+#[test]
+fn a_snapshot_does_not_have_the_byte_bound_of_a_loan() {
+    runs::refused(
+        r#"
+use foundation::mem::{coerces, takes};
+
+fn accepts<T: ?Discard, U: ?Discard>(x: &T) needs(@(coerces<T, U>()), @(takes<T, U>(snap!(x)))) {}
+
+fn too_many(x: &[[u32; 3]]) {
+    accepts<[[u32; 3]], [u32]>(&x)
+}
+
+fn main() {}
+"#,
+        "P0312",
+        "cannot prove the condition",
+    );
+}

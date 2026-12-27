@@ -332,6 +332,33 @@ example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 
     .Cons 9 (.Cons 8 (.Cons 7 (.Cons 6 .Nil))) := rfl
 end
 
+/-- Exercise the parts table separately from the runtime and check
+that ordinary snapshots never inherit the bound of a real loan. -/
+private def partsChecks (base : Program) : Bool := Id.run do
+  let word : Ty := .int 32 false false
+  let W : Ty := .named "Metres" [] [] []
+  let decl : StructDecl := { name := "Metres", plain := true, fields := [("n", word)], coerceField := some 0 }
+  let P := {base with structs := [decl]}
+  let sealedP := {P with structs := [{decl with sealed := some "inside"}]}
+  unless MatchParts.compare P none [] word W matches some (.field false .same) do return false
+  if (MatchParts.compare sealedP none [] word W).isSome then return false
+  let row : Ty := .array W (.lit 3)
+  let grid : Ty := .slice row
+  let flat : Ty := .slice word
+  unless MatchParts.compare P none [] grid flat matches some (.group true (.lit 3) (.field true .same)) do
+    return false
+  if (MatchParts.compare P none [] (.array row (.lit 2)) (.array word (.lit 5))).isSome then return false
+  let K := logic P
+  let x : KTm := .var "x"
+  let σ : Inst KTm KTy := {types := [("A", .slice (.array word (.lit 3))), ("B", flat)]}
+  let p := MatchParts.relation P MatchParts.takes (.slice (.array word (.lit 3))) flat [x]
+  let check := fun loan => K.partsEntry false loan none [] σ (.ty p)
+  unless check true == .ty (c "True") && check false != .ty (c "True") && check false != .ty p do return false
+  let q := MatchParts.relation P MatchParts.takes word W [.bound 0]
+  let σ : Inst KTm KTy := {types := [("B", W), ("C", .bool), ("A", word)]}
+  let dom := image P word
+  return K.partsEntry false false none [] σ (.ty (.pi dom q)) == .ty (.pi dom (c "True"))
+
 def main : IO UInt32 := do
   let env ← Proverb.ProofKernel.initial
   let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
@@ -339,6 +366,9 @@ def main : IO UInt32 := do
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  unless partsChecks base do
+    IO.println "FAIL parts comparison or slice bound"
+    bad := bad + 1
   unless systemChecks 32 && systemChecks 64 &&
       sourceSystemChecks {base with pointerWidth? := some 32} && sourceSystemChecks {base with pointerWidth? := some 64} do
     IO.println "FAIL fallible System allocation or retirement"

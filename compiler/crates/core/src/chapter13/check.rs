@@ -2287,27 +2287,30 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 LArg::Term { t } => {
                     let want = k.subst(self.st, &inst, &q.ty);
                     let mut mismatch = None;
-                    let want = if matches!(
+                    use super::coerce::rules::{Call, Position, entry};
+                    let position = if matches!(
                         fs.intrinsic,
                         Some(super::Intrinsic::Mem {
-                            op: super::MemOp::CoerceRef
-                                | super::MemOp::CoerceMut
-                                | super::MemOp::Coerce
+                            op: super::MemOp::CoerceRef | super::MemOp::CoerceMut
                         })
                     ) {
-                        super::coerce::rules::entry(
-                            k,
-                            self.st,
-                            self.module.as_deref(),
-                            &s.logic,
-                            &inst,
-                            &want,
-                            &mut mismatch,
-                        )
-                        .unwrap_or(want)
+                        Position::Loan
                     } else {
-                        want
+                        Position::Need
                     };
+                    let want = entry(
+                        k,
+                        self.st,
+                        self.module.as_deref(),
+                        &s.logic,
+                        Call {
+                            inst: &inst,
+                            position,
+                        },
+                        &want,
+                        &mut mismatch,
+                    )
+                    .unwrap_or(want);
                     let t = self.term_here(&s, t, &want).map_err(|mut err| {
                         if err.why.is_none()
                             && let Some(note) = mismatch
@@ -2352,23 +2355,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         for (x, (w, a)) in xs.iter().zip(gs) {
             need!(!s.has_name(x), Rule::CheckCall, "the name {x} is not fresh");
             let a = k.subst(self.st, &inst, a);
-            let a = if let LogicalTy::Ty { r#type } = a
-                && let View::App { f, .. } = self.st.tm_view(r#type)
-                && mk::as_const(self.st, f) == Some("foundation::mem::same_parts")
-            {
-                super::coerce::rules::entry(
-                    k,
-                    self.st,
-                    self.module.as_deref(),
-                    &s.logic,
-                    &inst,
-                    &a,
-                    &mut None,
-                )
-                .unwrap_or(a)
-            } else {
-                a
-            };
+            use super::coerce::rules::{Call, Position, entry};
+            let a = entry(
+                k,
+                self.st,
+                self.module.as_deref(),
+                &s.logic,
+                Call {
+                    inst: &inst,
+                    position: Position::Result,
+                },
+                &a,
+                &mut None,
+            )
+            .unwrap_or(a);
             s.logic.push((x.clone(), a));
             inst = inst.bind(w, var(self.st, x));
         }

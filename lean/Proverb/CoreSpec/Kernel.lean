@@ -5015,29 +5015,102 @@ def construct (K : Logic KTm KTy) (P : Program) (T : Ty) (d : StructDecl)
       values := values ++ [(f, K.tuple t [])]
   return (if d.proofs.isEmpty then some (K.struct T values) else none, goals)
 
-def conditions (K : Logic KTm KTy) (P : Program) (m : Option String) (kind : String) :
+/-- The expression of a relation at smaller types, with the same
+implicit arguments the elaborator supplies. -/
+def relation (P : Program) (name : String) (A B : Ty) (values : List KTm) : KTm :=
+  let args := typeModelTerms P (image P) [("A", A), ("B", B)] []
+  apps (c name) (args.map Prod.snd ++ values)
+
+def all : List KTm → KTm
+  | [] => c "True"
+  | [p] => p
+  | p :: ps => andProp p (all ps)
+
+/-- Bind an index and a proof of its bound. The body is already
+under the two binders, with the proof at index zero. -/
+def eachIndex (n body : KTm) : KTm :=
+  .pi (c "Nat") (.pi (natLt (.bound 0) (n.lift 1 0)) body)
+
+def eachGoal (n : KTm) (ps : List KTm) : List KTm :=
+  if ps.isEmpty then [] else [eachIndex n (all ps)]
+
+def element (K : Logic KTm KTy) (A : Ty) (x : KTm) : KTm :=
+  K.elem A (x.lift 2 0) (.bound 1) (.bound 0)
+
+/-- Facts at a result keep the original opaque proposition as well.
+For two sequences, bind both bounds so that each index proof checks
+without reference to a term of a different type. -/
+def corresponding (K : Logic KTm KTy) (P : Program) (m : Option String) :
+    Row → Ty → Ty → KTm → KTm → Option KTm
+  | .same, A, _, x, y => some (eq (image P A) x y)
+  | .byId, A, B, x, y =>
+    if image P A == image P B then some (eq (image P A) x y)
+    else some (relation P sameParts A B [x, y])
+  | .given, A, B, x, y => some (relation P sameParts A B [x, y])
+  | .field true r, A, B, x, y => do
+    let (_, f, T) ← field P m A
+    corresponding K P m r T B (K.part x (.field f)) y
+  | .field false r, A, B, x, y => do
+    let (_, f, U) ← field P m B
+    corresponding K P m r A U x (K.part y (.field f))
+  | .each r, A, B, x, y => do
+    let (T, n) ← K.elems A x
+    let (U, k) ← K.elems B y
+    let left := element K A x
+    let right := K.elem B (y.lift 3 0) (.bound 2) (.bound 0)
+    let parts ← corresponding K P m r T U (left.lift 1 0) right
+    let atIndex := eachIndex n (.pi (natLt (.bound 1) (k.lift 2 0)) parts)
+    return andProp (eq (c "Nat") k n) atIndex
+  | .group join _ r, A, B, x, y => do
+    let (G, F, grid, flat) := if join then (A, B, x, y) else (B, A, y, x)
+    let (R, rows) ← K.elems G grid
+    let row := element K G grid
+    let (T, width) ← K.elems R row
+    let (U, count) ← K.elems F flat
+    let total := apps (c "Nat.mul") [rows, width]
+    let off := apps (c "Nat.mul") [.bound 3, width.lift 4 0]
+    let idx := apps (c "Nat.add") [off, .bound 1]
+    let a := (element K R row).lift 1 0
+    let b := K.elem F (flat.lift 5 0) (idx.lift 1 0) (.bound 0)
+    let (T, U, a, b) := if join then (T, U, a, b) else (U, T, b, a)
+    let parts ← corresponding K P m r T U a b
+    let atIndex := eachIndex rows (eachIndex width (.pi (natLt idx (count.lift 4 0)) parts))
+    return andProp (eq (c "Nat") count total) atIndex
+
+def conditions (K : Logic KTm KTy) (P : Program) (m : Option String) (loan : Bool) (kind : String) :
     Row → Ty → Ty → Option KTm → Option (Option KTm × List KTm)
   | .same, _, _, x => some (x, [])
   | .byId, _, _, _ => some (none, [])
-  | .given, _, _, _ => if kind == coerces then some (none, []) else none
+  | .given, A, B, x => do
+    if kind == coerces then return (none, [])
+    let args ← if kind == takes then do pure [← x] else pure []
+    return (none, [relation P kind A B args])
   | .field true r, A, B, x => do
     let (d, f, T) ← field P m A
     guard (kind != returns || d.proofs.isEmpty)
-    conditions K P m kind r T B (x.map fun v => K.part v (.field f))
+    conditions K P m loan kind r T B (x.map fun v => K.part v (.field f))
   | .field false r, A, B, x => do
     let (d, _, U) ← field P m B
-    let (v, ps) ← conditions K P m kind r A U x
+    let (v, ps) ← conditions K P m loan kind r A U x
     if kind != takes then return (none, ps)
     match v with
-    | none => guard d.proofs.isEmpty; return (none, ps)
+    | none =>
+      if d.proofs.isEmpty then return (none, ps)
+      let (_, guards) ← construct K P B d (.bound 0)
+      let premise := relation P sameParts A U [((← x).lift 1 0), .bound 0]
+      return (none, ps ++ [.pi (image P U) (.pi premise ((all guards).lift 1 0))])
     | some a =>
       let (u, qs) ← construct K P B d a
       return (u, ps ++ qs)
-  | .each r, A, B, _ => do
+  | .each r, A, B, x => do
     let (T, U) ← match A, B with
       | .array T _, .array U _ | .slice T, .slice U => some (T, U)
       | _, _ => none
-    let (_, ps) ← conditions K P m kind r T U none
+    if let some a := x then
+      let (_, count) ← K.elems A a
+      let (_, ps) ← conditions K P m loan kind r T U (some (element K A a))
+      return (none, eachGoal count ps)
+    let (_, ps) ← conditions K P m loan kind r T U none
     return (none, ps)
   | .group join n r, A, B, x => do
     let (g, flat) := if join then (A, B) else (B, A)
@@ -5052,24 +5125,31 @@ def conditions (K : Logic KTm KTy) (P : Program) (m : Option String) (kind : Str
       let count := K.count A (← x)
       if !join then
         goals := [eq (c "Nat") (apps (c "Nat.mod") [count, width]) (.nat 0)]
-      else if !positive leaf then
+      else if !loan || !positive leaf then
         goals := [natLe (apps (c "Nat.mul") [count, width]) (.nat P.usizeMax)]
     let (T, U) := if join then (leaf, elem) else (elem, leaf)
-    let (_, ps) ← conditions K P m kind r T U none
+    if let some a := x then
+      let (rowType, count) ← K.elems A a
+      let row := element K A a
+      let v := if join then element K rowType row else row
+      let (_, ps) ← conditions K P m loan kind r T U (some v)
+      return (none, goals ++ eachGoal count (if join then eachGoal width ps else ps))
+    let (_, ps) ← conditions K P m loan kind r T U none
     return (none, goals ++ ps)
 
-def all : List KTm → KTm
-  | [] => c "True"
-  | [p] => p
-  | p :: ps => andProp p (all ps)
-
-def entry (K : Logic KTm KTy) (P : Program) (result : Bool)
+/-- Only inspect a needs or gives entry if its head, past any
+quantifiers and implications, is one of the four relations. -/
+partial def entry (K : Logic KTm KTy) (P : Program) (result loan : Bool)
     (m : Option String) (L : Facts) (σ : Inst KTm KTy) (a : KTy) : Option KTy := do
   let .ty p := a | none
+  if let .pi dom body := p then
+    let .ty q ← entry K P result false m L σ (.ty body) | none
+    return .ty (.pi dom q)
   let (kind, args) ← call p []
   guard (if result then kind == sameParts else [coerces, takes, returns].contains kind)
-  let [(_, A), (_, B)] := σ.types | none
-  guard (args[4]? == some (exactTerm P A) && args[12]? == some (exactTerm P B))
+  let find (t : KTm) := σ.types.find? fun (_, T) => exactTerm P T == t
+  let (_, A) ← find (← args[4]?)
+  let (_, B) ← find (← args[12]?)
   if !result then
     for (_, ty) in L do
       if let .ty e := ty then
@@ -5079,17 +5159,17 @@ def entry (K : Logic KTm KTy) (P : Program) (result : Bool)
             if accepted (sameIn P L (← args[16]?) (← xs[16]?)) then return ty
   let step ← compare P m L A B
   if result then
-    let (.slice _, .each _) := (A, step) | none
-    let len := eq (c "Nat") (K.count B (← args[17]?)) (K.count A (← args[16]?))
-    return .ty (andProp len p)
-  let (_, goals) ← conditions K P m kind step A B args[16]?
+    if step matches .given then return a
+    let q ← corresponding K P m step A B (← args[16]?) (← args[17]?)
+    return .ty (andProp q p)
+  let (_, goals) ← conditions K P m loan kind step A B args[16]?
   return .ty (all goals)
 
 end MatchParts
 
 def logic (P : Program) : Logic KTm KTy :=
   let K := baseLogic P
-  { K with partsEntry := fun result m L σ a => (MatchParts.entry K P result m L σ a).getD a }
+  { K with partsEntry := fun result loan m L σ a => (MatchParts.entry K P result loan m L σ a).getD a }
 
 mutual
 /-- A runtime type determines its entry once it has no type parameter or

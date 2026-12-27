@@ -7,7 +7,7 @@ use crate::chapter13::{
     context::RProj,
     kernel::{self as k, Inst, Kernel},
     lookup::declared,
-    terms::{Terms, View, mk},
+    terms::{Terms, View, mk, shift},
 };
 use proverb_store::terms::Store;
 
@@ -110,7 +110,32 @@ fn positive_stride(t: &Ty) -> bool {
     }
 }
 
+fn elem(a: &Ty) -> Option<&Ty> {
+    match a {
+        Ty::Array { elem, .. } | Ty::Slice { elem } => Some(elem),
+        _ => None,
+    }
+}
+
+fn all(st: &mut Store, goals: Vec<Tm>) -> Tm {
+    goals
+        .into_iter()
+        .rev()
+        .reduce(|tail, x| k::and_prop(st, x, tail))
+        .unwrap_or_else(|| mk::c(st, "True", &[]))
+}
+
+fn each_index(st: &mut Store, n: Tm, body: Tm) -> Tm {
+    let i = mk::bound(st, 0);
+    let len = shift(st, n, 1);
+    let bound = k::nat_lt(st, i, len);
+    let inner = mk::pi(st, bound, body);
+    let nat = mk::c(st, "Nat", &[]);
+    mk::pi(st, nat, inner)
+}
+
 struct Rules<'a, 'p> {
+    loan: bool,
     k: &'a Kernel<'p>,
     st: &'a mut Store,
 }
@@ -157,6 +182,146 @@ impl Rules<'_, '_> {
         )
     }
 
+    /// Construct the same opaque relation at the element or field types.
+    fn relation(&mut self, name: &str, a: &Ty, b: &Ty, values: &[Tm]) -> Tm {
+        let args = self.k.type_model_terms(
+            self.st,
+            &[("A".into(), a.clone()), ("B".into(), b.clone())],
+            &[],
+        );
+        let head = mk::c(self.st, name, &[]);
+        mk::apps(
+            self.st,
+            head,
+            args.into_iter()
+                .map(|(_, v)| v)
+                .chain(values.iter().copied()),
+        )
+    }
+
+    fn length(&mut self, t: &Ty, x: Tm) -> Option<Tm> {
+        match t {
+            Ty::Array { len, .. } => Some(self.k.len_of(self.st, len)),
+            Ty::Slice { .. } => Some(self.k.count(self.st, t, &x)),
+            _ => None,
+        }
+    }
+
+    /// Under an index and its bound proof, the element at that index.
+    fn element(&mut self, a: &Ty, x: Tm) -> Tm {
+        let x = shift(self.st, x, 2);
+        let i = mk::bound(self.st, 1);
+        let h = mk::bound(self.st, 0);
+        self.k.elem(self.st, a, &x, &i, h)
+    }
+
+    /// Facts about a conversion's result. Each projection uses a proof of
+    /// its own bound, including the flat index of a group.
+    fn corresponding(&mut self, step: &Step, a: &Ty, b: &Ty, x: Tm, y: Tm) -> Option<Tm> {
+        let st = &mut *self.st;
+        match step {
+            Step::Identical | Step::TypeId => {
+                let ty = self.k.image(st, a);
+                if matches!(step, Step::TypeId) && ty != self.k.image(st, b) {
+                    return Some(self.relation(SAME, a, b, &[x, y]));
+                }
+                Some(k::eq(st, ty, x, y))
+            }
+            Step::Fact => Some(self.relation(SAME, a, b, &[x, y])),
+            Step::Field(Side::Source, rest) => {
+                let (f, t, _) = self.field(a)?;
+                let v = self.k.part(self.st, &x, &RProj::Field(f));
+                self.corresponding(rest, &t, b, v, y)
+            }
+            Step::Field(Side::Target, rest) => {
+                let (f, u, _) = self.field(b)?;
+                let w = self.k.part(self.st, &y, &RProj::Field(f));
+                self.corresponding(rest, a, &u, x, w)
+            }
+            Step::Elements(rest) => {
+                let (t, u) = (elem(a)?, elem(b)?);
+                let (n, m) = (self.length(a, x)?, self.length(b, y)?);
+                let left = self.element(a, x);
+                let left = shift(self.st, left, 1);
+                let y = shift(self.st, y, 3);
+                let i = mk::bound(self.st, 2);
+                let h = mk::bound(self.st, 0);
+                let right = self.k.elem(self.st, b, &y, &i, h);
+                let parts = self.corresponding(rest, t, u, left, right)?;
+                let i = mk::bound(self.st, 1);
+                let limit = shift(self.st, m, 2);
+                let bound = k::nat_lt(self.st, i, limit);
+                let body = mk::pi(self.st, bound, parts);
+                let each = each_index(self.st, n, body);
+                let nat = mk::c(self.st, "Nat", &[]);
+                let len = k::eq(self.st, nat, m, n);
+                Some(k::and_prop(self.st, len, each))
+            }
+            Step::Group(side, width, rest) => {
+                let join = *side == Side::Source;
+                let (g, f, grid, flat) = if join { (a, b, x, y) } else { (b, a, y, x) };
+                let row_ty = elem(g)?;
+                let (t, u) = (elem(row_ty)?, elem(f)?);
+                let width = k::len_term(st, width);
+                let rows = self.length(g, grid)?;
+                let count = self.length(f, flat)?;
+                let row = self.element(g, grid);
+                let v = self.element(row_ty, row);
+                // Under i, hi, j, hj the flat index is i * width + j.
+                let st = &mut *self.st;
+                let i = mk::bound(st, 3);
+                let j = mk::bound(st, 1);
+                let stride = shift(st, width, 4);
+                let off = k::nat_op(st, "Nat.mul", i, stride);
+                let idx = k::nat_op(st, "Nat.add", off, j);
+                let limit = shift(st, count, 4);
+                let bound = k::nat_lt(st, idx, limit);
+                let flat = shift(st, flat, 5);
+                let idx = shift(st, idx, 1);
+                let proof = mk::bound(st, 0);
+                let w = self.k.elem(st, f, &flat, &idx, proof);
+                let v = shift(st, v, 1);
+                let (t, u, v, w) = if join { (t, u, v, w) } else { (u, t, w, v) };
+                let parts = self.corresponding(rest, t, u, v, w)?;
+                let body = mk::pi(self.st, bound, parts);
+                let each = each_index(self.st, width, body);
+                let each = each_index(self.st, rows, each);
+                let total = k::nat_op(self.st, "Nat.mul", rows, width);
+                let nat = mk::c(self.st, "Nat", &[]);
+                let len = k::eq(self.st, nat, count, total);
+                Some(k::and_prop(self.st, len, each))
+            }
+        }
+    }
+
+    // A cut needs each source element once. Joining also descends
+    // through the rows. Skip vacuous goals when no guards are present.
+    fn each_condition(
+        &mut self,
+        step: &Step,
+        a: &Ty,
+        b: &Ty,
+        outer: &Ty,
+        x: Tm,
+        width: Option<Tm>,
+    ) -> Option<Option<Tm>> {
+        let mut sub = Vec::new();
+        let count = self.length(outer, x)?;
+        let mut v = self.element(outer, x);
+        if width.is_some() {
+            v = self.element(elem(outer)?, v);
+        }
+        self.conditions(TAKES, step, a, b, Some(v), &mut sub)?;
+        if sub.is_empty() {
+            return Some(None);
+        }
+        let mut body = all(self.st, sub);
+        if let Some(n) = width {
+            body = each_index(self.st, n, body);
+        }
+        Some(Some(each_index(self.st, count, body)))
+    }
+
     fn conditions(
         &mut self,
         kind: &str,
@@ -170,7 +335,12 @@ impl Rules<'_, '_> {
         match step {
             Step::Identical => Some(x),
             Step::TypeId => Some(None),
-            Step::Fact => (kind == COERCES).then_some(None),
+            Step::Fact => {
+                if kind != COERCES {
+                    goals.push(self.relation(kind, a, b, x.as_slice()));
+                }
+                Some(None)
+            }
             Step::Field(Side::Source, rest) => {
                 let (f, t, guard) = self.field(a)?;
                 if guard && kind == RETURNS {
@@ -186,7 +356,17 @@ impl Rules<'_, '_> {
                     return Some(None);
                 }
                 if guard && v.is_none() {
-                    return None;
+                    let var = mk::bound(self.st, 0);
+                    let mut guards = vec![];
+                    self.construct(b, var, &mut guards)?;
+                    let source = shift(self.st, x?, 1);
+                    let premise = self.relation(SAME, a, &u, &[source, var]);
+                    let body = all(self.st, guards);
+                    let body = shift(self.st, body, 1);
+                    let implication = mk::pi(self.st, premise, body);
+                    let image = self.k.image(self.st, &u);
+                    goals.push(mk::pi(self.st, image, implication));
+                    return Some(None);
                 }
                 match v {
                     Some(v) => self.construct(b, v, goals),
@@ -199,7 +379,11 @@ impl Rules<'_, '_> {
                     | (Ty::Slice { elem: t }, Ty::Slice { elem: u }) => (t, u),
                     _ => return None,
                 };
-                self.conditions(kind, rest, t, u, None, goals)?;
+                if let Some(x) = x {
+                    goals.extend(self.each_condition(rest, t, u, a, x, None)?);
+                } else {
+                    self.conditions(kind, rest, t, u, None, goals)?;
+                }
                 Some(None)
             }
             Step::Group(side, n, rest) => {
@@ -226,7 +410,7 @@ impl Rules<'_, '_> {
                         let zero = k::nat(st, 0);
                         let nat = mk::c(st, "Nat", &[]);
                         goals.push(k::eq(st, nat, rem, zero));
-                    } else if !positive_stride(leaf) {
+                    } else if !self.loan || !positive_stride(leaf) {
                         let total = k::nat_op(st, "Nat.mul", count, n);
                         let max = k::nat(st, (1u128 << self.k.usize()) - 1);
                         goals.push(k::nat_le(st, total, max));
@@ -237,11 +421,35 @@ impl Rules<'_, '_> {
                 } else {
                     (elem, leaf)
                 };
-                self.conditions(kind, rest, t, u, None, goals)?;
+                if let Some(x) = x {
+                    goals.extend(self.each_condition(
+                        rest,
+                        t,
+                        u,
+                        a,
+                        x,
+                        (*side == Side::Source).then_some(n),
+                    )?);
+                } else {
+                    self.conditions(kind, rest, t, u, None, goals)?;
+                }
                 Some(None)
             }
         }
     }
+}
+
+/// Only a real reference has the trusted bound on its storage.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::chapter13) enum Position {
+    Need,
+    Loan,
+    Result,
+}
+
+pub(in crate::chapter13) struct Call<'a> {
+    pub inst: &'a Inst,
+    pub position: Position,
 }
 
 pub(in crate::chapter13) fn entry(
@@ -249,11 +457,16 @@ pub(in crate::chapter13) fn entry(
     st: &mut Store,
     module: Option<&str>,
     scope: &Scope,
-    inst: &Inst,
+    call: Call<'_>,
     want: &LogicalTy,
     mismatch: &mut Option<String>,
 ) -> Option<LogicalTy> {
-    let term = prop(want)?;
+    let mut term = prop(want)?;
+    let mut domains = vec![];
+    while let View::Pi { domain, body } = st.tm_view(term) {
+        domains.push(domain);
+        term = body;
+    }
     let View::App { f, .. } = st.tm_view(term) else {
         return None;
     };
@@ -264,13 +477,23 @@ pub(in crate::chapter13) fn entry(
         SAME => SAME,
         _ => return None,
     };
-    let [(_, a), (_, b)] = inst.types.as_slice() else {
-        return None;
-    };
-    let (_, args) = mk::spine(st, term);
-    if args.get(4) != Some(&k.exact(st, a)) || args.get(12) != Some(&k.exact(st, b)) {
+    if (call.position == Position::Result) != (kind == SAME) {
         return None;
     }
+    let loan = call.position == Position::Loan && domains.is_empty();
+    let (_, args) = mk::spine(st, term);
+    let mut find = |key: Tm| {
+        call.inst
+            .types
+            .iter()
+            .find(|(_, t)| k.exact(st, t) == key)
+            .map(|(_, t)| t)
+    };
+    let (a, b) = (find(*args.get(4)?)?, find(*args.get(12)?)?);
+    let close = |st: &mut Store, body: Tm| {
+        let ty = domains.iter().rev().fold(body, |p, d| mk::pi(st, *d, p));
+        LogicalTy::Ty { r#type: ty }
+    };
     // A direct slice type and a substitution into a generic signature
     // can have different dictionary terms. The arguments of these
     // relations are the two exact types and, for takes, the snapshot.
@@ -290,7 +513,7 @@ pub(in crate::chapter13) fn entry(
                 && args[12] == given[12]
                 && (kind != TAKES || k.same(st, scope, args.get(16)?, given.get(16)?))
             {
-                return Some(ty.clone());
+                return Some(close(st, fact));
             }
         }
     }
@@ -323,22 +546,15 @@ pub(in crate::chapter13) fn entry(
     };
     let mut goals = vec![];
     if kind == SAME {
-        if matches!(a, Ty::Slice { .. }) && matches!(step, Step::Elements(_)) {
-            let (lhs, rhs) = (k.count(st, a, args.get(16)?), k.count(st, b, args.get(17)?));
-            let nat = mk::c(st, "Nat", &[]);
-            goals.push(k::eq(st, nat, rhs, lhs));
-            goals.push(term);
-        } else {
+        if matches!(step, Step::Fact) {
             return None;
         }
+        let q = Rules { k, st, loan }.corresponding(&step, a, b, *args.get(16)?, *args.get(17)?)?;
+        goals.extend([q, term]);
     } else {
         let x = args.get(16).copied();
-        Rules { k, st }.conditions(kind, &step, a, b, x, &mut goals)?;
+        Rules { k, st, loan }.conditions(kind, &step, a, b, x, &mut goals)?;
     }
-    let ty = goals
-        .into_iter()
-        .rev()
-        .reduce(|tail, x| k::and_prop(st, x, tail))
-        .unwrap_or_else(|| mk::c(st, "True", &[]));
-    Some(LogicalTy::Ty { r#type: ty })
+    let ty = all(st, goals);
+    Some(close(st, ty))
 }

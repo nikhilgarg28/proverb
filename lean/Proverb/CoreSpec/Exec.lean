@@ -980,16 +980,16 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
 
 /-- `LArgsOk`. -/
-def largs (primitive : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
+def largs (loan : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
     M Tm LT (Inst Tm LT)
   | [], [], σ => pure σ
   | .term t :: as, q :: qs, σ => do
     let A := K.subst σ q.ty
-    let A := if primitive then K.partsEntry false S.module S.logic σ A else A
+    let A := K.partsEntry false loan S.module S.logic σ A
     let t ← termHere K O S t A
     need (O.hasType S.logic t A)
       (err "core.check.call" s!"the term for {q.name} does not check")
-    largs primitive S as qs (σ.bind q.name t)
+    largs loan S as qs (σ.bind q.name t)
   | _, _, _ => throw (err "core.check.call" "the logical arguments do not match the needs block")
 
 /-- `GivesOk`. -/
@@ -998,7 +998,7 @@ def gives (S : State Tm LT) : Inst Tm LT → List String → List (String × LT)
   | σ, [], [] => pure (S, σ)
   | σ, x :: xs, (w, A) :: gs => do
     need (decide (x ∉ S.names)) (err "core.check.call" s!"the name {x} is not fresh")
-    gives (S.addLogic [(x, K.partsEntry true S.module S.logic σ (K.subst σ A))]) (σ.bind w (K.var x)) xs gs
+    gives (S.addLogic [(x, K.partsEntry true false S.module S.logic σ (K.subst σ A))]) (σ.bind w (K.var x)) xs gs
   | _, _, _ => throw (err "core.check.call" "the names bound differ in number from the gives block")
 
 /-- The message for a callee with no signature (`core.check.call`,
@@ -1031,7 +1031,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   need (fs.intrinsic != some .drop || f.types.all O.droppable)
     (err "core.ctx.drop" "no drop exists for the type")
   let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
-  let σ2 ← largs K O (partsPrimitive fs) S1 ls fs.needs σ1
+  let σ2 ← largs K O (partsLoan fs) S1 ls fs.needs σ1
   apartAll K O S used us
   pure (fs, σ2, S1, ws, held)
 

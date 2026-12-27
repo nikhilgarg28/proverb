@@ -1314,3 +1314,34 @@ With the owner's approval, wrote `_` in place of the bare
 `prove!(_)` in coerce/empty-arrays-say-nothing.reject.prvb. Its claim
 and expected error P0312 are unchanged. The type checker now hands
 the goal to Core, and the marks test records P0312 as reported.
+
+### Coercion inside a contract
+
+Compare the exact type arguments selected by an entry, independent of
+their order. Inspect the end of an implication or quantifier. Rebuild
+its binders around the obligations for its elements. Give back the
+original relation and the equations for fields, matching sequences
+and one level of grouping. Each index has a proof of its own bound.
+Only a loan supplies the bound on the byte count, even when a caller
+passes the very same snapshot to an ordinary generic function.
+
+All eleven coercion driver tests passed. The generic helper, projection
+and cut cases ran in both profiles on all three backends. The cases
+without the element proof and without a real loan failed with P0312.
+Workspace Clippy passed. The Lean suite now checks a private field,
+a wrong array count, the two length obligations and a quantified
+entry at reordered parameters directly in the model. The library
+comparison through e785b2de accepted 4,636 definitions, 345 inductive
+types and 12,049 judgments with 13 unfinished declarations. It
+refused the two deliberately wrong definitions.
+
+### Compile-time gate on 3b056a94
+
+The CI counts against 6537054e put package resolution at +11.82%,
+types at +8.93%, std per line at +9.70%, short functions at −36.63%,
+long functions at −10.77%, source at −9.97%, elaboration at −0.14%
+and hole filling at −48.44%. Compared with 283d9141 the package
+increase fell from +19.93% and types from +9.92%. The generated
+readers and proofs and the checking of the library's byte laws still
+have a cost. Documented the owner's exception and applied the
+compile-time-change label to PR 914. Repeat the measurements at close.

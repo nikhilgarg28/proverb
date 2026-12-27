@@ -438,10 +438,10 @@ structure Logic (Tm LT : Type) where
   /-- `Snap T`, the type of a runtime value's description. -/
   snap : CTy Tm LT → LT
   subst : Inst Tm LT → LT → LT
-  /-- A side condition of a primitive conversion, or the form of a
-  same_parts result (coerce.match). No proof search opens a relation. -/
-  partsEntry : Bool → Option String → List (String × LT) → Inst Tm LT → LT → LT :=
-    fun _ _ _ _ A => A
+  /-- A side condition or result of coerce.match. Only a loan of a real
+  place has the trusted byte bound. No proof search opens a relation. -/
+  partsEntry : Bool → Bool → Option String → List (String × LT) → Inst Tm LT → LT → LT :=
+    fun _ _ _ _ _ A => A
   substTm : Inst Tm LT → Tm → Tm
   /-- Substitution carries evidence (`core.check.evidence`, RFC 0089): a
   type before an instantiation, each projection of one of its parameters

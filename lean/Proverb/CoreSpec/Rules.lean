@@ -194,23 +194,22 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
         (ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws)
         (rps.map (·, .mut) ++ used) (rps.map (·, .mut) ++ held)
 
-/-- The memory operations whose contracts can include coerce.match. -/
-def partsPrimitive (fs : FnSig Tm LT) : Bool :=
+/-- Only an actual borrowed source supplies a bound on the number of bytes. -/
+def partsLoan (fs : FnSig Tm LT) : Bool :=
   match fs.intrinsic with
-  | some (.mem .coerce) | some (.mem .coerceRef) | some (.mem .coerceMut) => true
+  | some (.mem .coerceRef) | some (.mem .coerceMut) => true
   | _ => false
 
 /-- The logical arguments of a call against its `needs` block
 (`core.check.call`): each a term checked by the kernel against the declared
 type with earlier parameters replaced. -/
-inductive LArgsOk (primitive : Bool) : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
+inductive LArgsOk (loan : Bool) : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
     List (NeedsParam LT) → Inst Tm LT → Prop
-  | nil {S σ} : LArgsOk primitive S σ [] [] σ
+  | nil {S σ} : LArgsOk loan S σ [] [] σ
   | term {S σ σ2 t q as qs} :
-      K.hasType S.logic t (if primitive then K.partsEntry false S.module S.logic σ (K.subst σ q.ty)
-                           else K.subst σ q.ty) →
-      LArgsOk primitive S (σ.bind q.name t) as qs σ2 →
-      LArgsOk primitive S σ (.term t :: as) (q :: qs) σ2
+      K.hasType S.logic t (K.partsEntry false loan S.module S.logic σ (K.subst σ q.ty)) →
+      LArgsOk loan S (σ.bind q.name t) as qs σ2 →
+      LArgsOk loan S σ (.term t :: as) (q :: qs) σ2
 
 /-- The names `xs` are bound to the entries of a `gives` block, each fresh,
 with parameters replaced (`core.check.call`). A
@@ -222,7 +221,7 @@ inductive GivesOk : State Tm LT → Inst Tm LT → List String → List (String 
   | nil {S σ} : GivesOk S σ [] [] S σ
   | cons {S S' σ σ' x xs w A gs} :
       S.fresh x →
-      GivesOk (S.addLogic [(x, K.partsEntry true S.module S.logic σ (K.subst σ A))]) (σ.bind w (K.var x)) xs gs S' σ' →
+      GivesOk (S.addLogic [(x, K.partsEntry true false S.module S.logic σ (K.subst σ A))]) (σ.bind w (K.var x)) xs gs S' σ' →
       GivesOk S σ (x :: xs) ((w, A) :: gs) S' σ'
 
 /-- The arguments of a call of `f` against its signature
@@ -241,7 +240,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used held →
-      LArgsOk K (partsPrimitive fs) S1 σ1 largs fs.needs σ2 →
+      LArgsOk K (partsLoan fs) S1 σ1 largs fs.needs σ2 →
       ApartAll K S.logic used us →
       Passes S f args largs us fs σ2 S1 ws held
 
