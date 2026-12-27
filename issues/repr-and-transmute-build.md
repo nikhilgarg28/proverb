@@ -519,3 +519,17 @@ Planned at the owner's request, after RFC 0111 was accepted.
   assume the record can be written out without padding.
 - Lean checked the file. In a separate copy moving the second field
   one byte later made the proof of `read_contiguous` fail.
+
+### Layout verification after syncing main through 6537054e
+
+- All 13 tests in `proverb-driver --test declared_alignment` passed.
+  In the reference comparison the six generic offset and unsized cases
+  agreed at 32 and 64 bits, with 139 types and three errors per width.
+  The reference did not compare two generic call requirements per width.
+- The repository check found that P0263 was missing from the reported
+  codes and that the corrected literals on P0002 and P0003 still returned
+  `str` by value. Registered the code and bound the literals locally.
+  The corrected snippets and the borrowed parameter on P0263 passed
+  together, with a warning for the unused parameter. The running checker
+  also saw the new P0297 page before it knew its code. A clean check
+  after rebuilding is still due.
