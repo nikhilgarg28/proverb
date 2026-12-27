@@ -521,6 +521,39 @@ def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.
     | _, _ => none
   | _ => none
 
+/-- Resolve an element after evaluating its base and index. -/
+-- spec: core.check.element core.dyn.steps
+def elementAt (P : Kernel.Program) (l : Loc) (T : Kernel.Ty) (len : Option Nat)
+    (i : Nat) : M Binding := do
+  let (U, n) ← match T, len with
+    | .array U (.lit n), _ => pure (U, n)
+    | .slice U, some n => pure (U, n)
+    | .str, some n => pure (.int 8 false false, n)
+    | _, _ => stuck "an element of a value P that is not an array"
+  if i ≥ n then stuck "an element out of bounds"
+  let s ← sizeM P U
+  pure (.at ⟨l.block, l.off + i * s⟩ U none)
+
+/-- Resolve a half-open range after evaluating both endpoints. -/
+-- spec: core.check.element core.dyn.steps
+def rangeAt (P : Kernel.Program) (l : Loc) (T : Kernel.Ty) (len : Option Nat)
+    (a b : Nat) : M Binding := do
+  let (U, n, slice) ← match T, len with
+    | .array U (.lit n), _ => pure (U, n, CTy.slice U)
+    | .slice U, some n => pure (U, n, CTy.slice U)
+    | .str, some n => pure (.int 8 false false, n, CTy.str)
+    | _, _ => stuck "a range of a value P that is not an array"
+  if a > b || b > n then stuck "a range out of bounds"
+  let s ← sizeM P U
+  pure (.at ⟨l.block, l.off + a * s⟩ slice (some (b - a)))
+
+-- spec: core.check.len core.dyn.steps
+def lengthOf (base : Binding) : M (List Cell) := do
+  match base with
+  | .at _ (.array _ (.lit n)) _ => pure [.int n]
+  | .at _ _ (some n) => pure [.int n]
+  | _ => stuck "the length of a value P that is not an array"
+
 mutual
 
 /-- The location a place P denotes, with its type (`core.dyn.steps`: an
@@ -545,26 +578,12 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
   | .elem p o _ => do
     let .at l T len ← place P fr p | stuck "an element of a tuple of places"
     let i ← asNat (← operand P fr o)
-    let (U, n) ← match T, len with
-      | .array U (.lit n), _ => pure (U, n)
-      | .slice U, some n => pure (U, n)
-      | .str, some n => pure (.int 8 false false, n)
-      | _, _ => stuck "an element of a value P that is not an array"
-    if i ≥ n then stuck "an element out of bounds"
-    let s ← sizeM P U
-    pure (.at ⟨l.block, l.off + i * s⟩ U none)
+    elementAt P l T len i
   | .range p lo hi _ => do
     let .at l T len ← place P fr p | stuck "a range of a tuple of places"
     let a ← asNat (← operand P fr lo)
     let b ← asNat (← operand P fr hi)
-    let (U, n, slice) ← match T, len with
-      | .array U (.lit n), _ => pure (U, n, CTy.slice U)
-      | .slice U, some n => pure (U, n, CTy.slice U)
-      | .str, some n => pure (.int 8 false false, n, CTy.str)
-      | _, _ => stuck "a range of a value P that is not an array"
-    if a > b || b > n then stuck "a range out of bounds"
-    let s ← sizeM P U
-    pure (.at ⟨l.block, l.off + a * s⟩ slice (some (b - a)))
+    rangeAt P l T len a b
   | .payload p v => do
     let .at l T _ ← place P fr p | stuck "a payload of a tuple of places"
     let some vs := variantsOf P T | stuck "a payload of a value P that is not an enum"
@@ -875,11 +894,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .repeated o n => do
     let cs ← operand P fr o
     pure ((List.replicate (← constValue fr n) cs).flatten)
-  | .len p => do
-    match ← place P fr p with
-    | .at _ (.array _ (.lit n)) _ => pure [.int n]
-    | .at _ _ (some n) => pure [.int n]
-    | _ => stuck "the length of a value P that is not an array"
+  | .len p => do lengthOf (← place P fr p)
   | .replace p o => do
     let cs ← operand P fr o
     let b ← place P fr p

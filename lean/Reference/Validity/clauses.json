@@ -114,6 +114,54 @@
       }
     ]
   },
+  "core.check.element": {
+    "open": "Connect the proof terms, array lengths including const parameters, slice contents, subsequences, syntactic coverage and place restrictions to Core checking. The projection proofs operate after operand evaluation.",
+    "parts": [
+      {
+        "proofs": [
+          "Index.element"
+        ],
+        "quote": "An element place `p[o; t]` needs `p` of type `[T; n]` or `[T]` and `t : @(o < len)`, where `len` is `n` for an array and the length of `p`'s content for a slice.",
+        "scope": "On array and slice bindings of known element size, the interpreter uses the declared or supplied length and returns an element address exactly for indices below that length."
+      },
+      {
+        "proofs": [
+          "Index.range",
+          "Index.endpoints_iff",
+          "Index.projection_iff"
+        ],
+        "quote": "A range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`",
+        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride."
+      }
+    ]
+  },
+  "core.check.len": {
+    "open": "Prove the connection to content, unsigned length types, proof parameters, const evaluation and emission of length reads in the checker.",
+    "parts": [
+      {
+        "proofs": [
+          "Index.length",
+          "Index.str_length"
+        ],
+        "quote": "`len(&p)` is a primitive for `p` of type `[T]` or `str`, and its result's content is the length of `p`'s content.",
+        "scope": "Assuming the stored metadata represents length, lengthOf returns exactly that natural number in an integer cell without a heap change."
+      },
+      {
+        "proofs": [
+          "Index.projected_length"
+        ],
+        "quote": "a range's length is at most its upper bound, which is an unsigned value and so fits.",
+        "scope": "From a fitting base length and the given range conditions, prove upper bound fit, the length bound and the exact result of composing projection and length."
+      },
+      {
+        "proofs": [
+          "Index.length"
+        ],
+        "quote": "The length of an array is its type's `n`.",
+        "scope": "Array length comes directly from a literal type bound."
+      }
+    ]
+  },
   "core.check.prim": {
     "open": "Prove primitive signatures, mode restrictions, operand evaluation and proof erasure, agreement of snapshots, shifts, bitwise and other remaining operations.",
     "parts": [
@@ -183,6 +231,24 @@
         ],
         "quote": "A primitive | Compute: a proved one the mathematical result, a wrapping one the result modulo `2^W`, an overflowing one that and whether it differs",
         "scope": "For five integer operations and all three modes the interpreter returns exactly the specified result cells, in order, and preserves the entire heap. Proved mode needs fit. Also cover integer and character comparisons, Boolean operations and comparisons and division and remainder of in-range signed and unsigned operands given the source proof-slot condition. For positive widths through 256 both shifts agree with unbounded counts, with proved left shift conditional on fit."
+      },
+      {
+        "proofs": [
+          "Index.element",
+          "Index.range",
+          "Index.projection_iff"
+        ],
+        "quote": "`p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1`",
+        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride. Addresses retain the base block. Include the failure branch when bounds fail."
+      },
+      {
+        "proofs": [
+          "Index.length",
+          "Index.str_length",
+          "Index.projected_length"
+        ],
+        "quote": "`len(&p)` | The length passed with `p`",
+        "scope": "Read the exact length after evaluating the place, including the composition of range projection and length. Supplied length metadata and element layout remain assumptions."
       }
     ]
   },
@@ -399,7 +465,7 @@
     ]
   },
   "ops.by.ops": {
-    "open": "Connect operand resolution, proof slots, P0323 and all other operations. The classifier proof excludes word-sized identities. Clarify portable slot selection versus obligations at the selected width.",
+    "open": "Connect operand resolution, proof slots, P0323 and all other operations. The classifier proof excludes word-sized identities. Connect the portable slot decision of RFC 0036 to the selected-width arithmetic of RFC 0005.",
     "parts": [
       {
         "proofs": [
@@ -428,11 +494,20 @@
         ],
         "quote": "`a << n` on integers",
         "scope": "The signed and unsigned shift formulas are equivalent to exact fit. Each suffices for an unchanged heap and exact result through width 256."
+      },
+      {
+        "proofs": [
+          "Index.element",
+          "Index.endpoints_iff",
+          "Index.projection_iff"
+        ],
+        "quote": "`v[i]`, `v[a..b]`, `v[a..=b]`, `v[..b]`, `v[a..]`",
+        "scope": "On array and slice bindings of known element size, the interpreter uses the declared or supplied length and returns an element address exactly for indices below that length. For ranges each formula is equivalent to validity of its corresponding half-open bounds."
       }
     ]
   },
   "ops.by.prop": {
-    "open": "Prove generation and evaluation of model propositions including symbolic target widths, proof comparison, diagnostics and all remaining operator and indexing clauses.",
+    "open": "Connect these mathematical facts to actual construction and evaluation of model propositions, symbolic widths, operand resolution, choice of endpoints, proof comparison and diagnostics.",
     "parts": [
       {
         "proofs": [
@@ -538,6 +613,45 @@
         ],
         "quote": "| `a << n` | `a * pow2(n) < pow2(W)` | `-pow2(W - 1) <= a * pow2(n) && a * pow2(n) < pow2(W - 1)` |",
         "scope": "The signed and unsigned shift formulas are equivalent to exact fit. Each suffices for an unchanged heap and exact result through width 256."
+      },
+      {
+        "proofs": [
+          "Index.element"
+        ],
+        "quote": "| `v[i]` | `i < v.len()` |",
+        "scope": "On array and slice bindings of known element size, the interpreter uses the declared or supplied length and returns an element address exactly for indices below that length."
+      },
+      {
+        "proofs": [
+          "Index.endpoints_iff",
+          "Index.projection_iff"
+        ],
+        "quote": "| `v[a..b]` | `a <= b && b <= v.len()` |",
+        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride."
+      },
+      {
+        "proofs": [
+          "Index.endpoints_iff",
+          "Index.projection_iff"
+        ],
+        "quote": "| `v[a..=b]` | `a <= b + 1 && b < v.len()` |",
+        "scope": "The logical upper endpoint is incremented in Nat, so a range starting at the successor of the inclusive endpoint is empty and valid when the endpoint is below the length."
+      },
+      {
+        "proofs": [
+          "Index.endpoints_iff",
+          "Index.projection_iff"
+        ],
+        "quote": "| `v[..b]` | `b <= v.len()` |",
+        "scope": "The lower endpoint is zero. For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride."
+      },
+      {
+        "proofs": [
+          "Index.endpoints_iff",
+          "Index.projection_iff"
+        ],
+        "quote": "| `v[a..]` | `a <= v.len()` |",
+        "scope": "The upper endpoint is the base length. For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride."
       }
     ]
   },
