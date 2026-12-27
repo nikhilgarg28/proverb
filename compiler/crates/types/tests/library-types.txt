@@ -3565,6 +3565,16 @@ foundation/mem/mod.prvb:
   4801:9 tested: @(..)
   4802:9 checked: @(..)
   4803:22 zs: List<Snap<u8>>
+  4810:5 b: List<Snap<u8>>
+  4811:5 i: Nat
+  4812:5 h: @(..)
+  4814:9 n: @(..)
+  4821:5 b: List<Snap<u8>>
+  4822:5 n: Nat
+  4823:5 i: Nat
+  4824:5 ok: bool
+  4825:5 checked: @(..)
+  4829:5 within: @(..)
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:

@@ -4803,3 +4803,30 @@ fn check_input<A: ?Discard + IntoBytes, B: TryFromBytes>(a: &A) -> (ok: bool)
         subst(same, |zs: List<Snap<u8>>| result <==> B::valid(zs), tested(fits));
     result
 }
+
+// A derive supplies the offset and proves its bounds. The same proof
+// of the part's length works at every field of every record.
+pub logic fn any_part<T: FromBytes>(
+    b: List<Snap<u8>>,
+    i: Nat,
+    h: @(i + layout_size<T>() <= len(b)),
+) -> @(T::valid(part(b, i, layout_size<T>()))) {
+    let n = part_size(b, i, layout_size<T>(), h);
+    T::any(part(b, i, layout_size<T>()), n)
+}
+
+// Apply check_field's guarantee once the enclosing record is known
+// to fit. The derive proves that the offset belongs to this record.
+pub logic fn checked_part<T: TryFromBytes>(
+    b: List<Snap<u8>>,
+    n: Nat,
+    i: Nat,
+    ok: bool,
+    checked: @(
+        (layout_fits<T>() && i + layout_size<T>() <= n)
+            ==> (ok <==> T::valid(part(b, i, layout_size<T>())))
+    ),
+    within: @(layout_fits<T>() && i + layout_size<T>() <= n),
+) -> @(ok <==> T::valid(part(b, i, layout_size<T>()))) {
+    checked(within)
+}

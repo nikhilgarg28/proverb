@@ -142,22 +142,15 @@ impl Declaration<'_> {
             let mut facts = Tokens::default();
 
             for (i, f) in parts.iter().enumerate() {
-                let Field {
-                    ty, offset, width, ..
-                } = f;
-                let span = Tokens::ident(format!("_span{i}"));
-                let size = Tokens::ident(format!("_size{i}"));
+                let Field { ty, offset, .. } = f;
                 let fact = Tokens::ident(format!("_valid{i}"));
-                let part = input(&b, f);
                 if f.tail {
                     facts.splice(&quote!("let "[fact]" = <"[ty]" as "[m]"::FromBytes>::any(b,n);"));
 
                     continue;
                 }
                 facts.splice(&quote!(
-                    [bounds(i,f)]"let "[span]" = "[m]"::part_size(b,"[offset]","[width]", _);"
-                    "let "[size]": @("[l]"::len("[part]") === "[width]") = _;"
-                    "let "[fact]" = <"[ty]" as "[m]"::FromBytes>::any("[part]","[size]");"
+                    [bounds(i,f)]"let "[fact]" = "[m]"::any_part<"[ty]">(b,"[offset]",_);"
                 ));
             }
             let proof = if unsized_tail {
@@ -203,18 +196,25 @@ impl Declaration<'_> {
             } else {
                 quote!([m]"::check_field<"[ty]">(&b,"[offset]")")
             };
-            let condition = if f.tail {
-                quote!([m]"::layout_fits<"[ty]">()")
+            checks.splice(&quote!("let "[yes]" = "[check]";"));
+            if f.tail || guarded.present() {
+                // A guard needs this implication again when reading
+                // the tested prefix. A tail has no statically known size.
+                let condition = if f.tail {
+                    quote!([m]"::layout_fits<"[ty]">()")
+                } else {
+                    let width = &f.width;
+                    quote!("("[m]"::layout_fits<"[ty]">() && "[offset]"+"[width]" <= b.len())")
+                };
+                checks.splice(&quote!(
+                    "let "[tested]": @("[condition]" ==> ("[yes]" <==> "[valid(&xs,f)]")) = _;"
+                ));
+                proof_steps.splice(&quote!([bounds(i,f)]"let "[known]" = "[tested]"(_);"));
             } else {
-                let width = &f.width;
-                quote!("("[m]"::layout_fits<"[ty]">() && "[offset]"+"[width]" <= b.len())")
-            };
-            checks.splice(&quote!(
-                "let "[yes]" = "[check]";"
-                "let "[tested]": @("[condition]" ==> ("[yes]" <==> "[valid(&xs,f)]")) = _;"
-            ));
-            proof_steps.splice(&quote!([bounds(i,f)]"let "[known]" = "[tested]"(_);"
-            ));
+                proof_steps.splice(&quote!(
+                    [bounds(i,f)]"let "[known]" = "[m]"::checked_part<"[ty]">(xs,b.len(),"[offset]","[yes]",_,_);"
+                ));
+            }
             result = if result.is_empty() {
                 yes
             } else {
