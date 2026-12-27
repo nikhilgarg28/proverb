@@ -479,8 +479,10 @@ def requiresItself (p : Proverb.Program) : Bool := Id.run do
     if seen.contains t.name then return true
   return false
 
+-- plumbing: groups the program and arguments returned by one source query
 abbrev QueryComponent := Proverb.Program × Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication
 
+-- plumbing: gather the inputs to the declaration checks for a source query
 private def prepareQuery (w : World) (types : List Ty) (scope : TyScope) (declared : Array TraitApplication)
     (required : Array TraitApplication := #[]) (omitDeclared := false) :
     Except String QueryComponent := do
@@ -502,6 +504,7 @@ private def prepareQuery (w : World) (types : List Ty) (scope : TyScope) (declar
   return (state.program,s,args,goals)
 
 /-- Check the complete reachable declaration table before a recursive query. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization core.check.impl.founded.assoc
 def checkComponent (w : World) (program : Proverb.Program) : Except String Unit := do
   Proverb.Generics.coherent program.impls
   if requiresItself program then throw "a trait requires itself"

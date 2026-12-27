@@ -218,9 +218,11 @@ partial def pattern (parameters : List String) : Ty → Option GenericHead.Patte
 def head (d : ImplDecl) : Option (List GenericHead.Pattern) :=
   (d.application.receiver :: d.application.types).mapM (pattern (d.parameters.map (·.name)))
 
+-- spec: gen.impl.coherence
 abbrev RegisteredHead := String × String × List GenericHead.Pattern
 
 /-- The first conflicting declaration is reported in registration order. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization
 def checkRegistry (previous : List RegisteredHead) : List ImplDecl → Except String Unit
   | [] => .ok ()
   | d :: ds =>
@@ -232,6 +234,7 @@ def checkRegistry (previous : List RegisteredHead) : List ImplDecl → Except St
       | some old => .error s!"{d.name}: implementation overlaps {old.2.1}"
       | none => checkRegistry (previous ++ [(d.application.name, d.name, h)]) ds
 
+-- spec: gen.impl.coherence gen.impl.no-specialization
 def coherent (impls : List ImplDecl) : Except String Unit :=
   checkRegistry [] impls
 
