@@ -27,6 +27,7 @@ import Reference.Validity.Equivalence
 import Reference.Validity.EquivalenceCases
 import Reference.Validity.EquivalenceLibrary
 import Reference.Validity.EquivalenceModel
+import Reference.Validity.EquivalenceOrder
 import Reference.Validity.EquivalenceSource
 import Reference.Validity.EquivalenceStage
 import Reference.Validity.FieldArguments

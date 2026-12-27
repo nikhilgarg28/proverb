@@ -1037,6 +1037,30 @@
           "gen.std.exact-equiv"
         ],
         "scope": "A hypothetical rule requiring every Equiv to be exact would make the translated family unsatisfiable in every interpretation. Two records with the same key and different notes witness the contradiction."
+      },
+      {
+        "proof": "EquivalenceOrder.joins",
+        "rules": [
+          "gen.derive.exact-equiv",
+          "gen.std.exact-equiv.helper"
+        ],
+        "scope": "Every two transformation paths from one state can continue to the same final state. Each check consumes one outstanding obligation, and an optional early derive failure preserves the same observation. The proof covers every mixed schedule."
+      },
+      {
+        "proof": "EquivalenceOrder.agrees_with_pipeline",
+        "rules": [
+          "gen.derive.exact-equiv",
+          "gen.std.exact-equiv.helper"
+        ],
+        "scope": "From the complete set of resolved obligations, a final observation is reachable exactly when the previously certified derive and helper pipeline returns that observation, including the origin of a rejection."
+      },
+      {
+        "proof": "EquivalenceOrder.premature_rejection_inconsistent",
+        "rules": [
+          "gen.derive.exact-equiv",
+          "gen.std.exact-equiv.helper"
+        ],
+        "scope": "Allowing a failed helper-bound check to report immediately would permit two distinct terminal verdicts for a requested Equiv derive with no visible parent. No order-independent interpretation retaining those observable errors can allow both paths."
       }
     ]
   }

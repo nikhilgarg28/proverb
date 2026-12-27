@@ -113,6 +113,53 @@ Consistency here is relative to Lean and the translation of these five
 rules. Extending that conclusion to another family requires a common
 interpretation for their shared types, evidence and operations.
 
+## Order independence for deterministic stages
+
+For a fixed input, every legal order of transformations should reach the
+same specified observation. This requires a terminating stage, progress
+from each unfinished state and a rule relating terminal states to the
+observable result. An observation can forget incidental differences such
+as proof terms or fresh binder names. Rejection belongs in the observation
+at the granularity required by the stage contract. For a source file with
+two independent errors, that might be rejection or an unordered set of
+diagnostics when the specification permits either reporting order.
+
+[Normalization](Stage.lean) quantifies over the entire step relation.
+For each permitted step, prove that it preserves the shared meaning and
+descends in a well-founded order. In the existing input domain,
+`Normalization.extend` admits another transformation by checking those
+properties and that the new transformation leaves terminal states alone.
+The conclusion covers all mixtures of old and new steps. The proof does
+not enumerate pairs of rules. Changing the observable contract or admitting
+new inputs requires re-establishing the corresponding obligations.
+
+[EquivalenceOrder](EquivalenceOrder.lean) applies this to the resolved
+derive and helper query. Request, parent, field and helper-bound checks
+can run in any order. Inspecting the helper bound early leaves its result
+pending until the derive's eligibility is known. A failed derive may
+short-circuit the remaining work. Each check consumes one outstanding
+obligation, so even a scheduler that always picks the last field finishes.
+`joins` proves that any two intermediate states reached from the same
+state can continue to the same final state. `agrees_with_pipeline` ties
+that state to the existing typed pipeline for success and both failures.
+
+The rule for short-circuiting was added with `Normalization.extend`.
+Changing it to allow an immediate **helper** failure would let one order
+report a helper error while another reports a derive error on the same
+input. `premature_rejection_inconsistent` proves that the enlarged relation
+could have no such normalization certificate. This distinction matters
+because the existing stage contract exposes which stage failed.
+
+Order independence concerns the registered transformations. The separate
+`joint_model` and validity proofs account for what the English clauses
+require, including mandatory steps and examples where their premises hold.
+A checker that rejects everything can be deterministic. Completeness with
+respect to the independent validity judgment rules out that implementation
+when the language requires acceptance. Future families must register their
+rules on the shared stage state. For intentionally nondeterministic
+execution, such as scheduling concurrent threads, the contract instead
+describes permitted observations and the invariants common to them.
+
 ## What constitutes evidence
 
 1. Identify a clause and write the judgment in terms a reviewer can

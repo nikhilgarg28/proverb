@@ -71,4 +71,73 @@ def Stage.ofDecision {I O E : Type} (run : I → Except E O) (allowed : I → O 
     simp only [← exactly]
     cases run i <;> simp [Except.mapError]
 
+/-- Any finite sequence of permitted transformations, including zero. -/
+inductive Steps (step : S → S → Prop) : S → S → Prop where
+  | refl : Steps step s s
+  | next : step s t → Steps step t u → Steps step s u
+
+theorem Steps.mono {first second : S → S → Prop} (h : ∀ {s t}, first s t → second s t)
+    (path : Steps first a b) : Steps second a b := by
+  induction path with
+  | refl => exact .refl
+  | next step _ ih => exact .next (h step) ih
+
+/-- A deterministic stage may allow many evaluation orders. Each rule
+preserves one observation and descends in one well-founded order. Progress
+and finality are stated for the whole transition relation. -/
+structure Normalization (step : S → S → Prop) (final : S → O → Prop) where
+  meaning : S → O
+  smaller : S → S → Prop
+  wellFounded : WellFounded smaller
+  preserves : ∀ {s t}, step s t → meaning s = meaning t
+  decreases : ∀ {s t}, step s t → smaller t s
+  reads : ∀ {s o}, final s o → meaning s = o
+  stops : ∀ {s o}, final s o → ∀ t, ¬ step s t
+  progress : ∀ s, (∃ o, final s o) ∨ ∃ t, step s t
+
+namespace Normalization
+variable {step : S → S → Prop} {final : S → O → Prop} (p : Normalization step final)
+
+include p
+theorem preserves_steps (path : Steps step s t) : p.meaning s = p.meaning t := by
+  induction path with
+  | refl => rfl
+  | next first _ ih => exact (p.preserves first).trans ih
+
+/-- Strong normalization rules out even an unfair infinite schedule. -/
+theorem terminates : WellFounded (fun t s => step s t) :=
+  Subrelation.wf (fun h => p.decreases h) p.wellFounded
+
+theorem finishes (s : S) : ∃ t, Steps step s t ∧ final t (p.meaning s) := by
+  induction s using p.terminates.induction with
+  | h s ih =>
+    rcases p.progress s with ⟨o, done⟩ | ⟨t, next⟩
+    · exact ⟨s, .refl, (p.reads done).symm ▸ done⟩
+    · obtain ⟨u, path, done⟩ := ih t next
+      exact ⟨u, .next next path, p.preserves next ▸ done⟩
+
+theorem unique_outcome (left : Steps step s t) (right : Steps step s u)
+    (one : final t a) (two : final u b) : a = b :=
+  ((p.preserves_steps left).trans (p.reads one)).symm.trans ((p.preserves_steps right).trans (p.reads two))
+
+/-- Add a transformation to a total stage on the same observable domain.
+Only this rule's obligations are new. The resulting certificate covers
+all schedules mixing it with any number of previously registered steps. -/
+-- plumbing: extend a normalization certificate by one checked transition relation
+def extend (added : S → S → Prop)
+    (preserve : ∀ {s t}, added s t → p.meaning s = p.meaning t)
+    (decrease : ∀ {s t}, added s t → p.smaller t s)
+    (stop : ∀ {s o}, final s o → ∀ t, ¬ added s t) :
+    Normalization (fun s t => step s t ∨ added s t) final where
+  meaning := p.meaning
+  smaller := p.smaller
+  wellFounded := p.wellFounded
+  preserves := fun h => h.elim p.preserves preserve
+  decreases := fun h => h.elim p.decreases decrease
+  reads := p.reads
+  stops := fun done t h => h.elim (p.stops done t) (stop done t)
+  progress s := (p.progress s).imp_right (fun ⟨t, h⟩ => ⟨t, Or.inl h⟩)
+
+end Normalization
+
 end Reference.Validity

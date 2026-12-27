@@ -1594,7 +1594,13 @@
           "EquivalenceStage.install_iff",
           "EquivalenceStage.pipeline_accepts",
           "EquivalenceModel.satisfies_all",
-          "EquivalenceModel.joint_model"
+          "EquivalenceModel.joint_model",
+          "EquivalenceOrder.merge_assoc",
+          "EquivalenceOrder.merge_comm",
+          "EquivalenceOrder.check_preserves",
+          "EquivalenceOrder.joins",
+          "EquivalenceOrder.outcomes_iff",
+          "EquivalenceOrder.agrees_with_pipeline"
         ],
         "quote": "The derive writes each implementation with its `symm`, `trans`, `refl` and `exact` proofs, which are checked like written ones."
       },
@@ -1607,7 +1613,12 @@
           "EquivalenceStage.eligible_iff",
           "EquivalenceStage.pipeline_errors",
           "EquivalenceStage.success_domain",
-          "EquivalenceModel.reachable_outcomes"
+          "EquivalenceModel.reachable_outcomes",
+          "EquivalenceOrder.take_any",
+          "EquivalenceOrder.field_summary",
+          "EquivalenceOrder.initial_spec",
+          "EquivalenceOrder.initial_fork",
+          "EquivalenceOrder.premature_rejection_inconsistent"
         ],
         "quote": "`ExactEquiv` requires it of every compared component's type."
       },
@@ -1901,7 +1912,16 @@
           "EquivalenceStage.pipeline_errors",
           "EquivalenceStage.success_domain",
           "EquivalenceModel.distinguishes_levels",
-          "EquivalenceModel.reachable_outcomes"
+          "EquivalenceModel.reachable_outcomes",
+          "EquivalenceOrder.merge_assoc",
+          "EquivalenceOrder.merge_comm",
+          "EquivalenceOrder.take_any",
+          "EquivalenceOrder.check_preserves",
+          "EquivalenceOrder.joins",
+          "EquivalenceOrder.initial_spec",
+          "EquivalenceOrder.outcomes_iff",
+          "EquivalenceOrder.initial_fork",
+          "EquivalenceOrder.premature_rejection_inconsistent"
         ],
         "quote": "std's `logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b)`"
       },
@@ -1914,7 +1934,8 @@
           "EquivalenceCases.point_transport",
           "EquivalenceStage.pipeline_accepts",
           "EquivalenceModel.satisfies_all",
-          "EquivalenceModel.joint_model"
+          "EquivalenceModel.joint_model",
+          "EquivalenceOrder.agrees_with_pipeline"
         ],
         "authority": {
           "chapter": "spec/120-proposed-without-rewrite.md",
