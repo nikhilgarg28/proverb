@@ -322,6 +322,18 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
 "#);
         out.push_str(include_str!("int128_native.c"));
         out.push_str("#else\n");
+        // Each limb is already in target byte order. Order the limbs as the
+        // target orders the bytes of a single 128-bit scalar (bytes.order).
+        let (first, second) = match p.target.unwrap_or_default().endian {
+            proverb_target::Endian::Little => ("lo", "hi"),
+            proverb_target::Endian::Big => ("hi", "lo"),
+        };
+        writeln!(
+            out,
+            "typedef struct {{ _Alignas({}) uint64_t {first}; uint64_t {second}; }} pv_u128;",
+            p.scalar_align().int(128)
+        )
+        .unwrap();
         out.push_str(include_str!("int128_portable.c"));
         out.push_str("#endif\n");
         out.push_str(WIDE_SHIFTS);
