@@ -12204,7 +12204,7 @@ fn f(xs: &[u64; 2]) {{
     asm riscv64 [a0 = xs.ptr(), a2 = 1] {{ {line}; }}
 }}
 
-fn main() {{ f(&[1, 2]) }}
+fn main() {{ let xs: [u64; 2] = [1, 2]; f(&xs) }}
 "
         );
         w.write("wrong.prvb", &source);

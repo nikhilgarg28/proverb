@@ -110,7 +110,7 @@ vc | v   | !v.get()                        | v.get()                         | t
 // the upper half of its register to 0. Only the loads and stores have an operand
 // in memory.
 
-use foundation::arch::{Mem, Operand, num};
+use foundation::arch::{Address, Mem, Operand, num};
 pub use foundation::arch::{
     adjacent, consecutive, mem_aligned, no_constant, no_memory, only_constant, only_memory,
     only_register, signed, swap16, swap32, swap64,
@@ -482,6 +482,61 @@ fn ands$S<D: General>(d: &mut Gpr<D>, a: u$W, b: u$W)
 #use result_flags
     );
 
+// `d = a & b` with each bit of `b` the other way round. The flags are the result's.
+#[instruction("bics {d$REG}, {a}, {b}")]
+pub trusted "Arm ARM, BICS"
+fn bics$S<D: General>(d: &mut Gpr<D>, a: u$W, b: u$W)
+    needs(
+#use flags
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+#use written
+#use flags_set
+        @(!final!(c).get()),
+        @(!final!(v).get()),
+        @(final!(d).get() === bit_and(a, $MAX - b)),
+#use result_flags
+    );
+
+// `d = 0 - s`. The flags are the result's, and `c` says whether `s` is 0.
+#[instruction("negs {d$REG}, {s}")]
+pub trusted "Arm ARM, NEGS"
+fn negs$S<D: General>(d: &mut Gpr<D>, s: u$W)
+    needs(
+#use flags
+        @(unfold!(only_register(operand!(s)))),
+    )
+    gives(
+#use written
+#use flags_set
+        @(final!(c).get() ==> s === 0),
+        @(!final!(c).get() ==> 0 < s),
+        @(final!(d).get() === ($POW - s) % $POW),
+#use result_flags
+    );
+
+// Compares `a` with `0 - b`, a constant that `cmp` has no room for: the flags are
+// those of `a + b`, and `c` says whether that is $POW or more.
+#[instruction("cmn {a}, {b}")]
+pub trusted "Arm ARM, CMN"
+fn cmn$S(a: u$W, b: u$W)
+    needs(
+#use flags
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(imm12(operand!(b)))),
+    )
+    gives(
+#use flags_set
+        @(final!(c).get() ==> $POW <= a + b),
+        @(!final!(c).get() ==> a + b < $POW),
+        @(final!(z).get() ==> (a + b) % $POW === 0),
+        @(!final!(z).get() ==> 0 < (a + b) % $POW),
+        @(final!(n).get() ==> $HALF <= (a + b) % $POW),
+        @(!final!(n).get() ==> (a + b) % $POW < $HALF),
+    );
+
 #end
 #table bitwise Name Manual Imm Of B
 and | AND | run  | bit_and | b
@@ -821,7 +876,53 @@ fn csinc_$Cc$S<D: General>(d: &mut Gpr<D>, a: u$W, b: u$W)
         @($Not ==> final!(d).get() === (b + 1) % $POW),
     );
 
+// `d = a` if $Note, and each bit of `b` the other way round if not.
+#[instruction("csinv {d$REG}, {a}, {b}, $Cc")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_$Cc$S<D: General>(d: &mut Gpr<D>, a: u$W, b: u$W)
+    needs(
+#use read_$Flags
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @($Holds ==> final!(d).get() === a),
+        @($Not ==> final!(d).get() + b === $MAX),
+    );
+
+// `d = a` if $Note, and `d = 0 - b` if not.
+#[instruction("csneg {d$REG}, {a}, {b}, $Cc")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_$Cc$S<D: General>(d: &mut Gpr<D>, a: u$W, b: u$W)
+    needs(
+#use read_$Flags
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @($Holds ==> final!(d).get() === a),
+        @($Not ==> final!(d).get() === ($POW - b) % $POW),
+    );
+
 #end
+#end
+#table fetches Name Note
+pldl1keep | the first cache, for a load
+pldl1strm | the first cache, for one load
+pldl2keep | the second cache, for a load
+pldl2strm | the second cache, for one load
+pstl1keep | the first cache, for a store
+pstl1strm | the first cache, for one store
+#end
+#each fetches
+// Asks for the memory at `a` to be in $Note soon. It reads
+// nothing that a program can see, and an address without memory is no fault.
+#[instruction("prfm $Name, {a}")]
+pub trusted "Arm ARM, PRFM"
+fn prfm_$Name(a: Address);
+
 #end
 #[instruction("nop")]
 pub trusted "Arm ARM, NOP"

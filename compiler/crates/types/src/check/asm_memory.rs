@@ -589,12 +589,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// What an aarch64 load or store of a `holds` has room for: a register
-    /// that counts in bytes or in elements, or a constant.
+    /// that counts in bytes or in elements, or a constant. An instruction
+    /// that takes an address has that of a load of 8 bytes.
     fn arm_address(&mut self, m: &Operand<'r>, holds: Ty) {
-        let Kind::Int(int) = self.kind(holds) else {
-            return;
+        let size = match self.kind(holds) {
+            Kind::Int(int) => i64::from(int.bits(self.cx.sigs.target) / 8),
+            _ if self.takes_address(holds) => 8,
+            _ => return,
         };
-        let size = i64::from(int.bits(self.cx.sigs.target) / 8);
         let index = m.index(self.text);
         let Some(offset) = m.offset(self.text) else {
             return;

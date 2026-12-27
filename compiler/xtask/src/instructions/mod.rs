@@ -45,7 +45,8 @@ struct Arch {
     constant: fn(u64, u32) -> String,
     /// The text of one of the two operands in memory, of so many bits.
     memory: fn(usize, u32) -> String,
-    /// That of the address `base + index * 4 + 24`.
+    /// That of the address `base + index * 4 + 24`, or of another one if no
+    /// contract says something of it.
     address: fn(&str, &str) -> String,
     /// The assembly of a program for `run.c`, and the number of the line at
     /// which the first of these lines is. Each has a line of its own.

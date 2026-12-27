@@ -4051,8 +4051,9 @@ partial def addressOf (base : Nat) (steps : List Nat) (holds : Ty) : B Unit := d
     return
   -- what an aarch64 load or store has room for
   if !arm then return
-  let .int name := ← shallow holds | return
-  let size : Int := (((intBits name).getD 64) / 8 : Nat)
+  let size : Int ← match ← shallow holds with
+    | .int name => pure ((((intBits name).getD 64) / 8 : Nat) : Int)
+    | _ => if ← takesAddress holds then pure 8 else return
   let room := match scale with
     | some k => offset == 0 && (k == 1 || k == size)
     | none => within (-256) offset 256 || (offset % size == 0 && within 0 offset (4096 * size))
