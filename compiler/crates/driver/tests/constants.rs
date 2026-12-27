@@ -253,15 +253,33 @@ const SIZES: [usize; {n}] = [{}];
 const ALIGNS: [usize; {n}] = [{}];
 struct Framed {{ body: [u8; size_of<Three>() * 2], tail: [u8; align_of<Line>()] }}
 fn framed() -> usize {{ size_of<Framed>() }}
+const FRAMED: usize = SIZES[29] * 2 + 64;
 fn main() -> u32 {{
     let sizes = SIZES;
     let aligns = ALIGNS;
     {tests}
-    if framed() == SIZES[29] * 2 + 64 {{ 42 }} else {{ 1 }}
+    if framed() == FRAMED {{ 42 }} else {{ 1 }}
 }}",
         each("size_of"),
         each("align_of"),
     ));
+}
+
+/// A constant may stand for a const parameter in every type, also in the
+/// type arguments of a call.
+#[test]
+fn a_constant_is_an_argument_of_a_type() {
+    runs(
+        "struct Wide<const N: usize> { lanes: [u8; N], count: u16 }
+const LANES: usize = 32;
+const SIZE: usize = size_of<Wide<LANES>>();
+fn wide(w: Wide<LANES>) -> usize { size_of<Wide<LANES>>().wrapping_sub(SIZE) }
+fn main() -> u32 {
+    let w: Wide<LANES> = Wide { lanes: [0; LANES], count: 42 };
+    let n = w.count as u32;
+    if wide(w) == 0 { n } else { 1 }
+}",
+    );
 }
 
 #[test]
