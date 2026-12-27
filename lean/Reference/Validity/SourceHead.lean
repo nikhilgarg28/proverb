@@ -199,6 +199,55 @@ theorem skipped (w : World) (fi n : Nat) :
     refine ⟨((fi,n),none),List.mem_filter.mpr ⟨?_,rfl⟩,rfl⟩
     exact (row w (fi,n) none).mpr ⟨(site w fi n).mpr ⟨file,node⟩,input,written,resolved⟩
 
+/-- Equality of lists preserves multiplicity and source order. Filtering a
+site can never reorder the remaining declarations or merge two equal heads. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization
+theorem order (w : World) :
+    (implementationHeads w).1.toList = (topLevelSites w).filterMap (fun pos =>
+      (writtenImplHead w pos.1 pos.2).bind (resolvedImplHead w pos.1 pos.2)) := by
+  unfold implementationHeads implHeadRows
+  change List.filterMap Prod.snd ((topLevelSites w).filterMap _) = _
+  rw [List.filterMap_filterMap]
+  apply congrArg (fun f : (Nat × Nat) → Option ImplHead => (topLevelSites w).filterMap f)
+  funext pos
+  cases writtenImplHead w pos.1 pos.2 <;> rfl
+
+/-- Exact structural report from the selected source files in order. At
+each eligible site the receiver and ordinary arguments are read; precisely
+the later occurrences with a common-instance witness are reported. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization
+theorem source_diagnostics (w : World) (loc : Nat × Nat) :
+    let heads := (topLevelSites w).filterMap fun pos =>
+      (writtenImplHead w pos.1 pos.2).bind (resolvedImplHead w pos.1 pos.2)
+    loc ∈ (coherenceErrors w).1.toList ↔
+      ∃ entry ∈ heads.zipIdx, (∃ earlier ∈ heads.take entry.2,
+        earlier.traitId = entry.1.traitId ∧ HeadInstance.Common earlier.parts entry.1.parts) ∧
+        (entry.1.file,entry.1.node) = loc := by
+  dsimp only
+  rw [← order]
+  exact HeadUnification.source_reports w loc
+
+/-- For a structural model the actual extractor retains the nominal head
+as written. Eligibility of the model at declaration admission is separate. -/
+-- spec: gen.impl.coherence
+theorem model_pattern (w : World) (traitName member name : String) (args : List Ty) :
+    headPatternFor w .coherence (.assoc traitName member [.adt name args]) =
+      if (structuralSource w (.assoc traitName member [.adt name args])).isSome then
+        (headPatternFor w .coherence (.adt name args)).map fun p => .node "structural-model" [p]
+      else none := by
+  rw [headPatternFor]
+  cases (structuralSource w (.assoc traitName member [.adt name args])).isSome <;>
+    cases headPatternFor w .coherence (.adt name args) <;> rfl
+
+/-- Wrapping both first arguments in the structural model constructor
+preserves overlap, including relationships with repeated parameters in
+all later arguments. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization
+theorem model_overlap (p q : Pattern) (ps qs : List Pattern) :
+    overlap (.node "structural-model" [p] :: ps) (.node "structural-model" [q] :: qs) = true ↔
+      overlap (p :: ps) (q :: qs) = true := by
+  simp [HeadUnification.overlap_iff, HeadInstance.Common, HeadInstance.instances, HeadInstance.instanceOf]
+
 -- The executable extractor must apply the mode at every nesting level.
 #guard headPatternFor default .coherence (.ptr (.array .bool .unknown)) ==
   some (.node "Ptr" [.node "array" [.node "bool" []]])

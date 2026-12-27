@@ -835,6 +835,14 @@
           "gen.impl.coherence"
         ],
         "scope": "Membership in the table scanned for overlap is equivalent to a resolved syntactic trait-implementation occurrence in some selected source file, independently of all uses and bodies."
+      },
+      {
+        "proof": "SourceHead.source_diagnostics",
+        "rules": [
+          "gen.impl.coherence",
+          "gen.impl.no-specialization"
+        ],
+        "scope": "Starting at all top-level sites in the selected files, the exact diagnostic locations are the later resolved heads with a common finite instance with some earlier same-trait head in source order. Equal declarations remain distinct occurrences."
       }
     ]
   }

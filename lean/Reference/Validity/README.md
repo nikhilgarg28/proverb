@@ -217,7 +217,11 @@ the generic-defaults decision records “infer first, then defaults.” A full
 rule for the expansion of defaults in an impl head, such as `impl Mix for
 Fast` with `trait Mix<R = Self>`, is missing. The compiler and Lean both
 contain behavior here. [Frontend audit FE-4](../../../issues/consistency-audit.md)
-records the gap. Head completeness for such declarations is open. The table and its skipped list
+records the gap. Head completeness for such declarations is open. [RFC 0044](../../../spec/44-proposed-impl-termination.md)
+forbids ordinary associated projections in implementation heads. The exception
+is the structural model of a qualifying runtime struct or enum (RFC 0072).
+The foundedness check reports ordinary projections as P0236. Coverage here
+must link that rejection and the exception to admission. The table and its skipped list
 are characterized from the top-level nodes of every selected file. Every
 resolved written head enters the table; an unresolved one is reported as
 unsupported at its actual file and node.
