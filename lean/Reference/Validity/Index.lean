@@ -96,4 +96,39 @@ theorem projected_length (base : Sequence U n T len) (layout : size P U = .ok st
   rw [run, ← Int.ofNat_sub ((endpoints_iff ends).mp ok).1]
   rfl
 
+/-- A joint model of the source obligation, the Core bounds and the
+runtime projection on an already evaluated array or slice. The Boolean
+is an explicit interpretation of all three judgments. -/
+-- spec: ops.by.prop core.check.element core.dyn.steps
+theorem bounds_model (n a b : Nat) :
+    ∃ accepted : Bool,
+      (accepted = true ↔ a ≤ b ∧ b ≤ n) ∧
+      (∀ Q : Prop, Endpoints n a b Q → (accepted = true ↔ Q)) ∧
+      (∀ {P : Kernel.Program} {U T : Kernel.Ty} {len stride},
+        Sequence U n T len → size P U = .ok stride → ∀ l heap,
+        rangeAt P l T len a b heap =
+        if accepted then .ok (.at ⟨l.block, l.off + a * stride⟩ (.slice U) (some (b - a)), heap)
+        else .error (.stuck "a range out of bounds")) := by
+  refine ⟨decide (a ≤ b ∧ b ≤ n), decide_eq_true_iff, ?_, ?_⟩
+  · intro Q form
+    exact decide_eq_true_iff.trans (endpoints_iff form).symm
+  · intro P U T len stride base layout l heap
+    simpa only [decide_eq_true_eq] using range base layout l a b heap
+
+/-- Distinct range spellings with the same normalized endpoints always
+agree on admission. Neither spelling is designated the authority. -/
+-- spec: ops.by.prop core.check.element
+theorem overlap {Q₁ Q₂ : Prop} (first : Endpoints n a b Q₁) (second : Endpoints n a b Q₂) :
+    Q₁ ↔ Q₂ := (endpoints_iff first).trans (endpoints_iff second).symm
+
+/-- For every length there are overlapping spellings on both sides of
+the boundary: the entire prefix, and a prefix one past the end. -/
+-- spec: ops.by.prop core.check.element
+theorem overlap_witnesses (n : Nat) :
+    (Endpoints n 0 n True ∧ Endpoints n 0 n (n ≤ n) ∧ n ≤ n) ∧
+    (Endpoints n 0 (n + 1) (0 ≤ n + 1 ∧ n + 1 ≤ n) ∧
+      Endpoints n 0 (n + 1) (n + 1 ≤ n) ∧ ¬ (n + 1 ≤ n)) :=
+  ⟨⟨.all, .until n, Nat.le_refl n⟩,
+   ⟨.between 0 (n + 1), .until (n + 1), by omega⟩⟩
+
 end Reference.Validity.Index

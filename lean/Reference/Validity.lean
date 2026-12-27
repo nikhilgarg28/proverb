@@ -27,6 +27,7 @@ import Reference.Validity.Shift
 import Reference.Validity.Signature
 import Reference.Validity.Stage
 import Reference.Validity.Storage
+import Reference.Validity.Subscript
 import Reference.Validity.Symbolic
 import Reference.Validity.Testing
 import Reference.Validity.Traversal

@@ -296,23 +296,32 @@
     ]
   },
   "core.check.element": {
-    "open": "Connect the proof terms, array lengths including const parameters, slice contents, subsequences, syntactic coverage and place restrictions to Core checking. The projection proofs operate after operand evaluation.",
+    "open": "Connect kernel typing of bounds evidence to its truth, elaborate indices from source and handle proof holes, arbitrary index operands, subsequences, syntactic coverage and place restrictions. Establish reflexivity of Core type comparison for range bounds. The executable range checker tests the endpoint width against usize. PlaceOk.range omits this premise. The checker theorem records the width guard explicitly.",
     "parts": [
       {
         "proofs": [
-          "Index.element"
+          "Index.element",
+          "Subscript.parent",
+          "Subscript.bound",
+          "Subscript.goals",
+          "Subscript.element"
         ],
         "quote": "An element place `p[o; t]` needs `p` of type `[T; n]` or `[T]` and `t : @(o < len)`, where `len` is `n` for an array and the length of `p`'s content for a slice.",
-        "scope": "On array and slice bindings of known element size, the interpreter uses the declared or supplied length and returns an element address exactly for indices below that length."
+        "scope": "On array and slice bindings of known element size, the interpreter uses the declared or supplied length and returns an element address exactly for indices below that length. For a resolved whole collection and an unsigned nonmoving operand with a derivation in Read.Domain, the actual Core checker checks the supplied hole-free evidence at the kernel strict bound. Success preserves the generator and returns the indexed content. Failing this test yields the element rule label."
       },
       {
         "proofs": [
           "Index.range",
           "Index.endpoints_iff",
-          "Index.projection_iff"
+          "Index.projection_iff",
+          "Index.bounds_model",
+          "Index.overlap",
+          "Index.overlap_witnesses",
+          "Subscript.goals",
+          "Subscript.range"
         ],
         "quote": "A range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`",
-        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride."
+        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride. All normalized spellings agree on the numerical bounds. Overlapping forms occur at and beyond the boundary for every length. The Core checker result is exact for two supported, nonmoving, unsigned operands of one type whose Core comparison succeeds, after parent resolution and with explicit hole-free bounds evidence. Acceptance requires the width guard and proof check."
       },
       {
         "proofs": [
@@ -737,10 +746,11 @@
         "proofs": [
           "Index.element",
           "Index.range",
-          "Index.projection_iff"
+          "Index.projection_iff",
+          "Index.bounds_model"
         ],
         "quote": "`p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1`",
-        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride. Addresses retain the base block. Include the failure branch when bounds fail."
+        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride. Addresses retain the base block. Include the failure branch when bounds fail. A common interpretation predicts success and failure at every pair of natural endpoints with the given layout."
       },
       {
         "proofs": [
@@ -877,6 +887,22 @@
         ],
         "quote": "p@any the payload of an open trait value place (core.any.open)",
         "scope": "The real place checker returns the recorded payload of an open trait value. It rejects this step on any other content."
+      },
+      {
+        "proofs": [
+          "Subscript.parent",
+          "Subscript.bound",
+          "Subscript.element"
+        ],
+        "quote": "p[o; t] an element of an array or slice; t proves o is in bounds",
+        "scope": "The actual place result for a resolved whole parent and a supported, already typed unsigned operand identifies the checked bounds evidence, path and projected content."
+      },
+      {
+        "proofs": [
+          "Subscript.range"
+        ],
+        "quote": "p[o..o; t] a range of an array or slice, itself a slice; t proves it is in bounds",
+        "scope": "For typed bounds in the stated domain the actual checker returns the projected slice with both half-open endpoints and an unchanged generator on success."
       }
     ]
   },
@@ -1343,7 +1369,8 @@
       },
       {
         "proofs": [
-          "Index.element"
+          "Index.element",
+          "Subscript.goals"
         ],
         "quote": "| `v[i]` | `i < v.len()` |",
         "scope": "On array and slice bindings of known element size, the interpreter uses the declared or supplied length and returns an element address exactly for indices below that length."
@@ -1351,34 +1378,44 @@
       {
         "proofs": [
           "Index.endpoints_iff",
-          "Index.projection_iff"
+          "Index.projection_iff",
+          "Index.bounds_model",
+          "Index.overlap",
+          "Subscript.goals"
         ],
         "quote": "| `v[a..b]` | `a <= b && b <= v.len()` |",
-        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride."
+        "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride. All spellings with the same normalized endpoints agree on admission."
       },
       {
         "proofs": [
           "Index.endpoints_iff",
-          "Index.projection_iff"
+          "Index.projection_iff",
+          "Index.bounds_model",
+          "Index.overlap"
         ],
         "quote": "| `v[a..=b]` | `a <= b + 1 && b < v.len()` |",
-        "scope": "The logical upper endpoint is incremented in Nat, so a range starting at the successor of the inclusive endpoint is empty and valid when the endpoint is below the length."
+        "scope": "The logical upper endpoint is incremented in Nat, so a range starting at the successor of the inclusive endpoint is empty and valid when the endpoint is below the length. All spellings with the same normalized endpoints agree on admission."
       },
       {
         "proofs": [
           "Index.endpoints_iff",
-          "Index.projection_iff"
+          "Index.projection_iff",
+          "Index.bounds_model",
+          "Index.overlap",
+          "Index.overlap_witnesses"
         ],
         "quote": "| `v[..b]` | `b <= v.len()` |",
-        "scope": "The lower endpoint is zero. For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride."
+        "scope": "The lower endpoint is zero. For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride. All spellings with the same normalized endpoints agree on admission. Whole-prefix and one-past-end witnesses cover every length."
       },
       {
         "proofs": [
           "Index.endpoints_iff",
-          "Index.projection_iff"
+          "Index.projection_iff",
+          "Index.bounds_model",
+          "Index.overlap"
         ],
         "quote": "| `v[a..]` | `a <= v.len()` |",
-        "scope": "The upper endpoint is the base length. For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride."
+        "scope": "The upper endpoint is the base length. For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride. All spellings with the same normalized endpoints agree on admission."
       },
       {
         "proofs": [

@@ -45,6 +45,32 @@ a rule. A chapter filename can still say “proposed” after acceptance.
    when an ID already has citations. Neither the number of links nor a
    passing kernel check settles the interpretation of the prose.
 
+## Checking rules together
+
+Group clauses by the observable decision they constrain. Give the family a
+shared input and an interpretation of its permitted outcomes. Prove each
+applicable clause against that same interpretation, including prohibitions.
+For deterministic decisions, prove that overlapping derivations agree on the
+result. For permitted variation, exhibit an outcome satisfying all applicable
+constraints. Carry the same interpretation of types, state and observations
+across families. Separate models may make incompatible choices for these.
+
+In [Index](Index.lean), `bounds_model` constructs a decision for every length
+and pair of normalized endpoints. It satisfies the Core inequalities and each
+applicable source spelling. For a resolved array or slice with a known layout
+the interpreter agrees on both outcomes. `overlap_witnesses` exhibits source
+derivations at the boundary and one past it, including length zero. This
+guards against proving agreement for inputs that can never occur. These
+witnesses concern bounds. Source elaboration and reachability of a complete
+program remain separate obligations.
+
+A joint model establishes consistency of the clauses as translated. English
+review, coverage of every normative clause, reachability from actual stage
+inputs and composition of the family models are separate requirements for a
+language-wide claim. A missing proof indicates an investigation. A concrete
+reachable input on which two normative clauses demand incompatible outcomes
+establishes a conflict.
+
 ## Reading a claim
 
 For each proof, the [clause index](clauses.json) quotes the part of a rule
@@ -137,6 +163,7 @@ decisions before claiming a rule is fully specified.
 | [Access](Access.lean) and [Apart](Apart.lean) | Resolved paths, hold access and yielded component modes. On hole-free proofs, exact consumption in pair order, generator preservation and the rule label for failure | Establishing the set of uses, typing the paths, permission to open, proof search and the underlying kernel judgment |
 | [Write](Write.lean) | Traversal of nested places and replacement in symbolic contents. Single and sequential writes, including arm payloads, exact final state and the first failure label | Authorization, symbolic update semantics and state invariants. The kernel adapter requires unique names in the enum and union table. Program admission must establish that premise |
 | [Place](Place.lean) and [Read](Read.lean) | Lookup for locals and statics. Actual checker agreement on mixed lists of copies, moves, resolved constants and usize const parameters, with exact state, generator and first error label | Indexed places, function addresses, initialization and class derivation |
+| [Subscript](Subscript.lean) | Exact Core checker result for element and half-open range places on a resolved whole collection, with typed unsigned operands and explicit bounds evidence | Source elaboration, holes, earlier operand failures, type equality on range endpoints and kernel proof semantics |
 | [Parameter](Parameter.lean) | The Core usize parameter operand and its kernel snapshot. Repeated reads, exact diagnostics, generator and store preservation, and the variable returned by the index model | Source scoping, other RFC 0138 parameter types and runtime specialization |
 | [Projection](Projection.lean) and [FieldMove](FieldMove.lean) | Exact success, generator preservation and error labels for arbitrary field, known variant and open trait payload paths. Moving an open local field empties it and preserves every sibling lookup | Formation of open stores, substitution semantics, source elaboration and runtime effects |
 | [Symbolic](Symbolic.lean) and [Retention](Retention.lean) | After a local move the other locals and logical context are preserved. Immediate reuse fails. Writes retain exactly the known variants and payloads permitted by the path test. The first matching payload entry supplies a variant read, with a fallback to the whole value | Reachability of the stores, order of nested payload entries, and the connection to arm checking and run-time contents |
