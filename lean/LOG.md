@@ -1796,3 +1796,23 @@ Assumed, not proved:
   step sees a later write. C++20 lets a `Relaxed` load see one.
 - The three protocols are proved step by step, not yet as Corps with blocks
   of their own.
+
+## 2026-12-27: the frame of a function that may wait (RFC 0175)
+
+`FiberFrame.lean` has the checker for the layout of a frame in a fiber's
+block, and `sound`: a function that passes has no trace that isn't one of the
+same function with separate storage for every variable. `FiberFrameTests.lean`
+breaks each condition once.
+
+It began as the model of 2026-12-08 for split stacks, which was never merged.
+A fresh reader of RFC 0175 showed that it didn't cover cut functions. New are:
+
+- calls that can't wait: registers survive them, and they may still write a
+  variable whose address is out;
+- the address of the caller's next piece, at the start of the frame, which a
+  return reads;
+- stores of several bytes at once. Before, only a variable of one cell could
+  become live by a store.
+
+Not in the model: blocks that are added when one is full, and that a lent
+variable lies below the extent, which the checker asks for all the same.
