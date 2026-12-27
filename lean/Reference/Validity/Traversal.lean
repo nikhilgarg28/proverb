@@ -37,4 +37,33 @@ theorem traverse (f : I → Except E O) (rel : I → O → Prop) (xs : List I)
     · intro h; cases h with
       | cons a b => exact ⟨_, a, _, b, rfl⟩
 
+variable {Label : Type} {label : E → Label} {code : Label}
+
+-- plumbing: retain a chosen observation of an exception
+def Stops (project : E → Label) (x : Except E I) (code : Label) : Prop :=
+  ∃ e, x = .error e ∧ project e = code
+
+theorem Stops.bind {x : Except E I} {f : I → Except E O} :
+    Stops label (x >>= f) code ↔
+      Stops label x code ∨ ∃ v, x = .ok v ∧ Stops label (f v) code := by
+  cases x <;> simp [Stops, Bind.bind, Except.bind]
+
+theorem Stops.wrap {x : Except E I} {f : I → O} :
+    Stops label (x >>= fun a => pure (f a)) code ↔ Stops label x code := by
+  rw [Stops.bind]
+  simp [Stops, pure, Except.pure]
+
+theorem Stops.fail {e : E} :
+    Stops label (throw e : Except E I) code ↔ code = label e := by
+  change Stops label (Except.error e : Except E I) code ↔ _
+  simp [Stops, eq_comm]
+
+theorem Stops.observed {x : Except E I} :
+    x.mapError label = .error code ↔ Stops label x code := by
+  cases x <;> simp [Stops, Except.mapError]
+
+theorem observed_ok {x : Except E I} {y : I} :
+    x.mapError label = .ok y ↔ x = .ok y := by
+  cases x <;> simp [Except.mapError]
+
 end Reference.Validity

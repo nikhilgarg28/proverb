@@ -175,6 +175,7 @@ variable (K : Logic Tm LT) (D : Decls Tm LT) (O : Oracle Tm LT)
 /-! ## Places apart -/
 
 /-- `PathSep`, or `none` where no constructor applies. -/
+-- spec: core.check.apart
 def pathSep : List (RProj Tm) → List (RProj Tm) → Option (Sep LT)
   | [], _ => some .overlap
   | _, [] => some .overlap
@@ -190,16 +191,19 @@ def pathSep : List (RProj Tm) → List (RProj Tm) → Option (Sep LT)
       | _, _ => none
 
 /-- `PlaceSep`. -/
+-- spec: core.check.apart
 def placeSep (a b : RPlace Tm) : Option (Sep LT) :=
   if a.root = b.root then pathSep K a.path b.path else some .disjoint
 
 /-- `Overlaps`. -/
+-- spec: core.check.apart
 def overlaps (a b : RPlace Tm) : Bool :=
   match placeSep K a b with
   | some .disjoint => false
   | _ => true
 
 /-- `State.exclusive`. -/
+-- spec: core.check.hold core.check.accessor core.check.static
 def exclusive (S : State Tm LT) (p : RPlace Tm) : Bool :=
   match p.root with
   | .stat _ => false
@@ -217,21 +221,25 @@ def exclusive (S : State Tm LT) (p : RPlace Tm) : Bool :=
         | _ => false
 
 /-- `State.canRead`. -/
+-- spec: core.check.hold
 def canRead (S : State Tm LT) (p : RPlace Tm) : Bool :=
   S.held.all fun e => !overlaps K e.1 p || e.2 == .shr
 
 /-- `State.canWrite`. -/
+-- spec: core.check.hold
 def canWrite (S : State Tm LT) (p : RPlace Tm) : Bool :=
   (S.held.all fun e => !overlaps K e.1 p) && exclusive S p
 
 /-! ## Reading and writing a place -/
 
+-- spec: core.check.element core.check.call.part
 def elemTy : CTy Tm LT → Option (CTy Tm LT)
   | .array U _ => some U
   | .slice U => some U
   | _ => none
 
 /-- The payload of a variant of an enum or a union type. -/
+-- spec: core.check.case core.check.call.part
 def payloadOf (T : CTy Tm LT) (v : String) : Option (List (CTy Tm LT)) :=
   match D.variants T with
   | some vs => vs.lookup v
@@ -241,6 +249,7 @@ def payloadOf (T : CTy Tm LT) (v : String) : Option (List (CTy Tm LT)) :=
     | none => none
 
 /-- `Through`. -/
+-- spec: core.check.call.part
 def through : CTy Tm LT → List (RProj Tm) → Bool
   | _, [] => true
   | T, .field f :: π =>
@@ -265,6 +274,7 @@ def through : CTy Tm LT → List (RProj Tm) → Bool
   | _, .any :: _ => false
 
 /-- `Replace`. -/
+-- spec: core.check.call.part core.any.open core.check.move core.syntax.places
 def replace : CTy Tm LT → Content Tm LT → List (RProj Tm) → Content Tm LT →
     Chk (Content Tm LT)
   | _, _, [], c' => pure c'
@@ -283,6 +293,7 @@ def replace : CTy Tm LT → Content Tm LT → List (RProj Tm) → Content Tm LT 
   | _, _, _, _ => throw (err "core.check.move" "a part of a whole value is not moved-out or opened; unpack first")
 
 /-- `Writes`. -/
+-- spec: core.ctx core.check.static core.check.call.part
 def writesHere (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm LT) :=
   match p.root with
   | .stat x => throw (err "core.check.static" s!"the static {x} is not written")
@@ -295,6 +306,7 @@ def writesHere (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (Stat
 
 /-- `Writes`: a write through a payload a `case` fixed first sets the place
 to the arm's value of it. -/
+-- spec: core.check.case core.check.call.part
 def writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm LT) :=
   match S.payloadUnder p with
   | none => writesHere K D O S p c
@@ -303,6 +315,7 @@ def writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm
     writesHere K D O S0 p c
 
 /-- `WritesAll`. -/
+-- spec: core.check.case core.check.call.part
 def writesAll (S : State Tm LT) : List (RPlace Tm × Tm) → Chk (State Tm LT)
   | [] => pure S
   | (p, t) :: rest => do
@@ -591,6 +604,7 @@ def unsignedWidth : CTy Tm LT → Option Nat
 /-- The current values the holes `hs` name, read where they stand: each
 `now i x` is the content of `x`, which must be whole and readable (`logic.capture`).
 They are listed by id. -/
+-- spec: core.syntax.terms elab.hole
 def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm LT (List (Nat × Tm)) := do
   let g ← get
   need (hs.isEmpty || g.filling)
@@ -640,6 +654,7 @@ def paramsHere (S : State Tm LT) (listed : List (Listed Tm))
 /-- A term written where a term of type `A` is wanted, with its current
 values filled in and, when it is a hole, the proof found for it
 (`elab.hole`). Whether it checks is left to the caller. -/
+-- spec: core.syntax.terms elab.hole
 def termHere (S : State Tm LT) (t : Tm) (A : LT) : M Tm LT Tm := do
   let vs ← nowsHere K S (O.holes t)
   let t := O.fill vs t
@@ -656,6 +671,7 @@ def termHere (S : State Tm LT) (t : Tm) (A : LT) : M Tm LT Tm := do
 
 /-- `ApartFrom`: the proofs left after one use is set against the later
 ones. -/
+-- spec: core.check.apart
 def apartFrom (S : State Tm LT) (a : RPlace Tm × Mode) :
     List (RPlace Tm × Mode) → List Tm → M Tm LT (List Tm)
   | [], us => pure us
@@ -672,6 +688,7 @@ def apartFrom (S : State Tm LT) (a : RPlace Tm × Mode) :
       | _, _ => throw (err "core.check.apart" "two places overlap")
 
 /-- `ApartAll`. -/
+-- spec: core.check.apart
 def apartAll (S : State Tm LT) : List (RPlace Tm × Mode) → List Tm → M Tm LT Unit
   | [], [] => pure ()
   | [], _ :: _ => throw (err "core.check.apart" "a proof is given for no pair")

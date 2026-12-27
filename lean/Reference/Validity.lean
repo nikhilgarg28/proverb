@@ -1,4 +1,6 @@
 import Lean.Util.CollectAxioms
+import Reference.Validity.Access
+import Reference.Validity.Apart
 import Reference.Validity.Arithmetic
 import Reference.Validity.CastSlot
 import Reference.Validity.Character
@@ -21,6 +23,7 @@ import Reference.Validity.Stage
 import Reference.Validity.Storage
 import Reference.Validity.Testing
 import Reference.Validity.Traversal
+import Reference.Validity.Write
 
 /-!
 Building this module checks each imported validity judgment and the

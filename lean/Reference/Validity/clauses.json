@@ -114,6 +114,109 @@
       }
     ]
   },
+  "core.any.open": {
+    "open": "Validate binders, scope, recorded access, closing, control flow and the prohibitions during open. The write relation alone confers no authority to mutate.",
+    "parts": [
+      {
+        "proofs": [
+          "Write.replace_complete",
+          "Write.replace_sound",
+          "Write.obstruction"
+        ],
+        "quote": "The open place `p` has one component, the payload place `p@any`",
+        "scope": "On previously opened contents, replacement through the payload recurses on that one component and preserves the recorded access and original term. Includes failure at an incompatible step."
+      }
+    ]
+  },
+  "core.check.accessor": {
+    "open": "Show how signatures, fresh contents, retained holds, gives and releases establish and preserve those modes.",
+    "parts": [
+      {
+        "proofs": [
+          "Access.yielded",
+          "Access.root"
+        ],
+        "quote": "For a tuple result, `x` is a tuple place whose components have the signature's individual modes and fresh contents.",
+        "scope": "The exclusive-access test on an already yielded tuple selects a mutable component exactly when the first field is its decimal index and the recorded entry permits mutation, subject to shared open payloads."
+      }
+    ]
+  },
+  "core.check.apart": {
+    "open": "Derive the permissible projections from well-typed places, justify the generated propositions and kernel typing, resolve proof holes and show each call and hold builds exactly the required pairs.",
+    "parts": [
+      {
+        "proofs": [
+          "Access.path_complete",
+          "Access.path_sound",
+          "Access.separation",
+          "Access.overlap"
+        ],
+        "quote": "Two places overlap when one's path is a prefix of the other's, or when their paths first differ at an element or range of one array or slice. They do not overlap when their paths first differ at two fields.",
+        "scope": "PathSep and PlaceSep characterize the executable separation test for all resolved paths. Only a proof of structural disjointness avoids overlap in the hold check. Incomparable projection kinds have no separation derivation."
+      },
+      {
+        "proofs": [
+          "Apart.explicit",
+          "Apart.proved_pair",
+          "Apart.from_complete",
+          "Apart.lift",
+          "Apart.from_sound",
+          "Apart.complete",
+          "Apart.sound",
+          "Apart.accepts",
+          "Apart.errors"
+        ],
+        "quote": "Where two arguments of a call, or a new hold and a hold in force, overlap and are not both `&`, the call or hold carries in `apart` a proof for that pair, in the order of the pairs:",
+        "scope": "For every ordered list of resolved uses and every list of hole-free kernel proofs, apartFrom consumes precisely the justified prefix. The actual apartAll accepts exactly ApartAll, leaves the generator unchanged and reports core.check.apart for every rejection, including missing, extra and mistyped proofs. This is relative to the kernel typing judgment."
+      }
+    ]
+  },
+  "core.check.call.part": {
+    "open": "Prove freshness and operand formation at calls, the implementation of withPath and each primitive update, array-covering ranges, dependency discovery and preservation of facts about old contents.",
+    "parts": [
+      {
+        "proofs": [
+          "Write.elements",
+          "Write.payload",
+          "Write.through_complete",
+          "Write.through_sound",
+          "Write.kernelContext"
+        ],
+        "quote": "A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range `r[o1..o2; t]`, or a part of one of these.",
+        "scope": "The recursive through check is equivalent to Through on resolved paths. Element types and payload lookup agree given exclusive enum and union interpretations and a correct sibling-dependency predicate. Payload steps also rely on the case rule."
+      },
+      {
+        "proofs": [
+          "Write.replace_complete",
+          "Write.replace_sound",
+          "Write.here",
+          "Write.one",
+          "Write.all",
+          "Write.obstruction",
+          "Write.root_error",
+          "Write.one_error",
+          "Write.first_error"
+        ],
+        "quote": "Afterwards the content of `r` is its old content with the part replaced by the fresh variable `v`",
+        "scope": "Given the replacement term, the actual checker computes exactly Replace, WritesHere, Writes and WritesAll, including updates through open fields and payloads. Characterizes the first obstruction and its rule label after any valid prefix. The judgment uses the same symbolic withPath constructor and state update operations."
+      }
+    ]
+  },
+  "core.check.case": {
+    "open": "Connect knowledge and invalidation to each arm, including move behavior, the may-meet predicate and updates of overlapping indices. The current proofs take payloadUnder and forget as state operations.",
+    "parts": [
+      {
+        "proofs": [
+          "Write.payload",
+          "Write.one",
+          "Write.one_error",
+          "Write.first_error"
+        ],
+        "quote": "G[p@Vi -> ti.payload]",
+        "scope": "Given separated enum and union tables, payload lookup agrees with the declarative alternatives. When a write is under a recorded arm payload, the real checker first installs the arm value and then updates the place. A failure at either step has its own cause, also within a write sequence."
+      }
+    ]
+  },
   "core.check.element": {
     "open": "Connect the proof terms, array lengths including const parameters, slice contents, subsequences, syntactic coverage and place restrictions to Core checking. The projection proofs operate after operand evaluation.",
     "parts": [
@@ -132,6 +235,29 @@
         ],
         "quote": "A range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`",
         "scope": "For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride."
+      },
+      {
+        "proofs": [
+          "Write.elements"
+        ],
+        "quote": "Its whole changes only by [core.check.call.part](#checking-statements) or [core.check.replace](#checking-statements).",
+        "scope": "The type-only element traversal used for writes finds exactly the element types in the logic's array and slice relation. This does not establish which statements authorize updates."
+      }
+    ]
+  },
+  "core.check.hold": {
+    "open": "Verify hold construction, name binding, mode selection, index freezing, changes through aliases and release. Establish the shared-open restriction directly from the nesting and access rules.",
+    "parts": [
+      {
+        "proofs": [
+          "Access.overlap",
+          "Access.yielded",
+          "Access.root",
+          "Access.read",
+          "Access.write"
+        ],
+        "quote": "While it is in force, a place that overlaps `p` is not used except through `x` if `M` is `&mut`, and is only read (copied, passed or held by `&`, branched on by `case &`) if `M` is `&`.",
+        "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn."
       }
     ]
   },
@@ -197,6 +323,18 @@
         ],
         "quote": "The annotation requires no runtime conversion or metadata.",
         "scope": "The operand's constant cells have exactly one mathematical integer, independently of its width, signedness or word marker."
+      }
+    ]
+  },
+  "core.check.move": {
+    "open": "Derive the operand decision including contents, Copy, size, permission and access checks and establish each excluded projection from valid state invariants.",
+    "parts": [
+      {
+        "proofs": [
+          "Write.obstruction"
+        ],
+        "quote": "Moving a field of a whole struct place requires `unpack` first.",
+        "scope": "At the replacement boundary a nonempty path cannot replace a part of a whole value with moved-out content. The obstruction is labeled core.check.move."
       }
     ]
   },
@@ -316,6 +454,33 @@
         ],
         "quote": "`+`, `-`, `*`, `<<`, negation and a conversion take each mode; division and remainder are only proved, since a zero divisor has no wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is exact.",
         "scope": "For integer inputs with the declared arity and expected result shape the signature checker admits exactly these modes. Shift counts must be unsigned. Other binary inputs must agree in width, sign and word marker. Negation requires a signed input."
+      }
+    ]
+  },
+  "core.check.static": {
+    "open": "Prove initializer typing, copy and shared uses, accessor paths, permission exclusion and all forbidden uses at their call sites.",
+    "parts": [
+      {
+        "proofs": [
+          "Access.root",
+          "Write.here",
+          "Write.root_error"
+        ],
+        "quote": "It is never the operand of `move`, the target of `:=`, opened, passed or held by `&mut`, the place of a `take` or `put`, or ended.",
+        "scope": "A static root has no exclusive access. The direct write stage cannot update one and reports core.check.static. Some callers reject such uses earlier at the access test."
+      }
+    ]
+  },
+  "core.ctx": {
+    "open": "Prove well-formedness, lookup, scoping and maintenance of all four contexts, including declarations, logical definitions and joins.",
+    "parts": [
+      {
+        "proofs": [
+          "Write.here",
+          "Write.root_error"
+        ],
+        "quote": "`G` | Locals and held names to a type and a *content*",
+        "scope": "Direct writes require a local entry and use its type and content. A missing root gives core.ctx. Store lookup, update and forgetting are shared with the judgment."
       }
     ]
   },
@@ -451,6 +616,19 @@
       }
     ]
   },
+  "core.syntax.decls": {
+    "open": "Show that admission guarantees unique lookup, validate each declaration family and admission order, and justify library reuse. The kernel context proof explicitly requires unique enum and union names.",
+    "parts": [
+      {
+        "proofs": [
+          "Write.uniqueName",
+          "Write.kernelContext"
+        ],
+        "quote": "`D` holds the declarations of a program: structs, enums and unions",
+        "scope": "For the actual kernel adapter, unique names in the enum and union table preclude the same type having both kinds of payloads. The two interfaces also agree on the dependency predicate."
+      }
+    ]
+  },
   "core.syntax.places": {
     "open": "Verify place projections, copies, moves, function addresses, arguments and the enclosing statement checker.",
     "parts": [
@@ -465,6 +643,13 @@
         ],
         "quote": "o ::= copy p | move p | c operands; c a constant",
         "scope": "For every resolved constant the real operand checker agrees with OperandOk on the type, content and final state and preserves the generator. This also supplies the single-operand premise of the list traversal."
+      },
+      {
+        "proofs": [
+          "Write.obstruction"
+        ],
+        "quote": "p.f a field or tuple component",
+        "scope": "A write through an opened component requires a field with that name. A missing field is diagnosed at the first obstructed step."
       }
     ]
   },
@@ -480,6 +665,20 @@
         ],
         "quote": "op(o..; t..) a primitive operation",
         "scope": "The actual operand traversal agrees with OperandsOk whenever each local decision agrees with OperandOk and preserves the generator. A rejection has a valid prefix and the same rule ID as its first failure. All resolved constant lists satisfy the hypotheses. The theorem concerns the operand list alone."
+      }
+    ]
+  },
+  "core.syntax.terms": {
+    "open": "Verify the kernel typing interface, permission restrictions, snapshot cases and model interpretation, including binders and substitution.",
+    "parts": [
+      {
+        "proofs": [
+          "Apart.unchanged",
+          "Apart.no_values",
+          "Apart.explicit"
+        ],
+        "quote": "Logical terms `t`, propositions `P` and proof terms are those of the logic (chapter 5).",
+        "scope": "Filling an empty substitution is identity throughout the mutually recursive kernel syntax. The actual termHere preserves hole-free proof terms and the generator before kernel checking."
       }
     ]
   },
@@ -507,6 +706,20 @@
         ],
         "quote": "An integer constant carries the same mark.",
         "scope": "For the expected annotation, both word-sized spellings carry the marker and the concrete target width. The constant cell omits that marker."
+      }
+    ]
+  },
+  "elab.hole": {
+    "open": "Prove all three search steps, insertion, scoping and failure with the required context for actual holes.",
+    "parts": [
+      {
+        "proofs": [
+          "Apart.unchanged",
+          "Apart.no_values",
+          "Apart.explicit"
+        ],
+        "quote": "The term found is written into the core program.",
+        "scope": "Boundary case of term filling. A term with no holes survives termHere unchanged without any new fills or generator effects. This does not establish search for a missing proof."
       }
     ]
   },

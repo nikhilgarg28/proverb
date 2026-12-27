@@ -519,6 +519,7 @@ end
 mutual
 /-- Replace each `hole i` and `now i x` whose `i` has an entry in `σ`
 (`elab.hole`). -/
+-- spec: core.syntax.terms elab.hole
 def KTm.fill (σ : List (Nat × KTm)) : KTm → KTm
   | .hole i => (σ.lookup i).getD (.hole i)
   | .now i x => (σ.lookup i).getD (.now i x)
@@ -535,14 +536,17 @@ def KTm.fill (σ : List (Nat × KTm)) : KTm → KTm
   | .cases s t R u arms => .cases (s.fill σ) (t.fill σ) (R.fill σ) u (arms.fill σ)
   | .model t R => .model (t.fill σ) (R.fill σ)
   | t => t
+-- spec: core.syntax.terms elab.hole
 def KTms.fill (σ : List (Nat × KTm)) : KTms → KTms
   | .nil => .nil
   | .cons t rest => .cons (t.fill σ) (rest.fill σ)
+-- spec: core.syntax.terms elab.hole
 def Shape.fill (σ : List (Nat × KTm)) : Shape → Shape
   | .scalar A => .scalar (A.fill σ)
   | .proof A => .proof (A.fill σ)
   | .record n fs => .record n (fs.fill σ)
   | .named n as => .named n (as.fill σ)
+-- spec: core.syntax.terms elab.hole
 def Fields.fill (σ : List (Nat × KTm)) : Fields → Fields
   | .nil => .nil
   | .cons f s rest => .cons f (s.fill σ) (rest.fill σ)
