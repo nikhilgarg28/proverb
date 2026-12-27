@@ -1,8 +1,7 @@
 import Interfaces
 import Widths
-import Contract
+import Existing
 import Selection
-import Resolution
 
 namespace Ground.Tests
 open Reference.Organization Local
@@ -23,6 +22,8 @@ def syntaxOK (text : String) : Bool :=
 #guard (orphanCheck "C" "T" .other [.parameter "P", .nominal "C"]).toOption.isNone
 #guard (orphanCheck "C" "T" (.nominal "F") []).toOption.isNone
 #guard (orphanCheck "T" "T" (.parameter "P") []).toOption.isSome
+#guard (orphanStage.check ⟨"C", "T", .other, [.nominal "C", .parameter "P"]⟩).toOption.isSome
+#guard (orphanStage.check ⟨"C", "T", .other, [.parameter "P", .nominal "C"]⟩).toOption.isNone
 #guard Reference.Types.literalFits "i8" 128 true
 #guard !Reference.Types.literalFits "i8" 129 true
 #guard !Reference.Types.literalFits "u8" 0 true

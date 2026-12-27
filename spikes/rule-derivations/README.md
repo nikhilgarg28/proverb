@@ -114,6 +114,37 @@ of demanding that one algorithm produce every possible answer. For a
 potentially diverging execution, use a step simulation and a separate
 termination claim on the intended domain. A fuelled run alone cannot supply it.
 
+### Using an existing checker
+
+[Existing.lean](Existing.lean) packages the unchanged
+[`orphanCheck`](../../lean/Reference/Organization/Modules.lean#L70) as a stage.
+For the ordered head test in `mod.coherence.orphan`, the implementing crate
+must own the trait or meet the inductive [`Anchored`](Resolution.lean) rule.
+The proof of `orphan` connects that rule to the existing list algorithm.
+The input already contains normalized heads. The proof says nothing about
+the correctness of normalization or the rest of coherence. This helper is
+a standalone reference decision. The proof does not establish that the
+source checker invokes it on every implementation.
+
+For an existing function used inside the source checker, see
+[`literalFits`](../../lean/Reference/Types.lean#L135) and the
+[range theorem](Numbers.lean#L27). The theorem applies at its
+[call site](../../lean/Reference/Check.lean#L6769). Verifying that the caller
+supplies the right type, sign, magnitude and target is a separate job.
+
+`Stage.ofDecision` derives rejection from the absence of any valid output.
+This works when the rule only specifies the verdict. It erases the choice of
+error in the wrapper, leaving the original diagnostic available to other
+callers. Use the full `Stage` contract to certify a specific error code.
+An implementation that skips cases or runs out of fuel needs a separate
+account of coverage before its failures can be treated as rejections.
+
+Lean treats `partial def` as opaque in proofs. For example, the existing
+[`zonk`](../../lean/Reference/Check.lean#L218) follows type substitutions.
+To reason about a recursive traversal like this, isolate the recursion and
+prove termination on well-formed inputs, or use an explicit bound and prove
+it suffices on that domain. A wrapper cannot supply the missing theorem.
+
 ### A complete small example
 
 The ownership fragment has one immutable local, an arbitrary list of already
@@ -326,9 +357,9 @@ direct Core comparisons. The Rust probes report current behavior, so repairing
 the two defects will change the report. The Lean controls enforce the expected
 answers of the new check. No test requires retaining the defects.
 
-The runner builds Lean dependencies, checks all 14 local modules with
-warnings treated as errors, runs 60 guards and the interpreter comparison,
-and inspects the axioms of 83 named declarations.
+The runner builds Lean dependencies, checks all 15 local modules with
+warnings treated as errors, runs 62 guards and the interpreter comparison,
+and inspects the axioms of 85 named declarations.
 It allows Lean's standard `propext`, `Classical.choice` and `Quot.sound`.
 It checks the review index against the English text and theorem statements.
 After reviewing a changed rule, run `python3 check.py --write-index` and

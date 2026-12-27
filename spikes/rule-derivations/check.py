@@ -12,12 +12,13 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 LEAN = ROOT / 'lean'
-FILES = ['Selection', 'Resolution', 'Numbers', 'Ownership', 'Contract', 'Interfaces', 'Widths', 'Tests',
+FILES = ['Selection', 'Resolution', 'Numbers', 'Ownership', 'Contract', 'Existing', 'Interfaces', 'Widths', 'Tests',
          'Branch', 'BranchSemantics', 'Conservation', 'Correspondence', 'BranchTests', 'Scale']
 # Helpers used in composition, in addition to every rule's entry point.
 BRIDGES = ['crosses', 'Local.correct', 'Local.complete', 'Local.sound', 'Local.reject_sound',
            'Local.reject_complete', 'Local.disjoint', 'Local.preserves', 'Local.pipeline',
            'Local.classes', 'Local.checkedThroughErasure', 'Stage.total', 'Stage.exclusive',
+           'Stage.ofDecision', 'orphanStage',
            'Branch.advance_iff', 'Branch.conflict_iff', 'Branch.correct', 'Branch.complete',
            'Branch.reject_complete', 'Branch.stage', 'Branch.close', 'Branch.verified',
            'Branch.action_sim', 'Branch.seal_events', 'Branch.simulation', 'Branch.throughErasure',
