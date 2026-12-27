@@ -313,7 +313,7 @@ gen-trait/defaults-require-descent-variant-5.reject.prvb:4 P0312: reported
 gen-trait/defaults-require-descent-variant-6.reject.prvb:4 P0312: reported
 gen-trait/defaults-require-descent.reject.prvb:4 P0312: reported
 gen-trait/dependent-law-other-operation-variant-2.reject.prvb:12 P0312: reported
-gen-trait/explicit-receiver-lowering-variant-2.reject.prvb:7 P0300: wrong: reports P0200
+gen-trait/explicit-receiver-lowering-variant-2.reject.prvb:7 P0200: reported
 gen-trait/generic-max-variant-2.reject.prvb:23 P0312: reported
 gen-trait/generic-max-variant-3.reject.prvb:24 P0312: reported
 gen-trait/generic-max-variant-4.reject.prvb:27 P0312: reported
