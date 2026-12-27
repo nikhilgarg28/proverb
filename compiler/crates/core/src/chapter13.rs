@@ -1213,6 +1213,12 @@ impl Bound {
         }
     }
 
+    /// Whether it is the name of a trait and nothing else, in which there is
+    /// nothing to replace.
+    pub fn is_name(&self) -> bool {
+        self.args.is_empty() && self.indices.is_empty() && self.bindings.is_empty()
+    }
+
     /// The bound with type parameters replaced and terms substituted in its
     /// arguments, indices and bindings.
     pub fn subst_all(

@@ -12,7 +12,7 @@
 
 use super::any::{any_skeleton, unknown_of};
 use super::kernel::{ExactAs, apps, c, exact_name, len_term, unit_ty};
-use super::terms::{bind_names, mk, shift, subst};
+use super::terms::{Terms, View, bind_names, mk, shift, subst};
 use super::{Form, Len, LogicalTy, Mode, Tm, Ty, any_binder_depth};
 use proverb_store::terms::Store;
 
@@ -314,18 +314,28 @@ impl<D: Declarations> Walk<'_, D> {
         if let Some(of) = form_variable(self.d, self.st, f) {
             return apps(self.st, of, [around.holds]);
         }
-        let (n, t) = match f {
-            Form::Plain => return self.name(0),
+        match f {
+            Form::Plain => self.name(0),
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => {
+                let of = self.of(around, ty);
+                self.form_of(f, of)
+            }
             Form::Parts { forms } => {
                 let is: Vec<Tm> = forms.iter().map(|f| self.form(around, f)).collect();
                 let head = self.name(4);
-                return self.apply(head, is);
+                self.apply(head, is)
             }
-            Form::Snap { ty } => (1, ty),
-            Form::Model { ty } => (2, ty),
-            Form::Itself { ty } => (3, ty),
-        };
-        let (head, of) = (self.name(n), self.of(around, t));
+        }
+    }
+
+    /// The exact type of the form `f`, one of a single type, whose exact type
+    /// is `of`.
+    fn form_of(&mut self, f: &Form, of: Tm) -> Tm {
+        let head = self.name(match f {
+            Form::Snap { .. } => 1,
+            Form::Model { .. } => 2,
+            _ => 3,
+        });
         self.apply(head, [of])
     }
 
@@ -481,30 +491,42 @@ pub fn exact_of(d: &impl Declarations, st: &mut Store, t: &Ty, unnamed: Option<T
 }
 
 /// The exact type of the form `f`, as [`exact_of`] gives a type's
-/// (`core.type.logical`, `Kernel.exactForm`).
-fn exact_form(d: &impl Declarations, st: &mut Store, f: &Form) -> Tm {
+/// (`core.type.logical`, `Kernel.exactForm`). `known` is a type with what
+/// [`exact_of`] gives for it: `f` is mostly a form of that type.
+fn exact_form(d: &impl Declarations, st: &mut Store, f: &Form, known: (&Ty, Tm)) -> Tm {
     let f = &d.normal_form(st, f);
     // as in [`exact_of`]: a variable is that function itself
     if let Some(x) = form_variable(d, st, f) {
         return x;
     }
+    let (types, unnamed) = (mk::sort(st, 1), None);
+    if let Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } = f
+        && **ty == *known.0
+        && let View::Lam { body, .. } = st.tm_view(known.1)
+    {
+        let of = Walk { d, st, unnamed }.form_of(f, body);
+        return mk::lam(st, types, of);
+    }
     let around = Around::of(mk::var(st, OUTER));
-    let unnamed = None;
     let of = Walk { d, st, unnamed }.form(&around, f);
-    let types = mk::sort(st, 1);
     lam_name(st, OUTER, types, of)
 }
 
-/// The exact type that `x` says, at the type `t` (`Kernel.exactTerms`).
-pub fn exact_as(d: &impl Declarations, st: &mut Store, x: ExactAs, t: &Ty) -> Tm {
-    let ty = Box::new(t.clone());
-    let form = match x {
-        ExactAs::Itself => return exact_of(d, st, t, None),
-        ExactAs::Snap => Form::Snap { ty },
-        ExactAs::Model => Form::Model { ty },
-        ExactAs::Argument => Form::Itself { ty },
-    };
-    exact_form(d, st, &form)
+/// The exact types that [`ExactAs::ALL`] lists, at the type `t`
+/// (`Kernel.exactTerms`).
+pub fn exact_terms(d: &impl Declarations, st: &mut Store, t: &Ty) -> [Tm; 4] {
+    let t = &d.normal(st, t);
+    let itself = exact_of(d, st, t, None);
+    ExactAs::ALL.map(|x| {
+        let ty = || Box::new(t.clone());
+        let form = match x {
+            ExactAs::Itself => return itself,
+            ExactAs::Snap => Form::Snap { ty: ty() },
+            ExactAs::Model => Form::Model { ty: ty() },
+            ExactAs::Argument => Form::Itself { ty: ty() },
+        };
+        exact_form(d, st, &form, (t, itself))
+    })
 }
 
 /// Whether nothing in `t` can keep it from having an exact type, by its form

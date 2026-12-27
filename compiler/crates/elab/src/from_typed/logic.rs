@@ -6518,14 +6518,13 @@ impl Types<'_> {
             .zip(self.instance_dicts(node, ty))
             .enumerate()
             .map(|(i, (a, dicts))| {
-                let exact = ExactAs::ALL.map(|x| {
-                    let exact = self.env.of_type(path, i).names(x);
-                    exact.then(|| super::exact::known(node, self.exact_type(node, *a, x)).ok())?
-                });
                 if let t::Ty::Const(n) = self.d.ty(*a) {
                     let [_, fits] = const_terms(self.env.pointer_width, &core_len(n));
                     return ArgTerms::Const { fits: Some(fits) };
                 }
+                let exact = self.env.of_type(path, i).named(|| {
+                    (self.exact_types(node, *a)).map(|t| super::exact::known(node, t).ok())
+                });
                 ArgTerms::Type(Box::new(match self.type_arg_values(node, *a) {
                     Ok([_, model, reader, layout]) => TypeTerms {
                         model: Some(model),
@@ -7261,10 +7260,8 @@ impl Types<'_> {
                     model,
                     reader,
                     layout,
-                    exact: ExactAs::ALL.map(|x| {
-                        let exact = self.env.of_type(of, i).names(x);
-                        exact.then(|| self.exact_field(node, owner, a, terms, x))?
-                    }),
+                    exact: (self.env.of_type(of, i))
+                        .named(|| self.exact_field(node, owner, a, terms)),
                     dicts: vec![],
                 }))
             })
@@ -12391,8 +12388,7 @@ impl Types<'_> {
             domain: Arc::new(u.clone()),
             body: Arc::new(c::TmTree::Bound { i: 0 }),
         };
-        let [exact, snap, of_model, argument] =
-            ExactAs::ALL.map(|x| self.exact_of_logic(node, &u, x));
+        let [exact, snap, of_model, argument] = self.exact_of_logic(node, &u);
         let layout = layout::logical(self.env.pointer_width);
         Ok([u.clone(), u, id, layout, exact, snap, of_model, argument])
     }
@@ -12423,7 +12419,9 @@ impl Types<'_> {
             return Ok(const_terms(self.env.pointer_width, &core_len(n)).to_vec());
         }
         let mut terms = self.type_arg_values(node, a)?.to_vec();
-        terms.extend(used.exact().iter().map(|x| self.exact_type(node, a, *x)));
+        if used.exact() > 0 {
+            terms.extend(self.exact_types(node, a).into_iter().take(used.exact()));
+        }
         Ok(terms)
     }
 
@@ -12433,7 +12431,7 @@ impl Types<'_> {
     /// not known ([`super::exact::known`]): few callees take them.
     pub(super) fn type_arg_terms(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 8]> {
         let [snapshot, model, reader, layout] = self.type_arg_values(node, a)?;
-        let [exact, snap, of_model, argument] = ExactAs::ALL.map(|x| self.exact_type(node, a, x));
+        let [exact, snap, of_model, argument] = self.exact_types(node, a);
         Ok([
             snapshot, model, reader, layout, exact, snap, of_model, argument,
         ])

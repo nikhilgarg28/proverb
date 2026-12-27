@@ -1632,25 +1632,27 @@ impl Wanted<'_> {
 
 /// The logical variable for the bound `a: I`.
 pub fn dict_name(a: &str, i: &str) -> String {
-    format!("{a}::{i}")
+    // these names are made at every use of a type parameter, so formatting
+    // them would show in the time to check std
+    [a, "::", i].concat()
 }
 
 /// The logical variable for the snapshot type of the associated type
 /// `a::N` of the bound `a: I` (`Kernel.assocName`, `core.ty.assoc`).
 pub fn assoc_name(a: &str, i: &str, n: &str) -> String {
-    format!("{a}::{i}::{n}")
+    [a, "::", i, "::", n].concat()
 }
 
 /// The logical variable for the model type of the type variable `a`, a
 /// type parameter or an associated type of one (`Kernel.modelName`).
 pub fn model_name(a: &str) -> String {
-    format!("{a}::model")
+    [a, "::model"].concat()
 }
 
 /// The logical variable for the function from `a`'s snapshots to its
 /// models (`Kernel.modelFnName`).
 pub fn model_fn_name(a: &str) -> String {
-    format!("{a}::model_of")
+    [a, "::model_of"].concat()
 }
 
 /// The logical variable for the layout of the type variable `a`
@@ -1658,7 +1660,7 @@ pub fn model_fn_name(a: &str) -> String {
 /// `size_of<a>()` names, since two types with one snapshot type can differ
 /// in size (`mach.value`).
 pub fn layout_name(a: &str) -> String {
-    format!("{a}::layout")
+    [a, "::layout"].concat()
 }
 
 /// The logical variable for the exact type of the type variable `a`
@@ -1694,19 +1696,19 @@ impl ExactAs {
     /// The logical variable for it that goes with the type variable `a`.
     pub fn name(self, a: &str) -> String {
         let of = match self {
-            ExactAs::Itself => "exact",
-            ExactAs::Snap => "exact_snap",
-            ExactAs::Model => "exact_model",
-            ExactAs::Argument => "exact_self",
+            ExactAs::Itself => "::exact",
+            ExactAs::Snap => "::exact_snap",
+            ExactAs::Model => "::exact_model",
+            ExactAs::Argument => "::exact_self",
         };
-        format!("{a}::{of}")
+        [a, of].concat()
     }
 }
 
 /// The logical variable for the proof that the const parameter `n`, a
 /// number, fits `usize` (`core.check.const`, `Kernel.fitsVar`).
 pub fn fits_var(n: &str) -> String {
-    format!("{n}::fits")
+    [n, "::fits"].concat()
 }
 
 /// `usize`'s largest value at `width` bits.
@@ -2342,8 +2344,8 @@ struct KnownTypes {
     models: OfType<Stands, Option<Tm>>,
     /// [`Kernel::model_fn_within`].
     model_fns: OfType<(Stands, Stands), Tm>,
-    /// [`Kernel::exact`].
-    exacts: OfType<ExactAs, Tm>,
+    /// [`Kernel::exact_terms`].
+    exacts: OfType<(), [Tm; 4]>,
     /// The projections replaced by what implementations give
     /// ([`Impls::norm_ty`]).
     norms: Answers<Ty, Ty>,
@@ -3524,8 +3526,12 @@ impl<'p> Impls<'p, '_> {
                 // the trait's indices are the bound's
                 let iota = index_names(&tr.indices, &c.indices);
                 // a binding may name the receiver's logical variables, as
-                // its snapshot type (`core.ty.assoc`)
-                let renaming = param_renaming(st, &sigma);
+                // its snapshot type (`core.ty.assoc`); most supertraits are a
+                // name alone
+                let renaming = match tr.supers.iter().all(Bound::is_name) {
+                    true => vec![],
+                    false => param_renaming(st, &sigma),
+                };
                 todo.extend(tr.supers.iter().map(|s| {
                     let mut s = s.subst_all(st, &sigma, &renaming);
                     s.indices = s.indices.iter().map(|x| x.subst(st, &iota)).collect();
@@ -5686,10 +5692,16 @@ impl<'p> Kernel<'p> {
         self.exact_as(st, ExactAs::Itself, t)
     }
 
-    /// The exact type that `x` says, at `t` (`Kernel.exactTerms`).
+    /// The exact type that `x` says, at `t`.
     pub fn exact_as(&self, st: &mut Store, x: ExactAs, t: &Ty) -> Tm {
-        let find = |st: &mut Store| super::exact::exact_as(self, st, x, t);
-        self.once(st, |k| &mut k.exacts, x, t, find)
+        self.exact_terms(st, t)[x as usize]
+    }
+
+    /// The exact types that [`ExactAs::ALL`] lists, at `t`
+    /// (`Kernel.exactTerms`).
+    fn exact_terms(&self, st: &mut Store, t: &Ty) -> [Tm; 4] {
+        let find = |st: &mut Store| super::exact::exact_terms(self, st, t);
+        self.once(st, |k| &mut k.exacts, (), t, find)
     }
 
     /// Whether `t`, a type argument under `l`, has an exact type
@@ -6726,7 +6738,7 @@ impl<'p> Kernel<'p> {
                         xs.push(self.model_image_within(st, at, u));
                         xs.push(self.model_fn_within(st, &walk.deeper(), at, u));
                         xs.push(self.layout(st, u));
-                        xs.extend(ExactAs::ALL.map(|x| self.exact_as(st, x, u)));
+                        xs.extend(self.exact_terms(st, u));
                     }
                     xs.push(mk::bound(st, 0));
                     let f = c(st, &o.r#fn, &[]);
