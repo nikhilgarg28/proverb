@@ -702,7 +702,6 @@ pub fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mi
     needs(&Alive<k>);
 
 use foundation::mem::{IntoBytes, TryFromBytes, FromBytes, align_of};
-use foundation::logical::Exists;
 
 // The models needn't determine the snapshots, for instance for a NaN.
 #[attr(Lang { item: "lifetime.reads_model" })]
