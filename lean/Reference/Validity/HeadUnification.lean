@@ -1,5 +1,6 @@
 import Reference.Validity.HeadInstance
 import Reference.Validity.NoSpecialization
+import Reference.GenericQueries
 
 /-! Each transition of the structural unifier must preserve the existence
 of a common instance, or decide it. The supply of names used in the
@@ -323,6 +324,89 @@ theorem source_reports (w : World) (loc : Nat × Nat) :
           g.traitId = entry.1.traitId ∧ Common g.parts entry.1.parts) ∧
         (entry.1.file, entry.1.node) = loc := by
   simpa only [overlap_iff] using NoSpecialization.source w loc
+
+
+open Proverb.Generics
+
+/-- Independent registration judgment. Each new head must be structural and
+have no common instance with any earlier head of its trait. The witness keeps
+declaration occurrences, so repeated declarations cannot be collapsed. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization
+def Registry (previous : List RegisteredHead) : List Proverb.ImplDecl → Prop
+  | [] => True
+  | d :: ds => ∃ h, head d = some h ∧
+    (∀ entry ∈ previous, entry.1 = d.application.name → ¬ Common entry.2.2 h) ∧
+    Registry (previous ++ [(d.application.name, d.name, h)]) ds
+
+-- spec: gen.impl.coherence gen.impl.no-specialization
+private theorem clear (previous : List RegisteredHead) (traitName : String) (h : List Pattern) :
+    (previous.find? fun old => old.1 == traitName && overlap old.2.2 h) = none ↔
+      ∀ entry ∈ previous, entry.1 = traitName → ¬ Common entry.2.2 h := by
+  simp [List.find?_eq_none, overlap_iff, and_imp]
+
+-- spec: gen.impl.coherence gen.impl.no-specialization
+theorem register (previous : List RegisteredHead) (impls : List Proverb.ImplDecl) :
+    checkRegistry previous impls = .ok () ↔ Registry previous impls := by
+  induction impls generalizing previous with
+  | nil => simp [checkRegistry, Registry]
+  | cons d ds ih =>
+    cases structural : head d with
+    | none => simp [checkRegistry, Registry, structural]
+    | some h =>
+      cases hit : previous.find? (fun old => old.1 == d.application.name && overlap old.2.2 h) with
+      | none =>
+        have apart := (clear previous d.application.name h).mp hit
+        simp [checkRegistry, Registry, structural, hit, apart, ih]
+      | some old =>
+        have conflict : ¬ (∀ entry ∈ previous, entry.1 = d.application.name → ¬ Common entry.2.2 h) := by
+          intro apart
+          have miss := (clear previous d.application.name h).mpr apart
+          rw [hit] at miss
+          contradiction
+        simp [checkRegistry, Registry, structural, hit, conflict]
+
+/-- The first earlier conflicting declaration is named, even if an
+arbitrary suffix contains more conflicts. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization
+theorem first_clash (before after : List RegisteredHead) (old : RegisteredHead)
+    (d : Proverb.ImplDecl) (ds : List Proverb.ImplDecl) (h : List Pattern)
+    (structural : head d = some h)
+    (earlier : ∀ e ∈ before, e.1 = d.application.name → ¬ Common e.2.2 h)
+    (traitEq : old.1 = d.application.name) (overlaps : Common old.2.2 h) :
+    checkRegistry (before ++ old :: after) (d :: ds) =
+      .error s!"{d.name}: implementation overlaps {old.2.1}" := by
+  have miss := (clear before d.application.name h).mpr earlier
+  have hit := (overlap_iff old.2.2 h).mpr overlaps
+  simp [checkRegistry, structural, List.find?_append, miss, traitEq, hit]
+
+/-- The generic component builder uses this check on its complete registry. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization
+theorem coherent_iff (impls : List Proverb.ImplDecl) : coherent impls = .ok () ↔ Registry [] impls :=
+  register [] impls
+
+-- spec: gen.impl.coherence gen.impl.no-specialization
+def registryStage : Stage (List Proverb.ImplDecl) Unit Unit :=
+  Stage.ofDecision coherent (fun impls _ => Registry [] impls)
+    (fun impls u => by cases u; exact coherent_iff impls)
+
+
+/-- Every successful source query receives a registry that satisfies the
+judgment, including declarations the query itself never selects. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization
+theorem query_registry (w : Reference.Types.World) (types : List Reference.Types.Ty)
+    (scope : Reference.Types.TyScope) (declared required : Array Reference.Types.TraitApplication)
+    (omitDeclared : Bool) (out : Reference.Types.Queries.QueryComponent)
+    (ok : Reference.Types.Queries.build w types scope declared required omitDeclared = .ok out) :
+    Registry [] out.1.impls := by
+  unfold Reference.Types.Queries.build at ok
+  obtain ⟨result, _, tail⟩ := (bind_ok _ _ _).mp ok
+  obtain ⟨_, checked, returned⟩ := (bind_ok _ _ _).mp tail
+  have same : result = out := Except.ok.inj returned
+  subst out
+  unfold Reference.Types.Queries.checkComponent at checked
+  obtain ⟨u, registered, _⟩ := (bind_ok _ _ _).mp checked
+  cases u
+  exact (coherent_iff result.1.impls).mp registered
 
 end Reference.Validity.HeadUnification
 

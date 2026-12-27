@@ -218,14 +218,22 @@ partial def pattern (parameters : List String) : Ty → Option GenericHead.Patte
 def head (d : ImplDecl) : Option (List GenericHead.Pattern) :=
   (d.application.receiver :: d.application.types).mapM (pattern (d.parameters.map (·.name)))
 
-def coherent (impls : List ImplDecl) : Except String Unit := do
-  let mut previous : List (String × String × List GenericHead.Pattern) := []
-  for d in impls do
-    let some h := head d | throw s!"{d.name}: an implementation head is not structural"
-    for (traitName,name,old) in previous do
-      if traitName == d.application.name && GenericHead.overlap old h then
-        throw s!"{d.name}: implementation overlaps {name}"
-    previous := previous ++ [(d.application.name,d.name,h)]
+abbrev RegisteredHead := String × String × List GenericHead.Pattern
+
+/-- The first conflicting declaration is reported in registration order. -/
+def checkRegistry (previous : List RegisteredHead) : List ImplDecl → Except String Unit
+  | [] => .ok ()
+  | d :: ds =>
+    match head d with
+    | none => .error s!"{d.name}: an implementation head is not structural"
+    | some h =>
+      match previous.find? (fun old =>
+          old.1 == d.application.name && GenericHead.overlap old.2.2 h) with
+      | some old => .error s!"{d.name}: implementation overlaps {old.2.1}"
+      | none => checkRegistry (previous ++ [(d.application.name, d.name, h)]) ds
+
+def coherent (impls : List ImplDecl) : Except String Unit :=
+  checkRegistry [] impls
 
 /-- The subterm relationship is established structurally, before any runtime
 layout erasure. Projections contribute no guessed size relationship. -/

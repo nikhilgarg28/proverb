@@ -203,7 +203,10 @@ constructor. [HeadUnification](HeadUnification.lean) proves that every step pres
 existence of a solution or gives the final verdict. Substitution removes a
 variable from a finite supply, and each remaining step removes syntax.
 Thus the production solver always terminates and reports precisely the
-pairs with common instances. The proof covers every extracted source head.
+pairs with common instances. The proof covers every extracted source head. The normalized generic registry
+accepts exactly when every declaration has a structural head and no earlier
+head of the same trait has a common instance. Its first-overlap diagnostic
+names the earliest conflicting declaration.
 [CoreOverlap](CoreOverlap.lean) follows the separate Core algorithm through
 the receiver and all ordinary arguments, with the substitution from each
 step passed to the next. For a nominal head, its name and arguments enter

@@ -793,6 +793,22 @@
           "core.check.trait"
         ],
         "scope": "The actual Core variable list splits into the left-hand names and a right-hand list with no left-hand name in it. This holds for arbitrary binder names, including ones already ending in apostrophes."
+      },
+      {
+        "proof": "HeadUnification.coherent_iff",
+        "rules": [
+          "gen.impl.coherence",
+          "gen.impl.no-specialization"
+        ],
+        "scope": "The normalized generic registration pass accepts its complete declaration list exactly when every head exists and no two heads of the same trait admit a common finite instance. This includes unused and duplicate entries."
+      },
+      {
+        "proof": "HeadUnification.query_registry",
+        "rules": [
+          "gen.impl.coherence",
+          "gen.impl.no-specialization"
+        ],
+        "scope": "Every successful source generic query receives a program whose complete reachable registry satisfies structural head admission and pairwise disjointness. Other component checks can still reject an otherwise coherent registry."
       }
     ]
   }
