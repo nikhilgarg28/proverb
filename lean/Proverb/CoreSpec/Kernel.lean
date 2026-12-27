@@ -5598,6 +5598,7 @@ def Program.finiteOk (P : Program) : Chk Unit := do
 
 /-- An associated type is an implicit parameter. Class marks name declared
 members and a Copy parameter cannot also relax Discard. -/
+-- spec: gen.assoc gen.assoc.copy gen.assoc.discard types.class.copy core.check.trait
 def TraitDecl.checkAssociatedClasses (t : TraitDecl) : Chk Unit := do
   unless t.maybeLinearAssocs.all (t.assocs.contains ·) do
     throw (err "core.check.trait" s!"unknown associated type marked ?Discard in {t.name}")
