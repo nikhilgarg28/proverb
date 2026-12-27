@@ -167,4 +167,29 @@ theorem division (w : Nat) (a b : Int) (nz : b ≠ 0)
   obtain ⟨d, m⟩ := divRem w a b nz q r allowed
   exact ⟨step _ _ d, step _ _ m⟩
 
+/-- On the proved path every admitted calculation returns its mathematical
+result. This is an observation about results, independent of how the
+caller supplied fit or which instructions a backend emits. -/
+-- spec: ops.no-test ops.split
+theorem proved_result (hcalc : Calculation op args x) (hw : 0 < w) (fit : InRange s w x)
+    (size : Bool) (ins : List Kernel.Ty) (heap : Heap) :
+    prim (op .proved) (.int w s size) ins args heap = .ok ([.int x], heap) :=
+  executes hcalc hw size ins heap (.exact fit)
+
+/-- The two reasons a conversion is legal lead to the same step. A type
+inclusion needs no individual fit fact. -/
+-- spec: ops.as.value ops.no-test ops.int.convert
+theorem cast_value {fromWidth : Nat} {fromSigned : Bool}
+    (source : InRange fromSigned fromWidth x) (hw : 0 < w)
+    (admit : (∀ z, InRange fromSigned fromWidth z → InRange s w z) ∨ InRange s w x)
+    (sourceSize destSize : Bool) (heap : Heap) :
+    prim (.convert .proved) (.int w s destSize) [.int fromWidth fromSigned sourceSize]
+        [[.int x]] heap = .ok ([.int x], heap) :=
+  proved_result .convert hw (admit.elim (fun all => all x source) id) _ _ _
+
+-- spec: ops.as.value
+theorem char_code (scalar : Nat) (heap : Heap) :
+    prim .charCode (.int 32 false false) [.char] [[.char scalar]] heap =
+      .ok ([.int scalar], heap) := rfl
+
 end Reference.Validity.Integer

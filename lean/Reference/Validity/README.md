@@ -73,6 +73,24 @@ explicitly replaces it with `#[test(ignore)]`. That spelling also appears
 in `syntax.attr`. The [filter theorem](Testing.lean) starts with an ignore
 bit. It says nothing about which source tokens produce that bit.
 
+### Superseded arithmetic behavior
+
+The [revisions in Chapter 18](../../../spec/18-proposed-fungible-contracts.md)
+withdraw the checked column of `ops.split`, withdraw `ops.checked.elide`
+and restate integer casts through `ops.as.value`. The old checked mode is
+still a useful control for the mathematical range. The three corresponding
+claims have `revisedBy` in the clause index and are separated from the
+current evidence. No permission to insert a runtime test follows from
+them. `proved_result` and `cast_value` cover the successful interpreter
+step given fit. They leave open the exact choice of obligations in the
+frontend and the instruction sequence produced by a backend.
+
+An RFC row alone cannot settle a rule. For instance the unnumbered
+[accepted record for literal checking](../../../design/core-semantics.md)
+covers `types.literal.range`. Also check
+[provisional rules](../../../issues/provisional-rules.md) and later
+decisions before claiming a rule is fully specified.
+
 ## Review boundaries
 
 | Module | Checked claim | Outside the claim |

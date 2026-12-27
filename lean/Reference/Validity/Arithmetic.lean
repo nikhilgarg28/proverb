@@ -79,14 +79,15 @@ theorem truncate_exact (w : Nat) (hw : 0 < w) (s : Bool) (x : Int) :
   rw [truncate w hw]
   simp [Represents]
 
--- Ordinary checked addition aborts exactly on an out-of-range mathematical sum.
+-- Legacy IR mode only. RFC 0003 withdrew checked addition from ordinary built-ins.
 -- spec: ops.split
 theorem addAbort (w : Nat) (s : Bool) (x y : Int) :
     Prim.arith .add .checked w s x y = .abort ↔ ¬ InRange s w (x + y) := by
   rw [← fitsRange]
   simp [Prim.arith, Prim.byMode, show (Prim.Mode.checked == .flag) = false from rfl]
 
--- Given a fit proof the run cannot distinguish checked and proved addition.
+-- Comparison with the legacy mode on fitting inputs. This grants no permission
+-- to emit a checked addition in current Core.
 -- spec: ops.checked.elide
 theorem elide (w : Nat) (s : Bool) (x y : Int) (bound : InRange s w (x+y)) :
     Prim.arith .add .checked w s x y = Prim.arith .add .proved w s x y := by
@@ -112,7 +113,8 @@ theorem flag (w : Nat) (s : Bool) (x y : Int) :
   change Prim.Result.bool (!(Prim.fits w s (x + y))) = .bool true ↔ _
   simp
 
--- For checked integer conversions the only successful answer is the original value.
+-- The legacy checked conversion helper returns the original value on success.
+-- The current proved conversion in the interpreter is covered by Runtime.
 -- spec: ops.int.convert
 theorem convert (w : Nat) (s : Bool) (x y : Int) :
     Prim.convert .checked w s x = .int y ↔ InRange s w x ∧ x = y := by

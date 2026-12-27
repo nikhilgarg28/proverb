@@ -238,8 +238,11 @@ def attach_clauses(index, audit, records, changed):
         row['parts'] = record['parts']
         spans = []
         for part in record['parts']:
-            require(part.keys() == {'quote', 'scope', 'proofs'} and part['scope'].strip()
+            require(part.keys() - {'revisedBy'} == {'quote', 'scope', 'proofs'} and part['scope'].strip()
                     and part['proofs'] and part['quote'].strip(), f'{key}: incomplete clause')
+            if 'revisedBy' in part:
+                ref = part['revisedBy']
+                require(ref in index and ref != key, f'{key}: invalid replacement rule {ref}')
             for proof in part['proofs']:
                 require(edges[key, proof] == 1, f'{key}: missing or ambiguous theorem {proof}')
                 unused.discard((key, proof))
@@ -262,6 +265,8 @@ def attach_clauses(index, audit, records, changed):
             end = finish
         rest.append(body[end:].strip())
         row['unmapped'] = [text for text in rest if text]
+        row['prior'] = [part for part in record['parts'] if 'revisedBy' in part]
+        row['parts'] = [part for part in record['parts'] if 'revisedBy' not in part]
     require(not unused, f'validity theorems missing clause scope: {sorted(unused)}')
 
 
@@ -411,6 +416,7 @@ def main():
              f'{len(proofs)} scoped theorem declarations in the validity modules cite '
              f'{len(proved_parts)} rule IDs. {len(index) - len(proved_parts)} IDs have no such citation.',
              f"{sum(len(r['parts']) for r in scopes)} scoped claims on {len(scopes)} IDs. "
+             f"{sum(len(r.get('prior', [])) for r in index.values())} prior claims set aside. "
              f"{sum(bool(r['unmapped']) for r in index.values())} IDs have unmapped text. "
              f"Stale claims excluded for {len(stale)} IDs. All claims need English review.",
              f"{len(sections)} unmarked sections and trust documents to classify separately.",

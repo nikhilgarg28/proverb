@@ -156,6 +156,18 @@ class Coverage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'overlapping quotes'):
             audit.attach_clauses(index, rows, {'a.b': dict(parts=[part, part], open='C.')}, {})
 
+    def test_replaced_claim_is_audited_separately(self):
+        path = audit.VALIDITY + 'Demo.lean'
+        rows = {path: [{'kind': 'theorem', 'name': 'go', 'rules': ['a.b']}]}
+        part = dict(quote='A.', scope='Prior behavior.', proofs=['Demo.go'], revisedBy='a.c')
+        records = {'a.b': dict(parts=[part], open='Review callers.')}
+        index = {'a.b': {'english': 'A.'}, 'a.c': {'english': 'B.'}}
+        audit.attach_clauses(index, rows, records, {})
+        self.assertEqual(index['a.b']['parts'], [])
+        self.assertEqual(index['a.b']['prior'], [part])
+        with self.assertRaisesRegex(ValueError, 'invalid replacement'):
+            audit.attach_clauses({'a.b': {'english': 'A.'}}, rows, records, {})
+
     def test_stale_quotes_do_not_silently_count_toward_current_evidence(self):
         path = audit.VALIDITY + 'Demo.lean'
         rows = {path: [{'kind': 'theorem', 'name': 'go', 'rules': ['a.b']}]}

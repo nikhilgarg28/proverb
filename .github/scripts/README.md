@@ -84,6 +84,9 @@ The scope job checks the proposed tree even on design-only changes.
   A changed chapter can invalidate an existing quote. The report marks
   that rule stale, excludes its claims and exposes its entire text until a
   build updates the record. An edit introducing an invalid quote fails.
+  For a superseded clause, `revisedBy` names the current rule. Those
+  claims and their proofs remain auditable in `prior` and are excluded
+  from the count of current claims. A reviewer must identify revisions.
 * The model job adds the output of `cargo xtask rfcs --rules-json` via
   `--provenance`. The spec ID sets must agree. A proposal alone does
   not justify a proof claim about the current language. Each row includes

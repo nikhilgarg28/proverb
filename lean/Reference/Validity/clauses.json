@@ -345,25 +345,38 @@
         "scope": "A restricted-to-restricted named re-export succeeds exactly within the original scope and audience. It preserves binding identity."
       },
       {
-        "quote": "each module segment and the final binding must be accessible at the use.",
-        "scope": "The intersection of two visibility sets permits exactly those sites permitted by both. This leaves traversal of all path segments open.",
         "proofs": [
           "Resolution.comparable",
           "Resolution.intersection"
-        ]
+        ],
+        "quote": "each module segment and the final binding must be accessible at the use.",
+        "scope": "The intersection of two visibility sets permits exactly those sites permitted by both. This leaves traversal of all path segments open."
       },
       {
-        "quote": "Re-exports add paths to the same declaration identity",
-        "scope": "For any audience and source binding a named re-export preserves identity and namespace. Access at the re-export site and audience inclusion are necessary and sufficient for success, even for sites outside the current build.",
         "proofs": [
           "Resolution.covers_iff",
           "Resolution.named_iff"
-        ]
+        ],
+        "quote": "Re-exports add paths to the same declaration identity",
+        "scope": "For any audience and source binding a named re-export preserves identity and namespace. Access at the re-export site and audience inclusion are necessary and sufficient for success, even for sites outside the current build."
+      }
+    ]
+  },
+  "ops.as.value": {
+    "open": "Check admissible type pairs, agreement on source and target widths, proof-slot classification and lowering, and well-formedness of scalar input cells.",
+    "parts": [
+      {
+        "proofs": [
+          "Runtime.cast_value",
+          "Runtime.char_code"
+        ],
+        "quote": "Its result has the value of `x`.",
+        "scope": "At the interpreter interface, a proved integer conversion preserves the original integer with a type inclusion or an individual fit fact. A character converts to its scalar number."
       }
     ]
   },
   "ops.checked.elide": {
-    "open": "Prove the fit proof is justified, the compiler only elides legal checks and execution is preserved for all operations.",
+    "open": "RFC 0003 explicitly withdraws this rule. Verify that built-in proved operations do not use the legacy checked path.",
     "parts": [
       {
         "proofs": [
@@ -371,7 +384,8 @@
           "Arithmetic.elide"
         ],
         "quote": "The compiler may omit an overflow check that `linear` proves cannot fail.",
-        "scope": "Addition agrees across checked and proved modes given a fit fact. Wrapping conversion also preserves a fitting value."
+        "revisedBy": "ops.no-test",
+        "scope": "Legacy checked mode only. Addition agrees across checked and proved modes given a fit fact. Wrapping conversion also preserves a fitting value."
       }
     ]
   },
@@ -383,7 +397,8 @@
           "Arithmetic.convert"
         ],
         "quote": "Between integers it preserves the mathematical value",
-        "scope": "Checked conversion returns the input precisely on fit in the destination."
+        "revisedBy": "ops.as.value",
+        "scope": "Legacy checked mode only. Checked conversion returns the input precisely on fit in the destination."
       },
       {
         "proofs": [
@@ -395,6 +410,13 @@
         ],
         "quote": "`D_W(U_W(x))` for the source mathematical value and destination width `W`",
         "scope": "For positive widths, wrapping conversion selects exactly the in-range representative congruent to the original, preserving a fitting value."
+      },
+      {
+        "proofs": [
+          "Runtime.cast_value"
+        ],
+        "quote": "always succeeding when every source value fits the destination",
+        "scope": "For integer primitives the proved conversion returns the exact input when source range inclusion is supplied."
       }
     ]
   },
@@ -453,6 +475,19 @@
       }
     ]
   },
+  "ops.no-test": {
+    "open": "Prove the source checker selects these proof obligations, every caller supplies fit, and executable lowering omits runtime tests. Cover division and compound assignments.",
+    "parts": [
+      {
+        "proofs": [
+          "Runtime.proved_result",
+          "Runtime.cast_value"
+        ],
+        "quote": "that the result is a value of its type is an obligation at the use",
+        "scope": "From a fit premise the proved arithmetic and conversion steps always return the mathematical result and preserve the heap. This is a semantic result, independent of instruction selection."
+      }
+    ]
+  },
   "ops.result-facts": {
     "open": "Prove the other operators, contracts and the facts made available to callers.",
     "parts": [
@@ -466,7 +501,7 @@
     ]
   },
   "ops.split": {
-    "open": "Prove the remaining operation cases, preconditions at uses, selection of modes and runtime enforcement.",
+    "open": "The Chapter 18 revision withdraws the checked column. Verify current source obligations under ops.no-test, including proof placement and lowering to the proved path.",
     "parts": [
       {
         "proofs": [
@@ -474,7 +509,15 @@
           "Arithmetic.addAbort"
         ],
         "quote": "*checked*, testing at runtime and aborting on failure.",
-        "scope": "Checked addition aborts exactly on an out-of-range sum."
+        "revisedBy": "ops.no-test",
+        "scope": "Legacy checked mode only. Checked addition aborts exactly on an out-of-range sum."
+      },
+      {
+        "proofs": [
+          "Runtime.proved_result"
+        ],
+        "quote": "requiring its precondition at the use as a hole with no runtime check",
+        "scope": "The proved primitive step is exact on fitting inputs. This does not establish proof search at the use or absence of emitted checks."
       }
     ]
   },
