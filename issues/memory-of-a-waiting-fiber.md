@@ -24,3 +24,4 @@ The numbers are in the RFC under "Measurements". The older design is the one of 
 ### 2026-12-27, decided
 
 The owner chose cutting, after a comparison with the older design. The byte counts of the first trial were too high, more so for the older design, and are corrected in the RFC. The text of RFC 0175 is a separate step.
+- 2026-12-27: the owner accepted RFC 0175.

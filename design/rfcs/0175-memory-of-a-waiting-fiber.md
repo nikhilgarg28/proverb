@@ -1,6 +1,6 @@
 # RFC 0175: The memory of a waiting fiber
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/memory-of-a-waiting-fiber.md
 - **Supersedes:** none
 

@@ -1,6 +1,6 @@
 # 175. The memory of a waiting fiber
 
-**Proposed by [RFC 0175](../design/rfcs/0175-memory-of-a-waiting-fiber.md).** Nothing here is accepted or
+These rules are from [RFC 0175](../design/rfcs/0175-memory-of-a-waiting-fiber.md), which the owner accepted on 2026-12-27. Nothing here is
 built. The chapter says how a function that may wait is compiled. It adds nothing to the source language, and it makes
 `fiber.memory` of [chapter 150](150-proposed-waiting-and-fibers.md) exact.
 
