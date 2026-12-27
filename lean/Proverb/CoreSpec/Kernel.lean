@@ -5596,6 +5596,16 @@ def Program.finiteOk (P : Program) : Chk Unit := do
     if seen.contains n then
       throw { decl := n, rule := "types.decl.finite", detail := s!"{n} holds a value of its own type inline" }
 
+/-- An associated type is an implicit parameter. Class marks name declared
+members and a Copy parameter cannot also relax Discard. -/
+def TraitDecl.checkAssociatedClasses (t : TraitDecl) : Chk Unit := do
+  unless t.maybeLinearAssocs.all (t.assocs.contains ·) do
+    throw (err "core.check.trait" s!"unknown associated type marked ?Discard in {t.name}")
+  unless t.copyAssocs.all (t.assocs.contains ·) do
+    throw (err "core.check.trait" s!"unknown associated type marked Copy in {t.name}")
+  if let some n := t.copyAssocs.find? t.maybeLinearAssocs.contains then
+    throw (err "core.check.trait" s!"associated type {t.name}::{n} is marked both Copy and ?Discard")
+
 /-- Each implementation is the only one that applies to its type and trait
 arguments, gives every associated type, and names for each runtime member
 a function whose signature is the member's, with `Self` and the trait's
@@ -5608,10 +5618,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
   -- A default body is a function over `Self: I` and the trait's
   -- parameters, then the member's own, with the member's signature.
   for t in P.traits do
-    unless t.maybeLinearAssocs.all (t.assocs.contains ·) do
-      throw (err "core.check.trait" s!"unknown associated type marked ?Discard in {t.name}")
-    unless t.copyAssocs.all (t.assocs.contains ·) do
-      throw (err "core.check.trait" s!"unknown associated type marked Copy in {t.name}")
+    t.checkAssociatedClasses
     for (m, f) in t.defaults do
       (do
         let some msig := t.members.lookup m
