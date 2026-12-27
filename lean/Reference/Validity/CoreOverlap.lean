@@ -122,16 +122,67 @@ theorem logical (vs : List String) (s : Substitution) (A B : KTy) (f g : Form KT
 
 -- spec: core.check.trait
 private def variables (i j : Impl) : List String :=
-  i.typeParams.map (·.name) ++ j.typeParams.map (·.name ++ "'")
+  let left := i.typeParams.map (·.name)
+  left ++ j.typeParams.map (fun q => q.name ++ overlapSuffix left)
 
 -- spec: core.check.trait
-def rightHead (j : Impl) : List Ty :=
-  let ren := j.typeParams.map fun q => (q.name, {q with name := q.name ++ "'"}.arg)
+def rightHead (i j : Impl) : List Ty :=
+  let suffix := overlapSuffix (i.typeParams.map (·.name))
+  let ren := j.typeParams.map fun q => (q.name, {q with name := q.name ++ suffix}.arg)
   (j.ty :: j.args).map (·.subst ren id id)
+
+-- spec: core.check.trait
+private theorem length_bound (left : List String) (x : String) (mem : x ∈ left) :
+    x.length ≤ left.foldr (fun n bound => max n.length bound) 0 := by
+  induction left with
+  | nil => cases mem
+  | cons n ns ih =>
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact Nat.le_max_left ..
+    · exact (ih later).trans (Nat.le_max_right ..)
+
+/-- Every transformed right-hand name differs from every left-hand name,
+including arbitrary Core names that already contain apostrophes. -/
+-- spec: core.check.trait gen.impl.no-specialization
+theorem fresh (left : List String) (x y : String) (mem : x ∈ left) :
+    x ≠ y ++ overlapSuffix left := by
+  unfold overlapSuffix
+  split
+  · intro eq
+    have sizes := congrArg (fun z : String => z.toList.length) eq
+    simp only [String.toList_append, String.toList_ofList, List.length_append, List.length_replicate,
+      String.length_toList] at sizes
+    have bound := length_bound left x mem
+    omega
+  · rename_i clean
+    intro eq
+    have ends : x.endsWith '\'' = true :=
+      String.endsWith_char_iff_exists_append.mpr ⟨y, eq⟩
+    exact clean (List.any_eq_true.mpr ⟨x, mem, ends⟩)
+
+-- spec: core.check.trait gen.impl.no-specialization
+theorem injective_names (left : List String) (x y : String) :
+    x ++ overlapSuffix left = y ++ overlapSuffix left ↔ x = y := by
+  constructor
+  · intro eq
+    apply String.toList_injective
+    have lists := congrArg String.toList eq
+    simpa only [String.toList_append, List.append_left_inj] using lists
+  · rintro rfl; rfl
+
+-- spec: core.check.trait gen.impl.no-specialization
+theorem scopes (i j : Impl) :
+    let left := i.typeParams.map (·.name)
+    let right := j.typeParams.map (fun q => q.name ++ overlapSuffix left)
+    variables i j = left ++ right ∧ ∀ x ∈ left, x ∉ right := by
+  refine ⟨rfl, ?_⟩
+  intro x mem other
+  obtain ⟨q, _, eq⟩ := List.mem_map.mp other
+  exact fresh _ x q.name mem eq.symm
 
 -- spec: core.check.trait gen.impl.no-specialization
 def Compatible (i j : Impl) : Prop :=
-  i.trait = j.trait ∧ ∃ final, Chain (variables i j) [] (i.ty :: i.args) (rightHead j) final
+  i.trait = j.trait ∧ ∃ final, Chain (variables i j) [] (i.ty :: i.args) (rightHead i j) final
 
 -- spec: core.check.trait gen.impl.no-specialization
 theorem overlap_iff (i j : Impl) : i.overlaps j = true ↔ Compatible i j := by

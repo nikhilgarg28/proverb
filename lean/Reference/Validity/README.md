@@ -215,7 +215,10 @@ connects both actual unifiers on entire forests of ground nominal constructors.
 Their results agree at every nesting depth. Core admission rejects duplicate
 nominal heads with the same trait, even when their indices and evidence differ
 at every constructor. Source extraction, Core variable binding and agreement
-with concrete evidence remain open.
+with concrete evidence remain open. The binder lists that Core supplies to the
+unifier are provably disjoint for all names. The earlier rule of appending
+one apostrophe allowed a binder from one declaration to coincide with one
+from the other. [Standalone fix and regression](https://github.com/nikhilgarg28/proverb/pull/944).
 
 ## Reading a claim
 

@@ -3152,23 +3152,27 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
     if i.r#trait != j.r#trait {
         return false;
     }
-    let ren: Vec<(String, Ty)> = j
-        .type_params
-        .iter()
-        .map(|q| {
-            let apart = TyParam {
-                name: format!("{}'", q.name),
-                ..q.clone()
-            };
-            (q.name.clone(), apart.arg())
-        })
-        .collect();
-    let vars: Vec<String> = i
-        .type_params
-        .iter()
-        .map(|q| q.name.clone())
-        .chain(j.type_params.iter().map(|q| format!("{}'", q.name)))
-        .collect();
+    let suffix = if i.type_params.iter().any(|q| q.name.ends_with('\'')) {
+        let longest = i
+            .type_params
+            .iter()
+            .map(|q| q.name.chars().count())
+            .max()
+            .unwrap_or(0);
+        Cow::Owned("'".repeat(longest + 1))
+    } else {
+        Cow::Borrowed("'")
+    };
+    let mut vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
+    let mut ren = Vec::with_capacity(j.type_params.len());
+    for q in &j.type_params {
+        let apart = TyParam {
+            name: format!("{}{suffix}", q.name),
+            ..q.clone()
+        };
+        vars.push(apart.name.clone());
+        ren.push((q.name.clone(), apart.arg()));
+    }
     let head = |m: &super::Impl| -> Vec<Ty> {
         std::iter::once(m.ty.clone())
             .chain(m.args.iter().cloned())

@@ -718,7 +718,7 @@
       },
       {
         "quote": "Two implementations of one trait whose heads unify, with their parameters renamed apart, are rejected, so at most one applies.",
-        "scope": "Whole-program Core admission requires exactly one overlapping declaration occurrence for each original implementation, including unused ones. In the source structural algebra, the complete overlap decision is equivalent to a common finite-tree instance under independent substitutions. The kernel's separate unifier and its relationship to concrete evidence still need the corresponding result for Core types. For arbitrary Core declarations a successful overlap test has a trace threading a single substitution from the receiver through all ordinary arguments and requiring the same trait and arity. The trace decomposes nominal types, tuples, pointers, slices, functions, arrays, logical types and primitive atoms according to the real Core unifier. With no right-hand binders the whole written head enters the trace unchanged. The variable-binding steps and normalization still need a common-instance interpretation. On all ground nominal forests the complete independent Core unifier succeeds exactly at equal constructor trees and preserves any incoming substitution. The proof requires no recursion budget or bound on the index and evidence payloads.",
+        "scope": "Whole-program Core admission requires exactly one overlapping declaration occurrence for each original implementation, including unused ones. In the source structural algebra, the complete overlap decision is equivalent to a common finite-tree instance under independent substitutions. The kernel's separate unifier and its relationship to concrete evidence still need the corresponding result for Core types. For arbitrary Core declarations a successful overlap test has a trace threading a single substitution from the receiver through all ordinary arguments and requiring the same trait and arity. The trace decomposes nominal types, tuples, pointers, slices, functions, arrays, logical types and primitive atoms according to the real Core unifier. With no right-hand binders the whole written head enters the trace unchanged. The variable-binding steps and normalization still need a common-instance interpretation. On all ground nominal forests the complete independent Core unifier succeeds exactly at equal constructor trees and preserves any incoming substitution. The proof requires no recursion budget or bound on the index and evidence payloads. The Core binder lists passed to unification are disjoint for every string spelling and the transformation is injective within the right-hand list.",
         "proofs": [
           "NoSpecialization.counted",
           "NoSpecialization.admitted",
@@ -787,7 +787,11 @@
           "NominalOverlap.unifies_args",
           "NominalOverlap.kernel",
           "NominalOverlap.agreement",
-          "NominalOverlap.rejects"
+          "NominalOverlap.rejects",
+          "CoreOverlap.length_bound",
+          "CoreOverlap.fresh",
+          "CoreOverlap.injective_names",
+          "CoreOverlap.scopes"
         ]
       }
     ]
@@ -1515,7 +1519,7 @@
     "parts": [
       {
         "quote": "There is no specialization: no implementation overrides another.",
-        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open. Any two successful Core traces at distinct table positions against the same registered implementation force whole-program rejection, including unused declarations. For every finite ground nominal forest, two original implementations of the same trait with that receiver and arguments force rejection. Their logical indices and evidence may differ independently at every occurrence. Both overlap decisions are derived from the common structure.",
+        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open. Any two successful Core traces at distinct table positions against the same registered implementation force whole-program rejection, including unused declarations. For every finite ground nominal forest, two original implementations of the same trait with that receiver and arguments force rejection. Their logical indices and evidence may differ independently at every occurrence. Both overlap decisions are derived from the common structure. The Core binder lists passed to unification are disjoint for every string spelling and the transformation is injective within the right-hand list.",
         "proofs": [
           "NoSpecialization.singleton",
           "NoSpecialization.selects",
@@ -1543,7 +1547,10 @@
           "NominalOverlap.unifies_args",
           "NominalOverlap.kernel",
           "NominalOverlap.agreement",
-          "NominalOverlap.rejects"
+          "NominalOverlap.rejects",
+          "CoreOverlap.fresh",
+          "CoreOverlap.injective_names",
+          "CoreOverlap.scopes"
         ]
       }
     ]

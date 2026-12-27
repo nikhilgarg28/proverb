@@ -785,6 +785,14 @@
           "core.check.trait"
         ],
         "scope": "For any two Core implementations whose heads are forests of nominal constructors, the real Core overlap test and the source structural algebra agree. Both reduce to trait identity and equality of the constructor forests. Logical indices and evidence at each occurrence are arbitrary."
+      },
+      {
+        "proof": "CoreOverlap.scopes",
+        "rules": [
+          "gen.impl.no-specialization",
+          "core.check.trait"
+        ],
+        "scope": "The actual Core variable list splits into the left-hand names and a right-hand list with no left-hand name in it. This holds for arbitrary binder names, including ones already ending in apostrophes."
       }
     ]
   }

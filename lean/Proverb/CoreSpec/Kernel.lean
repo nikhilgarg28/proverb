@@ -5422,11 +5422,24 @@ def unifyTys (vars : List String) (σ : List (String × Ty)) :
 partial_fixpoint
 end
 
+/-- A common suffix keeps distinct right-hand names distinct. When a
+left-hand name already ends in a prime, make the suffix longer than
+every left-hand name. -/
+-- spec: core.check.trait
+def overlapSuffix (left : List String) : String :=
+  if left.any (fun n => n.endsWith '\'') then
+    let longest := left.foldr (fun n bound => max n.length bound) 0
+    String.ofList (List.replicate (longest + 1) '\'')
+  else "'"
+
 /-- Two implementations of one trait could apply to one type: their heads,
 with the parameters of each renamed apart, unify. -/
 def Impl.overlaps (i j : Impl) : Bool :=
-  let ren := j.typeParams.map fun q => (q.name, { q with name := q.name ++ "'" }.arg)
-  let vars := i.typeParams.map (·.name) ++ j.typeParams.map (·.name ++ "'")
+  let left := i.typeParams.map (·.name)
+  let suffix := overlapSuffix left
+  let apart := fun (q : TyParam) => q.name ++ suffix
+  let ren := j.typeParams.map fun q => (q.name, { q with name := apart q }.arg)
+  let vars := left ++ j.typeParams.map apart
   let jHead := (j.ty :: j.args).map (·.subst ren id id)
   i.trait == j.trait && (unifyTys vars [] (i.ty :: i.args) jHead).isSome
 
