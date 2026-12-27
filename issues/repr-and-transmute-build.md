@@ -620,3 +620,17 @@ Planned at the owner's request, after RFC 0111 was accepted.
   predicate for every four-byte input in both orders. Lean checked the
   file. A separate source program proved the little-endian branch of
   that check using three indexed reads and no unchecked character.
+
+### Comparing byte readers
+
+- The model job now compares an independent Rust decoder to the Lean
+  readers for 528 types and 8,166 inputs. They agreed locally on 1,095
+  accepted inputs and 7,071 rejections. The generator includes 512
+  nested declarations, sparse tags, zero-length arrays, impossible
+  zero-size fields, padding, both character byte orders and malformed
+  text. Slices and text use an intentionally small length limit of 15
+  so both sides of the bound are exercised.
+- Accepting 2 as a boolean failed the exhaustive one-byte test.
+  Reversing character byte order in a temporary copy failed against
+  Lean on U+D7FF. These are two of the three comparisons for milestone
+  2. Running generated Proverb checks on the same inputs is still open.

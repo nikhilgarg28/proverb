@@ -238,6 +238,13 @@ jobs:
           export LEAN_PATH="$PWD/lean/.lake/build/lib/lean"
           cd compiler
           PROVERB_LAYOUT_ORACLES=1 cargo test -p proverb-codegen --test layout_abi
+      - name: Compare byte readers with the Lean model
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          (cd lean && lake build Proverb.Machine.ByteScalars)
+          export LEAN_PATH="$PWD/lean/.lake/build/lib/lean"
+          cd compiler
+          PROVERB_BYTE_ORACLE=1 cargo test -p proverb-driver --test byte_readers
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
