@@ -7,6 +7,7 @@ import Reference.Validity.Character
 import Reference.Validity.Configuration
 import Reference.Validity.Constant
 import Reference.Validity.Conversion
+import Reference.Validity.Copy
 import Reference.Validity.FieldMove
 import Reference.Validity.Formula
 import Reference.Validity.Index

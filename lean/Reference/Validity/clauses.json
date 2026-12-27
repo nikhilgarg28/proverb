@@ -276,7 +276,7 @@
     ]
   },
   "core.check.copy": {
-    "open": "Derive Copy membership from declarations, establish availability through projections and show that all source copies reach these clauses with a valid store.",
+    "open": "Close agreement of declarative and executable lookup for every place, including evidence elaboration, and show the kernel Copy classifier agrees with the Copy definition in core.ctx.own.cell on all admitted declarations and types. The classifier uses a fixed recursion budget (existing consistency audit CORE-21). No premise about declaration uniqueness or generator preservation is needed for the copy branch itself.",
     "parts": [
       {
         "proofs": [
@@ -288,10 +288,14 @@
           "Read.copy_errors",
           "Read.single",
           "Symbolic.cannot_reuse",
-          "Symbolic.reuse_labels"
+          "Symbolic.reuse_labels",
+          "Copy.derivation",
+          "Copy.checked",
+          "Copy.kernel",
+          "Copy.lookup_error"
         ],
         "quote": "G(p) = t T is Copy ---------------------------------------------- copy p has value t, and leaves G unchanged",
-        "scope": "Conditional on resolution and Copy agreement, the real copy branch is equivalent to OperandOk, including the exact value and unchanged store and generator. Its rejection rule is determined by prior resolution, wholeness, Copy, sizedness and read access. Discharged for all local and static roots, including a previously moved local."
+        "scope": "Conditional on resolution and Copy agreement, the real copy branch is equivalent to OperandOk, including the exact value and unchanged store and generator. Its rejection rule is determined by prior resolution, wholeness, Copy, sizedness and read access. Discharged for all local and static roots, including a previously moved local. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup."
       }
     ]
   },
@@ -349,10 +353,13 @@
           "Read.copy_fault",
           "Read.move_fault",
           "Access.shared",
-          "Access.read_only"
+          "Access.read_only",
+          "Copy.derivation",
+          "Copy.checked",
+          "Copy.kernel"
         ],
         "quote": "While it is in force, a place that overlaps `p` is not used except through `x` if `M` is `&mut`, and is only read (copied, passed or held by `&`, branched on by `case &`) if `M` is `&`.",
-        "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn. The actual operand branch requires read access on copy and write access on move, including the respective failure labels. Traversal through a payload opened for sharing rules out mutation even when nested."
+        "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn. The actual operand branch requires read access on copy and write access on move, including the respective failure labels. Traversal through a payload opened for sharing rules out mutation even when nested. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup."
       }
     ]
   },
@@ -698,10 +705,13 @@
           "Read.copy_ok",
           "Read.move_ok",
           "Read.copy_fault",
-          "Read.move_fault"
+          "Read.move_fault",
+          "Copy.derivation",
+          "Copy.checked",
+          "Copy.kernel"
         ],
         "quote": "A place of type `[T]` or `str` is never declared by `var`, is never the operand of `move` or `copy`, the target of `:=`, a field, or an argument by value.",
-        "scope": "At the constant operand boundary, a string accepted by the shared payload helper is rejected as unsized. All declaratively valid constant operands are sized. This covers no place projections or call dispatch. The unsized predicate selects exactly slices and strings. Once the preceding whole-content and class checks succeed, both real operand branches reject those types with core.ctx.unsized."
+        "scope": "At the constant operand boundary, a string accepted by the shared payload helper is rejected as unsized. All declaratively valid constant operands are sized. This covers no place projections or call dispatch. The unsized predicate selects exactly slices and strings. Once the preceding whole-content and class checks succeed, both real operand branches reject those types with core.ctx.unsized. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup."
       }
     ]
   },
@@ -850,7 +860,8 @@
           "Read.move_accepts",
           "Read.move_errors",
           "Read.single",
-          "Symbolic.reuse_labels"
+          "Symbolic.reuse_labels",
+          "Copy.lookup_error"
         ],
         "quote": "o ::= copy p | move p | c operands; c a constant",
         "scope": "For every resolved constant the real operand checker agrees with OperandOk on the type, content and final state and preserves the generator. This also supplies the single-operand premise of the list traversal. The same traversal covers arbitrary mixed lists with local and static copies and moves, preserving the generator across state changes. A second use of a just-moved local fails with the operand's label."

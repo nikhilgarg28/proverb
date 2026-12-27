@@ -1,0 +1,423 @@
+{
+  "Configuration and test discovery": {
+    "rules": [
+      "cfg.helpers",
+      "cfg.placement",
+      "cfg.predicate",
+      "cfg.selection",
+      "test.declaration",
+      "test.inclusion",
+      "test.permissions",
+      "test.selection"
+    ],
+    "open": "Connect parsed placement, target options, selection, discovery and the user filter on the same source tree.",
+    "evidence": [
+      {
+        "proof": "Configuration.selected_iff",
+        "rules": [
+          "cfg.helpers",
+          "cfg.placement",
+          "cfg.selection",
+          "test.declaration",
+          "test.inclusion"
+        ],
+        "scope": "On the supplied tree, selection and discovery produce exactly the nodes and declarations in the selection derivation."
+      },
+      {
+        "proof": "Configuration.select_iff",
+        "rules": [
+          "cfg.helpers",
+          "cfg.placement",
+          "cfg.predicate",
+          "test.inclusion"
+        ],
+        "scope": "On a supplied attribute list, expansion, placement and the implicit test flag jointly determine inclusion."
+      },
+      {
+        "proof": "Configuration.discover_iff",
+        "rules": [
+          "test.declaration",
+          "test.inclusion",
+          "test.permissions"
+        ],
+        "scope": "Discovery checks active test attributes and eligible function shape with the supplied permissions."
+      }
+    ]
+  },
+  "Child process outcome": {
+    "rules": [
+      "test.termination",
+      "test.report",
+      "test.isolation",
+      "test.selection"
+    ],
+    "open": "Connect selected identities, return conversion, cleanup and the real child transport to the final harness result.",
+    "evidence": [
+      {
+        "proof": "Testing.pass_iff",
+        "rules": [
+          "test.report",
+          "test.isolation"
+        ],
+        "scope": "For every exit and frame, passing requires a successful exit and a passing report."
+      },
+      {
+        "proof": "Testing.numeric_iff",
+        "rules": [
+          "test.termination",
+          "test.report"
+        ],
+        "scope": "Failure with a zero numeric payload still has a tag distinct from success."
+      }
+    ]
+  },
+  "Name lookup through imports": {
+    "rules": [
+      "mod.names.lookup",
+      "mod.use",
+      "mod.use.forms",
+      "mod.use.glob",
+      "mod.use.namespaces",
+      "mod.vis",
+      "mod.vis.default",
+      "mod.vis.local"
+    ],
+    "open": "Compose root and segment resolution, written import trees, namespace lookup and re-export visibility on bindings produced from source.",
+    "evidence": [
+      {
+        "proof": "Resolution.requests",
+        "rules": [
+          "mod.use.forms",
+          "mod.use.glob"
+        ],
+        "scope": "Flattening a parsed tree yields exactly the named requests in its derivation."
+      },
+      {
+        "proof": "Resolution.lookupAt_iff",
+        "rules": [
+          "mod.names.lookup",
+          "mod.vis",
+          "mod.use.namespaces"
+        ],
+        "scope": "At one resolved scope, name, namespace and visibility jointly determine binding membership."
+      },
+      {
+        "proof": "Resolution.permits",
+        "rules": [
+          "mod.vis.default",
+          "mod.vis"
+        ],
+        "scope": "A restricted audience permits exactly descendants in the same crate."
+      }
+    ]
+  },
+  "Method selection and implementation ownership": {
+    "rules": [
+      "mod.method.own",
+      "mod.method.outside",
+      "mod.method.clash",
+      "mod.coherence.orphan",
+      "values.modes.call-site"
+    ],
+    "open": "Generate candidates from lawful implementations, compute receiver applicability and then apply qualified or dot-call rules.",
+    "evidence": [
+      {
+        "proof": "Resolution.methods",
+        "rules": [
+          "mod.method.own",
+          "mod.method.outside",
+          "mod.method.clash"
+        ],
+        "scope": "On supplied applicable candidates, accessibility, inherent precedence and in-scope traits give one selected candidate set."
+      }
+    ]
+  },
+  "Operand access and ownership": {
+    "rules": [
+      "core.check.copy",
+      "core.check.move",
+      "core.check.hold",
+      "core.check.accessor",
+      "core.check.apart",
+      "core.check.put",
+      "core.any.held",
+      "core.any.open",
+      "core.ctx.unsized",
+      "core.check.static",
+      "core.ctx.own.cell",
+      "core.syntax.places",
+      "core.syntax.statements"
+    ],
+    "open": "Discharge common premises about place resolution and ownership classes on admitted programs. Compose holds and operand evaluation with their callers.",
+    "evidence": [
+      {
+        "proof": "Copy.kernel",
+        "rules": [
+          "core.check.copy",
+          "core.ctx.unsized",
+          "core.check.hold"
+        ],
+        "scope": "For every place and program, the kernel returns the looked-up content and unchanged store exactly when the type classifier permits copying, the type is sized and all overlapping holds permit reading."
+      },
+      {
+        "proof": "Read.move_ok",
+        "rules": [
+          "core.check.move",
+          "core.ctx.unsized",
+          "core.check.hold",
+          "core.check.put"
+        ],
+        "scope": "After lookup, size, ownership, logical type, write access and the write-back jointly determine a successful move."
+      },
+      {
+        "proof": "Access.root",
+        "rules": [
+          "core.check.hold",
+          "core.check.static",
+          "core.check.accessor"
+        ],
+        "scope": "Access to resolved roots agrees with static and held-root restrictions."
+      },
+      {
+        "proof": "Access.overlap",
+        "rules": [
+          "core.check.apart",
+          "core.check.hold"
+        ],
+        "scope": "Resolved-path overlap is determined by the separation relation."
+      },
+      {
+        "proof": "Access.read_only",
+        "rules": [
+          "core.any.open",
+          "core.check.hold"
+        ],
+        "scope": "A shared open payload in a local blocks write access along that path."
+      }
+    ]
+  },
+  "Symbolic stores and open places": {
+    "rules": [
+      "core.ctx",
+      "core.ctx.read",
+      "core.check.call.part",
+      "core.check.case",
+      "core.check.select",
+      "core.check.unpack",
+      "core.check.move",
+      "values.open.move",
+      "values.open.use",
+      "core.any.open",
+      "core.syntax.places",
+      "core.syntax.decls"
+    ],
+    "open": "Connect case entry and unpack to reachable stores, their updates and the contents observed after joins, including nested cases.",
+    "evidence": [
+      {
+        "proof": "FieldMove.move",
+        "rules": [
+          "core.check.move",
+          "values.open.move",
+          "values.open.use"
+        ],
+        "scope": "Moving a direct field of an open local preserves sibling observations and empties the selected field."
+      },
+      {
+        "proof": "Symbolic.logic",
+        "rules": [
+          "core.check.call.part",
+          "core.check.case",
+          "core.ctx.read"
+        ],
+        "scope": "Symbolic writes preserve the logical context and its existing facts."
+      },
+      {
+        "proof": "Write.one",
+        "rules": [
+          "core.check.call.part",
+          "core.check.case"
+        ],
+        "scope": "On the declaration agreement domain, executable and declarative writes agree including case-payload updates."
+      }
+    ]
+  },
+  "Explicit proof operands": {
+    "rules": [
+      "core.check.apart",
+      "core.syntax.terms",
+      "elab.hole",
+      "core.syntax.statements"
+    ],
+    "open": "Connect hole resolution and its generator updates to operand lists and to the obligations created at the call.",
+    "evidence": [
+      {
+        "proof": "Apart.explicit",
+        "rules": [
+          "core.check.apart",
+          "core.syntax.terms",
+          "elab.hole"
+        ],
+        "scope": "An explicit hole-free proof is passed through unchanged by the actual proof elaborator."
+      }
+    ]
+  },
+  "Array and slice bounds": {
+    "rules": [
+      "core.check.element",
+      "core.check.len",
+      "core.dyn.steps",
+      "ops.by.prop",
+      "ops.by.ops",
+      "types.param.const.value"
+    ],
+    "open": "Connect source normalization and actual kernel typing to the bounds decision, including symbolic lengths and width checks.",
+    "evidence": [
+      {
+        "proof": "Index.bounds_model",
+        "rules": [
+          "core.check.element",
+          "core.dyn.steps",
+          "ops.by.prop"
+        ],
+        "scope": "One numerical decision for every normalized pair satisfies every applicable spelling and predicts the projection on a supplied layout."
+      },
+      {
+        "proof": "Index.projected_length",
+        "rules": [
+          "core.check.len",
+          "core.dyn.steps"
+        ],
+        "scope": "An admitted range followed by length returns its endpoint difference and preserves the heap."
+      }
+    ]
+  },
+  "Storage and stuck execution": {
+    "rules": [
+      "core.dyn.state",
+      "core.dyn.steps",
+      "core.dyn.stuck"
+    ],
+    "open": "Relate typed source transfers to active cells, layout and the interpreter heap, including empty and inactive cells.",
+    "evidence": [
+      {
+        "proof": "Storage.write_iff",
+        "rules": [
+          "core.dyn.steps",
+          "core.dyn.stuck"
+        ],
+        "scope": "A resolved cell write succeeds precisely on a live in-bounds span of the supplied block."
+      },
+      {
+        "proof": "Storage.read_after_write",
+        "rules": [
+          "core.dyn.state",
+          "core.dyn.steps"
+        ],
+        "scope": "Reading a successfully written span recovers the written cells."
+      }
+    ]
+  },
+  "Literal types and content": {
+    "rules": [
+      "core.check.literal",
+      "types.literal.range",
+      "ops.int.neg",
+      "types.primitive",
+      "core.syntax.types",
+      "core.syntax.places",
+      "text.lit.str"
+    ],
+    "open": "Establish source annotations, target sizes and the operand/static distinction for every literal spelling.",
+    "evidence": [
+      {
+        "proof": "Literal.range_error",
+        "rules": [
+          "core.check.literal",
+          "types.literal.range",
+          "ops.int.neg"
+        ],
+        "scope": "The source and Core range decisions agree on the supported annotated integer literal domain."
+      },
+      {
+        "proof": "Constant.agrees",
+        "rules": [
+          "core.check.literal",
+          "core.syntax.places"
+        ],
+        "scope": "On resolved constants, the executable operand result agrees with the declarative value and store."
+      }
+    ]
+  },
+  "Character representation and conversion": {
+    "rules": [
+      "text.char",
+      "types.logical.snapshot",
+      "core.syntax.types",
+      "ops.as.value",
+      "core.check.prim"
+    ],
+    "open": "Connect scalar values, generated proof fields, checking and the source conversion declarations.",
+    "evidence": [
+      {
+        "proof": "Character.constant_snapshot",
+        "rules": [
+          "core.syntax.types",
+          "types.logical.snapshot"
+        ],
+        "scope": "A character constant inhabits the scalar range used by its snapshot construction."
+      }
+    ]
+  },
+  "Integer operations and proof obligations": {
+    "rules": [
+      "core.check.prim",
+      "core.dyn.steps",
+      "ops.as.value",
+      "ops.by.ops",
+      "ops.by.prop",
+      "ops.int.bits",
+      "ops.int.convert",
+      "ops.int.div",
+      "ops.int.shift-methods",
+      "ops.int.variants",
+      "ops.no-test",
+      "ops.result-facts",
+      "ops.split"
+    ],
+    "open": "Compose use-site proof generation, primitive dispatch and the current arithmetic API, including the replacement for earlier checked operations.",
+    "evidence": [
+      {
+        "proof": "Primitive.arithmetic",
+        "rules": [
+          "core.check.prim",
+          "ops.by.prop"
+        ],
+        "scope": "Under aligned operands the generated obligation has the arithmetic meaning required for executing the operation."
+      },
+      {
+        "proof": "Primitive.conversion",
+        "rules": [
+          "core.check.prim",
+          "ops.by.prop"
+        ],
+        "scope": "For aligned integer casts the obligation suffices for the specified result."
+      },
+      {
+        "proof": "Obligation.admitted_step",
+        "rules": [
+          "ops.no-test",
+          "ops.by.ops"
+        ],
+        "scope": "Truth of the modeled arithmetic proof condition suffices for the corresponding arithmetic step."
+      },
+      {
+        "proof": "Shift.left_far",
+        "rules": [
+          "ops.int.bits",
+          "ops.int.shift-methods"
+        ],
+        "scope": "The modeled far left shift agrees with its arithmetic bound."
+      }
+    ]
+  }
+}

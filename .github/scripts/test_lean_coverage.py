@@ -233,6 +233,32 @@ throw (CoreSpec.err rule "detail")
             with self.assertRaisesRegex(ValueError, 'quote missing or ambiguous'):
                 audit.attach_clauses(index, rows, records, {audit.CLAUSES: ''})
 
+    def test_whole_clause_review_cannot_hide_unmapped_text(self):
+        part = dict(quote='A.', scope='Every input.', proofs=['Demo.go'])
+        records = {'a': dict(parts=[part], complete='The stated decision is exhaustive.')}
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a'])]}
+        audit.attach_clauses({'a': dict(english='A.')}, rows, records, {})
+        with self.assertRaisesRegex(ValueError, 'coverage of all text'):
+            audit.attach_clauses({'a': dict(english='A. B.')}, rows, records, {})
+
+    def test_joint_evidence_needs_current_claims_on_each_participant(self):
+        item = dict(proof='Demo.both', rules=['a', 'b'], scope='On a shared input.')
+        families = {'decision': dict(rules=['a', 'b', 'c'], open='Construct the input.', evidence=[item])}
+        part = dict(proofs=['Demo.both'])
+        index = {'a': dict(parts=[part]), 'b': dict(parts=[part]), 'c': {}}
+        audit.attach_interactions(index, families)
+        self.assertEqual(index['a']['clauseCoverage'], 'partial')
+        self.assertEqual(index['a']['jointCoverage'], 'scoped')
+        self.assertEqual(index['c']['jointCoverage'], 'pending')
+        index['b']['stale'] = True
+        audit.attach_interactions(index, families)
+        self.assertEqual(index['a']['jointCoverage'], 'pending')
+        index['b'] = dict(parts=[dict(proofs=['Demo.other'])])
+        with self.assertRaisesRegex(ValueError, 'lacks current clause'):
+            audit.attach_interactions(index, families)
+        with self.assertRaisesRegex(ValueError, 'identify the decisions'):
+            audit.attach_interactions(index, {})
+
     def test_orphan_step_and_missing_litmus(self):
         self.put('spec/basic.md', 'r[a.b]\nA.')
         self.put('lean/RULES.tsv', '')

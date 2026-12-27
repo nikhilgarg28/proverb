@@ -71,6 +71,27 @@ language-wide claim. A missing proof indicates an investigation. A concrete
 reachable input on which two normative clauses demand incompatible outcomes
 establishes a conflict.
 
+The generated per-rule JSON reports two independent statuses. For
+`clauseCoverage`, a partial entry has quoted claims, unquoted passages
+in `unmapped`, and unresolved semantic requirements in `open`. A whole
+rule requires a positive review explaining why its current claims exhaust
+the English. The audit checks its text coverage and theorem references.
+A review still has to check that those theorems express the English.
+
+The [interaction register](interactions.json) lists decisions shared by
+rules. Each entry identifies which rules a theorem relates, the scope of
+that proof and the remaining obligation. In the per-rule report,
+`jointCoverage` is scoped when at least one such proof covers that rule,
+pending when only obligations are recorded, and unassessed when the rule
+has yet to be assigned. A stale participant invalidates the shared evidence.
+
+Work depth first from the inference under review. Follow its semantic
+premises, then return to the parent and compose their theorems. For
+`core.check.copy`, [Copy](Copy.lean) characterizes the entire operand
+branch on an arbitrary place. The classifier and the meaning of place
+lookup are its two remaining dependencies. The registered interactions
+with size and holds retain those dependencies explicitly.
+
 ## Reading a claim
 
 For each proof, the [clause index](clauses.json) quotes the part of a rule

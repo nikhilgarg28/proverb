@@ -14,6 +14,7 @@ MANIFEST = 'lean/source.json'
 MODEL = ('lean/Reference/', 'lean/Proverb/', 'lean/SourceRunMain.lean')
 VALIDITY = 'lean/Reference/Validity/'
 CLAUSES = VALIDITY + 'clauses.json'
+INTERACTIONS = VALIDITY + 'interactions.json'
 INFRASTRUCTURE = {VALIDITY + file for file in ('Stage.lean', 'Traversal.lean')}
 DECL = re.compile(r"^\s*(?:@\[[^\]]+\]\s*)?(?:(?:private|protected|noncomputable|partial|unsafe|public)\s+)*"
                   r"(def|inductive|theorem)\s+([^\s(\[{:=]+)")
@@ -240,9 +241,10 @@ def attach_clauses(index, audit, records, changed):
         if key not in records:
             continue
         record = records[key]
-        require(record.keys() == {'parts', 'open'} and record['open'].strip() and record['parts'],
+        review = 'complete' if 'complete' in record else 'open'
+        require(record.keys() == {'parts', review} and record[review].strip() and record['parts'],
                 f'{key}: describe the claim and remaining obligations')
-        row['open'] = record['open']
+        row[review] = record[review]
         row['parts'] = record['parts']
         spans = []
         for part in record['parts']:
@@ -275,7 +277,42 @@ def attach_clauses(index, audit, records, changed):
         row['unmapped'] = [text for text in rest if text]
         row['prior'] = [part for part in record['parts'] if 'revisedBy' in part]
         row['parts'] = [part for part in record['parts'] if 'revisedBy' not in part]
+        if review == 'complete':
+            require(not row['unmapped'] and not row['prior'],
+                    f'{key}: whole-rule review requires current coverage of all text')
     require(not unused, f'validity theorems missing clause scope: {sorted(unused)}')
+
+
+def attach_interactions(index, families):
+    """Attach separately reviewed joint obligations to the same per-rule report."""
+    for row in index.values():
+        row['clauseCoverage'] = ('stale' if row.get('stale') else
+                                 'complete' if row.get('complete') else
+                                 'partial' if row.get('parts') else 'unstarted')
+        row['interactions'] = {}
+    for decision, family in families.items():
+        rules = set(family['rules'])
+        require(len(rules) == len(family['rules']) and len(rules) >= 2 and rules <= index.keys()
+                and family['open'].strip(), f'{decision}: invalid joint obligation')
+        for key in rules:
+            index[key]['interactions'][decision] = {'open': family['open'], 'evidence': []}
+        for item in family['evidence']:
+            keys = set(item['rules'])
+            require(len(keys) == len(item['rules']) and len(keys) >= 2 and keys <= rules
+                    and item['scope'].strip(), f'{decision}: invalid interaction scope')
+            # A changed English anchor invalidates the joint claim for every participant.
+            if any(index[k].get('stale') for k in keys):
+                continue
+            for k in keys:
+                require(any(item['proof'] in part['proofs'] for part in index[k].get('parts', [])),
+                        f"{decision}: {item['proof']} lacks current clause evidence for {k}")
+            for k in keys:
+                index[k]['interactions'][decision]['evidence'].append(item)
+    for key, row in index.items():
+        require(row['clauseCoverage'] not in {'partial', 'complete'} or row['interactions'],
+                f'{key}: identify the decisions this rule constrains')
+        row['jointCoverage'] = ('scoped' if any(f['evidence'] for f in row['interactions'].values())
+                                else 'pending' if row['interactions'] else 'unassessed')
 
 
 def surrounding(index):
@@ -344,6 +381,7 @@ def inventory(changed):
         for key in refs:
             index[key]['litmus'].append(case)
     attach_clauses(index, audit, read(CLAUSES), changed)
+    attach_interactions(index, read(INTERACTIONS))
     return index, audit
 
 
@@ -506,6 +544,13 @@ def main():
         started, total = current_claim_counts(index)
         lines.append(f"{started} of {total} accepted or legacy rule IDs have a current scoped claim. "
                      f"{total - started} await their first current claim.")
+        current = [row for row in index.values() if row['provenance']['group'] in {'accepted RFC', 'legacy'}]
+        completed = sum(row['clauseCoverage'] == 'complete' for row in current)
+        joint = Counter(row['jointCoverage'] for row in current)
+        lines.append(f"{completed} current rule IDs have reviewed whole-clause coverage. "
+                     f"Joint consistency: {joint['scoped']} have scoped proofs, "
+                     f"{joint['pending']} are assigned to open obligations without a joint proof, "
+                     f"{joint['unassessed']} await assessment.")
     if args.runs:
         lines += dashboard(index)
     if args.surrounding:
