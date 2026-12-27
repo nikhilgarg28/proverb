@@ -1185,3 +1185,24 @@ The four type snapshots and the 118 positive programs and 173 marks
 in the six directories had no regressions. The CI gate on 283d9141,
 before these changes, reported +19.93% for name resolution, +9.92%
 for types, +4.58% for std per line. Both package rows need more work.
+
+### Aligned lifetime cuts
+
+The two align_to methods follow the cut proved in Machine.ByteCuts.
+Find the first aligned address in source steps, then take whole groups
+of size b / gcd(a, b) in source elements. This avoids multiplying the
+two strides. A zero stride leaves the source in the prefix. Shared
+references carry a proof of cut_model via the snapshots of the three
+ranges. Exclusive references come from two disjoint splits. As with
+try_view, the trusted step extends the loan of the tested place.
+
+All four new driver tests passed. The three executable examples returned
+42 in both profiles on C, LLVM and Cranelift. They cover 16 starts by
+34 lengths, three-byte elements grouped into two-byte elements, an empty
+middle for a slice of units, and writes to each of the three pieces.
+Making the model use alignment one for every cut failed at address 33
+and length two for a two-byte target. The new positive example checks
+the returned proof. The bool rejection now reports P0225 at its mark.
+The six directories have 119 positive examples, still with 25 gaps,
+and 173 checked marks with no regression. Clippy passed on all targets
+of the workspace before adding the driver tests.

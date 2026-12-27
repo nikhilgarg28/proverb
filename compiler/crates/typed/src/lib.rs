@@ -287,12 +287,14 @@ pub struct FnAttrs {
 /// The language items of the only functions that build a `Ref` or a `RefMut`
 /// from its fields (`mod.std.trusted.checked`). Type checking holds every
 /// other function to that.
-pub const PROJECTIONS: [&str; 5] = [
+pub const PROJECTIONS: [&str; 7] = [
     "lifetime.project_ref",
     "lifetime.project_mut",
     "lifetime.split_mut",
     "lifetime.view_shared",
     "lifetime.view_exclusive",
+    "lifetime.cut_shared",
+    "lifetime.cut_exclusive",
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

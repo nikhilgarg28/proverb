@@ -11748,6 +11748,99 @@ std/lifetime/api.prvb:
   806:17 s: A, held by `&mut`
   808:21 x: B, held by `&mut`
   809:39 r: RefMut<the key of a `using` block, B>
+  824:5 all: <[A] as Model>::M
+  825:5 front: <[A] as Model>::M
+  826:5 mid: <[B] as Model>::M
+  827:5 back: <[A] as Model>::M
+  829:13 i: Nat
+  830:17 j: Nat
+  842:31 self: Ref<k, [A]>
+  842:41 front: Ref<k, [A]>
+  842:61 mid: Ref<k, [B]>
+  842:79 back: Ref<k, [A]>
+  846:13 s: [A], held by `&`
+  847:13 addr: usize
+  848:13 i: usize
+  849:13 n: usize
+  850:13 j: usize
+  851:13 left: [A], held by `&`
+  852:13 source: [A], held by `&`
+  853:13 right: [A], held by `&`
+  854:13 dest: [B], held by `&`
+  855:13 a: Snap<[A]>
+  856:13 b: Snap<[B]>
+  857:13 l: Lending<[A]>, held by `&`
+  858:13 m: Lending<[B]>, held by `&`
+  859:13 r: Lending<[A]>, held by `&`
+  860:20 x: Ref<the key of a `using` block, [A]>
+  861:24 y: Ref<the key of a `using` block, [B]>
+  862:28 z: Ref<the key of a `using` block, [A]>
+  863:25 link: @(..)
+  864:25 before: @(..)
+  866:25 same: @(..)
+  868:25 after: @(..)
+  870:25 accepted: @(..)
+  873:25 witnesses: @(..)
+  876:25 valid: @(..)
+  877:29 g: Goal
+  878:25 xs: List<Snap<A>>
+  879:25 ls: List<Snap<A>>
+  880:25 ms: List<Snap<A>>
+  881:25 rs: List<Snap<A>>
+  882:25 p: usize
+  883:25 q: usize
+  884:25 first: @(..)
+  885:25 run: @(..)
+  886:25 last: @(..)
+  887:25 w: List<<A as Model>::M>
+  888:25 u: List<<A as Model>::M>
+  888:60 v: Snap<A>
+  890:25 to_model: @(..)
+  891:25 len_eq: @(..)
+  892:45 v: Snap<A>
+  893:25 bound: @(..)
+  894:25 b: @(..)
+  894:68 m: Nat
+  895:25 extent: @(..)
+  896:42 t: List<<A as Model>::M>
+  897:25 prefix: @(..)
+  898:58 v: Snap<A>
+  901:25 last_all: @(..)
+  902:40 n: Nat
+  903:25 suffix: @(..)
+  904:58 v: Snap<A>
+  906:52 t: List<<A as Model>::M>
+  907:25 first_range: @(..)
+  908:42 t: List<<A as Model>::M>
+  909:25 middle: @(..)
+  911:46 v: Snap<A>
+  915:30 t: List<<A as Model>::M>
+  918:25 last_range: @(..)
+  919:42 t: List<<A as Model>::M>
+  921:25 read: @(..)
+  924:30 t: List<<A as Model>::M>
+  927:25 first_ref: @(..)
+  928:25 last_ref: @(..)
+  929:25 ordered: @(..)
+  930:25 pieces: @(..)
+  931:33 lo: Nat
+  932:37 hi: Nat
+  940:25 cut: @(..)
+  941:29 g: Goal
+  956:43 self: RefMut<k, [A]>
+  959:17 whole: RefMut<k, [A]>
+  960:13 s: [A], held by `&mut`
+  961:13 addr: usize
+  962:13 i: usize
+  963:14 left: [A], held by `&mut`
+  963:20 rest: [A], held by `&mut`
+  964:13 n: usize
+  965:14 source: [A], held by `&mut`
+  965:22 right: [A], held by `&mut`
+  966:13 dest: [B], held by `&mut`
+  967:34 x: RefMut<the key of a `using` block, [A]>
+  968:38 y: RefMut<the key of a `using` block, [B]>
+  969:43 z: RefMut<the key of a `using` block, [A]>
 std/mem.prvb:
   27:29 dest: T, held by `&mut`
   27:43 value: T
@@ -23176,6 +23269,36 @@ std/lifetime/body.prvb:
   959:51 parent: RefMut<k, [T]>
   959:75 mid: usize
   965:12 parts: (RefMut<k, [T]>, RefMut<k, [T]>)
+  972:18 address: usize
+  972:34 stride: usize
+  972:49 alignment: usize
+  972:67 n: usize
+  972:81 front: usize
+  978:13 i: usize
+  979:13 addr: usize
+  980:13 bound: @(..)
+  994:17 a: usize
+  994:27 b: usize
+  994:37 n: usize
+  994:51 span: usize
+  995:13 x: usize
+  996:13 y: usize
+  998:13 r: usize
+  1005:9 width: usize
+  1009:9 rest: usize
+  1017:5 xs: List<Snap<A>>
+  1018:5 lo: Nat
+  1019:5 hi: Nat
+  1020:5 part: List<Snap<A>>
+  1021:5 ordered: @(..)
+  1022:5 bound: @(..)
+  1023:5 seen: @(..)
+  1024:52 v: Snap<A>
+  1025:32 v: Snap<A>
+  1028:46 v: Snap<A>
+  1029:28 v: Snap<A>
+  1031:9 view: @(..)
+  1031:34 v: Snap<A>
 std/loans_impl.prvb:
   3:15 a: Book
   3:24 b: Book

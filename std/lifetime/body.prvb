@@ -966,3 +966,68 @@ fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mid: u
         Err(_) => None,
     }
 }
+
+// Scan to the first aligned source element. Advance the observed
+// number only. All returned pointers come from splitting the slice.
+fn aligned_front(address: usize, stride: usize, alignment: usize, n: usize) -> (front: usize)
+    gives(@(front <= n))
+{
+    if stride == 0 || alignment == 0 {
+        return n;
+    }
+    let mut i = 0usize;
+    let mut addr = address;
+    let mut bound: @(i <= n) = _;
+    while i < n {
+        if addr % alignment == 0 {
+            return i;
+        }
+        addr = addr.wrapping_add(stride);
+        i += 1;
+        bound = _;
+    }
+    n
+}
+
+// A whole group has b/gcd(a,b) source elements. No product of
+// widths, or even a count in bytes, has to fit in a word.
+fn whole_groups(a: usize, b: usize, n: usize) -> (span: usize) gives(@(span <= n)) {
+    let mut x = a;
+    let mut y = b;
+    while y != 0 {
+        let r = x % y;
+        x = y;
+        y = r;
+    }
+    if x == 0 {
+        return 0;
+    }
+    let width = b / x;
+    if width == 0 {
+        return 0;
+    }
+    let rest = n % width;
+    if rest > n {
+        return 0;
+    }
+    n - rest
+}
+
+logic fn cut_range<A: IntoBytes>(
+    xs: List<Snap<A>>,
+    lo: Nat,
+    hi: Nat,
+    part: List<Snap<A>>,
+    ordered: @(lo <= hi),
+    bound: @(hi <= length(xs)),
+    seen: @(
+        project(drop_list(lo, take_list(hi, xs)), |v: Snap<A>| <A as Model>::model(v))
+            === project(part, |v: Snap<A>| <A as Model>::model(v))
+    ),
+) -> @(
+    drop_list(lo, take_list(hi, project(xs, |v: Snap<A>| <A as Model>::model(v))))
+        === project(part, |v: Snap<A>| <A as Model>::model(v))
+) {
+    let view = project_view(xs, |v: Snap<A>| <A as Model>::model(v), lo, hi, ordered, bound);
+    trans(sym(view), seen)
+}

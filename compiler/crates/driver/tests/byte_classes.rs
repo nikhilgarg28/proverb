@@ -1211,3 +1211,142 @@ fn main() -> u32 {
 "#,
     );
 }
+
+#[test]
+fn align_to_keeps_the_partition_and_needs_every_bit_pattern() {
+    accepted(include_str!(
+        "../../../../litmus/transmute/align-to.accept.prvb"
+    ));
+    refused(
+        include_str!("../../../../litmus/transmute/align-to-bool.reject.prvb"),
+        "P0225",
+        "FromBytes",
+    );
+}
+
+#[test]
+fn align_to_at_every_offset_and_length() {
+    runs::runs(
+        r#"
+use foundation::mem::IntoBytes;
+
+fn cut(b: &[u8], start: usize, n: usize) -> bool {
+    using b.lend() as r {
+        let (x, y, z) = r.align_to<u32>();
+        let left = &x.deref();
+        let middle = &y.deref();
+        let right = &z.deref();
+        let gap = (4usize - start % 4) % 4;
+        let p = if gap > n {
+            n
+        } else {
+            gap
+        };
+        if p > n {
+            return false;
+        }
+        left.len() == p && middle.len() == (n - p) / 4 && right.len() == (n - p) % 4
+    }
+}
+
+fn main() -> u32 {
+    let x = [0u32; 12];
+    let b = &x.view<[u8]>();
+    if b.len() != 48 {
+        return 2;
+    }
+    let mut i = 0usize;
+    while i < 16 {
+        let mut n = 0usize;
+        while n <= 33 {
+            if !cut(&b[i..i + n], i, n) {
+                return 3;
+            }
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn align_to_writes_three_disjoint_ranges() {
+    runs::runs(
+        r#"
+use foundation::mem::IntoBytes;
+
+fn set(s: &mut [u8]) -> bool {
+    using s.lend_mut() as r {
+        let (mut x, mut y, mut z) = r.align_to<u32>();
+        let a = &mut x.deref_mut();
+        let b = &mut y.deref_mut();
+        let c = &mut z.deref_mut();
+        if a.len() != 3 || b.len() != 1 || c.len() != 2 {
+            return false;
+        }
+        a[2] = 3;
+        b[0] = 42;
+        c[0] = 9;
+        true
+    }
+}
+
+fn main() -> u32 {
+    let mut words = [0u32; 3];
+    {
+        let bytes = &mut words.view_mut<[u8]>();
+        if bytes.len() != 12 {
+            return 1;
+        }
+        if !set(&mut bytes[1..10]) {
+            return 2;
+        }
+        if bytes[3] != 3 || bytes[8] != 9 {
+            return 3;
+        }
+    }
+    words[1]
+}
+"#,
+    );
+}
+
+#[test]
+fn align_to_groups_whole_elements_and_preserves_empty_values() {
+    runs::runs(
+        r#"
+fn main() -> u32 {
+    let rows = [[7u8; 3]; 7];
+    using rows[..].lend() as r {
+        let (x, y, z) = r.align_to<u16>();
+        let left = &x.deref();
+        let middle = &y.deref();
+        let right = &z.deref();
+        if left.len() > 1 || right.len() != 1 - left.len() {
+            return 1;
+        }
+        if middle.len() != 9 {
+            return 2;
+        }
+        if middle[8] != 1799 {
+            return 3;
+        }
+    }
+    let units = [(); 5];
+    using units[..].lend() as r {
+        let (x, y, z) = r.align_to<u64>();
+        let left = &x.deref();
+        let middle = &y.deref();
+        let right = &z.deref();
+        if left.len() != 5 || middle.len() != 0 || right.len() != 0 {
+            return 4;
+        }
+    }
+    42
+}
+"#,
+    );
+}

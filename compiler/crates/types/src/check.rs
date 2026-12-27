@@ -7477,8 +7477,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // Inherent methods are not module items. Only the method
             // returning the same kind of reference can extend its loan.
             let allowed = match item.as_str() {
-                "lifetime.view_shared" => self.sig.receiver.is_some() && reader.is_lang(id, "ref"),
-                "lifetime.view_exclusive" => {
+                "lifetime.view_shared" | "lifetime.cut_shared" => {
+                    self.sig.receiver.is_some() && reader.is_lang(id, "ref")
+                }
+                "lifetime.view_exclusive" | "lifetime.cut_exclusive" => {
                     self.sig.receiver.is_some() && reader.is_lang(id, "ref_mut")
                 }
                 _ => world.lang_item(&item).is_some_and(|f| {

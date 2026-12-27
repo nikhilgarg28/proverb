@@ -1181,7 +1181,7 @@ static-mut-cell/without-globals.reject.prvb:9 P0224: reported
 static-read/static-written.reject.prvb:7 P0228: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
-transmute/align-to-bool.reject.prvb:10 P0225: wrong: reports P0203
+transmute/align-to-bool.reject.prvb:10 P0225: reported
 transmute/bool-unknown.reject.prvb:10 P0312: reported
 transmute/char-surrogate.reject.prvb:10 P0312: reported
 transmute/generic-size-unknown.reject.prvb:8 P0312: reported
