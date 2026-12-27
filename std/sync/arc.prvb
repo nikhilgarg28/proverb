@@ -13,17 +13,17 @@ use std::perm::{Abort, Heap};
 // One of the owners. Linear until `Drop` may take `needs` (RFC 0049): then
 // `drop` ends a handle, and the last one drops the value.
 #[derive(!Discard)]
-pub struct Arc<T: ?Discard + ?Send> {
+pub struct Arc<T: ?Discard> {
     ..,
 }
 
 // A handle that doesn't keep the value.
 #[derive(!Discard)]
-pub struct Weak<T: ?Discard + ?Send> {
+pub struct Weak<T: ?Discard> {
     ..,
 }
 
-impl<T: ?Discard + ?Send> Arc<T> {
+impl<T: ?Discard> Arc<T> {
     // The value that all its owners share.
     pub logic fn value(self: Snap<Self>) -> Snap<T>;
 
@@ -68,7 +68,7 @@ impl<T: ?Discard + ?Send> Arc<T> {
     pub fn strong_count(&self) -> usize;
 }
 
-impl<T: ?Discard + ?Send> Weak<T> {
+impl<T: ?Discard> Weak<T> {
     // The value that the owners share while there are any.
     pub logic fn value(self: Snap<Self>) -> Snap<T>;
 

@@ -800,7 +800,7 @@ impl<T: ?Discard + ?Send> State<Parts, Loc> for Waits<T> {
 }
 
 // One of the owners of a value on the heap.
-struct Arc<T: ?Discard + ?Send> {
+struct Arc<T: ?Discard> {
     ptr: Ptr<usize>,
     a: Loc,
     at: @(ptr.loc() === a),
@@ -808,7 +808,7 @@ struct Arc<T: ?Discard + ?Send> {
 }
 
 // A handle that doesn't keep the value.
-struct Weak<T: ?Discard + ?Send> {
+struct Weak<T: ?Discard> {
     ptr: Ptr<usize>,
     a: Loc,
     at: @(ptr.loc() === a),
@@ -956,7 +956,7 @@ fn owner_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
     claim_of<Parts, Counted, Loc, Owns<T>, x, a>(got, state) # (ok, sym(is))
 }
 
-impl<T: ?Discard + ?Send> Arc<T> {
+impl<T: ?Discard> Arc<T> {
     logic fn value(self: Snap<Self>) -> Snap<T> {
         self.cell.state.s.value
     }
@@ -1974,7 +1974,7 @@ fn owner_no_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
     }
 }
 
-impl<T: ?Discard + ?Send> Arc<T> {
+impl<T: ?Discard> Arc<T> {
     // Gives this owner away. The last one gets the value, which goes with
     // the block's memory if nobody waits any more.
     fn into_inner(self) -> (r: Option<T>)
@@ -1993,7 +1993,7 @@ impl<T: ?Discard + ?Send> Arc<T> {
     }
 }
 
-impl<T: ?Discard + ?Send> Weak<T> {
+impl<T: ?Discard> Weak<T> {
     fn release(self) needs(&Heap, m: &mut Malloc) {
         let Weak { ptr, a, at, cell } = self;
         wait_end<T, a>(ptr, cell)
@@ -2507,7 +2507,7 @@ logic fn moved_begin(
     subst(sym(w), |z: Word| begins<Counted, usize>(x, l2, z, d, y), a)
 }
 
-impl<T: ?Discard + ?Send> Arc<T> {
+impl<T: ?Discard> Arc<T> {
     // Moves `value` into a block of its own. Without memory for one it
     // gives the value back.
     fn new(value: T) -> (r: Result<Arc<T>, T>)
@@ -3012,7 +3012,7 @@ fn wait_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
     r
 }
 
-impl<T: ?Discard + ?Send> Arc<T> {
+impl<T: ?Discard> Arc<T> {
     fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self)))) {
         let at: @(self.ptr.loc() === self.a) = self.at;
         owner_get<
@@ -3046,7 +3046,7 @@ impl<T: ?Discard + ?Send> Arc<T> {
     }
 }
 
-impl<T: ?Discard + ?Send> Weak<T> {
+impl<T: ?Discard> Weak<T> {
     fn clone(&self) -> (r: Weak<T>)
         needs(&Abort)
         gives(@(Self::value(snap!(r)) === Self::value(snap!(self))))
@@ -3398,7 +3398,7 @@ logic fn owns_is<T: ?Discard + ?Send>(
     trans(congr(e, |z: Snap<Owns<T>>| z.s), i)
 }
 
-impl<T: ?Discard + ?Send> Weak<T> {
+impl<T: ?Discard> Weak<T> {
     // The value that the owners had when this handle was made.
     logic fn value(self: Snap<Self>) -> Snap<T> {
         self.cell.state.s.value
@@ -3436,7 +3436,7 @@ impl<T: ?Discard + ?Send> Weak<T> {
     }
 }
 
-impl<T: ?Discard + ?Send> Arc<T> {
+impl<T: ?Discard> Arc<T> {
     // How many owners there were a moment ago.
     fn strong_count(&self) -> usize {
         let at: @(self.ptr.loc() === self.a) = self.at;
