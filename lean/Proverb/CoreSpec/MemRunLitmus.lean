@@ -330,15 +330,16 @@ def bits (base : Program) : Program :=
   let f : Ty := .float 32
   let sig : Sg :=
     { typeParams := [{ name := "T" }, { name := "U" }],
-      params := [("x", .shr, T)], ret := .owned (.param "U") }
+      params := [("x", .val, T)], ret := .owned (.param "U") }
   let read (x : String) (a b : Ty) := call "read" [a, b] [.shr (loc x)]
-  let body := let_ "y" (.param "U") (read "x" T (.param "U")) <| .ret (.move (loc "y")) []
+  let body := let_ "y" (.param "U") (call "take" [T, .param "U"] [.val (.move (loc "x"))]) <| .ret (.move (loc "y")) []
   let main := let_ "b" bytes (.array u8 ([52, 18, 192, 127].map fun v => int v 8 false)) <|
     let_ "f" f (read "b" bytes f) <|
-    let_ "n" u32 (call "convert" [f, u32] [.shr (loc "f")]) <|
+    let_ "n" u32 (call "convert" [f, u32] [.val (.copy (loc "f"))]) <|
     .ret (.copy (loc "n")) []
   { base with
-    fns := base.fns ++ [("read", memSig .transmute), ("convert", sig), ("main", { params := [], ret := .owned u32 })]
+    fns := base.fns ++ [("read", memSig .transmute), ("take", {sig with intrinsic := some (.mem .transmute)}),
+      ("convert", sig), ("main", { params := [], ret := .owned u32 })]
     bodies := base.bodies ++ [("convert", body), ("main", main)] }
 
 def programs (base : Program) : List (String × Program) :=

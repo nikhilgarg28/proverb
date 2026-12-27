@@ -6231,7 +6231,7 @@ fn mem_op_ok(
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
-        (M::Transmute, [t, u], [(Mode::Shr, p)]) => {
+        (M::Transmute, [t, u], [(Mode::Val | Mode::Shr, p)]) => {
             is_param(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if is_param(ty,u))
         }
         (M::PtrCast, [t, u], [(Mode::Val, p)]) => {

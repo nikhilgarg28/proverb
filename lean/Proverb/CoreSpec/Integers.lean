@@ -869,7 +869,7 @@ def layoutArray : ProofKernel.Definition :=
 
 /-- A successful pair of bounds checks leaves exactly the proposed
 size. The proof is independent of the proof fields of the extent. -/
-def layoutMadeSize (bound : Bool) : ProofKernel.Definition :=
+def layoutMadeSize (bound : Bool) (nonempty : Bool := false) : ProofKernel.Definition :=
   let (max, k, m) : N × N × N := (.v "max", .v "k", .v "m")
   let (size, align, top) := (nmul m (npow k), npow k, succ max)
   let (a, b) := (ap (.c "Nat.ble") [size, max], ap (.c "Nat.ble") [align, top])
@@ -878,7 +878,16 @@ def layoutMadeSize (bound : Bool) : ProofKernel.Definition :=
       [nle size max, nle align top, ap (.c "Nat.ble.sound") [size, max, .v "h"],
        ap (.c "Nat.ble.sound") [align, top, .v "g"]])
   let made := ap (.c "Layout.make") [max, k, m]
-  if bound then
+  if nonempty then
+    let actual := ap (.c "Layout.size") [max, made]
+    defn "Layout.nonempty_size"
+      (.pi "max" nat <| .pi "k" nat <| .pi "m" nat <|
+        .pi "_" (notT (eqT nat actual (.nat 0))) (eqT nat actual size)) <|
+      .lam "max" nat <| .lam "k" nat <| .lam "m" nat <|
+        ap (.c "Layout.nonempty_made") [layoutTy max, .app (.c "Layout.size") max, a, b,
+          .app (.c "Layout.overflow") max, pass, size,
+          reflT nat (.nat 0), .lam "_" (isTrue a) (.lam "_" (isTrue b) (reflT nat size))]
+  else if bound then
     defn "Layout.bound_size"
       (.pi "max" nat <| .pi "k" nat <| .pi "m" nat <| nle (ap (.c "Layout.size") [max, made]) size) <|
       .lam "max" nat <| .lam "k" nat <| .lam "m" nat <|
@@ -909,6 +918,22 @@ def layoutArraySize : ProofKernel.Definition :=
         [layoutTy max, .lam "x" (layoutTy max) (inRangeOf max (.v "x")), .app (.c "Layout.size") max,
          .app (.c "Layout.zero") max, ap (.c "Layout.make") [max, k], npow k, reflT nat (.nat 0),
          ap (.c "Layout.made_size") [max, k], n, ap (.c "Layout.count") [max, l], inRangeOf max l]
+
+/-- A nonempty representation of a repeated element still has
+the product width, even when the element contains an oversized part. -/
+def layoutNonemptyArray : ProofKernel.Definition :=
+  let (max, l, n) : N × N × N := (.v "max", .v "l", .v "n")
+  let k := logOf max l
+  let size := fun a => ap (.c "Layout.size") [max, a]
+  let actual := size (ap (.c "Layout.array") [max, l, n])
+  defn "Layout.nonempty_array"
+    (.pi "max" nat <| .pi "l" (layoutTy max) <| .pi "n" nat <|
+      .pi "_" (notT (eqT nat actual (.nat 0))) (eqT nat actual (nmul n (size l)))) <|
+    .lam "max" nat <| .lam "l" (layoutTy max) <| .lam "n" nat <|
+      ap (.c "Layout.nonempty_repeat")
+        [layoutTy max, .app (.c "Layout.size") max, .app (.c "Layout.zero") max,
+         ap (.c "Layout.make") [max, k], npow k, reflT nat (.nat 0),
+         ap (.c "Layout.nonempty_size") [max, k], n, ap (.c "Layout.count") [max, l]]
 
 /-- Parts being placed, `(bytes, k, pointer)`: the bytes used so far, the
 exponent of the largest alignment, and whether the parts so far are one
@@ -1146,6 +1171,26 @@ def octet : ProofKernel.Definition :=
   defn "Bytes.octet" (.pi "n" nat (ap (.c "PSigma" [1, 0]) [nat, range])) <|
     .lam "n" nat <| ap (.c "PSigma.mk" [1, 0]) [nat, range, value, le]
 
+/-- When a snapshot pairs a value with a proof of its range, its
+first component determines the snapshot. Transport the range proof
+and use proof irrelevance and pair eta. -/
+def sameSnapshot : ProofKernel.Definition :=
+  let (a, b, x, y) : N × N × N × N := (.v "A", .v "B", .v "x", .v "y")
+  let family := N.pi "_" a (.sort 0)
+  let pair := ap (.c "PSigma" [1, 0]) [a, b]
+  let fst := fun p => ap (.c "PSigma.fst" [1, 0]) [a, b, p]
+  let make := fun v p => ap (.c "PSigma.mk" [1, 0]) [a, b, v, p]
+  let h := eqT a (fst x) (fst y)
+  let atValue := N.lam "v" a <| .lam "_" (eqT a (fst x) (.v "v")) <|
+    .pi "q" (.app b (.v "v")) (eqT pair x (make (.v "v") (.v "q")))
+  let base := N.lam "_" (.app b (fst x)) (reflT pair x)
+  defn "Bytes.same_snapshot"
+    (.pi "A" (.sort 1) <| .pi "B" family <| .pi "x" pair <| .pi "y" pair <|
+      .pi "_" h (eqT pair x y)) <|
+    .lam "A" (.sort 1) <| .lam "B" family <| .lam "x" pair <| .lam "y" pair <| .lam "h" h <|
+      ap (.c "Eq.rec" [0, 1]) [a, fst x, atValue, base, fst y, .v "h",
+        ap (.c "PSigma.snd" [1, 0]) [a, b, y]]
+
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
   fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, countOnes, bitLength, trailingZeros, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
@@ -1162,7 +1207,8 @@ def definitions : List ProofKernel.Definition :=
   classicalLemmas ++
   Exported.merge (Exported.merge BoolLemmas.definitions
     (Exported.merge NatLemmas.definitions LinLemmas.definitions)) LayoutLemmas.definitions ++
-  [octet, layoutMadeSize false, layoutMadeSize true, layoutArraySize,
+  [octet, sameSnapshot, layoutMadeSize false, layoutMadeSize true, layoutArraySize,
+   layoutMadeSize false true, layoutNonemptyArray,
    layoutUniform false, layoutUniform true, layoutWholeBound, layoutFieldBound false, layoutFieldBound true]
 
 /-- A program with integer order and arithmetic. -/

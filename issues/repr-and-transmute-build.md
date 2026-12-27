@@ -841,3 +841,13 @@ Planned at the owner's request, after RFC 0111 was accepted.
   and main at 6537054e. The repository checks reported 0 errors,
   3 warnings and no diagnostic wording failures. With the expectation
   flag, pr-check reported 0 errors and 12 expectation changes.
+- The core checker, interpreter and erasure now support both a shared
+  source for reading a byte slice and a by-value source for consuming
+  a value. The float fixture uses both in one round trip with payload
+  0x7fc01234. The Lean checks passed in each byte order. All 12 runs
+  (C, LLVM and Cranelift, both profiles, shared and specialized) agreed
+  with the interpreter. The Rust checker matched 10 model fixtures,
+  and all three corpus checks passed with 1,484 cases.
+- Added checked proofs that a nonempty array has the product size and
+  that the value of a snapshot with a range proof determines the pair.
+  The latter uses equality transport and proof irrelevance.

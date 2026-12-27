@@ -137,7 +137,8 @@ private def memShapeChecks : Bool := Id.run do
   let read := MemRunLitmus.memSig .transmute
   if !memOpOk .transmute read phantom ||
       memOpOk .transmute {read with ret := .owned (.param "T")} phantom ||
-      memOpOk .transmute {read with params := [("x", .val, .param "T")]} phantom then return false
+      !memOpOk .transmute {read with params := [("x", .val, .param "T")]} phantom ||
+      memOpOk .transmute {read with params := [("x", .mut, .param "T")]} phantom then return false
   return memOpOk .ptrCast (MemRunLitmus.memSig .ptrCast) phantom
 
 -- Run raw memory operations independently of the contracts. Check byte

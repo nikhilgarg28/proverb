@@ -977,7 +977,7 @@ impl Fx<'_, '_> {
         args: &[CArg],
         dest: Option<Operand>,
     ) -> Result<Value> {
-        let ([a, b], [CArg::Shr { p }]) = (types, args) else {
+        let ([a, b], [src]) = (types, args) else {
             return Err(unsupported("invalid transmute"));
         };
         let (bytes, _) = self.witness(b)?;
@@ -994,6 +994,26 @@ impl Fx<'_, '_> {
                 self.byte_address(ptr),
                 Value::Use(Operand::Read(Place::local(tmp))),
             )
+        };
+        let p = match src {
+            CArg::Shr { p }
+            | CArg::Val {
+                o: c::Operand::Move { p } | c::Operand::Copy { p },
+            } => p,
+            CArg::Val { .. } => {
+                // Spill a constant only when there is no addressable place.
+                let rt = self.rty(a)?;
+                if rt.is_runtime() {
+                    let tmp = self.temp(rt);
+                    let value = self.one_arg(a, src)?;
+                    self.emit(Stmt::Assign(Place::local(tmp), Value::Use(value)));
+                    let addr = self.address_of(Place::local(tmp), rt);
+                    let ptr = self.byte_address(addr);
+                    self.emit(Stmt::CopyBytes(dst, ptr, bytes));
+                }
+                return Ok(result);
+            }
+            _ => return Err(unsupported("invalid transmute source")),
         };
         match self.place(p)? {
             PlaceL::Dyn(l, _) => {

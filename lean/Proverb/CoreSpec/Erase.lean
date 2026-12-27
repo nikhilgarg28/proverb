@@ -2744,7 +2744,7 @@ def byteAddress (p : IPlace) : LM IOperand := do
 own layout witness. No typed load is performed at the source address.
 An empty slice need not have even a first element. -/
 def transmute (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option IOperand) : LM IValue := do
-  let ([a, b], [.shr p]) := (types, as) | throwE (unsupported "invalid transmute")
+  let ([a, b], [src]) := (types, as) | throwE (unsupported "invalid transmute")
   let (bytes, _) ← liftM (witness P b)
   let (dst, result) ← match dest with
     | some d => pure (d, IValue.use .unit)
@@ -2754,6 +2754,18 @@ def transmute (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option 
       let tmp ← liftM (temp rt)
       let addr ← addressOf ⟨tmp, []⟩ rt
       pure (← byteAddress P addr, IValue.use (.read ⟨tmp, []⟩))
+  let p ← match src with
+    | .shr p | .val (.move p) | .val (.copy p) => pure p
+    | .val _ => do
+      -- Constants have no place to take the address of.
+      let rt ← liftE (rty P a)
+      if rt.isRuntime then
+        let tmp ← liftM (temp rt)
+        emit (.assign ⟨tmp, []⟩ (.use (← oneArg P a src)))
+        let addr ← addressOf ⟨tmp, []⟩ rt
+        emit (.copyBytes dst (← byteAddress P addr) bytes)
+      return result
+    | _ => throwE (unsupported "invalid transmute source")
   match ← place P p with
   | .dyn l _ => emit (.copyBytes dst (.read ⟨l, []⟩) bytes)
   | .erased _ => pure ()

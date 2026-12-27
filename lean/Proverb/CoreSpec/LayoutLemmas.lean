@@ -66,6 +66,32 @@ theorem array (α : Type) (ok : α → Bool) (size : α → Nat) (empty : α) (b
       (NatLemmas.mul_assoc' n m factor))
 
 
+/-- An array's writer uses its length even without the premise for
+element validity. Either the product was retained or no bytes remain. -/
+theorem nonemptyMade (α : Type) (size : α → Nat) (a b : Bool) (fail : α)
+    (pass : a = true → b = true → α) (n : Nat)
+    (bad : size fail = 0) (good : ∀ x y, size (pass x y) = n) :
+    let r := select α a fail fun x => select α b fail (pass x)
+    (size r = 0 → False) → size r = n := by
+  let p := fun r => (size r = 0 → False) → size r = n
+  have empty : p fail := fun h => False.elim (h bad)
+  exact selected α p a fail _ empty fun x =>
+    selected α p b fail (pass x) empty fun y _ => good x y
+
+theorem nonemptyArray (α : Type) (size : α → Nat) (empty : α) (build : Nat → α)
+    (factor : Nat) (zero : size empty = 0)
+    (step : ∀ k, (size (build k) = 0 → False) → size (build k) = Nat.mul k factor)
+    (n m : Nat) :
+    let r := repeatLayout α empty build (Nat.mul n m)
+    (size r = 0 → False) → size r = Nat.mul n (Nat.mul m factor) := by
+  have atCount : ∀ k, (size (repeatLayout α empty build k) = 0 → False) →
+      size (repeatLayout α empty build k) = Nat.mul k factor := by
+    intro k
+    cases k with
+    | zero => exact fun _ => zero.trans (NatLemmas.zero_mul' factor).symm
+    | succ k => exact step (Nat.succ k)
+  exact fun h => (atCount _ h).trans (NatLemmas.mul_assoc' n m factor)
+
 open NatLemmas
 
 /-- Rounding to the next aligned address never moves a cursor back.
@@ -190,6 +216,7 @@ theorem uniformEnd (used width i n total : Nat) (ok fit : Bool)
     (NatLemmas.le_trans _ _ _ (scale _ _ width le) (le_of_eq' _ _ arr.right.symm)))
 
 #export_definitions exported [
+  "Layout.nonempty_made", nonemptyMade; "Layout.nonempty_repeat", nonemptyArray;
   "Layout.uniform_start", uniformStart; "Layout.uniform_step", uniformStep;
   "Layout.uniform_end", uniformEnd;
   "Layout.checked_size", made; "Layout.repeat_size", array;
