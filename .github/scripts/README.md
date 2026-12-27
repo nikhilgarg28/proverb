@@ -70,10 +70,29 @@ The scope job checks the proposed tree even on design-only changes.
   citations on all recognized semantic definitions, inductives and theorems.
   `Stage` and `Traversal` supply generic proof infrastructure. List each
   module in `lean/Reference/Validity.lean` so that `ElabTests` builds it and
-  checks the axiom dependencies of the public validity declarations.
+  checks the axiom dependencies of the named validity declarations.
   The inventory rejects the loss of the last validity theorem citation for
   a previously linked ID. It counts theorem declarations and distinct rule
   IDs separately. A citation alone gives no credit for an entire rule.
+* For each rule a validity theorem cites, include the theorem in a part
+  of [clauses.json](../../lean/Reference/Validity/clauses.json). Quote
+  a unique passage verbatim, state the actual scope including assumptions
+  and list the open obligations for the rule. A single theorem can serve
+  several parts. The quotes within one rule must be disjoint. Whitespace
+  is normalized. The source audit checks both directions of this mapping.
+  The Lean audit resolves each cited theorem in the compiled module.
+  A changed chapter can invalidate an existing quote. The report marks
+  that rule stale, excludes its claims and exposes its entire text until a
+  build updates the record. An edit introducing an invalid quote fails.
+* The model job adds the output of `cargo xtask rfcs --rules-json` via
+  `--provenance`. The spec ID sets must agree. A proposal alone does
+  not justify a proof claim about the current language. Each row includes
+  its English text, unmatched passages, applicable RFC history and pending
+  changes. Unmatched text can include punctuation, examples or explanation.
+  The separate `--surrounding` report records sections outside rule markers
+  and the trust model. It cross-references literal mentions of IDs so that
+  unnumbered revisions can be found. Classifying those passages, checking
+  decisions and finding unstated assumptions still require human review.
 * New rules need an explicit pending note in the log of a relevant file
   in `issues/`. This allows a design PR to precede the build PR. Changed
   rules need a new pending note or a review note explaining why the model

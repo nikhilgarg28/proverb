@@ -45,12 +45,42 @@ a rule. A chapter filename can still say “proposed” after acceptance.
    when an ID already has citations. Neither the number of links nor a
    passing kernel check settles the interpretation of the prose.
 
+## Reading a claim
+
+For each proof, the [clause index](clauses.json) quotes the part of a rule
+under review, explains the scope and records remaining work. A reviewer can
+open the cited module and search for the theorem after the dot. The names
+in the index use file names, since one Lean namespace can span several
+files. Several proofs may support a single claim. The same proof can
+justify parts of several rules. The claims describe local results awaiting
+independent review. There is no inference of completeness from a citation.
+
+Consider `core.dyn.steps`. The table says that the overflow flag tells
+whether the wrapped result differs from the exact result. In
+[Runtime](Runtime.lean), the `Cells.pair` premise compares those two
+integers. The implementation tests the exact result for fit. The proof
+`different` connects these by the uniqueness of the in-range representative.
+`execution_iff` checks the actual interpreter's entire outcome for that
+family of inputs. It rules out a swapped pair, an extra cell, a changed
+heap or a failed step. The range premise applies only in proved mode.
+This still leaves the proof that calls have this shape and that every
+proved call supplies a valid range argument.
+
+Also check revisions outside the original paragraph. For example,
+[Chapter 19](../../../spec/19-configuration-and-tests.md) still prints
+`#[ignore]`. The accepted [Chapter 30 revision](../../../spec/30-proposed-surface-grammar.md#revised-rules)
+explicitly replaces it with `#[test(ignore)]`. That spelling also appears
+in `syntax.attr`. The [filter theorem](Testing.lean) starts with an ignore
+bit. It says nothing about which source tokens produce that bit.
+
 ## Review boundaries
 
 | Module | Checked claim | Outside the claim |
 | --- | --- | --- |
 | [Integer](Integer.lean) | All integer spellings, target width, signedness, literal admission and the body range diagnostic condition | Parsing the magnitude, inferring its type, collecting all literals and rendering diagnostics |
 | [Arithmetic](Arithmetic.lean) | Exact conversion and truncation, including the unique in-range representative of the low bits at any positive width. Selected arithmetic and comparison results | Selection of operations, source preconditions including signed remainder, and the rest of the interpreter |
+| [Runtime](Runtime.lean) | Exact interpreter steps for addition, subtraction, multiplication, negation and conversion, plus comparisons, Boolean results and signed division and remainder | Already evaluated operands and the stated domain. Calls, snapshots, remaining primitives, recursion, termination and whole-program execution remain open |
+| [Testing](Testing.lean) | Family facts, slot admission, test filtering, numeric report payloads, child success and failure and the fail-fast policy | Input facts and names, typed report creation, process and wire implementation, cleanup and launching targets |
 | [Configuration](Configuration.lean) | Evaluation, nested attribute expansion, placement tests and recursive selection of loaded forms, including inactive children | Parsing, establishing the target facts, loading files, validating supplied test metadata and enforcing selection in the rest of the pipeline |
 | [Resolution](Resolution.lean) | Scope and visibility queries, requests in arbitrary import trees, glob detection and membership of each method candidate | Building the correct scopes, diagnosing ambiguity, binding every use and inferring call arguments |
 | [Orphan](Orphan.lean) | The ordered ownership test on normalized ordinary heads | Normalization, identifying every applicable implementation and coherence beyond ownership |
@@ -66,15 +96,21 @@ when an individual output is empty.
 
 Run `lake build Reference.Validity` in `lean/`. The model test target
 `lake build ElabTests` also imports [the audit](../Validity.lean). The audit
-checks public declarations in `Reference.Validity` for transitive axiom
+checks named declarations in `Reference.Validity` for transitive axiom
 dependencies beyond Lean's `propext`, `Classical.choice` and `Quot.sound`.
-This includes the proofs inside each stage record.
+This includes private helper theorems and the proofs inside each stage
+record. Each cited theorem must actually exist in its compiled module.
+After an edit only to the JSON, run `lake env lean Reference/Validity.lean`
+as CI does to check the new citations even with a cached build.
 
 From the repository root, run
 
 ```sh
 python3 .github/scripts/test_lean_coverage.py
-python3 .github/scripts/lean_coverage.py --base origin/main --out /tmp/rules.json --declarations /tmp/declarations.json
+(cd compiler && cargo xtask rfcs --rules-json >/tmp/provenance.json)
+python3 .github/scripts/lean_coverage.py --base origin/main \
+  --provenance /tmp/provenance.json --surrounding /tmp/surrounding.json \
+  --out /tmp/rules.json --declarations /tmp/declarations.json
 ```
 
 The [inventory](../../../.github/scripts/README.md#lean-coverage) separates

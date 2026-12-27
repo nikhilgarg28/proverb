@@ -113,6 +113,62 @@ class Coverage(unittest.TestCase):
                  '[[lean_lib]]\nname="ElabTests"\nroots=["Reference.Validity"]')
         audit.validity_roots(rows, {'lean/Reference/Validity/Old.lean': old})
 
+    def test_revisions_outside_markers_remain_visible_and_separate(self):
+        self.put('design/TRUST.md', 'User assumption about rule.id.')
+        self.put('spec/test.md', 'r[rule.id]\nFirst.\n## Revisions\n`rule.id` is amended.\n'
+                 '## Empty\nr[next.id]\nNext.')
+        index = {'rule.id': {}, 'next.id': {}}
+        sections = audit.surrounding(index)
+        self.assertEqual(set(sections), {'spec/test.md:3', 'design/TRUST.md:1'})
+        self.assertEqual(set(index['rule.id']['surrounding']), set(sections))
+        self.assertNotIn('surrounding', index['next.id'])
+        self.assertEqual(audit.rules((self.root / 'spec/test.md').read_text())['rule.id'], 'First.')
+
+    def test_accepted_and_legacy_origins_survive_pending_changes(self):
+        records = {
+            'a.b': {'legacy': False, 'rfcs': {'0001': 'accepted', '0002': 'draft'}},
+            'a.c': {'legacy': True, 'rfcs': {'0002': 'proposed'}},
+            'a.d': {'legacy': False, 'rfcs': {'0002': 'proposed'}},
+            'a.e': {'legacy': False, 'rfcs': {'0001': 'superseded'}},
+        }
+        index = {key: {} for key in records}
+        audit.attach_provenance(index, records)
+        self.assertEqual([row['provenance']['group'] for row in index.values()],
+                         ['accepted RFC', 'legacy', 'proposal only', 'historical'])
+        self.assertTrue(index['a.b']['provenance']['pending'])
+        with self.assertRaisesRegex(ValueError, 'rule sets differ'):
+            audit.attach_provenance(index, {})
+        with self.assertRaisesRegex(ValueError, 'missing RFC'):
+            audit.attach_provenance({'a.b': {}}, {'a.b': {'legacy': False, 'rfcs': {}}})
+
+    def test_scope_needs_a_real_theorem_and_exposes_the_unmapped_remainder(self):
+        path = audit.VALIDITY + 'Demo.lean'
+        rows = {path: [{'kind': 'theorem', 'name': 'go', 'rules': ['a.b']}]}
+        part = dict(quote='B is legal.', proofs=['Demo.go'], scope='B at top level.')
+        records = {'a.b': dict(parts=[part], open='Nested cases.')}
+        index = {'a.b': {'english': 'A. B is\nlegal. C.'}}
+        audit.attach_clauses(index, rows, records, {})
+        self.assertEqual(index['a.b']['unmapped'], ['A.', 'C.'])
+        with self.assertRaisesRegex(ValueError, 'missing or ambiguous theorem'):
+            audit.attach_clauses(index, {}, records, {})
+        with self.assertRaisesRegex(ValueError, 'missing clause scope'):
+            audit.attach_clauses(index, rows, {}, {})
+        with self.assertRaisesRegex(ValueError, 'overlapping quotes'):
+            audit.attach_clauses(index, rows, {'a.b': dict(parts=[part, part], open='C.')}, {})
+
+    def test_stale_quotes_do_not_silently_count_toward_current_evidence(self):
+        path = audit.VALIDITY + 'Demo.lean'
+        rows = {path: [{'kind': 'theorem', 'name': 'go', 'rules': ['a.b']}]}
+        part = dict(quote='A.', scope='Only A.', proofs=['Demo.go'])
+        records = {'a.b': dict(parts=[part], open='Other inputs.')}
+        for body in ('A. B. A.', 'B. C.'):
+            index = {'a.b': {'english': body}}
+            audit.attach_clauses(index, rows, records, {})
+            self.assertTrue(index['a.b']['stale'])
+            self.assertEqual(index['a.b']['unmapped'], [body])
+            with self.assertRaisesRegex(ValueError, 'quote missing or ambiguous'):
+                audit.attach_clauses(index, rows, records, {audit.CLAUSES: ''})
+
     def test_orphan_step_and_missing_litmus(self):
         self.put('spec/basic.md', 'r[a.b]\nA.')
         self.put('lean/RULES.tsv', '')

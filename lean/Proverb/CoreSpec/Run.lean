@@ -31,7 +31,8 @@ in `CoreSpec.Prim`. A call P of any other function with no
 body is stuck.
 
 Fuel bounds the steps of a run, so that a program that loops is reported,
-not run forever. Nothing is proved about this interpreter.
+not run forever. Reference.Validity proves selected primitive steps.
+The recursive interpreter remains outside those theorems.
 -/
 namespace Proverb.CoreSpec.Run
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel
@@ -458,11 +459,57 @@ def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) :
 
 /-- The cells of a primitive operation's result; its abort, or its
 undefined behaviour. -/
+-- spec: core.dyn.steps core.dyn.stuck
 def ofPrim : Prim.Result → M (List Cell)
   | .int v => pure [.int v]
   | .bool b => pure [.bool b]
   | .abort => throw .abort
   | .undefined why => stuck why
+
+/-- A primitive operation on its operands' cells, giving a value P of type
+`R` (`core.check.prim`, `CoreSpec.Prim`). -/
+-- spec: core.check.prim core.dyn.steps
+def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operands : List (List Cell)) :
+    M (List Cell) := do
+  -- The total operations on bits and bytes, by the operand's type.
+  match i, ins, operands with
+  -- Float cells carry the unsigned encoding, including every NaN payload.
+  | .charFrom, [_], [[.int n]] => return [.char n.toNat]
+  | .charCode, [_], [[.char n]] => return [.int n]
+  | .floatBits, [_], [[.int bits]] => return [.int bits]
+  | .bits op, .int w s _ :: _, [.int a] :: rest =>
+    let n := match rest with | [[.int n]] => n | _ => 0
+    return [.int (Prim.bitsOp op w s a n)]
+  | .bytes .toLe, [.int w _ _], [[.int a]] => return (Prim.toLeBytes w a).map .int
+  | .bytes .toBe, [.int w _ _], [[.int a]] => return (Prim.toLeBytes w a).reverse.map .int
+  | .bytes .fromLe, _, [bs] | .bytes .fromBe, _, [bs] =>
+    let .int w s _ := R | stuck "bytes to a value that is not an integer"
+    let bs ← bs.mapM fun | .int b => pure b | _ => stuck "a byte that is not an integer"
+    let bs := if i == .bytes .fromBe then bs.reverse else bs
+    return [.int (Prim.fromLeBytes w s bs)]
+  | _, _, _ => pure ()
+  -- An overflowing operation gives the pair of its wrapped result and its
+  -- flag; `R` is the pair's type.
+  let (R, overflowing) := match i, R with
+    | .arith _ .overflowing, .tuple [v, _] .. | .neg .overflowing, .tuple [v, _] ..
+    | .convert .overflowing, .tuple [v, _] .. => (v, true)
+    | _, _ => (R, false)
+  let one (flag : Bool) : M Prim.Result := match i, R, operands with
+    | .arith op mode, .int w s _, [[.int a], [.int b]] => pure (Prim.arith op (mode.mode flag) w s a b)
+    | .cmp op, _, [[.int a], [.int b]] => pure (.bool (Prim.cmp op a b))
+    | .cmp op, _, [[.bool a], [.bool b]] =>
+      pure (.bool (Prim.cmp op (if a then 1 else 0) (if b then 1 else 0)))
+    | .cmp op, _, [[.char a], [.char b]] => pure (.bool (Prim.cmp op a b))
+    | .not, .int w s _, [[.int a]] => pure (.int (Prim.not w s a))
+    | .not, _, [[.bool a]] => pure (.bool !a)
+    | .arith .and _, .bool, [[.bool a], [.bool b]] => pure (.bool (a && b))
+    | .arith .or _, .bool, [[.bool a], [.bool b]] => pure (.bool (a || b))
+    | .arith .xor _, .bool, [[.bool a], [.bool b]] => pure (.bool (a != b))
+    | .neg mode, .int w s _, [[.int a]] => pure (Prim.neg (mode.mode flag) w s a)
+    | .convert mode, .int w s _, [[.int a]] => pure (Prim.convert (mode.mode flag) w s a)
+    | _, _, _ => stuck "a primitive operation on operands of another type"
+  let value ← ofPrim (← one false)
+  if overflowing then pure (value ++ (← ofPrim (← one true))) else pure value
 
 /-- The function of the `Drop` implementation of a struct or enum type,
 with the type's arguments and the evidence it carries for the bounds the
@@ -584,50 +631,6 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     bindGroup P T g
   | .shrs ps | .muts ps => do
     pure (.parts (← ps.mapM (place P fr)) T)
-
-/-- A primitive operation on its operands' cells, giving a value P of type
-`R` (`core.check.prim`, `CoreSpec.Prim`). -/
-partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operands : List (List Cell)) :
-    M (List Cell) := do
-  -- The total operations on bits and bytes, by the operand's type.
-  match i, ins, operands with
-  -- Float cells carry the unsigned encoding, including every NaN payload.
-  | .charFrom, [_], [[.int n]] => return [.char n.toNat]
-  | .charCode, [_], [[.char n]] => return [.int n]
-  | .floatBits, [_], [[.int bits]] => return [.int bits]
-  | .bits op, .int w s _ :: _, [.int a] :: rest =>
-    let n := match rest with | [[.int n]] => n | _ => 0
-    return [.int (Prim.bitsOp op w s a n)]
-  | .bytes .toLe, [.int w _ _], [[.int a]] => return (Prim.toLeBytes w a).map .int
-  | .bytes .toBe, [.int w _ _], [[.int a]] => return (Prim.toLeBytes w a).reverse.map .int
-  | .bytes .fromLe, _, [bs] | .bytes .fromBe, _, [bs] =>
-    let .int w s _ := R | stuck "bytes to a value that is not an integer"
-    let bs ← bs.mapM fun | .int b => pure b | _ => stuck "a byte that is not an integer"
-    let bs := if i == .bytes .fromBe then bs.reverse else bs
-    return [.int (Prim.fromLeBytes w s bs)]
-  | _, _, _ => pure ()
-  -- An overflowing operation gives the pair of its wrapped result and its
-  -- flag; `R` is the pair's type.
-  let (R, overflowing) := match i, R with
-    | .arith _ .overflowing, .tuple [v, _] .. | .neg .overflowing, .tuple [v, _] ..
-    | .convert .overflowing, .tuple [v, _] .. => (v, true)
-    | _, _ => (R, false)
-  let one (flag : Bool) : M Prim.Result := match i, R, operands with
-    | .arith op mode, .int w s _, [[.int a], [.int b]] => pure (Prim.arith op (mode.mode flag) w s a b)
-    | .cmp op, _, [[.int a], [.int b]] => pure (.bool (Prim.cmp op a b))
-    | .cmp op, _, [[.bool a], [.bool b]] =>
-      pure (.bool (Prim.cmp op (if a then 1 else 0) (if b then 1 else 0)))
-    | .cmp op, _, [[.char a], [.char b]] => pure (.bool (Prim.cmp op a b))
-    | .not, .int w s _, [[.int a]] => pure (.int (Prim.not w s a))
-    | .not, _, [[.bool a]] => pure (.bool !a)
-    | .arith .and _, .bool, [[.bool a], [.bool b]] => pure (.bool (a && b))
-    | .arith .or _, .bool, [[.bool a], [.bool b]] => pure (.bool (a || b))
-    | .arith .xor _, .bool, [[.bool a], [.bool b]] => pure (.bool (a != b))
-    | .neg mode, .int w s _, [[.int a]] => pure (Prim.neg (mode.mode flag) w s a)
-    | .convert mode, .int w s _, [[.int a]] => pure (Prim.convert (mode.mode flag) w s a)
-    | _, _, _ => stuck "a primitive operation on operands of another type"
-  let value ← ofPrim (← one false)
-  if overflowing then pure (value ++ (← ofPrim (← one true))) else pure value
 
 /-- End the whole value at `b` (`core.ctx.drop`): nothing for a plain
 type; the function of its `Drop` implementation, which ends what of the

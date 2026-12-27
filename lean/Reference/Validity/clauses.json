@@ -1,0 +1,665 @@
+{
+  "cfg.helpers": {
+    "open": "Check placement of all supplied attributes, including disabled attributes. Prove source boundaries, normal checks of both branches and downstream use.",
+    "parts": [
+      {
+        "proofs": [
+          "Configuration.selected_iff"
+        ],
+        "quote": "The fixed built-in cfg!(predicate) produces the Boolean literal selected by cfg.predicate.",
+        "scope": "Each active cfgValue node yields the Boolean chosen by Eval."
+      },
+      {
+        "proofs": [
+          "Configuration.expand_iff",
+          "Configuration.select_iff"
+        ],
+        "quote": "The attribute #[cfg_attr(predicate, attributes...)] supplies its listed attributes in place when true and supplies none when false.",
+        "scope": "Expand nested parsed attributes in source order. Conjoin the resulting gates."
+      },
+      {
+        "proofs": [
+          "Configuration.expand_iff",
+          "Configuration.selected_iff",
+          "Configuration.gates_iff"
+        ],
+        "quote": "Check predicates in loaded source even under an inactive enclosing form or attribute.",
+        "scope": "Expansion checks children and selection descends even under a disabled parent. A syntactically nested gate still counts in a signature."
+      }
+    ]
+  },
+  "cfg.placement": {
+    "open": "Prove the parser identifies every slot and signature, preserves separators and rejects unsupported placements. Establish which slots may be empty.",
+    "parts": [
+      {
+        "proofs": [
+          "Testing.slot_iff",
+          "Testing.slot_error"
+        ],
+        "quote": "The selected source must form a valid program in that position.",
+        "scope": "At the cardinality check an omitted required form rejects, and the inclusion flag is preserved otherwise."
+      },
+      {
+        "proofs": [
+          "Configuration.contract_iff",
+          "Configuration.select_iff"
+        ],
+        "quote": "no cfg on an individual needs/gives clause.",
+        "scope": "The contract position rejects a cfg in the expanded attribute list."
+      },
+      {
+        "proofs": [
+          "Configuration.gates_iff",
+          "Configuration.signature_iff",
+          "Configuration.written_iff",
+          "Configuration.select_iff"
+        ],
+        "quote": "not a parameter or generic parameter of a declaration, a field, a variant, a trait member, an element of a type or an entry of a use tree.",
+        "scope": "For the six signature positions represented in Position, reject written gates at every nesting depth, including disabled expansions. Use-tree entries are outside this input type."
+      },
+      {
+        "proofs": [
+          "Configuration.selected_iff"
+        ],
+        "quote": "A gated module gates its descendants.",
+        "scope": "The conjunction of parent and local inclusion reaches all children."
+      }
+    ]
+  },
+  "cfg.predicate": {
+    "open": "Parse spelling, arity and literals. Establish declarations, the rest of the built-ins, the target and profile inputs and the feature context.",
+    "parts": [
+      {
+        "proofs": [
+          "Configuration.evaluate_iff"
+        ],
+        "quote": "Empty all is true; empty any is false.",
+        "scope": "Eval quantifies over every child of an already parsed predicate, including the empty list."
+      },
+      {
+        "proofs": [
+          "Configuration.flag_iff",
+          "Configuration.select_iff"
+        ],
+        "quote": "Multiple cfg attributes conjoin.",
+        "scope": "All resulting flags must hold, including attributes from nested expansions."
+      },
+      {
+        "proofs": [
+          "Configuration.evaluate_iff",
+          "Configuration.expand_iff"
+        ],
+        "quote": "Unknown names/values and invalid arity are errors even in inactive inline declarations.",
+        "scope": "Unknown atoms have no derivation. Nested predicates are checked even in disabled expansions. Arity is assumed by the input type."
+      },
+      {
+        "proofs": [
+          "Testing.family_iff"
+        ],
+        "quote": "unix/windows reflect membership in target_family.",
+        "scope": "Given a family list, characterize every emitted key and flag by membership, irrespective of order or duplicates."
+      }
+    ]
+  },
+  "cfg.selection": {
+    "open": "Prove parsing and file loading supply the intended tree and only selected results reach resolution, typing, proof and lowering.",
+    "parts": [
+      {
+        "proofs": [
+          "Configuration.children",
+          "Configuration.selected_iff"
+        ],
+        "quote": "selects active forms",
+        "scope": "On a loaded tree, selection accounts for every input child in order and discards excluded outputs."
+      }
+    ]
+  },
+  "core.check.prim": {
+    "open": "Prove primitive signatures, mode restrictions, operand evaluation and proof erasure, agreement of snapshots, shifts, bitwise and other remaining operations.",
+    "parts": [
+      {
+        "proofs": [
+          "Arithmetic.fitsRange",
+          "Arithmetic.wrapping"
+        ],
+        "quote": "A wrapping operation has none and gives the result modulo `2^W`",
+        "scope": "At positive width the wrapping mode has the mathematical low bits and the required range."
+      },
+      {
+        "proofs": [
+          "Arithmetic.compare"
+        ],
+        "quote": "a `Bool` that is `true` exactly when the comparison holds",
+        "scope": "All six integer comparison decisions agree with the mathematical order on evaluated operands."
+      },
+      {
+        "proofs": [
+          "Runtime.different",
+          "Runtime.executes",
+          "Runtime.inhabited",
+          "Runtime.execution_iff"
+        ],
+        "quote": "an overflowing one has none and gives that result with a `bool` that says whether it differs from the mathematical one.",
+        "scope": "For addition, subtraction, multiplication, negation and conversion, all three legal modes give exactly the specified cells and preserve the heap. Assume positive width and fit for proved mode."
+      },
+      {
+        "proofs": [
+          "Runtime.comparison"
+        ],
+        "quote": "operands' models (a `char`'s scalar value)",
+        "scope": "Character and integer comparisons in the interpreter return one Boolean cell reflecting the mathematical relation."
+      },
+      {
+        "proofs": [
+          "Runtime.boolean_result"
+        ],
+        "quote": "a comparison of two `bool`s, with `false` below `true`",
+        "scope": "Prove every Boolean comparison and Boolean not, and, or and xor in the interpreter from the specified truth functions."
+      },
+      {
+        "proofs": [
+          "Runtime.division"
+        ],
+        "quote": "A proved signed `/` or `%` gives the snapshot of the prelude's `Int.tdiv` or `Int.tmod` of its operands",
+        "scope": "On the common admitted domain, both interpreter results use truncating arithmetic. The logical snapshot remains open."
+      }
+    ]
+  },
+  "core.dyn.steps": {
+    "open": "Prove the admitted inputs reach the primitive interface and connect these steps to calls and the rest of the recursive machine. Other primitives and the rest of the transition table remain open.",
+    "parts": [
+      {
+        "proofs": [
+          "Runtime.dispatch",
+          "Runtime.different",
+          "Runtime.executes",
+          "Runtime.inhabited",
+          "Runtime.execution_iff",
+          "Runtime.comparison",
+          "Runtime.boolean_result",
+          "Runtime.division"
+        ],
+        "quote": "A primitive | Compute: a proved one the mathematical result, a wrapping one the result modulo `2^W`, an overflowing one that and whether it differs",
+        "scope": "For five integer operations and all three modes the interpreter returns exactly the specified result cells, in order, and preserves the entire heap. Proved mode needs fit. Also cover integer and character comparisons, Boolean operations and comparisons and signed division and remainder under their stated premises."
+      }
+    ]
+  },
+  "mod.coherence.orphan": {
+    "open": "Establish normalized heads, projection and model treatment, ownership metadata and complete caller coverage.",
+    "parts": [
+      {
+        "proofs": [
+          "Orphan.anchor",
+          "Orphan.orphan"
+        ],
+        "quote": "Consider SelfType, A1, ..., An; let L be the first local type. L must exist, and no uncovered implementation type parameter may occur in the types preceding L.",
+        "scope": "On ordinary normalized heads accept exactly a local trait owner or the first local nominal head with no preceding bare parameter."
+      }
+    ]
+  },
+  "mod.method.clash": {
+    "open": "Prove candidate generation, duplicate rejection, argument inference, ambiguity and qualification.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.methods"
+        ],
+        "quote": "At a given applicable receiver candidate, an accessible inherent method takes precedence over trait methods.",
+        "scope": "An accessible inherent candidate suppresses all trait candidates. The result is characterized by membership."
+      }
+    ]
+  },
+  "mod.method.outside": {
+    "open": "Compute the scope and applicable bounds, resolve aliases and check explicit calls and visibility.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.methods"
+        ],
+        "quote": "A trait method is a candidate for dot-call lookup when the trait itself is in scope by declaration, named or anonymous import, the prelude, or an applicable generic bound.",
+        "scope": "Given applicable accessible methods and no accessible inherent candidate, retain exactly those with a trait in scope or in the bounds."
+      }
+    ]
+  },
+  "mod.method.own": {
+    "open": "Prove indexing, visibility and applicability of the supplied candidates independent of body order.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.methods"
+        ],
+        "quote": "A type's inherent methods need no trait import, but retain their declared visibility.",
+        "scope": "Given method identities and access bits, all accessible inherent methods survive without testing scope."
+      }
+    ]
+  },
+  "mod.names.lookup": {
+    "open": "Build lexical levels in the specified order and prove namespace selection, shadowing, capture and rejection at callers.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.lookupAt_iff",
+          "Resolution.nearest"
+        ],
+        "quote": "Within the required namespace, unqualified lookup selects the innermost lexical binding, a declaration or import of the current module, a primitive type, then a prelude binding.",
+        "scope": "Visible identities must match scope, name and namespace. With buckets in lexical order, only the first nonempty one contributes."
+      }
+    ]
+  },
+  "mod.use": {
+    "open": "Resolve aliases, special roots and segment paths, enforce uniqueness and visibility and bind names.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.root"
+        ],
+        "quote": "Otherwise the first segment resolves a current-module binding or a declared dependency alias (a local binding takes precedence). `::name` explicitly selects a dependency alias.",
+        "scope": "For two supplied optional bindings, an absolute root ignores the local and a relative root prefers it."
+      }
+    ]
+  },
+  "mod.use.forms": {
+    "open": "Prove parsing, target resolution, alias restrictions, anonymous imports and binding of every request.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.requests"
+        ],
+        "quote": "Within a brace list, `self` selects the prefix in the type namespace only; it may be renamed, as in `use a::{self as m, X};`.",
+        "scope": "All name and self requests have a path through the parsed brace tree. A self leaf requests the accumulated prefix with a type-only marker."
+      }
+    ]
+  },
+  "mod.use.glob": {
+    "open": "Prove the caller enforces the glob test, parses all spellings and never creates implicit bindings.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.requests"
+        ],
+        "quote": "There is no glob import.",
+        "scope": "No flattened request arises from a glob leaf."
+      },
+      {
+        "proofs": [
+          "Resolution.glob"
+        ],
+        "quote": "A `*` in a use tree is an error wherever it is written",
+        "scope": "A glob anywhere in a parsed import tree triggers detection."
+      }
+    ]
+  },
+  "mod.use.namespaces": {
+    "open": "Prove the import considers both namespaces, checks accessibility and handles aliases, missing names and exports.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.lookupAt_iff"
+        ],
+        "quote": "a named import selects every accessible binding of the selected name across the type and value namespaces.",
+        "scope": "One lookup returns exactly the visible identities in the supplied namespace at the supplied scope."
+      }
+    ]
+  },
+  "mod.vis": {
+    "open": "Resolve restricted paths and spelling restrictions. Establish the effective visibility of every segment and re-export.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.permits",
+          "Resolution.lookupAt_iff"
+        ],
+        "quote": "Every item, field and ordinary method has a declared visibility.",
+        "scope": "For a supplied visibility, check access and include only visible bindings in lookup."
+      },
+      {
+        "proofs": [
+          "Resolution.restricted"
+        ],
+        "quote": "names the declaring module or an ancestor",
+        "scope": "A resolved restriction must name an ancestor in the same crate, allowing equality."
+      }
+    ]
+  },
+  "mod.vis.default": {
+    "open": "Establish default assignment, module ancestry, and enforcement on items, fields and methods.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.privateReach",
+          "Resolution.permits"
+        ],
+        "quote": "Without a visibility modifier, an item is accessible in its declaring module and all descendants, whether inline or out of line.",
+        "scope": "Given private visibility, access holds exactly at a same-crate path with the owner's path as prefix."
+      }
+    ]
+  },
+  "mod.vis.local": {
+    "open": "Prove visibility is enforced at every path segment and exported access cannot grant field access. Prove rejection of alias cycles.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.reexport"
+        ],
+        "quote": "Re-exporting a private or crate-restricted item more widely is an error.",
+        "scope": "A restricted-to-restricted named re-export succeeds exactly within the original scope and audience. It preserves binding identity."
+      },
+      {
+        "quote": "each module segment and the final binding must be accessible at the use.",
+        "scope": "The intersection of two visibility sets permits exactly those sites permitted by both. This leaves traversal of all path segments open.",
+        "proofs": [
+          "Resolution.comparable",
+          "Resolution.intersection"
+        ]
+      },
+      {
+        "quote": "Re-exports add paths to the same declaration identity",
+        "scope": "For any audience and source binding a named re-export preserves identity and namespace. Access at the re-export site and audience inclusion are necessary and sufficient for success, even for sites outside the current build.",
+        "proofs": [
+          "Resolution.covers_iff",
+          "Resolution.named_iff"
+        ]
+      }
+    ]
+  },
+  "ops.checked.elide": {
+    "open": "Prove the fit proof is justified, the compiler only elides legal checks and execution is preserved for all operations.",
+    "parts": [
+      {
+        "proofs": [
+          "Arithmetic.truncate_exact",
+          "Arithmetic.elide"
+        ],
+        "quote": "The compiler may omit an overflow check that `linear` proves cannot fail.",
+        "scope": "Addition agrees across checked and proved modes given a fit fact. Wrapping conversion also preserves a fitting value."
+      }
+    ]
+  },
+  "ops.int.convert": {
+    "open": "Verify conversions at source and all callers, including try_from, reinterpretation, floats and other source types.",
+    "parts": [
+      {
+        "proofs": [
+          "Arithmetic.convert"
+        ],
+        "quote": "Between integers it preserves the mathematical value",
+        "scope": "Checked conversion returns the input precisely on fit in the destination."
+      },
+      {
+        "proofs": [
+          "Arithmetic.double",
+          "Arithmetic.wrap_preserves",
+          "Arithmetic.wrap_iff",
+          "Arithmetic.truncate",
+          "Arithmetic.truncate_exact"
+        ],
+        "quote": "`D_W(U_W(x))` for the source mathematical value and destination width `W`",
+        "scope": "For positive widths, wrapping conversion selects exactly the in-range representative congruent to the original, preserving a fitting value."
+      }
+    ]
+  },
+  "ops.int.div": {
+    "open": "Discharge the operand and result bounds, prove the signed remainder sign law, prove use-site checks and handle checked overflow.",
+    "parts": [
+      {
+        "proofs": [
+          "Arithmetic.divRem"
+        ],
+        "quote": "For admitted runtime signed operands, `/` rounds toward zero and `%` is zero or has the dividend's sign.",
+        "scope": "Given a nonzero divisor, fitting quotient and remainder and exclusion of MIN/-1, proved primitives compute Lean's truncating integer operations."
+      },
+      {
+        "proofs": [
+          "Runtime.division"
+        ],
+        "quote": "Their results agree with unbounded logical `Int` division and remainder.",
+        "scope": "On already evaluated operand cells, the interpreter produces tdiv and tmod and leaves the heap unchanged, with the same premises as divRem."
+      }
+    ]
+  },
+  "ops.int.neg": {
+    "open": "Prove the operator diagnosis and unsigned rejection on nonliterals and disallow fallback inference.",
+    "parts": [
+      {
+        "proofs": [
+          "Integer.accepts",
+          "Integer.rangeError",
+          "Integer.correct"
+        ],
+        "quote": "Bare unary `-` rejects a runtime unsigned integer operand, including `usize` and the literal `0u32`, regardless of available proofs.",
+        "scope": "Resolved unsigned literals never satisfy the negative literal test. The separate range diagnostic is suppressed for that case."
+      }
+    ]
+  },
+  "ops.int.variants": {
+    "open": "Prove each library operation, checked and saturating results, paired overflow results and shifts.",
+    "parts": [
+      {
+        "proofs": [
+          "Arithmetic.double",
+          "Arithmetic.wrap_preserves",
+          "Arithmetic.wrap_iff",
+          "Arithmetic.wrapping"
+        ],
+        "quote": "Wrapping returns `D_W(U_W(x))` for the mathematical result `x`",
+        "scope": "At positive width the result lies in range and has exactly the intended low bits."
+      },
+      {
+        "proofs": [
+          "Arithmetic.flag"
+        ],
+        "quote": "overflowing pairs the wrapping result with whether `x` does not fit",
+        "scope": "The addition flag is set precisely on mathematical overflow."
+      }
+    ]
+  },
+  "ops.result-facts": {
+    "open": "Prove the other operators, contracts and the facts made available to callers.",
+    "parts": [
+      {
+        "proofs": [
+          "Arithmetic.remainder"
+        ],
+        "quote": "for unsigned `r = x % y`, `r < y`",
+        "scope": "From nonnegative dividend and positive fitting divisor infer successful proved remainder and both bounds."
+      }
+    ]
+  },
+  "ops.split": {
+    "open": "Prove the remaining operation cases, preconditions at uses, selection of modes and runtime enforcement.",
+    "parts": [
+      {
+        "proofs": [
+          "Arithmetic.fitsRange",
+          "Arithmetic.addAbort"
+        ],
+        "quote": "*checked*, testing at runtime and aborting on failure.",
+        "scope": "Checked addition aborts exactly on an out-of-range sum."
+      }
+    ]
+  },
+  "test.declaration": {
+    "open": "Supply checked shape, nominal trait evidence, concrete result and any permitted roots. Prove all tests are enumerated.",
+    "parts": [
+      {
+        "proofs": [
+          "Configuration.discover_iff",
+          "Configuration.selected_iff"
+        ],
+        "quote": "`#[test]` marks a named module-level non-generic function with no ordinary parameters and a concrete result implementing the designated `std::test::Termination` trait.",
+        "scope": "For a marked active node check its position, parameter counts and supplied termination and harness facts."
+      }
+    ]
+  },
+  "test.inclusion": {
+    "open": "Establish the test flag for each crate and the metadata to harness boundary. Account for helpers in ordinary builds.",
+    "parts": [
+      {
+        "proofs": [
+          "Configuration.flag_iff",
+          "Configuration.select_iff",
+          "Configuration.discover_iff",
+          "Configuration.selected_iff"
+        ],
+        "quote": "A test attribute implies cfg(test) for that function.",
+        "scope": "A marker contributes the test atom. Only included marked nodes can be discovered."
+      }
+    ]
+  },
+  "test.isolation": {
+    "open": "Prove child creation, fresh state, deadlines, resource bounds, transport and the connection from individual tests to the reported target results. The wire encoding is private.",
+    "parts": [
+      {
+        "proofs": [
+          "Testing.pass_iff",
+          "Testing.transport_pass"
+        ],
+        "quote": "A parent declares success only after a valid success outcome and normal successful child exit.",
+        "scope": "The observation and frame must both be successful. For this decoder the accepted byte sequence is exactly [80, 10]."
+      },
+      {
+        "proofs": [
+          "Testing.failure_iff",
+          "Testing.failure_detail",
+          "Testing.launch_error"
+        ],
+        "quote": "Abort, signal, timeout, missing/corrupt outcome and unexpected exit are failures, not passes or implicit expected-abort tests.",
+        "scope": "Classify all completed inputs. Preserve the message on a normally returned failure. A spawn failure is separately reported as infrastructure failure."
+      },
+      {
+        "proofs": [
+          "Testing.launch_iff"
+        ],
+        "quote": "By default a failed target stops launching subsequent target executables. With --no-fail-fast, proceed through the remaining targets.",
+        "scope": "The launch sequence on arbitrary supplied target results stops at the first failure unless instructed to continue."
+      }
+    ]
+  },
+  "test.permissions": {
+    "open": "Prove how allowed root needs, other resources and logical obligations are classified and supplied.",
+    "parts": [
+      {
+        "proofs": [
+          "Configuration.discover_iff"
+        ],
+        "quote": "A generated test entry may supply only runtime root permissions allowed by the ordinary executable-entry policy.",
+        "scope": "Discovery rejects active tests with the needsHarnessInput bit set. This assumes an earlier classification of unavailable inputs."
+      }
+    ]
+  },
+  "test.report": {
+    "open": "Verify consumption, cleanup and transport before emission, the exit observation and all diagnostic fields and profiles.",
+    "parts": [
+      {
+        "proofs": [
+          "Testing.pass_iff",
+          "Testing.failure_iff",
+          "Testing.transport_pass",
+          "Testing.numeric_iff",
+          "Testing.numeric_payload"
+        ],
+        "quote": "Abort, timeout or failure during conversion, formatting, cleanup or transport cannot count as a passing test.",
+        "scope": "Assuming failure is reflected in exit or transport, it prevents a pass. A numeric error retains its payload and never acquires the success tag."
+      },
+      {
+        "proofs": [
+          "Testing.failure_detail"
+        ],
+        "quote": "Structured error fields survive the TestFailure identity conversion.",
+        "scope": "Only the already supplied diagnostic string is preserved on normal delivery. This does not model the structured conversion."
+      }
+    ]
+  },
+  "test.selection": {
+    "open": "Prove discovery identity and the canonical spelling of the supplied path, target selectors, command flags, zero matches, platform checks and the runner boundary. For ignore spelling use Chapter 30, Revised rules and syntax.attr, which explicitly replace the spelling still printed in Chapter 19.",
+    "parts": [
+      {
+        "proofs": [
+          "Testing.matches_iff"
+        ],
+        "quote": "The ordinary positional filter matches a substring of the module/function path; the harness flag --exact matches that path exactly within the selected targets.",
+        "scope": "Use character infix or whole-string equality on the path joined by ::, given a discovered identifier."
+      },
+      {
+        "proofs": [
+          "Testing.matches_iff"
+        ],
+        "quote": "--ignored (only ignored tests) and --include-ignored (both ignored and ordinary tests).",
+        "scope": "Ignore mode and the independent name filter must both admit the test."
+      }
+    ]
+  },
+  "test.termination": {
+    "open": "Verify nominal trait selection, calls, ownership, diagnostics and Result delegation. Connect the numeric bridge to the report.",
+    "parts": [
+      {
+        "proofs": [
+          "Testing.numeric_iff",
+          "Testing.numeric_payload"
+        ],
+        "quote": "std also supplies a u32 error-code conversion with bounded owned diagnostics.",
+        "scope": "The bridge retains every u32 payload. Zero has a failure tag distinct from success."
+      }
+    ]
+  },
+  "types.literal.range": {
+    "open": "Prove parsing, literal collection and type resolution, and that the reporting site reaches every out-of-range literal.",
+    "parts": [
+      {
+        "proofs": [
+          "Integer.accepts",
+          "Integer.correct"
+        ],
+        "quote": "Once an integer literal's type is resolved, its mathematical value must fit that type.",
+        "scope": "For resolved integer types the mathematical range and permission to negate are jointly necessary and sufficient."
+      },
+      {
+        "proofs": [
+          "Integer.rangeError"
+        ],
+        "quote": "The source type checker reports a value outside the range",
+        "scope": "Characterize the exact body range diagnostic predicate, with unsigned negation handled separately."
+      },
+      {
+        "proofs": [
+          "Integer.accepts"
+        ],
+        "quote": "For a negated integer literal, the check uses the signed value, so the minimum signed value is admitted.",
+        "scope": "The range is applied after sign and includes the signed minimum."
+      }
+    ]
+  },
+  "types.primitive": {
+    "open": "Prove the selected target is supplied, all other primitive types, inference and suffix handling.",
+    "parts": [
+      {
+        "proofs": [
+          "Integer.names",
+          "Integer.accepts",
+          "Integer.correct"
+        ],
+        "quote": "The primitive runtime types are signed and unsigned 8-, 16-, 32-, 64-, and 128-bit integers (`i8` through `i128` and `u8` through `u128`); `isize`, `usize`",
+        "scope": "Characterize the complete integer name list by Format and use it for literal admission."
+      },
+      {
+        "proofs": [
+          "Integer.layout"
+        ],
+        "quote": "`usize` and `isize` have the selected compilation target's pointer width, never the compiler host's width. Fixed-width primitive types keep their written widths.",
+        "scope": "The supplied pointer width controls both target-sized names and leaves fixed widths unchanged."
+      }
+    ]
+  },
+  "values.modes.call-site": {
+    "open": "Prove surface argument and dot-call treatment, parameter modes and the implicit value marker convention at all calls.",
+    "parts": [
+      {
+        "proofs": [
+          "Resolution.receiver"
+        ],
+        "quote": "An argument is marked with the mode of its parameter",
+        "scope": "For a qualified receiver the supplied marker must match the declared mode. Omission succeeds exactly for value mode."
+      }
+    ]
+  }
+}

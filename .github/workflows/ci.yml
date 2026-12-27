@@ -236,7 +236,10 @@ jobs:
       # Compiled, built in parallel and cached by lake; listed in lakefile.toml.
       - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
-        run: python3 run-tests.py
+        run: |
+          python3 run-tests.py
+          # A restored olean can predate a JSON-only edit to the clause index.
+          lake env lean Reference/Validity.lean
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
@@ -273,7 +276,10 @@ jobs:
         run: |
           (cd lean && lake build source-run)
           (cd compiler && cargo xtask lean-compare source)
+          (cd compiler && cargo xtask rfcs --rules-json >target/lean-compare/provenance.json)
           python3 .github/scripts/lean_coverage.py --runs \
+            --provenance compiler/target/lean-compare/provenance.json \
+            --surrounding compiler/target/lean-compare/surrounding-coverage.json \
             --out compiler/target/lean-compare/rules-coverage.json \
             --declarations compiler/target/lean-compare/declarations-coverage.json
       - name: Keep the rule index and stage observations

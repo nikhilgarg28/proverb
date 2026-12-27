@@ -210,7 +210,7 @@ def matchesTest (id : TestId) (ignored : Bool) (mode : IgnoreMode)
     (filter : Option String) (exact : Bool) : Bool :=
   (mode == .all || (mode == .ignored) == ignored) &&
     filter.all (fun f => let name := String.intercalate "::" id.path
-                         if exact then name == f else (name.splitOn f).length > 1 || f == "")
+                         if exact then name == f else name.contains f)
 
 -- spec: test.termination
 inductive TestReport where

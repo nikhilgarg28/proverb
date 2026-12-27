@@ -177,4 +177,76 @@ theorem methods (scope bounds : List String) (ms : List MethodCandidate) (m : Me
   rw [← own]
   split <;> rename_i h <;> simp [h, mem, and_assoc]
 
+/-- Compare audiences extensionally over all possible module sites. In
+particular, a public re-export must also work in crates outside this build. -/
+-- spec: mod.vis.local
+theorem covers_iff (a b : Visibility) :
+    a.covers b = true ↔ ∀ site, Visible site b → Visible site a := by
+  cases a with
+  | everywhere => simp [Visibility.covers, Visible]
+  | within outer =>
+    cases b with
+    | everywhere =>
+      have foreign : ∃ name : String, outer.crateId ≠ name := by
+        by_cases h : outer.crateId = ""
+        · exact ⟨"other", by simp [h]⟩
+        · exact ⟨"", h⟩
+      obtain ⟨name, diff⟩ := foreign
+      exact iff_of_false (by simp [Visibility.covers]) (fun all => diff (all ⟨name, []⟩ trivial).1)
+    | within inner =>
+      change Visibility.permits inner (.within outer) = true ↔
+        ∀ site, Below inner site → Below outer site
+      rw [privateReach]
+      exact ⟨fun h _ k => ⟨h.1.trans k.1, h.2.trans k.2⟩,
+        fun all => all inner ⟨rfl, List.prefix_rfl⟩⟩
+
+/-- Two audiences containing the same site are comparable. Distinct branches
+of a module tree have disjoint audiences. -/
+-- spec: mod.vis.local
+private theorem comparable (a b : Visibility) (site : ModuleId)
+    (ha : Visible site a) (hb : Visible site b) : a.covers b = true ∨ b.covers a = true := by
+  cases a with
+  | everywhere => exact .inl rfl
+  | within u =>
+    cases b with
+    | everywhere => exact .inr rfl
+    | within v =>
+      have h := ha.1.trans hb.1.symm
+      rcases List.prefix_or_prefix_of_prefix ha.2 hb.2 with uv | vu
+      · exact .inl ((privateReach ..).mpr ⟨h, uv⟩)
+      · exact .inr ((privateReach ..).mpr ⟨h.symm, vu⟩)
+
+-- spec: mod.vis.local
+theorem intersection (a b : Visibility) (site : ModuleId) :
+    (∃ reach, a.intersect b = some reach ∧ Visible site reach) ↔
+    Visible site a ∧ Visible site b := by
+  unfold Visibility.intersect
+  split
+  · rename_i h
+    simp only [Option.some.injEq, exists_eq_left']
+    exact ⟨fun p => ⟨(covers_iff ..).mp h site p, p⟩, And.right⟩
+  · rename_i h
+    split
+    · rename_i k
+      simp only [Option.some.injEq, exists_eq_left']
+      exact ⟨fun p => ⟨p, (covers_iff ..).mp k site p⟩, And.left⟩
+    · rename_i k
+      exact iff_of_false (by simp) (fun p => (comparable a b site p.1 p.2).elim h k)
+
+-- spec: mod.vis.local
+theorem named_iff (scope : ModuleId) (alias : String) (audience : Visibility)
+    (b out : Binding) :
+    namedReexport scope alias audience b = some out ↔
+      Visible scope b.visibility ∧ (∀ site, Visible site audience → Visible site b.visibility) ∧
+      out = { b with scope, name := alias, visibility := audience } := by
+  rw [← covers_iff, ← permits]
+  unfold namedReexport
+  split
+  · rename_i h
+    obtain ⟨p, q⟩ := Bool.and_eq_true _ _ |>.mp h
+    simp [p, q, eq_comm]
+  · rename_i h
+    rw [Bool.and_eq_true] at h
+    exact iff_of_false (by simp) (fun p => h ⟨p.1, p.2.1⟩)
+
 end Reference.Validity.Resolution

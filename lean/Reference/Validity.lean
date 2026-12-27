@@ -4,21 +4,43 @@ import Reference.Validity.Configuration
 import Reference.Validity.Integer
 import Reference.Validity.Orphan
 import Reference.Validity.Resolution
+import Reference.Validity.Runtime
 import Reference.Validity.Stage
+import Reference.Validity.Testing
 import Reference.Validity.Traversal
 
 /-!
 Building this module checks each imported validity judgment and the
-transitive axioms of the public declarations. A successful proof can
+transitive axioms of the named declarations. A successful proof can
 still be too weak. Review its hypotheses and domain against the cited rules.
 -/
 open Lean in
 run_cmd do
-  let mut count := 0
-  for (name, _) in (← getEnv).constants do
-    if !(`Reference.Validity).isPrefixOf name || name.isInternal then continue
-    count := count + 1
+  let env ← getEnv
+  let mut proofs : Std.HashMap String Nat := {}
+  for (name, info) in env.constants do
+    let user := privateToUserName name
+    if !(`Reference.Validity).isPrefixOf user || user.isInternal then continue
     for ax in ← collectAxioms name do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{name} depends on unapproved axiom {ax}"
+    if let .thmInfo _ := info then
+      if let some idx := env.getModuleIdxFor? name then
+        let mod := env.header.moduleNames[idx]!
+        let key := mod.getString! ++ "." ++ user.getString!
+        proofs := proofs.insert key (proofs.getD key 0 + 1)
+  -- The source lint finds links. Check that each one really denotes a
+  -- kernel theorem in the cited module, including private support lemmas.
+  let .ok (.obj records) := Json.parse (include_str "Validity/clauses.json")
+    | throwError "expected the validity clause index"
+  let mut count := 0
+  for (rule, entry) in records do
+    let .ok (.arr parts) := entry.getObjVal? "parts" | throwError "missing clauses for {rule}"
+    for part in parts do
+      let .ok (.arr citations) := part.getObjVal? "proofs" | throwError "missing proofs for {rule}"
+      for citation in citations do
+        let .str key := citation | throwError "invalid proof for {rule}"
+        unless proofs.getD key 0 == 1 do
+          throwError "{rule} needs exactly one checked theorem {key}"
+        count := count + 1
   if count == 0 then throwError "empty validity audit"

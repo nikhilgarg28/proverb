@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = 'lean/source.json'
 MODEL = ('lean/Reference/', 'lean/Proverb/', 'lean/SourceRunMain.lean')
 VALIDITY = 'lean/Reference/Validity/'
+CLAUSES = VALIDITY + 'clauses.json'
 INFRASTRUCTURE = {VALIDITY + file for file in ('Stage.lean', 'Traversal.lean')}
 DECL = re.compile(r"^\s*(?:@\[[^\]]+\]\s*)?(?:(?:private|protected|noncomputable|partial|unsafe|public)\s+)*"
                   r"(def|inductive|theorem)\s+([^\s(\[{:=]+)")
@@ -35,10 +36,12 @@ def read(path):
     return json.loads((ROOT / path).read_text(), object_pairs_hook=unique)
 
 
-def rules(text):
+def rules(text, unmarked=None):
     """Cover all clauses up to the next heading or rule, including fenced examples."""
-    result, fence, key = {}, None, None
-    for line in text.splitlines():
+    # Named markers use string keys. A section outside any marker uses
+    # its first line number so unnumbered revisions stay reviewable too.
+    result, fence, key = {1: []}, None, 1
+    for number, line in enumerate(text.splitlines(), 1):
         if not fence:
             match = re.fullmatch(r'r\[([^\]]+)\]', line)
             if match:
@@ -47,15 +50,18 @@ def rules(text):
                 result[key] = []
                 continue
             if re.match(r'^#{1,6}(?:\s|$)', line):
-                key = None
+                key = number
+                result[key] = []
         marker = re.match(r'^(?:```+|~~~+)', line)
         if marker and fence is None:
             fence = marker[0]
         elif fence and line.startswith(fence) and not line[len(fence):].strip():
             fence = None
-        if key is not None:
-            result[key].append(line.rstrip())
-    return {key: '\n'.join(lines).strip() for key, lines in result.items()}
+        result[key].append(line.rstrip())
+    blocks = {k: '\n'.join(lines).strip() for k, lines in result.items()}
+    if unmarked is not None:
+        unmarked.update({k: v for k, v in blocks.items() if isinstance(k, int) and v})
+    return {k: v for k, v in blocks.items() if isinstance(k, str)}
 
 
 def declarations(text):
@@ -183,12 +189,111 @@ def validity_proofs(audit):
             for d in rows if d['kind'] == 'theorem' and 'rules' in d]
 
 
+def attach_provenance(index, records):
+    """Retain open changes alongside the previous basis for the same ID."""
+    require(records.keys() == index.keys(),
+            f'xtask and coverage rule sets differ: {sorted(records.keys() ^ index.keys())}')
+    counts = Counter()
+    for key, record in records.items():
+        statuses = set(record['rfcs'].values())
+        if 'accepted' in statuses:
+            group = 'accepted RFC'
+        elif record['legacy']:
+            group = 'legacy'
+        elif 'superseded' in statuses:
+            group = 'historical'
+        else:
+            require(statuses & {'draft', 'proposed'}, f'{key}: missing RFC provenance')
+            group = 'proposal only'
+        counts[group] += 1
+        pending = bool(statuses & {'draft', 'proposed'})
+        if pending and group != 'proposal only':
+            counts['also pending'] += 1
+        index[key]['provenance'] = dict(record, group=group, pending=pending)
+    return (f"Rules with accepted RFC rows: {counts['accepted RFC']}. "
+            f"Legacy without accepted rows: {counts['legacy']}. Historical: {counts['historical']}. "
+            f"Proposal only: {counts['proposal only']}. "
+            f"Another {counts['also pending']} IDs also have pending RFC rows. "
+            "Prior authority and open decisions still need review.")
+
+
+def attach_clauses(index, audit, records, changed):
+    """Locate each scoped claim and leave all unmatched prose visible."""
+    edges = Counter((key, Path(path).stem + '.' + row['name'])
+                    for path, rows in audit.items() if path.startswith(VALIDITY)
+                    for row in rows if row['kind'] == 'theorem'
+                    for key in row.get('rules', []))
+    require(records.keys() <= index.keys(), f'unknown clause IDs {sorted(records.keys() - index.keys())}')
+    unused = set(edges)
+    previous = json.loads(changed.get(CLAUSES) or '{}')
+    for key, row in index.items():
+        body = ' '.join(row['english'].split())
+        row['unmapped'] = [body]
+        if key not in records:
+            continue
+        record = records[key]
+        require(record.keys() == {'parts', 'open'} and record['open'].strip() and record['parts'],
+                f'{key}: describe the claim and remaining obligations')
+        row['open'] = record['open']
+        row['parts'] = record['parts']
+        spans = []
+        for part in record['parts']:
+            require(part.keys() == {'quote', 'scope', 'proofs'} and part['scope'].strip()
+                    and part['proofs'] and part['quote'].strip(), f'{key}: incomplete clause')
+            for proof in part['proofs']:
+                require(edges[key, proof] == 1, f'{key}: missing or ambiguous theorem {proof}')
+                unused.discard((key, proof))
+            quote = ' '.join(part['quote'].split())
+            start = body.find(quote)
+            if start < 0 or body.find(quote, start + 1) >= 0:
+                # Design-only edits may invalidate a citation before a build
+                # updates it. Keep the gap visible across subsequent runs.
+                require(CLAUSES not in changed or previous.get(key) == record,
+                        f'{key}: quote missing or ambiguous: {quote}')
+                row['stale'] = True
+            else:
+                spans.append((start, start + len(quote)))
+        if row.get('stale'):
+            continue
+        rest, end = [], 0
+        for start, finish in sorted(spans):
+            require(start >= end, f'{key}: overlapping quotes')
+            rest.append(body[end:start].strip())
+            end = finish
+        rest.append(body[end:].strip())
+        row['unmapped'] = [text for text in rest if text]
+    require(not unused, f'validity theorems missing clause scope: {sorted(unused)}')
+
+
+def surrounding(index):
+    """Find review leads, not necessarily additional normative clauses."""
+    sections = {}
+    for path in [*sorted((ROOT / 'spec').rglob('*.md')), ROOT / 'design/TRUST.md']:
+        blocks = {}
+        text = path.read_text()
+        if path.name == 'TRUST.md':
+            blocks[1] = text
+        else:
+            rules(text, blocks)
+        for line, body in blocks.items():
+            # Keep headings attached to their prose. Skip empty headings.
+            if not any(s.strip() and not re.match(r'^#{1,6}(?:\s|$)', s) for s in body.splitlines()):
+                continue
+            key = f'{path.relative_to(ROOT)}:{line}'
+            refs = sorted(set(re.findall(r'\b(?:[a-z0-9-]+\.)+[a-z0-9-]+\b', body)) & index.keys())
+            sections[key] = {'english': body, 'mentions': refs}
+            for ref in refs:
+                index[ref].setdefault('surrounding', []).append(key)
+    return sections
+
+
 def inventory(changed):
     index = {}
     for path in sorted((ROOT / 'spec').rglob('*.md')):
-        for key in rules(path.read_text()):
+        for key, body in rules(path.read_text()).items():
             require(key not in index, f'duplicate rule {key}')
-            index[key] = {'spec': str(path.relative_to(ROOT)), 'definitions': [], 'steps': [], 'litmus': []}
+            index[key] = {'spec': str(path.relative_to(ROOT)), 'english': body,
+                          'definitions': [], 'steps': [], 'litmus': []}
     ids = set(index)
     for line in (ROOT / 'lean/RULES.tsv').read_text().splitlines():
         if line and not line.startswith('#'):
@@ -225,6 +330,7 @@ def inventory(changed):
         require(refs and refs <= ids, f'{case}: invalid rule witness {refs}')
         for key in refs:
             index[key]['litmus'].append(case)
+    attach_clauses(index, audit, read(CLAUSES), changed)
     return index, audit
 
 
@@ -285,8 +391,11 @@ def main():
     parser.add_argument('--runs', action='store_true')
     parser.add_argument('--out', type=Path)
     parser.add_argument('--declarations', type=Path)
+    parser.add_argument('--surrounding', type=Path)
+    parser.add_argument('--provenance', type=Path, help='output of cargo xtask rfcs --rules-json')
     args = parser.parse_args()
     index, audit = inventory(changes(args.base))
+    sections = surrounding(index)
     defs = [d for rows in audit.values() for d in rows if d['kind'] == 'def']
     cited = sum('rules' in d for d in defs)
     plumbing = sum('plumbing' in d for d in defs)
@@ -296,9 +405,15 @@ def main():
                    for row in index.values())
     proofs = validity_proofs(audit)
     proved_parts = {rule for proof in proofs for rule in proof['rules']}
+    scopes = [r for r in index.values() if r.get('parts') and not r.get('stale')]
+    stale = [k for k, r in index.items() if r.get('stale')]
     lines = ['### Lean reference coverage', '',
              f'{len(proofs)} scoped theorem declarations in the validity modules cite '
              f'{len(proved_parts)} rule IDs. {len(index) - len(proved_parts)} IDs have no such citation.',
+             f"{sum(len(r['parts']) for r in scopes)} scoped claims on {len(scopes)} IDs. "
+             f"{sum(bool(r['unmapped']) for r in index.values())} IDs have unmapped text. "
+             f"Stale claims excluded for {len(stale)} IDs. All claims need English review.",
+             f"{len(sections)} unmarked sections and trust documents to classify separately.",
              f"{len(index)} rules including proposals. {counts['index']} in RULES.tsv, "
              f"{counts['definitions']} with explicitly linked definitions, "
              f"{counts['steps']} linked to translation steps, {counts['litmus']} cited by selected litmus files.",
@@ -306,8 +421,14 @@ def main():
              f"Of {len(defs)} recognized Lean definitions, {cited} cite rules, "
              f"{plumbing} explain bookkeeping and {len(defs) - cited - plumbing} are untagged.",
              'Links record partial evidence, never proof of the entire rule.', '']
+    if stale:
+        lines.append(f"Refresh English anchors for {', '.join(stale)}.")
+    if args.provenance:
+        lines.append(attach_provenance(index, read(args.provenance)))
     if args.runs:
         lines += dashboard(index)
+    if args.surrounding:
+        args.surrounding.write_text(json.dumps(sections, indent=2) + '\n')
     if args.declarations:
         args.declarations.write_text(json.dumps(audit, indent=2) + '\n')
     if args.out:
