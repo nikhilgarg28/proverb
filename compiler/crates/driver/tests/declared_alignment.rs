@@ -355,3 +355,23 @@ fn transparent_text_and_slice_tails_can_be_borrowed() {
         "`Path` is unsized",
     );
 }
+
+#[test]
+fn repeating_a_value_zero_times_still_evaluates_it_once() {
+    runs::runs(
+        "fn bump(n: &mut u32) -> u8 {
+             if n == 0 { n = 1; } else { n = 2; }
+             7
+         }
+         fn repeat<const N: usize>(x: u8) -> [u8; N] { [x; N] }
+         fn main() -> u32 {
+             let mut n = 0u32;
+             let empty = [bump(&mut n); 0];
+             if n != 1 || empty.len() != 0 { return 1; }
+             let a = repeat<0>(3);
+             let b = repeat<2>(4);
+             if a.len() != 0 || b[1] != 4 { return 2; }
+             42
+         }",
+    );
+}

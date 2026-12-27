@@ -660,3 +660,12 @@ Planned at the owner's request, after RFC 0111 was accepted.
   for bounds and low bytes. The compiler driver accepted the largest
   legal size and the empty layout, proved negations for oversized
   layouts and rejected a proof of the opposite.
+
+### Empty arrays in the byte tests
+
+- Running a zero-length repeat hit P0900 at runtime IR checking.
+  Repeat there needs a first element to copy. The model and compiler
+  now emit the empty literal, retaining the statement that evaluates
+  the operand. The Lean eraser built. The driver test checks a side
+  effect, a generic zero count and a nonzero control. It returned 42
+  on C, LLVM and Cranelift at both optimization levels.

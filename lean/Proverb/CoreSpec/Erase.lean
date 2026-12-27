@@ -3140,7 +3140,11 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
   | .array _ elems => return some (.array (← operands P elems))
   | .repeated o _ => do
     match ← operand P o with
-    | some o => pure (some (.arrayRepeat o))
+    | some o =>
+      -- The producer is a preceding statement. At length zero keep
+      -- that statement and emit the same literal as for [].
+      if (← liftE (rty P t)) matches .array _ 0 then pure (some (.array []))
+      else pure (some (.arrayRepeat o))
     | none => throwE (unsupported "an array of logical values")
   | .len p => do
     let .whole path source ← place P p

@@ -1622,6 +1622,11 @@ impl Fx<'_, '_> {
             }
             c::RVal::Array { elems, .. } => Some(Value::Array(self.operands(elems)?)),
             c::RVal::Repeated { o, .. } => match self.operand(o)? {
+                // The operand was evaluated before this assignment.
+                // Runtime repetition requires a first element to copy.
+                Some(_) if matches!(&*self.rty(t)?, RTyKind::Array(_, 0)) => {
+                    Some(Value::Array(vec![]))
+                }
                 Some(o) => Some(Value::ArrayRepeat(o)),
                 None => return Err(unsupported("an array of logical values")),
             },
