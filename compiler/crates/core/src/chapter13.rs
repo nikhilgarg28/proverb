@@ -1610,7 +1610,7 @@ pub struct EnumDecl {
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub tag: Option<Ty>,
     /// The tag bit patterns in variant order. Empty for a compiler-chosen tag.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub tag_values: Vec<u64>,
     /// Declared `Phantom` (`types.class.phantom`): no runtime
     /// representation. It has at most one variant, and every payload is
