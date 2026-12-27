@@ -4341,6 +4341,20 @@ pub logic fn code_of_u64(x: Snap<u64>) -> @(x.as_nat() === code64(<u64 as IntoBy
     prove!(_) by |g: Goal| g.open(names!(<u64 as IntoBytes>::bytes)).check()
 }
 
+// Build the equality of the weighted sums one byte at a time.
+// Asking the solver to normalize both 128-bit expressions in one
+// step exhausts the independent Lean kernel check.
+logic fn add_digit<a: Nat, b: Nat, x: Nat, y: Nat>(
+    same: @(a === b),
+    weight: Nat,
+    part: @(x === y),
+) -> @(a + weight * x === b + weight * y) {
+    logical::trans(
+        logical::congr(same, |n: Nat| n + weight * x),
+        logical::congr(part, |n: Nat| b + weight * n),
+    )
+}
+
 #[cfg(target_endian = "little")]
 pub logic fn code128(xs: List<Snap<u8>>) -> Nat {
     digit(xs, 0) + 256 * digit(xs, 1) + 65536 * digit(xs, 2) + 16777216 * digit(xs, 3)
@@ -4423,7 +4437,23 @@ pub logic fn decode128(v: Nat, bound: @(v < 340282366920938463463374607431768211
                 % 256
     )
         by |g: Goal| g.open(names!(digit)).check();
-    prove!(_) by |g: Goal| g.open(names!(code128)).check()
+    let opened = prove!(code128(digits(v, 16)) === unfold!(code128(digits(v, 16))));
+    let s1 = add_digit(_d0, 256, _d1);
+    let s2 = add_digit(s1, 65536, _d2);
+    let s3 = add_digit(s2, 16777216, _d3);
+    let s4 = add_digit(s3, 4294967296, _d4);
+    let s5 = add_digit(s4, 1099511627776, _d5);
+    let s6 = add_digit(s5, 281474976710656, _d6);
+    let s7 = add_digit(s6, 72057594037927936, _d7);
+    let s8 = add_digit(s7, 18446744073709551616, _d8);
+    let s9 = add_digit(s8, 4722366482869645213696, _d9);
+    let s10 = add_digit(s9, 1208925819614629174706176, _d10);
+    let s11 = add_digit(s10, 309485009821345068724781056, _d11);
+    let s12 = add_digit(s11, 79228162514264337593543950336, _d12);
+    let s13 = add_digit(s12, 20282409603651670423947251286016, _d13);
+    let s14 = add_digit(s13, 5192296858534827628530496329220096, _d14);
+    let s15 = add_digit(s14, 1329227995784915872903807060280344576, _d15);
+    logical::trans(_number, logical::sym(logical::trans(opened, s15)))
 }
 
 #[cfg(target_endian = "little")]
@@ -4459,7 +4489,26 @@ pub logic fn array_sum128(b: Snap<[u8; 16]>) -> @(
     let _d13 = array_digit<16>(b, 13, _, _);
     let _d14 = array_digit<16>(b, 14, _, _);
     let _d15 = array_digit<16>(b, 15, _, _);
-    prove!(_) by |g: Goal| g.open(names!(code128)).substitute().check()
+    let opened = prove!(
+        code128(<[u8; 16] as IntoBytes>::bytes(b))
+            === unfold!(code128(<[u8; 16] as IntoBytes>::bytes(b)))
+    );
+    let s1 = add_digit(_d0, 256, _d1);
+    let s2 = add_digit(s1, 65536, _d2);
+    let s3 = add_digit(s2, 16777216, _d3);
+    let s4 = add_digit(s3, 4294967296, _d4);
+    let s5 = add_digit(s4, 1099511627776, _d5);
+    let s6 = add_digit(s5, 281474976710656, _d6);
+    let s7 = add_digit(s6, 72057594037927936, _d7);
+    let s8 = add_digit(s7, 18446744073709551616, _d8);
+    let s9 = add_digit(s8, 4722366482869645213696, _d9);
+    let s10 = add_digit(s9, 1208925819614629174706176, _d10);
+    let s11 = add_digit(s10, 309485009821345068724781056, _d11);
+    let s12 = add_digit(s11, 79228162514264337593543950336, _d12);
+    let s13 = add_digit(s12, 20282409603651670423947251286016, _d13);
+    let s14 = add_digit(s13, 5192296858534827628530496329220096, _d14);
+    let s15 = add_digit(s14, 1329227995784915872903807060280344576, _d15);
+    logical::trans(opened, logical::sym(s15))
 }
 
 #[cfg(target_endian = "big")]
@@ -4544,7 +4593,23 @@ pub logic fn decode128(v: Nat, bound: @(v < 340282366920938463463374607431768211
                 % 256
     )
         by |g: Goal| g.open(names!(digit)).check();
-    prove!(_) by |g: Goal| g.open(names!(code128)).check()
+    let opened = prove!(code128(digits(v, 16)) === unfold!(code128(digits(v, 16))));
+    let s1 = add_digit(_d0, 256, _d1);
+    let s2 = add_digit(s1, 65536, _d2);
+    let s3 = add_digit(s2, 16777216, _d3);
+    let s4 = add_digit(s3, 4294967296, _d4);
+    let s5 = add_digit(s4, 1099511627776, _d5);
+    let s6 = add_digit(s5, 281474976710656, _d6);
+    let s7 = add_digit(s6, 72057594037927936, _d7);
+    let s8 = add_digit(s7, 18446744073709551616, _d8);
+    let s9 = add_digit(s8, 4722366482869645213696, _d9);
+    let s10 = add_digit(s9, 1208925819614629174706176, _d10);
+    let s11 = add_digit(s10, 309485009821345068724781056, _d11);
+    let s12 = add_digit(s11, 79228162514264337593543950336, _d12);
+    let s13 = add_digit(s12, 20282409603651670423947251286016, _d13);
+    let s14 = add_digit(s13, 5192296858534827628530496329220096, _d14);
+    let s15 = add_digit(s14, 1329227995784915872903807060280344576, _d15);
+    logical::trans(_number, logical::sym(logical::trans(opened, s15)))
 }
 
 #[cfg(target_endian = "big")]
@@ -4581,7 +4646,26 @@ pub logic fn array_sum128(b: Snap<[u8; 16]>) -> @(
     let _d13 = array_digit<16>(b, 13, _, _);
     let _d14 = array_digit<16>(b, 14, _, _);
     let _d15 = array_digit<16>(b, 15, _, _);
-    prove!(_) by |g: Goal| g.open(names!(code128)).substitute().check()
+    let opened = prove!(
+        code128(<[u8; 16] as IntoBytes>::bytes(b))
+            === unfold!(code128(<[u8; 16] as IntoBytes>::bytes(b)))
+    );
+    let s1 = add_digit(_d15, 256, _d14);
+    let s2 = add_digit(s1, 65536, _d13);
+    let s3 = add_digit(s2, 16777216, _d12);
+    let s4 = add_digit(s3, 4294967296, _d11);
+    let s5 = add_digit(s4, 1099511627776, _d10);
+    let s6 = add_digit(s5, 281474976710656, _d9);
+    let s7 = add_digit(s6, 72057594037927936, _d8);
+    let s8 = add_digit(s7, 18446744073709551616, _d7);
+    let s9 = add_digit(s8, 4722366482869645213696, _d6);
+    let s10 = add_digit(s9, 1208925819614629174706176, _d5);
+    let s11 = add_digit(s10, 309485009821345068724781056, _d4);
+    let s12 = add_digit(s11, 79228162514264337593543950336, _d3);
+    let s13 = add_digit(s12, 20282409603651670423947251286016, _d2);
+    let s14 = add_digit(s13, 5192296858534827628530496329220096, _d1);
+    let s15 = add_digit(s14, 1329227995784915872903807060280344576, _d0);
+    logical::trans(opened, logical::sym(s15))
 }
 
 pub logic fn code_of_u128(x: Snap<u128>) -> @(
