@@ -18600,7 +18600,10 @@ impl<'a> Body<'a> {
                     sum: self.address_sum(address)?,
                 },
                 _ => c::Arg::Val {
-                    o: self.operand_before(e, i < last && !direct)?,
+                    // an instruction reads all of its operands itself
+                    // (`asm.operand.order`)
+                    o: self
+                        .operand_before(e, i < last && !direct && self.asm_registers.is_none())?,
                 },
             });
         }
