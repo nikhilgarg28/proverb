@@ -8,7 +8,13 @@ provenance, package-case structure and the RFC-specific PR guards.
 Use `cargo test -p xtask` for these checks' regression tests. Tests should
 show both a valid artifact and the malformed/unauthorized variant that
 must be caught. `cargo xtask context <rule>` includes package cases and RFC
-status; `cargo xtask rfcs` lists the numbered records.
+status. `cargo xtask rfcs` lists the numbered records.
+`cargo xtask rfcs --rules-json` emits the provenance of every current rule
+ID. The report includes names inherited through renames, membership in the
+frozen legacy inventory and the number and status of every applicable
+non-rejected Rules row. Rewording alone grants no new authority. A proposal
+can mention a rule that already binds. Legacy standing and open decisions
+still require inspecting the original records.
 
 RFC package cases may mark individual sources `unparsed` with a reason
 while a proposed grammar awaits implementation. The checker reports these
