@@ -1,5 +1,5 @@
 import Reference.Validity.Operands
-import Reference.Validity.Place
+import Reference.Validity.Projection
 import Reference.Validity.Access
 import Reference.Validity.Write
 
@@ -193,13 +193,13 @@ theorem move_fault : moveResult K D O S ((rp, T, c), g) = .error code ↔
 
 -- spec: core.syntax.places core.check.copy core.check.move
 def Refused (D : Decls Tm LT) (S : State Tm LT) : Operand Tm LT → String → Prop
-  | .copy p, code => Places.Missing D p S code ∨
+  | .copy p, code => Projection.Failure K D p S code ∨
       ∃ rp T c, PlaceOk K D S p rp T c ∧ CopyDenied K D S rp T c code
-  | .move p, code => Places.Missing D p S code ∨
+  | .move p, code => Projection.Failure K D p S code ∨
       ∃ rp T c, PlaceOk K D S p rp T c ∧ MoveDenied K D S rp T c code
   | o, code => Operands.LiteralError S o code
 
-variable (resolved : Places.Resolves K D O p (Places.Missing D p))
+variable (resolved : Places.Resolves K D O p (Projection.Failure K D p))
 
 include ctx resolved in
 -- spec: core.check.copy core.syntax.places
@@ -232,7 +232,7 @@ theorem move_errors (why : String) :
 -- spec: core.syntax.places core.check.literal core.check.copy core.check.move
 def Domain (word : Nat) : Operand Tm LT → Prop
   | .const c => Constant.Resolved word c
-  | .copy p | .move p => Places.Root p
+  | .copy p | .move p => Projection.Path p
   | _ => False
 
 include ctx in
@@ -244,10 +244,10 @@ theorem single {o : Operand Tm LT} (h : Domain D.usize o) :
   | const c =>
     exact ⟨Constant.agrees K D O S g ⟨c,h⟩, Constant.errors K D O S g ⟨c,h⟩⟩
   | copy p =>
-    have name := Places.root K D O (p := p) h
+    have name := Projection.resolves K D O h
     exact ⟨copy_accepts K S g ctx name, copy_errors K S g ctx name⟩
   | move p =>
-    have name := Places.root K D O (p := p) h
+    have name := Projection.resolves K D O h
     exact ⟨move_accepts K S g ctx name, move_errors K S g ctx name⟩
   | _ => contradiction
 

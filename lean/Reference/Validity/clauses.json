@@ -133,10 +133,13 @@
         "proofs": [
           "Write.replace_complete",
           "Write.replace_sound",
-          "Write.obstruction"
+          "Write.obstruction",
+          "Projection.payload",
+          "Projection.field",
+          "Projection.resolves"
         ],
         "quote": "The open place `p` has one component, the payload place `p@any`",
-        "scope": "On previously opened contents, replacement through the payload recurses on that one component and preserves the recorded access and original term. Includes failure at an incompatible step."
+        "scope": "On previously opened contents, replacement through the payload recurses on that one component and preserves the recorded access and original term. Includes failure at an incompatible step. Resolution at p@any uses the recorded type and content. An ordinary field on an open trait value fails. The contract composes for any number of fields and open trait payload steps."
       },
       {
         "proofs": [
@@ -260,6 +263,13 @@
         ],
         "quote": "Two paths may meet where they take equal steps up to a step that is an element or range step in both, whatever the two index terms are, since two indices not proved apart may name one position.",
         "scope": "The directed path test accepts prefixes and pairs with any two index steps after an equal prefix. On a direct write the known variants and payload terms each retain exactly the facts outside this relation. A write through a recorded payload accounts for the arm update too."
+      },
+      {
+        "proofs": [
+          "FieldMove.outside_payload"
+        ],
+        "quote": "`p@Vi` stays usable in an arm until the arm writes a place that `p` may be part of.",
+        "scope": "A local with exactly one field step lies outside every recorded variant payload, so its direct write requires no preliminary update through an arm."
       }
     ]
   },
@@ -406,10 +416,14 @@
     "parts": [
       {
         "proofs": [
-          "Write.obstruction"
+          "Write.obstruction",
+          "FieldMove.replaced",
+          "FieldMove.outside_payload",
+          "FieldMove.store",
+          "FieldMove.move"
         ],
         "quote": "Moving a field of a whole struct place requires `unpack` first.",
-        "scope": "At the replacement boundary a nonempty path cannot replace a part of a whole value with moved-out content. The obstruction is labeled core.check.move."
+        "scope": "At the replacement boundary a nonempty path cannot replace a part of a whole value with moved-out content. The obstruction is labeled core.check.move. For a successful move from an already open local, the field held the returned term. Its content alone becomes moved-out and every sibling lookup retains its old type and content."
       },
       {
         "proofs": [
@@ -592,6 +606,18 @@
         ],
         "quote": "`static X` is a place of the static's type whose content is the term of its initializer.",
         "scope": "Static resolution returns the declared type and whole term from the static table with the generator preserved. An absent declaration gives core.check.static. Relating that table to initialization remains open."
+      }
+    ]
+  },
+  "core.check.unpack": {
+    "open": "Prove the unpack statement constructs the correct field store, with freshness, resource and dependent-type invariants. Connect it to source opening and runtime layout.",
+    "parts": [
+      {
+        "proofs": [
+          "Projection.field"
+        ],
+        "quote": "For a struct with dependent fields, the type of field `fi` in the open place is `Ti` with each sibling `fj` replaced by `t.fj`: the values at the moment of opening.",
+        "scope": "After opening, the real projection checker returns the recorded field type and content. On a whole parent it substitutes siblings from the current term. It rejects projecting a field from moved-out content."
       }
     ]
   },
@@ -785,7 +811,7 @@
     ]
   },
   "core.syntax.places": {
-    "open": "Discharge the resolution premise for projections. Verify function addresses, const parameters, arguments and the enclosing statement checker.",
+    "open": "Connect element, range and variant resolution, function addresses, const parameters, arguments and the enclosing statement checker.",
     "parts": [
       {
         "proofs": [
@@ -807,10 +833,12 @@
       },
       {
         "proofs": [
-          "Write.obstruction"
+          "Write.obstruction",
+          "Projection.field",
+          "Projection.resolves"
         ],
         "quote": "p.f a field or tuple component",
-        "scope": "A write through an opened component requires a field with that name. A missing field is diagnosed at the first obstructed step."
+        "scope": "A write through an opened component requires a field with that name. A missing field is diagnosed at the first obstructed step. This applies recursively to named and tuple fields and open trait payloads, including missing parents and failed projections."
       },
       {
         "proofs": [
@@ -827,6 +855,13 @@
         ],
         "quote": "p@V the payload of variant V (valid where the variant is known)",
         "scope": "The resolved path prefix test recognizes exactly extensions of the recorded root and path by that payload step and any suffix."
+      },
+      {
+        "proofs": [
+          "Projection.payload"
+        ],
+        "quote": "p@any the payload of an open trait value place (core.any.open)",
+        "scope": "The real place checker returns the recorded payload of an open trait value. It rejects this step on any other content."
       }
     ]
   },
@@ -1799,6 +1834,36 @@
         ],
         "quote": "An argument is marked with the mode of its parameter",
         "scope": "For a qualified receiver the supplied marker must match the declared mode. Omission succeeds exactly for value mode."
+      }
+    ]
+  },
+  "values.open.move": {
+    "open": "Verify that lowering opens the parent first when required, including implicit moves, and prove the runtime byte-copy and representation guarantees.",
+    "parts": [
+      {
+        "proofs": [
+          "FieldMove.updated_fields",
+          "FieldMove.replaced",
+          "FieldMove.store",
+          "FieldMove.move"
+        ],
+        "quote": "leaves the field moved-out.",
+        "scope": "For a local already open in Core, successful operand checking returns its old field value, preserves the generator and marks that field moved. The local retains its original type, access and opening obligation."
+      }
+    ]
+  },
+  "values.open.use": {
+    "open": "Prove source lookup, access and elaboration for all usable fields, including implicit close and the handling of drops.",
+    "parts": [
+      {
+        "proofs": [
+          "FieldMove.updated_fields",
+          "FieldMove.replaced",
+          "FieldMove.store",
+          "FieldMove.move"
+        ],
+        "quote": "While a place is open, each initialized field may be used on its own.",
+        "scope": "On a successful Core move of an open local field all sibling lookups keep their original type and content. Their initialization is preserved independently of the moved field."
       }
     ]
   }
