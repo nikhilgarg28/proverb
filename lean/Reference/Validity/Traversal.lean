@@ -15,6 +15,15 @@ theorem bind_ok (x : Except E I) (f : I → Except E O) (y : O) :
     x >>= f = Except.ok y ↔ ∃ i, x = .ok i ∧ f i = .ok y := by
   cases x <;> simp [Bind.bind, Except.bind]
 
+/-- A successful guarded continuation establishes its premise and result. -/
+theorem guard_success {c : Prop} [Decidable c] {err : E} {next : Except E O} {o : O} :
+    (if c then next else .error err) = .ok o ↔ c ∧ next = .ok o := by
+  split <;> simp_all
+
+theorem exclude_success {c : Prop} [Decidable c] {err : E} {next : Except E O} {o : O} :
+    (if c then .error err else next) = .ok o ↔ ¬c ∧ next = .ok o := by
+  split <;> simp_all
+
 /-- Successful traversal visits every element when the body never
 breaks out of the loop. Errors can still terminate the traversal. -/
 theorem visits {A E : Type} (xs : List A)

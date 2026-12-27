@@ -1212,6 +1212,15 @@
           "AssociatedAdmission.program",
           "AssociatedAdmission.compatible"
         ]
+      },
+      {
+        "quote": "An implementation must satisfy those bounds.",
+        "scope": "For every original implementation in any accepted Core program, the selected trait has a supplied type for each member. The actual Copy and Discard queries in the prepared program, with the implementation’s own parameters in scope, accept that type whenever the trait requires the respective class. The guarantees concern prepared Core types and their class queries. Source lowering, bounds other than these classes and their semantic interpretation remain open.",
+        "proofs": [
+          "AssociatedAdmission.environment",
+          "AssociatedAdmission.outputs",
+          "AssociatedAdmission.program_outputs"
+        ]
       }
     ]
   },
@@ -1235,6 +1244,15 @@
           "AssociatedAdmission.prepared",
           "AssociatedAdmission.program",
           "AssociatedAdmission.compatible"
+        ]
+      },
+      {
+        "quote": "An unmarked associated type cannot be implemented by a linear type.",
+        "scope": "For every original implementation in any accepted Core program, the selected trait has a supplied type for each member. The actual Copy and Discard queries in the prepared program, with the implementation’s own parameters in scope, accept that type whenever the trait requires the respective class. The guarantees concern prepared Core types and their class queries. Source lowering, bounds other than these classes and their semantic interpretation remain open.",
+        "proofs": [
+          "AssociatedAdmission.environment",
+          "AssociatedAdmission.outputs",
+          "AssociatedAdmission.program_outputs"
         ]
       }
     ]
