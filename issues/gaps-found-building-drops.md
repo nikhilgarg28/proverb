@@ -28,6 +28,9 @@ none belongs to RFC 0049. Which are worth fixing?
   checks the whole program again in a live session, since what a derived
   `drop` needs follows from the `drop` of every type in it. Only the derived
   implementations that lead to the edited type have to be worked out again.
+- **`<u32 as Model>::model(x)`** is refused with "`u32` does not implement
+  `Model`", and the same on a plain struct or on `[T]`, although every type
+  has a model. On a type parameter it works.
 
 ## Log
 
