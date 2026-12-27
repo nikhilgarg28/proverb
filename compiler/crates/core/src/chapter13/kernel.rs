@@ -8527,7 +8527,8 @@ impl<'p> Kernel<'p> {
         };
         match d {
             Datum::Const { c } => {
-                let u = super::check::const_ty(c).map_err(|_| "the constant is out of range")?;
+                let u = super::check::const_ty(self.usize(), c)
+                    .map_err(|_| "the constant is out of range")?;
                 if self.norm_ty(st, &u) != t {
                     return Err(OTHER);
                 }

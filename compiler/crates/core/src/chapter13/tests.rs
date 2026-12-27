@@ -2122,3 +2122,54 @@ fn a_mapped_tree_counts_binders_and_shares_the_rest() {
     assert!(Arc::ptr_eq(f, &kept));
     assert_eq!(*a, var("z"));
 }
+
+#[test]
+fn integer_width_admission() {
+    use serde_json::json;
+
+    let mut st = super::new_store();
+    for target in [32, 64] {
+        for signed in [false, true] {
+            let int = |width: u32, size: bool| json!({"int": { "width": width, "signed": signed, "size": size }});
+            let mut check = |w: u32, size: bool, n: u32, ret: serde_json::Value| {
+                let mut c = int(w, size);
+                c["int"]["value"] = json!(n.to_string());
+                let p: Program = from_json(
+                    &mut st,
+                    json!({
+                        "pointerWidth": target, "inductives": [], "definitions": [],
+                        "structs": [], "enums": [], "traits": [], "impls": [], "erasedFns": [],
+                        "fns": [["main", {
+                            "typeParams": [], "generic": [], "params": [], "needs": [],
+                            "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
+                            "results": 0, "cAbi": false, "dropDef": false, "erased": false, "intrinsic": null
+                        }]],
+                        "bodies": [["main", {"ret": {"o": {"const": {"c": c}}, "gives": []}}]]
+                    }),
+                );
+                super::check::check_program(&mut st, &p).map_err(|e| e.rule.id())
+            };
+            for width in [8, 16, 32, 64, 128] {
+                assert_eq!(check(width, false, 0, int(width, false)), Ok(()));
+            }
+            assert_eq!(check(target, true, 0, int(target, true)), Ok(()));
+            for (w, z) in [
+                (0, false),
+                (7, false),
+                (256, false),
+                (96 - target, true),
+                (8, true),
+            ] {
+                // Equal annotations must still be validated independently of range.
+                assert_eq!(check(w, z, 0, int(w, z)), Err("core.syntax.types"));
+                assert_eq!(check(w, z, 0, int(target, true)), Err("core.check.literal"));
+                let ptr = json!({"ptr": {"target": int(w, z)}});
+                assert_eq!(check(target, true, 0, ptr), Err("core.syntax.types"));
+            }
+            assert_eq!(
+                check(8, false, 256, int(8, false)),
+                Err("core.check.literal")
+            );
+        }
+    }
+}

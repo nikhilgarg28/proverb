@@ -5099,7 +5099,7 @@ partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := 
     (Us.zip xs).mapM fun (U, x) => datumValue P U x m
   match d with
   | .const c => do
-    let U ← (constTy c : Chk Ty).mapError (·.detail)
+    let U ← (constTyAt P.usize c : Chk Ty).mapError (·.detail)
     if normTy P U != T then throw "the initializer has another type"
     return K.const c
   | .fields xs => do
@@ -5902,28 +5902,34 @@ def lenOk (P : Program) (scope : List TyParam) : Len → Bool
   | .lit n => n ≤ P.usizeMax
   | .param a => scope.any fun q => q.name == a && q.const
 
-/-- A type of a declaration whose parameters are `scope` has const arguments
-where the declaration it names has const parameters and types where it has
-type parameters, and names each of its own parameters as what it is
-(`core.check.const`). -/
-partial def constArgsOk (P : Program) (scope : List TyParam) : Ty → Bool
-  | .param a => !scope.any fun q => q.name == a && q.const
-  | .const _ => false
-  | .array T n => lenOk P scope n && constArgsOk P scope T
+private def misplacedArg : CoreError :=
+  err "core.check.const" "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
+
+/-- Validate written integer types (`core.syntax.types`) in the same walk
+as const arguments (`core.check.const`), including nested types. -/
+partial def constArgsOk (P : Program) (scope : List TyParam) : Ty → Chk Unit
+  | .int w _ z => need (intWidthOk P.usize w z) (err "core.syntax.types" "invalid integer width for this target")
+  | .param a => need (!scope.any fun q => q.name == a && q.const) misplacedArg
+  | .const _ => throw misplacedArg
+  | .array T n => do
+    need (lenOk P scope n) misplacedArg
+    constArgsOk P scope T
   | .ptr T | .slice T => constArgsOk P scope T
-  | .named n Ts _ _ =>
+  | .named n Ts _ _ => do
     let params := ((P.structs.find? (·.name == n)).map (·.typeParams)) <|>
       ((P.enums.find? (·.name == n)).map (·.typeParams))
-    params.all (kindsMatch · Ts) && argsOk Ts
-  | .tuple Ts .. | .assoc _ _ Ts _ _ => Ts.all (constArgsOk P scope)
-  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).all (constArgsOk P scope)
-  | .any bs _ body =>
-    (bs.all fun b => b.1.all fun e => e.2.all (constArgsOk P scope)) && constArgsOk P scope body
-  | _ => true
+    need (params.all (kindsMatch · Ts)) misplacedArg
+    argsOk Ts
+  | .tuple Ts .. | .assoc _ _ Ts _ _ => Ts.forM (constArgsOk P scope)
+  | .fnPtr _ Ts R | .externFn Ts R => (Ts ++ [R]).forM (constArgsOk P scope)
+  | .any bs _ body => do
+    for b in bs do
+      for e in b.1 do e.2.forM (constArgsOk P scope)
+    constArgsOk P scope body
+  | _ => pure ()
 where
-  /-- The arguments of a type or a call. -/
-  argsOk (Ts : List Ty) : Bool := Ts.all fun
-    | .const n => lenOk P scope n
+  argsOk (Ts : List Ty) : Chk Unit := Ts.forM fun
+    | .const n => need (lenOk P scope n) misplacedArg
     | T => constArgsOk P scope T
 
 /-- `constArgsOk` for every type the program writes. A const parameter has
@@ -5934,8 +5940,8 @@ def Program.constsOk (P : Program) : Chk Unit := do
     if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.copy || q.phantom) then
       bad "a const parameter with a bound or a mark"
     let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
-    unless (bounds ++ tys).all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
-      bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
+    ((bounds ++ tys).forM (constArgsOk P scope)).mapError fun e => { e with decl }
+    (constArgsOk.argsOk P scope args).mapError fun e => { e with decl }
   for d in P.structs do ok d.name d.typeParams (d.fields.map (·.2)) (d.align.map .const).toList
   for d in P.enums do ok d.name d.typeParams (d.variants.flatMap (·.2))
   for d in P.statics do ok d.name [] [d.ty]

@@ -2,7 +2,7 @@
 //! stands where a declaration has a const parameter and nowhere else. The
 //! model is `Program.constsOk` (`CoreSpec.Kernel`).
 
-use super::check::Chk;
+use super::check::{Chk, int_width_ok};
 use super::error::{CoreError, Rule};
 use super::functions::{Body, Functions};
 use super::kernel::{lead, usize_max};
@@ -196,52 +196,72 @@ impl<'p> Consts<'p> {
     }
 
     /// `n` is a number that fits `usize`, or a const parameter in scope.
-    fn arg(&self, scope: &[TyParam], n: &Len) -> bool {
-        match n {
+    fn arg(&self, scope: &[TyParam], n: &Len) -> Result<(), Invalid> {
+        let valid = match n {
             Len::Lit { n } => u128::from(*n) <= self.max,
             Len::Param { name } => scope.iter().any(|q| q.r#const && q.name == *name),
-        }
+        };
+        valid.then_some(()).ok_or(Invalid::Const)
     }
 
-    /// A type of a declaration whose parameters are `scope` has const
-    /// arguments where the declaration it names has const parameters and
-    /// types where it has type parameters, and names each of its own
-    /// parameters as what it is (`constArgsOk`).
-    fn ty(&self, scope: &[TyParam], t: &Ty) -> bool {
-        let all = |ts: &[Ty]| ts.iter().all(|t| self.ty(scope, t));
+    /// Check integer widths on the same walk as const arguments, including
+    /// nested types (`constArgsOk`). Build the diagnostic at the declaration.
+    fn ty(&self, scope: &[TyParam], t: &Ty) -> Result<(), Invalid> {
+        let all = |ts: &[Ty]| ts.iter().try_for_each(|t| self.ty(scope, t));
         match t {
-            Ty::Param { name } => !scope.iter().any(|q| q.r#const && q.name == *name),
-            Ty::Const { .. } => false,
-            Ty::Array { elem, len } => self.arg(scope, len) && self.ty(scope, elem),
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } => self.ty(scope, t),
+            Ty::Int { width, size, .. } => {
+                if !int_width_ok(self.program.pointer_width.unwrap_or(64), *width, *size) {
+                    return Err(Invalid::Width);
+                }
+            }
+            Ty::Param { name } if scope.iter().any(|q| q.r#const && q.name == *name) => {
+                return Err(Invalid::Const);
+            }
+            Ty::Const { .. } => return Err(Invalid::Const),
+            Ty::Array { elem, len } => {
+                self.arg(scope, len)?;
+                self.ty(scope, elem)?;
+            }
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } => self.ty(scope, t)?,
             Ty::Named { name, args, .. } => match self.declared(name) {
-                Some(params) => kinds_match(params, args) && self.args(scope, args),
-                None => all(args),
+                Some(params) => {
+                    if !kinds_match(params, args) {
+                        return Err(Invalid::Const);
+                    }
+                    args.iter().try_for_each(|t| self.argument(scope, t))?;
+                }
+                None => all(args)?,
             },
-            Ty::Tuple { elems: ts, .. } | Ty::Assoc { args: ts, .. } => all(ts),
+            Ty::Tuple { elems: ts, .. } | Ty::Assoc { args: ts, .. } => all(ts)?,
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-                all(params) && self.ty(scope, ret)
+                all(params)?;
+                self.ty(scope, ret)?;
             }
             Ty::Any { binders, body, .. } => {
-                binders.iter().all(|b| b.0.iter().all(|e| all(&e.1))) && self.ty(scope, body)
+                for b in binders {
+                    for e in &b.0 {
+                        all(&e.1)?;
+                    }
+                }
+                self.ty(scope, body)?;
             }
-            _ => true,
+            _ => {}
         }
+        Ok(())
     }
 
-    /// The arguments of a type or a call.
-    fn args(&self, scope: &[TyParam], ts: &[Ty]) -> bool {
-        ts.iter().all(|t| match t {
+    fn argument(&self, scope: &[TyParam], t: &Ty) -> Result<(), Invalid> {
+        match t {
             Ty::Const { arg } => self.arg(scope, arg),
             t => self.ty(scope, t),
-        })
+        }
     }
 
     /// The parameters of a declaration and the types `ts` it writes.
     fn declaration<'t>(
         &self,
         decl: &str,
-        scope: &[TyParam],
+        scope: &'t [TyParam],
         ts: impl IntoIterator<Item = &'t Ty>,
     ) -> Chk<()> {
         if scope
@@ -250,15 +270,14 @@ impl<'p> Consts<'p> {
         {
             return Err(bad("a const parameter with a bound or a mark").in_decl(decl));
         }
-        let mut bounds = scope.iter().flat_map(|q| &q.bounds);
-        let ok = bounds.all(|b| {
-            let mut ts = b.args.iter().chain(b.bindings.iter().map(|(_, t)| t));
-            ts.all(|t| self.ty(scope, t))
-        }) && ts.into_iter().all(|t| self.ty(scope, t));
-        match ok {
-            true => Ok(()),
-            false => Err(misplaced().in_decl(decl)),
-        }
+        let bounds = scope
+            .iter()
+            .flat_map(|q| &q.bounds)
+            .flat_map(|b| b.args.iter().chain(b.bindings.iter().map(|(_, t)| t)));
+        bounds
+            .chain(ts)
+            .try_for_each(|t| self.ty(scope, t))
+            .map_err(|e| e.at(decl))
     }
 
     /// The declaration in a row of the tables of types, traits,
@@ -269,8 +288,8 @@ impl<'p> Consts<'p> {
             Table::Struct => {
                 let d = &p.structs[i];
                 self.declaration(&d.name, &d.type_params, d.fields.iter().map(|f| &f.1))?;
-                if (d.align.as_ref()).is_some_and(|n| !self.arg(&d.type_params, n)) {
-                    return Err(misplaced().in_decl(&d.name));
+                if let Some(n) = &d.align {
+                    self.arg(&d.type_params, n).map_err(|e| e.at(&d.name))?;
                 }
             }
             Table::Enum => {
@@ -316,18 +335,33 @@ impl<'p> Consts<'p> {
 
     pub fn body(&self, job: &Body<'_>) -> Chk<()> {
         let scope = &job.sig.type_params;
-        let mut ok = true;
+        let mut result = Ok(());
         written(job.body, &mut |w| {
-            ok = ok
-                && match w {
-                    Written::Ty(Ty::Const { arg }) | Written::Const(arg) => self.arg(scope, arg),
-                    Written::Ty(t) => self.ty(scope, t),
-                }
+            if result.is_ok() {
+                result = match w {
+                    Written::Const(arg) => self.arg(scope, arg),
+                    Written::Ty(t) => self.argument(scope, t),
+                };
+            }
         });
-        match ok {
-            true => Ok(()),
-            false => Err(misplaced().in_decl(job.name)),
+        result.map_err(|e| e.at(job.name))
+    }
+}
+
+enum Invalid {
+    Width,
+    Const,
+}
+
+impl Invalid {
+    fn at(self, decl: &str) -> CoreError {
+        match self {
+            Self::Width => {
+                CoreError::new(Rule::SyntaxTypes, "invalid integer width for this target")
+            }
+            Self::Const => misplaced(),
         }
+        .in_decl(decl)
     }
 }
 
