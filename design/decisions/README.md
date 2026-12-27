@@ -34,6 +34,7 @@ when it is out of date.
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
 | [A const usize length in an array receiver is fixed by the array type](array-trait-lengths.md) | 2026-12-21 | gen.impl.coherence, ops.index, core.check.trait | — |
+| [An array of `Copy` elements may stand in the head of any `for`](arrays-stand-in-loop-heads.md) | 2026-12-27 01:10Z | `ops.for.array`, `ops.for.consume` (proposed) | — |
 | [An address in asm code is written with methods, `rdi.index(rcx, 8).at(16)`, not with operators](asm-addresses-are-written-with-methods.md) | 2026-12-24 21:18Z | `asm.mem.address` (proposed) | — |
 | [Asm code calls only instructions, never ordinary functions; logical code is allowed in it](asm-code-calls-only-instructions.md) | 2026-12-22 20:30Z | `asm.code` (proposed) | — |
 | [Asm code is only the inside of `asm` blocks, which call only marked instructions: there are no functions of asm code](asm-code-is-only-blocks.md) | 2026-12-25 02:10Z | `syntax.asm`, `asm.code`, `asm.instr`, `asm.instr.params` (proposed) | — |
@@ -217,6 +218,8 @@ when it is out of date.
 | [A label is a point with an optional `needs`, a loop or block has an optional `gives`, and asm labels follow the same rules](labels-are-points-with-needs.md) | 2026-12-25 03:48Z, 04:00Z | `ops.label.needs`, `ops.block.gives`, `ops.loop.label.unused` (proposed), `asm.label`, `logic.kept` | — |
 | [A plain block may take a label, and `break` with it leaves the block](labels-on-plain-blocks.md) (superseded by [blocks-give-values](blocks-give-values.md), for "None take arguments" only) | 2026-12-24 20:40Z | `ops.block.label` (proposed) | — |
 | [A function that a lane calls has the attribute `#[lane]`, also within one package; it is not a qualifier such as `open`](lane-functions-have-an-attribute.md) | 2026-12-26 10:52Z, 10:53Z, 23:49Z | `lanes.mark`, `syntax.attr` (proposed) | — |
+| [After a loop across lanes nothing is known of a total that its steps add to, at first](lane-totals-prove-nothing-at-first.md) | 2026-12-27 01:10Z | `across.total` (proposed) | — |
+| [Lanes hold integers of up to 64 bits, floats and `bool`, and a program cannot add a lane type](lane-types-are-a-closed-list.md) | 2026-12-27 01:10Z | `lanes.type` (proposed) | — |
 | [The number of lanes comes from the CPU feature as `F::LANES` by default, or from a `const N` for tuning, and a macro writes the tests of the CPU](lanes-come-from-the-cpu-feature.md) | 2026-12-26 10:19Z | `lanes.width` (proposed) | — |
 | [Language subset end to end first; then every change as a vertical slice parser → Core; `str` in Core; `Seq` a plain std type](language-subset-end-to-end-first.md) | 2026-12-09 | plan | D10 |
 | [The large search is one of the steps, and the order in which it tries things is not promised across compiler versions](large-search-is-a-step-with-no-promised-order.md) | 2026-12-23 06:48Z | `logic.strategy.search` (RFC 0101, S6) | — |
@@ -287,6 +290,8 @@ when it is out of date.
 | [A proof of `p \|\| q` is split by hand with a match on `Or::Left @ a` and `Or::Right @ b`](or-is-split-by-a-match.md) | 2026-12-23 08:06Z | logic.prop.or | — |
 | [Labels in ordinary code wait, and only asm labels are built now](ordinary-labels-later.md) | 2026-12-25 05:36Z | the rules of chapter 97 (proposed), `asm.label` | — |
 | [`pack` before a `for` collects what each step gives: values become arrays, proofs become a `forall`](pack-collects-what-each-step-gives.md) | 2026-12-26 19:20Z, 23:28Z; 2026-12-27 00:16Z | `pack.value`, `pack.steps`, `pack.body` (proposed) | — |
+| [A packed loop is a statement of its own in the core, with a proof in Lean that it equals the plain loop](packed-loops-are-a-core-statement.md) | 2026-12-27 01:10Z | `core.pack.syntax`, `core.pack.check` (proposed) | — |
+| [`return` and `?` cannot leave a `pack for`, at first, also without lanes](packed-loops-are-not-left-early.md) | 2026-12-27 01:10Z | `pack.body` (proposed) | — |
 | [Parity corpus becomes ordinary `litmus/<topic>/*.prvb` files (existing machinery, no new format); files carry no legacy references; programs with `main` get `//~ run:` lines](parity-corpus-as-litmus-files.md) | 2026-12-16 20:09Z-20:12Z | litmus | D120 |
 | [All permission programs in the corpus (deferred and passing) are rewritten now in RFC 0080 syntax as decided examples, recorded as gaps until the build](permission-programs-rewritten-in-rfc-0080.md) | 2026-12-16 20:10Z, 20:41Z | litmus, ch08 | D121 |
 | [PROVISIONAL (agent): RFC 0080 Core build: a permission type's seal covers its declaring module and that module's descendants; a `Phantom` enum has at most one variant; transport proofs pair with the changed indices in pre-order](permission-seal-covers-module-tree.md) | 2026-12-17 21:30Z | ch02 `types.param.index`, ch08 | D127 |
@@ -447,6 +452,7 @@ when it is out of date.
 | [Nikhil: a `using` block may use up the permission it holds, as long as it holds one of the same type again at every exit](using-permission-may-be-used-up.md) | 2026-12-23 07:10Z | `ops.using.deed`; Core `core.check.enter.pinned` | — |
 | [Between Proverb functions, values up to four words travel in registers, as arguments and as results](values-up-to-four-words-in-registers.md) | 2026-12-25 04:16Z | `trust.abi.foreign` | — |
 | [A vector is an ordinary array, and there is no vector type](vectors-are-arrays.md) | 2026-12-26 10:45Z | `pack.value`, `lanes.fn` (proposed) | — |
+| [A vector width proves its CPU feature with a test, as asm code does, and code for every CPU of an architecture needs no proof](widths-prove-cpu-features-as-asm-does.md) | 2026-12-27 01:10Z | `lanes.width`, `fn.features` (proposed) | — |
 | [An arm that the facts rule out is written `unreachable(_)`; `_` alone doesn't close it from `!(a === a)`](write-unreachable-in-an-impossible-arm.md) | 2026-12-26 08:11Z | `logic.hole.fact`, `logic.unreachable.logic` | — |
 | [Every write (`store`, `copy`, `write_bytes`) may overwrite a stored value whose ghost part is copyable (nothing linear, no Share), and faults over any other](writes-overwrite-copyable-ghost-only.md) | 2026-12-18 19:57Z | `mach.model` | D163 |
 | [A written proof has exactly the proposition stated for it: one that differs only in a `Nat` conversion is refused](written-proof-has-exactly-its-stated-proposition.md) | 2026-12-23 15:44Z | `logic.prop`, `logic.fn.lemma` | — |

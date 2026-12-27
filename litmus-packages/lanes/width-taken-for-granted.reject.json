@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::lanes::{Has, Vectors};\nfn load<F: Vectors<u8>>(xs: &[u8]) -> [u8; 32] needs(@Has(F), @(F::LANES <= xs.len())) {\n    pack for k in 0..F::LANES across lanes { xs[k] }\n}\n"
+    "app/src/lib.prvb": "use std::lanes::Vectors;\nfn load<F: Vectors<u8>>(xs: &[u8]) -> [u8; 32] needs(F::Needs, @(F::LANES <= xs.len())) {\n    pack for k in 0..F::LANES across lanes { xs[k] }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

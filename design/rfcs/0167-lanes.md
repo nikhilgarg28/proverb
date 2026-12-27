@@ -21,15 +21,14 @@ for k in 0..text.len() across lanes { text[k] = upper(text[k]); }       // in pl
 What needs several lanes at once, such as "which lane matched first", is a function of `std::lanes`. A function that
 lists `@Has(F)` is compiled for CPUs that have `F`, with the proof that asm code already uses.
 
-The RFC adds three contextual words, one attribute, one form of the core and a small library. It adds two items to
-what is trusted: that the instructions chosen for a function of `std::lanes` do what its body does, and that every
-CPU has what its architecture promises (`has_baseline`). It revises accepted rules in two places, both listed at the
-end of the spec chapter: an array of `Copy` elements may stand in the head of a `for` (`ops.for.consume`, RFC 0092),
-and `Has(Baseline)` needs no test (`asm.arch.has`, RFC 0171). Nothing of it is implemented. A prototype of the code
-generation has run, and "What was measured" says how far it went.
+The RFC adds three contextual words, one attribute, one form of the core and a small library. It adds one item to
+what is trusted: that the instructions chosen for a function of `std::lanes` do what its body does. It changes one
+earlier decision: an array of `Copy` elements may stand in the head of a `for` (`ops.for.consume`, RFC 0092). The end
+of the spec chapter lists every rule that it revises. Nothing of it is implemented. A prototype of the code generation
+has run, and "What was measured" says how far it went.
 
 The owner decided the main points in the design thread on 2026-12-26 and 2026-12-27. They are listed in
-[lanes](../../issues/lanes.md), with the few that are still open.
+[lanes](../../issues/lanes.md).
 
 ## Motivation
 
@@ -116,11 +115,12 @@ is no new kind of function, and `open`, which shows a body to proofs, is somethi
 a function is reported where the loop is, not in the packages that call it.
 
 **CPU features go through `Has`.** `needs(@Has(Avx2))` gives a function the right to the wider instructions, and its
-callers prove it with a test, once, outside the loop (RFCs 0121 and 0171). The number of lanes can come from the
-feature:
+callers prove it with a test, once, outside the loop (RFCs 0121 and 0171). As with asm code, nothing but the test
+proves it, and code that every CPU of the architecture can run needs no proof. To write a kernel once for both, each
+width says what it needs, `@Has(Avx2)` for `Avx2` and `()` for `Baseline`. It also says how many lanes it has:
 
 ```
-fn find<F: Vectors<u8>>(xs: &[u8], b: u8) -> usize needs(@Has(F)) {
+fn find<F: Vectors<u8>>(xs: &[u8], b: u8) -> usize needs(F::Needs) {
     ..
     let hit = pack for k in 0..F::LANES across lanes { xs[i + k] == b };     // 32 for Avx2, 16 for Baseline
 ```
@@ -198,9 +198,9 @@ has a rejected example.
 | `lanes.reach` | `litmus-packages/lanes/running-sum-in-steps.accept.json`, `litmus-packages/lanes/upper-case.accept.json`, `litmus-packages/lanes/same-test-in-every-lane.accept.json`, `litmus-packages/lanes/read-under-an-if.accept.json`, `litmus-packages/lanes/read-past-the-end.reject.json`, `litmus-packages/lanes/read-before-the-start.reject.json`, `litmus-packages/lanes/inner-loop-under-a-test.reject.json` |
 | `lanes.mark` | `litmus-packages/lanes/proof-of-each-lane.accept.json`, `litmus-packages/lanes/struct-in-a-lane.accept.json`, `litmus-packages/lanes/lane-function.accept.json`, `litmus-packages/lanes/early-return.accept.json`, `litmus-packages/lanes/function-without-the-attribute.reject.json`, `litmus-packages/lanes/loop-in-a-lane-function.reject.json`, `litmus-packages/lanes/lane-function-that-takes-a-slice.reject.json`, `litmus-packages/lanes/method-of-a-type-parameter.accept.json`, `litmus-packages/lanes/implementation-without-the-attribute.reject.json` |
 | `lanes.code` | `litmus-packages/lanes/upper-in-place.accept.json`, `litmus-packages/lanes/larger-than-a-register.accept.json`, `litmus-packages/lanes/function-for-a-feature.accept.json` |
-| `fn.features` | `litmus-packages/lanes/function-for-a-feature.accept.json`, `litmus-packages/lanes/feature-not-tested.reject.json`, `litmus-packages/lanes/width-from-the-feature.accept.json` |
+| `fn.features` | `litmus-packages/lanes/function-for-a-feature.accept.json`, `litmus-packages/lanes/feature-not-tested.reject.json`, `litmus-packages/lanes/width-from-the-feature.accept.json`, `litmus-packages/lanes/baseline-needs-no-proof.accept.json`, `litmus-packages/lanes/width-without-its-proof.reject.json` |
 | `lanes.type` | `litmus-packages/lanes/struct-from-a-lane.reject.json`, `litmus-packages/lanes/array-of-structs.reject.json`, `litmus-packages/lanes/method-of-a-type-parameter.accept.json`, `litmus-packages/lanes/generic-lanes.accept.json`, `litmus-packages/lanes/lane-type-of-ones-own.reject.json`, `litmus-packages/lanes/head-with-structs.reject.json` |
-| `lanes.width` | `litmus-packages/lanes/width-from-the-feature.accept.json`, `litmus-packages/lanes/width-taken-for-granted.reject.json` |
+| `lanes.width` | `litmus-packages/lanes/width-from-the-feature.accept.json`, `litmus-packages/lanes/width-taken-for-granted.reject.json`, `litmus-packages/lanes/baseline-needs-no-proof.accept.json`, `litmus-packages/lanes/width-without-its-proof.reject.json`, `litmus-packages/lanes/two-element-types.accept.json` |
 | `lanes.fn` | `litmus-packages/lanes/first-match.accept.json`, `litmus-packages/lanes/last-has-matched.accept.json`, `litmus-packages/lanes/gather-out-of-bounds.reject.json`, `litmus-packages/lanes/operators-on-arrays.accept.json` |
 | `lanes.ops` | `litmus-packages/lanes/operators-on-arrays.accept.json`, `litmus-packages/lanes/sum-that-may-overflow.reject.json`, `litmus-packages/lanes/array-times-a-number.reject.json` |
 | `core.pack.syntax` | `litmus-packages/lanes/sum-of-two-arrays.accept.json`, `litmus-packages/lanes/two-arrays.accept.json`, `litmus-packages/lanes/table-from-any-code.accept.json`, `litmus-packages/lanes/matrix-step.accept.json`, `litmus-packages/lanes/wrapping-total.accept.json` |
@@ -266,17 +266,22 @@ has a rejected example.
 
 ## Unresolved questions
 
-[lanes](../../issues/lanes.md) has the questions for the owner. This text takes the recommended answer in each:
+None for the owner. On 2026-12-27 they answered the six questions of [lanes](../../issues/lanes.md), and this text
+says what they chose:
 
-1. Nothing is known of a total after the loop.
-2. `return` and `?` cannot leave a packed loop, also without `across`.
-3. The core gets a statement for these loops.
+1. Nothing is known of a total after the loop, at first.
+2. `return` and `?` cannot leave a packed loop, at first, also without `across`.
+3. The core gets a statement for these loops, with a proof in Lean.
 4. `Lane`, `Number` and `Bits` are sealed traits.
 5. An array of `Copy` elements may stand in the head of any `for`.
-6. `Has(Baseline)` is given by a trusted function, without a test.
+6. CPU features are proved as asm code proves them. Code for every CPU needs no proof.
 
-Two points are for the build. The operator traits state their result with the logic's `+` on the models, which arrays
-don't have yet. And the loop outside needs groups of a fixed size, for which `chunks_exact(32)` proves too little today.
+Three points are for the build:
+
+- `type Needs = @Has(Avx2);` needs an associated type that is a proof type, which the compiler of today cannot take. A
+  program with an empty struct in place of the proof is accepted, and refused where the proof is missing.
+- The operator traits state their result with the logic's `+` on the models, which arrays don't have yet.
+- The loop outside needs groups of a fixed size, for which `chunks_exact(32)` proves too little today.
 
 **Left for later:** `break` out of a loop across lanes, as a search; arrays of structs from lanes; writes at places
 that a proof keeps apart; other things after `across`; a bound that asks a type parameter's method for `#[lane]` where
@@ -293,5 +298,5 @@ second target, and later loops that end at different times, atomics and barriers
    as plain loops.
 3. Widening in the LLVM backend, with each form of `lanes.body` tested against the plain loop on random inputs.
 4. `std::lanes` and the operators on arrays, each function tested against its own body on random and edge inputs.
-5. `fn.features`, `Vectors` and `for_cpu!`, after `Has` from RFC 0121 is built.
+5. `fn.features`, `Width`, `Vectors` and `for_cpu!`, after `Has` from RFC 0121 is built.
 6. Uses in std: byte search, UTF-8, hex, base64 and checksums, each measured before and after.

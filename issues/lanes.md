@@ -33,24 +33,24 @@ and 2026-12-27 the owner chose these:
 - operators work on whole arrays, `==` compares whole arrays, and `lanes::eq` compares lane by lane;
 - GPUs are studied before this is locked in. The study is done.
 
-These are open. RFC 0167 takes the recommended answer in each:
+The owner answered the last six on 2026-12-27:
 
-1. **What is known of a total after the loop?** Recommended: nothing at first. A program that has to prove its sum adds
-   up groups with `lanes::sum`, whose contract says what the sum is. The alternative is a fact that the total equals a
-   sum over all steps, which needs one such function in the logic for each operation.
-2. **May a step of a `pack for` without lanes leave the function with `return` or `?`?** Recommended: not at first. The
-   elements made so far would have to be dropped, which the core has no form for. It can be allowed later.
-3. **What does such a loop become in the core?** Recommended: a statement of its own, with a proof in Lean that it
-   equals the plain loop. The alternative, a loop with its proof, adds nothing to the core, and costs more checking
-   time per use.
-4. **Which types can lanes have?** Recommended: integers of up to 64 bits, floats and `bool`, through traits
-   that only `foundation` implements. A step across lanes that gives a struct is an error at first.
-5. **May an array stand in the head of a `for`?** Recommended: yes, for `Copy` elements, so that `pack for x in a`
-   and `for x in a` both work. The decision of 2026-12-20 on [loop heads](../design/decisions/explicit-lending.md)
-   asks for an `Iterator` there. This would be the one exception. Without it, one writes `for k in 0..N` and `a[k]`.
-6. **How does code for every CPU of an architecture prove its `Has`?** Recommended: `has_baseline()`, a trusted function
-   without a test. RFC 0171 says that only tests prove a `Has`. The alternative is a kernel without `needs(@Has(F))` for
-   the last branch of `for_cpu!`, so each kernel would be written twice.
+1. **What is known of a total after the loop?** Nothing at first. A program that has to prove its sum adds up groups
+   with `lanes::sum`, whose contract says what the sum is. A fact that the total equals a sum over all steps would need
+   one such function in the logic for each operation.
+2. **May a step of a `pack for` without lanes leave the function with `return` or `?`?** Not at first. The elements
+   made so far would have to be dropped, which the core has no form for. It can be allowed later.
+3. **What does such a loop become in the core?** A statement of its own, with a proof in Lean that it equals the plain
+   loop. The alternative, a loop with its proof, adds nothing to the core, and costs more checking time per use.
+4. **Which types can lanes have?** Integers of up to 64 bits, floats and `bool`, through traits that only
+   `foundation` implements. A step across lanes that gives a struct is an error at first.
+5. **May an array stand in the head of a `for`?** Yes, for `Copy` elements, so that `pack for x in a` and `for x in a`
+   both work. This is the one exception to the decision of 2026-12-20 on [loop
+   heads](../design/decisions/explicit-lending.md), which asks for an `Iterator` there.
+6. **How does code for every CPU of an architecture prove its `Has`?** It doesn't, as in asm code, where only a call of
+   `has_f()` proves `Has(F)` and an instruction that every CPU has asks for none. The draft had a trusted
+   `has_baseline()`, which the owner turned down. Each width now has `type Needs`: `@Has(Avx2)` for `Avx2` and `()` for
+   `Baseline`. A kernel for all widths lists `needs(F::Needs)`.
 
 ## Log
 
@@ -63,3 +63,8 @@ settled by it: two indexes are nested loops, and there is no new keyword.
 
 A review of the draft by a fresh reader found errors in the rules on own elements, partial reads, facts and the core
 statement, and several wrong examples. They are corrected. Questions 5 and 6 come from it.
+
+The owner answered questions 1 to 6 in the thread: "For decision 4 - maybe we should do what asm is doing for detecting
+cpu features and passing that as proofs? Rest all look good". Their decision 4 is question 6 here. The draft now says
+so. `Needs` is in a trait of its own, `Width`, because a kernel with lanes of two types has two `Vectors` bounds, and
+`F::Needs` would be ambiguous.

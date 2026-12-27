@@ -280,8 +280,10 @@ Any other build may run the steps one after another. A packed loop without `acro
 without a promise.
 
 r[fn.features]
-A function whose `needs` has the entry `@Has(F)`, where `F` is a feature of the build's architecture in this instance,
-is compiled for CPUs that have `F` and the features that `F` includes. So is a closure that lists that fact. The
+A function whose `needs` has `@Has(F)` in this instance, where `F` is a feature of the build's architecture, is compiled
+for CPUs that have `F` and the features that `F` includes. `@Has(F)` is an entry, or a part of one
+(`perm.tuple.parts`), once associated types of known implementations are reduced. So `needs(F::Needs)` counts
+(`lanes.width`). A closure that lists such a fact is compiled in the same way. The
 compiler uses an instruction that not every CPU of the target has only in such a function and in asm code. It moves no
 such instruction to a place where the fact is not proved.
 
@@ -303,33 +305,40 @@ type does, and a program cannot add one. A *lane type* is one that implements it
 `T: Number` or `T: Bits` these operators are operations of a lane, as on the numbers themselves.
 
 r[lanes.width]
-`std::lanes` has a trait that gives the number of lanes that one register holds with a feature:
+A *width* is a type that stands for the vector registers of some CPUs. `std::lanes` has two traits for it. One says
+which proofs code of that width needs, and the other how many lanes one register holds:
 
 ```
-trait Vectors<T: Lane> {
+trait Width { type Needs: Fungible; }
+
+trait Vectors<T: Lane>: Width {
     const LANES: usize;
     logic fn some() -> @(0 < Self::LANES && Self::LANES <= 256);
 }
 ```
 
-Each feature type for which the registers get wider implements it, as `Avx2` does with 32 lanes of `u8`. So does
-`Baseline`, a feature type of `foundation::lanes` that stands for what every CPU of the architecture has. Its `LANES`
-depends on the architecture alone, and not on the CPUs that a build is for: 16 lanes of `u8` on x86-64 and AArch64,
-and 1 where the architecture promises no vector registers. `Has(Baseline)` needs no test. A trusted `logic fn
-has_baseline() -> @Has(Baseline)` gives it. `std::lanes` exports the `Has` of the build's architecture, so a function
-that is generic over `F` names no architecture.
+Each feature type for which the registers get wider implements them. `Avx2` has `type Needs = @Has(Avx2)` and 32 lanes
+of `u8`. `Needs` is a tuple of proofs where a width uses several features. `std::lanes` also has the type `Baseline`,
+which stands for what every CPU of the architecture has. Its `Needs` is `()`, as an instruction that every CPU has asks
+for no `Has` (`asm.arch.has`). Its `LANES` depends on the architecture alone, and not on the CPUs that a build is for:
+16 lanes of `u8` on x86-64 and AArch64, and 1 where the architecture promises no vector registers.
+
+A function that works with every width lists `F::Needs`, and names no architecture. Any type may implement the two
+traits. A `LANES` that the features don't match gives slower code and not wrong code (`lanes.code`).
 
 `for_cpu!(F => e)`, a macro of `std::lanes`, is a chain of `if`s: for each feature type that std lists for the
-architecture, widest first, it tests the CPU and is `e` with that type in place of `F`, and at the end it is `e` with
+architecture, widest first, it calls `has_f()` and is `e` with that type in place of `F`, and at the end it is `e` with
 `Baseline`. Every branch proves what `e` needs and gives, as in an `if` that the program writes. On an architecture
 without such a list it is the last one alone.
 
 ```
-fn find<F: Vectors<u8>>(xs: &[u8], b: u8) -> usize needs(@Has(F)) { .. }
+fn find<F: Vectors<u8>>(xs: &[u8], b: u8) -> usize needs(F::Needs) { .. }
 
 fn find_fast(xs: &[u8], b: u8) -> usize {
-    for_cpu!(F => find<F>(&xs, b))
+    for_cpu!(F => find<F>(&xs, b))              // if has_avx2() { find<Avx2>(&xs, b) } else { find<Baseline>(&xs, b) }
 }
+
+fn wide(xs: &[u8], b: u8) -> usize { find<Avx2>(&xs, b) }                    // reject: nothing proves `Has(Avx2)`
 ```
 
 r[lanes.fn]
@@ -424,7 +433,5 @@ Accepting the RFC changes these rules in their own chapters:
 - `ops.for.consume`: an array of `Copy` elements is the one head that needs no `Iterator` (`ops.for.array`).
 - `core.syntax.statements`: the statements of `core.pack.syntax` join the list.
 - `asm.code`: a packed loop and a loop across lanes join the code that is an error in asm code.
-- `asm.arch.has`: `has_baseline()` proves `Has(Baseline)` without a test. No instruction asks for it.
 - `types.tuple.dependent`: a `mut` local or a `&mut` parameter may be named where `lanes.body` says so.
-- `trust.base`: `trusted.lanes` joins what is trusted: the instructions chosen for a function of `std::lanes`, and
-  `has_baseline`.
+- `trust.base`: `trusted.lanes` joins what is trusted: the instructions chosen for a function of `std::lanes`.

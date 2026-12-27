@@ -1,0 +1,17 @@
+{
+  "question": "May the version for every CPU be called without a test, beside the one for a feature?",
+  "spec": [
+    "lanes.width",
+    "fn.features"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{Avx2, has_avx2};\nuse std::lanes::{Baseline, Vectors, all};\nfn same_group<F: Vectors<u8>>(xs: &[u8], b: u8) -> bool needs(F::Needs, @(F::LANES <= xs.len())) {\n    let hit = pack for k in 0..F::LANES across lanes { xs[k] == b };\n    all(&hit)\n}\nfn starts(xs: &[u8], b: u8) -> bool {\n    if xs.len() < 32 { return false; }\n    if has_avx2() { same_group<Avx2>(&xs, b) } else { same_group<Baseline>(&xs, b) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

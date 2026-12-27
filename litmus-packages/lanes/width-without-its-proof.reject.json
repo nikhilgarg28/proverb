@@ -1,0 +1,21 @@
+{
+  "question": "May the version for a feature be called without a test?",
+  "spec": [
+    "lanes.width",
+    "fn.features"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::Avx2;\nuse std::lanes::{Vectors, any};\nfn starts_with_group<F: Vectors<u8>>(xs: &[u8], b: u8) -> bool needs(F::Needs) {\n    if xs.len() < F::LANES { return false; }\n    let hit = pack for k in 0..F::LANES across lanes { xs[k] == b };\n    any(&hit)\n}\nfn wide(xs: &[u8], b: u8) -> bool { starts_with_group<Avx2>(&xs, b) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing here proves `Has(Avx2)`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}
