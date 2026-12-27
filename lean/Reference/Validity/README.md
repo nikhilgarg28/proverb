@@ -1,12 +1,65 @@
 # Grounding the Lean model in the Proverb specification
 
-The [English rules](../../../spec/README.md) define the language. Phase 1
-aims to give every current requirement a formal statement and prove that
-the executable Lean model respects those statements. An accepted rule
+The [English rules](../../../spec/README.md) define the language. First
+formalize each current rule and prove that its clauses work together.
+Next prove the executable Lean checker agrees with those judgments. The
+third pass compares Rust with the grounded Lean pipeline on the decided
+litmus programs. An accepted rule
 counts even when implementation has yet to start. Keep proposals visible
 without assigning them the authority of accepted language. Check the
 status of the relevant RFC and the legacy decisions before interpreting
 a rule. A chapter filename can still say “proposed” after acceptance.
+
+## First five whole-rule formalizations
+
+The first batch takes five rules from [RFC 0084](../../../spec/84-proposed-exact-equivalence.md).
+Each clause, including the examples in the rule text, has an English scope
+and a checked theorem in the [clause index](clauses.json). The four modules
+below depend only on Lean's `Init` and each other.
+
+| Rule | What the judgment establishes | Decided fixtures |
+| --- | --- | ---: |
+| `gen.std.logical.laws` | Every admitted `PartialEquiv` supplies symmetry and transitivity of its chosen relation. Strict order fails at 0 and 1. | 7 |
+| `gen.std.logical.refl` | `Equiv` adds a required reflexivity proof. The builtin declarations for sequences, sets and bounded integers supply that member. | 3 |
+| `gen.std.exact-equiv` | `==` coincides with sameness. The standard instances construct checked laws for the primitive, tuple, list and model heads. IEEE NaN refutes exactness for each raw float width. | 6 |
+| `gen.derive.exact-equiv` | Requested derives on a logical type or its structural model construct the ordinary law members. All compared fields participate. A hand-written model uses existing evidence. | 3 |
+| `gen.std.exact-equiv.helper` | The public helper needs visible exact evidence. The resulting equality can be passed to a function or used by a strategy to transport a fact. | 2 |
+
+[Equivalence](Equivalence.lean) defines the member signatures, written
+bodies and evidence judgments. [EquivalenceLibrary](EquivalenceLibrary.lean)
+interprets std instance heads at resolved types. Visible evidence for a
+type parameter is distinct from its mathematical denotation. Option and
+Result require runtime Eq and exactness of the corresponding payload models.
+[DerivedRelation](DerivedRelation.lean) proves the laws by induction on
+finite values of sums, products and self-recursive types. A field may occur
+more than once. A mutually recursive group requires written members.
+
+[EquivalenceCases](EquivalenceCases.lean) ties the rule family together.
+In `derived_transport`, an exact derive on any eligible schema supplies the
+ordinary law members, which make the public helper callable and permit
+transport of any predicate. A two-field point realizes those hypotheses.
+Two records with the same key and distinct notes realize the opposite
+case. Both satisfy reflexivity, and a key comparison cannot transport an
+arbitrary fact about the note.
+
+The two litmus directories contain the programs behind the judgments.
+Each `witnesses` entry in the clause index maps a decided file to its
+semantic theorem. CI checks the lists against the files' own rule tags
+and resolves each theorem in Lean. These are human translations of the
+programs' obligations. Executing the source text and matching a diagnostic
+or inferred term belongs to the correspondence passes.
+[Written laws](../../../litmus/gen-equiv-laws) · [Exactness](../../../litmus/gen-exact-equiv)
+
+The pass-one input is a resolved logical carrier, the selected relation,
+type identities and visible trait evidence. It represents a submitted
+body by absence, failure or a proof of its signature. The later checker
+proof must establish those inputs, including that a successful Proverb
+body really denotes such a proof. Structural derivation starts with the
+resolved datatype shape. RFC 0028 supplies the current nested Model
+derive syntax. RFC 0120 replaces the older illustrations' `rewrite`
+statement with proof strategies and amends the helper's use.
+[Current derive syntax](../../../spec/30-proposed-surface-grammar.md) ·
+[Current use of equality](../../../spec/120-proposed-without-rewrite.md)
 
 ## What constitutes evidence
 
@@ -452,7 +505,6 @@ python3 .github/scripts/lean_coverage.py --base origin/main \
 
 The [inventory](../../../.github/scripts/README.md#lean-coverage) separates
 proof citations, ordinary definitions and executable examples. It includes
-unlinked rules and untagged helpers. Phase 1 remains open until missing
-clauses, unaccounted semantic choices and stage boundaries have been
-resolved and reviewed. Existing differential tests continue independently.
-Phase 2 broadens the Rust comparison against the grounded Lean model.
+unlinked rules and untagged helpers. Whole-rule status measures the first pass. Stage agreement and composition
+are tracked separately. Existing differential tests continue independently
+while the judgments and checker proofs are developed.

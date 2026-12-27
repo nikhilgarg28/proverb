@@ -227,6 +227,44 @@ throw (CoreSpec.err rule "detail")
         audit.attach_clauses(index, rows, rec, {})
         self.assertTrue(index['a.b']['stale'])
 
+    def test_accepted_governing_passage_can_stale_a_complete_rule(self):
+        rfc = self.put('design/rfcs/0012-amend.md', '- **Status:** accepted')
+        chapter = self.put('spec/12-amend.md', '[RFC 0012](../design/rfcs/0012-amend.md)\n'
+                           '`a.b` now takes a proof.')
+        anchor = dict(rfc='0012', chapter=chapter, passage='`a.b` now takes a proof.')
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+        part = dict(scope='Call with evidence.', exhaustive='All calls.', proofs=['Demo.go'],
+                    quote='Older wording.', authority=anchor)
+        records = {'a.b': dict(parts=[part], complete='Amended call signature.')}
+        index = {'a.b': dict(english='Older wording.')}
+        audit.attach_clauses(index, rows, records, {})
+        self.assertFalse(index['a.b'].get('stale'))
+        self.put(rfc, '- **Status:** proposed')
+        audit.attach_clauses(index, rows, records, {})
+        self.assertTrue(index['a.b']['stale'])
+        self.put(rfc, '- **Status:** accepted')
+        self.put(chapter, '[RFC 0012](../design/rfcs/0012-amend.md)\nNew text.')
+        with self.assertRaisesRegex(ValueError, 'governing passage changed'):
+            audit.attach_clauses(index, rows, records, {audit.CLAUSES: '{}'})
+        self.assertFalse(audit.current_authority(dict(anchor, rfc='0013')))
+        with self.assertRaisesRegex(ValueError, 'invalid governing passage'):
+            audit.current_authority(dict(anchor, chapter='../elsewhere.md'))
+
+    def test_semantic_witness_map_covers_the_decided_programs_for_the_rule(self):
+        path = self.put('litmus/demo/yes.accept.prvb', '//~ spec: x.other, a.b')
+        self.put('litmus/demo/open.open.prvb', '//~ spec: a.b')
+        rows = {audit.VALIDITY + 'Demo.lean': [dict(kind='theorem', name='go', rules=['a.b'])]}
+        part = dict(quote='A.', scope='A.', proofs=['Demo.go'])
+        rec = dict(parts=[part], open='Further clauses.', witnesses={path: 'Demo.go'})
+        index = {'a.b': dict(english='A.')}
+        audit.attach_clauses(index, rows, {'a.b': rec}, {})
+        self.assertEqual(index['a.b']['witnesses'], {path: 'Demo.go'})
+        with self.assertRaisesRegex(ValueError, 'uncited witness theorem'):
+            audit.attach_clauses(index, rows, {'a.b': dict(rec, witnesses={path: 'Demo.else'})}, {})
+        self.put('litmus/demo/no.reject.prvb', '//~ spec: a.b')
+        with self.assertRaisesRegex(ValueError, 'differ from attributed litmus'):
+            audit.attach_clauses(index, rows, {'a.b': rec}, {})
+
     def test_replaced_claim_is_audited_separately(self):
         path = audit.VALIDITY + 'Demo.lean'
         rows = {path: [{'kind': 'theorem', 'name': 'go', 'rules': ['a.b']}]}

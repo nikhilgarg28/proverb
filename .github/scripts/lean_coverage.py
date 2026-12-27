@@ -243,6 +243,38 @@ def accepted_design(number, key):
     return ' '.join(bodies.get('Design', '').split())
 
 
+def current_authority(anchor):
+    """Check the verbatim governing passage when another accepted chapter amends a rule."""
+    require(isinstance(anchor, dict) and anchor.keys() == {'rfc', 'chapter', 'passage'}
+            and re.fullmatch(r'[0-9]{4}', anchor['rfc'])
+            and re.fullmatch(r'spec/[a-zA-Z0-9-]+\.md', anchor['chapter'])
+            and anchor['passage'].strip(), 'invalid governing passage')
+    chapter = ROOT / anchor['chapter']
+    rfcs = list((ROOT / 'design/rfcs').glob(anchor['rfc'] + '-*.md'))
+    if not chapter.is_file() or len(rfcs) != 1:
+        return False
+    rfc, = rfcs
+    source = ' '.join(chapter.read_text().split())
+    link = f"[RFC {anchor['rfc']}](../design/rfcs/{rfc.name})"
+    passage = ' '.join(anchor['passage'].split())
+    return (link in source and source.count(passage) == 1
+            and bool(re.search(r'^- \*\*Status:\*\* accepted\s*$', rfc.read_text(), re.M)))
+
+
+def semantic_witnesses(records):
+    """Collect directly attributed, decided single-source fixtures for reviewed mappings."""
+    cases = {key: set() for key, record in records.items() if 'witnesses' in record}
+    if cases:
+        for path in (ROOT / 'litmus').rglob('*.prvb'):
+            if not path.name.endswith(('.accept.prvb', '.reject.prvb')):
+                continue
+            for line in re.findall(r'^//~ spec: (.*)$', path.read_text(), re.M):
+                for key in map(str.strip, line.split(',')):
+                    if key in cases:
+                        cases[key].add(str(path.relative_to(ROOT)))
+    return cases
+
+
 def attach_clauses(index, audit, records, changed):
     """Locate each scoped claim and leave all unmatched prose visible."""
     edges = Counter((key, Path(path).stem + '.' + row['name'])
@@ -252,6 +284,7 @@ def attach_clauses(index, audit, records, changed):
     require(records.keys() <= index.keys(), f'unknown clause IDs {sorted(records.keys() - index.keys())}')
     unused = set(edges)
     previous = json.loads(changed.get(CLAUSES) or '{}')
+    witnesses = semantic_witnesses(records)
     for key, row in index.items():
         body = ' '.join(row['english'].split())
         row['unmapped'] = [body]
@@ -259,13 +292,20 @@ def attach_clauses(index, audit, records, changed):
             continue
         record = records[key]
         review = 'complete' if 'complete' in record else 'open'
-        require(record.keys() == {'parts', review} and record[review].strip() and record['parts'],
+        require(record.keys() - {'witnesses'} == {'parts', review} and record[review].strip() and record['parts'],
                 f'{key}: describe the claim and remaining obligations')
+        if key in witnesses:
+            mapped = record['witnesses']
+            require(isinstance(mapped, dict) and mapped and set(mapped) == witnesses[key],
+                    f'{key}: semantic witnesses differ from attributed litmus cases')
+            cited = {proof for part in record['parts'] for proof in part['proofs']}
+            require(all(proof in cited for proof in mapped.values()), f'{key}: uncited witness theorem')
+            row['witnesses'] = mapped
         row[review] = record[review]
         row['parts'] = record['parts']
         spans = {}
         for part in record['parts']:
-            require(part.keys() - {'revisedBy', 'exhaustive', 'rfc'} == {'quote', 'scope', 'proofs'} and part['scope'].strip()
+            require(part.keys() - {'revisedBy', 'exhaustive', 'rfc', 'authority'} == {'quote', 'scope', 'proofs'} and part['scope'].strip()
                     and part['proofs'] and part['quote'].strip(), f'{key}: incomplete clause')
             if 'exhaustive' in part:
                 require(isinstance(part['exhaustive'], str) and part['exhaustive'].strip()
@@ -280,11 +320,12 @@ def attach_clauses(index, audit, records, changed):
             source = part.get('rfc')
             english = accepted_design(source, key) if 'rfc' in part else body
             start = english.find(quote)
-            if start < 0 or english.find(quote, start + 1) >= 0:
+            current = 'authority' not in part or current_authority(part['authority'])
+            if not current or start < 0 or english.find(quote, start + 1) >= 0:
                 # Design-only edits may invalidate a citation before a build
                 # updates it. Keep the gap visible across subsequent runs.
                 require(CLAUSES not in changed or previous.get(key) == record,
-                        f'{key}: quote missing or ambiguous: {quote}')
+                        f'{key}: quote missing or ambiguous, or governing passage changed: {quote}')
                 row['stale'] = True
             else:
                 spans.setdefault(source, []).append((start, start + len(quote)))

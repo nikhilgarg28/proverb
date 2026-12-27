@@ -1558,6 +1558,76 @@
       }
     ]
   },
+  "gen.derive.exact-equiv": {
+    "complete": "Pass 1 covers both derive sites, all three requested relation levels, every compared component and structural self recursion. Resolved inputs distinguish mutual recursion and custom relations from structural generation.",
+    "parts": [
+      {
+        "scope": "A request on a logical type installs members there. A nested Model derive on a runtime type installs them on its structural model.",
+        "exhaustive": "Site, requested names and the immediate parent are explicit inputs. Component lookup uses the corresponding level at each compared field. RFC 0028 supplies the current spelling of the nested attribute.",
+        "proofs": [
+          "DerivedRelation.generates_iff",
+          "DerivedRelation.derive_inputs"
+        ],
+        "authority": {
+          "chapter": "spec/30-proposed-surface-grammar.md",
+          "rfc": "0028",
+          "passage": "`gen.derive.model` and `gen.derive.model.relations`: the relations are asked for with `#[derive(Model(derive(PartialEquiv, Equiv)))]` (`gen.derive.args`), in place of a separate `#[model(derive(PartialEquiv, Equiv))]`."
+        },
+        "quote": "Extends `gen.derive.model.relations`: `#[model(derive(PartialEquiv, Equiv, ExactEquiv))]` asks for those implementations on the structural model, and `PartialEquiv`, `Equiv` and `ExactEquiv` in the `derive` of a logical type ask for them on the type."
+      },
+      {
+        "scope": "Generated proofs cover field payloads, product fields, each sum variant, unit, empty types and smaller recursive values. They instantiate the ordinary declaration judgment.",
+        "exhaustive": "The induction covers every finite value or derivation of the schema, including repeated fields. Each law is proved at its own level. A mutually recursive declaration needs written members.",
+        "proofs": [
+          "DerivedRelation.symmetric",
+          "DerivedRelation.transitive",
+          "DerivedRelation.reflexive",
+          "DerivedRelation.faithful",
+          "DerivedRelation.partial_members",
+          "DerivedRelation.equiv_members",
+          "DerivedRelation.exact_members",
+          "Equivalence.declarations",
+          "DerivedRelation.generated_members",
+          "EquivalenceCases.shade_symm",
+          "EquivalenceCases.derived_transport",
+          "EquivalenceCases.point_transport"
+        ],
+        "quote": "The derive writes each implementation with its `symm`, `trans`, `refl` and `exact` proofs, which are checked like written ones."
+      },
+      {
+        "scope": "Every compared leaf needs visible exact evidence for this derive.",
+        "exhaustive": "The schema accounts for all compared field indices. A single missing component witnesses failure even if other bounds hold.",
+        "proofs": [
+          "DerivedRelation.generates_iff",
+          "EquivalenceCases.inexact_field"
+        ],
+        "quote": "`ExactEquiv` requires it of every compared component's type."
+      },
+      {
+        "scope": "Structural models obtain the relation by request. Hand-written models delegate to the existing implementation at the selected model type.",
+        "exhaustive": "The two model origins are exhaustive. An absent request rules out structural relation generation, independent of available component evidence.",
+        "proofs": [
+          "DerivedRelation.model_evidence",
+          "DerivedRelation.no_structural_relation"
+        ],
+        "quote": "Without a derive the structural model has no `==`. A type with a hand-written model uses the implementations its model type already has."
+      },
+      {
+        "scope": "Outer compares both its fields. Rec has no exact evidence.",
+        "exhaustive": "A missing compared field rules out generation for either derive site and any other fields, covering the illustrated Outer.",
+        "proofs": [
+          "EquivalenceCases.inexact_field",
+          "EquivalenceCases.outer_rejects"
+        ],
+        "quote": "``` #[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)] struct Outer { r: Rec, n: Nat } // reject: Rec is not ExactEquiv ```"
+      }
+    ],
+    "witnesses": {
+      "litmus/gen-equiv-laws/derive-writes-laws.accept.prvb": "EquivalenceCases.shade_symm",
+      "litmus/gen-exact-equiv/derive-inexact-field.reject.prvb": "EquivalenceCases.outer_rejects",
+      "litmus/gen-exact-equiv/struct-derive.accept.prvb": "EquivalenceCases.point_transport"
+    }
+  },
   "gen.impl.coherence": {
     "open": "Ground source declaration eligibility, including exclusion of ordinary projections and the structural ModelOf exception, the status of omitted trait defaults, and agreement with Core beyond the nominal fragment. Prove ownership, applicability, index erasure and the remaining admission conditions.",
     "parts": [
@@ -1720,6 +1790,234 @@
         ]
       }
     ]
+  },
+  "gen.std.exact-equiv": {
+    "complete": "Pass 1 covers the member, supertrait, both directions of coincidence, and all named primitive and conditional standard instances. Lookup of resolved type identities and checking source bodies belong to the checker pass.",
+    "parts": [
+      {
+        "scope": "The lang item and qualified path identify ExactEquiv. It inherits Equiv and requires a proof that the selected relation implies sameness.",
+        "exhaustive": "The signatures fix the public member. The judgment requires both inherited evidence and a submitted, valid body for every pair of values.",
+        "proofs": [
+          "Equivalence.named_laws",
+          "Equivalence.exact_admission",
+          "Equivalence.exact_laws",
+          "Equivalence.body_verdict",
+          "Equivalence.declarations",
+          "DerivedRelation.faithful",
+          "DerivedRelation.exact_members",
+          "DerivedRelation.generated_members"
+        ],
+        "quote": "`std::logical::ExactEquiv: Equiv` (lang item `logic.exact_equiv`) has one member, `logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b)`. Its body is a proof the kernel checks like any logic fn body; an implementation whose body does not prove it is rejected."
+      },
+      {
+        "scope": "Exactness converts a fact to equality. Reflexivity and substitution recover the relation from equality.",
+        "exhaustive": "The biconditional holds for every relation with these laws, independently of the shape or origin of its implementation.",
+        "proofs": [
+          "Equivalence.coincides",
+          "Equivalence.helper_equality",
+          "EquivalenceLibrary.from_coincidence",
+          "EquivalenceCases.derived_transport"
+        ],
+        "quote": "With `refl`, it makes `==` and `===` one relation on the type."
+      },
+      {
+        "scope": "Nat, Int, bool, bounded integers and their specified integer or char models use equality. Unit, heterogeneous tuples through arity 12, lists and the Option and Result models lift the component relations.",
+        "exhaustive": "The instance-head judgment tests arity and visible component evidence, including runtime Eq and payload-model ExactEquiv independently. Each admitted head constructs an ordinary declaration with checked laws. Components can be user types. Raw IEEE and bitwise Total are distinct heads.",
+        "proofs": [
+          "Equivalence.equality_laws",
+          "EquivalenceLibrary.library_members",
+          "EquivalenceLibrary.tuple_laws",
+          "EquivalenceLibrary.elements_refl",
+          "EquivalenceLibrary.list_laws",
+          "EquivalenceLibrary.option_laws",
+          "EquivalenceLibrary.result_laws",
+          "EquivalenceCases.model_examples",
+          "EquivalenceCases.option_requires_exact",
+          "EquivalenceCases.option_branch",
+          "EquivalenceCases.tuple_boundary"
+        ],
+        "quote": "`Nat`, `Int`, `bool` and the bounded integers implement it (the `Nat` and `Int` impls cover the models of the integer types and `char`); so do `()` and tuples of up to 12 components, `List<T>`, `ModelOf<Option<T>>` and `ModelOf<Result<T, E>>`, when their components' types, or the payloads' models, do."
+      },
+      {
+        "scope": "IEEE binary32 and binary64 have no std exact instance.",
+        "exhaustive": "A concrete NaN bit pattern in each representation violates reflexivity, precluding every possible proof of exactness.",
+        "proofs": [
+          "EquivalenceLibrary.ieee_inexact"
+        ],
+        "quote": "Float types do not."
+      },
+      {
+        "scope": "The record relation forgets the note. Records with identical keys and different notes contradict the proposed member.",
+        "exhaustive": "A concrete pair refutes every possible ExactEquiv declaration for this relation. The historical spelling of the proof attempt has no bearing on the counterexample.",
+        "proofs": [
+          "EquivalenceCases.key_inexact"
+        ],
+        "authority": {
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "rfc": "0120",
+          "passage": "`rewrite` is a reserved word, as `import` is: it is not a name, and no statement starts with it."
+        },
+        "quote": "``` #[derive(Logical, Copy)] struct Rec { key: Nat, note: Nat } impl PartialEquiv for Rec { logic fn equiv(a: Rec, b: Rec) -> Prop { a.key === b.key } .. } impl Equiv for Rec { .. } impl ExactEquiv for Rec { logic fn exact(a: Rec, b: Rec, h: @(a == b)) -> @(a === b) { rewrite (a == b) => unfold!(Self::equiv(a, b)); _ // reject: a.note is not compared } } ```"
+      }
+    ],
+    "witnesses": {
+      "litmus/gen-exact-equiv/float-not-exact.reject.prvb": "EquivalenceLibrary.ieee_inexact",
+      "litmus/gen-exact-equiv/key-only.reject.prvb": "EquivalenceCases.key_inexact",
+      "litmus/gen-exact-equiv/list.accept.prvb": "EquivalenceLibrary.list_laws",
+      "litmus/gen-exact-equiv/option-law-inexact.reject.prvb": "EquivalenceCases.option_requires_exact",
+      "litmus/gen-exact-equiv/option-law.accept.prvb": "EquivalenceCases.model_examples",
+      "litmus/gen-exact-equiv/option-model.accept.prvb": "EquivalenceCases.option_branch"
+    }
+  },
+  "gen.std.exact-equiv.helper": {
+    "complete": "Pass 1 covers the public exact helper at a resolved generic call and its two uses under the accepted RFC 0120 amendment.",
+    "parts": [
+      {
+        "scope": "At a call of std::logical::exact, visible ExactEquiv evidence converts a relational proof for the two values into sameness.",
+        "exhaustive": "A helper result exists exactly when the required evidence is visible. A key-only Equiv supplies a concrete countermodel to a generic conversion without that bound.",
+        "proofs": [
+          "Equivalence.helper_equality",
+          "Equivalence.helper_available",
+          "EquivalenceCases.key_inexact",
+          "EquivalenceCases.equiv_cannot_transport",
+          "EquivalenceCases.equiv_only_helper"
+        ],
+        "quote": "std's `logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b)`"
+      },
+      {
+        "scope": "The equality can be passed as an argument and used by a strategy to transport any predicate between the two values.",
+        "exhaustive": "Transport quantifies over every predicate on the carrier. The composed derive supplies visible evidence and passes the resulting equality on to the caller. The linked amendment replaces the original rewrite-statement wording.",
+        "proofs": [
+          "Equivalence.replace_in_fact",
+          "EquivalenceCases.derived_transport",
+          "EquivalenceCases.point_transport"
+        ],
+        "authority": {
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "rfc": "0120",
+          "passage": "`gen.std.exact-equiv.helper`: \"names the conversion, for `rewrite .. by` and for arguments. `rewrite` itself still needs `===` or `<==>` (`logic.rewrite`)\" becomes \"names the conversion, for a fact that a strategy replaces along and for arguments\"."
+        },
+        "quote": "names the conversion, for `rewrite .. by` and for arguments. `rewrite` itself still needs `===` or `<==>` (`logic.rewrite`)."
+      }
+    ],
+    "witnesses": {
+      "litmus/gen-exact-equiv/helper-needs-exact.reject.prvb": "EquivalenceCases.equiv_only_helper",
+      "litmus/gen-exact-equiv/rewrite-helper.accept.prvb": "Equivalence.replace_in_fact"
+    }
+  },
+  "gen.std.logical.laws": {
+    "complete": "Pass 1 covers the whole law declaration over an arbitrary resolved logical carrier and predicate. Written, generated and library members all require proofs of the same propositions.",
+    "parts": [
+      {
+        "scope": "The named trait owns equiv, symm and trans. Admission requires the submitted relation and both proofs with the argument directions in their signatures.",
+        "exhaustive": "The admission equivalence quantifies over every declaration, including an absent relation or member, and characterizes all and only the admitted evidence.",
+        "proofs": [
+          "Equivalence.partial_admission",
+          "Equivalence.partial_laws",
+          "Equivalence.partial_iff",
+          "Equivalence.named_laws",
+          "EquivalenceCases.missing_symm"
+        ],
+        "quote": "`PartialEquiv` has, beside `equiv`, the members `logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a)` and `logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c)`, which every implementation defines, with no default."
+      },
+      {
+        "scope": "A supplied body carries a proof in the surrounding context. Std and derived relations have the same admission judgment and a relation may have any denotation.",
+        "exhaustive": "Proof terms constructible in Lean are the pass-one interpretation of a successful body. Classifying Proverb source bodies is a later correspondence obligation. There is no origin exemption or syntax premise.",
+        "proofs": [
+          "Equivalence.body_verdict",
+          "Equivalence.declarations",
+          "Equivalence.equiv_laws",
+          "DerivedRelation.symmetric",
+          "DerivedRelation.transitive",
+          "DerivedRelation.partial_members",
+          "DerivedRelation.generated_members",
+          "EquivalenceCases.by_key",
+          "EquivalenceCases.key_members",
+          "EquivalenceCases.shade_symm",
+          "EquivalenceCases.derived_transport",
+          "EquivalenceLibrary.elements_equiv",
+          "EquivalenceLibrary.library_members"
+        ],
+        "quote": "They are its laws; their bodies are proofs the kernel checks, like any logic fn body. A relation's laws are not decided from the form of its body, and std's implementations prove theirs like any other."
+      },
+      {
+        "scope": "Lt compares natural-number keys by strict order. At keys zero and one the required reverse inequality is false.",
+        "exhaustive": "No admissible declaration exists for the relation, including a claimed proof through its own implementation. RFC 0120 governs the historical proof syntax in the illustration.",
+        "proofs": [
+          "EquivalenceCases.order_not_symmetric"
+        ],
+        "authority": {
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "rfc": "0120",
+          "passage": "`rewrite` is a reserved word, as `import` is: it is not a name, and no statement starts with it."
+        },
+        "quote": "``` #[derive(Logical, Copy)] struct Lt { n: Nat } impl PartialEquiv for Lt { logic fn equiv(a: Lt, b: Lt) -> Prop { a.n < b.n } logic fn symm(a: Lt, b: Lt, h: @(a == b)) -> @(b == a) { rewrite (a == b) => unfold!(Self::equiv(a, b)); rewrite (b == a) => unfold!(Self::equiv(b, a)); _ // reject: P0312, the law is false } .. } ```"
+      }
+    ],
+    "witnesses": {
+      "litmus/gen-equiv-laws/helper-cycle.reject.prvb": "EquivalenceCases.order_not_symmetric",
+      "litmus/gen-equiv-laws/helper-relation.accept.prvb": "EquivalenceCases.by_key",
+      "litmus/gen-equiv-laws/members-written.accept.prvb": "EquivalenceCases.key_members",
+      "litmus/gen-equiv-laws/order-not-symmetric.reject.prvb": "EquivalenceCases.order_not_symmetric",
+      "litmus/gen-equiv-laws/parenthesized-relation.accept.prvb": "EquivalenceCases.key_members",
+      "litmus/gen-equiv-laws/self-proof.reject.prvb": "EquivalenceCases.order_not_symmetric",
+      "litmus/gen-equiv-laws/symm-missing.reject.prvb": "EquivalenceCases.missing_symm"
+    }
+  },
+  "gen.std.logical.refl": {
+    "complete": "Pass 1 covers every submitted Equiv member and each builtin carrier class named by the rule. The inputs are resolved relations and member proof evidence.",
+    "parts": [
+      {
+        "scope": "Equiv inherits PartialEquiv and requires one new proof, reflexivity for every value. An equality between two values suffices to relate them.",
+        "exhaustive": "Admission is an equivalence on arbitrary inherited declarations and submitted bodies. Reflexivity is checked for the entire logical carrier.",
+        "proofs": [
+          "Equivalence.named_laws",
+          "Equivalence.equiv_admission",
+          "Equivalence.equiv_laws",
+          "Equivalence.body_verdict",
+          "Equivalence.declarations",
+          "Equivalence.exact_laws",
+          "Equivalence.coincides",
+          "EquivalenceCases.equal_implies_related",
+          "DerivedRelation.reflexive",
+          "DerivedRelation.equiv_members",
+          "DerivedRelation.generated_members",
+          "EquivalenceCases.derived_transport"
+        ],
+        "quote": "`Equiv` has one member, `logic fn refl(a: Self) -> @(a == a)`, which every implementation defines. It names the reflexivity that `gen.std.logical` states for `Equiv`; its body is a proof the kernel checks."
+      },
+      {
+        "scope": "The builtin declaration supplies checked members for pointwise sequences, extensional sets and signed or unsigned bounded integers at the resolved width.",
+        "exhaustive": "The builtin cases construct declarations. The sequence case uses element reflexivity and list induction. The set argument ranges over membership observations, and the integer proof uses sameness.",
+        "proofs": [
+          "EquivalenceLibrary.builtin_member",
+          "EquivalenceLibrary.elements_refl",
+          "EquivalenceLibrary.elements_equiv",
+          "EquivalenceLibrary.library_members"
+        ],
+        "quote": "Builtin carriers without source (`Seq`, `Set`, the bounded integers) get `refl` from their builtin declaration."
+      },
+      {
+        "scope": "The key-only record admits a written reflexivity proof. With the body missing the declaration fails even though the proposition holds.",
+        "exhaustive": "Both sides use the same record relation. The theorem with a missing body quantifies over every parent. The current fixtures use the accepted proof syntax.",
+        "proofs": [
+          "EquivalenceCases.by_key",
+          "EquivalenceCases.key_members",
+          "EquivalenceCases.missing_refl"
+        ],
+        "authority": {
+          "chapter": "spec/120-proposed-without-rewrite.md",
+          "rfc": "0120",
+          "passage": "`rewrite` is a reserved word, as `import` is: it is not a name, and no statement starts with it."
+        },
+        "quote": "``` impl Equiv for Rec {} // reject: missing `refl` impl Equiv for Rec { // accept logic fn refl(a: Rec) -> @(a == a) { rewrite (a == a) => unfold!(Self::equiv(a, a)); _ } } ```"
+      }
+    ],
+    "witnesses": {
+      "litmus/gen-exact-equiv/goal-equiv.accept.prvb": "EquivalenceCases.equal_implies_related",
+      "litmus/gen-exact-equiv/refl-missing.reject.prvb": "EquivalenceCases.missing_refl",
+      "litmus/gen-exact-equiv/refl-written.accept.prvb": "EquivalenceCases.key_members"
+    }
   },
   "mod.coherence.orphan": {
     "open": "Establish normalized heads, projection and model treatment, ownership metadata and complete caller coverage.",

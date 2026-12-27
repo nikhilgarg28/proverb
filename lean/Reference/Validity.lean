@@ -22,6 +22,10 @@ import Reference.Validity.CopyParameters
 import Reference.Validity.CopyPlain
 import Reference.Validity.CountEval
 import Reference.Validity.CountSource
+import Reference.Validity.DerivedRelation
+import Reference.Validity.Equivalence
+import Reference.Validity.EquivalenceCases
+import Reference.Validity.EquivalenceLibrary
 import Reference.Validity.FieldArguments
 import Reference.Validity.FieldMove
 import Reference.Validity.Formula

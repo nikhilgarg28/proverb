@@ -945,5 +945,44 @@
         "scope": "A closed expression yielding a numeral at a direct trait const argument produces the head diagnostic even when the receiver contains no const argument."
       }
     ]
+  },
+  "Equivalence declarations, structural derives and the exact helper": {
+    "rules": [
+      "gen.std.logical.laws",
+      "gen.std.logical.refl",
+      "gen.std.exact-equiv",
+      "gen.derive.exact-equiv",
+      "gen.std.exact-equiv.helper"
+    ],
+    "open": "Pass two must connect source declarations, installation of generated instances, body checking and helper lookup to these judgments on the same actual program. Cross-family proof search and elaboration remain separate obligations.",
+    "evidence": [
+      {
+        "proof": "EquivalenceCases.derived_transport",
+        "rules": [
+          "gen.std.logical.laws",
+          "gen.std.logical.refl",
+          "gen.std.exact-equiv",
+          "gen.derive.exact-equiv",
+          "gen.std.exact-equiv.helper"
+        ],
+        "scope": "For an arbitrary eligible algebraic datatype, every admitted exact derive supplies checked inherited members and visible exact evidence. The named helper turns a related pair into equality and transports every predicate."
+      },
+      {
+        "proof": "EquivalenceCases.point_transport",
+        "rules": [
+          "gen.derive.exact-equiv",
+          "gen.std.exact-equiv.helper"
+        ],
+        "scope": "The two-Nat record realizes the hypotheses of the composed theorem. Its structural relation transports facts between arbitrary related record values."
+      },
+      {
+        "proof": "EquivalenceCases.key_inexact",
+        "rules": [
+          "gen.std.exact-equiv",
+          "gen.std.exact-equiv.helper"
+        ],
+        "scope": "The key-only relation compares two records with different notes, which prevents obtaining a valid exact implementation or a generally sound helper at this relation."
+      }
+    ]
   }
 }

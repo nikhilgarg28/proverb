@@ -87,6 +87,15 @@ The scope job checks the proposed tree even on design-only changes.
   For a superseded clause, `revisedBy` names the current rule. Those
   claims and their proofs remain auditable in `prior` and are excluded
   from the count of current claims. A reviewer must identify revisions.
+* A clause can cite a governing passage under `authority` when an accepted
+  amendment changes the meaning of the original quote or syntax in an
+  illustration. The audit checks the chapter's link to the named accepted
+  RFC and the exact passage. A change makes the affected rule stale.
+* A reviewed rule can carry a `witnesses` map from decided files in
+  `litmus/` to its cited semantic theorems. The audit requires an entry
+  for every accept or reject file directly tagged with that rule. Review
+  the translation when a program changes. Executing a program against
+  the checker is tracked separately.
 * The model job adds the output of `cargo xtask rfcs --rules-json` via
   `--provenance`. The spec ID sets must agree. A proposal alone does
   not justify a proof claim about the current language. Each row includes
