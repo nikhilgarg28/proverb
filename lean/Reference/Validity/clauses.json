@@ -1502,7 +1502,7 @@
     "parts": [
       {
         "quote": "The frontend diagnoses overlap across the selected build graph before bodies are checked, and the core checks it independently even without a use.",
-        "scope": "On all extracted source heads, every reported location and only those locations have an earlier head of the same trait with a common structural instance. The real unifier terminates on every equation list. All legal heads must still be connected to extraction, and Core has its own unifier. The structural-pattern decision also agrees with the independent Core overlap test on arbitrary ground nominal forests. The source generic query builder returns only registries in which all ordinary heads can be read and same-trait heads have no common instance. The registration pass accepts every such registry and reports the first conflicting earlier declaration on overlap.",
+        "scope": "On all extracted source heads, every reported location and only those locations have an earlier head of the same trait with a common structural instance. The real unifier terminates on every equation list. All legal heads must still be connected to extraction, and Core has its own unifier. The structural-pattern decision also agrees with the independent Core overlap test on arbitrary ground nominal forests. The source generic query builder returns only registries in which all ordinary heads can be read and same-trait heads have no common instance. The registration pass accepts every such registry and reports the first conflicting earlier declaration on overlap. Every top-level occurrence in every selected file is included in the scan. A resolved syntactic trait implementation enters the original table, and a syntactic trait implementation without a resolved head enters the separate skipped list at its location.",
         "proofs": [
           "NoSpecialization.source",
           "HeadUnification.overlap_iff",
@@ -1514,7 +1514,11 @@
           "HeadUnification.register",
           "HeadUnification.coherent_iff",
           "HeadUnification.first_clash",
-          "HeadUnification.query_registry"
+          "HeadUnification.query_registry",
+          "SourceHead.site",
+          "SourceHead.row",
+          "SourceHead.registered",
+          "SourceHead.skipped"
         ]
       },
       {
@@ -1556,7 +1560,7 @@
     "parts": [
       {
         "quote": "There is no specialization: no implementation overrides another.",
-        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open. Any two successful Core traces at distinct table positions against the same registered implementation force whole-program rejection, including unused declarations. For every finite ground nominal forest, two original implementations of the same trait with that receiver and arguments force rejection. Their logical indices and evidence may differ independently at every occurrence. Both overlap decisions are derived from the common structure. The Core binder lists passed to unification are disjoint for every string spelling and the transformation is injective within the right-hand list. The complete generic registration pass accepts precisely when every declaration has a structural head and each pair for the same trait has disjoint instance sets. Every successful source query returns a program with such a registry.",
+        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open. Any two successful Core traces at distinct table positions against the same registered implementation force whole-program rejection, including unused declarations. For every finite ground nominal forest, two original implementations of the same trait with that receiver and arguments force rejection. Their logical indices and evidence may differ independently at every occurrence. Both overlap decisions are derived from the common structure. The Core binder lists passed to unification are disjoint for every string spelling and the transformation is injective within the right-hand list. The complete generic registration pass accepts precisely when every declaration has a structural head and each pair for the same trait has disjoint instance sets. Every successful source query returns a program with such a registry. Across the whole selected graph the source table contains every resolved written head and the unsupported list accounts for each unresolved written head.",
         "proofs": [
           "NoSpecialization.singleton",
           "NoSpecialization.selects",
@@ -1593,7 +1597,9 @@
           "HeadUnification.first_clash",
           "HeadUnification.query_registry",
           "HeadUnification.clear",
-          "SourceHead.reports"
+          "SourceHead.reports",
+          "SourceHead.registered",
+          "SourceHead.skipped"
         ]
       }
     ]

@@ -827,6 +827,14 @@
           "gen.impl.const"
         ],
         "scope": "In the actual source report a later same-trait declaration must conflict if its receiver pattern and ordinary argument patterns agree with an earlier one, at any arity and with arbitrary different constant and logical values. A common instance is constructed even when the heads contain repeated variables."
+      },
+      {
+        "proof": "SourceHead.registered",
+        "rules": [
+          "gen.impl.no-specialization",
+          "gen.impl.coherence"
+        ],
+        "scope": "Membership in the table scanned for overlap is equivalent to a resolved syntactic trait-implementation occurrence in some selected source file, independently of all uses and bodies."
       }
     ]
   }

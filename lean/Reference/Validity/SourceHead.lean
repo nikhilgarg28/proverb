@@ -100,7 +100,11 @@ theorem nominal_fields (w : World) (name : String) (args : List Ty) (data : Adt)
     (fun x : { t // t ∈ args } => x.val) (data.generics.toList.map (·.kind)) args.attach
   simp only [List.attach_map_subtype_val] at projection
   rw [headPatternFor, ← arguments]
-  simp only [found, Option.bind_some, projection]
+  simp only [found]
+  change ((headArguments .coherence (fun x : { t // t ∈ args } => headPatternFor w .coherence x.val)
+      (data.generics.toList.map (·.kind)) args.attach).bind (fun hs => some (Pattern.node name hs))) =
+      some (Pattern.node name ps) ↔ _
+  rw [projection]
   cases headArguments .coherence (headPatternFor w .coherence) (data.generics.toList.map (·.kind)) args <;> simp
 
 /-- If two declarations produce the same ordinary arguments and receiver,
@@ -125,6 +129,75 @@ theorem reports (w : World) (earlier later : ImplHead) (n : Nat)
   change HeadInstance.Common earlier.parts later.parts
   rw [eq]
   exact ⟨fun _ => .node "" [], fun _ => .node "" [], rfl⟩
+
+/-- The registration pass enumerates all top-level occurrences in every
+selected file, including files with no uses of any implementation. -/
+-- spec: gen.impl.coherence
+theorem site (w : World) (fi n : Nat) :
+    (fi,n) ∈ topLevelSites w ↔ fi < w.files.size ∧ n ∈ (w.files[fi]!.src.nodes 0).toList := by
+  simp [topLevelSites, List.mem_flatMap, List.mem_map]
+
+-- spec: gen.impl.coherence
+theorem row (w : World) (pos : Nat × Nat) (h : Option ImplHead) :
+    (pos,h) ∈ implHeadRows w ↔ pos ∈ topLevelSites w ∧
+      ∃ input, writtenImplHead w pos.1 pos.2 = some input ∧ resolvedImplHead w pos.1 pos.2 input = h := by
+  unfold implHeadRows
+  rw [List.mem_filterMap]
+  constructor
+  · rintro ⟨p, mem, found⟩
+    cases written : writtenImplHead w p.1 p.2 with
+    | none => simp [written] at found
+    | some input =>
+      simp [written] at found
+      obtain ⟨rfl, result⟩ := found
+      exact ⟨mem, input, written, result⟩
+  · rintro ⟨mem, input, parsed, result⟩
+    exact ⟨pos, mem, by simp [parsed, result]⟩
+
+/-- A head enters the real table exactly when some selected top-level
+declaration has the requisite syntax and resolves to that head. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization
+theorem registered (w : World) (h : ImplHead) :
+    h ∈ (implementationHeads w).1.toList ↔
+      ∃ fi n, fi < w.files.size ∧ n ∈ (w.files[fi]!.src.nodes 0).toList ∧
+        ∃ input, writtenImplHead w fi n = some input ∧ resolvedImplHead w fi n input = some h := by
+  change h ∈ (implHeadRows w).filterMap Prod.snd ↔ _
+  rw [List.mem_filterMap]
+  constructor
+  · rintro ⟨⟨⟨fi,n⟩, result⟩, mem, same⟩
+    change result = some h at same
+    subst result
+    obtain ⟨atSite, input, written, resolved⟩ := (row w (fi,n) (some h)).mp mem
+    obtain ⟨file,node⟩ := (site w fi n).mp atSite
+    exact ⟨fi,n,file,node,input,written,resolved⟩
+  · rintro ⟨fi,n,file,node,input,written,resolved⟩
+    exact ⟨((fi,n),some h), (row w (fi,n) (some h)).mpr
+      ⟨(site w fi n).mpr ⟨file,node⟩,input,written,resolved⟩,rfl⟩
+
+/-- A syntactic implementation with unresolved structure is recorded at
+its source site. Inherent blocks and specification completions do not
+generate an unsupported trait head merely by being top-level nodes. -/
+-- spec: gen.impl.coherence gen.impl.no-specialization
+theorem skipped (w : World) (fi n : Nat) :
+    (fi,n) ∈ (implementationHeads w).2.toList ↔
+      fi < w.files.size ∧ n ∈ (w.files[fi]!.src.nodes 0).toList ∧
+        ∃ input, writtenImplHead w fi n = some input ∧ resolvedImplHead w fi n input = none := by
+  change (fi,n) ∈ ((implHeadRows w).filter (fun row => row.2.isNone)).map Prod.fst ↔ _
+  rw [List.mem_map]
+  constructor
+  · rintro ⟨⟨pos,h⟩, mem, eq⟩
+    change pos = (fi,n) at eq
+    subst pos
+    obtain ⟨mem, no⟩ := List.mem_filter.mp mem
+    cases h with
+    | some _ => cases no
+    | none =>
+      obtain ⟨atSite, input, written, resolved⟩ := (row w (fi,n) none).mp mem
+      obtain ⟨file,node⟩ := (site w fi n).mp atSite
+      exact ⟨file,node,input,written,resolved⟩
+  · rintro ⟨file,node,input,written,resolved⟩
+    refine ⟨((fi,n),none),List.mem_filter.mpr ⟨?_,rfl⟩,rfl⟩
+    exact (row w (fi,n) none).mpr ⟨(site w fi n).mpr ⟨file,node⟩,input,written,resolved⟩
 
 -- The executable extractor must apply the mode at every nesting level.
 #guard headPatternFor default .coherence (.ptr (.array .bool .unknown)) ==

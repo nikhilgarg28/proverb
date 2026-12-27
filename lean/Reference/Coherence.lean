@@ -167,34 +167,49 @@ def declarationPatterns {α : Type} (read : α → Option Pattern) (receiver : �
   let parts ← headArguments .coherence read kinds args
   return (← read receiver) :: parts
 
+/-- The two type nodes and the trait's identifying token in a written impl. -/
+-- spec: gen.impl.coherence
+structure WrittenImplHead where
+  traitPath : Nat
+  receiver : Nat
+  token : Nat
+
+-- spec: gen.impl.coherence
+def writtenImplHead (w : World) (fi n : Nat) : Option WrittenImplHead := do
+  let f := w.files[fi]!.src
+  guard (f.kind n == "ImplItem" && !w.completions.contains (fi,n))
+  let tys := (f.nodes n).filter (fun c => isType (f.kind c))
+  guard (tys.size == 2)
+  return ⟨tys[0]!, tys[1]!, ← (segments f tys[0]!).1.back?⟩
+
+-- spec: gen.impl.coherence gen.impl.const
+def resolvedImplHead (w : World) (fi n : Nat) (written : WrittenImplHead) : Option ImplHead := do
+  let tf := w.files[fi]!
+  let some (.item key) := tf.names[written.token]? | none
+  let (declFile, declNode) ← w.locate key
+  let sc : TyScope := { file := fi, generics := genericsOf w fi n, selfTy := none }
+  let parameters := genericsOf w declFile declNode
+  let args := argNodes tf.src (segments tf.src written.traitPath).2
+  let read := fun a => headPatternFor w .coherence (readTy w sc a)
+  let parts ← declarationPatterns read written.receiver (parameters.toList.map (·.kind)) args.toList
+  return {file := fi, node := n, traitId := key, parts}
+
+/-- Top-level occurrences of the selected files, in source order. -/
+-- spec: gen.impl.coherence
+def topLevelSites (w : World) : List (Nat × Nat) :=
+  (List.range w.files.size).flatMap fun fi => (w.files[fi]!.src.nodes 0).toList.map (fun n => (fi,n))
+
+-- spec: gen.impl.coherence
+def implHeadRows (w : World) : List ((Nat × Nat) × Option ImplHead) :=
+  (topLevelSites w).filterMap fun site =>
+    (writtenImplHead w site.1 site.2).map fun h => (site, resolvedImplHead w site.1 site.2 h)
+
 /-- Return known structural heads and explicitly unsupported declarations.
 Bounds and associated outputs deliberately never enter the patterns. -/
-def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id.run do
-  let mut heads := #[]
-  let mut skipped := #[]
-  for fi in [:w.files.size] do
-    let tf := w.files[fi]!
-    let f := tf.src
-    for n in f.nodes 0 do
-      if f.kind n != "ImplItem" || w.completions.contains (fi,n) then continue
-      let tys := (f.nodes n).filter (fun c => isType (f.kind c))
-      if tys.size != 2 then continue
-      let some tok := (segments f tys[0]!).1.back? | continue
-      let some (.item key) := tf.names[tok]? |
-        skipped := skipped.push (fi,n)
-        continue
-      let some (declFile, declNode) := w.locate key |
-        skipped := skipped.push (fi,n)
-        continue
-      let sc : TyScope := { file := fi, generics := genericsOf w fi n, selfTy := none }
-      let parameters := genericsOf w declFile declNode
-      let args := argNodes f (segments f tys[0]!).2
-      let read := fun a => headPatternFor w .coherence (readTy w sc a)
-      let found := declarationPatterns read tys[1]! (parameters.toList.map (·.kind)) args.toList
-      match found with
-      | none => skipped := skipped.push (fi,n)
-      | some parts => heads := heads.push {file := fi, node := n, traitId := key, parts}
-  return (heads, skipped)
+-- spec: gen.impl.coherence gen.impl.no-specialization
+def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) :=
+  let rows := implHeadRows w
+  ((rows.filterMap Prod.snd).toArray, ((rows.filter (fun row => row.2.isNone)).map Prod.fst).toArray)
 
 -- spec: gen.impl.coherence gen.impl.no-specialization
 def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) :=
