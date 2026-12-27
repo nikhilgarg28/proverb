@@ -6423,10 +6423,10 @@ partial def headNamesAssociated (w : World) : Ty → Bool
     (match s with
       | .adt k _ => (w.adts[k]?).any (·.kind == "UnionItem")
       | _ => false) || headNamesAssociated w s
-  | .tuple ts | .adt _ ts => ts.any (headNamesAssociated w)
-  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ | .entry e _ => headNamesAssociated w e
+  | .tuple ts | .adt _ ts | .trait _ ts | .hidden ts _ => ts.any (headNamesAssociated w)
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ | .entry e _ | .hiddenValue e | .equal _ e => headNamesAssociated w e
   | .arrow a b => headNamesAssociated w a || headNamesAssociated w b
-  | .fnPtr ps r _ => ps.any (headNamesAssociated w) || headNamesAssociated w r
+  | .fnPtr ps r _ | .any ps r => ps.any (headNamesAssociated w) || headNamesAssociated w r
   | _ => false
 
 /-- A bound is projected if it names an associated type, or a parameter
