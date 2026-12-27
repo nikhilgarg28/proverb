@@ -869,7 +869,7 @@ def layoutArray : ProofKernel.Definition :=
 
 /-- A successful pair of bounds checks leaves exactly the proposed
 size. The proof is independent of the proof fields of the extent. -/
-def layoutMadeSize : ProofKernel.Definition :=
+def layoutMadeSize (bound : Bool) : ProofKernel.Definition :=
   let (max, k, m) : N × N × N := (.v "max", .v "k", .v "m")
   let (size, align, top) := (nmul m (npow k), npow k, succ max)
   let (a, b) := (ap (.c "Nat.ble") [size, max], ap (.c "Nat.ble") [align, top])
@@ -878,13 +878,21 @@ def layoutMadeSize : ProofKernel.Definition :=
       [nle size max, nle align top, ap (.c "Nat.ble.sound") [size, max, .v "h"],
        ap (.c "Nat.ble.sound") [align, top, .v "g"]])
   let made := ap (.c "Layout.make") [max, k, m]
-  defn "Layout.made_size"
-    (.pi "max" nat <| .pi "k" nat <| .pi "m" nat <|
-      .pi "_" (isTrue (inRangeOf max made)) (eqT nat (ap (.c "Layout.size") [max, made]) size)) <|
-    .lam "max" nat <| .lam "k" nat <| .lam "m" nat <|
-      ap (.c "Layout.checked_size") [layoutTy max, .lam "l" (layoutTy max) (inRangeOf max (.v "l")),
-        .app (.c "Layout.size") max, a, b, .app (.c "Layout.overflow") max, pass, size,
-        reflT bool no, .lam "_" (isTrue a) (.lam "_" (isTrue b) (reflT nat size))]
+  if bound then
+    defn "Layout.bound_size"
+      (.pi "max" nat <| .pi "k" nat <| .pi "m" nat <| nle (ap (.c "Layout.size") [max, made]) size) <|
+      .lam "max" nat <| .lam "k" nat <| .lam "m" nat <|
+        ap (.c "Layout.made_le") [layoutTy max, .app (.c "Layout.size") max, a, b,
+          .app (.c "Layout.overflow") max, pass, size,
+          reflT nat (.nat 0), .lam "_" (isTrue a) (.lam "_" (isTrue b) (reflT nat size))]
+  else
+    defn "Layout.made_size"
+      (.pi "max" nat <| .pi "k" nat <| .pi "m" nat <|
+        .pi "_" (isTrue (inRangeOf max made)) (eqT nat (ap (.c "Layout.size") [max, made]) size)) <|
+      .lam "max" nat <| .lam "k" nat <| .lam "m" nat <|
+        ap (.c "Layout.checked_size") [layoutTy max, .lam "l" (layoutTy max) (inRangeOf max (.v "l")),
+          .app (.c "Layout.size") max, a, b, .app (.c "Layout.overflow") max, pass, size,
+          reflT bool no, .lam "_" (isTrue a) (.lam "_" (isTrue b) (reflT nat size))]
 
 /-- Over the actual layout, including the zero and overflow cases. -/
 def layoutArraySize : ProofKernel.Definition :=
@@ -966,6 +974,46 @@ def layoutOffset : ProofKernel.Definition :=
       -- A leading field has offset zero even before the record is known.
       ap (.c "Layout.make") [max, .nat 0, casesNat nat (partsBytes p) (.nat 0) "_"
         (ifBytes nat max record (.nat 0) start)]
+
+
+/-- The prefix `p` fits within the completed record `r`. This is a
+proof obligation; no extra data goes in the layout. -/
+def prefixBound (m p r : N) : N :=
+  ap (.c "And") [isTrue (partsInRange p), nle (partsBytes p) (ap (.c "Layout.size") [m, r])]
+
+def layoutWholeBound : ProofKernel.Definition :=
+  let (m, p) : N × N := (.v "max", .v "p")
+  let r := ap (.c "Layout.whole") [m, p]
+  let k := partsLog p
+  let u := units (partsBytes p) k
+  let made := ap (.c "Layout.make") [m, k, u]
+  defn "Layout.whole_bound"
+    (.pi "max" nat <| .pi "p" partsTy <|
+      .pi "_" (isTrue (inRangeOf m r)) (prefixBound m p r)) <|
+    .lam "max" nat <| .lam "p" partsTy <|
+      ap (.c "Layout.finish") [partsInRange p, inRangeOf m made, partsBytes p, k,
+        ap (.c "Layout.size") [m, made], ap (.c "Layout.made_size") [m, k, u]]
+
+/-- A prefix ending with field `l`: keep the preceding prefix or take
+the bounds of that field, using the same offset as offset_of!. -/
+def layoutFieldBound (last : Bool) : ProofKernel.Definition :=
+  let (m, p, l, r) : N × N × N × N := (.v "max", .v "p", .v "l", .v "r")
+  let k := logOf m l
+  let full := ap (.c "Layout.field") [m, p, l]
+  let size := fun x => ap (.c "Layout.size") [m, x]
+  let offset := ap (.c "Layout.offset") [m, p, l, r]
+  let start := nmul (units (partsBytes p) k) (npow k)
+  let atByte := casesNat nat (partsBytes p) (.nat 0) "_" (ifBytes nat m r (.nat 0) start)
+  let ok := prefixBound m full r
+  let field := ap (.c "And") [isTrue (inRangeOf m l), nle (nadd (size offset) (size l)) (size r)]
+  let args := [partsInRange p, inRangeOf m l, partsBytes p, k, size l, size r]
+  defn (if last then "Layout.field_bound" else "Layout.before")
+    (.pi "max" nat <| .pi "p" partsTy <| .pi "l" (layoutTy m) <| .pi "r" (layoutTy m) <|
+      .pi "_" ok (if last then field else prefixBound m p r)) <|
+    .lam "max" nat <| .lam "p" partsTy <| .lam "l" (layoutTy m) <| .lam "r" (layoutTy m) <|
+      if last then .lam "h" ok <| ap (.c "Layout.inside")
+        (args ++ [countOf m r, size offset, .v "h", ap (.c "Layout.bound_size") [m, .nat 0, atByte]])
+      else ap (.c "Layout.previous") args
 
 /-- One more variant: in the same bytes. -/
 def layoutVariant : ProofKernel.Definition :=
@@ -1087,7 +1135,8 @@ def definitions : List ProofKernel.Definition :=
   classicalLemmas ++
   Exported.merge (Exported.merge BoolLemmas.definitions
     (Exported.merge NatLemmas.definitions LinLemmas.definitions)) LayoutLemmas.definitions ++
-  [octet, layoutMadeSize, layoutArraySize]
+  [octet, layoutMadeSize false, layoutMadeSize true, layoutArraySize,
+   layoutWholeBound, layoutFieldBound false, layoutFieldBound true]
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

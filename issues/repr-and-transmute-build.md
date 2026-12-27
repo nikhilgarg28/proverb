@@ -753,3 +753,18 @@ Planned at the owner's request, after RFC 0111 was accepted.
   over 1,467 programs passed the serial and parallel verdict checks
   but failed two counts after new exports appeared during the run.
   The two checks above reran those comparisons on the new corpus.
+
+### Proving the bounds of a field
+
+- In the prelude, a prefix of a record has two facts. Its components
+  fit, and the bytes placed so far fit within the record. Start at
+  `Layout.whole_bound` with the entire record, then use `Layout.before`
+  to reach a field and `Layout.field_bound` to obtain its two facts.
+  The proof accounts for rounding up to the next alignment and for
+  `offset_of!` yielding zero when the extent is out of range.
+- Lean admitted these definitions and passed the 28 layout cases.
+  The Rust checker agreed on the four new cases and the three array
+  size cases. A middle field of a generic record and its fixed prefix
+  passed. Increasing the field width or dropping the range premise
+  made the proof fail. The printer, prelude and round-trip comparisons
+  passed with 1,481 exported programs.

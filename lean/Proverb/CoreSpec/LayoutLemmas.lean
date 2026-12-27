@@ -1,10 +1,11 @@
 import Proverb.CoreSpec.NatLemmas
 
 /-!
-# Lengths of representable arrays (bytes.value)
+# Array lengths and record field bounds (bytes.value)
 
 These lemmas isolate the two decisions in Layout.make and the zero
-case in Layout.array. The prelude applies them to its actual constructors
+case in Layout.array. They also show that each field and each earlier
+prefix fits the record. The prelude applies them to its constructors
 and checks the applications. No projection of an overflowing layout can
 justify a size equation.
 -/
@@ -64,8 +65,88 @@ theorem array (α : Type) (ok : α → Bool) (size : α → Nat) (empty : α) (b
     And.intro hs.left ((extent α ok size empty build factor zero step _ hs.right).trans
       (NatLemmas.mul_assoc' n m factor))
 
+
+open NatLemmas
+
+/-- Rounding to the next aligned address never moves a cursor back.
+Keep the division definition used by the evaluator, including at zero. -/
+theorem rounded (n k : Nat) :
+    let a := pow2' k
+    Nat.le n (Nat.mul (natDiv (Nat.sub (Nat.add n a) 1) a) a) := by
+  let a := pow2' k
+  let m := Nat.sub (Nat.add n a) 1
+  let start := Nat.mul (natDiv m a) a
+  have ha : Nat.le 1 a := pow2_pos k
+  have h : Nat.le 1 (Nat.add n a) :=
+    NatLemmas.le_trans _ _ _ ha (NatLemmas.le_trans _ _ _ (le_add a n) (le_of_eq' _ _ (add_comm' a n)))
+  have e : Nat.add n a = Nat.add start (Nat.succ (natMod m a)) :=
+    (sub_add_cancel' _ _ h).symm.trans (congrArg Nat.succ (div_mod_eq m a))
+  exact le_of_add_le_add_right' n start a
+    (NatLemmas.le_trans _ _ _ (le_of_eq' _ _ e) (add_le_add_left' start _ a (mod_lt m a ha)))
+
+/-- Layout.make can replace an oversized extent by zero. It can never
+increase the requested size, even if the size test is still open. -/
+theorem madeLe (α : Type) (size : α → Nat) (a b : Bool) (fail : α)
+    (pass : a = true → b = true → α) (n : Nat)
+    (bad : size fail = 0) (good : ∀ x y, size (pass x y) = n) :
+    Nat.le (size (select α a fail fun x => select α b fail (pass x))) n :=
+  let p := fun r => Nat.le (size r) n
+  have empty : p fail := NatLemmas.le_trans _ _ _ (le_of_eq' _ _ bad) (zero_le' _)
+  selected α p a fail _ empty fun x =>
+    selected α p b fail (pass x) empty fun y => le_of_eq' _ _ (good x y)
+
+/-- The zero cases of Layout.offset only decrease the result. -/
+theorem cursor (used count start : Nat) :
+    Nat.le (Nat.rec (motive := fun _ => Nat) 0
+      (fun _ _ => Nat.rec (motive := fun _ => Nat) 0 (fun _ _ => start) count)
+      used) start := by
+  cases used with
+  | zero => exact zero_le' _
+  | succ _ =>
+    cases count with
+    | zero => exact zero_le' _
+    | succ _ => exact Nat.le.refl
+
+/-- Both facts about a prefix that the rest of the proof needs. -/
+theorem finish (ok fit : Bool) (bytes k total : Nat)
+    (hsize : fit = true → total =
+      Nat.mul (natDiv (Nat.sub (Nat.add bytes (pow2' k)) 1) (pow2' k)) (pow2' k))
+    (h : Bool.rec (motive := fun _ => Bool) false fit ok = true) :
+    And (ok = true) (Nat.le bytes total) :=
+  let both := inherited ok fit h
+  And.intro both.left (NatLemmas.le_trans _ _ _ (rounded bytes k)
+    (le_of_eq' _ _ (hsize both.right).symm))
+
+/-- The last field and the earlier fields are contained even when
+the field size is zero. The cursor rounds only the earlier bytes. -/
+theorem previous (ok fit : Bool) (used k width total : Nat)
+    (h : And (Bool.rec (motive := fun _ => Bool) false fit ok = true)
+      (Nat.le (Nat.add (Nat.mul (natDiv (Nat.sub (Nat.add used (pow2' k)) 1)
+        (pow2' k)) (pow2' k)) width) total)) :
+    And (ok = true) (Nat.le used total) :=
+  And.intro (inherited ok fit h.left).left
+    (NatLemmas.le_trans _ _ _ (rounded used k) (NatLemmas.le_trans _ _ _ (le_add _ _) h.right))
+
+theorem inside (ok fit : Bool) (used k width total count offset : Nat)
+    (h : And (Bool.rec (motive := fun _ => Bool) false fit ok = true)
+      (Nat.le (Nat.add (Nat.mul (natDiv (Nat.sub (Nat.add used (pow2' k)) 1)
+        (pow2' k)) (pow2' k)) width) total))
+    (off : Nat.le offset (Nat.mul (Nat.rec (motive := fun _ => Nat) 0
+        (fun _ _ => Nat.rec (motive := fun _ => Nat) 0 (fun _ _ =>
+          Nat.mul (natDiv (Nat.sub (Nat.add used (pow2' k)) 1) (pow2' k)) (pow2' k))
+          count) used) 1)) :
+    And (fit = true) (Nat.le (Nat.add offset width) total) :=
+  let start := Nat.mul (natDiv (Nat.sub (Nat.add used (pow2' k)) 1) (pow2' k)) (pow2' k)
+  have atMost : Nat.le offset start :=
+    NatLemmas.le_trans _ _ _ off
+      (NatLemmas.le_trans _ _ _ (le_of_eq' _ _ (zero_add' _)) (cursor used count start))
+  And.intro (inherited ok fit h.left).right
+    (NatLemmas.le_trans _ _ _ (add_le_add_right' _ _ width atMost) h.right)
+
 #export_definitions exported [
-  "Layout.checked_size", made; "Layout.repeat_size", array]
+  "Layout.checked_size", made; "Layout.repeat_size", array;
+  "Layout.round_le", rounded; "Layout.made_le", madeLe; "Layout.cursor_le", cursor;
+  "Layout.finish", finish; "Layout.previous", previous; "Layout.inside", inside]
 
 def definitions : List ProofKernel.Definition := Exported.parse exported
 

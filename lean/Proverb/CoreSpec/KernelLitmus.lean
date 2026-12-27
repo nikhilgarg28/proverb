@@ -4371,7 +4371,28 @@ def layoutCases : List TraitCase :=
     let l := apps (c "Layout.array") [max, A, .nat n]
     KTm.pi (valid l) (apps (c "And") [valid A, eqN (apps (c "Layout.size") [max, l]) (product m)])
   let slice (l : KTm) := apps (c "Layout.slice") [max, l, apps (c "Layout.make") [max, .nat 3, .nat 2]]
-  [case "slice layout, inherits the element premise"
+  let extend (p l : KTm) := apps (c "Layout.field") [max, p, l]
+  let first := extend placed A
+  let byte := apps (c "Layout.scalar") [max, .nat 0]
+  let fields := extend first byte
+  let whole := apps (c "Layout.whole") [max, fields]
+  let bytes (l : KTm) := apps (c "Layout.size") [max, l]
+  let offset := bytes (apps (c "Layout.offset") [max, placed, A, whole])
+  let previous (h : KTm) := apps (c "Layout.before") [max, first, byte, whole,
+      apps (c "Layout.whole_bound") [max, fields, h]]
+  let field (h : KTm) := apps (c "Layout.field_bound") [max, placed, A, whole, previous h]
+  let contains (w : KTm) := apps (c "And") [valid A, natLe (apps (c "Nat.add") [offset, w]) (bytes whole)]
+  [case "field bounds, generic middle field"
+     (.pi (valid whole) (contains size)) (.lam (valid whole) (field (.bound 0))) "ok",
+   case "field bounds, larger width"
+     (.pi (valid whole) (contains (.app (c "Nat.succ") size)))
+     (.lam (valid whole) (field (.bound 0))) "core.check.join",
+   case "field bounds, requires whole range"
+     (contains size) (field good) "core.check.join",
+   case "field bounds, fixed prefix"
+     (.pi (valid whole) (apps (c "And") [valid byte, natLe (.nat 1) (bytes whole)]))
+     (.lam (valid whole) (apps (c "Layout.before") [max, placed, A, whole, previous (.bound 0)])) "ok",
+   case "slice layout, inherits the element premise"
      (.pi (valid A) (valid (slice A))) (.lam (valid A) (.bound 0)) "ok",
    case "slice layout, no unconditional premise" (valid (slice A)) good "core.check.join",
    case "slice layout, oversized element" (valid (slice over)) good "core.check.join",
