@@ -68,7 +68,7 @@ theorem ambiguous (p : Program) (a : TraitApplication) (d e : ImplDecl)
     select p a = .error s!"ambiguous implementations of {a.name}" := by
   have many : 2 ≤ (p.impls.filterMap (candidate a)).length := by
     rw [decls]
-    simp [List.filterMap_append, List.filterMap_cons, candidate, left, right, List.length_append]
+    simp [List.filterMap_append, candidate, left, right, List.length_append]
     <;> omega
   change (match p.impls.filterMap (candidate a) with
     | [v] => Except.ok v

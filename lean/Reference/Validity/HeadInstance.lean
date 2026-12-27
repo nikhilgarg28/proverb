@@ -48,7 +48,17 @@ theorem decompose (env : Nat → Tree) (f g : String) (xs ys : List Pattern)
     (rest : List (Pattern × Pattern)) :
     Satisfies env ((.node f xs, .node g ys) :: rest) ↔
       f = g ∧ xs.length = ys.length ∧ Satisfies env (xs.zip ys ++ rest) := by
-  simp [Satisfies, instanceOf, arguments, and_assoc]
+  have both : Satisfies env (xs.zip ys ++ rest) ↔ Satisfies env (xs.zip ys) ∧ Satisfies env rest := by
+    constructor
+    · intro h
+      exact ⟨fun e m => h e (List.mem_append_left _ m), fun e m => h e (List.mem_append_right _ m)⟩
+    · rintro ⟨first, last⟩ e m
+      exact (List.mem_append.mp m).elim (first e) (last e)
+  rw [both]
+  change (∀ e ∈ ((Pattern.node f xs, Pattern.node g ys) :: rest), instanceOf env e.1 = instanceOf env e.2) ↔ _
+  rw [List.forall_mem_cons]
+  change (Tree.node f (instances env xs) = Tree.node g (instances env ys) ∧ Satisfies env rest) ↔ _
+  simp only [Tree.node.injEq, arguments, and_assoc]
 
 -- spec: core.check.trait gen.impl.no-specialization
 theorem repeated (x : Nat) (p q : Pattern) :
@@ -67,7 +77,7 @@ theorem substitute_tree (f : Nat → Pattern) (old newEnv : Nat → Tree)
     (preserves : ∀ x, instanceOf newEnv (f x) = old x) (p : Pattern) :
     instanceOf newEnv (substitute f p) = instanceOf old p := by
   cases p with
-  | variable n => simpa only [instanceOf, substitute] using preserves n
+  | «variable» n => simpa only [instanceOf, substitute] using preserves n
   | node key children =>
     simpa only [instanceOf, substitute] using
       congrArg (Tree.node key) (substitute_forest f old newEnv preserves children)
@@ -112,10 +122,10 @@ theorem renamed (left right : List Pattern) :
     let both := fun n : Nat => if n % 2 = 0 then l (n / 2) else r (n / 2)
     have hl (x : Nat) : both (2 * x + 0) = l x := by
       dsimp only [both]
-      rw [if_pos (by omega), show (2 * x + 0) / 2 = x by omega]
+      rw [ite_eq_left (by omega), show (2 * x + 0) / 2 = x by omega]
     have hr (x : Nat) : both (2 * x + 1) = r x := by
       dsimp only [both]
-      rw [if_neg (by omega), show (2 * x + 1) / 2 = x by omega]
+      rw [ite_eq_right (by omega), show (2 * x + 1) / 2 = x by omega]
     have eq := (rename_forest 0 l both hl left).trans (h.trans (rename_forest 1 r both hr right).symm)
     obtain ⟨arity, eqs⟩ := (arguments both _ _).mp eq
     exact ⟨by simpa only [rename_length] using arity, both, eqs⟩
@@ -136,7 +146,7 @@ mutual
 private theorem unchanged (env : Nat → Tree) (v : Nat) (value : Tree) (p : Pattern)
     (fresh : occurs v p = false) : instanceOf (updateAt env v value) p = instanceOf env p := by
   cases p with
-  | variable n =>
+  | «variable» n =>
     have ne : v ≠ n := by simpa [occurs] using fresh
     simp [instanceOf, updateAt, ne]
   | node name ps =>
@@ -165,7 +175,9 @@ private theorem replace_tree (env : Nat → Tree) (v : Nat) (t p : Pattern) :
 -- spec: core.check.trait
 private theorem propagated (env : Nat → Tree) (v : Nat) (t : Pattern) (rest : List (Pattern × Pattern)) :
     Satisfies env (propagate v t rest) ↔ Satisfies (updateAt env v (instanceOf env t)) rest := by
-  simp [propagate, Satisfies, replace_tree]
+  unfold Satisfies propagate
+  rw [List.forall_mem_map]
+  simp only [replace_tree]
 
 /-- Binding a variable to a term that omits it preserves satisfiability
 of the remaining equations in both directions. The reverse direction
@@ -212,7 +224,7 @@ mutual
 private theorem occurs_bound (env : Nat → Tree) (v : Nat) (p : Pattern)
     (found : occurs v p = true) : nodes (env v) ≤ nodes (instanceOf env p) := by
   cases p with
-  | variable n =>
+  | «variable» n =>
     have eq : v = n := by simpa [occurs] using found
     subst n
     simp [instanceOf]
