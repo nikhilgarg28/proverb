@@ -508,3 +508,14 @@ Planned at the owner's request, after RFC 0111 was accepted.
 - A test of eight source declarations passed. The UI run also found
   a regression for the existing `let label = "done"` example. The local
   check now tests the named wrapper, leaving text literals alone.
+
+### Byte laws
+
+- Extended the Lean proofs in `Machine/ByteAggregates.lean` with both
+  directions of a byte round trip, length and data-only preservation
+  for contiguous fields, proof guards and tags without payloads. The
+  encoding starts from a machine writer or unit. The `FromBytes` field
+  proof allows arbitrary data in gaps around the field. It does not
+  assume the record can be written out without padding.
+- Lean checked the file. In a separate copy moving the second field
+  one byte later made the proof of `read_contiguous` fail.

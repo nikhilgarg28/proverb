@@ -191,6 +191,129 @@ theorem valid_guard (r : Rule A) (p : A → Prop) (test : A → Bool)
   obtain ⟨x, hx⟩ := (r.correct bs).mp h
   exact ⟨x, hx, proof x hx⟩
 
+/-- For a fixed-size type having both `IntoBytes` and `TryFromBytes`,
+the two operations are inverse on readable inputs. In particular, a
+reader alone, which can ignore padding, does not supply this evidence. -/
+structure Codec (A : Type) (r : Rule A) (width : Nat) where
+  bytes : A → List AByte
+  bytes_len : ∀ x, (bytes x).length = width
+  data : ∀ x, ∀ c ∈ bytes x, c.isData
+  reads_bytes : ∀ x, r.read (bytes x) = some x
+  bytes_read : ∀ b x, r.read b = some x → bytes x = b
+
+variable {a : Rule A} {b : Rule B} {m n : Nat}
+
+theorem Rule.reads_valid (r : Rule A) {bs : List AByte} {x : A}
+    (h : r.read bs = some x) : r.valid bs := (r.correct bs).mpr ⟨x, h⟩
+
+theorem there_and_back (left : Codec A a m) (right : Codec B b n) {x z : A} {y : B}
+    (r : b.read (left.bytes x) = some y) (q : a.read (right.bytes y) = some z) : z = x := by
+  rw [right.bytes_read _ _ r] at q
+  exact a.reads_one q (left.reads_bytes x)
+
+/-- Start with a machine type whose encoding contains only data. -/
+def ofWriter {V : Values} {t : V.Ty} (d : Writer V t A) :
+    Codec A (ofReader d.toReader) (V.size t) where
+  bytes x := V.encode (d.repr x)
+  bytes_len x := V.encode_len _ _ (d.typed x)
+  data := d.data
+  reads_bytes := d.inverse
+  bytes_read := d.exact
+
+def unitCodec : Codec Unit unit 0 where
+  bytes _ := []
+  bytes_len _ := rfl
+  data := by simp
+  reads_bytes _ := rfl
+  bytes_read bs x h := by cases bs <;> simp [unit] at *
+
+/-- A struct without padding, split just after the first field. This is
+also the induction step for a list of contiguous fields of different
+types. A zero width on either side still invokes that side's reader. -/
+def contiguous (a : Rule A) (b : Rule B) (m n : Nat) : Rule (A × B) :=
+  (pair (a.field 0 m) (b.field m n)).fits (· = m + n)
+
+theorem read_contiguous (bs : List AByte) (x : A) (y : B) :
+    (contiguous a b m n).read bs = some (x, y) ↔
+      bs.length = m + n ∧ a.read (bs.take m) = some x ∧ b.read (bs.drop m) = some y := by
+  by_cases size : bs.length = m + n
+  · have rest : (bs.drop m).take n = bs.drop m := by
+      apply List.take_of_length_le
+      simp [size]
+    cases ha : a.read (bs.take m) <;> cases hb : b.read (bs.drop m) <;>
+      simp [contiguous, Rule.fits, pair, Rule.field, part, size, rest, ha, hb]
+  · simp [contiguous, Rule.fits, size]
+
+def Codec.fields (left : Codec A a m) (right : Codec B b n) :
+    Codec (A × B) (contiguous a b m n) (m + n) where
+  bytes p := left.bytes p.1 ++ right.bytes p.2
+  bytes_len p := by simp [left.bytes_len, right.bytes_len]
+  data p c h := (List.mem_append.mp h).elim (left.data p.1 c) (right.data p.2 c)
+  reads_bytes := by
+    rintro ⟨x, y⟩
+    apply (read_contiguous ..).mpr
+    refine ⟨by simp [left.bytes_len, right.bytes_len], ?_, ?_⟩
+    · have take (xs ys : List AByte) (len : xs.length = m) : (xs ++ ys).take m = xs := by
+        rw [← len, List.take_left]
+      rw [take _ _ (left.bytes_len x), left.reads_bytes]
+    · have drop (xs ys : List AByte) (len : xs.length = m) : (xs ++ ys).drop m = ys := by
+        rw [← len, List.drop_left]
+      rw [drop _ _ (left.bytes_len x), right.reads_bytes]
+  bytes_read := by
+    rintro bs ⟨x, y⟩ h
+    obtain ⟨_, hx, hy⟩ := (read_contiguous ..).mp h
+    change left.bytes x ++ right.bytes y = bs
+    rw [left.bytes_read _ _ hx, right.bytes_read _ _ hy, List.take_append_drop]
+
+/-- A proof adds no bytes. It restricts the values whose bytes are
+readable, and the check must hold of the value returned by the reader. -/
+def Codec.guarded (c : Codec A a m) (p : A → Prop) (test : A → Bool)
+    (sound : ∀ x, test x = true ↔ p x) :
+    Codec {x : A // p x} (a.guard p test sound) m where
+  bytes x := c.bytes x.val
+  bytes_len _ := c.bytes_len _
+  data x := c.data x.val
+  reads_bytes := by
+    rintro ⟨x, h⟩
+    simp [Rule.guard, c.reads_bytes, (sound x).mpr h]
+  bytes_read := by
+    rintro bs ⟨x, h⟩ read
+    apply c.bytes_read
+    cases ha : a.read bs with
+    | none => simp [Rule.guard, ha] at read
+    | some y =>
+      by_cases t : test y = true
+      · simp [Rule.guard, ha, t] at read
+        exact congrArg some read
+      · simp [Rule.guard, ha, t] at read
+
+/-- For an enum with no payload the only bytes are its tag. The
+tag decoder still has to reject values outside the declared set. -/
+def Codec.nullary (tag : Codec A a m) :
+    Codec (Sigma (fun _ : A => Unit)) (tagged a (fun _ => unit.field m 0)) m where
+  bytes x := tag.bytes x.fst
+  bytes_len x := tag.bytes_len x.fst
+  data x := tag.data x.fst
+  reads_bytes := by
+    rintro ⟨x, ⟨⟩⟩
+    simp [tagged, Rule.field, part, unit, tag.reads_bytes]
+  bytes_read := by
+    rintro bs ⟨x, ⟨⟩⟩ h
+    apply tag.bytes_read
+    cases ht : a.read bs <;> simp [tagged, ht, Rule.field, part, unit] at h ⊢
+    exact h
+
+/-- A field with `FromBytes` is valid at its offset in *any* sufficiently
+long data, including nonzero padding before and after the field. -/
+theorem field_any (r : Rule A) (width : Nat)
+    (total : ∀ bs : List AByte, bs.length = width → (∀ c ∈ bs, c.isData) → r.valid bs)
+    (offset : Nat) (bs : List AByte) (fits : offset + width ≤ bs.length)
+    (data : ∀ c ∈ bs, c.isData) : (r.field offset width).valid bs := by
+  apply total
+  · simp [part, Nat.min_eq_left (show width ≤ bs.length - offset by omega)]
+  · intro c h
+    exact data c (List.mem_of_mem_drop (List.mem_of_mem_take h))
+
 namespace Tests
 
 /-- The count bound matters even for a reader that accepts every element. -/
