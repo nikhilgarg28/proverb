@@ -1745,6 +1745,7 @@ end
 
 /-- The name to diagnose when an associated parameter requires Copy and
 relaxes Discard in the same declaration. -/
+-- spec: gen.assoc gen.assoc.copy gen.assoc.discard types.class.copy
 def associatedClassConflict (w : World) (fi m : Nat) : Option Nat := do
   let f := w.files[fi]!.src
   guard (f.kind m == "TypeItem")
