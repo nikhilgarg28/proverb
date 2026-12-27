@@ -6245,6 +6245,28 @@ fn mem_op_ok(
         matches!(&sig.ret, FnResult::Places { components }
             if matches!(components.as_slice(), [(m, r)] if *m == mutable && is_param(r, t)))
     };
+    // Owned casts change the records only. The recast also transfers the
+    // permission recording the carve. Neither may touch a runtime value.
+    if matches!(op, M::CoerceCells | M::Recast) {
+        return sig.erased
+            && !sig.c_abi
+            && tps.len() == 2
+            && by_val
+            && match (op, ps.as_slice(), &sig.ret) {
+                (M::CoerceCells, [(_, g)], FnResult::Owned { ty: h }) => phantom(g) && phantom(h),
+                (
+                    M::Recast,
+                    [(_, g), (_, s)],
+                    FnResult::Owned {
+                        ty: Ty::Tuple { elems, proofs },
+                    },
+                ) => {
+                    proofs.is_empty()
+                        && matches!(elems.as_slice(), [h, r] if phantom(g) && phantom(s) && phantom(h) && phantom(r))
+                }
+                _ => false,
+            };
+    }
     if sig.erased || sig.c_abi {
         return false;
     }

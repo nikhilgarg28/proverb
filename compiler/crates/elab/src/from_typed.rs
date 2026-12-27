@@ -9416,6 +9416,8 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.coerce_mut" => c::MemOp::CoerceMut,
         "mem.view_mut" | "mem.checked_view_mut" => c::MemOp::ViewMut,
         "mem.ptr_address" | "mem.slice_address" => c::MemOp::PtrAddress,
+        "mem.coerce_cells" => c::MemOp::CoerceCells,
+        "mem.recast" => c::MemOp::Recast,
         "mem.ptr_cast" => c::MemOp::PtrCast,
         "mem.coerce" => c::MemOp::Coerce,
         "mem.transmute" | "mem.read_representation" => c::MemOp::Transmute,

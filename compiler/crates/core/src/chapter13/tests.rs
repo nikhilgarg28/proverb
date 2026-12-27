@@ -2125,3 +2125,50 @@ fn a_mapped_tree_counts_binders_and_shares_the_rest() {
     assert!(Arc::ptr_eq(f, &kept));
     assert_eq!(*a, var("z"));
 }
+
+#[test]
+fn changing_cell_records_is_erased_and_consumes_only_permissions() {
+    use super::{FnResult, FnSig, Intrinsic, MemOp, Mode, Ty};
+    use serde_json::json;
+
+    let mut st = super::new_store();
+    let token = json!({"tuple": {"elems": []}});
+    let mut sig: FnSig = from_json(
+        &mut st,
+        json!({
+            "typeParams": [{"name":"T", "bounds":[]}, {"name":"U", "bounds":[]}],
+            "generic": [], "params": [["g", ["val", token]]], "needs": [],
+            "ret": {"owned": {"ty": token}}, "result": "result", "gives": [],
+            "cAbi": false, "dropDef": false, "erased": true,
+        }),
+    );
+    let ok = |op, s: &FnSig| {
+        super::check::intrinsic_ok(Intrinsic::Mem { op }, s, &mut |t| t == &Ty::unit(), None)
+    };
+    assert!(ok(MemOp::CoerceCells, &sig));
+    assert!(!ok(MemOp::Recast, &sig));
+    sig.erased = false;
+    assert!(!ok(MemOp::CoerceCells, &sig));
+    sig.erased = true;
+    sig.params.push(("rest".into(), (Mode::Val, Ty::unit())));
+    sig.ret = FnResult::Owned {
+        ty: Ty::Tuple {
+            elems: vec![Ty::unit(), Ty::unit()],
+            proofs: vec![],
+        },
+    };
+    assert!(ok(MemOp::Recast, &sig));
+    assert!(!ok(MemOp::CoerceCells, &sig));
+    sig.params[0].1.0 = Mode::Shr;
+    assert!(!ok(MemOp::Recast, &sig));
+    sig.params[0].1 = (Mode::Val, Ty::Bool);
+    assert!(!ok(MemOp::Recast, &sig));
+    sig.params[0].1.1 = Ty::unit();
+    sig.ret = FnResult::Owned {
+        ty: Ty::Tuple {
+            elems: vec![Ty::unit(), Ty::Bool],
+            proofs: vec![],
+        },
+    };
+    assert!(!ok(MemOp::Recast, &sig));
+}

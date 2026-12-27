@@ -1559,6 +1559,9 @@ pub enum MemOp {
     Coerce,
     CoerceRef,
     CoerceMut,
+    /// Erased changes of full cell permissions (RFC 0111).
+    CoerceCells,
+    Recast,
     /// Reborrow the same region, retaining its mode.
     View,
     ViewMut,

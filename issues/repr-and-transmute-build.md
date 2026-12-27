@@ -1363,3 +1363,35 @@ Retiring only the old plain records preserves the holdings. Lean
 checked these proofs. Omitting the change of type in a separate copy
 broke the proof of coerce_full. The std permission operations and
 container methods still have to be connected to these results.
+
+### Generic laws and full cell permissions
+
+The two directions of a match, the layout equations and the two
+element laws travel together in `coerces`. A pair with the same parts
+is a unique image in either direction. The witnesses remain private,
+keyed by the exact types. All six named laws are checked logic
+functions. The client in coerce/laws uses the laws without seeing a
+field. The bound for each index is explicit on both lists in
+`parts_each`, whose conclusion already equates their lengths.
+
+The machine steps for changing records have no run-time data. Both
+Core checkers require erased by-value permissions, including the
+carve for a recast. The Rust test rejects a borrowed input, a missing
+carve, a call that is not erased, and data in either direction. Lean
+also rejects interchanging the signatures or dropping erasure.
+`heap::coerce_cells` casts the pointer separately and transfers the
+full permission. A trusted declaration that returned Grants in Heap
+would violate env.birth because it contains a sealed Corp claim. The
+operation on records is a memory primitive, like taking and storing,
+and the restriction on trusted declarations is unchanged.
+coerce/cells-prefix checks a conversion beside the untouched suffix.
+
+The run at 3b056a94 passed 1938 of 1942 Rust tests. The four failures
+now pass locally. The pointer test asks for the block address, Exists
+comes from the prelude, and the recorded diagnostics use the same
+mode as their Cargo test. An earlier local helper collected locals in
+that test and recorded three extra P0225s. No decided program or
+expectation changed in those fixes. Workspace Clippy passed with
+warnings denied. Before the new permission operations, the kernel
+suite passed 1218 programs and diff-run compared 480 programs in 3522
+backend runs with no disagreements (67 skipped, 30 policies refused).

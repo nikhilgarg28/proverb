@@ -231,10 +231,11 @@ pub logic fn part(b: List<Snap<u8>>, i: Nat, n: Nat) -> List<Snap<u8>> {
     logical::drop_list(i, logical::take_list(i + n, b))
 }
 
-// Opaque relations of coerce.match. Their argument includes the exact
-// type even when two types have the same model and memory layout.
+// The private relations carry the exact types, even for identical
+// snapshot types. The public relations package the laws that a match
+// supplies, so each projection can be checked in ordinary logic.
 #[attr(Lang { item: "parts.coerces" })]
-pub logic fn coerces<A: ?Discard, B: ?Discard>() -> Prop;
+logic fn matched<A: ?Discard, B: ?Discard>() -> Prop;
 
 #[attr(Lang { item: "parts.takes" })]
 pub logic fn takes<A: ?Discard, B: ?Discard>(a: Snap<A>) -> Prop;
@@ -243,7 +244,132 @@ pub logic fn takes<A: ?Discard, B: ?Discard>(a: Snap<A>) -> Prop;
 pub logic fn returns<A: ?Discard, B: ?Discard>() -> Prop;
 
 #[attr(Lang { item: "parts.same" })]
-pub logic fn same_parts<A: ?Discard, B: ?Discard>(a: Snap<A>, b: Snap<B>) -> Prop;
+logic fn related<A: ?Discard, B: ?Discard>(a: Snap<A>, b: Snap<B>) -> Prop;
+
+logic fn image<A: ?Discard, B: ?Discard>(a: Snap<A>, b: Snap<B>) -> Prop {
+    related<A, B>(a, b) && (forall |c: Snap<B>| related<A, B>(a, c) ==> b === c)
+}
+
+pub logic fn same_parts<A: ?Discard, B: ?Discard>(a: Snap<A>, b: Snap<B>) -> Prop {
+    image<A, B>(a, b) && image<B, A>(b, a)
+}
+
+pub logic fn parts_back<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    b: Snap<B>,
+    h: @(same_parts<A, B>(a, b)),
+) -> @(same_parts<B, A>(b, a)) {
+    prove!(_) by |g: Goal| g.search(names!(same_parts))
+}
+
+pub logic fn parts_one<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    b: Snap<B>,
+    c: Snap<B>,
+    p: @(same_parts<A, B>(a, b)),
+    q: @(same_parts<A, B>(a, c)),
+) -> @(b === c) {
+    let one: @(forall |x: Snap<B>| related<A, B>(a, x) ==> b === x) = prove!(_)
+        by |g: Goal| g.search(names!(same_parts, image));
+    let next: @(related<A, B>(a, c)) = prove!(_) by |g: Goal| g.search(names!(same_parts, image));
+    one(c)(next)
+}
+
+logic fn each<A: ?Discard, B: ?Discard>() -> Prop {
+    (
+        forall |a: Snap<[A]>|
+            takes<[A], [B]>(a)
+                <==> forall |i: Nat|
+                    forall |ha: @(i < len(snapshots(a)))| takes<A, B>(get(snapshots(a), i) # (ha))
+    )
+        && (
+            forall |a: Snap<[A]>|
+                forall |b: Snap<[B]>|
+                    same_parts<[A], [B]>(a, b)
+                        <==> (
+                            len(snapshots(a)) === len(snapshots(b))
+                                && (
+                                    forall |i: Nat|
+                                        forall |ha: @(i < len(snapshots(a)))|
+                                            forall |hb: @(i < len(snapshots(b)))|
+                                                same_parts<A, B>(
+                                                    get(snapshots(a), i) # (ha),
+                                                    get(snapshots(b), i) # (hb),
+                                                )
+                                )
+                        )
+        )
+}
+
+pub logic fn coerces<A: ?Discard, B: ?Discard>() -> Prop {
+    matched<A, B>() && matched<B, A>()
+        && (layout_size<A>() === layout_size<B>() && layout_align<A>() === layout_align<B>())
+        && each<A, B>()
+        && each<B, A>()
+}
+
+pub logic fn coerces_layout<A: ?Discard, B: ?Discard>(h: @(coerces<A, B>())) -> @(
+    layout_size<A>() === layout_size<B>() && layout_align<A>() === layout_align<B>()
+) {
+    prove!(_) by |g: Goal| g.search(names!(coerces))
+}
+
+pub logic fn coerces_back<A: ?Discard, B: ?Discard>(h: @(coerces<A, B>())) -> @(coerces<B, A>()) {
+    prove!(_) by |g: Goal| g.search(names!(coerces))
+}
+
+pub logic fn takes_each<A: ?Discard, B: ?Discard>(a: Snap<[A]>, h: @(coerces<A, B>())) -> @(
+    takes<[A], [B]>(a)
+        <==> forall |i: Nat|
+            forall |ha: @(i < len(snapshots(a)))| takes<A, B>(get(snapshots(a), i) # (ha))
+) {
+    let rule: @(
+        forall |x: Snap<[A]>|
+            takes<[A], [B]>(x)
+                <==> forall |i: Nat|
+                    forall |ha: @(i < len(snapshots(x)))| takes<A, B>(get(snapshots(x), i) # (ha))
+    ) = prove!(_) by |g: Goal| g.search(names!(coerces, each));
+    rule(a)
+}
+
+pub logic fn parts_each<A: ?Discard, B: ?Discard>(
+    a: Snap<[A]>,
+    b: Snap<[B]>,
+    h: @(coerces<A, B>()),
+) -> @(
+    same_parts<[A], [B]>(a, b)
+        <==> (
+            len(snapshots(a)) === len(snapshots(b))
+                && (
+                    forall |i: Nat|
+                        forall |ha: @(i < len(snapshots(a)))|
+                            forall |hb: @(i < len(snapshots(b)))|
+                                same_parts<A, B>(
+                                    get(snapshots(a), i) # (ha),
+                                    get(snapshots(b), i) # (hb),
+                                )
+                )
+        )
+) {
+    let rule: @(
+        forall |x: Snap<[A]>|
+            forall |y: Snap<[B]>|
+                same_parts<[A], [B]>(x, y)
+                    <==> (
+                        len(snapshots(x)) === len(snapshots(y))
+                            && (
+                                forall |i: Nat|
+                                    forall |ha: @(i < len(snapshots(x)))|
+                                        forall |hb: @(i < len(snapshots(y)))|
+                                            same_parts<A, B>(
+                                                get(snapshots(x), i) # (ha),
+                                                get(snapshots(y), i) # (hb),
+                                            )
+                            )
+                    )
+    ) = prove!(_) by |g: Goal| g.search(names!(coerces, each));
+    rule(a)(b)
+}
 
 pub trait Coerce {
     fn coerce<B: ?Discard>(self) -> (b: B)

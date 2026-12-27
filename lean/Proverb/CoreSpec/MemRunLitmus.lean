@@ -52,6 +52,12 @@ def memSig (op : MemOp) : Sg :=
       params := [("x", if op == .view || op == .coerceRef then .shr else .mut, T)]
       ret := .places [(op == .viewMut || op == .coerceMut, .param "U")]
       intrinsic := some (.mem op) }
+  | .coerceCells | .recast =>
+    let carve := op == .recast
+    { typeParams := [{ name := "T" }, { name := "U" }], erased := true
+      params := ("g", .val, permission) :: (if carve then [("rest", .val, permission)] else [])
+      ret := .owned (if carve then .tuple [permission, permission] else permission)
+      intrinsic := some (.mem op) }
   | .coerce | .transmute =>
     { typeParams := [{ name := "T" }, { name := "U" }]
       params := [("x", if op == .coerce then .val else .shr, T)], ret := .owned (.param "U")
@@ -75,6 +81,14 @@ def memSig (op : MemOp) : Sg :=
       intrinsic := some (.mem .viaMut) }
   | .sliceBound => one [("s", .shr, .slice T)] (.owned unit)
   | .sizeOf | .alignOf | .viewStride => one [] (.owned usize)
+
+-- The casts move only permissions. Neither an ordinary call nor a
+-- recast without the carve has the signature of this operation.
+example : memOpOk .coerceCells (memSig .coerceCells) (fun t => t matches .named "Permission" ..) = true := by decide
+example : memOpOk .recast (memSig .recast) (fun t => t matches .named "Permission" ..) = true := by decide
+example : memOpOk .recast (memSig .coerceCells) (fun t => t matches .named "Permission" ..) = false := by decide
+example : memOpOk .coerceCells { memSig .coerceCells with erased := false }
+    (fun t => t matches .named "Permission" ..) = false := by decide
 
 def memFns : List (String × Sg) :=
   [("load", memSig .load), ("take", memSig .take), ("store", memSig .store), ("copy", memSig .copy),

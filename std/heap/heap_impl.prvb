@@ -14024,3 +14024,62 @@ logic fn portion_extent<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Si
         },
     )
 }
+
+logic fn slot_takes<T: ?Discard, U: ?Discard>(s: Snap<Slot<T>>) -> Prop {
+    match s {
+        Slot::Init(x) => takes_parts<T, U>(x),
+        Slot::Uninit => true,
+    }
+}
+
+logic fn slot_same<T: ?Discard, U: ?Discard>(s: Snap<Slot<T>>, r: Snap<Slot<U>>) -> Prop {
+    match s {
+        Slot::Init(x) => match r {
+            Slot::Init(y) => same_parts<T, U>(x, y),
+            Slot::Uninit => false,
+        },
+        Slot::Uninit => matches!(r, Slot::Uninit),
+    }
+}
+
+fn coerce_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, g: Grants<T, a, n, FULL>) -> (
+    q: Ptr<U>,
+    g2: Grants<U, a, n, FULL>,
+)
+    needs(
+        @(coerces<T, U>()),
+        @(p.loc() === a),
+        @(forall |i: Nat| i < len(g.slots()) ==> slot_takes<T, U>(get(g.slots(), i))),
+    )
+    gives(
+        @(q.loc() === a),
+        @(len(g2.slots()) === len(g.slots())),
+        @(
+            forall |i: Nat|
+                i < len(g2.slots()) ==> slot_same<T, U>(get(g.slots(), i), get(g2.slots(), i))
+        ),
+    )
+{
+    let q: Ptr<U> = p.cast();
+    let g2 = change_cells<T, U, a, n>(g);
+    (q, g2)
+}
+
+// Machine.OwnedCast.coerce_full changes the exact type in each full
+// record while preserving its parts, including the erased holdings.
+#[attr(Erase)]
+#[attr(Lang { item: "mem.coerce_cells" })]
+fn change_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>) -> (
+    g2: Grants<U, a, n, FULL>,
+)
+    needs(
+        @(coerces<T, U>()),
+        @(forall |i: Nat| i < len(g.slots()) ==> slot_takes<T, U>(get(g.slots(), i))),
+    )
+    gives(
+        @(len(g2.slots()) === len(g.slots())),
+        @(
+            forall |i: Nat|
+                i < len(g2.slots()) ==> slot_same<T, U>(get(g.slots(), i), get(g2.slots(), i))
+        ),
+    );

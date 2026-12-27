@@ -1073,6 +1073,8 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::WriteBytes => "write_bytes",
             MemOp::Offset => "offset",
             MemOp::PtrAddress => "ptr_address",
+            MemOp::CoerceCells => "coerce_cells",
+            MemOp::Recast => "recast",
             MemOp::PtrCast => "ptr_cast",
             MemOp::View => "view",
             MemOp::ViewMut => "view_mut",

@@ -1,0 +1,36 @@
+//~ question: Can I change the type of the first cells without giving up the rest?
+//~ spec: coerce.inner, heap.grants
+//~ rfc: 0111
+
+use foundation::logical::{Nat, get, len, take};
+use foundation::mem::{FULL, Loc, coerces};
+use std::heap::{Grants, coerce_cells, slot_takes, split_at};
+
+fn prefix<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
+    p: Ptr<T>,
+    g: Grants<T, a, n, FULL>,
+    k: Nat,
+) -> (b: Loc, m: Nat, q: Ptr<U>, front: Grants<U, a, k, FULL>, back: Grants<T, b, m, FULL>)
+    needs(
+        @(p.loc() === a),
+        @(coerces<T, U>()),
+        @(k <= n),
+        ok: @(
+            forall |i: Nat|
+                i < len(take(g.slots(), k)) ==> slot_takes<T, U>(get(take(g.slots(), k), i))
+        ),
+    )
+    gives(@(q.loc() === a), @(m + k === n))
+{
+    let old = Grants::slots(snap!(g));
+    let (b, m, l, r) = split_at(g, k);
+    let eq: @(l.slots() === take(old, k)) = _;
+    let rel: @(forall |i: Nat| i < len(l.slots()) ==> slot_takes<T, U>(get(l.slots(), i))) = prove!(
+        _
+    )
+        by |g: std::proof::Goal| g.substitute().check();
+    let (q, front) = coerce_cells<T, U, a, k>(p, l) # (_, _, rel);
+    (b, m, q, front, r)
+}
+
+fn main() {}

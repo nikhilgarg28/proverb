@@ -32,6 +32,9 @@ use foundation::logical::{
     take_skip,
 };
 use foundation::mem::{
+    coerces,
+    same_parts,
+    takes as takes_parts,
     FULL,
     HALF,
     is_full,
@@ -1076,3 +1079,27 @@ pub fn whole<T: ?Discard, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) ->
 )
     needs(same: @(l.slot() === r.slot()))
     gives(@(g.slot() === l.slot()));
+
+// RFC 0111. Empty cells impose no condition and stay empty.
+pub logic fn slot_takes<T: ?Discard, U: ?Discard>(s: Snap<Slot<T>>) -> Prop;
+
+pub logic fn slot_same<T: ?Discard, U: ?Discard>(s: Snap<Slot<T>>, r: Snap<Slot<U>>) -> Prop;
+
+// The entire permission changes hands. No cell is read or copied.
+pub fn coerce_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
+    p: Ptr<T>,
+    g: Grants<T, a, n, FULL>,
+) -> (q: Ptr<U>, g2: Grants<U, a, n, FULL>)
+    needs(
+        @(coerces<T, U>()),
+        @(p.loc() === a),
+        @(forall |i: Nat| i < len(g.slots()) ==> slot_takes<T, U>(get(g.slots(), i))),
+    )
+    gives(
+        @(q.loc() === a),
+        @(len(g2.slots()) === len(g.slots())),
+        @(
+            forall |i: Nat|
+                i < len(g2.slots()) ==> slot_same<T, U>(get(g.slots(), i), get(g2.slots(), i))
+        ),
+    );
