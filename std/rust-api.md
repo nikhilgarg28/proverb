@@ -92,7 +92,7 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 | [Box](boxed.prvb) | Explicit allocation, extraction, reuse and equal-layout mapping | Mapping across incompatible layouts needs a fallible allocation path. Pinning requires a movement guarantee. |
 | mem, alloc, heap and arena | Layout by type or borrowed value, replace, take, swap, representation conversions and typed grants | Raw reconstruction requires provenance, initialization and allocator evidence. |
 | ffi and any | Target-specific C aliases and existential trait values | C strings need termination and lifetime proofs. Rust-style runtime type identification and downcasting need a type identity design. |
-| [borrow](borrow.prvb) | Borrow, BorrowMut, ToOwned, Cow and checked key compatibility | Blanket implementations, slice and container views |
+| [borrow](borrow.prvb) | Borrow, BorrowMut, ToOwned, Cow and checked key compatibility | Blanket implementations, mutable array-to-slice borrowing and container views |
 | [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Automatic reverse implementations for user types |
 | [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
 | fmt and text | Reserved names | The modules still need implementations. See the priorities below. |
@@ -126,15 +126,22 @@ and `Q: Hash` do not supply the trace proof.
 The [lookup example](../compiler/crates/testkit/tests/source-runs/borrow.prvb)
 compares keys by ID and borrows their ID field. Borrowing an ignored field can
 split equal keys. A constant view can collapse distinct keys. The compiler
-checks the law bodies when admitting each implementation. Directly calling
-the proof members through generic bounds still has
-[compiler limitations](../issues/borrowing-law-evidence.md).
+checks the law bodies when admitting each implementation. The example
+also forwards each law through its declared bound. For instance, a
+generic hash lookup can call
+`<K as BorrowHash<Q>>::preserves_trace(x)` to transport the trace from
+the stored key to its view.
 
 All twelve integer types and bool have identity views, all three compatibility
 proofs and `ToOwned`. A singleton tuple borrows its element, including
 through a mutable reference. For `(T,)`, equality and ordering compare
 the sole field and hashing emits exactly its trace, with no tuple tag.
-General blanket implementations are unavailable.
+Characters have identity views, equality and ordering proofs, and
+`ToOwned`. A slice borrows itself for reading or writing. Arrays of any
+length borrow as shared slices. For mutable array access, use
+`as_mut_slice` or `AsMut`. The current release rule does not give a proof
+that the final slice still has the array's length. General blanket
+implementations are unavailable.
 `ToOwned::to_owned` and `clone_into` both guarantee the original model when
 the owned result is borrowed again.
 

@@ -71,6 +71,39 @@ pub trait ToOwned: Model {
         gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self));
 }
 
+// A slice already has the requested view. An array projects the
+// same list of element models, including for an empty array.
+impl<T: ?Discard> Borrow<[T]> for [T] {
+    logic fn view(x: ModelOf<Self>) -> ModelOf<[T]> {
+        x
+    }
+
+    fn borrow(&self) -> (r: &[T]) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+}
+
+impl<T: ?Discard> BorrowMut<[T]> for [T] {
+    fn borrow_mut(&mut self) -> (r: &mut [T])
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl<T: ?Discard, const N: usize> Borrow<[T]> for [T; N] {
+    logic fn view(x: ModelOf<Self>) -> ModelOf<[T]> {
+        x
+    }
+
+    fn borrow(&self) -> (r: &[T]) gives(@(r === unfold!(Self::view(self)))) {
+        self.as_slice()
+    }
+}
+
 impl<T: ?Discard> Borrow<T> for (T,) {
     logic fn view(x: ModelOf<Self>) -> ModelOf<T> {
         x.0
@@ -208,6 +241,63 @@ impl BorrowOrd<bool> for bool {
         let y: @(Self::view(b) === b) = prove!(_) by |g: Goal| g.open(names!(Self::view)).check();
         let p = subst(x, |z: bool| <bool as TotalOrder>::le(z, Self::view(b)), h);
         subst(y, |z: bool| <bool as TotalOrder>::le(a, z), p)
+    }
+}
+
+impl Borrow<char> for char {
+    logic fn view(x: Nat) -> Nat {
+        x
+    }
+
+    fn borrow(&self) -> (r: &char) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+}
+
+impl BorrowMut<char> for char {
+    fn borrow_mut(&mut self) -> (r: &mut char)
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl BorrowEq<char> for char {
+    logic fn preserves(a: Nat, b: Nat, h: @(a == b)) -> @(Self::view(a) == Self::view(b)) {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: Nat, b: Nat, h: @(Self::view(a) == Self::view(b))) -> @(a == b) {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowOrd<char> for char {
+    logic fn preserves_le(a: Nat, b: Nat, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b)) {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: Nat, b: Nat, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b) {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl ToOwned for char {
+    type Owned = char;
+
+    fn to_owned(&self) -> (r: char) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+
+    fn clone_into(&self, target: &mut char)
+        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
+    {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        target = self;
     }
 }
 

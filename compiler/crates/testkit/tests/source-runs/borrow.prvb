@@ -1,8 +1,8 @@
 //~ exit 42
 use std::borrow::{Borrow, BorrowMut, BorrowEq, BorrowHash, BorrowOrd, ToOwned, borrowed};
-use std::logical::{ModelOf, Equiv, PartialEquiv};
+use std::logical::{ModelOf, Equiv, PartialEquiv, TotalOrder};
 use std::proof::Goal;
-use std::hash::{Hasher, DefaultHasher};
+use std::hash::{Hash, Hasher, DefaultHasher};
 use std::cmp::Ord;
 
 struct Key {
@@ -77,11 +77,59 @@ impl BorrowEq<u32> for Key {
     }
 }
 
+// Use the laws without naming independent model dictionaries.
+logic fn same_view<Q: Eq, K: BorrowEq<Q>>(a: ModelOf<K>, b: ModelOf<K>, h: @(a == b)) -> @(
+    K::view(a) == K::view(b)
+) {
+    <K as BorrowEq<Q>>::preserves(a, b, h)
+}
+
+logic fn same_key<Q: Eq, K: BorrowEq<Q>>(
+    a: ModelOf<K>,
+    b: ModelOf<K>,
+    h: @(K::view(a) == K::view(b)),
+) -> @(a == b) {
+    <K as BorrowEq<Q>>::reflects(a, b, h)
+}
+
+logic fn same_trace<Q: Hash, K: BorrowHash<Q>>(x: ModelOf<K>) -> @(
+    K::trace(x) === Q::trace(K::view(x))
+) {
+    <K as BorrowHash<Q>>::preserves_trace(x)
+}
+
+logic fn same_order<Q: Ord, K: BorrowOrd<Q>>(
+    a: ModelOf<K>,
+    b: ModelOf<K>,
+    h: @(<ModelOf<K> as TotalOrder>::le(a, b)),
+) -> @(<ModelOf<Q> as TotalOrder>::le(K::view(a), K::view(b))) {
+    <K as BorrowOrd<Q>>::preserves_le(a, b, h)
+}
+
+logic fn same_key_order<Q: Ord, K: BorrowOrd<Q>>(
+    a: ModelOf<K>,
+    b: ModelOf<K>,
+    h: @(<ModelOf<Q> as TotalOrder>::le(K::view(a), K::view(b))),
+) -> @(<ModelOf<K> as TotalOrder>::le(a, b)) {
+    <K as BorrowOrd<Q>>::reflects_le(a, b, h)
+}
+
+logic fn hash_again<A: Hash, B: BorrowHash<A>>(x: ModelOf<B>) -> @(
+    B::trace(x) === A::trace(B::view(x))
+) {
+    same_trace<A, B>(x)
+}
+
+logic fn hash_number(x: Nat) -> @(u32::trace(x) === u32::trace(u32::view(x))) {
+    hash_again<u32, u32>(x)
+}
+
 fn lookup<K: BorrowEq<u32>>(key: &K, query: &u32) -> bool {
     key.borrow() == query
 }
 
 fn hash_agrees<K: BorrowHash<u32>>(key: &K) -> bool {
+    let _law = <K as BorrowHash<u32>>::preserves_trace(model!(key));
     let mut stored = DefaultHasher::new();
     let mut query = DefaultHasher::new();
     key.hash(&mut stored);
