@@ -181,8 +181,13 @@ pub logic fn adjacent(a: Operand, b: Operand, n: Nat) -> Prop {
     }
 }
 
+// Each only in a build for its architecture (`asm.arch`). Where `usize` has
+// 4 bytes or the target is big-endian, this crate is given no `target_arch`.
+#[cfg(target_arch = "aarch64")]
 pub mod aarch64;
 
+#[cfg(target_arch = "riscv64")]
 pub mod riscv64;
 
+#[cfg(target_arch = "x86_64")]
 pub mod x86_64;

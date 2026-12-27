@@ -274,6 +274,8 @@ struct Missing<'w> {
     /// the proof of a later operand of the condition the use is in
     /// (`logic.facts.flow.named`)
     later: Option<Span>,
+    /// the first use is in asm code, which alone can use an instruction
+    asm: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1738,6 +1740,7 @@ impl<'w> R<'w> {
                         gone,
                         branch,
                         later,
+                        asm: self.asm_code.is_some(),
                     });
                 }
             }
@@ -1819,6 +1822,7 @@ impl<'w> R<'w> {
                     .flatten()
                     .map(|id| self.w.item(*id))
                     .filter(|item| item.module != self.f.module)
+                    .filter(|item| m.asm || !self.w.is_instruction(item))
             };
             let elsewhere = same_name().find(|item| self.w.visible(item, self.id));
             let hidden = same_name().find(|item| !self.w.visible(item, self.id));

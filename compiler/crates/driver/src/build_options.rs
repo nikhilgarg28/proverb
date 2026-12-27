@@ -243,15 +243,16 @@ impl Options {
                         .ok()
                         .and_then(proverb_target::PointerWidth::from_bits)
                         .ok_or("--pointer-width needs 32 or 64")?;
-                    result.target = proverb_target::Target::new(width, result.target.endian);
+                    result.target = proverb_target::Target::new(width, result.target.endian)
+                        .with_asm(result.target.asm());
                 }
                 "--endian" => {
                     result.target_given = true;
-                    result.target.endian = match value()? {
+                    result.target = result.target.with_endian(match value()? {
                         "little" => proverb_target::Endian::Little,
                         "big" => proverb_target::Endian::Big,
                         _ => return Err("--endian needs little or big".into()),
-                    };
+                    });
                 }
                 "--profile" => {
                     result.release = match value()? {

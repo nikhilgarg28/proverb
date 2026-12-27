@@ -260,8 +260,13 @@ fn file(dir: &Path, target: Target) -> PathBuf {
         let ScalarAlign { u64, u128, f64 } = target.scalar_align;
         align = format!("-a{u64}.{u128}.{f64}");
     }
+    // So is the architecture whose asm code the library has.
+    let mut asm = String::new();
+    if target.asm() != Target::new(target.pointer_width, target.endian).asm() {
+        asm = format!("-{}", target.asm().map_or("noasm", |arch| arch.name()));
+    }
     dir.join(format!(
-        "std-{}-{order}{c}{align}.core",
+        "std-{}-{order}{c}{align}{asm}.core",
         target.pointer_width.bits()
     ))
 }

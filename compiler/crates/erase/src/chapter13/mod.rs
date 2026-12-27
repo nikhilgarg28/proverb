@@ -162,10 +162,9 @@ impl<'p> Checked13<'p> {
             Some(32) => PointerWidth::W32,
             _ => PointerWidth::W64,
         };
-        Target {
-            scalar_align: self.program.scalar_align,
-            ..Target::new(width, Endian::Little)
-        }
+        let mut target = Target::new(width, Endian::Little);
+        target.scalar_align = self.program.scalar_align;
+        target
     }
 
     /// The store the program's terms are in.

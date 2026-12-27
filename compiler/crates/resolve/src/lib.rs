@@ -181,7 +181,7 @@ impl StdPrefix {
     }
 
     pub fn organized(target: proverb_target::Target, threads: usize) -> StdPrefix {
-        let foundation = organized_foundation();
+        let foundation = organized_foundation(target);
         let standard = organized_standard(target);
         let resolved = resolve_organized(
             vec![foundation.source, standard.source],
@@ -368,13 +368,21 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
     }
 }
 
-pub fn organized_foundation() -> organization::OrganizedCrate {
-    embedded_foundation().clone()
+pub fn organized_foundation(target: proverb_target::Target) -> organization::OrganizedCrate {
+    embedded_foundation(target).clone()
 }
 
-fn embedded_foundation() -> &'static organization::OrganizedCrate {
-    static CRATE: std::sync::OnceLock<organization::OrganizedCrate> = std::sync::OnceLock::new();
-    CRATE.get_or_init(|| {
+/// The crate is the same for every target but for the asm code that a build
+/// can have (`asm.arch`).
+fn embedded_foundation(target: proverb_target::Target) -> &'static organization::OrganizedCrate {
+    use proverb_target::AsmArch;
+    static VARIANTS: [std::sync::OnceLock<organization::OrganizedCrate>; AsmArch::ALL.len() + 1] =
+        [const { std::sync::OnceLock::new() }; AsmArch::ALL.len() + 1];
+    let index = AsmArch::ALL
+        .iter()
+        .position(|arch| target.asm() == Some(*arch))
+        .unwrap_or(AsmArch::ALL.len());
+    VARIANTS[index].get_or_init(|| {
         let files = proverb_std::FOUNDATION_FILES
             .iter()
             .map(|(path, text)| (path.to_string(), text.to_string()))
@@ -383,7 +391,7 @@ fn embedded_foundation() -> &'static organization::OrganizedCrate {
             "foundation",
             "foundation".into(),
             files,
-            &Default::default(),
+            &organization::foundation_configuration(target.asm()),
         )
         .expect("the compiler embeds a complete foundation module tree")
     })
@@ -470,8 +478,8 @@ pub fn standard() -> PackageSource {
     embedded_source(embedded_standard(proverb_target::Target::host()))
 }
 
-pub fn foundation() -> PackageSource {
-    embedded_source(embedded_foundation())
+pub fn foundation(target: proverb_target::Target) -> PackageSource {
+    embedded_source(embedded_foundation(target))
 }
 
 /// Packages, with the standard library after them unless one of them is
@@ -480,7 +488,7 @@ pub fn with_std(sources: Vec<PackageSource>) -> Vec<PackageSource> {
     // A caller may already have selected another target's standard sources.
     // Resolution supplies a missing library; it must not retarget one.
     if sources.iter().any(|s| s.standard) {
-        with_foundation(sources)
+        with_foundation(sources, proverb_target::Target::host())
     } else {
         with_std_for_target(sources, proverb_target::Target::host())
     }
@@ -488,9 +496,12 @@ pub fn with_std(sources: Vec<PackageSource>) -> Vec<PackageSource> {
 
 /// Packages with `foundation`, the crate below `std` (RFC 0082), added
 /// when missing and ordered first: `foundation`, then `std`, then the rest.
-fn with_foundation(mut sources: Vec<PackageSource>) -> Vec<PackageSource> {
+fn with_foundation(
+    mut sources: Vec<PackageSource>,
+    target: proverb_target::Target,
+) -> Vec<PackageSource> {
     if !sources.iter().any(|s| s.standard && s.name == "foundation") {
-        sources.insert(0, foundation());
+        sources.insert(0, foundation(target));
     }
     sources.sort_by_key(|s| (!s.standard, s.name != "foundation"));
     sources
@@ -506,7 +517,7 @@ pub fn with_std_for_target(
     if !sources.iter().any(|s| s.standard && s.name != "foundation") {
         sources.insert(0, embedded_source(embedded_standard(target)));
     }
-    with_foundation(sources)
+    with_foundation(sources, target)
 }
 
 /// Parse and resolve packages, with the standard library, on every thread

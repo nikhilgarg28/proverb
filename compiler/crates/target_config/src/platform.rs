@@ -2,7 +2,7 @@
 //! (`cfg.predicate`). They are rustc's own, from `targets.txt`, which
 //! `cargo xtask targets` makes.
 
-use crate::{CLong, CModel, Endian, PointerWidth, ScalarAlign, Target};
+use crate::{AsmArch, CLong, CModel, Endian, PointerWidth, ScalarAlign, Target};
 use std::sync::LazyLock;
 
 /// What each line of the table holds, in order: the triple, then the value
@@ -225,7 +225,13 @@ impl Platform {
                 long: if wide_long { CLong::I64 } else { CLong::I32 },
             },
             scalar_align: self.scalar_align(),
+            asm: None,
         }
+        .with_asm(
+            AsmArch::ALL
+                .into_iter()
+                .find(|arch| self.is("target_arch", arch.name())),
+        )
     }
 
     /// The alignment of the scalars that C does not always align to their

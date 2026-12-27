@@ -434,11 +434,12 @@ fn add_manifest_std(
             .map_err(|e| Failure::io(directory, e))?,
         None => proverb_resolve::organized_standard(options.target),
     };
-    prepend_libraries(standard, sources, parsed, organization);
+    prepend_libraries(options.target, standard, sources, parsed, organization);
     Ok(())
 }
 
 fn prepend_libraries(
+    target: proverb_target::Target,
     standard: proverb_resolve::organization::OrganizedCrate,
     sources: &mut Vec<proverb_resolve::PackageSource>,
     parsed: &mut Vec<proverb_syntax::Parsed>,
@@ -448,7 +449,7 @@ fn prepend_libraries(
     parsed.splice(0..0, standard.parsed);
     sources.insert(0, standard.source);
     // the crate below it, first of all (RFC 0082)
-    let foundation = proverb_resolve::organized_foundation();
+    let foundation = proverb_resolve::organized_foundation(target);
     organization.splice(0..0, foundation.modules.into_iter().map(Some));
     parsed.splice(0..0, foundation.parsed);
     sources.insert(0, foundation.source);
@@ -489,7 +490,13 @@ fn load_standard(
             files: Vec::new(),
         });
     }
-    prepend_libraries(library, &mut sources, &mut parsed, &mut modules);
+    prepend_libraries(
+        options.target,
+        library,
+        &mut sources,
+        &mut parsed,
+        &mut modules,
+    );
     let inputs = sources
         .iter()
         .filter(|p| p.name == "std")

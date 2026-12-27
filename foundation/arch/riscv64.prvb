@@ -6,7 +6,7 @@
 // instruction on 4 bytes ends in `w`: it reads the lower half of a register, and
 // writes its result with the sign of the result in the upper half.
 
-use foundation::arch::{Mem, Operand, num};
+use foundation::arch::{Mem, Operand};
 pub use foundation::arch::{
     adjacent,
     consecutive,

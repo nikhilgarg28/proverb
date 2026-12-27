@@ -1,4 +1,4 @@
-error[P0100]: no architecture is named `sparc64`; asm code can be written for x86_64 and aarch64
+error[P0100]: no architecture is named `sparc64`; asm code can be written for x86_64, aarch64 and riscv64
  --> app/main.prvb:4:9
   |
 4 |     asm sparc64 [rax = x] { mov(&mut rax, 1); rax.get() }

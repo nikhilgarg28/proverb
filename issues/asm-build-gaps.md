@@ -160,15 +160,15 @@ numbers and compares the result with the contract (`trusted.instructions`). Not 
 on the stack (`push`, `pop`), on a whole range of memory (`rep movs`), on memory at a bit offset, and
 signed `mul`. The parity flag's value and that of the overflow flag, except after `cmp`, are not stated.
 For each program the 250 new declarations cost about 7 ms in a check with a developer build of the
-compiler. Reading only the module of the architecture that is built for would keep vectors and the other
-architectures from adding to it.
+compiler. A build has only the module of its own architecture (`asm.arch`), so the other tables don't add
+to it. The prebuilt standard library is one file for each architecture.
 
 ### 2026-12-26, the instruction table for aarch64
-`foundation/arch/aarch64.template` gives 235 declarations. `cargo xtask diff-instructions` runs them in an
+`foundation/arch/aarch64.template` gives 308 declarations. `cargo xtask diff-instructions` runs them in an
 emulator, `qemu-aarch64`, which needs an ARM64 C library to link the program that it runs. Whole programs
 with asm code for aarch64 build with the C backend; the other two backends only make x86-64 code. Not
-declared yet: `ldp` and `stp`, loads and stores that also change the address, the bitwise constants whose
-pattern repeats, and all vectors. `x18` is left out, since platforms reserve it, and
+declared yet: loads and stores that also change the address, the bitwise constants whose pattern repeats,
+`rbit`, `rev16`, `rev32`, `ccmp`, and all vectors. `x18` is left out, since platforms reserve it, and
 `x29` is refused as `rbp` is: Clang 18 crashes on a block that has it, at `-O0`.
 
 ### 2026-12-26, riscv64
@@ -178,3 +178,10 @@ has all three bit extensions, so it doesn't notice a missing `Has`. Not declared
 tables, `mulh` and the signed divisions, and what the RFC leaves out. `s0` is refused, as `rbp` and `x29`
 are: Clang 18 loses what a block at `-O0` keeps in it. A jump whose label is out of its reach is an
 invalid program for the backends (`verify.rs`), so the message names no place in the source.
+
+### 2026-12-27, two values at once on aarch64
+`ldp`, `stp` and `ldpsw` ask with `adjacent` that their second operand follows the first. The text has the
+address of the first alone, so it is checked against the shorter reach of a pair, and the second against
+one step more (`neighbours`). `swap` of two elements by `ldp` and `stp` runs, but a contract that says
+that the elements are swapped is not proved, for two stores one after the other and for ordinary
+assignments of elements too.

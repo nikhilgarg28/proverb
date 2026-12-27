@@ -9,5 +9,6 @@ build = "build.rs"
 proverb-target = { path = "../target_config" }
 
 [build-dependencies]
+proverb-target = { path = "../target_config" }
 proverb-syntax = { path = "../syntax" }
 serde = { version = "1", features = ["derive"] }

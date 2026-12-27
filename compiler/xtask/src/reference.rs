@@ -300,10 +300,8 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     let standard_for = |bits| {
         proverb_resolve::with_std_for_target(
             vec![],
-            proverb_target::Target {
-                pointer_width: proverb_target::PointerWidth::from_bits(bits).unwrap(),
-                ..proverb_target::Target::host()
-            },
+            proverb_target::Target::host()
+                .with_pointer_width(proverb_target::PointerWidth::from_bits(bits).unwrap()),
         )
         .pop()
         .unwrap()
@@ -322,8 +320,9 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     };
     let std = library_json(&standard);
     let std32 = library_json(&standard32);
-    // the crate below it (RFC 0082), the same for every target
-    let shipped_foundation = proverb_resolve::foundation();
+    // the crate below it (RFC 0082). A target of another shape has no asm code,
+    // and its cases bring their own.
+    let shipped_foundation = proverb_resolve::foundation(proverb_target::Target::host());
     let foundation = library_json(&shipped_foundation);
     let cases: Vec<Value> = cases
         .iter()
@@ -388,10 +387,8 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
             Some(i) => answer_of(&resolved[i], true),
             None => {
                 let bits = cases_in.first().map_or(64, |c| c.pointer_bits);
-                let target = proverb_target::Target {
-                    pointer_width: proverb_target::PointerWidth::from_bits(bits).unwrap(),
-                    ..proverb_target::Target::host()
-                };
+                let target = proverb_target::Target::host()
+                    .with_pointer_width(proverb_target::PointerWidth::from_bits(bits).unwrap());
                 let alone = proverb_resolve::with_std_for_target(Vec::new(), target);
                 answer_of(&proverb_resolve::resolve(alone), true)
             }
@@ -605,10 +602,8 @@ fn mode_text(m: Mode) -> &'static str {
 /// of each local; and the errors.
 fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
     let w = &r.world;
-    let target = proverb_target::Target {
-        pointer_width: proverb_target::PointerWidth::from_bits(pointer_bits).unwrap(),
-        ..proverb_target::Target::host()
-    };
+    let target = proverb_target::Target::host()
+        .with_pointer_width(proverb_target::PointerWidth::from_bits(pointer_bits).unwrap());
     // the library's own bodies are compared in the case of it alone
     let checked = if alone {
         proverb_types::check_for_target(r, 1, true, target)
@@ -887,10 +882,8 @@ fn compare_target(
         if stage == Stage::Types {
             // Include the selected std sources in the serialized input too,
             // of these programs alone: each gets its own copy.
-            let target = proverb_target::Target {
-                pointer_width: proverb_target::PointerWidth::from_bits(pointer_bits).unwrap(),
-                ..proverb_target::Target::host()
-            };
+            let target = proverb_target::Target::host()
+                .with_pointer_width(proverb_target::PointerWidth::from_bits(pointer_bits).unwrap());
             for c in &mut cases {
                 let packages = std::mem::take(&mut c.packages);
                 c.packages = proverb_resolve::with_std_for_target(packages, target);

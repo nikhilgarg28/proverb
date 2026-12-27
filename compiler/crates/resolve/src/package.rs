@@ -906,6 +906,14 @@ impl World {
             && module.path.get(1).is_some_and(|name| name == "arch")
     }
 
+    /// Whether a declaration is an instruction (`asm.instr`).
+    pub fn is_instruction(&self, item: &Item) -> bool {
+        item.kind == ItemKind::Fn && self.in_arch(item.module) && {
+            let file = self.file(item.file);
+            instruction_attr(file.parsed.tree.node(item.node), &file.text).is_some()
+        }
+    }
+
     /// The module `foundation::<name>`, if the crate below `std` is loaded
     /// and has it.
     pub fn foundation_module(&self, name: &str) -> Option<ModuleId> {
