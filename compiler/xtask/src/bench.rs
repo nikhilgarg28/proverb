@@ -1003,11 +1003,16 @@ fn instructions(exe: &Path, file: &Path, which: &str) -> Option<u64> {
     if !out.status.success() {
         return None;
     }
-    let per = serde_json::from_slice::<Value>(&out.stdout)
-        .ok()
-        .and_then(|m| m["per"].as_u64())
-        .unwrap_or(1);
-    String::from_utf8_lossy(&out.stderr)
+    measured_instructions(which, &out.stdout, &out.stderr)
+}
+
+fn measured_instructions(which: &str, stdout: &[u8], stderr: &[u8]) -> Option<u64> {
+    let measurement = serde_json::from_slice::<Value>(stdout).ok()?;
+    if which == "chapter13" && measurement["accepted"] != true {
+        return None;
+    }
+    let per = measurement["per"].as_u64().unwrap_or(1);
+    String::from_utf8_lossy(stderr)
         .lines()
         .find_map(|l| l.split("Collected :").nth(1))
         .and_then(|n| n.trim().parse::<u64>().ok())
@@ -1296,10 +1301,34 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     let base_exe = target.join("release/xtask");
     // what the base cannot measure, because it has no such stage, is not compared
     let std_there = built.then(|| count_std(&base_exe));
-    let mut there: Vec<Option<u64>> = files
-        .iter()
-        .map(|(_, f, which)| built.then(|| instructions(&base_exe, f, which)).flatten())
-        .collect();
+    let mut there = Vec::new();
+    let mut missing_core = false;
+    for (name, file, which) in &files {
+        let mut count = built
+            .then(|| instructions(&base_exe, file, which))
+            .flatten();
+        if *which == "chapter13" && count.is_none() {
+            // A changed prelude can make the base reject a generated
+            // program in its first function (e.g. List's new level).
+            // Ask that revision to elaborate the same workload in its
+            // own format. Never time a failed check as a baseline.
+            eprintln!("regenerating {name} with the base compiler");
+            let generated = tree
+                .join("compiler/target/bench")
+                .join(format!("{name}.json"));
+            if built
+                && Command::new(&base_exe)
+                    .args(["bench-run", "--only", name])
+                    .current_dir(&tree)
+                    .output()
+                    .is_ok_and(|out| out.status.success())
+            {
+                count = instructions(&base_exe, &generated, which);
+            }
+            missing_core |= count.is_none();
+        }
+        there.push(count);
+    }
     sh(root, "git", &["worktree", "remove", "--force", &tree_str]);
     let Some(count) = std_here.join().expect("counting does not panic") else {
         eprintln!("error: checking the standard library could not be counted");
@@ -1308,13 +1337,10 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     files.push(std_row);
     here.push(count);
     there.push(std_there.and_then(|t| t.join().expect("counting does not panic")));
-    if there.iter().all(Option::is_none) {
-        // a base from before the bench existed, or one that reads another
-        // serialized form: there is nothing to compare with
-        println!("bench-gate: {base} cannot be measured on these programs; nothing compared");
-        return true;
+    if missing_core {
+        eprintln!("error: the base could not check a complete Core workload");
+        return false;
     }
-
     let mut ok = true;
     println!(
         "{:<8} {:>14} {:>14} {:>8}",
@@ -1342,6 +1368,13 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rejected_core_program_is_not_a_measurement() {
+        let count = |out| measured_instructions("chapter13", out, b"Collected : 1234");
+        assert_eq!(count(br#"{"accepted":false}"#), None);
+        assert_eq!(count(br#"{"accepted":true}"#), Some(1234));
+    }
 
     #[test]
     fn mixed_benchmark_reads_every_generated_module() {
