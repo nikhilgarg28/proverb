@@ -273,7 +273,9 @@ jobs:
         run: |
           (cd lean && lake build source-run)
           (cd compiler && cargo xtask lean-compare source)
-          python3 .github/scripts/lean_coverage.py --runs --out compiler/target/lean-compare/rules-coverage.json
+          python3 .github/scripts/lean_coverage.py --runs \
+            --out compiler/target/lean-compare/rules-coverage.json \
+            --declarations compiler/target/lean-compare/declarations-coverage.json
       - name: Keep the rule index and stage observations
         if: always() && steps.validation.outcome == 'success'
         uses: actions/upload-artifact@v4

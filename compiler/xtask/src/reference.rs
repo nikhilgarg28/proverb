@@ -182,6 +182,41 @@ fn corpus(root: &Path) -> Vec<Case> {
     cases
 }
 
+/// Only the loader's logical path and spec/implementation pairing. The
+/// independent source pipeline builds all syntax and names itself.
+pub(crate) fn module_path(
+    p: &PackageSource,
+    index: usize,
+    physical: &str,
+) -> (String, Option<&'static str>) {
+    // The reference wire format keys files by logical module and
+    // basename, including paired spec and implementation blocks.
+    use proverb_resolve::package::Layout;
+    let module = match &p.layout {
+        Layout::Embedded(input) => Some(&input.modules[index].logical_path),
+        Layout::Fixture(paths) => paths.get(physical),
+        Layout::Root => None,
+    };
+    let base = physical.rsplit('/').next().unwrap();
+    let path = module
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .chain(std::iter::once(base))
+        .collect::<Vec<_>>()
+        .join("/");
+    // Share the loader's source blocks. Name lookup and pairing
+    // are performed independently by the reference.
+    let block = match &p.layout {
+        Layout::Embedded(input) => input.modules[index].block.as_ref().map(|b| match b.kind {
+            proverb_resolve::organization::BlockKind::Spec => "spec",
+            proverb_resolve::organization::BlockKind::Implementation => "impl",
+        }),
+        _ => None,
+    };
+    (path, block)
+}
+
 /// A package, its files with their trees, as the reference reads them.
 fn package_json(
     p: &PackageSource,
@@ -193,22 +228,7 @@ fn package_json(
         .iter()
         .enumerate()
         .map(|(index, (physical, text))| {
-            // The reference wire format keys files by logical module and
-            // basename, including paired spec and implementation blocks.
-            use proverb_resolve::package::Layout;
-            let module = match &p.layout {
-                Layout::Embedded(input) => Some(&input.modules[index].logical_path),
-                Layout::Fixture(paths) => paths.get(physical),
-                Layout::Root => None,
-            };
-            let base = physical.rsplit('/').next().unwrap();
-            let path = module
-                .into_iter()
-                .flatten()
-                .map(String::as_str)
-                .chain(std::iter::once(base))
-                .collect::<Vec<_>>()
-                .join("/");
+            let (path, block) = module_path(p, index, physical);
             // A token index only has meaning in the tree that assigned it.
             // Share syntax after selection and expansion, never the answers
             // of the stage under comparison.
@@ -245,17 +265,6 @@ fn package_json(
                 let span = n.span();
                 elems.extend([k as u32, span.start, span.end, n.end_index()]);
             }
-            // Share the loader's source blocks. Name lookup and pairing
-            // are performed independently by the reference.
-            let block = match &p.layout {
-                Layout::Embedded(input) => {
-                    input.modules[index].block.as_ref().map(|b| match b.kind {
-                        proverb_resolve::organization::BlockKind::Spec => "spec",
-                        proverb_resolve::organization::BlockKind::Implementation => "impl",
-                    })
-                }
-                _ => None,
-            };
             json!({ "path": path, "text": text, "elems": elems, "block": block })
         })
         .collect();

@@ -56,14 +56,33 @@ class Coverage(unittest.TestCase):
     def test_ungrounded_definition_and_unknown_citation(self):
         body = 'private partial def decide (x : Nat) := x'
         def check(text):
-            return audit.links(text, {'decide'}, {'a.b'}, 'A.lean')
+            index = {'a.b': {}}
+            audit.link_file('A.lean', text, '', index)
+            return index['a.b'].get('definitions')
 
         with self.assertRaisesRegex(ValueError, 'add -- spec'):
             check(body)
         with self.assertRaisesRegex(ValueError, 'unknown spec'):
             check('-- spec: a.c\n' + body)
-        self.assertEqual(check('-- spec: a.b\n' + body)['a.b'], ['A.lean#decide'])
+        self.assertEqual(check('-- spec: a.b\n' + body), ['A.lean#decide'])
         self.assertFalse(check('-- plumbing: encode a result\n' + body))
+
+    def test_reverse_index_keeps_untagged_definitions_and_disambiguates_lines(self):
+        old = 'def f := 1'
+        new = old + '\n-- plumbing: read bytes\n@[inline] private def f := 2'
+        self.assertEqual(audit.link_file('A.lean', new, old, {}), [
+            {'line': 1, 'kind': 'def', 'name': 'f'},
+            {'line': 3, 'kind': 'def', 'name': 'f', 'plumbing': 'read bytes'}])
+        with self.assertRaisesRegex(ValueError, 'add -- spec'):
+            audit.link_file('A.lean', old + '\n' + old, old, {})
+
+    def test_validity_links_are_checked_without_promoting_an_entire_rule(self):
+        index = {'a.b': {}}
+        text = '-- spec: a.b\ninductive Valid : Prop\n-- spec: a.b\ntheorem valid_iff : True'
+        audit.link_file('A.lean', text, '', index)
+        self.assertEqual(index['a.b'], {'judgments': ['A.lean#Valid'], 'theorems': ['A.lean#valid_iff']})
+        with self.assertRaisesRegex(ValueError, 'unknown spec link'):
+            audit.link_file('A.lean', text, '', {})
 
     def test_orphan_step_and_missing_litmus(self):
         self.put('spec/basic.md', 'r[a.b]\nA.')

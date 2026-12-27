@@ -37,6 +37,7 @@ def mark (step : String) : M Unit :=
 -- spec: types.primitive
 def scalar (t : String) : M Ty := do
   if t == "bool" then return .bool
+  if t == "()" then return .tuple []
   unless ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"].contains t do
     throw s!"unsupported type {t}"
   return .int (t.drop 1).toString.toNat! (t.startsWith "i") false
@@ -57,7 +58,7 @@ def ref (p : Input) (n : Nat) : M Types.RDef := do
   return d
 
 -- Keep the continuation explicit. A call's arguments execute left to right,
--- once, and a branch gets its own continuation only in tail position.
+-- once, and only the selected branch executes its continuation.
 structure Expr where
   value : Value
   before : Body → Body := id
@@ -71,17 +72,45 @@ def call (n : Nat) (t : Ty) (callee : String) (args : Array Expr) : Expr :=
   { value := .copy (.loc tmp)
     before := fun k => args.foldr (fun a b => a.before b) (.var tmp t (.assign (.loc tmp) r k)) }
 
+/-- The source judgment for two already evaluated integers. A constructor
+specifies the mathematical relation, without mentioning an IR operation. -/
+-- spec: ops.precedence core.check.prim
+inductive IntegerComparison (a b : Int) : String → Bool → Prop where
+  | lt : IntegerComparison a b "<" (decide (a < b))
+  | le : IntegerComparison a b "<=" (decide (a ≤ b))
+  | gt : IntegerComparison a b ">" (decide (b < a))
+  | ge : IntegerComparison a b ">=" (decide (b ≤ a))
+  | eq : IntegerComparison a b "==" (decide (a = b))
+  | ne : IntegerComparison a b "!=" (decide (a ≠ b))
+
+-- spec: ops.precedence core.check.prim
+def comparisonOp : String → Option CmpOp
+  | "<" => some .lt
+  | "<=" => some .le
+  | ">" => some .gt
+  | ">=" => some .ge
+  | "==" => some .eq
+  | "!=" => some .ne
+  | _ => none
+
+/-- For every spelling and pair of integers the chosen Core primitive
+produces precisely the permitted result. This covers the operator choice,
+not parsing, operand evaluation, or execution of the enclosing statement. -/
+-- spec: ops.precedence core.check.prim
+theorem comparison_valid (token : String) (a b : Int) (result : Bool) :
+    (∃ op, comparisonOp token = some op ∧ Prim.cmp op a b = result) ↔
+    IntegerComparison a b token result := by
+  constructor
+  · rintro ⟨op, h, rfl⟩
+    unfold comparisonOp at h
+    split at h <;> cases h <;> simp [Prim.cmp] <;> constructor
+  · intro h
+    cases h <;> simp [comparisonOp, Prim.cmp] <;> apply Bool.eq_iff_iff.mpr <;> simp
+
 -- spec: core.check.prim
 def comparison (p : Input) (n a b : Nat) (x y : Expr) : M Expr := do
   let op := String.join (((p.file.children n).filter p.file.isToken).map p.file.text).toList
-  let cmp ← match op with
-    | "<" => pure CmpOp.lt
-    | "<=" => pure .le
-    | ">" => pure .gt
-    | ">=" => pure .ge
-    | "==" => pure .eq
-    | "!=" => pure .ne
-    | _ => throw s!"unsupported operator {op}"
+  let some cmp := comparisonOp op | throw s!"unsupported operator {op}"
   mark s!"compare {op}"
   let name := s!"cmp{n}"
   let sig : Signature := { params := [("x", .val, ← inferred p a), ("y", .val, ← inferred p b)],
@@ -133,25 +162,78 @@ partial def expr (p : Input) (n : Nat) : M Expr := do
 def branchOn (n : Nat) (cond : Expr) (yes no : Body) : Body :=
   cond.before (.case cond.value s!"h{n}" [("true", none, yes), ("false", none, no)])
 
--- spec: core.check.assign core.check.return core.check.case values.local values.local.scope syntax.expr.if ops.precedence.chain logic.facts.flow
+/-- Discarding a scalar with an explicit wildcard still evaluates the
+chosen path, including all calls. Only the scalar types of this fragment
+can reach this function. -/
+-- spec: ops.statement.value core.check.assign core.check.case
+partial def discardValue (p : Input) (n : Nat) (k : Body) : M Body := do
+  let f := p.file
+  match f.kind n, f.nodes n with
+  | "IfExpr", #[c, yes, no] =>
+    return branchOn n (← expr p c) (← discardValue p yes k) (← discardValue p no k)
+  | "Block", #[stmt] =>
+    let #[e] := f.nodes stmt | throw "expected one discarded expression"
+    unless f.kind stmt == "ExprStmt" && !f.has stmt "Semi" do throw "expected block result"
+    discardValue p e k
+  | _, _ =>
+    let e ← expr p n
+    let tmp := s!"discard{n}"
+    return e.before (.var tmp (← inferred p n) (.assign (.loc tmp) (.use e.value) k))
+
+/-- Lower a statement before a continuation. A branch runs the rest of
+the block with the values assigned along that path. The Core checker
+independently checks initialization and use of the places on both paths. -/
+-- spec: values.local values.local.scope core.check.assign core.check.case syntax.expr.if
+partial def statement (p : Input) (n : Nat) (k : Body) : M Body := do
+  let f := p.file
+  match f.kind n, f.nodes n with
+  | "Block", stmts =>
+    let mut rest := k
+    for stmt in stmts.reverse do rest ← statement p stmt rest
+    return rest
+  | "ExprStmt", #[e] => statement p e k
+  | "IfExpr", #[c, yes, no] =>
+    mark "branch statement"
+    return branchOn n (← expr p c) (← statement p yes k) (← statement p no k)
+  | "AssignExpr", #[lhs, rhs] =>
+    unless f.kind lhs == "PathExpr" && ((f.children n).filter f.isToken).map f.kind == #["Eq"] do
+      throw "expected assignment to a local"
+    let .loc d _ ← ref p lhs | throw "expected local"
+    mark "assign"
+    let e ← expr p rhs
+    return e.before (.assign (.loc s!"local{d}") (.use e.value) k)
+  | "LetStmt", parts =>
+    let some pat := parts[0]? | throw "expected let pattern"
+    if f.kind pat == "WildPat" then
+      let #[_, rhs] := parts | throw "expected wildcard initializer"
+      mark "discard"
+      return ← discardValue p rhs k
+    let #[d] := f.children pat | throw "expected a simple binding"
+    unless f.kind pat == "IdentPat" && f.kind d == "Ident" do throw "unsupported binding"
+    let x := s!"local{d}"
+    let ty ← inferred p d "local"
+    if parts.size == 1 then
+      mark "declare"
+      return .var x ty k
+    let #[_, rhs] := parts | throw "expected unannotated let"
+    mark "let"
+    let e ← expr p rhs
+    return e.before (.var x ty (.assign (.loc x) (.use e.value) k))
+  | _, _ => throw s!"unsupported statement {f.kind n}"
+
+-- spec: core.check.return ops.statement.result core.check.case syntax.expr.if ops.precedence.chain logic.facts.flow
 partial def tailBody (p : Input) (n : Nat) : M Body := do
   let f := p.file
   match f.kind n, f.nodes n with
   | "Block", stmts =>
-    let some last := stmts.back? | throw "empty block"
-    let #[tail] := f.nodes last | throw "expected tail expression"
-    unless f.kind last == "ExprStmt" && !f.has last "Semi" do throw "expected result"
-    let mut body ← tailBody p tail
-    for stmt in stmts.pop.reverse do
-      let #[pat, rhs] := f.nodes stmt | throw "expected let"
-      let #[d] := f.children pat | throw "expected a simple binding"
-      unless f.kind stmt == "LetStmt" && f.kind pat == "IdentPat" && f.kind d == "Ident" do
-        throw "unsupported statement"
-      mark "let"
-      let e ← expr p rhs
-      let x := s!"local{d}"
-      body := e.before (.var x (← inferred p d "local") (.assign (.loc x) (.use e.value) body))
-    return body
+    if let some last := stmts.back? then
+      if f.kind last == "ExprStmt" && !f.has last "Semi" then
+        let #[tail] := f.nodes last | throw "expected tail expression"
+        let mut body ← tailBody p tail
+        for stmt in stmts.pop.reverse do body ← statement p stmt body
+        return body
+    mark "unit"
+    return ← statement p n (.ret (.const .unit) [])
   | "IfExpr", #[c, yes, no] =>
     mark "if"
     return branchOn n (← expr p c) (← tailBody p yes) (← tailBody p no)
@@ -173,9 +255,14 @@ def translate (env : Lean.Environment) (p : Input) : M Program := do
   let f := p.file
   let mut program : Program := { env }
   for item in f.nodes 0 do
-    let #[ps, ret, body] := f.nodes item | throw "expected plain function"
-    unless f.kind item == "FnItem" && f.kind ps == "Params" && f.kind ret == "Ret" &&
-        f.kind body == "Block" && ((f.children item).filter f.isToken).map f.kind == #["Fn","Ident","Arrow"] do
+    let tokens := ((f.children item).filter f.isToken).map f.kind
+    let (ps, body) ← match f.nodes item, tokens with
+      | #[ps, ret, body], #["Fn", "Ident", "Arrow"] =>
+        unless f.kind ret == "Ret" do throw "expected result type"
+        pure (ps, body)
+      | #[ps, body], #["Fn", "Ident"] => pure (ps, body)
+      | _, _ => throw "expected plain function"
+    unless f.kind item == "FnItem" && f.kind ps == "Params" && f.kind body == "Block" do
       throw "unsupported declaration"
     let some name := f.child item "Ident" | throw "missing name"
     let key := if f.text name == "main" then "main" else s!"example/{f.path}#{item}"

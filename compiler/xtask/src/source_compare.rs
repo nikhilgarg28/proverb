@@ -1,6 +1,7 @@
 //! Exercise both pipelines from the same source. Only test inputs go to Lean.
 //! Compare name and type decisions before observing the two different Core
 //! programs through the normal three erasures and six backend profiles.
+use crate::census;
 use crate::{pipeline, reference, repo, runtime};
 use proverb_core::chapter13 as c;
 use proverb_resolve::{PackageSource, Resolved, parse_all, resolve_parsed};
@@ -8,11 +9,26 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 struct Case {
     source: String,
-    want: String,
+    want: Expect,
+}
+
+enum Expect {
+    Return(String),
+    Reject(census::Errors),
+}
+
+/// Preserve a fixture's existing entry point. Wrapping main() in a second
+/// main would reject a well-formed module before we reached translation.
+fn executable(source: &str, call: &str, result: &str) -> Result<String, &'static str> {
+    match (call.trim(), result) {
+        ("main()", "main") => Ok(source.to_owned()),
+        ("main()", _) => Err("use main for a direct main() run"),
+        (_, "main") => Err("only main() can use the existing entry point"),
+        (call, ty) => Ok(format!("{source}\nfn main() -> {ty} {{ {call} }}\n")),
+    }
 }
 
 fn cases(root: &Path, manifest: &Value) -> Result<BTreeMap<String, Case>, String> {
@@ -59,26 +75,19 @@ fn cases(root: &Path, manifest: &Value) -> Result<BTreeMap<String, Case>, String
                     out.insert(
                         format!("{rel} run {}", i + 1),
                         Case {
-                            source: format!(
-                                "{source}\nfn main() -> {result} {{ {} }}\n",
-                                call.trim()
-                            ),
-                            want: format!("returns {}", value.trim()),
+                            source: executable(&source, call, result)
+                                .map_err(|why| format!("{rel}: {why}"))?,
+                            want: Expect::Return(format!("returns {}", value.trim())),
                         },
                     );
                 }
             }
-            Some(repo::Outcome::Reject) if result == "reject" && ex.errors.len() == 1 => {
-                let want = ex.errors[0]
-                    .code
-                    .clone()
-                    .ok_or_else(|| format!("{rel}: missing error code"))?;
+            Some(repo::Outcome::Reject) if result == "reject" && !ex.errors.is_empty() => {
+                let want = Expect::Reject(census::expected(&ex)?);
                 out.insert(rel, Case { source, want });
             }
             _ => {
-                return Err(format!(
-                    "{rel}: expected a decided run or a single rejection"
-                ));
+                return Err(format!("{rel}: expected a decided run or a rejection"));
             }
         }
     }
@@ -98,7 +107,7 @@ fn cases(root: &Path, manifest: &Value) -> Result<BTreeMap<String, Case>, String
         for (x, yes) in [2, 3, 4].into_iter().zip(truth) {
             out.insert(format!("generated {x} {op} 3"), Case {
                 source: format!("fn choose(x: u32) -> u32 {{ if x {op} 3 {{ 12 }} else {{ x }} }}\nfn main() -> u32 {{ choose({x}) }}\n"),
-                want: format!("returns {}", if yes {12} else {x}),
+                want: Expect::Return(format!("returns {}", if yes {12} else {x})),
             });
         }
     }
@@ -108,7 +117,7 @@ fn cases(root: &Path, manifest: &Value) -> Result<BTreeMap<String, Case>, String
                 format!("generated {a} || {b}"),
                 Case {
                     source: format!("fn main() -> bool {{ {a} || {b} }}\n"),
-                    want: format!("returns {}", a || b),
+                    want: Expect::Return(format!("returns {}", a || b)),
                 },
             );
         }
@@ -117,51 +126,16 @@ fn cases(root: &Path, manifest: &Value) -> Result<BTreeMap<String, Case>, String
         "generated unclosed string".into(),
         Case {
             source: "fn main() { \"".into(),
-            want: "P0002".into(),
+            want: Expect::Reject(vec![("P0002".into(), 1)]),
         },
     );
     Ok(out)
 }
 
-fn reject(stage: &str, code: String, row: &Value, want: &str) -> Result<(), String> {
-    if row["stage"] == stage && row["error"] == code && code == want {
-        Ok(())
-    } else {
-        Err(format!(
-            "compiler {stage} {code}, Lean {row}, expected {want}"
-        ))
-    }
-}
-
-// Match the Lean input. There are no implicit library files on either
-// side. A program requiring std must be added with its library support.
+// Standalone scalar execution uses no implicit library files on either side.
 fn resolve(sources: Vec<PackageSource>) -> Resolved {
     let trees = parse_all(&sources, 1);
     resolve_parsed(sources, trees, 1)
-}
-
-fn check_rejection(source: &str, row: &Value, want: &str) -> Result<(), String> {
-    for (stage, diags) in [
-        ("lex", proverb_syntax::lex::lex(source).diags),
-        ("parse", proverb_syntax::parse(source).diags),
-    ] {
-        if let Some(d) = diags.iter().find(|d| !d.is_warning()) {
-            return reject(stage, d.code.to_string(), row, want);
-        }
-    }
-    let resolved = resolve(PackageSource::from_example(source));
-    for file in &resolved.files {
-        if let Some(d) = file.diags.iter().find(|d| !d.is_warning()) {
-            return reject("resolve", d.code.to_string(), row, want);
-        }
-    }
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    for file in checked.files.iter() {
-        if let Some(d) = file.diags.iter().find(|d| !d.is_warning()) {
-            return reject("types", d.code.to_string(), row, want);
-        }
-    }
-    Err(format!("compiler accepted, expected {want}"))
 }
 
 fn check(root: &Path) -> Result<bool, String> {
@@ -186,36 +160,16 @@ fn compare_cases(
     cases: BTreeMap<String, Case>,
     manifest: &Value,
 ) -> Result<bool, String> {
-    let requests: Vec<_> = cases
-        .iter()
-        .map(|(name, c)| json!({"name":name,"source":c.source}))
-        .collect();
-    let input = dir.join("requests.json");
-    fs::write(&input, json!(requests).to_string()).map_err(|e| e.to_string())?;
-    let output = Command::new(root.join("lean/.lake/build/bin/source-run"))
-        .current_dir(root.join("lean"))
-        .env("LEAN_ABORT_ON_PANIC", "1")
-        .arg(input)
-        .arg(crate::lean_erase::COMPARE_THRESHOLD.to_string())
-        .output()
-        .map_err(|e| format!("build with lake build source-run: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "source-run: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    let mut rows = BTreeMap::new();
-    for line in std::str::from_utf8(&output.stdout)
-        .map_err(|e| e.to_string())?
-        .lines()
-    {
-        let row: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
-        let name = row["name"].as_str().ok_or("missing name")?.to_owned();
-        if !cases.contains_key(&name) || rows.insert(name.clone(), row).is_some() {
-            return Err(format!("unexpected or duplicate answer for {name}"));
-        }
-    }
+    let inputs = |library| {
+        cases
+            .iter()
+            .filter(|(_, case)| matches!(case.want, Expect::Reject(_)) == library)
+            .map(|(name, case)| (name.as_str(), case.source.as_str()))
+            .collect::<Vec<_>>()
+    };
+    let mut rows = census::observe(root, dir, &inputs(false), false)?;
+    rows.extend(census::observe(root, dir, &inputs(true), true)?);
+    let front = census::Front::new();
     let st = &mut c::new_store();
     let prelude = fs::read_to_string(root.join("litmus-chapter13/prelude.json"))
         .map_err(|e| e.to_string())?;
@@ -230,18 +184,25 @@ fn compare_cases(
         let row = rows
             .remove(&name)
             .ok_or_else(|| format!("no Lean observation for {name}"))?;
-        if case.want.starts_with('P') {
-            check_rejection(&case.source, &row, &case.want).map_err(|e| format!("{name}: {e}"))?;
-            witnesses.insert(name, json!({"stage":row["stage"], "error":case.want}));
-            rejects += 1;
-            continue;
-        }
-        if row["outcome"] != case.want {
-            return Err(format!("{name}: Lean {row}, expected {}", case.want));
+        let want = match case.want {
+            Expect::Reject(expected) => {
+                let rust = front.check(&case.source);
+                census::verify(&expected, &rust, &row).map_err(|e| format!("{name}: {e}"))?;
+                witnesses.insert(
+                    name,
+                    json!({"stage":row["stage"], "error":row["error"], "errors":row["errors"]}),
+                );
+                rejects += 1;
+                continue;
+            }
+            Expect::Return(want) => want,
+        };
+        if row["outcome"] != want {
+            return Err(format!("{name}: Lean {row}, expected {}", want));
         }
         let steps: Vec<String> =
             serde_json::from_value(row["steps"].clone()).map_err(|e| e.to_string())?;
-        witnesses.insert(name.clone(), json!({"steps":steps, "outcome":case.want}));
+        witnesses.insert(name.clone(), json!({"steps":steps, "outcome":want}));
         observed.extend(steps);
         let r = resolve(PackageSource::from_example(&case.source));
         if r.errors() != 0 {
@@ -271,7 +232,7 @@ fn compare_cases(
         let text = c::terms::with_store(st, || serde_json::to_string(&fixture))
             .map_err(|e| e.to_string())?;
         fs::write(&file, text)
-            .and_then(|_| fs::write(file.with_extension("expect"), case.want))
+            .and_then(|_| fs::write(file.with_extension("expect"), want))
             .map_err(|e| e.to_string())?;
         accepted.push_str(&row.to_string());
         accepted.push('\n');
@@ -310,4 +271,21 @@ pub fn compare(root: &Path) -> bool {
         eprintln!("error: {e}");
         false
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::executable;
+
+    #[test]
+    fn preserve_the_original_entry_only_for_an_exact_main_call() {
+        let source = "fn main() -> u32 { 5 }\n";
+        assert_eq!(executable(source, " main() ", "main").unwrap(), source);
+        assert!(executable(source, "main()", "u32").is_err());
+        assert!(executable(source, "main() + 1", "main").is_err());
+        assert_eq!(
+            executable("fn one() -> u32 { 1 }", " one() ", "u32").unwrap(),
+            "fn one() -> u32 { 1 }\nfn main() -> u32 { one() }\n"
+        );
+    }
 }

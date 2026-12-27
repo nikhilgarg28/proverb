@@ -61,6 +61,11 @@ The scope job checks the proposed tree even on design-only changes.
   `def` lines. It cannot detect a new choice inside an existing definition
   or tell whether a citation justifies the code. Reviewers should check
   these choices against the linked English and examples.
+  Pass `--declarations declarations.json` to get the reverse index by
+  file and line, including untagged entries. It also lists ordinary
+  inductive and theorem declarations. CI saves this in
+  `declarations-coverage.json`. A name can occur in several namespaces.
+  Counts include examples and helpers in the audited directories.
 * New rules need an explicit pending note in the log of a relevant file
   in `issues/`. This allows a design PR to precede the build PR. Changed
   rules need a new pending note or a review note explaining why the model
@@ -87,6 +92,16 @@ The scope job checks the proposed tree even on design-only changes.
   translations and cited tests are separate. An absent link means missing
   inventory evidence. A link alone establishes neither implementation of
   the entire rule nor a proof.
+* Place `-- spec: <rule IDs>` directly above a semantic `inductive` or
+  `theorem` to index judgments and proofs separately. For example,
+  `IntegerComparison` in `lean/Reference/Source.lean` specifies the
+  mathematical result for evaluated integers. `comparison_valid` proves
+  both directions for the operator selected by the translator. Review
+  the statement and its assumptions against the English rules. It says
+  nothing about operand evaluation, overloading or the rest of the stage.
+  Prefer a small independent relation for each observable decision.
+  Prove every emitted answer valid and account for missing answers
+  separately, including rejection and termination where required.
 * `lean/reference-gaps.json` bounds lexer exclusions, diagnostic gaps
   (including warnings in each stage's `ALL`) and type regions skipped per
   reason and target width. Whole skipped programs fail. The initial type
