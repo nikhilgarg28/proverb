@@ -243,6 +243,8 @@ has a rejected example.
   break callers in other packages. With a list, users couldn't write helpers.
 - **The compiler makes one version per CPU and picks at start**, as Go's experiment does. It is shorter, and it hides
   the test, multiplies code and leaves no fact for asm code.
+- **A trusted `has_baseline()` for the version that every CPU can run**, so that every kernel lists `@Has(F)`. It would
+  be the one `Has` that no test proves, and it isn't needed: each width can say what it needs.
 - **A desugaring to a loop, and no core form.** It needs no new core rule. But each use then costs a loop's proof, about
   1.5 times the checking time of a function in our trial, and the backend would have to find the lanes again.
 - **One array of tuples from a step that gives a tuple.** Its fields would be interleaved in memory, which costs
