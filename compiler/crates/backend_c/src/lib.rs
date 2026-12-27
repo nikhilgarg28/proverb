@@ -328,10 +328,21 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             proverb_target::Endian::Little => ("lo", "hi"),
             proverb_target::Endian::Big => ("hi", "lo"),
         };
+        // The C compiler independently checks the target layout in
+        // layout_assertions. Do not take the fallback's alignment from
+        // the very table those assertions are meant to check. The wide
+        // integer ABI on s390x and AMDGPU uses eight-byte alignment.
         writeln!(
             out,
-            "typedef struct {{ _Alignas({}) uint64_t {first}; uint64_t {second}; }} pv_u128;",
-            p.scalar_align().int(128)
+            r#"typedef struct {{
+#if defined(__s390x__) || defined(__AMDGCN__) || defined(__amdgcn__)
+    _Alignas(8)
+#else
+    _Alignas(16)
+#endif
+    uint64_t {first};
+    uint64_t {second};
+}} pv_u128;"#
         )
         .unwrap();
         out.push_str(include_str!("int128_portable.c"));
