@@ -6794,7 +6794,7 @@ logic fn splice_whole<X: Logical + Copy>(
     xs: List<X>,
     n: Nat,
     size: @(length(old) === n),
-    full: @(length(xs) === n),
+    full: @(length(xs) === length(old)),
 ) -> @(splice_list(old, 0, n, xs) === xs) {
     let keep: @(length(splice_list(old, 0, n, xs)) === length(old)) =
         overwrite_length(take_list(n, xs), old, 0);
@@ -6806,7 +6806,7 @@ logic fn splice_whole<X: Logical + Copy>(
     let eq: @(length(splice_list(old, 0, n, xs)) === n) = trans(keep, size);
     let cut = congr(eq, |m: Nat| take_list(m, splice_list(old, 0, n, xs)));
     let prefix: @(take_list(n, splice_list(old, 0, n, xs)) === xs) =
-        read_prefix(old, xs, n, _, sym(full));
+        read_prefix(old, xs, n, _, sym(trans(full, size)));
     trans(sym(all), trans(cut, prefix))
 }
 

@@ -8,9 +8,6 @@ use std::logical::{
     List,
     length,
     snapshots,
-    take_list,
-    take_length,
-    take_whole,
     project,
     sym,
 };
@@ -424,12 +421,9 @@ impl<T: ?Discard + Model, const N: usize> BorrowMut<[T]> for [T; N] {
         let n = self.len();
         let xs: List<Snap<T>> = self.element_snapshots();
         let size: @(length(xs) === self.len()) = self.snapshot_size();
-        let exact: @(length(take_list(n, xs)) === n) = take_length(xs, model!(n))(_);
-        let all: @(take_list(n, xs) === xs) =
-            subst(size, |i: Nat| take_list(i, xs) === xs, take_whole(xs));
-        self[..n]
+        self[..]
             # (
-                congr(all, |l: List<Snap<T>>| project(l, |v: Snap<T>| T::model(v))),
+                _,
                 |x: Snap<[T]>| congr(
                     sym(splice_whole(xs, snapshots<T>(x), model!(n), size, _)),
                     |l: List<Snap<T>>| project(l, |v: Snap<T>| T::model(v)),
