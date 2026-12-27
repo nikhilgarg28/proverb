@@ -1,28 +1,19 @@
 # Copy and relaxed Discard on the same associated type
 
-- **Kind:** decision
+- **Kind:** task
 - **Status:** open
 - **Blocks:** an unconditional proof that the generic Discard query accepts every Copy type in every admitted program
-- **Rules:** `types.class.copy`, `gen.assoc.copy`, `gen.assoc.discard`, `core.check.trait`
+- **Rules:** `gen.assoc`, `types.class.copy`, `gen.assoc.copy`, `gen.assoc.discard`, `core.check.trait`
 
-## Question
+## Required behavior
 
-Should a trait declaration reject `type Item: Copy + ?Discard;`, or accept
-it and guarantee Discard to generic callers through the Copy bound?
-
-Every Copy type is Discard. Ordinary type parameters reject the combination.
-For associated types, G6 makes unmarked outputs Discard, permits linear
-outputs with `?Discard`, and allows copying when a declaration or known
-equality guarantees Copy. The decided cases specify the individual marks.
-The choice here concerns writing them together on a single declaration.
-[G6](core-generics-choices.md#g6-associated-type-classes-follow-declared-guarantees)
-and [RFC 0079](../design/rfcs/0079-m1-owner-decisions.md) give the existing
-requirements. Neither resolution changes an individually marked declaration.
-
-Rejecting both marks follows the ordinary parameter rule and locates the
-diagnostic at the declaration. Accepting both keeps that spelling legal
-and requires the source and Core class queries to agree that the resulting
-output is Discard. The first option is recommended.
+Reject a trait member declared with both `Copy` and `?Discard` at the
+member's declaration, even in a trait with no implementations or callers.
+`gen.assoc` defines the member as an implicit type parameter of the trait.
+`types.class.copy` forbids precisely this pair of bounds on a parameter.
+Source checking reports P0215 and Core admission rejects the corresponding
+trait header. A single class marker, and markers on different members,
+retain their individual meanings.
 
 ## Log
 
@@ -47,3 +38,10 @@ already refer to declared members. For the class implication at abstract
 members, the remaining requirement is that their marks be disjoint.
 The separate whole-local discardability test already accepts every value
 the checker classifies as Copy.
+
+### 2026-12-27, declaration rule confirmed
+
+The owner confirmed rejection at the declaration, matching ordinary type
+parameters. The existing rules already establish this outcome.
+[Associated types](../spec/07-generics.md) and
+[Copy declarations](../spec/02-types.md).
