@@ -10313,7 +10313,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     name.span(),
                     "method is unavailable",
                 )
-                .help("declare the required trait bound or provide its unique implementation"),
+                .help(if self.cx.reader.node(tr.file,tr.node).child(K::WheneverClause).is_some() && candidates == 0 {
+                    format!("declare `{}: {}` explicitly, even when its anchor and guards are available",
+                        receiver_node.text(self.text), trait_path.text(self.text))
+                } else {
+                    "declare the required trait bound or provide its unique implementation".to_string()
+                }),
             );
             return None;
         }

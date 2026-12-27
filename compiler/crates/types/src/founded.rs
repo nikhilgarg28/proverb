@@ -5,6 +5,8 @@
 //! lead back to it (`core.check.trait.acyclic`). These checks are all the
 //! search for implementations needs to end; no other analysis runs.
 
+pub(crate) mod whenever;
+
 use crate::codes;
 use crate::items::{Generic, GenericKind, ImplSig, Reader, Sigs, TraitApplication};
 use crate::revise::Row;
@@ -618,6 +620,13 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         let name = |k: usize| reader.item(ids[k]).name.clone();
         let decl = reader.node(tr.file, tr.node);
         let at = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
+        let conditional = path.iter().any(|&k| {
+            let t = &sigs.traits[&ids[k]];
+            reader
+                .node(t.file, t.node)
+                .child(K::WheneverClause)
+                .is_some()
+        });
         let chain = path
             .iter()
             .map(|&k| format!("`{}`", name(k)))
@@ -632,7 +641,11 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
                 "required again through its own requirements",
             )
             .note(chain)
-            .help("remove one of these supertraits or `where` bounds"),
+            .help(if conditional {
+                "break the cycle by removing a supertrait, a `whenever` guard or a `where` bound"
+            } else {
+                "remove one of these supertraits or `where` bounds"
+            }),
         ));
     }
     (out, cyclic)
@@ -759,17 +772,30 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 continue;
             }
             let written = show_goal(reader, sigs, &tr_scope(tr), r);
-            out.push((
-                imp.file,
-                Diagnostic::new(
+            let mut diagnostic = Diagnostic::new(
                     codes::GENERIC_REQUIREMENT,
                     format!("this implementation of `{trait_name}` needs `{shown}`, which no bound or implementation gives"),
                     header(reader, imp.file, imp.node),
                     "the requirement is not met here",
                 )
                 .note(format!("`{trait_name}` requires `{written}` of every type that implements it"))
-                .help("implement that trait for the type, or bound the implementation's type parameters so that it holds"),
-            ));
+                .help("implement that trait for the type, or bound the implementation's type parameters so that it holds");
+            if reader
+                .node(tr.file, tr.node)
+                .child(K::WheneverClause)
+                .is_some()
+                && let Some(reason) = whenever::missing_bound(
+                    reader,
+                    sigs,
+                    &mut store,
+                    &mut solver,
+                    &goal,
+                    &imp.generics,
+                )
+            {
+                diagnostic = diagnostic.note(reason);
+            }
+            out.push((imp.file, diagnostic));
         }
         // what the trait's bounds fix, `trait A: B<N = U>`, holds of the
         // implemented type: by its implementations or its own bounds

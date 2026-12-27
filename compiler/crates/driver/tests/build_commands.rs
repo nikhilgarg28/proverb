@@ -11677,6 +11677,40 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
     results.len()
 }
 
+/// RFC 0173. Exercise actual packages, including cross-crate checks and
+/// the first error of each rejected case.
+#[test]
+fn whenever_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("whenever", &[]), 54);
+}
+
+#[test]
+fn whenever_calls_use_the_provider_and_recheck_changed_guards() {
+    let w = Workspace::new();
+    let src = "trait Base {} trait Mark {}
+trait Extra: Base whenever Self: Mark { fn code(&self) -> u32; }
+struct Key {}
+impl Base for Key {}
+fn read<K: Extra>(key: &K) -> u32 { <K as Extra>::code(&key) }
+";
+    w.write("main.prvb", format!("{src}fn main() {{}}"));
+    success(w.run(&["check", "main.prvb"]));
+    let active = format!("{src}impl Mark for Key {{}}");
+    w.write("main.prvb", format!("{active} fn main() {{}}"));
+    let out = w.run(&["check", "main.prvb"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).contains("Extra for Key"), "{}", text(&out));
+    w.write(
+        "main.prvb",
+        format!(
+            "{active}
+impl Extra for Key {{ fn code(&self) -> u32 {{ 7 }} }}
+fn main() -> u32 {{ let key = Key {{}}; if read<Key>(&key) == 7 {{ 0 }} else {{ 1 }} }}"
+        ),
+    );
+    success(w.run(&["run", "main.prvb", "--backend", "c"]));
+}
+
 /// Owner decision 10: the source prelude stays fixed, so the proof-slot
 /// examples import `pow2`, and each names its library root. Every
 /// example the parser reads is checked as a package: an accepted one
