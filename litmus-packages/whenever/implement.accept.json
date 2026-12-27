@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "trait Base {}\ntrait Mark {}\ntrait Extra: Base whenever Self: Mark {\n    fn code(&self) -> u32;\n    logic fn refl(n: Nat) -> @(n === n);\n}\nstruct Key {}\nimpl Base for Key {}\nimpl Mark for Key {}\nimpl Extra for Key {\n    fn code(&self) -> u32 { 7 }\n    logic fn refl(n: Nat) -> @(n === n) { _ }\n}\nfn read<K: Extra>(key: &K) -> u32 { key.code() }\n\nfn pass(key: &Key) -> u32 { read(&key) }\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "The whenever clause awaits parser support."
   }
 }

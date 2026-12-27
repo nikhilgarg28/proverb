@@ -244,6 +244,7 @@ kinds! {
         // `align(e)` in `#[repr(align(e))]`
         ReprAlign,
         WhereClause,
+        WheneverClause,
         WherePred,
         Params,
         Param,

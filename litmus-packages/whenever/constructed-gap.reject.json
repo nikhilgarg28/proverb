@@ -10,9 +10,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "trait Show {}\ntrait Base<T> {}\ntrait Mark {}\ntrait Extra<T>: Base<T> whenever Self: Mark {}\nstruct Wrap<T> { value: T }\nimpl<U: Show> Show for Option<U> {}\nimpl<T: Show> Base<T> for Wrap<T> {}\nimpl<U> Mark for Wrap<Option<U>> {}\ntrait More {}\nimpl<U: Show + More> Extra<Option<U>> for Wrap<Option<U>> {}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "The whenever clause awaits parser support."
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "U: More"

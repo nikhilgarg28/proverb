@@ -157,10 +157,10 @@ impl<'a> Formatter<'a> {
                 sep = Line;
             }
             let body = clause && matches!(cur, Block | ItemList | FieldList | VariantList | Semi);
-            if matches!(cur, Needs | Gives | WhereClause) {
+            if matches!(cur, Needs | Gives | WhereClause | WheneverClause) {
                 clause = true;
                 sep = Wrap;
-                d += usize::from(cur != WhereClause);
+                d += usize::from(!matches!(cur, WhereClause | WheneverClause));
             } else if body {
                 // Reserve the brace (or semicolon) but exclude the body from
                 // the fit test, even when the body contains hard line breaks.
@@ -168,7 +168,7 @@ impl<'a> Formatter<'a> {
                     sep = Wrap;
                 }
                 clause = false;
-            } else if k == WhereClause && cur == WherePred {
+            } else if matches!(k, WhereClause | WheneverClause) && cur == WherePred {
                 sep = Wrap;
                 d += 1;
             } else if matches!(

@@ -96,7 +96,8 @@ struct      = `struct` name generics? where?
             -- `struct Name(index: T)`, an old permission record, is one error: indices are generic parameters
 enum        = (`enum` | `union`) name generics? where?
               `{` list( attr* name (`(` list(type) `)`)? ) `}`
-trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
+whenever    = `whenever` type1 `:` bounds (`,` type1 `:` bounds)* `,`?   -- contextual in a trait header
+trait       = `trait` name generics? (`:` bounds)? whenever? where? `{` (item | `..`)* `}`
 impl        = `derive`? `impl` generics? type (`for` type)? where? `{` (item | `..`)* `}`
 type-item   = `type` name generics? (`:` bounds)? (`=` type)? `;`
 const       = `const` name `:` type `=` expr `;`
@@ -392,6 +393,8 @@ union Bits {
     Byte(u8),
     Word(u32),
 }
+
+trait Compatible<Q>: Borrow<Q> whenever Self: Eq, Q: Eq {}
 
 trait Read: Base {
     type Item;

@@ -9,9 +9,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "trait Base {}\ntrait Mark {}\ntrait Extra: Base whenever Self: Mark {}\nstruct At<n: Nat> {}\nstruct Pair<A, B> { a: A, b: B }\n\nimpl<a: Nat, b: Nat> Base for Pair<At<a>, At<b>> {}\nimpl<T> Mark for Pair<T, T> {}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "The whenever clause awaits parser support."
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "independent indices"

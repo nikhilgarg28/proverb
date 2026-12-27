@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "trait Base<Q: ?Discard> {}\ntrait Mark {}\ntrait Extra<Q: ?Discard>: Base<Q> whenever Q: Mark {}\nstruct Wrap<T: ?Discard> { value: T }\nimpl<T: ?Discard> Base<T> for Wrap<T> {}\nimpl<T: ?Discard + Mark> Extra<T> for Wrap<T> {}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "The whenever clause awaits parser support."
   }
 }
