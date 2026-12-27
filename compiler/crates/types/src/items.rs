@@ -2271,7 +2271,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// The alignment `n` that the struct `name` is declared with
     /// (`layout.repr.align`). `foreign` is an `extern struct`, and `bytes`
     /// says that some field has bytes, as far as its declaration tells.
-    fn declared_align(&mut self, name: &str, foreign: bool, bytes: bool, n: Node<'r>) -> Ty {
+    fn declared_align(&mut self, owner: ItemId, foreign: bool, bytes: bool, n: Node<'r>) -> Ty {
+        let name = &self.reader.item(owner).name;
         let wrong =
             |message: String, label: &str| Diagnostic::new(codes::REPR, message, n.span(), label);
         if foreign {
@@ -2290,6 +2291,15 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     "a value without bytes is not aligned",
                 )
                 .help("remove the attribute"),
+            );
+        }
+        if crate::count::self_alignment(self.reader, owner, self.file, n) {
+            return self.error(
+                wrong(
+                    format!("the alignment of `{name}` depends on its own layout"),
+                    "this constant needs the layout before the alignment is known",
+                )
+                .help("use an alignment independent of this struct's size, alignment and offsets"),
             );
         }
         let align = self.const_argument(n);
@@ -4927,7 +4937,7 @@ fn data(
     let align = align.map(|n| {
         let foreign = decl.child(K::Extern).is_some();
         let bytes = !logical && !phantom && fields.iter().any(|f| !f.logical);
-        lower.declared_align(&item.name, foreign, bytes, n)
+        lower.declared_align(id, foreign, bytes, n)
     });
     sigs.adts.insert(
         id,

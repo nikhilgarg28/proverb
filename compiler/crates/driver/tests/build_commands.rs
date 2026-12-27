@@ -10741,8 +10741,6 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
     assert!(child.wait().unwrap().success());
 }
 
-/// Keep the manifest, root module, and executable selection intact. A
-/// library check does not ask the launcher to grant any permissions.
 #[test]
 fn contract_result_determines_the_needed_lifetime() {
     let w = Workspace::new();
@@ -10754,6 +10752,8 @@ fn contract_result_determines_the_needed_lifetime() {
     assert!(output.status.success(), "{}", text(&output));
 }
 
+/// Keep the manifest, root module, and executable selection intact. A
+/// library check does not ask the launcher to grant any permissions.
 #[test]
 fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
     for (name, executable, code) in [

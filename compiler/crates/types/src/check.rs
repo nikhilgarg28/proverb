@@ -452,7 +452,7 @@ pub struct Body {
     pub calls: FastMap<u32, BodyCall>,
     /// Concrete dictionaries needed by checked calls and operators in this body.
     pub implementations: Vec<ImplId>,
-    /// Opaque argument positions fixed before unifying the call's result.
+    /// Opaque arguments fixed by the inputs or by the use of the result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
     /// The names a `let` gives to what a block or a form with branches hands
     /// on (`fn.contract.tail`).
@@ -781,6 +781,15 @@ struct CallDefault {
     at: Span,
 }
 
+struct ContractResult {
+    call: u32,
+    index: usize,
+    ty: Ty,
+    at: Span,
+    function: String,
+    param: String,
+}
+
 struct Fcx<'c, 'r> {
     cx: &'c Cx<'r>,
     /// the written references of the signature and the body that took
@@ -791,7 +800,7 @@ struct Fcx<'c, 'r> {
     call_defaults: Vec<CallDefault>,
     // Contract arguments supplied by the result. Keep the call site until
     // later uses have constrained the variable (fn.contract.determined).
-    contract_results: Vec<(Ty, Span, String, String)>,
+    contract_results: Vec<ContractResult>,
     /// the places that closures borrow, for which a call could not tell the
     /// type yet: the argument, its type and what the closure's interface
     /// says it is
@@ -4378,7 +4387,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.vars[i].bound = Some(self.mk(default));
             *done = true;
         }
-        for (ty, at, function, param) in std::mem::take(&mut self.contract_results) {
+        for ContractResult {
+            call,
+            index,
+            ty,
+            at,
+            function,
+            param,
+        } in std::mem::take(&mut self.contract_results)
+        {
             let missing = matches!(self.kind(ty), Kind::Var(_));
             if missing || self.index_escapes(ty, at.start, false) {
                 self.report(
@@ -4401,6 +4418,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if missing {
                     let error = self.error_ty();
                     self.unify(ty, error);
+                }
+            } else if self.cx.locals
+                && matches!(
+                    self.kind(ty),
+                    Kind::Param(_) | Kind::ScopedIndex(..) | Kind::LocalTerm(_)
+                )
+            {
+                // Permission search runs after inference. Record only keys
+                // that the result fixed in the scope of the original call.
+                let fixed = self.call_input_indices.entry(call).or_default();
+                if !fixed.contains(&index) {
+                    fixed.push(index);
                 }
             }
         }
@@ -9466,12 +9495,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 && Self::fixes(&self.tys, f.ret, i as u32)
                 && !self.contract_input(n, f, i as u32)
             {
-                self.contract_results.push((
-                    arguments[i],
-                    n.span(),
-                    f.name.clone(),
-                    p.name.clone(),
-                ));
+                self.contract_results.push(ContractResult {
+                    call: n.index(),
+                    index: i,
+                    ty: arguments[i],
+                    at: n.span(),
+                    function: f.name.clone(),
+                    param: p.name.clone(),
+                });
             }
             if p.opaque_index.is_some() || p.default.is_none() {
                 continue;

@@ -3138,7 +3138,8 @@ impl<'a> Emit<'a> {
                 }
                 // the entry's type must be known before it is looked
                 // for: an opaque key of the callee in it is fixed by what
-                // the call passes or written (`fn.contract.determined`)
+                // the call passes, its result context or a written argument
+                // (`fn.contract.determined`)
                 let mut keys = Vec::new();
                 self.opaque_keys(sig, e.ty, &mut keys);
                 if !all_fixed && let Some(&key) = keys.iter().find(|key| !fixed.contains(key)) {

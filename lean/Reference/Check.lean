@@ -8294,6 +8294,31 @@ partial def logicalArgErrors (w : World) (sc : TyScope) (found : String → Opti
     out := out.push (f.line n)
   return out
 
+/-- An alignment may name a constant, which can name another constant.
+Follow the resolved names to layout queries on the declaration itself. -/
+private partial def selfAlignment (w : World) (owner : String) (fi n : Nat)
+    (busy : List String := []) : Bool := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let named := fun t => (segments f t).1.back?.bind (tf.names[·]?)
+  let own := fun t => match named t with
+    | some (.item k) => k == owner
+    | _ => false
+  if f.kind n == "OffsetExpr" then return (f.nodes n)[0]?.any own
+  if f.kind n == "PathExpr" || f.kind n == "PathType" then
+    if let some (.item key) := named n then
+      if ["mem.size_of", "mem.align_of", "layout.size", "layout.align"].any
+          (fun tag => w.lang.get? tag == some key) then
+        return (argNodes f (segments f n).2)[0]?.any own
+      if w.kinds[key]? == some "ConstItem" && !busy.contains key then
+        let some (gi, decl) := w.locate key | return false
+        let g := w.files[gi]!.src
+        let some v := ((g.children decl).toList.dropWhile (g.kind · != "Eq")).find?
+          (fun c => !g.isToken c) | return false
+        return selfAlignment w owner gi v (key :: busy)
+  return (f.nodes n).any (fun c => selfAlignment w owner fi c busy)
+
+
 /-- Number the variants before truncating to the tag width. In particular
 the successor of the largest signed or unsigned value is an error. -/
 def tagErrors (w : World) (a : Adt) : Array (String × Nat) := Id.run do
@@ -8680,7 +8705,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         { r with errors := r.errors ++ (literalErrors w a).map (("P0260", ·)) ++ tagErrors w a }
   -- each field's type is an application its declarations admit, a later
   -- field taking an earlier one as a logical argument (`types.param.index`)
-  for (_, a) in w.adts.toList do
+  for (owner, a) in w.adts.toList do
     if skipped a.file || a.kind != "StructItem" then continue
     let f := w.files[a.file]!.src
     let sc : TyScope := { file := a.file, generics := a.generics, selfTy := none }
@@ -8704,7 +8729,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         out := out.modify si fun r => { r with errors := r.errors.push ("P0296", g.line attr) }
     if let some n := if leftOut then none else g.declaredAlign decl then
       let sc : TyScope := { file := si, generics := genericsOf w si decl, selfTy := none }
-      let wrong := f.has a.node "Extern" || a.fields.all (·.logical) ||
+      let wrong := selfAlignment w owner si n || f.has a.node "Extern" || a.fields.all (·.logical) ||
         hasClass w a.file a.node "Logical" || hasClass w a.file a.node "Phantom" ||
         match readCount w sc n with
           | .ok (.number v) => v > 2 ^ 28 || v != 2 ^ v.log2
