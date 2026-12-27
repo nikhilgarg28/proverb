@@ -4609,17 +4609,12 @@ impl<'a> Emit<'a> {
         // and a step, written or left out before a dot or a bracket
         matches!(
             n.kind(),
-            K::CallExpr
-                | K::MethodCall
-                | K::IndexExpr
-                | K::DerefExpr
-                | K::Dot
-                | K::LBracket
+            K::CallExpr | K::MethodCall | K::IndexExpr | K::DerefExpr | K::Dot | K::LBracket
         ) && self
-                .body
-                .calls
-                .get(&n.index())
-                .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
+            .body
+            .calls
+            .get(&n.index())
+            .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
     }
 
     /// Whether `n` is a place reached through a call of an accessor that

@@ -9872,12 +9872,7 @@ impl Types<'_> {
         }
     }
 
-    fn missing_entry(
-        &self,
-        node: t::NodeId,
-        ty: t::TyId,
-        locals: &[t::LocalDecl],
-    ) -> Unsupported {
+    fn missing_entry(&self, node: t::NodeId, ty: t::TyId, locals: &[t::LocalDecl]) -> Unsupported {
         Unsupported {
             node,
             construct: "a missing entry".into(),
@@ -9888,11 +9883,12 @@ impl Types<'_> {
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
                 message: SourceMessage::MissingEntry(self.written(ty).into()),
                 help: match self.written_in_full(ty, locals) {
-                    Some(ty) => format!(
-                        "Pass `{ty}` with `# (..)`, or add it to this function's `needs`."
-                    ),
-                    None => "Pass the value with `# (..)`, or add it to this function's `needs`."
-                        .into(),
+                    Some(ty) => {
+                        format!("Pass `{ty}` with `# (..)`, or add it to this function's `needs`.")
+                    }
+                    None => {
+                        "Pass the value with `# (..)`, or add it to this function's `needs`.".into()
+                    }
                 },
             }),
         }
@@ -20130,11 +20126,9 @@ impl<'a> Body<'a> {
             {
                 (self.place(scrutinee)?, true)
             }
-            K::Local(_)
-            | K::Field { .. }
-            | K::Deref(_)
-            | K::Static(_)
-            | K::Lit(t::Lit::Str(_)) => (self.place(scrutinee)?, false),
+            K::Local(_) | K::Field { .. } | K::Deref(_) | K::Static(_) | K::Lit(t::Lit::Str(_)) => {
+                (self.place(scrutinee)?, false)
+            }
             // A slice borrow is a place. Hold evaluates both endpoints
             // when it creates the slice, before either local can change.
             K::IndexRange { .. } => (self.place(scrutinee)?, false),

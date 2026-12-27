@@ -995,10 +995,8 @@ pub(crate) fn normalize_by_others(
         let mut b = Builder::new(reader, sigs, &*store);
         b.application(bound, trait_scope).is_ok() && b.finish().is_ok()
     };
-    let bounds: Vec<TraitApplication> = (scope.bounds.iter())
-        .filter(represented)
-        .cloned()
-        .collect();
+    let bounds: Vec<TraitApplication> =
+        (scope.bounds.iter()).filter(represented).cloned().collect();
     if bounds.len() == scope.bounds.len() {
         return Err("every bound is represented".into());
     }

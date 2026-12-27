@@ -406,9 +406,8 @@ pub(crate) fn block_tail(block: Node<'_>) -> Option<Node<'_>> {
 /// passed at an exit, not a call's own.
 pub(crate) fn is_entries_after_value(e: Node<'_>) -> bool {
     e.kind() == K::WithPerms
-        && first_expr(e).is_some_and(|v| {
-            !matches!(v.kind(), K::CallExpr | K::MethodCall | K::DerefExpr)
-        })
+        && first_expr(e)
+            .is_some_and(|v| !matches!(v.kind(), K::CallExpr | K::MethodCall | K::DerefExpr))
 }
 
 /// What a body's check found.
@@ -2319,8 +2318,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // as for `direct_evidence`, still has that implementation's value
             Err(_) => {
                 let (reader, sigs) = (&self.cx.reader, self.cx.sigs);
-                let t = crate::queries::normalize_by_others(reader, sigs, &mut self.tys, &self.f, t)
-                    .unwrap_or(t);
+                let t =
+                    crate::queries::normalize_by_others(reader, sigs, &mut self.tys, &self.f, t)
+                        .unwrap_or(t);
                 let result = crate::projection::direct(sigs, &mut self.tys, self.f.owner, t);
                 self.normalizations.insert(written, result);
                 result
@@ -7578,9 +7578,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // individually, including each component of a tuple.
         let giving = result && n.kind() == K::WithPerms && self.return_tails.contains(&n.index());
         let outer_place = self.mutable_place;
-        if result
-            && self.f.ret_mode == Mode::Mut
-            && matches!(n.kind(), K::IndexExpr | K::DerefExpr)
+        if result && self.f.ret_mode == Mode::Mut && matches!(n.kind(), K::IndexExpr | K::DerefExpr)
         {
             self.mutable_place = Some(n.index());
         }
@@ -10916,8 +10914,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if let Some((Mode::Mut, _)) = f.receiver
                 && n.kind() != K::IndexExpr
             {
-                let own = (n.kind() == K::MethodCall && self.steps.contains_key(&n.index()))
-                    .then_some(n);
+                let own =
+                    (n.kind() == K::MethodCall && self.steps.contains_key(&n.index())).then_some(n);
                 self.require_mutable_through(own, rnode, "borrowed by `&mut`");
             }
         }
@@ -12252,10 +12250,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if found.is_empty() {
             // RFC 0003 conversions and universal place/static accessors are
             // outside this stage's concrete declaration coverage.
-            if matches!(
-                name,
-                "truncate" | "narrow" | "try_from" | "lend" | "lend_mut" | "acquire" | "release"
-            ) {
+            let sequence = matches!(kind, Kind::Array(..) | Kind::Slice(_) | Kind::Str);
+            if matches!(name, "lend" | "lend_mut" | "acquire" | "release")
+                || !sequence && matches!(name, "truncate" | "narrow" | "try_from")
+            {
                 return Method::Unknown;
             }
             self.report(Diagnostic::new(
@@ -12337,7 +12335,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             self.check(head, None)
         };
-        self.absorb(receiver);
         // a range whose ends nothing has fixed yet steps by its ends' type
         // (`ops.range`: each integer type implements `Iterator` for a
         // `Range` of it), which the body's uses of the item or the default
@@ -12349,6 +12346,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // otherwise the iterator is chosen at the head: a number whose type
         // nothing has fixed by then takes its default (`types.primitive`)
         self.settle_numbers(receiver);
+        self.absorb(receiver);
         let receiver = self.zonk(receiver);
         let found = crate::queries::iteration_item(
             &self.cx.reader,
@@ -12688,21 +12686,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.payload_args(n, &args, &[], "`to_bits`", None);
                 self.mk(Kind::Int(if w == 32 { IntTy::U32 } else { IntTy::U64 }))
             }
-            kind @ (Kind::Array(..) | Kind::Slice(_))
-                if !self
-                    .cx
-                    .sigs
-                    .primitive_methods
-                    .get(&kind.method_key())
-                    .is_some_and(|m| m.contains_key(&name)) =>
-            {
-                self.absorb(rty);
-                self.unchecked_args(&args)
-            }
             kind @ (Kind::Int(_)
             | Kind::Bool
             | Kind::Char
             | Kind::Float(_)
+            | Kind::Str
             | Kind::Tuple(_)
             | Kind::Array(..)
             | Kind::Slice(_)) => {
@@ -13724,14 +13712,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// `operand` has the type `t`, where the operator is one of runtime code.
-    fn no_operator(
-        &mut self,
-        op: &str,
-        span: Span,
-        t: Ty,
-        operand: Option<Node<'r>>,
-        what: &str,
-    ) {
+    fn no_operator(&mut self, op: &str, span: Span, t: Ty, operand: Option<Node<'r>>, what: &str) {
         let shown = self.show(t);
         let mut d = Diagnostic::new(
             codes::NO_OPERATOR,
@@ -14111,8 +14092,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 while matches!(
                     root.kind(),
                     K::FieldExpr | K::ParenExpr | K::IndexExpr | K::DerefExpr
-                )
-                    && let Some(base) = first_expr(root)
+                ) && let Some(base) = first_expr(root)
                 {
                     root = base;
                 }

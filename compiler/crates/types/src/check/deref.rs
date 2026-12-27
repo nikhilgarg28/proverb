@@ -233,7 +233,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 at,
                 label,
             )
-            .help("write `self`, `&self` or `&mut self`, or take the value as an ordinary parameter"),
+            .help(
+                "write `self`, `&self` or `&mut self`, or take the value as an ordinary parameter",
+            ),
         );
     }
 
@@ -531,7 +533,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .map(|b| TraitApplication {
                 interface: b.interface,
                 receiver: self.tys.subst(b.receiver, &at),
-                arguments: b.arguments.iter().map(|&t| self.tys.subst(t, &at)).collect(),
+                arguments: b
+                    .arguments
+                    .iter()
+                    .map(|&t| self.tys.subst(t, &at))
+                    .collect(),
             })
             .collect();
         (generics.is_empty() && bounds.is_empty())
@@ -646,8 +652,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 matches!(&imp.interface, Some((Def::Item(t), _)) if Some(*t) == index)
                     && crate::coherence::receiver_may_match(sigs, &self.tys, imp.self_ty, ty)
             }),
-            Kind::Param(_) | Kind::Associated(..) => (self.bound_methods(ty, "index").iter())
-                .any(|(_, b)| Some(b.interface) == index),
+            Kind::Param(_) | Kind::Associated(..) => {
+                (self.bound_methods(ty, "index").iter()).any(|(_, b)| Some(b.interface) == index)
+            }
             Kind::Var(_) => false,
             _ => true,
         }
@@ -705,23 +712,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     pub(super) fn leads_through(&self, n: Node<'r>) -> bool {
         matches!(
             n.kind(),
-            K::FieldExpr
-                | K::IndexExpr
-                | K::DerefExpr
-                | K::ParenExpr
-                | K::WithPerms
-                | K::ByExpr
+            K::FieldExpr | K::IndexExpr | K::DerefExpr | K::ParenExpr | K::WithPerms | K::ByExpr
         ) || self.is_element(n)
     }
 
     /// The place reached by these steps from `base` is changed: each of them
     /// is one by `DerefMut`. False if that is reported as an error.
-    pub(super) fn change_steps(
-        &mut self,
-        steps: &[Node<'r>],
-        base: Node<'r>,
-        doing: &str,
-    ) -> bool {
+    pub(super) fn change_steps(&mut self, steps: &[Node<'r>], base: Node<'r>, doing: &str) -> bool {
         for &n in steps {
             let from = self.steps[&n.index()].from;
             let site = step_site(n);
@@ -759,9 +756,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(
                 Diagnostic::new(
                     codes::NOT_MUTABLE,
-                    format!(
-                        "`{name}` is a constant, so what it leads to cannot be {doing}"
-                    ),
+                    format!("`{name}` is a constant, so what it leads to cannot be {doing}"),
                     base.span(),
                     "each use of it is a copy",
                 )
@@ -842,7 +837,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let to = self.led(ty)?;
         let shown = self.show(to);
-        Some(format!("write `{}.*`, which is a `{shown}`", self.stepped(n)))
+        Some(format!(
+            "write `{}.*`, which is a `{shown}`",
+            self.stepped(n)
+        ))
     }
 
     /// Whether one of two types is a number the other one leaves open.
