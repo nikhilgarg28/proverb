@@ -1502,14 +1502,19 @@
     "parts": [
       {
         "quote": "The frontend diagnoses overlap across the selected build graph before bodies are checked, and the core checks it independently even without a use.",
-        "scope": "On all extracted source heads, every reported location and only those locations have an earlier head of the same trait with a common structural instance. The real unifier terminates on every equation list. All legal heads must still be connected to extraction, and Core has its own unifier. The structural-pattern decision also agrees with the independent Core overlap test on arbitrary ground nominal forests.",
+        "scope": "On all extracted source heads, every reported location and only those locations have an earlier head of the same trait with a common structural instance. The real unifier terminates on every equation list. All legal heads must still be connected to extraction, and Core has its own unifier. The structural-pattern decision also agrees with the independent Core overlap test on arbitrary ground nominal forests. The source generic query builder returns only registries in which all ordinary heads can be read and same-trait heads have no common instance. The registration pass accepts every such registry and reports the first conflicting earlier declaration on overlap.",
         "proofs": [
           "NoSpecialization.source",
           "HeadUnification.overlap_iff",
           "HeadUnification.source_reports",
           "NominalOverlap.ground",
           "NominalOverlap.ground_args",
-          "NominalOverlap.agreement"
+          "NominalOverlap.agreement",
+          "HeadUnification.clear",
+          "HeadUnification.register",
+          "HeadUnification.coherent_iff",
+          "HeadUnification.first_clash",
+          "HeadUnification.query_registry"
         ]
       }
     ]
@@ -1554,7 +1559,8 @@
           "HeadUnification.register",
           "HeadUnification.coherent_iff",
           "HeadUnification.first_clash",
-          "HeadUnification.query_registry"
+          "HeadUnification.query_registry",
+          "HeadUnification.clear"
         ]
       }
     ]
