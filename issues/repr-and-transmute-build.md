@@ -297,3 +297,27 @@ Names are those of main at cda87b7af7.
 ### 2026-12-27, project thread "Design repr and transmute"
 
 Planned at the owner's request, after RFC 0111 was accepted.
+
+### 2026-12-27, implementation on PR 914
+
+- Stacked the recorded outcomes from #605 and the existing Lean proofs
+  onto the draft containing #603. The design files still belong to the
+  underlying RFC. Use the combined baseline to check the build diff.
+- Took the two independent corrections early, while building the layout
+  model. The portable C integer now stores its halves in target order.
+  The observation harness reads the bytes directly. The result and later
+  uses can constrain a contract argument before a default applies. Tests
+  also cover an unavailable lifetime and the absence of context.
+- Adapted the tag layout from the interop draft (8e55cff9) for ordinary
+  enums, keeping C linkage separate. The representation stores each tag's
+  bit pattern separately from the index used to select a variant.
+- Added a differential test for arrays, records, unions and tagged enums.
+  The Rust kernel, shared backend layout, Lean IR layout and Clang agreed
+  for 10,000 types on each of x86-64, i686, Armv7 and s390x. In a temporary
+  mutation without tail padding the test failed on S4_4, size 5 versus 8.
+  See [the test instructions](../compiler/crates/codegen/README.md#comparing-aggregate-layouts).
+- Still open in layouts are offsets depending on unknown parameter
+  layouts, unsized transparent structs, ABI checks and the full source
+  corpus. Examples using the byte traits or conversions wait for those
+  milestones. Retiring the old fn-determined package also needs the
+  example link in RFC 0003 updated on the design side.
