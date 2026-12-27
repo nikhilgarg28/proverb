@@ -5662,6 +5662,36 @@ fn chapter13_linear_uses_asserted_and_returned_decisions() {
 }
 
 #[test]
+fn chapter13_linear_uses_known_layout_measurements_as_coefficients() {
+    let w = Workspace::new();
+    let check = |ty: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                r#"use foundation::logical::Nat;
+use foundation::mem::{{layout_size, layout_align}};
+logic fn width<T>(a: Nat, b: Nat, h: @(a === b * layout_size<{ty}>())) -> @(a === 2 * b) {{
+    prove!(_) by linear
+}}
+logic fn stride(a: Nat, b: Nat, h: @(a === layout_align<[u32; 4]>() * b)) -> @(a === b * 4) {{
+    prove!(_) by linear
+}}"#
+            ),
+        );
+        w.run(&["check", "main.prvb"])
+    };
+    success(check("u16"));
+    for ty in ["u32", "T"] {
+        let wrong = check(ty);
+        assert!(
+            !wrong.status.success() && text(&wrong).contains("P0312"),
+            "{}",
+            text(&wrong)
+        );
+    }
+}
+
+#[test]
 fn chapter13_linear_uses_the_library_power_at_a_numeral() {
     let w = Workspace::new();
     let check = |bits| {

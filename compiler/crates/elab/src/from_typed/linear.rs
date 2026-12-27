@@ -884,9 +884,19 @@ impl<'a, 'k> Scope<'a, 'k> {
         }
     }
 
-    /// The application `t` of normal parts, its own projection or public
-    /// power of two computed.
+    /// The application `t` of normal parts, with projections, powers of
+    /// two and known layout measurements computed.
     fn computed(&mut self, st: &mut Store, t: Tm) -> Tm {
+        // A known size or alignment can be a coefficient (mach.value.size).
+        // Ask the kernel for its number, including the oversized case.
+        // Leave an open layout intact so it can still be a shared atom.
+        if let Some(("Layout.size" | "Layout.align", args)) = spine(st, t)
+            && args.len() == 2
+            && let Some(value) = self.k.whnf(st, self.l, &t)
+            && matches!(st.tm_view(value), View::Nat { .. })
+        {
+            return value;
+        }
         // ops.by.prop allows pow2 at a numeral, including the public std
         // wrapper. Its name only selects a candidate. Require conversion in
         // this context, without opening arbitrary client definitions.
