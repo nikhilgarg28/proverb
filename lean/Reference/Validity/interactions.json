@@ -717,6 +717,15 @@
         ],
         "proof": "BoundReach.binding",
         "scope": "Every associated equality selected by the real Core lookup has a path of instantiated supertraits from a written bound of the same receiver. The endpoint has the selected binding and matching ordinary arguments."
+      },
+      {
+        "rules": [
+          "gen.assoc.copy",
+          "core.check.trait",
+          "core.ty.assoc"
+        ],
+        "proof": "BoundReach.witnessed",
+        "scope": "In a ranked parameter scope the abstract lookup's candidate set and the path witnesses through independently declared supertraits agree in both directions. The scope requires faithful duplicate comparison only on reachable applications."
       }
     ]
   }

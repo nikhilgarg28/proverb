@@ -182,8 +182,12 @@ has such a path from a written bound of the receiver. The search covers all
 paths exactly when its result contains the immediate successors of each bound
 it returns. This proof exposed an admitted hierarchy in which three branches
 shared a parent and the search omitted its last ancestor. The depth-limited
-breadth-first search covers that hierarchy. Establishing closure for every
-admitted hierarchy is open. [Independent fix and regression](https://github.com/nikhilgarg28/proverb/pull/942).
+breadth-first search covers that hierarchy. Completeness now follows for any
+ranked hierarchy with faithful duplicate comparison on reached applications.
+For bare bounds, unique trait names and a topological numbering suffice. In
+a ranked parameter scope, the optional binding returned by the real search
+agrees with paths through declarations when matching paths agree. Deriving
+those premises for every admitted scope is open. [Independent fix and regression](https://github.com/nikhilgarg28/proverb/pull/942).
 
 ## Reading a claim
 

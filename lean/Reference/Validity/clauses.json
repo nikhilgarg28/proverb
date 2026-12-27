@@ -698,7 +698,7 @@
       },
       {
         "quote": "An abstract receiver uses its declared bound (including supertraits); a concrete receiver uses the independently checked unique implementation and must satisfy its bounds and logical-index constraints.",
-        "scope": "For an abstract receiver, every bound reported by Core’s inherited-bound search has a derivation through instantiated supertraits from a written bound. The root is always reported. One-step closure of the returned set is necessary and sufficient for completeness. This also traces each selected associated equality to a written bound. Universal closure, method-call checking and the concrete-receiver clause remain open.",
+        "scope": "For an abstract receiver, every bound reported by Core’s inherited-bound search has a derivation through instantiated supertraits from a written bound. The root is always reported. One-step closure of the returned set is necessary and sufficient for completeness. This also traces each selected associated equality to a written bound. Universal closure, method-call checking and the concrete-receiver clause remain open. For a hierarchy with a decreasing rank bounded at the root and faithful duplicate comparison on reached bounds, the search is complete regardless of breadth and joins. For bare bounds a topological numbering and unique declaration names suffice. On a scope certified by ranks and key agreement, presence and absence of an associated binding are characterized by paths from written bounds when matching paths agree on their result.",
         "proofs": [
           "BoundReach.parent_path",
           "BoundReach.walk",
@@ -706,7 +706,14 @@
           "BoundReach.retains",
           "BoundReach.root_mem",
           "BoundReach.complete_iff",
-          "BoundReach.binding"
+          "BoundReach.binding",
+          "BoundReach.closes",
+          "BoundReach.ranked",
+          "BoundReach.bare_path",
+          "BoundReach.declared",
+          "BoundReach.ranked_names",
+          "BoundReach.bare_complete",
+          "BoundReach.witnessed"
         ]
       }
     ]
@@ -1206,7 +1213,7 @@
     "parts": [
       {
         "quote": "Under an abstract bound it remains abstract unless a known type equality determines it.",
-        "scope": "For a parameter receiver, the actual normalizer chooses among the bindings in that parameter’s bound closure. Candidates must have the same trait and positionally matching normalized ordinary arguments under Core’s evidence-insensitive type comparison. The first candidate that binds this member determines the result. If all matching outputs agree, the binding lookup returns a type exactly when there is a declarative witness for it anywhere in the closure. With no such witness, normalization preserves the member, its normalized arguments, indices and evidence. A known equality recurses on the selected type. When it resolves to a parameter, the Copy query uses that parameter’s own guarantee. When it resolves to a scalar, logical, pointer or function type, Copy and Discard both hold. When no equality matches, both class queries use the declared member, even when the original arguments normalize to different types. If the accessible bounds never bind that member, changing the whole implementation table and the supplied evidence preserves both actual decisions. If the selected parameter has one bound on a trait with no supertraits, its inherited closure is exactly that bound and coherence follows for arbitrary searched arguments without an assumption about their equality. For a trait with no ordinary arguments, lookup is exactly its supplied member binding. In a generic function with fresh opened names for the receiver, a free member retains its declared Copy guarantee through the actual operand read. Any equality selected for a parameter receiver comes from a finite path of declared supertraits starting at one of that parameter’s written bounds. Each step instantiates the receiver, ordinary arguments and trait indices. Every returned bound has a path. The bound search includes the root and covers all paths exactly when its result contains every one-step successor of every returned bound.",
+        "scope": "For a parameter receiver, the actual normalizer chooses among the bindings in that parameter’s bound closure. Candidates must have the same trait and positionally matching normalized ordinary arguments under Core’s evidence-insensitive type comparison. The first candidate that binds this member determines the result. If all matching outputs agree, the binding lookup returns a type exactly when there is a declarative witness for it anywhere in the closure. With no such witness, normalization preserves the member, its normalized arguments, indices and evidence. A known equality recurses on the selected type. When it resolves to a parameter, the Copy query uses that parameter’s own guarantee. When it resolves to a scalar, logical, pointer or function type, Copy and Discard both hold. When no equality matches, both class queries use the declared member, even when the original arguments normalize to different types. If the accessible bounds never bind that member, changing the whole implementation table and the supplied evidence preserves both actual decisions. If the selected parameter has one bound on a trait with no supertraits, its inherited closure is exactly that bound and coherence follows for arbitrary searched arguments without an assumption about their equality. For a trait with no ordinary arguments, lookup is exactly its supplied member binding. In a generic function with fresh opened names for the receiver, a free member retains its declared Copy guarantee through the actual operand read. Any equality selected for a parameter receiver comes from a finite path of declared supertraits starting at one of that parameter’s written bounds. Each step instantiates the receiver, ordinary arguments and trait indices. Every returned bound has a path. The bound search includes the root and covers all paths exactly when its result contains every one-step successor of every returned bound. For a hierarchy with a decreasing rank bounded at the root and faithful duplicate comparison on reached bounds, the search is complete regardless of breadth and joins. For bare bounds a topological numbering and unique declaration names suffice. On a scope certified by ranks and key agreement, presence and absence of an associated binding are characterized by paths from written bounds when matching paths agree on their result.",
         "proofs": [
           "ProjectionBinding.arguments",
           "ProjectionBinding.candidate",
@@ -1235,7 +1242,14 @@
           "BoundReach.retains",
           "BoundReach.root_mem",
           "BoundReach.complete_iff",
-          "BoundReach.binding"
+          "BoundReach.binding",
+          "BoundReach.closes",
+          "BoundReach.ranked",
+          "BoundReach.bare_path",
+          "BoundReach.declared",
+          "BoundReach.ranked_names",
+          "BoundReach.bare_complete",
+          "BoundReach.witnessed"
         ]
       }
     ]
@@ -1291,7 +1305,7 @@
     "parts": [
       {
         "quote": "An abstract associated type is Copy only when its declared bounds or a known type equality establish Copy.",
-        "scope": "Given the selected trait and a projection preserved by normalization, Copy is equivalent to membership of that associated name in the trait’s Copy declarations. At that same abstract type the Copy-to-Discard law is equivalent to the explicit compatibility of its two declaration flags. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. Source checking looks up Copy on a trait member exactly when the located item has a type member with the requested identifier and that member has such a resolved bound. In every accepted Core program, all names in both class lists of every original trait refer to its declared associated types. Preparation preserves the traits. Every accepted original trait has disjoint marks. Its class annotations admit one common assignment of generic guarantees over all its members. The actual source member check selects the name with both marks, and the compatibility obtained at Core admission suffices for the class implication in admitted struct, enum and function scopes. For a parameter receiver, the actual normalizer chooses among the bindings in that parameter’s bound closure. Candidates must have the same trait and positionally matching normalized ordinary arguments under Core’s evidence-insensitive type comparison. The first candidate that binds this member determines the result. If all matching outputs agree, the binding lookup returns a type exactly when there is a declarative witness for it anywhere in the closure. With no such witness, normalization preserves the member, its normalized arguments, indices and evidence. A known equality recurses on the selected type. When it resolves to a parameter, the Copy query uses that parameter’s own guarantee. When it resolves to a scalar, logical, pointer or function type, Copy and Discard both hold. If the selected parameter has one bound on a trait with no supertraits, its inherited closure is exactly that bound and coherence follows for arbitrary searched arguments without an assumption about their equality. For a trait with no ordinary arguments, lookup is exactly its supplied member binding. Each selected equality has an inheritance path rooted in the parameter’s own written bounds.",
+        "scope": "Given the selected trait and a projection preserved by normalization, Copy is equivalent to membership of that associated name in the trait’s Copy declarations. At that same abstract type the Copy-to-Discard law is equivalent to the explicit compatibility of its two declaration flags. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. Source checking looks up Copy on a trait member exactly when the located item has a type member with the requested identifier and that member has such a resolved bound. In every accepted Core program, all names in both class lists of every original trait refer to its declared associated types. Preparation preserves the traits. Every accepted original trait has disjoint marks. Its class annotations admit one common assignment of generic guarantees over all its members. The actual source member check selects the name with both marks, and the compatibility obtained at Core admission suffices for the class implication in admitted struct, enum and function scopes. For a parameter receiver, the actual normalizer chooses among the bindings in that parameter’s bound closure. Candidates must have the same trait and positionally matching normalized ordinary arguments under Core’s evidence-insensitive type comparison. The first candidate that binds this member determines the result. If all matching outputs agree, the binding lookup returns a type exactly when there is a declarative witness for it anywhere in the closure. With no such witness, normalization preserves the member, its normalized arguments, indices and evidence. A known equality recurses on the selected type. When it resolves to a parameter, the Copy query uses that parameter’s own guarantee. When it resolves to a scalar, logical, pointer or function type, Copy and Discard both hold. If the selected parameter has one bound on a trait with no supertraits, its inherited closure is exactly that bound and coherence follows for arbitrary searched arguments without an assumption about their equality. For a trait with no ordinary arguments, lookup is exactly its supplied member binding. Each selected equality has an inheritance path rooted in the parameter’s own written bounds. In scopes with a topological numbering and faithful key comparison on reached applications, existence of a matching declaration path is also sufficient to establish the equality when the paths agree.",
         "proofs": [
           "CopyDiscard.projection",
           "CopyDiscard.projection_law",
@@ -1331,7 +1345,8 @@
           "ProjectionBinding.direct_closure",
           "ProjectionBinding.direct_member",
           "ProjectionBinding.direct_consistent",
-          "BoundReach.binding"
+          "BoundReach.binding",
+          "BoundReach.witnessed"
         ]
       },
       {
