@@ -585,3 +585,14 @@ Planned at the owner's request, after RFC 0111 was accepted.
   resulting list.
 - `lake build Proverb.CoreSpec.ByteOrder` passed. Three guards check
   leading zero bytes in either order and the bits of a negative integer.
+
+### Stable implementation identities
+
+- On da140598 the kernel comparison passed for 11,730 terms and the
+  20,000 frame comparisons passed. The library check reported 13
+  unrecognized timeouts. Inserting `FieldCheck` before `ImplItem`
+  had changed the declaration identity of every implementation.
+- Appended both new node kinds after the existing nodes. Compared all
+  existing token and node tags against the stacked base and recomputed
+  each of the 13 identities from the CI log. All 13 map back to the
+  exact entries in `UNFINISHED`. No time limit or entry changed.
