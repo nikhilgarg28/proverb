@@ -222,7 +222,8 @@ pub logic fn value_size<T: ?Discard>(_x: Snap<T>) -> Nat {
 // The byte extent of a borrowed slice fits the address space
 // (transmute.view). There is no such law for an arbitrary snapshot.
 #[attr(Lang { item: "mem.slice_bound" })]
-fn slice_bound<T: ?Discard>(s: &[T]) gives(@(value_size<[T]>(snap!(s)) <= USIZE_MAX));
+fn slice_bound<T: ?Discard>(s: &T)
+    gives(@(value_size<T>(snap!(s)) <= USIZE_MAX && 0 < layout_align<T>()));
 
 // The bytes of a field or element, in address order (`bytes.value`).
 // The empty range is also the input to a zero-sized field's reader.

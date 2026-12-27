@@ -71,7 +71,7 @@ def memSig (op : MemOp) : Sg :=
       params := [("p", .val, ptr), ("c", .mut, permission)], ret := .places [(true, T)]
       intrinsic := some (.mem .viaMut) }
   | .sliceBound => one [("s", .shr, .slice T)] (.owned unit)
-  | .sizeOf | .alignOf => one [] (.owned usize)
+  | .sizeOf | .alignOf | .viewStride => one [] (.owned usize)
 
 def memFns : List (String × Sg) :=
   [("load", memSig .load), ("take", memSig .take), ("store", memSig .store), ("copy", memSig .copy),

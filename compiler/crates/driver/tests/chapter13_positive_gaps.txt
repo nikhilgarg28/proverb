@@ -153,9 +153,6 @@ text-lit/read-without-permission.accept.prvb P0100
 transmute/recast-vec.accept.prvb P0203
 transmute/tagged-pointer-parts.accept.prvb P0100
 transmute/tagged-pointer.accept.prvb P0100
-transmute/view-try-returned.accept.prvb P0203
-transmute/view-try-slice.accept.prvb P0203
-transmute/view-try.accept.prvb P0203
 trust-conditional/conditional-result-perm.accept.prvb P0201
 type-numeric/aggregate-equality.accept.prvb P0300
 type-numeric/checked-shifts.accept.prvb P0312

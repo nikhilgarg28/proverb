@@ -6302,6 +6302,7 @@ fn mem_op_ok(
         }
         (M::Zeroed, [t], []) => matches!(&sig.ret, FnResult::Owned{ty} if is_param(ty,t)),
         (M::SliceBound, [t], [(Mode::Shr, Ty::Slice { elem })]) => unit && is_param(elem, t),
+        (M::SliceBound, [t], [(Mode::Shr, a)]) => unit && is_param(a, t),
         (M::View, [t, u], [(Mode::Shr, p)]) => is_param(p, t) && place(false, u),
         (M::ViewMut, [t, u], [(Mode::Mut, p)]) => is_param(p, t) && place(true, u),
         (M::Transmute, [u], [(Mode::Shr, Ty::Slice { elem })]) => {
@@ -6360,7 +6361,7 @@ fn mem_op_ok(
         (M::ViaMut, [t, ..], [(Mode::Val, q), (Mode::Mut, claim)]) => {
             ptr(q, t) && phantom(claim) && place(true, t)
         }
-        (M::SizeOf | M::AlignOf, [_], []) => {
+        (M::SizeOf | M::AlignOf | M::ViewStride, [_], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if usize(ty))
         }
         _ => false,

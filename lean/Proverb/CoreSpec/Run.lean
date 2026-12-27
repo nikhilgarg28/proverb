@@ -1005,9 +1005,18 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     return .ret [.ptr l.block l.off]
   -- The layout of `T` (`mach.value`): the machine's own, whatever the
   -- cells of a value are.
+  if op == .viewStride then
+    let .slice elem := T | return .ret [.int 1]
+    return .ret [.int (← bytesM P elem).1]
   if op matches .sizeOf | .alignOf then
     let [] := args | stuck "a layout query with arguments"
-    let (size, align) ← bytesM P T
+    -- The alignment of a slice is that of an element, even when
+    -- the range is empty. Its descriptor may be aligned differently.
+    let ofType := match op, T with
+      | .alignOf, .slice e => e
+      | .alignOf, .str => .int 8 false false
+      | _, _ => T
+    let (size, align) ← bytesM P ofType
     return .ret [.int (if op == .sizeOf then size else align)]
   let cells ← sizeM P T
   match op, args with

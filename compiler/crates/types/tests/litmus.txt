@@ -99,7 +99,9 @@ gen-assoc/permission-head-associated-type.reject.prvb: P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
 gen-equiv-laws/symm-missing.reject.prvb: P0225
 gen-exact-equiv/derive-inexact-field.reject.prvb: P0225
+gen-exact-equiv/float-not-exact.reject.prvb: P0225
 gen-exact-equiv/helper-needs-exact.reject.prvb: P0225
+gen-exact-equiv/option-law-inexact.reject.prvb: P0225
 gen-exact-equiv/refl-missing.reject.prvb: P0225
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0206 P0206 P0206 P0225
 gen-impl/identity-differs.reject.prvb: P0225
@@ -392,15 +394,9 @@ text-lit/literal-without-from-static.reject.prvb: P0200
 transmute/align-to-bool.reject.prvb: P0203
 transmute/recast-vec-alignment.reject.prvb: P0203
 transmute/recast-vec.accept.prvb: P0203
-transmute/tagged-pointer-too-large.reject.prvb: P0200
-transmute/tagged-pointer.accept.prvb: P0200
 transmute/target-not-fixed.reject.prvb: P0201
 transmute/view-as-bytes-text.reject.prvb: P0263
 transmute/view-mut-bool.reject.prvb: P0225
-transmute/view-try-none.reject.prvb: P0203
-transmute/view-try-returned.accept.prvb: P0203
-transmute/view-try-slice.accept.prvb: P0203
-transmute/view-try.accept.prvb: P0203
 transmute/zeroed-present-pointer.reject.prvb: P0297
 trust-abi/extern-fn-call-untrusted.reject.prvb: P0231
 trust-conditional/conditional-result-perm.accept.prvb: P0201 P0205 P0205 P0205 P0205 P0205
@@ -490,6 +486,7 @@ types-logical/snapshots-in-signatures-variant-11.reject.prvb: P0200
 types-logical/snapshots-in-signatures-variant-13.reject.prvb: P0200 P0200
 types-logical/snapshots-in-signatures-variant-2.reject.prvb: P0200
 types-logical/snapshots-in-signatures-variant-3.reject.prvb: P0200
+types-logical/snapshots-in-signatures-variant-4.reject.prvb: P0225
 types-logical/snapshots-in-signatures-variant-5.reject.prvb: P0200
 types-logical/snapshots-in-signatures-variant-6.reject.prvb: P0225 P0200
 types-logical/snapshots-in-signatures-variant-7.reject.prvb: P0200

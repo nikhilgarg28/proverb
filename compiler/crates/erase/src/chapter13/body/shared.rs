@@ -45,7 +45,7 @@ pub(super) struct Opened {
     tables: Vec<(String, LocalId)>,
 }
 
-fn view_element(t: &Ty) -> Option<Ty> {
+pub(super) fn view_element(t: &Ty) -> Option<Ty> {
     match t {
         Ty::Slice { elem } => Some((**elem).clone()),
         Ty::Str => Some(Ty::Int {
@@ -1261,7 +1261,18 @@ impl Fx<'_, '_> {
         let [t] = types else {
             return Err(unsupported("a memory operation without its type"));
         };
-        let (size, align) = self.witness(t)?;
+        if op == c::MemOp::ViewStride {
+            return Ok(Value::Use(match t {
+                Ty::Slice { elem } => self.witness(elem)?.0,
+                _ => self.cx.usize_const(1),
+            }));
+        }
+        let elem = if op == c::MemOp::AlignOf {
+            view_element(t)
+        } else {
+            None
+        };
+        let (size, align) = self.witness(elem.as_ref().unwrap_or(t))?;
         // A layout query's result is a concrete `usize`, read from the record.
         if matches!(op, c::MemOp::SizeOf | c::MemOp::AlignOf) {
             if dest.is_some() {
@@ -3564,6 +3575,11 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     let sig = cx.signature(name)?;
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {
         return None;
+    }
+    // A generic view can receive a descriptor or a sized place.
+    // A single size/alignment pair cannot encode both conventions.
+    if sig.type_params.iter().any(|p| p.byte_extent) {
+        return Some(Requirement::concrete());
     }
     // The shared table ABI only has entries for owned results. Even
     // forwarding a table needs a representable entry for every accessor.

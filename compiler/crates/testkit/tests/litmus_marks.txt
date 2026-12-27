@@ -1202,7 +1202,7 @@ transmute/view-mut-unchecked.reject.prvb:8 P0312: reported
 transmute/view-no-bytes.reject.prvb:8 P0312: reported
 transmute/view-over-limit.reject.prvb:8 P0901: reported
 transmute/view-try-after-end.reject.prvb:8 P0224: reported
-transmute/view-try-none.reject.prvb:14 P0312: stopped: P0203 on line 11
+transmute/view-try-none.reject.prvb:14 P0312: reported
 transmute/view-unaligned.reject.prvb:8 P0312: reported
 transmute/zeroed-present-pointer.reject.prvb:7 P0297: reported
 transmute/zeroed-proof.reject.prvb:7 P0297: reported

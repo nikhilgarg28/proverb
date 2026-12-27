@@ -823,14 +823,22 @@ impl Fx<'_, '_> {
         // `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
         // layout; a type with no runtime part has size 0 and alignment 1.
         if let Some(c::Intrinsic::Mem {
-            op: op @ (c::MemOp::SizeOf | c::MemOp::AlignOf),
+            op: op @ (c::MemOp::SizeOf | c::MemOp::AlignOf | c::MemOp::ViewStride),
         }) = sig.intrinsic
         {
             let [t] = types.as_slice() else {
                 return Err(unsupported("a layout query without its type"));
             };
-            let rt = self.rty(t)?;
-            let size = op == c::MemOp::SizeOf;
+            let elem = if op == c::MemOp::SizeOf {
+                None
+            } else {
+                shared::view_element(t)
+            };
+            if op == c::MemOp::ViewStride && elem.is_none() {
+                return Ok(Some(Value::Use(self.cx.usize_const(1))));
+            }
+            let size = op != c::MemOp::AlignOf;
+            let rt = self.rty(elem.as_ref().unwrap_or(t))?;
             if !rt.is_runtime() {
                 return Ok(Some(Value::Use(self.cx.usize_const(if size {
                     0

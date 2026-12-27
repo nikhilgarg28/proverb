@@ -9660,6 +9660,7 @@ impl Types<'_> {
         // (`Env::runtime_params`)
         let runtime = self.env.runtime_params.get(path);
         let used = self.env.used_params.get(path);
+        let passes_extent = self.env.byte_views.contains(path);
         let mut out = vec![];
         for (i, (u, g)) in callee.types.iter().zip(generics.iter()).enumerate() {
             if g.r#const || runtime.is_some_and(|r| r.contains(&g.name)) {
@@ -9764,6 +9765,13 @@ impl Types<'_> {
                         let (w, assocs) =
                             self.witness_selected(node, p, &[*u], args, impls, interface)?;
                         if runtime_name {
+                            if passes_extent {
+                                for (n, u) in iface.assocs.iter().zip(&assocs) {
+                                    if n == super::RECEIVER_SIZE {
+                                        out.push(u.clone());
+                                    }
+                                }
+                            }
                             for n in &open {
                                 out.extend(self.assoc_terms_selected(
                                     node, p, *u, args, impls, interface, n,
@@ -9779,6 +9787,10 @@ impl Types<'_> {
                         let assocs = args.split_off(1 + by.args.len());
                         if runtime_name {
                             for (n, u) in iface.assocs.iter().zip(assocs) {
+                                if passes_extent && n == super::RECEIVER_SIZE {
+                                    out.push(u);
+                                    continue;
+                                }
                                 if !open.contains(&n) {
                                     continue;
                                 }
@@ -9918,6 +9930,16 @@ impl Types<'_> {
                         continue;
                     }
                     if let Some(extent) = self.extent_binding(&q.name, n) {
+                        // A logic function has no run-time type parameter
+                        // scope. Bind the size function before its dictionary.
+                        if n == super::RECEIVER_SIZE
+                            && matches!(self.d.kind, t::DeclKind::LogicFn(_))
+                        {
+                            out.push((
+                                format!("{}::value_size", q.name),
+                                t_::pi(t_::var(&q.name), t_::c("Nat", &[])),
+                            ));
+                        }
                         args.push(extent);
                         continue;
                     }

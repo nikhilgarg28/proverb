@@ -1562,6 +1562,9 @@ pub enum MemOp {
     Zeroed,
     /// Only memory, as witnessed by a real borrow, has this bound.
     SliceBound,
+    /// Element stride of a slice. One for other sources, which do not
+    /// have the zero-stride ambiguity of a slice.
+    ViewStride,
     /// Observe the address of a pointer, or of the first byte of a slice.
     PtrAddress,
 }

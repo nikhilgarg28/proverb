@@ -23,10 +23,10 @@ def main : IO Unit := do
         unless r.count == best && r.before + r.span + r.after == n && r.span * sizeA == r.count * sizeB do
           throw (IO.userError s!"incorrect cut {addr}/{n}/{sizeA}/{sizeB}/{align}: {repr r} vs {best}")
         let bs := List.replicate (n * sizeA) (Proverb.Machine.AByte.data 7)
-        let expected := if addr % align = 0 && bs.length % sizeB = 0 then some (bs.length / sizeB) else none
-        unless tryRun addr bs sizeB align (fun _ => true) == expected &&
-            tryRun addr bs sizeB align (fun _ => false) == none &&
-            tryRun addr bs 0 align (fun _ => true) == none do
+        let expected := if sizeA != 0 && addr % align == 0 && bs.length % sizeB = 0 then some (bs.length / sizeB) else none
+        unless tryRun addr bs sizeA sizeB align (fun _ => true) == expected &&
+            tryRun addr bs sizeA sizeB align (fun _ => false) == none &&
+            tryRun addr bs sizeA 0 align (fun _ => true) == none do
           throw (IO.userError s!"incorrect test {addr}/{n}/{sizeA}/{sizeB}/{align}")
         nchecked := nchecked + 1
   IO.println s!"{nchecked} cuts, {nchecked * 3} checks"

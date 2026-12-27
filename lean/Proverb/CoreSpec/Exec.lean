@@ -436,6 +436,7 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .freshEmpty, [], [] => match sig.ret with | .owned data => block data | _ => false
   | .zeroed, [T], [] => match sig.ret with | .owned r => isParam T r | _ => false
   | .sliceBound, [T], [(.shr, .slice t)] => isParam T t && unit sig.ret
+  | .sliceBound, [T], [(.shr, t)] => isParam T t && unit sig.ret
   | .view, [T, U], [(.shr, p)] =>
     isParam T p && (match sig.ret with | .places [(false, r)] => isParam U r | _ => false)
   | .viewMut, [T, U], [(.mut, p)] =>
@@ -458,7 +459,7 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     ptr T p && phantom claim && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
   | .viaMut, T :: _, [(.val, p), (.mut, claim)] =>
     ptr T p && phantom claim && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
-  | .sizeOf, [_], [] | .alignOf, [_], [] =>
+  | .sizeOf, [_], [] | .alignOf, [_], [] | .viewStride, [_], [] =>
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 

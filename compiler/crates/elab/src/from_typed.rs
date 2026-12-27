@@ -1733,6 +1733,8 @@ impl Env {
                         Some(
                             "mem.view"
                                 | "mem.view_mut"
+                                | "mem.checked_view"
+                                | "mem.checked_view_mut"
                                 | "mem.via"
                                 | "mem.via_mut"
                                 | "mem.offset"
@@ -1769,6 +1771,9 @@ impl Env {
                         && !name.starts_with("Layout.")
                     {
                         env.prelude_fns.insert(path.clone(), name.to_string());
+                    }
+                    if f.attrs.lang.as_deref() == Some("lifetime.reads_model") {
+                        env.byte_views.insert(path.clone());
                     }
                     if f.attrs.lang.as_deref() == Some(POW) {
                         env.pow_fn = Some(path.clone());
@@ -8761,8 +8766,27 @@ impl Types<'_> {
     }
 
     fn byte_view(&self) -> bool {
-        matches!(&self.d.kind, t::DeclKind::Fn(f) if matches!(f.attrs.lang.as_deref(),
-            Some("mem.view" | "mem.view_mut" | "bytes.view" | "bytes.view_mut")))
+        if let t::DeclKind::LogicFn(f) = &self.d.kind {
+            return f.attrs.lang.as_deref() == Some("lifetime.reads_model");
+        }
+        let t::DeclKind::Fn(f) = &self.d.kind else {
+            return false;
+        };
+        matches!(
+            f.attrs.lang.as_deref(),
+            Some(
+                "mem.slice_bound"
+                    | "mem.view"
+                    | "mem.view_mut"
+                    | "mem.checked_view"
+                    | "mem.checked_view_mut"
+                    | "lifetime.accepts"
+                    | "lifetime.view_shared"
+                    | "lifetime.view_exclusive"
+                    | "bytes.view"
+                    | "bytes.view_mut"
+            )
+        )
     }
 
     fn extent_binding(&self, a: &str, n: &str) -> Option<c::TmTree> {
@@ -8940,7 +8964,10 @@ impl Types<'_> {
             Some(item) if item == ABORT && f.body.is_none() => Some(c::Intrinsic::Abort),
             Some(item) if item == UNREACHABLE => None,
             Some(item)
-                if matches!(item.as_str(), "bytes.view" | "bytes.view_mut") && f.body.is_some() =>
+                if matches!(
+                    item.as_str(),
+                    "bytes.view" | "bytes.view_mut" | "lifetime.accepts"
+                ) && f.body.is_some() =>
             {
                 None
             }
@@ -9375,8 +9402,8 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
     Some(match item {
         "mem.zeroed" => c::MemOp::Zeroed,
         "mem.slice_bound" => c::MemOp::SliceBound,
-        "mem.view" => c::MemOp::View,
-        "mem.view_mut" => c::MemOp::ViewMut,
+        "mem.view" | "mem.checked_view" => c::MemOp::View,
+        "mem.view_mut" | "mem.checked_view_mut" => c::MemOp::ViewMut,
         "mem.ptr_address" | "mem.slice_address" => c::MemOp::PtrAddress,
         "mem.ptr_cast" => c::MemOp::PtrCast,
         "mem.transmute" | "mem.read_representation" => c::MemOp::Transmute,
@@ -9397,6 +9424,7 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.take" => c::MemOp::Take,
         "mem.store" => c::MemOp::Store,
         "mem.size_of" => c::MemOp::SizeOf,
+        "mem.view_stride" => c::MemOp::ViewStride,
         "mem.align_of" => c::MemOp::AlignOf,
         _ => return None,
     })
@@ -12017,11 +12045,11 @@ impl<'a> Body<'a> {
             // The trait receiver is the source. Target::types on a
             // member call contains only the member's own arguments.
             && let Some(src) = callee.types.first()
-            && let t::Ty::Slice(elem) = self.tys.d.ty(*src)
+            && (matches!(self.tys.d.ty(*src), t::Ty::Slice(_)) || self.tys.byte_view())
             && let Some(c::Arg::Shr { p } | c::Arg::Mut { p }) = args.first()
             && let Some(g) = self.tys.env.slice_bound.clone()
         {
-            let elem = self.body_ty(e.node, *elem)?;
+            let source = self.body_ty(e.node, *src)?;
             let dst = self.temp(c::Ty::unit());
             let proof = self.fresh("extent");
             self.push(Frame::Assign {
@@ -12030,7 +12058,7 @@ impl<'a> Body<'a> {
                 r: c::RVal::Call {
                     f: c::Target {
                         callee: c::Callee::Fn { g },
-                        types: vec![elem],
+                        types: vec![source],
                         indices: vec![],
                         evidence: vec![],
                     },

@@ -1190,6 +1190,11 @@ partial def dropTargets (t : Kernel.Ty) : List (Target KTm KTy) :=
       ((enumVariants P t).toOption.getD []).flatMap fun v => v.2.flatMap dropTargets
   | none, _ => []
 
+def viewElement : Kernel.Ty → Option Kernel.Ty
+  | .slice t => some t
+  | .str => some (.int 8 false false)
+  | _ => none
+
 -- A place with a descriptor is returned as the descriptor, including when it
 -- is the only result. The shared byte-pointer ABI cannot represent it.
 def returnsDescriptor : Result KTm KTy → Bool
@@ -1226,6 +1231,7 @@ partial def forcedSpecialize : List String :=
   let required := P.fns.filterMap fun (n, sig) =>
     if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
     else if hasAccessorTable P sig || returnsDescriptor P sig.ret ||
+        sig.typeParams.any (·.byteExtent) ||
         sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) then some n
     else match P.bodies.lookup n with
       | none => some n
@@ -2739,7 +2745,11 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (ret : Result KTm KTy) (as : Li
     writePointer P dest v
     return .use .unit
   let [T] := types | throwE (unsupported "a memory operation without its type")
-  let (size, align) ← liftM (witness P T)
+  if op == .viewStride then
+    let .slice elem := T | return .use (← liftM (wordC 1))
+    return .use (← liftM (witness P elem)).1
+  let layoutTy := if op == .alignOf then (viewElement T).getD T else T
+  let (size, align) ← liftM (witness P layoutTy)
   -- A layout query's result is a concrete `usize`, read from the record.
   if op matches .sizeOf | .alignOf then
     if dest.isSome then throwE (unsupported "a layout query into a generic place")
@@ -3153,9 +3163,12 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
   -- layout; a type with no runtime part has size 0 and alignment 1.
   if let some (.mem op) := i then
     if op == .transmute || op == .zeroed then return some (← transmute P types as none)
-    if op matches .sizeOf | .alignOf then
+    if op matches .sizeOf | .alignOf | .viewStride then
       let [t] := types | throwE (unsupported "a layout query without its type")
-      let rt ← liftE (rty P t)
+      if op == .viewStride && (viewElement t).isNone then return some (.use (← liftM (wordC 1)))
+      let layoutTy := if op == .sizeOf then t else (viewElement t).getD t
+      let op := if op == .viewStride then MemOp.sizeOf else op
+      let rt ← liftE (rty P layoutTy)
       if !rt.isRuntime then return some (.use (← liftM (wordC (if op == .sizeOf then 0 else 1))))
       let it ← liftM (typeOf P rt)
       return some (.use (if op == .sizeOf then .sizeOf it else .alignOf it))
@@ -3452,11 +3465,6 @@ def hold (x : String) (p : Place KTm KTy) : LM Unit := do
 /-- At a view, only the description of a place changes. A descriptor
 is built from the address of its elements, never from that of the
 two-word descriptor itself. -/
-def viewElement : Kernel.Ty → Option Kernel.Ty
-  | .slice t => some t
-  | .str => some (.int 8 false false)
-  | _ => none
-
 def viewOrigin (p : Place KTm KTy) (a : Kernel.Ty) : LM (Nat × IOperand) := do
   let path ← place P p
   let zero ← liftM (wordC 0)

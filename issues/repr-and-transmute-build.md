@@ -1137,3 +1137,30 @@ allocated aligned storage, observed its address across a cast and freed
 the original pointer. It returned 42 on C, LLVM and Cranelift in both
 profiles. The printer, prelude and JSON round-trip tests passed for
 1,500 programs.
+
+### Cost of resolving derives
+
+The 20-copy name-resolution case used 8,282,825,779 instructions on
+6537054e and 9,958,228,370 on 4d46bfaf. With the parser and derive
+changes in 8eba4b23 and the address and view work in progress, the same
+Callgrind run used 9,506,993,810 (+14.8% over base). The single-copy
+type check went from 4,638,741,512 to 4,924,540,864 to 4,804,977,001.
+These targeted runs use the package from the benchmark. They still
+leave the cost of the code emitted for each field to investigate.
+
+### Checked lifetime views
+
+Both shared and exclusive views check alignment, byte extent and the
+target reader. A zero stride on a slice fails even at length zero.
+Sized unit still has a well-defined extent. Exclusive failure returns
+the original loan. The relation on success witnesses the byte sequence
+of both snapshots, including representations that a value comparison
+would lose.
+
+The Lean executable passed 8,800 slice cuts and 26,400 view checks.
+A native offset and length sweep (16 by 34) and an exclusive write and
+failure test each passed in both profiles on all three backends. All six
+focused driver tests passed after fixing the source stride check. Among
+the six litmus directories above, three more positives now erase and
+the failed projection reports P0312 at its mark. All 173 marks stayed
+the same or improved. The four type and coverage snapshots passed.

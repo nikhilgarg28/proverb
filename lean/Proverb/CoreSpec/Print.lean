@@ -374,7 +374,7 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"
       | .staticMark => "static_mark" | .staticStorage => "static_storage" | .staticUnmark => "static_unmark"
       | .freshEmpty => "fresh_empty"
-      | .sizeOf => "size_of" | .alignOf => "align_of"
+      | .sizeOf => "size_of" | .alignOf => "align_of" | .viewStride => "view_stride"
   | .bits op => match op with
       | .countOnes => "count_ones" | .countZeros => "count_zeros" | .leadingZeros => "leading_zeros"
       | .trailingZeros => "trailing_zeros" | .rotateLeft => "rotate_left" | .rotateRight => "rotate_right"

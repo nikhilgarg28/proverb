@@ -1055,3 +1055,159 @@ fn checked_conversions_return_the_untouched_source_on_failure() {
         }}"
     ));
 }
+
+#[test]
+fn checked_views_keep_the_lifetime_and_failure_proves_nothing_about_the_bytes() {
+    for source in [
+        include_str!("../../../../litmus/transmute/view-try.accept.prvb"),
+        include_str!("../../../../litmus/transmute/view-try-returned.accept.prvb"),
+        include_str!("../../../../litmus/transmute/view-try-slice.accept.prvb"),
+    ] {
+        accepted(source);
+    }
+    refused(
+        include_str!("../../../../litmus/transmute/view-try-none.reject.prvb"),
+        "P0312",
+        "prove",
+    );
+    refused(
+        include_str!("../../../../litmus/transmute/view-try-after-end.reject.prvb"),
+        "P0224",
+        "Alive",
+    );
+}
+
+#[test]
+fn checked_views_test_address_length_and_content() {
+    runs::runs(
+        r#"
+use foundation::mem::IntoBytes;
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn table<k: Lifetime>(b: Ref<k, [u8]>) -> Option<Ref<k, [u32]>> needs(&Alive<k>) {
+    b.try_view()
+}
+
+fn count(b: &[u8], n: usize, good: bool) -> bool {
+    using b.lend() as r {
+        match table(r) {
+            Some(t) => {
+                let a = &t.deref();
+                good && a.len() == n
+            },
+            None => !good,
+        }
+    }
+}
+
+fn bit<k: Lifetime>(b: Ref<k, [u8]>) -> Option<Ref<k, bool>> needs(&Alive<k>) {
+    b.try_view()
+}
+
+fn accepts(b: &[u8], v: u32) -> bool {
+    using b.lend() as r {
+        match bit(r) {
+            Some(t) => if t.get() {
+                v == 1
+            } else {
+                v == 0
+            },
+            None => v > 1,
+        }
+    }
+}
+
+fn main() -> u32 {
+    let x = [0u32; 12];
+    let b = &x.view<[u8]>();
+    if b.len() != 48 {
+        return 2;
+    }
+    let mut i = 0usize;
+    while i < 16 {
+        let mut n = 0usize;
+        while n <= 33 {
+            let good = i % 4 == 0 && n % 4 == 0;
+            if !count(&b[i..i + n], n / 4, good) {
+                return 3;
+            }
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    let input = [0u8, 1, 2, 255];
+    if !accepts(&input[0..1], 0) || !accepts(&input[1..2], 1) {
+        return 1;
+    }
+    if !accepts(&input[2..3], 2) || !accepts(&input[3..4], 255) {
+        return 2;
+    }
+    if !accepts(&input[0..0], 2) || !accepts(&input[1..3], 2) {
+        return 3;
+    }
+    let bytes = [0u8; 1];
+    using bytes[0..0].lend() as r {
+        match r.try_view<[()]>() {
+            Some(_) => return 1,
+            None => {},
+        }
+    }
+    let units = [(); 5];
+    using units[0..5].lend() as r {
+        match r.try_view<[u8]>() {
+            Some(_) => return 2,
+            None => {},
+        }
+    }
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn checked_views_return_the_exclusive_source_on_failure() {
+    runs::runs(
+        r#"
+use foundation::mem::IntoBytes;
+
+fn change(b: &mut [u8]) -> bool {
+    using b.lend_mut() as r {
+        match r.try_view<u32>() {
+            Ok(mut word) => {
+                word.deref_mut() = 42;
+                true
+            },
+            Err(mut original) => {
+                let a = &mut original.deref_mut();
+                if a.len() == 1 {
+                    a[0] = 7;
+                }
+                false
+            },
+        }
+    }
+}
+
+fn main() -> u32 {
+    let mut words = [0u32; 3];
+    {
+        let b = &mut words.view_mut<[u8]>();
+        if b.len() != 12 {
+            return 2;
+        }
+        if !change(&mut b[4..8]) {
+            return 3;
+        }
+        if change(&mut b[1..5]) || change(&mut b[8..9]) {
+            return 4;
+        }
+        if b[8] != 7 {
+            return 5;
+        }
+    }
+    words[1]
+}
+"#,
+    );
+}

@@ -7452,7 +7452,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `mod.std.trusted.checked`: what makes a reference valid is its lifetime, and
     /// only the lifetime rules vouch for that. So outside the lending rules,
-    /// which have no body, three trusted functions with checked bodies build
+    /// which have no body, trusted projections with checked bodies build
     /// a `Ref` or a `RefMut`, and no other function that runs builds or
     /// changes one. Privacy keeps the fields inside `std::lifetime`; this
     /// holds within it and its descendants. Reports and returns true when
@@ -7470,14 +7470,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let decl = reader.node(self.sig.file, self.sig.node);
         let world = reader.std();
         if decl.child(K::TrustedNote).is_some()
-            && proverb_typed::PROJECTIONS.iter().any(|name| {
-                world.lang_item(name).is_some_and(|f| {
+            && world.in_std(world.file(self.sig.file).module)
+            && let Some(item) = proverb_resolve::lang_attr(decl, reader.text(self.sig.file))
+            && proverb_typed::PROJECTIONS.contains(&item.as_str())
+        {
+            // Inherent methods are not module items. Only the method
+            // returning the same kind of reference can extend its loan.
+            let allowed = match item.as_str() {
+                "lifetime.view_shared" => self.sig.receiver.is_some() && reader.is_lang(id, "ref"),
+                "lifetime.view_exclusive" => {
+                    self.sig.receiver.is_some() && reader.is_lang(id, "ref_mut")
+                }
+                _ => world.lang_item(&item).is_some_and(|f| {
                     let f = world.item(f);
                     (f.file, f.node) == (self.sig.file, self.sig.node)
-                })
-            })
-        {
-            return false;
+                }),
+            };
+            if allowed {
+                return false;
+            }
         }
         let name = self.cx.sigs.adts[&id].name.clone();
         self.report(
@@ -7490,7 +7501,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 at,
                 "nothing here shows how long this reference is valid",
             )
-            .note("only the trusted functions `project_ref`, `project_mut` and `split_mut` make a reference from its fields")
+            .note("only the trusted projections `project_ref`, `project_mut`, `split_mut` and checked views make a reference from its fields")
             .help("select the part with a `Part`, `PartMut` or `Split`, and call one of them"),
         );
         true

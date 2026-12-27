@@ -97,10 +97,11 @@ theorem extent_spec {addr bytes step align n : Nat} (h : extent addr bytes step 
 /-- A reference keeps its input location. Only its destination
 element count is computed. Check validity only after the two cheap
 tests have succeeded. -/
-def tryRun (addr : Nat) (bs : List AByte) (width align : Nat)
+def tryRun (addr : Nat) (bs : List AByte) (sourceWidth width align : Nat)
     (check : List AByte → Bool) : Option Nat := do
-  let n ← extent addr bs.length width align
-  if check bs then some n else none
+  if sourceWidth = 0 then none else
+    let n ← extent addr bs.length width align
+    if check bs then some n else none
 
 /-- The destination reader sees exactly the bytes of the live run.
 The predicate may describe a whole slice, including an empty one.
@@ -110,10 +111,13 @@ theorem tryRun_sound (src : Writer V t A) {block : Block V} {loc : Loc}
     {check : List AByte → Bool} {reads : List AByte → B → Prop}
     (correct : ∀ bs, check bs = true ↔ ∃ y, reads bs y)
     {addr width align count : Nat}
-    (ok : tryRun addr (block.read loc.addr.off (n * V.size t)) width align check = some count) :
-    width ≠ 0 ∧ count * width = n * V.size t ∧ addr % align = 0 ∧
+    (ok : tryRun addr (block.read loc.addr.off (n * V.size t)) (V.size t) width align check = some count) :
+    V.size t ≠ 0 ∧ width ≠ 0 ∧ count * width = n * V.size t ∧ addr % align = 0 ∧
       ∃ y, reads (runBytes src.toReader n xs) y := by
   unfold tryRun at ok
+  split at ok
+  · contradiction
+  rename_i srcWidth
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ok
   obtain ⟨k, ek, hk⟩ := ok
   split at hk
@@ -122,7 +126,7 @@ theorem tryRun_sound (src : Writer V t A) {block : Block V} {loc : Loc}
     obtain ⟨pos, len, aligned⟩ := extent_spec ek
     rw [Block.read_length] at len
     rw [run_read src run] at valid
-    exact ⟨pos, len, aligned, (correct _).mp valid⟩
+    exact ⟨srcWidth, pos, len, aligned, (correct _).mp valid⟩
   · contradiction
 
 /-- Each element returned by the cut decodes directly from the

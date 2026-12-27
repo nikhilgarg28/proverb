@@ -573,8 +573,8 @@ impl<T: ?Discard> Split<[T]> for Cut {
 // like any other, and the core checks that what the selector returns
 // outlives the call. What is trusted is the last step, building the
 // reference: that the part is valid for as long as the whole is, `k`,
-// though the body saw it only within a shorter loan. These three are the
-// only functions the compiler lets build a `Ref` or a `RefMut`.
+// though the body saw it only within a shorter loan. The checked views
+// below carry the same obligation.
 
 #[attr(Lang { item: "lifetime.project_ref" })]
 pub trusted "Project: a part of a shared place is valid while the whole is"
@@ -700,3 +700,117 @@ pub fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mi
     (RefMut<k, [T]>, RefMut<k, [T]>),
 >
     needs(&Alive<k>);
+
+use foundation::mem::{IntoBytes, TryFromBytes, FromBytes, align_of};
+use foundation::logical::Exists;
+
+// The models needn't determine the snapshots, for instance for a NaN.
+#[attr(Lang { item: "lifetime.reads_model" })]
+pub logic fn reads_model<A: ?Discard + IntoBytes, B: ?Discard + TryFromBytes>(
+    a: ModelOf<A>,
+    b: ModelOf<B>,
+) -> Prop {
+    exists |x: Snap<A>|
+        exists |y: Snap<B>|
+            <A as Model>::model(x) === a && <B as Model>::model(y) === b && B::reads(A::bytes(x), y)
+}
+
+// An empty slice of nonempty elements has an address and a length.
+// A slice of empty elements has no length determined by its bytes.
+#[attr(Lang { item: "mem.view_stride" })]
+trusted "View rejects a source slice with zero stride before examining its bytes"
+fn view_stride<A: ?Discard>() -> usize;
+
+#[attr(Lang { item: "mem.slice_address" })]
+trusted "View tests the address of the first byte, including at the end of a range"
+fn slice_address(b: &[u8]) -> usize;
+
+// Private to the View rule. Call only after testing the same bytes
+// at the same address, with the loan still held.
+#[attr(Lang { item: "mem.checked_view" })]
+trusted "View reborrows the shared bytes whose alignment and validity were tested"
+fn accepted<A: ?Discard + IntoBytes, B: ?Discard + TryFromBytes>(a: &A) -> (b: &B)
+    gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
+
+#[attr(Lang { item: "mem.checked_view_mut" })]
+trusted "View reborrows the exclusive bytes whose alignment and validity were tested"
+fn accepted_mut<A: ?Discard + IntoBytes + FromBytes, B: ?Discard + IntoBytes + TryFromBytes>(
+    a: &mut A,
+) -> (b: &mut B);
+
+#[attr(Lang { item: "lifetime.accepts" })]
+fn accepts<B: ?Discard + TryFromBytes>(b: &[u8]) -> bool {
+    let align = align_of<B>();
+    if align == 0 {
+        false
+    } else {
+        slice_address(&b) % align == 0 && B::check(&b)
+    }
+}
+
+impl<k: Lifetime, A: ?Discard + IntoBytes> Ref<k, A> {
+    #[attr(Lang { item: "lifetime.view_shared" })]
+    pub trusted "View: the shared reference keeps the lifetime of the place whose bytes were tested"
+    fn try_view<B: ?Discard + TryFromBytes>(self) -> (r: Option<Ref<k, B>>)
+        needs(&Alive<k>)
+        gives(
+            @(
+                match r {
+                    Some(b) => reads_model<A, B>(self, b),
+                    None => 0 === 0,
+                }
+            ),
+        )
+    {
+        if view_stride<A>() == 0 {
+            return None;
+        }
+        let s = &self.deref();
+        if accepts<B>(&s.view<[u8]>()) {
+            let x = &accepted<A, B>(&s);
+            let view = &x.lend();
+            using view as r {
+                let a = snap!(s);
+                let b = snap!(x);
+                let lent: @(view.value === x) = _;
+                let entered: @(r === view.value) = _;
+                let same: @(x === r) = sym(trans(entered, lent));
+                let link: @(s === self) = _;
+                let accepted: @(B::reads(A::bytes(a), b)) = _;
+                let witnesses: @(
+                    exists |u: Snap<A>|
+                        exists |v: Snap<B>|
+                            <A as Model>::model(u) === self && <B as Model>::model(v) === r
+                                && B::reads(A::bytes(u), v)
+                ) = Exists::Witness(a) @ (Exists::Witness(b) @ _);
+                let valid: @(reads_model<A, B>(self, r)) = prove!(_)
+                    by |g: Goal| g.open(names!(reads_model)).check();
+                return Some(Ref { pointer: r.pointer, captured: r.captured })
+            }
+        }
+        None
+    }
+}
+
+impl<k: Lifetime, A: ?Discard + IntoBytes + FromBytes> RefMut<k, A> {
+    #[attr(Lang { item: "lifetime.view_exclusive" })]
+    pub trusted "View: transfer the exclusive reference on success and return it intact on failure"
+    fn try_view<B: ?Discard + IntoBytes + TryFromBytes>(self) -> Result<RefMut<k, B>, Self>
+        needs(&Alive<k>)
+    {
+        if view_stride<A>() == 0 {
+            return Err(self);
+        }
+        let mut whole = self;
+        {
+            let s = &mut whole.deref_mut();
+            if accepts<B>(&s.view<[u8]>()) {
+                let x = &mut accepted_mut<A, B>(&mut s);
+                using x.lend_mut() as r {
+                    return Ok(RefMut { pointer: r.pointer, captured: r.captured })
+                }
+            }
+        }
+        Err(whole)
+    }
+}
