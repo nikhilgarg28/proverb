@@ -701,7 +701,7 @@
     "parts": [
       {
         "quote": "a tuple or array of Copy types",
-        "scope": "The kernel class of every array equals the class of its element, regardless of length. A tuple is Copy exactly when every immediate component is Copy, including empty tuples. Flattening any finite nesting yields the same decision. Boolean arrays at every depth have independent Copy derivations and are accepted by the actual kernel.",
+        "scope": "The kernel class of every array equals the class of its element, regardless of length. A tuple is Copy exactly when every immediate component is Copy, including empty tuples. Flattening any finite nesting yields the same decision. Boolean arrays at every depth have independent Copy derivations and are accepted by the actual kernel. For aggregates mixing scalar, pointer and parameter leaves, acceptance is equivalent to a bound derivation for each parameter leaf.",
         "proofs": [
           "CopyDepth.normalized",
           "CopyDepth.every_depth",
@@ -709,16 +709,21 @@
           "CopyDepth.copy",
           "CopyDepth.array_copy",
           "CopyDepth.tuple_copy",
-          "CopyDepth.all_depths"
+          "CopyDepth.all_depths",
+          "CopyParameters.aggregate",
+          "CopyParameters.checked_aggregate"
         ],
         "exhaustive": "The equations quantify over every Core program, element type, array length, tuple arity and tuple proof list. Other constructors supply the component class judgments required by this structural clause."
       },
       {
         "quote": "a type parameter bounded `Copy`",
-        "scope": "For a type normalizing to a parameter, the scope lookup decides its Copy bound. The qualification is discharged outright for the actual parameter syntax.",
+        "scope": "For a type normalizing to a parameter, the scope lookup decides its Copy bound. The qualification is discharged outright for the actual parameter syntax. In a binder list from the prepared program of an actually accepted Core input, that same Copy evidence implies plain and Discard.",
         "proofs": [
           "CopyBound.lookup",
-          "CopyBound.abstract"
+          "CopyBound.abstract",
+          "CopyParameters.in_scope",
+          "CopyParameters.admitted",
+          "CopyParameters.checked_program"
         ]
       },
       {
@@ -736,6 +741,21 @@
         "proofs": [
           "CopyDepth.atomic",
           "CopyDepth.atomic_aggregate"
+        ]
+      },
+      {
+        "quote": "or a type parameter both `Copy` and `?Discard`, is rejected (`core.check.copy`).",
+        "scope": "For every list of named binder lists, the real admission check accepts exactly when every Copy binder forbids ?Discard. Its diagnostic identifies the first incompatible declaration. A conflict on any struct, enum, ordinary function or erased-function header as written precludes acceptance of the complete Core program. A previous phase may select its own diagnostic. Trait and implementation binders and source translation are open.",
+        "proofs": [
+          "CopyParameters.compatible",
+          "CopyParameters.accepts",
+          "CopyParameters.errors",
+          "CopyParameters.declarations",
+          "CopyParameters.snapshots",
+          "CopyParameters.prepared",
+          "CopyParameters.headers",
+          "CopyParameters.conflict_rejects",
+          "CopyParameters.singleton"
         ]
       }
     ]
@@ -1906,11 +1926,30 @@
       },
       {
         "quote": "A `Copy` type is `Discard`",
-        "scope": "For any finite nesting of tuples and arrays, an implication from Copy to Discard for the component types gives that same implication for the enclosing type. Discharging it at every nonstructural type is open. The implication is discharged outright for Boolean, integer, character, float and pointer or function types and any array or tuple built from them.",
+        "scope": "For any finite nesting of tuples and arrays, an implication from Copy to Discard for the component types gives that same implication for the enclosing type. Discharging it at every nonstructural type is open. The implication is discharged outright for Boolean, integer, character, float and pointer or function types and any array or tuple built from them. Every admitted parameter scope from a checked Core header gives both plain and Discard for its Copy parameters. A shared theorem composes the result for arbitrary mixtures and nesting of those leaves in an original program header.",
         "proofs": [
           "CopyDepth.copy_discard",
           "CopyDepth.atomic",
-          "CopyDepth.atomic_aggregate"
+          "CopyDepth.atomic_aggregate",
+          "CopyParameters.in_scope",
+          "CopyParameters.admitted",
+          "CopyParameters.checked_program",
+          "CopyParameters.checked_aggregate"
+        ]
+      },
+      {
+        "quote": "and so is a parameter bounded both `Copy` and `?Discard`.",
+        "scope": "For every list of named binder lists, the real admission check accepts exactly when every Copy binder forbids ?Discard. Its diagnostic identifies the first incompatible declaration. A conflict on any struct, enum, ordinary function or erased-function header as written precludes acceptance of the complete Core program. A previous phase may select its own diagnostic. Trait and implementation binders and source translation are open.",
+        "proofs": [
+          "CopyParameters.compatible",
+          "CopyParameters.accepts",
+          "CopyParameters.errors",
+          "CopyParameters.declarations",
+          "CopyParameters.snapshots",
+          "CopyParameters.prepared",
+          "CopyParameters.headers",
+          "CopyParameters.conflict_rejects",
+          "CopyParameters.singleton"
         ]
       }
     ]
@@ -1920,12 +1959,17 @@
     "parts": [
       {
         "quote": "A type parameter is `Copy` where its bounds say so",
-        "scope": "For every Core program and parameter name, the real classifier returns exactly the Copy bit of its first matching scope entry. The same holds for any type normalizing to that parameter.",
+        "scope": "For every Core program and parameter name, the real classifier returns exactly the Copy bit of its first matching scope entry. The same holds for any type normalizing to that parameter. In a binder list from the prepared program of an actually accepted Core input, that same Copy evidence implies plain and Discard. For aggregates mixing scalar, pointer and parameter leaves, acceptance is equivalent to a bound derivation for each parameter leaf.",
         "proofs": [
           "CopyBound.lookup",
           "CopyBound.abstract",
           "CopyBound.parameter",
-          "CopyBound.independent"
+          "CopyBound.independent",
+          "CopyParameters.in_scope",
+          "CopyParameters.admitted",
+          "CopyParameters.checked_program",
+          "CopyParameters.aggregate",
+          "CopyParameters.checked_aggregate"
         ]
       }
     ]

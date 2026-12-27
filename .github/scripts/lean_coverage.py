@@ -552,7 +552,7 @@ def main():
                          for part in row.get('parts', []))
         completed = sum(row['clauseCoverage'] == 'complete' for row in current)
         joint = Counter(row['jointCoverage'] for row in current)
-        lines.append(f"{exhaustive} quoted clauses have an exhaustive formalization. "
+        lines.append(f"{exhaustive} quoted {'clause has' if exhaustive == 1 else 'clauses have'} an exhaustive formalization. "
                      f"{completed} current rule IDs have reviewed whole-clause coverage. "
                      f"Joint consistency: {joint['scoped']} have scoped proofs, "
                      f"{joint['pending']} are assigned to open obligations without a joint proof, "

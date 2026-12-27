@@ -493,6 +493,32 @@
           "core.check.move"
         ],
         "scope": "In the exact store supplied to the assignment continuation, a writable non-Copy parameter local returns the new right-hand side term on its next move."
+      },
+      {
+        "proof": "CopyParameters.checked_program",
+        "rules": [
+          "types.class.copy",
+          "types.class.copy.param",
+          "core.ctx.own.cell"
+        ],
+        "scope": "Every accepted Core program has a prepared environment in which the same declared bounds justify Copy, plain and Discard for each Copy parameter in the admitted headers."
+      },
+      {
+        "proof": "CopyParameters.conflict_rejects",
+        "rules": [
+          "types.class.copy",
+          "core.ctx.own.cell"
+        ],
+        "scope": "A conflicting Copy and ?Discard binder in an original struct, enum or function header forces the entire Core checker to reject. Earlier checks may determine the diagnostic."
+      },
+      {
+        "proof": "CopyParameters.checked_aggregate",
+        "rules": [
+          "types.class.copy",
+          "types.class.copy.param",
+          "core.ctx.own.cell"
+        ],
+        "scope": "For any accepted Core program header, one independent derivation decides Copy for every aggregate of supported scalars, pointers and parameters. The same derivation gives positive plain and Discard decisions for that aggregate."
       }
     ]
   }

@@ -4173,18 +4173,16 @@ private partial def snap (P : Program) (path : List String) (d : SnapDecl) (s : 
                done := defs.map (·.name) ++ s.done }
 end
 
-/-- The program with a snapshot type for each struct, enum and union that has
-one. An inductive declaration goes after the definitions it names, and a
-definition that names a snapshot type after that type. -/
-partial def Program.withSnapshots (P : Program) : Program := Id.run do
+-- spec: core.check.snapshot.inductive core.syntax.decls
+private def orderedSnapshots? (P : Program) : Option Sequence := Id.run do
   let mut banned : List String := []
   for _ in [:P.structs.length + P.enums.length + 1] do
     let P' := { P with snaps := P.snapDecls banned }
     let out := order P'
     if out.banned.isEmpty then
-      return { P' with inductives := out.inductives, definitions := out.definitions, snaps := out.snaps }
+      return some out
     banned := banned ++ out.banned
-  return P
+  return none
 where
   order (P : Program) : Sequence := Id.run do
     let after (name : Option String) (s : Sequence) : Sequence :=
@@ -4199,6 +4197,15 @@ where
     -- a declaration after a definition that is not there stays so, and the
     -- kernel refuses it (`core.syntax.decls`)
     return { s with inductives := s.inductives ++ P.inductives.filter (!s.done.contains ·.name) }
+
+/-- The program with a snapshot type for each struct, enum and union that has
+one. An inductive declaration goes after the definitions it names, and a
+definition that names a snapshot type after that type. -/
+-- spec: core.check.snapshot.inductive
+def Program.withSnapshots (P : Program) : Program :=
+  match orderedSnapshots? P with
+  | none => P
+  | some out => { P with inductives := out.inductives, definitions := out.definitions, snaps := out.snaps }
 
 /-- `L |- t : A`, by the kernel. -/
 def check (P : Program) (L : List (String × KTy)) (t : KTm) (A : KTy) : Except String Unit := do
@@ -5892,10 +5899,9 @@ def sigTys (sig : FnSig KTm KTy) : List Ty :=
     | .owned R => [R]
     | .places cs => cs.map (·.2)
 
-/-- The program with the kernel's constant for each trait value type it
-writes (`core.any.kernel`), one per skeleton. A skeleton does not change under substitution, so the types a program writes
-give every constant its checking needs. -/
-def Program.prepareTypes (P : Program) : Chk Program := do
+/-- The logical definitions required for the program's trait values and mutable statics. -/
+-- spec: core.any.kernel types.tuple.dependent
+def Program.snapshotDefinitions (P : Program) : Chk (List ProofKernel.Definition) := do
   let tys := P.sigs.flatMap (fun f => sigTys f.2)
     ++ P.structs.flatMap (fun d => d.fields.map (·.2))
     ++ P.enums.flatMap (fun d => d.variants.flatMap (·.2))
@@ -5918,7 +5924,15 @@ def Program.prepareTypes (P : Program) : Chk Program := do
   let keys := (P.statics.filter (·.mutable)).zipIdx.map fun (d, i) => staticKeyDefinition d.name i
   let keys := keys.filter fun k => !P.definitions.any fun d =>
     d.name == k.name && d.type == k.type && d.value == k.value && d.opaqueBody == k.opaqueBody
-  return { P with definitions := P.definitions ++ defs ++ keys }.withSnapshots
+  return P.definitions ++ defs ++ keys
+
+/-- The program with the kernel's constant for each trait value type it
+writes (`core.any.kernel`), one per skeleton. A skeleton does not change under substitution, so the types a program writes
+give every constant its checking needs. -/
+-- spec: core.any.kernel core.check.snapshot.inductive
+def Program.prepareTypes (P : Program) : Chk Program := do
+  let definitions ← P.snapshotDefinitions
+  return { P with definitions }.withSnapshots
 
 /-- Whether a struct can be aligned to `n` (`layout.repr.align`). -/
 def isAlignment (n : Nat) : Bool := n == 2 ^ Nat.log2 n && n ≤ 2 ^ 28
@@ -6072,9 +6086,23 @@ def checkTupleSignature (P : Program) (name : String) (sig : FnSig KTm KTy) : Ch
           throw { decl := name, rule := "types.tuple.dependent"
                   detail := "the dependent tuple's snapshot is ill-typed at its listed proof positions" }
 
-/-- Every erased function has a body unless it is trusted, the erased
-functions call each other with no cycle, and every body checks. -/
-def Program.check (P : Program) : Chk Unit := do
+/-- Class-bound lists inspected by program admission, in diagnostic order. -/
+-- spec: types.class.copy core.ctx.own.cell
+def Program.copyParameterLists (P : Program) : List (String × List TyParam) :=
+  P.structs.map (fun d => (d.name, d.typeParams)) ++ P.enums.map (fun d => (d.name, d.typeParams))
+    ++ P.sigs.map (fun (n, s) => (n, s.typeParams))
+
+-- spec: types.class.copy core.ctx.own.cell
+def checkCopyParameters : List (String × List TyParam) → Chk Unit
+  | [] => pure ()
+  | (name, ps) :: ds =>
+    if ps.any fun q => q.copy && q.maybeLinear then
+      throw { decl := name, rule := "core.check.copy", detail := "a type parameter is both Copy and ?Discard" }
+    else checkCopyParameters ds
+
+/-- Check the target layout, names, binders and the types of constant arguments. -/
+-- spec: core.syntax.functions core.syntax.decls
+def Program.checkNamesAndConstants (P : Program) : Chk Unit := do
   unless P.usize == 32 || P.usize == 64 do
     throw { rule := "core.syntax.decls", detail := "unsupported pointer width" }
   unless P.scalarAlign.valid P.usize do
@@ -6109,7 +6137,10 @@ def Program.check (P : Program) : Chk Unit := do
     for (m, sig) in t.members do
       once s!"{t.name}::{m}" (t.lead.map (·.name) ++ t.indices.map (·.1)) sig
   P.constsOk
-  let P ← P.prepareTypes
+
+/-- Admit logical declarations and check the data declarations and Drop signatures. -/
+-- spec: core.syntax.decls types.class.copy types.class.phantom core.check.drop-def
+def Program.checkDataDeclarations (P : Program) : Chk Unit := do
   -- Every logical declaration is admitted before anything uses it.
   if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then
     throw { decl, rule := "core.syntax.decls", detail }
@@ -6162,11 +6193,18 @@ def Program.check (P : Program) : Chk Unit := do
         && sig.needs.isEmpty && sig.gives.isEmpty
         && (match sig.ret with | .owned (.tuple []) => true | _ => false) do
       bad "its drop is not written `fn drop(self: &mut Self)`"
-  let paramLists := P.structs.map (fun d => (d.name, d.typeParams)) ++ P.enums.map (fun d => (d.name, d.typeParams))
-    ++ P.sigs.map (fun (n, s) => (n, s.typeParams))
-  for (name, ps) in paramLists do
-    if ps.any fun q => q.copy && q.maybeLinear then
-      throw { decl := name, rule := "core.check.copy", detail := "a type parameter is both Copy and ?Discard" }
+
+/-- The prepared program supplies the environment for all subsequent checks. -/
+-- plumbing: pass the prepared declaration environment to all downstream checks
+def Program.checkHeaders (P : Program) : Chk Program := do
+  P.checkNamesAndConstants
+  let Q ← P.prepareTypes
+  Q.checkDataDeclarations
+  return Q
+
+/-- Check intrinsic signatures, models, layouts, implementations and bodies. -/
+-- spec: core.check.prim types.logical.model.replace core.syntax.functions
+def Program.checkDefinitions (P : Program) : Chk Unit := do
   for (name, sig) in P.fns do
     if let some i := sig.intrinsic then
       unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) (staticMutOf P) do
@@ -6246,5 +6284,13 @@ def Program.check (P : Program) : Chk Unit := do
   for (name, body) in P.bodies do
     let some sig := P.fns.lookup name | throw { decl := name, rule := "core.syntax.functions", detail := "a body with no signature" }
     (checkFn P sig body).mapError (·.inDecl name)
+
+/-- Every erased function has a body unless it is trusted, the erased
+functions call each other with no cycle, and every body checks. -/
+-- spec: core.syntax.decls types.class.copy core.syntax.functions
+def Program.check (P : Program) : Chk Unit := do
+  let Q ← P.checkHeaders
+  checkCopyParameters Q.copyParameterLists
+  Q.checkDefinitions
 
 end Proverb.CoreSpec.Kernel

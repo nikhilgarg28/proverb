@@ -101,6 +101,11 @@ on a writable local. Moving empties the local, and both uses reject on the
 resulting store. Reinitialization by a checked assignment makes the new
 term available to the next move. Right-hand side evaluation, conversion
 and the source choice of operation are separate obligations.
+[CopyParameters](CopyParameters.lean) gives a stage for the header check
+that treats `Copy` and `?Discard` as incompatible. Preparation preserves the
+original binder lists. A conflict in an original struct, enum or function
+header forces the whole Core checker to reject. Every accepted header
+supplies the same scope to the proofs for Copy, plain and Discard.
 
 [CopyDepth](CopyDepth.lean) discharges the clause “a tuple
 or array of Copy types” for any tuple, array length and nesting depth.

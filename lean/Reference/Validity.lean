@@ -9,8 +9,8 @@ import Reference.Validity.Constant
 import Reference.Validity.Conversion
 import Reference.Validity.Copy
 import Reference.Validity.CopyBound
-import Reference.Validity.ParameterMove
 import Reference.Validity.CopyDepth
+import Reference.Validity.CopyParameters
 import Reference.Validity.FieldMove
 import Reference.Validity.Formula
 import Reference.Validity.Index
@@ -20,6 +20,7 @@ import Reference.Validity.Obligation
 import Reference.Validity.Operands
 import Reference.Validity.Orphan
 import Reference.Validity.Parameter
+import Reference.Validity.ParameterMove
 import Reference.Validity.Place
 import Reference.Validity.Primitive
 import Reference.Validity.Projection
