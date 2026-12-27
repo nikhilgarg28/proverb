@@ -175,16 +175,18 @@ theorem proved_result (hcalc : Calculation op args x) (hw : 0 < w) (fit : InRang
     prim (op .proved) (.int w s size) ins args heap = .ok ([.int x], heap) :=
   executes hcalc hw size ins heap (.exact fit)
 
-/-- The two reasons a conversion is legal lead to the same step. A type
-inclusion needs no individual fit fact. -/
+/-- A value already in the destination range is unchanged in either
+single-result mode. The signature determines which mode can be used. -/
 -- spec: ops.as.value ops.no-test ops.int.convert
 theorem cast_value {fromWidth : Nat} {fromSigned : Bool}
-    (source : InRange fromSigned fromWidth x) (hw : 0 < w)
-    (admit : (∀ z, InRange fromSigned fromWidth z → InRange s w z) ∨ InRange s w x)
+    (hw : 0 < w) (fit : InRange s w x)
     (sourceSize destSize : Bool) (heap : Heap) :
-    prim (.convert .proved) (.int w s destSize) [.int fromWidth fromSigned sourceSize]
-        [[.int x]] heap = .ok ([.int x], heap) :=
-  proved_result .convert hw (admit.elim (fun all => all x source) id) _ _ _
+    let run := fun m => prim (.convert m) (.int w s destSize) [.int fromWidth fromSigned sourceSize]
+        [[.int x]] heap
+    run .proved = .ok ([.int x], heap) ∧ run .wrapping = .ok ([.int x], heap) :=
+  ⟨proved_result .convert hw fit _ _ _,
+   executes .convert hw destSize [.int fromWidth fromSigned sourceSize] heap
+     (.wrapped (s := s) ⟨fit, rfl⟩)⟩
 
 -- spec: ops.as.value
 theorem char_code (scalar : Nat) (heap : Heap) :

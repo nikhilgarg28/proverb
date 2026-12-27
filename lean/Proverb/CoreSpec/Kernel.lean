@@ -633,6 +633,7 @@ private def kapps (f : KTerm) (xs : List KTerm) : KTerm := xs.foldl .app f
 /-- The prelude's name for the range of an integer type, `u8.fits` to
 `i128.fits` (`Integers.fits`): `v <= 2^W - 1`, or the magnitude of `v`
 at most `2^(W-1) - 1` when signed. -/
+-- spec: types.logical.snapshot core.syntax.types
 def fitsName (width : Nat) (signed : Bool) : String :=
   s!"{if signed then "i" else "u"}{width}.fits"
 
@@ -640,6 +641,7 @@ def fitsName (width : Nat) (signed : Bool) : String :=
 is in range. The range is the prelude's named predicate, which unfolds to
 `RuntimeModel.integerSnapshot`'s, so that a proof does not restate it at
 every projection. -/
+-- spec: types.logical.snapshot core.syntax.types
 private def intParts (width : Nat) (signed : Bool) : KTerm × KTerm :=
   ((RuntimeModel.integerSnapshot width signed).1, kc (fitsName width signed))
 
@@ -654,6 +656,7 @@ def embed : KTerm → KTm
   | .letE A v b => .letE (embed A) (embed v) (embed b)
   | .nat n => .nat n.toNat!
 
+-- spec: types.logical.snapshot core.syntax.types
 def intTy (width : Nat) (signed : Bool) : KTm :=
   let (domain, range) := intParts width signed
   embed (kapps (kc "PSigma" [1, 0]) [domain, range])
@@ -672,6 +675,7 @@ def numeralLe (value max : Nat) : KTerm :=
 
 /-- The snapshot of an integer constant. A value out of range gives a term
 the kernel rejects. -/
+-- spec: core.syntax.types core.check.literal
 def intConst (value : Int) (width : Nat) (signed : Bool) : KTm :=
   let (domain, range) := intParts width signed
   let max := 2 ^ (if signed then width - 1 else width) - 1
@@ -687,32 +691,43 @@ def intConst (value : Int) (width : Nat) (signed : Bool) : KTm :=
 
 /-- The model of an integer operand `x` (`ops.by.prop`): the value of its
 snapshot, a `Nat` when unsigned and an `Int` when signed. -/
+-- spec: core.check.prim ops.by.prop
 def intModel (width : Nat) (signed : Bool) (x : String) : KTm :=
   let (domain, range) := intParts width signed
   apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, .var x]
 
 /-- `a < b` on `Nat`, which is `a + 1 <= b`. -/
+-- spec: core.check.prim ops.by.prop
 def natLt (a b : KTm) : KTm := apps (c "Nat.le") [.app (c "Nat.succ") a, b]
 
 /-- `a <= b` on `Nat`. -/
+-- spec: core.check.prim core.syntax.types
 def natLe (a b : KTm) : KTm := apps (c "Nat.le") [a, b]
 
 /-- `!p`, which is `p -> False`. -/
+-- spec: core.check.prim ops.by.prop
 def notProp (p : KTm) : KTm := .pi p (c "False")
 
+-- spec: core.check.prim ops.by.prop
 def andProp (p q : KTm) : KTm := apps (c "And") [p, q]
 
 /-- A character snapshot carries the scalar invariant, including the
 surrogate exclusion. The logical model is the code point alone. -/
+-- spec: core.syntax.types types.logical.snapshot text.char
 def scalarProp (n : KTm) : KTm :=
   andProp (natLe n (.nat 0x10FFFF))
     (apps (c "Or") [natLe n (.nat 0xD7FF), natLe (.nat 0xE000) n])
 
+-- spec: core.syntax.types types.logical.snapshot text.char
 def charRange : KTm := .lam (c "Nat") (scalarProp (.bound 0))
+-- spec: core.syntax.types types.logical.snapshot text.char
 def charTy : KTm := apps (c "PSigma" [1, 0]) [c "Nat", charRange]
+-- spec: core.syntax.types types.logical.snapshot text.char
 def charModel (x : KTm) : KTm := apps (c "PSigma.fst" [1, 0]) [c "Nat", charRange, x]
+-- spec: core.syntax.types types.logical.snapshot text.char
 def charSnap (x h : KTm) : KTm := apps (c "PSigma.mk" [1, 0]) [c "Nat", charRange, x, h]
 
+-- spec: core.syntax.types
 def scalarProof (n : Nat) : KTm :=
   let low := natLe (.nat n) (.nat 0xD7FF)
   let high := natLe (.nat 0xE000) (.nat n)
@@ -722,6 +737,7 @@ def scalarProof (n : Nat) : KTm :=
     embed (numeralLe n 0x10FFFF), side]
 
 /-- The `Int` numeral `n`. -/
+-- spec: core.check.prim ops.by.prop
 def intLit : Int → KTm
   | .ofNat n => .app (c "Int.ofNat") (.nat n)
   | .negSucc n => .app (c "Int.negSucc") (.nat n)
@@ -730,6 +746,7 @@ def intLit : Int → KTm
 The bounds are numerals (`Int.negSucc (2^(W-1) - 1)` and
 `Int.ofNat 2^(W-1)`), and `Int.le` and `Int.lt` are the prelude's
 (`CoreSpec.Integers`). -/
+-- spec: core.check.prim ops.by.prop
 def signedFits (w : Nat) (r : KTm) : KTm :=
   andProp (apps (c "Int.le") [intLit (-(2 ^ (w - 1) : Int)), r])
     (apps (c "Int.lt") [r, intLit (2 ^ (w - 1))])
@@ -782,6 +799,7 @@ Other operations' results stay fresh variables.
 
 A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
 `x / pow2 n`. -/
+-- spec: core.check.prim
 def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy KTm KTy))
     (ret : CTy KTm KTy) (proofs : List String) : Option KTm :=
   let two (n : KTm) : KTm := .app (c "pow2") n
@@ -1184,6 +1202,7 @@ a conversion that cannot fail is not proved. `Int` order and arithmetic and
 powers of two are the prelude's definitions (`CoreSpec.Integers`); a shift's
 amount is unsigned, and its model is a `Nat`. A shift is stated with the
 prelude's `pow2`. -/
+-- spec: core.check.prim ops.by.prop text.char
 def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy))
     (ret : CTy KTm KTy) : Option KTm :=
   let pow2 (n : Nat) : KTm := .nat (2 ^ n)

@@ -592,6 +592,7 @@ inductive Intrinsic where
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/
+-- spec: core.check.prim
 def Intrinsic.proved : Intrinsic → Bool
   | .charFrom | .arith _ .proved | .neg .proved | .convert .proved => true
   | _ => false

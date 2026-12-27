@@ -310,6 +310,7 @@ def writesAll (S : State Tm LT) : List (RPlace Tm × Tm) → Chk (State Tm LT)
     writesAll S1 rest
 
 /-- `ConstOk`: the type of a constant. -/
+-- spec: core.check.literal core.syntax.types core.check.static
 def constTy : Const → Chk (CTy Tm LT)
   | .int n w false z => do
     need (decide (0 ≤ n ∧ n < 2 ^ w)) (err "core.check.literal" "the integer is out of range")
@@ -327,12 +328,14 @@ def constTy : Const → Chk (CTy Tm LT)
   | .str _ => pure .str
 
 /-- The width and signedness of an integer type. -/
+-- spec: core.check.prim
 def CTy.intOf? : CTy Tm LT → Option (Nat × Bool)
   | .int w s _ => some (w, s)
   | _ => none
 
 /-- `a` and `b` are one scalar type that has an order: an integer type,
 `bool` or `char`. -/
+-- spec: core.check.prim
 def sameScalar : CTy Tm LT → CTy Tm LT → Bool
   | .int w s z, .int w' s' z' => w == w' && s == s' && z == z'
   | .bool, .bool | .char, .char => true
@@ -446,6 +449,7 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
+-- spec: core.check.prim
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false)
     (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   -- A memory operation (`mach.model`) is checked for its runtime shape; its

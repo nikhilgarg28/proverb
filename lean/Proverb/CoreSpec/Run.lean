@@ -407,6 +407,7 @@ def asNat : List Cell → M Nat
   | [.int v] => if v < 0 then stuck "a negative index" else pure v.toNat
   | _ => stuck "an index that is not an integer"
 
+-- spec: core.syntax.types core.dyn.steps core.check.static
 def constCells : Const → List Cell
   | .int v _ _ _ => [.int v]
   | .bool b => [.bool b]

@@ -163,7 +163,7 @@
     ]
   },
   "core.check.prim": {
-    "open": "Prove primitive signatures, mode restrictions, operand evaluation and proof erasure, agreement of snapshots, shifts, bitwise and other remaining operations.",
+    "open": "Finish signature shapes and declaration checks, proof checking, operand evaluation and erasure, agreement of snapshots with evaluated arguments, bit operations and the remaining primitives.",
     "parts": [
       {
         "proofs": [
@@ -210,6 +210,74 @@
         ],
         "quote": "A proved signed `/` or `%` gives the snapshot of the prelude's `Int.tdiv` or `Int.tmod` of its operands",
         "scope": "On the common admitted domain, both interpreter results use truncating arithmetic. The logical snapshot remains open."
+      },
+      {
+        "proofs": [
+          "Formula.nat_unique",
+          "Formula.int_unique",
+          "Formula.unique",
+          "Formula.holds_iff",
+          "Formula.integer",
+          "Formula.read_nat",
+          "Formula.read_int",
+          "Primitive.signedRange",
+          "Primitive.upper",
+          "Primitive.generated_iff",
+          "Primitive.generated_arithmetic",
+          "Primitive.arithmetic",
+          "Primitive.generated_division",
+          "Primitive.division_and_remainder",
+          "Primitive.generated_shift",
+          "Primitive.shift"
+        ],
+        "quote": "A proved operation has a proof parameter",
+        "scope": "For typed arithmetic inputs and matching named snapshots the actual Core bound denotes the required condition. The interpretation is functional and the condition suffices for the exact arithmetic step, including both division results and left shift through width 256. The truth of a bound is separate from checking a proof of it."
+      },
+      {
+        "proofs": [
+          "Primitive.present",
+          "Primitive.generated_conversion",
+          "Primitive.conversion"
+        ],
+        "quote": "A conversion between integer types that cannot fail",
+        "scope": "At positive, concrete widths the Core bound is absent exactly for inclusion. In that case wrapping preserves the value. Otherwise the generated bound holds exactly on fit for a typed source, and a proved conversion preserves the value under that condition."
+      },
+      {
+        "proofs": [
+          "Character.code_snapshot",
+          "Character.roundtrip"
+        ],
+        "quote": "The separate `char_code` primitive takes a `char` and returns a `u32` with the same scalar value.",
+        "scope": "The logical result projects the code point into a u32 snapshot. The interpreter returns that value with unchanged heap, and the scalar invariant implies u32 fit. The generated proof field is opaque."
+      },
+      {
+        "proofs": [
+          "Character.from_bound",
+          "Character.from_snapshot",
+          "Character.roundtrip"
+        ],
+        "quote": "The inverse `char_from` takes a `u32` and a proof of both scalar conditions and returns the character with that value.",
+        "scope": "The generated bound holds precisely on Unicode scalars. With a single proof variable the snapshot pairs the projected value with that variable. On a valid input the interpreter returns the character and preserves the heap."
+      },
+      {
+        "proofs": [
+          "Signature.from_char",
+          "Signature.to_char",
+          "Signature.cast",
+          "Signature.negation",
+          "Signature.binary"
+        ],
+        "quote": "Each primitive operation has a signature in `D` like a function.",
+        "scope": "For the indicated typed input and result shapes, the actual signature checker accepts exactly the allowed parameter modes, proof counts, generic and return contracts and erasure flag. This includes character conversion in both directions."
+      },
+      {
+        "proofs": [
+          "Signature.binary",
+          "Signature.negation",
+          "Signature.cast"
+        ],
+        "quote": "`+`, `-`, `*`, `<<`, negation and a conversion take each mode; division and remainder are only proved, since a zero divisor has no wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is exact.",
+        "scope": "For integer inputs with the declared arity and expected result shape the signature checker admits exactly these modes. Shift counts must be unsigned. Other binary inputs must agree in width, sign and word marker. Negation requires a signed input."
       }
     ]
   },
@@ -325,6 +393,21 @@
         ],
         "quote": "using a freed block",
         "scope": "Reads from a just-freed block are stuck. The write precondition rules out every freed identifier."
+      }
+    ]
+  },
+  "core.syntax.types": {
+    "open": "Prove constant proof synthesis and kernel checking, layout, target width selection, identity and the other Core type forms.",
+    "parts": [
+      {
+        "proofs": [
+          "Character.scalar",
+          "Character.snapshot",
+          "Character.constant",
+          "Character.constant_snapshot"
+        ],
+        "quote": "`char` is a Unicode scalar value whose snapshot is that value, a `Nat`, with the proof that it is at most `0x10FFFF` and either at most `0xD7FF` or at least `0xE000`.",
+        "scope": "Opening the actual character snapshot predicate at any natural number yields exactly the Unicode scalar domain. The declarative constant rule agrees. The logical constant and the interpreter cell use the same number, with a separately generated logical proof."
       }
     ]
   },
@@ -515,7 +598,7 @@
           "Runtime.char_code"
         ],
         "quote": "Its result has the value of `x`.",
-        "scope": "At the interpreter interface, a proved integer conversion preserves the original integer with a type inclusion or an individual fit fact. A character converts to its scalar number."
+        "scope": "For an integer that fits, the proved and wrapping interpreter operations both preserve its value. A character converts to its scalar number."
       },
       {
         "proofs": [
@@ -523,7 +606,7 @@
           "Conversion.implicit_cast"
         ],
         "quote": "Where every value of the source type is a value of `T` there is no obligation.",
-        "scope": "For positive integer widths, inclusion is equivalent to a non-narrowing conversion. With only a source range premise the proved interpreter operation preserves the value and heap."
+        "scope": "For positive integer widths, inclusion is equivalent to a non-narrowing conversion. With only a source range premise the wrapping interpreter operation preserves the value and heap."
       },
       {
         "proofs": [
@@ -583,112 +666,141 @@
     ]
   },
   "ops.by.prop": {
-    "open": "Connect these mathematical facts to actual construction and evaluation of model propositions, symbolic widths, operand resolution, choice of endpoints, proof comparison and diagnostics.",
+    "open": "Prove source construction and resolution of operands, symbolic widths, the connection to proof checking up to evaluation, endpoint selection, agreement of snapshots with evaluated arguments and diagnostics.",
     "parts": [
       {
         "proofs": [
           "Conversion.powMono",
           "Conversion.castFact_iff",
-          "Conversion.explicit_cast"
+          "Conversion.explicit_cast",
+          "Primitive.present",
+          "Primitive.generated_conversion",
+          "Primitive.conversion"
         ],
         "quote": "| Unsigned | Unsigned, narrower | `x < pow2(W)` |",
-        "scope": "The source already supplies nonnegativity. For in-range integers at a selected width the stated condition is equivalent to destination fit and the interpreter preserves the value."
+        "scope": "The source already supplies nonnegativity. For in-range integers at a selected width the stated condition is equivalent to destination fit and the interpreter preserves the value. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
           "Conversion.powMono",
           "Conversion.castFact_iff",
-          "Conversion.explicit_cast"
+          "Conversion.explicit_cast",
+          "Primitive.present",
+          "Primitive.generated_conversion",
+          "Primitive.conversion"
         ],
         "quote": "| Unsigned | Signed, not wider | `x < pow2(W - 1)` |",
-        "scope": "The signed upper bound is strict and the lower bound automatic. For in-range integers at a selected width the stated condition is equivalent to destination fit and the interpreter preserves the value."
+        "scope": "The signed upper bound is strict and the lower bound automatic. For in-range integers at a selected width the stated condition is equivalent to destination fit and the interpreter preserves the value. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
           "Conversion.powMono",
           "Conversion.castFact_iff",
-          "Conversion.explicit_cast"
+          "Conversion.explicit_cast",
+          "Primitive.present",
+          "Primitive.generated_conversion",
+          "Primitive.conversion"
         ],
         "quote": "| Signed | Unsigned, not narrower | `0 <= x` |",
-        "scope": "The source supplies the upper bound. For in-range integers at a selected width the stated condition is equivalent to destination fit and the interpreter preserves the value."
+        "scope": "The source supplies the upper bound. For in-range integers at a selected width the stated condition is equivalent to destination fit and the interpreter preserves the value. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
           "Conversion.powMono",
           "Conversion.castFact_iff",
-          "Conversion.explicit_cast"
+          "Conversion.explicit_cast",
+          "Primitive.present",
+          "Primitive.generated_conversion",
+          "Primitive.conversion"
         ],
         "quote": "| Signed | Unsigned, narrower | `0 <= x && x < pow2(W)` |",
-        "scope": "Both nonnegativity and the strict upper bound suffice, even if the latter is redundant at a particular width. For in-range integers at a selected width the stated condition is equivalent to destination fit and the interpreter preserves the value."
+        "scope": "Both nonnegativity and the strict upper bound suffice, even if the latter is redundant at a particular width. For in-range integers at a selected width the stated condition is equivalent to destination fit and the interpreter preserves the value. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
           "Conversion.powMono",
           "Conversion.castFact_iff",
-          "Conversion.explicit_cast"
+          "Conversion.explicit_cast",
+          "Primitive.present",
+          "Primitive.generated_conversion",
+          "Primitive.conversion"
         ],
         "quote": "| Signed | Signed, narrower | `-pow2(W - 1) <= x && x < pow2(W - 1)` |",
-        "scope": "Both signed destination bounds are required. For in-range integers at a selected width the stated condition is equivalent to destination fit and the interpreter preserves the value."
+        "scope": "Both signed destination bounds are required. For in-range integers at a selected width the stated condition is equivalent to destination fit and the interpreter preserves the value. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
           "Obligation.obligation_iff",
-          "Obligation.admitted_step"
+          "Obligation.admitted_step",
+          "Primitive.generated_arithmetic",
+          "Primitive.arithmetic"
         ],
         "quote": "| `a + b` | `a + b < pow2(W)` | `-pow2(W - 1) <= a + b && a + b < pow2(W - 1)` |",
-        "scope": "The given formula is equivalent to result fit for typed operands. The proved interpreter step preserves the heap and returns that result."
+        "scope": "The given formula is equivalent to result fit for typed operands. The proved interpreter step preserves the heap and returns that result. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
           "Obligation.obligation_iff",
-          "Obligation.admitted_step"
+          "Obligation.admitted_step",
+          "Primitive.generated_arithmetic",
+          "Primitive.arithmetic"
         ],
         "quote": "| `a - b` | `b <= a` | `-pow2(W - 1) <= a - b && a - b < pow2(W - 1)` |",
-        "scope": "The given formula is equivalent to result fit for typed operands. The proved interpreter step preserves the heap and returns that result."
+        "scope": "The given formula is equivalent to result fit for typed operands. The proved interpreter step preserves the heap and returns that result. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
           "Obligation.obligation_iff",
-          "Obligation.admitted_step"
+          "Obligation.admitted_step",
+          "Primitive.generated_arithmetic",
+          "Primitive.arithmetic"
         ],
         "quote": "| `a * b` | `a * b < pow2(W)` | `-pow2(W - 1) <= a * b && a * b < pow2(W - 1)` |",
-        "scope": "The given formula is equivalent to result fit for typed operands. The proved interpreter step preserves the heap and returns that result."
+        "scope": "The given formula is equivalent to result fit for typed operands. The proved interpreter step preserves the heap and returns that result. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
           "Obligation.obligation_iff",
-          "Obligation.admitted_step"
+          "Obligation.admitted_step",
+          "Primitive.generated_arithmetic",
+          "Primitive.arithmetic"
         ],
         "quote": "| `-a` | not defined | `a != -pow2(W - 1)` |",
-        "scope": "The given formula is equivalent to result fit for typed operands. The proved interpreter step preserves the heap and returns that result. The judgment has no unsigned case. Proving source rejection is separate."
+        "scope": "The given formula is equivalent to result fit for typed operands. The proved interpreter step preserves the heap and returns that result. The judgment has no unsigned case. Proving source rejection is separate. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
           "Arithmetic.divFact_iff",
           "Arithmetic.mod_fits",
           "Arithmetic.divRem",
-          "Runtime.division"
+          "Runtime.division",
+          "Primitive.generated_division",
+          "Primitive.division_and_remainder"
         ],
         "quote": "| `a / b` | `b != 0` | `b != 0 && !(a == -pow2(W - 1) && b == -1)` |",
-        "scope": "For in-range operands the exact table condition amounts to a nonzero divisor and a fitting quotient. Both interpreter results follow. This excludes MIN and −1 together even though their remainder alone fits."
+        "scope": "For in-range operands the exact table condition amounts to a nonzero divisor and a fitting quotient. Both interpreter results follow. This excludes MIN and −1 together even though their remainder alone fits. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
           "Arithmetic.divFact_iff",
           "Arithmetic.mod_fits",
           "Arithmetic.divRem",
-          "Runtime.division"
+          "Runtime.division",
+          "Primitive.generated_division",
+          "Primitive.division_and_remainder"
         ],
         "quote": "| `a % b` | `b != 0` | `b != 0 && !(a == -pow2(W - 1) && b == -1)` |",
-        "scope": "For in-range operands the exact table condition amounts to a nonzero divisor and a fitting quotient. Both interpreter results follow. This excludes MIN and −1 together even though their remainder alone fits."
+        "scope": "For in-range operands the exact table condition amounts to a nonzero divisor and a fitting quotient. Both interpreter results follow. This excludes MIN and −1 together even though their remainder alone fits. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
           "Shift.left_iff",
-          "Shift.left_proved"
+          "Shift.left_proved",
+          "Primitive.generated_shift",
+          "Primitive.shift"
         ],
         "quote": "| `a << n` | `a * pow2(n) < pow2(W)` | `-pow2(W - 1) <= a * pow2(n) && a * pow2(n) < pow2(W - 1)` |",
-        "scope": "The signed and unsigned shift formulas are equivalent to exact fit. Each suffices for an unchanged heap and exact result through width 256."
+        "scope": "The signed and unsigned shift formulas are equivalent to exact fit. Each suffices for an unchanged heap and exact result through width 256. For matching operand snapshots the actual Core bound denotes this condition at the selected width."
       },
       {
         "proofs": [
@@ -728,6 +840,22 @@
         ],
         "quote": "| `v[a..]` | `a <= v.len()` |",
         "scope": "The upper endpoint is the base length. For array and slice bindings with resolved layout the half-open projection succeeds exactly for the given bounds, with the same heap and the specified element stride."
+      },
+      {
+        "proofs": [
+          "Formula.nat_unique",
+          "Formula.int_unique",
+          "Formula.unique",
+          "Formula.holds_iff",
+          "Formula.integer",
+          "Formula.read_nat",
+          "Formula.read_int",
+          "Primitive.signedRange",
+          "Primitive.upper",
+          "Primitive.generated_iff"
+        ],
+        "quote": "Each operation owes exactly one proposition, stated over its operands' models: an unsigned integer's model is a `Nat`, a signed one's an `Int`.",
+        "scope": "The interpretation of the generated formula vocabulary is functional over named snapshots. Projections require the matching integer sign, width and variable. A term must be present and its interpretation true. These are Core propositions on fixed target widths."
       }
     ]
   },
@@ -803,7 +931,7 @@
           "Runtime.cast_value"
         ],
         "quote": "always succeeding when every source value fits the destination",
-        "scope": "For integer primitives the proved conversion returns the exact input when source range inclusion is supplied."
+        "scope": "For every input fitting the destination, the two single-result conversion modes return the exact input. This covers individual primitive executions."
       }
     ]
   },
@@ -1067,6 +1195,28 @@
       }
     ]
   },
+  "text.char": {
+    "open": "Prove Copy and layout, source translation and type checking, proof discharge and the link from source methods to these Core operations.",
+    "parts": [
+      {
+        "proofs": [
+          "Character.scalar",
+          "Character.snapshot",
+          "Character.constant"
+        ],
+        "quote": "`char` is a Unicode scalar value: an integer from 0 to `0x10FFFF` that is not a surrogate.",
+        "scope": "The Core snapshot predicate and declarative constant rule admit precisely this set of natural numbers."
+      },
+      {
+        "proofs": [
+          "Character.from_bound",
+          "Character.roundtrip"
+        ],
+        "quote": "`c as u32` always succeeds. `char::from(n)` needs a proof that `n` is a scalar value.",
+        "scope": "On every named u32 value, the Core character constructor's bound holds exactly for scalars. On these inputs construction and projection return the same code point and preserve the heap."
+      }
+    ]
+  },
   "types.literal.range": {
     "open": "Prove parsing, literal collection and type resolution, and that the reporting site reaches every out-of-range literal.",
     "parts": [
@@ -1091,6 +1241,22 @@
         ],
         "quote": "For a negated integer literal, the check uses the signed value, so the minimum signed value is admitted.",
         "scope": "The range is applied after sign and includes the signed minimum."
+      }
+    ]
+  },
+  "types.logical.snapshot": {
+    "open": "Check the generated proof terms, the mapping from source types to Core, the remaining snapshot types and preservation of their invariants.",
+    "parts": [
+      {
+        "proofs": [
+          "Character.scalar",
+          "Character.snapshot",
+          "Character.constant_snapshot",
+          "Character.from_snapshot",
+          "Character.code_snapshot"
+        ],
+        "quote": "a `char` to its scalar value with proof that it is at most `0x10FFFF` and outside `0xD800..=0xDFFF`",
+        "scope": "The actual Core character predicate admits exactly scalars. Logical constants and both conversion snapshots use the scalar field. The proof variable for character construction is preserved."
       }
     ]
   },

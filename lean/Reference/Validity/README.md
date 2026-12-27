@@ -73,6 +73,26 @@ explicitly replaces it with `#[test(ignore)]`. That spelling also appears
 in `syntax.attr`. The [filter theorem](Testing.lean) starts with an ignore
 bit. It says nothing about which source tokens produce that bit.
 
+### Following a proof obligation
+
+For unsigned subtraction the source table says `b <= a`. In
+[Primitive](Primitive.lean), `generated_arithmetic` proves the result of
+`Kernel.primBound` denotes that inequality on named snapshots. The
+interpretation reads the kernel term, checking the projection, operand
+name, sign and width. Reversing the generated arguments breaks the proof.
+[Obligation](Obligation.lean) connects the inequality to the range of
+mathematical subtraction. The theorem `arithmetic` joins these results to
+the interpreter, without assuming that natural subtraction reflects
+underflow. Checking an actual argument of the proof type is a separate
+kernel obligation.
+
+For a cast, the absence of an obligation has its own meaning. On the
+chosen target the whole source range fits in the destination. The
+interpreter then uses the no-proof wrapping mode and preserves the value.
+For a narrowing conversion, truth of the supplied bound implies fit and
+the proved mode preserves the value. Neither case establishes which
+instruction the source compiler emits.
+
 ### Superseded arithmetic behavior
 
 The [revisions in Chapter 18](../../../spec/18-proposed-fungible-contracts.md)
@@ -98,7 +118,10 @@ decisions before claiming a rule is fully specified.
 | [Integer](Integer.lean) | All integer spellings, target width, signedness, literal admission and the body range diagnostic condition | Parsing the magnitude, inferring its type, collecting all literals and rendering diagnostics |
 | [Arithmetic](Arithmetic.lean) | Exact conversion and truncation, including the unique in-range representative of the low bits at any positive width. Selected arithmetic and comparison results | Selection of operations, discharge of the source preconditions and the rest of the interpreter |
 | [Conversion](Conversion.lean) and [CastSlot](CastSlot.lean) | All five cast propositions, containment and interpreter result at a selected width. The frontend classifier for distinct integer names and fixed-width identities across targets | Word-sized identity casts, resolution of operands, generating the proof terms and connecting portable slot selection to target-dependent obligations |
-| [Obligation](Obligation.lean) and [Arithmetic](Arithmetic.lean) | Exact arithmetic proof conditions, quotient and remainder bounds, division identity, sign and the signed exceptional pair | Construction of logical terms, proof checking and source coverage |
+| [Obligation](Obligation.lean) and [Arithmetic](Arithmetic.lean) | Exact arithmetic proof conditions, quotient and remainder bounds, division identity, sign and the signed exceptional pair | Proof checking and source coverage |
+| [Formula](Formula.lean) and [Primitive](Primitive.lean) | Unique interpretation of the actual Core proof obligations for the seven arithmetic and five conversion rows. Truth agrees with the mathematical condition and suffices for exact execution | Matching named snapshots are given. Operand evaluation, symbolic widths, proof checking and the source path to Core remain open |
+| [Signature](Signature.lean) | The real signature checker on integer operations with the expected arity and result type, and both character conversions. Passing modes, proof counts, generic and return contracts and erasure flags are arbitrary | Other shapes, declaration checks and validity of the supplied proofs |
+| [Character](Character.lean) | Character snapshot predicate and constructor obligation admit exactly Unicode scalars. Core snapshot fields and execution of both conversions agree on the code point | Derivation of the proof fields, type checking the terms, layout and the source API |
 | [Runtime](Runtime.lean) | Exact interpreter steps for addition, subtraction, multiplication, negation and conversion, plus comparisons, Boolean results and signed and unsigned division and remainder | Already evaluated operands and the stated domain. Calls, snapshots, remaining primitives, recursion, termination and whole-program execution remain open |
 | [Shift](Shift.lean) | For every natural count, right shift by floor division and all three left-shift results through width 256. The implementation cap is unobservable on this domain | Count types, source translation, library methods and compound assignments |
 | [Index](Index.lean) | Element, half-open range and length results at the actual interpreter helpers. Equivalence of all five source bounds and their corresponding Core conditions | Evaluating the base, checking layouts and metadata, selecting endpoints, checking content terms and enforcing access restrictions |

@@ -73,11 +73,11 @@ theorem narrow_iff (s : Bool) (w : Nat) (hw : 0 < w) (t : Bool) (d : Nat) (hd : 
 theorem implicit_cast {s t : Bool} {w d : Nat} {x : Int}
     (hw : 0 < w) (hd : 0 < d) (src : InRange s w x) (automatic : ¬ Narrow s w t d)
     (sourceSize destSize : Bool) (heap : Heap) :
-    prim (.convert .proved) (.int d t destSize) [.int w s sourceSize]
+    prim (.convert .wrapping) (.int d t destSize) [.int w s sourceSize]
         [[.int x]] heap = .ok ([.int x], heap) := by
-  apply cast_value src hd (.inl ?_)
-  intro z hz
-  exact Classical.byContradiction (fun bad => automatic ((narrow_iff s w hw t d hd).mpr ⟨z, hz, bad⟩))
+  have fit : InRange t d x := Classical.byContradiction fun bad =>
+    automatic ((narrow_iff s w hw t d hd).mpr ⟨x, src, bad⟩)
+  exact (cast_value (fromWidth := w) (fromSigned := s) hd fit sourceSize destSize heap).2
 
 -- spec: ops.by.prop ops.as.value
 theorem explicit_cast {s t : Bool} {w d : Nat} {x : Int}
@@ -85,6 +85,7 @@ theorem explicit_cast {s t : Bool} {w d : Nat} {x : Int}
     (sourceSize destSize : Bool) (heap : Heap) :
     prim (.convert .proved) (.int d t destSize) [.int w s sourceSize]
         [[.int x]] heap = .ok ([.int x], heap) :=
-  cast_value src hd (.inr ((castFact_iff src).mp fact)) sourceSize destSize heap
+  (cast_value (fromWidth := w) (fromSigned := s) hd ((castFact_iff src).mp fact)
+    sourceSize destSize heap).1
 
 end Reference.Validity.Integer
