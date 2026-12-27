@@ -685,6 +685,9 @@ impl Env {
     /// that only elaborating the library's own bodies needs, like the
     /// stored library.
     pub fn freeze(&mut self) {
+        // Requests to export equations belong to this elaboration only.
+        // The checked equations themselves are already part of Core.
+        self.source_logic.clear();
         // An image does not store these.
         let left: Vec<_> = (self.logic_fns.local_mut())
             .map(|def| {

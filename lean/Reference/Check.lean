@@ -6938,15 +6938,9 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       let bytes := callee.bounds.any fun b =>
         b.receiver == .param i && ["bytes.into", "bytes.try", "bytes.from"].any fun tag =>
           w.lang.get? tag == some b.key
-      -- Existing borrowed operations use a slice as the whole.
-      let src := w.files[callee.file]!
-      let borrowed := callee.traitOwner.any (fun t => isOpsTrait w t "Index" || isOpsTrait w t "IndexMut") ||
-        (src.path.startsWith "lifetime/" && (["find_ref", "split_mut", "deref", "deref_mut"].contains callee.name ||
-          callee.traitOwner.any fun t => (w.locate t).any fun (fi, n) =>
-            let f := w.files[fi]!.src
-            (f.child n "Ident").any fun id => ["Part", "PartMut", "Split"].contains (f.text id))) ||
-        (src.path.startsWith "slice/" && callee.name == "establish")
-      if (query || ((bytes || borrowed) && src.standard)) && !byValue then continue
+      -- A byte bound allows a sized layout assumption in an ordinary
+      -- body. Other borrowed parameters keep their existing dispatch.
+      if (!bytes || query || w.files[callee.file]!.standard) && !byValue then continue
       report "P0263" n
       badSize := true
       break

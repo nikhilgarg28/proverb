@@ -96,7 +96,8 @@ pub enum Layout {
     #[default]
     Root,
     Fixture(HashMap<String, Vec<String>>),
-    Embedded(&'static crate::organization::OrganizedCrate),
+    /// The library tree and its target's little-endian flag for reparsing edits.
+    Embedded(&'static crate::organization::OrganizedCrate, bool),
 }
 
 /// The source of one package: its name and its files, each with a path

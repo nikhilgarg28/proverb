@@ -197,7 +197,7 @@ fn package_json(
             // basename, including paired spec and implementation blocks.
             use proverb_resolve::package::Layout;
             let module = match &p.layout {
-                Layout::Embedded(input) => Some(&input.modules[index].logical_path),
+                Layout::Embedded(input, _) => Some(&input.modules[index].logical_path),
                 Layout::Fixture(paths) => paths.get(physical),
                 Layout::Root => None,
             };
@@ -248,7 +248,7 @@ fn package_json(
             // Share the loader's source blocks. Name lookup and pairing
             // are performed independently by the reference.
             let block = match &p.layout {
-                Layout::Embedded(input) => {
+                Layout::Embedded(input, _) => {
                     input.modules[index].block.as_ref().map(|b| match b.kind {
                         proverb_resolve::organization::BlockKind::Spec => "spec",
                         proverb_resolve::organization::BlockKind::Implementation => "impl",

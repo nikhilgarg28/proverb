@@ -28,7 +28,7 @@ bytes-class/guard-in-a-variant.reject.prvb: P0203
 bytes-class/guard-without-bytes.reject.prvb: P0203 P0203 P0203
 bytes-class/newtype-of-text.accept.prvb: P0203 P0203 P0203 P0203
 bytes-class/padding-into.reject.prvb: P0297
-bytes-class/parts-make-it.accept.prvb: P0203 P0203
+bytes-class/parts-make-it.accept.prvb: P0203 P0203 P0203 P0203
 bytes-class/payload-proof.reject.prvb: P0297
 bytes-class/pointer-field.reject.prvb: P0297
 bytes-class/proof-field.reject.prvb: P0297
@@ -422,7 +422,7 @@ transmute/target-not-fixed.reject.prvb: P0203
 transmute/try-bool.accept.prvb: P0203 P0203
 transmute/try-enum.accept.prvb: P0206 P0200 P0206 P0200 P0206 P0200 P0206 P0200
 transmute/try-sizes-differ.reject.prvb: P0203
-transmute/two-bools-by-hand.accept.prvb: P0203 P0203 P0200 P0200
+transmute/two-bools-by-hand.accept.prvb: P0203 P0203 P0203 P0203 P0200 P0200
 transmute/view-as-bytes-text.reject.prvb: P0203 P0202
 transmute/view-as-bytes.accept.prvb: P0203
 transmute/view-holds-the-place.reject.prvb: P0203

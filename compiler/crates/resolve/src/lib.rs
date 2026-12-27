@@ -121,22 +121,31 @@ impl Resolved {
 /// process, and copied after that.
 pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
     let cached = |p: &PackageSource| match &p.layout {
-        package::Layout::Embedded(input) if input.source.files == p.files => Some(&input.parsed),
+        package::Layout::Embedded(input, _) if input.source.files == p.files => Some(&input.parsed),
         _ => None,
     };
     let texts: Vec<_> = sources
         .iter()
         .filter(|p| cached(p).is_none())
         .flat_map(|p| {
-            p.files
-                .iter()
-                .map(move |(_, text)| (text, matches!(p.layout, package::Layout::Embedded(_))))
+            let order = match &p.layout {
+                package::Layout::Embedded(_, order) => Some(*order),
+                _ => None,
+            };
+            p.files.iter().map(move |(_, text)| (text, order))
         })
         .collect();
     let mut parsed = in_parallel(texts.len(), threads, |i| {
-        let (text, explicit) = texts[i];
-        if explicit {
-            proverb_syntax::parse_direct_captures(text)
+        let (text, order) = texts[i];
+        if let Some(little_endian) = order {
+            // Reparse an edited embedded library with its original
+            // configuration. Otherwise both endian variants are visible.
+            let cfg = organization::library_configuration(false, little_endian);
+            proverb_syntax::configuration::select(
+                proverb_syntax::parse_direct_captures(text),
+                text,
+                &cfg,
+            )
         } else {
             proverb_syntax::parse(text)
         }
@@ -531,18 +540,24 @@ pub fn configured_standard_at(
     Ok(library)
 }
 
-fn embedded_source(input: &'static organization::OrganizedCrate) -> PackageSource {
+fn embedded_source(
+    input: &'static organization::OrganizedCrate,
+    target: proverb_target::Target,
+) -> PackageSource {
     let mut source = input.source.clone();
-    source.layout = package::Layout::Embedded(input);
+    source.layout =
+        package::Layout::Embedded(input, target.endian == proverb_target::Endian::Little);
     source
 }
 
 pub fn standard() -> PackageSource {
-    embedded_source(embedded_standard(proverb_target::Target::host()))
+    let target = proverb_target::Target::host();
+    embedded_source(embedded_standard(target), target)
 }
 
 pub fn foundation() -> PackageSource {
-    embedded_source(embedded_foundation(proverb_target::Target::host()))
+    let target = proverb_target::Target::host();
+    embedded_source(embedded_foundation(target), target)
 }
 
 /// Packages, with the standard library after them unless one of them is
@@ -564,7 +579,7 @@ fn with_foundation(
     target: proverb_target::Target,
 ) -> Vec<PackageSource> {
     if !sources.iter().any(|s| s.standard && s.name == "foundation") {
-        sources.insert(0, embedded_source(embedded_foundation(target)));
+        sources.insert(0, embedded_source(embedded_foundation(target), target));
     }
     sources.sort_by_key(|s| (!s.standard, s.name != "foundation"));
     sources
@@ -578,7 +593,7 @@ pub fn with_std_for_target(
     // then have the same ids in every program, whatever is loaded beside
     // it, so what is found of it can be reused.
     if !sources.iter().any(|s| s.standard && s.name != "foundation") {
-        sources.insert(0, embedded_source(embedded_standard(target)));
+        sources.insert(0, embedded_source(embedded_standard(target), target));
     }
     with_foundation(sources, target)
 }

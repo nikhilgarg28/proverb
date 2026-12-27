@@ -14772,32 +14772,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .into_iter()
                         .any(|tag| reader.is_lang(b.interface, tag))
             });
-            // Brackets dispatch to Index even for a built-in slice.
-            // The lifetime and slice libraries also use borrowed slices
-            // as the whole in Part, Split, and their accessors.
-            let std = reader.std();
-            let borrowed = match std.std_module_name(reader.module(callee.file)) {
-                Some("ops") => callee.trait_owner.is_some_and(|tr| {
-                    ["Index", "IndexMut"]
-                        .into_iter()
-                        .any(|name| std.std_item("ops", name) == Some(tr))
-                }),
-                Some("lifetime") => {
-                    callee.trait_owner.is_some_and(|tr| {
-                        ["Part", "PartMut", "Split"]
-                            .into_iter()
-                            .any(|name| std.std_item("lifetime", name) == Some(tr))
-                    }) || matches!(
-                        callee.name.as_str(),
-                        "find_ref" | "split_mut" | "deref" | "deref_mut"
-                    )
-                }
-                Some("slice") => callee.name == "establish",
-                _ => false,
-            };
-            if (query
-                || borrowed
-                || (bytes && reader.unrecorded().world.in_std(reader.module(callee.file))))
+            // A byte bound lets a body reason about the size of T.
+            // Other borrowed parameters (including user-defined generic
+            // accessors) retain their existing slice and text dispatch.
+            if (!bytes || query || reader.unrecorded().world.in_std(reader.module(callee.file)))
                 && !(callee.ret_mode == Mode::Val && by_value(callee.ret))
                 && !callee
                     .params

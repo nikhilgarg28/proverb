@@ -689,7 +689,7 @@ impl World {
             .iter()
             .flat_map(|source| {
                 let mut inputs = vec![None; source.files.len()];
-                if let Layout::Embedded(input) = &source.layout {
+                if let Layout::Embedded(input, _) = &source.layout {
                     for (slot, module) in inputs.iter_mut().zip(&input.modules) {
                         *slot = Some(module.clone());
                     }

@@ -192,16 +192,24 @@ pub trait FromBytes: TryFromBytes {}
 // A byte is the low eight bits of a natural. The proof it fits and the
 // projections below are definitions in the kernel.
 #[attr(Lang { item: "bytes.octet" })]
-logic fn octet(n: Nat) -> Snap<u8> { .. }
+logic fn octet(n: Nat) -> Snap<u8> {
+    ..
+}
 
 #[attr(Lang { item: "bytes.scalar" })]
-logic fn scalar(x: Snap<char>) -> Nat { .. }
+logic fn scalar(x: Snap<char>) -> Nat {
+    ..
+}
 
 #[attr(Lang { item: "bytes.text" })]
-logic fn text_bytes(x: Snap<str>) -> List<Snap<u8>> { .. }
+logic fn text_bytes(x: Snap<str>) -> List<Snap<u8>> {
+    ..
+}
 
 #[attr(Lang { item: "bytes.elements" })]
-logic fn elements<T: ?Discard, const N: usize>(x: Snap<[T; N]>) -> List<Snap<T>> { .. }
+logic fn elements<T: ?Discard, const N: usize>(x: Snap<[T; N]>) -> List<Snap<T>> {
+    ..
+}
 
 // The target fixes the order. Always include high zero bytes.
 #[cfg(target_endian = "little")]
@@ -225,7 +233,9 @@ logic fn digits(n: Nat, width: Nat) -> List<Snap<u8>> {
 }
 
 impl IntoBytes for u8 {
-    logic fn bytes(x: Snap<u8>) -> List<Snap<u8>> { List::Cons(x, List::Nil) }
+    logic fn bytes(x: Snap<u8>) -> List<Snap<u8>> {
+        List::Cons(x, List::Nil)
+    }
 }
 
 impl IntoBytes for u16 {
@@ -290,7 +300,10 @@ impl IntoBytes for i128 {
 
 impl IntoBytes for isize {
     logic fn bytes(x: Snap<isize>) -> List<Snap<u8>> {
-        digits(logical::integer_bits(pow(256, layout_size<isize>()), x.as_int()), layout_size<isize>())
+        digits(
+            logical::integer_bits(pow(256, layout_size<isize>()), x.as_int()),
+            layout_size<isize>(),
+        )
     }
 }
 
@@ -307,21 +320,31 @@ impl IntoBytes for f64 {
 }
 
 impl IntoBytes for () {
-    logic fn bytes(_x: Snap<()>) -> List<Snap<u8>> { List::Nil }
+    logic fn bytes(_x: Snap<()>) -> List<Snap<u8>> {
+        List::Nil
+    }
 }
 
 impl IntoBytes for bool {
     logic fn bytes(x: Snap<bool>) -> List<Snap<u8>> {
-        if decide!(x === true) { List::Cons(1, List::Nil) } else { List::Cons(0, List::Nil) }
+        if decide!(x === true) {
+            List::Cons(1, List::Nil)
+        } else {
+            List::Cons(0, List::Nil)
+        }
     }
 }
 
 impl IntoBytes for char {
-    logic fn bytes(x: Snap<char>) -> List<Snap<u8>> { digits(scalar(x), 4) }
+    logic fn bytes(x: Snap<char>) -> List<Snap<u8>> {
+        digits(scalar(x), 4)
+    }
 }
 
 impl IntoBytes for str {
-    logic fn bytes(x: Snap<str>) -> List<Snap<u8>> { text_bytes(x) }
+    logic fn bytes(x: Snap<str>) -> List<Snap<u8>> {
+        text_bytes(x)
+    }
 }
 
 logic fn sequence<T: IntoBytes>(xs: List<Snap<T>>) -> List<Snap<u8>> {
@@ -353,56 +376,97 @@ logic fn sequence_of_bytes(xs: List<Snap<u8>>) -> @(sequence<u8>(xs) === xs) {
         List::Nil => prove!(_) by |g: Goal| g.open(names!(sequence)).check(),
         List::Cons(_, rest) => {
             let tail: @(sequence<u8>(rest) === rest) = sequence_of_bytes(rest);
-            prove!(_) by |g: Goal| g.open(names!(
-                sequence, <u8 as IntoBytes>::bytes, logical::append_cons, logical::append_nil
-            )).check()
+            prove!(_)
+                by |g: Goal| g
+                    .open(
+                        names!(
+                            sequence,
+                            <u8 as IntoBytes>::bytes,
+                            logical::append_cons,
+                            logical::append_nil
+                        ),
+                    )
+                    .check()
         },
     }
 }
 
-logic fn byte_slice(x: Snap<[u8]>) -> @(
-    <[u8] as IntoBytes>::bytes(x) === logical::snapshots(x)
-) {
+logic fn byte_slice(x: Snap<[u8]>) -> @(<[u8] as IntoBytes>::bytes(x) === logical::snapshots(x)) {
     let identity: @(sequence<u8>(logical::snapshots(x)) === logical::snapshots(x)) =
         sequence_of_bytes(logical::snapshots(x));
     prove!(_) by |g: Goal| g.open(names!(<[u8] as IntoBytes>::bytes)).check()
 }
 
 impl TryFromBytes for u8 {}
+
 impl TryFromBytes for u16 {}
+
 impl TryFromBytes for u32 {}
+
 impl TryFromBytes for u64 {}
+
 impl TryFromBytes for u128 {}
+
 impl TryFromBytes for usize {}
+
 impl TryFromBytes for i8 {}
+
 impl TryFromBytes for i16 {}
+
 impl TryFromBytes for i32 {}
+
 impl TryFromBytes for i64 {}
+
 impl TryFromBytes for i128 {}
+
 impl TryFromBytes for isize {}
+
 impl TryFromBytes for f32 {}
+
 impl TryFromBytes for f64 {}
+
 impl TryFromBytes for () {}
+
 impl TryFromBytes for bool {}
+
 impl TryFromBytes for char {}
+
 impl TryFromBytes for str {}
+
 impl<T: TryFromBytes, const N: usize> TryFromBytes for [T; N] {}
+
 impl<T: TryFromBytes> TryFromBytes for [T] {}
 
 impl FromBytes for u8 {}
+
 impl FromBytes for u16 {}
+
 impl FromBytes for u32 {}
+
 impl FromBytes for u64 {}
+
 impl FromBytes for u128 {}
+
 impl FromBytes for usize {}
+
 impl FromBytes for i8 {}
+
 impl FromBytes for i16 {}
+
 impl FromBytes for i32 {}
+
 impl FromBytes for i64 {}
+
 impl FromBytes for i128 {}
+
 impl FromBytes for isize {}
+
 impl FromBytes for f32 {}
+
 impl FromBytes for f64 {}
+
 impl FromBytes for () {}
+
 impl<T: FromBytes, const N: usize> FromBytes for [T; N] {}
+
 impl<T: FromBytes> FromBytes for [T] {}

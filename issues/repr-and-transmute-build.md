@@ -788,3 +788,31 @@ Planned at the owner's request, after RFC 0111 was accepted.
   them. On a second application the first proof belongs to the input.
   The Lean build of `Proverb.Machine.ByteAggregates` passed. Applying
   these results to data-dependent fields in the derive is pending.
+
+### Repository tests on d1edeff0
+
+- The Rust run reached the tests and failed 20 of them. An ordinary
+  borrowed accessor was getting P0263 even when its type parameter had
+  no byte bound. Restored borrowed slice and text dispatch in both
+  checkers. Kept the sized requirement for a value parameter and for an
+  ordinary parameter with a byte bound.
+- Reparse an edited embedded library for its original byte order.
+  Previously both copies of the digit writer were visible. The renamed
+  Fungible test and the test for a projected slice now pass.
+- Drop temporary requests for source equations when freezing a library.
+  The equations remain in the checked program. Reading the library back
+  now gives the original environment. Formatted the writers and recorded
+  their locals. The formatting and library round-trip tests passed.
+- Four driver tests passed, including changes through an iterator,
+  borrowing slices from closures, reading a slice of bools and running
+  tests against edited standard-library sources. The array indexing and
+  lent slice examples returned 42 on all six backend and profile pairs.
+- Regenerated the type-checker records in a checkout without the new
+  readers. Two existing gaps still depend on valid and valid_parts.
+  The coverage count also includes seven more unsupported types and
+  one borrow in RFC 0111 programs using conversions and views. These
+  records describe compiler progress. The programs and their decided
+  results are unchanged.
+- Reran the recorded type checks without writing the results. The full
+  litmus comparison and both coverage comparisons passed. The litmus
+  coverage run shared the checked library prefix between programs.
