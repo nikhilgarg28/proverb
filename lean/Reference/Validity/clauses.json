@@ -247,10 +247,12 @@
           "Retention.selected",
           "Retention.absent",
           "Symbolic.no_payload",
-          "Symbolic.logic"
+          "Symbolic.logic",
+          "Projection.variant",
+          "Retention.payload_source"
         ],
         "quote": "G[p@Vi -> ti.payload]",
-        "scope": "Given separated enum and union tables, payload lookup agrees with the declarative alternatives. When a write is under a recorded arm payload, the real checker first installs the arm value and then updates the place. A failure at either step has its own cause, also within a write sequence. The first entry whose payload path is a prefix is selected exactly, with no such entry at a root. This preserves the logical context. Justifying the order for nested cases remains open."
+        "scope": "Given separated enum and union tables, payload lookup agrees with the declarative alternatives. When a write is under a recorded arm payload, the real checker first installs the arm value and then updates the place. A failure at either step has its own cause, also within a write sequence. The first entry whose payload path is a prefix is selected exactly, with no such entry at a root. This preserves the logical context. Justifying the order for nested cases remains open. A known enum or union payload resolves exactly when its fields exist in the declaration table. Its symbolic content uses the first surviving value recorded for the same place and variant, or the current whole value when none exists. This specifies lookup behavior on the given state. Establishing the runtime meaning of these records remains open."
       },
       {
         "proofs": [
@@ -587,6 +589,18 @@
       }
     ]
   },
+  "core.check.select": {
+    "open": "Prove select establishes the required knowledge from a valid discriminant proof and cover its consuming form, invalidation and runtime erasure.",
+    "parts": [
+      {
+        "proofs": [
+          "Projection.variant"
+        ],
+        "quote": "makes p@V usable in the rest of the statement",
+        "scope": "Given an existing known-variant entry and distinct enum and union interpretations, the real payload resolver agrees with PlaceOk. It reports core.check.select for a whole parent whose variant is unknown, and core.check.case if a known variant has no declared fields entry."
+      }
+    ]
+  },
   "core.check.static": {
     "open": "Prove initializer typing, copy and shared uses, accessor paths, permission exclusion and all forbidden uses at their call sites.",
     "parts": [
@@ -811,7 +825,7 @@
     ]
   },
   "core.syntax.places": {
-    "open": "Connect element, range and variant resolution, function addresses, const parameters, arguments and the enclosing statement checker.",
+    "open": "Connect element and range resolution, function addresses, arguments and the enclosing statement checker. Verify broader const-parameter representations and variant-state invariants.",
     "parts": [
       {
         "proofs": [
@@ -851,10 +865,11 @@
       },
       {
         "proofs": [
-          "Retention.under_iff"
+          "Retention.under_iff",
+          "Projection.variant"
         ],
         "quote": "p@V the payload of variant V (valid where the variant is known)",
-        "scope": "The resolved path prefix test recognizes exactly extensions of the recorded root and path by that payload step and any suffix."
+        "scope": "The resolved path prefix test recognizes exactly extensions of the recorded root and path by that payload step and any suffix. For a whole parent, the executable place resolver requires the variant to be known and its payload declared. It returns precisely the tuple type and symbolic content allowed by PlaceOk. Failure preserves the first diagnostic at any nesting depth."
       },
       {
         "proofs": [
@@ -1800,6 +1815,30 @@
         ],
         "quote": "a `char` to its scalar value with proof that it is at most `0x10FFFF` and outside `0xD800..=0xDFFF`",
         "scope": "The actual Core character predicate admits exactly scalars. Logical constants and both conversion snapshots use the scalar field. The proof variable for character construction is preserved."
+      }
+    ]
+  },
+  "types.param.const.value": {
+    "open": "The implemented Core parameter operand assumes usize. Connect the source declaration and kernel context, arbitrary allowed parameter types, and runtime specialization to the rule.",
+    "parts": [
+      {
+        "proofs": [
+          "Parameter.kernel",
+          "Parameter.result",
+          "Parameter.accepts",
+          "Parameter.errors",
+          "Parameter.content",
+          "Read.single"
+        ],
+        "quote": "In runtime code the name gives a copy of the value.",
+        "scope": "For the usize parameter operand, the actual checker requires kernel typing of its symbolic snapshot. It returns that same named content and leaves both store and generator unchanged, including repeated reads. For a typing failure it returns core.check.const. This label is an implementation observation. The result composes with other operands in evaluation order."
+      },
+      {
+        "proofs": [
+          "Parameter.index_model"
+        ],
+        "quote": "In logical code it is the value's model.",
+        "scope": "For the kernel adapter, applying its unsigned index model to this parameter snapshot and reading its numeral form yields exactly the variable naming the parameter."
       }
     ]
   },

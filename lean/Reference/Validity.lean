@@ -15,6 +15,7 @@ import Reference.Validity.Literal
 import Reference.Validity.Obligation
 import Reference.Validity.Operands
 import Reference.Validity.Orphan
+import Reference.Validity.Parameter
 import Reference.Validity.Place
 import Reference.Validity.Primitive
 import Reference.Validity.Projection

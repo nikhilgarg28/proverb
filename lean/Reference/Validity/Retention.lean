@@ -107,4 +107,45 @@ theorem absent :
     S.payloadUnder p = none ↔ ∀ e ∈ S.payloads, ¬ Under e p := by
   simp only [State.payloadUnder, List.find?_eq_none, under_iff]
 
+/-- Which value supplies the fields of a known variant. The first surviving
+binding for this exact place and variant wins. Without one, the checker
+uses the present whole content. -/
+-- spec: core.check.case
+inductive PayloadSource (p : RPlace Tm) (v : String) (whole : Tm) :
+    List (RPlace Tm × String × Tm) → Tm → Prop where
+  | none : PayloadSource p v whole [] whole
+  | hit : PayloadSource p v whole ((p, v, t) :: tail) t
+  | skip : (q ≠ p ∨ w ≠ v) → PayloadSource p v whole tail t →
+      PayloadSource p v whole ((q, w, u) :: tail) t
+
+-- spec: core.check.case
+theorem payload_source {v : String} {whole out : Tm} :
+    S.payloadTerm K p v whole = out ↔
+      ∃ source, PayloadSource p v whole S.payloads source ∧ K.part source (.payload v) = out := by
+  unfold State.payloadTerm
+  induction S.payloads with
+  | nil =>
+    exact ⟨fun h => ⟨_, .none, h⟩, fun ⟨_, src, h⟩ => by cases src; exact h⟩
+  | cons entry rest ih =>
+    obtain ⟨q,w,u⟩ := entry
+    by_cases key : q = p ∧ w = v
+    · obtain ⟨rfl, rfl⟩ := key
+      simp only [List.find?_cons, decide_true, Bool.and_self]
+      constructor
+      · intro h; exact ⟨_, .hit, h⟩
+      · rintro ⟨_, src, h⟩
+        cases src with
+        | hit => exact h
+        | skip missed _ => simp at missed
+    · have missed : q ≠ p ∨ w ≠ v := by grind
+      have no : (decide (q = p) && decide (w = v)) = false := by
+        simpa only [← Bool.not_eq_true, Bool.and_eq_true, decide_eq_true_eq] using key
+      simp only [List.find?_cons, no, ih]
+      constructor
+      · rintro ⟨_, src, h⟩; exact ⟨_, .skip missed src, h⟩
+      · rintro ⟨_, src, h⟩
+        cases src with
+        | hit => simp at key
+        | skip _ sub => exact ⟨_, sub, h⟩
+
 end Reference.Validity.Retention

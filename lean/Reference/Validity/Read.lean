@@ -1,4 +1,4 @@
-import Reference.Validity.Operands
+import Reference.Validity.Parameter
 import Reference.Validity.Projection
 import Reference.Validity.Access
 import Reference.Validity.Write
@@ -191,12 +191,13 @@ theorem move_fault : moveResult K D O S ((rp, T, c), g) = .error code ↔
   rw [← Write.one_error K ctx.toContext]
   cases writes K D O S rp .moved <;> simp [Stops, Except.mapError, Functor.map, Except.map, eq_comm]
 
--- spec: core.syntax.places core.check.copy core.check.move
+-- spec: core.syntax.places core.check.copy core.check.move types.param.const.value
 def Refused (D : Decls Tm LT) (S : State Tm LT) : Operand Tm LT → String → Prop
   | .copy p, code => Projection.Failure K D p S code ∨
       ∃ rp T c, PlaceOk K D S p rp T c ∧ CopyDenied K D S rp T c code
   | .move p, code => Projection.Failure K D p S code ∨
       ∃ rp T c, PlaceOk K D S p rp T c ∧ MoveDenied K D S rp T c code
+  | .param n, code => ¬ Parameter.Typed K D S n ∧ code = "core.check.const"
   | o, code => Operands.LiteralError S o code
 
 variable (resolved : Places.Resolves K D O p (Projection.Failure K D p))
@@ -229,39 +230,41 @@ theorem move_errors (why : String) :
     exact ⟨_, observed_ok.mpr (((resolved S g).1 ..).mpr ⟨found, rfl⟩),
       (move_fault K S _ ctx).mpr denied⟩
 
--- spec: core.syntax.places core.check.literal core.check.copy core.check.move
+-- spec: core.syntax.places core.check.literal core.check.copy core.check.move types.param.const.value
 def Domain (word : Nat) : Operand Tm LT → Prop
   | .const c => Constant.Resolved word c
+  | .param _ => True
   | .copy p | .move p => Projection.Path p
   | _ => False
 
 include ctx in
--- spec: core.syntax.places core.check.copy core.check.move core.check.literal
-theorem single {o : Operand Tm LT} (h : Domain D.usize o) :
+-- spec: core.syntax.places core.check.copy core.check.move core.check.literal types.param.const.value
+theorem single (parameters : Parameter.Agreement K D O) {o : Operand Tm LT} (h : Domain D.usize o) :
     Operands.Local K D O (Refused K D) o := by
   intro S g
   cases o with
   | const c =>
     exact ⟨Constant.agrees K D O S g ⟨c,h⟩, Constant.errors K D O S g ⟨c,h⟩⟩
+  | param n => exact ⟨Parameter.accepts K D O S g n parameters, Parameter.errors K D O S g n parameters⟩
   | copy p =>
-    have name := Projection.resolves K D O h
+    have name := Projection.resolves K D O ctx.toContext h
     exact ⟨copy_accepts K S g ctx name, copy_errors K S g ctx name⟩
   | move p =>
-    have name := Projection.resolves K D O h
+    have name := Projection.resolves K D O ctx.toContext h
     exact ⟨move_accepts K S g ctx name, move_errors K S g ctx name⟩
   | _ => contradiction
 
--- spec: core.syntax.statements core.syntax.places core.check.copy core.check.move core.check.literal
-def stage (evidence : Context D O) :
+-- spec: core.syntax.statements core.syntax.places core.check.copy core.check.move core.check.literal types.param.const.value
+def stage (evidence : Context D O) (parameters : Parameter.Agreement K D O) :
     Stage {os : List (Operand Tm LT) // ∀ o ∈ os, Domain D.usize o}
       ((List (CTy Tm LT) × List Tm × State Tm LT) × Gen Tm LT) String where
   check xs := Operands.many K D O S g xs.val
   valid xs out := OperandsOk K D S xs.val out.1.1 out.1.2.1 out.1.2.2 ∧ out.2 = g
   rejects xs := Operands.First K D (Refused K D) S xs.val
   accepts xs _ := Operands.accepts K D O (Refused K D) S g
-    (fun o h => single K evidence (xs.property o h)) _ _ _ _
+    (fun o h => single K evidence parameters (xs.property o h)) _ _ _ _
   errors xs := Operands.errors K D O (Refused K D) S g
-    (fun o h => single K evidence (xs.property o h))
+    (fun o h => single K evidence parameters (xs.property o h))
 
 omit [DecidableEq Tm] [DecidableEq LT] in
 -- spec: core.ctx.unsized

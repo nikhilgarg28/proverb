@@ -72,7 +72,7 @@ theorem move (ctx : Read.Context D O) {fs : Fields Tm LT} {T U : CTy Tm LT} {a o
     fs.lookup f = some (U, .whole t) ∧ g' = g ∧
       ∃ fs', S'.lookup x = some ⟨T, a, .opened fs' ob⟩ ∧ fs'.lookup f = some (U, .moved) ∧
         ∀ y, y ≠ f → fs'.lookup y = fs.lookup y := by
-  have resolved := Projection.resolves K D O (.field (.root (.loc (x := x))) (f := f))
+  have resolved := Projection.resolves K D O ctx.toContext (.field (.root (.loc (x := x))) (f := f))
   obtain ⟨step, same⟩ := (Read.move_accepts K S g ctx resolved ..).mp ok
   cases step with
   | move found _ _ _ _ written =>

@@ -1003,6 +1003,7 @@ def forget [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) : State Tm LT :=
 
 /-- The content of `p@V`, for `p` of content `t`: the arm's payload names
 while a `case` on `p` has not changed it (`core.check.case`). -/
+-- spec: core.check.case
 def payloadTerm [DecidableEq Tm] (K : Logic Tm LT) (S : State Tm LT) (p : RPlace Tm) (V : String)
     (t : Tm) : Tm :=
   match S.payloads.find? (fun e => e.1 = p && e.2.1 = V) with
