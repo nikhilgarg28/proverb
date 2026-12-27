@@ -753,6 +753,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Lead::None => {
                     let shown = self.show(from);
                     let at = n.child(K::DotStar).unwrap_or(site);
+                    if let Kind::Std(Std::Static, _) = self.kind(from) {
+                        self.report(
+                            Diagnostic::new(
+                                codes::STATIC_WRITTEN,
+                                format!("a value that `{shown}` leads to cannot be {doing}"),
+                                at.span(),
+                                "it is part of the compiled program, and is never written",
+                            )
+                            .help("copy it into a local first, or keep it in a `static mut`"),
+                        );
+                        return false;
+                    }
                     self.report(
                         Diagnostic::new(
                             codes::GENERIC_REQUIREMENT,
