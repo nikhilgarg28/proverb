@@ -1435,7 +1435,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         while s.has_name(&format!("%extent{i}")) {
             i += 1;
         }
-        s.logic.push((format!("%extent{i}"), LogicalTy::Ty { r#type }));
+        s.logic
+            .push((format!("%extent{i}"), LogicalTy::Ty { r#type }));
         s.extents.push((new, old));
     }
 

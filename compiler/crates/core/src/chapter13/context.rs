@@ -354,12 +354,13 @@ impl Local {
     fn slice(&self, field: Option<&str>) -> Option<(&Ty, Tm)> {
         match (&self.ty, &self.content, field) {
             (ty @ Ty::Slice { .. }, Content::Whole(t), None) => Some((ty, *t)),
-            (_, Content::Opened(fs, _), Some(f)) => fs.iter().find_map(|(name, ty, c)| {
-                match (name == f, ty, c) {
-                    (true, Ty::Slice { .. }, Content::Whole(t)) => Some((ty, *t)),
-                    _ => None,
-                }
-            }),
+            (_, Content::Opened(fs, _), Some(f)) => {
+                fs.iter()
+                    .find_map(|(name, ty, c)| match (name == f, ty, c) {
+                        (true, Ty::Slice { .. }, Content::Whole(t)) => Some((ty, *t)),
+                        _ => None,
+                    })
+            }
             _ => None,
         }
     }
