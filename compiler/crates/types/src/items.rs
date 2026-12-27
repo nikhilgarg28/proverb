@@ -1201,34 +1201,27 @@ impl<'r> Reader<'r> {
     pub fn universal(&self, interface: ItemId) -> bool {
         let file = self.item(interface).file;
         let world = self.std();
-        if !world.in_std(world.file(file).module) || !self.text(file).contains("derive impl") {
+        if !world.in_std(world.file(file).module) {
             return false;
         }
-        let text = self.text(file);
-        self.tree(file)
-            .root()
-            .children()
-            .filter(|n| n.kind() == K::ImplItem)
-            .filter(|n| {
-                n.children()
-                    .any(|c| c.kind() == K::Ident && c.text(text) == "derive")
-            })
-            .any(|n| {
-                let of = n
-                    .child(K::PathType)
-                    .and_then(last_segment)
-                    .and_then(|last| self.def(file, last.index()));
-                of == Some(Def::Item(interface))
-                    && n.child(K::WhereClause).is_none()
-                    && n.child(K::Generics).is_none_or(|generics| {
-                        generics
-                            .children()
-                            .filter_map(|p| p.child(K::Bounds))
-                            .flat_map(|bounds| bounds.children())
-                            .filter(|b| b.kind() == K::Bound)
-                            .all(|b| b.child(K::Question).is_some())
-                    })
-            })
+        let blocks = &self.resolved.files[file.0 as usize].derive_impls;
+        blocks.iter().any(|&node| {
+            let n = self.tree(file).node(node);
+            let of = n
+                .child(K::PathType)
+                .and_then(last_segment)
+                .and_then(|last| self.def(file, last.index()));
+            of == Some(Def::Item(interface))
+                && n.child(K::WhereClause).is_none()
+                && n.child(K::Generics).is_none_or(|generics| {
+                    generics
+                        .children()
+                        .filter_map(|p| p.child(K::Bounds))
+                        .flat_map(|bounds| bounds.children())
+                        .filter(|b| b.kind() == K::Bound)
+                        .all(|b| b.child(K::Question).is_some())
+                })
+        })
     }
 
     /// A file's text, for the text of its nodes: reading a node records

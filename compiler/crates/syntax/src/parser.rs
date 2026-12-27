@@ -538,6 +538,9 @@ impl<'a> P<'a> {
     pub(crate) fn finish(mut self) -> (Tree, Vec<Diagnostic>) {
         let mut elems: Vec<Elem> = Vec::with_capacity(self.events.len());
         let mut stack: Vec<usize> = Vec::new();
+        // Forward parents occur only on wrapped nodes. Reuse their scratch
+        // space instead of allocating a one-element vector for every node.
+        let mut parents = Vec::new();
         let mut tok = 0usize;
         // tokens are bytes apart; a node with no token is at the next one
         let start_of = |tok: usize, toks: &[Tok]| toks[tok.min(toks.len() - 1)].start;
@@ -545,20 +548,20 @@ impl<'a> P<'a> {
             match std::mem::replace(&mut self.events[i], Event::Skip) {
                 Event::Open { kind, parent } => {
                     // this node, then the nodes that wrap it, innermost first
-                    let mut chain = vec![kind];
+                    parents.clear();
                     let mut at = i;
                     let mut step = parent;
                     while step != 0 {
                         at += step as usize;
                         match std::mem::replace(&mut self.events[at], Event::Skip) {
                             Event::Open { kind, parent } => {
-                                chain.push(kind);
+                                parents.push(kind);
                                 step = parent;
                             }
                             _ => unreachable!("a parent is an open event"),
                         }
                     }
-                    for kind in chain.into_iter().rev() {
+                    for kind in parents.iter().rev().copied().chain([kind]) {
                         stack.push(elems.len());
                         let start = start_of(tok, self.toks);
                         elems.push(Elem {

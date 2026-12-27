@@ -58,6 +58,9 @@ pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
     pub local_functions: Vec<u32>,
+    /// Top-level `derive impl` blocks. Only these can make a trait
+    /// universal. Keep node indices so a reader still records each use.
+    pub derive_impls: Vec<u32>,
     pub owned_assumptions: Vec<AssumptionSite>,
     /// Trusted C declarations that still need a supported runtime binding.
     pub trusted_c_imports: Vec<u32>,
