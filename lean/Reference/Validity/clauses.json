@@ -213,6 +213,24 @@
       }
     ]
   },
+  "core.dyn.state": {
+    "open": "Model frames and control. Prove that the value representation, statics, machine blocks and call substitutions fit the specified state. Check identifier choices are unobservable wherever relevant.",
+    "parts": [
+      {
+        "proofs": [
+          "Storage.allocate",
+          "Storage.release",
+          "Storage.span",
+          "Storage.read_storage",
+          "Storage.overwrite",
+          "Storage.store",
+          "Storage.read_after_write"
+        ],
+        "quote": "The heap maps block identifiers to blocks; a block is a sequence of cells",
+        "scope": "Project the array representation to a partial map of cell lists. Prove the frame condition for allocation, release and writes. Reads return a subsequence and writes replace precisely that part."
+      }
+    ]
+  },
   "core.dyn.steps": {
     "open": "Prove the admitted inputs reach the primitive interface and connect these steps to calls and the rest of the recursive machine. Other primitives and the rest of the transition table remain open.",
     "parts": [
@@ -249,6 +267,64 @@
         ],
         "quote": "`len(&p)` | The length passed with `p`",
         "scope": "Read the exact length after evaluating the place, including the composition of range projection and length. Supplied length metadata and element layout remain assumptions."
+      },
+      {
+        "proofs": [
+          "Storage.allocate",
+          "Storage.empty_local"
+        ],
+        "quote": "Allocate a block of the size of `T`, all cells empty",
+        "scope": "For any supplied size including zero, the chosen identifier is fresh, offset zero, with exactly that many empty cells. Every other block and every other heap field is unchanged."
+      },
+      {
+        "proofs": [
+          "Storage.overwrite",
+          "Storage.store",
+          "Storage.read_after_write",
+          "Storage.invalid_write",
+          "Storage.write_iff"
+        ],
+        "quote": "store the result's cells at `p`",
+        "scope": "A raw contiguous transfer succeeds exactly when its target block is live and the cells fit. The other blocks, untouched prefix and suffix, and other heap fields are unchanged. Reading the stored range returns the original cells. Resolve the place and obtain the result separately."
+      },
+      {
+        "proofs": [
+          "Storage.span",
+          "Storage.read_storage"
+        ],
+        "quote": "Read the cells at `p`. Neither changes the heap",
+        "scope": "At the raw storage boundary readCells returns exactly the requested contiguous subsequence without changing the heap. Interpreting empty cells as part of a typed value remains open."
+      },
+      {
+        "proofs": [
+          "Storage.release",
+          "Storage.read_after_free"
+        ],
+        "quote": "Free the block of `x`",
+        "scope": "Given a live block, the operation removes that block and preserves all the others. All subsequent reads in the resulting state are stuck on that block. The caller must select the correct local."
+      }
+    ]
+  },
+  "core.dyn.stuck": {
+    "open": "Resolve typed transfers of empty cells in issues/core-empty-read.md. Cover invalid tags, full state transitions, non-finality and the distinction between missing model support and an actual stuck state.",
+    "parts": [
+      {
+        "proofs": [
+          "Storage.read_storage",
+          "Storage.invalid_write",
+          "Storage.write_iff"
+        ],
+        "quote": "addressing outside a block",
+        "scope": "For raw read and write operations the full cell span must fit. Out-of-bounds spans get stuck. Text attached to a stuck result only records how the current evaluator reports it."
+      },
+      {
+        "proofs": [
+          "Storage.read_after_free",
+          "Storage.invalid_write",
+          "Storage.write_iff"
+        ],
+        "quote": "using a freed block",
+        "scope": "Reads from a just-freed block are stuck. The write precondition rules out every freed identifier."
       }
     ]
   },

@@ -11,6 +11,7 @@ import Reference.Validity.Resolution
 import Reference.Validity.Runtime
 import Reference.Validity.Shift
 import Reference.Validity.Stage
+import Reference.Validity.Storage
 import Reference.Validity.Testing
 import Reference.Validity.Traversal
 

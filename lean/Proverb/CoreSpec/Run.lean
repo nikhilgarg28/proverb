@@ -200,6 +200,7 @@ def component (P : Kernel.Program) (T : Kernel.Ty) (f : String) : M (Nat × Kern
       if g == f then pure (off, U) else do go rest (off + (← sizeM P U))
   go fs 0
 
+-- spec: core.dyn.state core.dyn.steps core.dyn.stuck
 def readCells (l : Loc) (n : Nat) : M (List Cell) := do
   let h ← get
   let some (some b) := h.blocks[l.block]? | stuck "a freed or unallocated block"
@@ -209,6 +210,7 @@ def readCells (l : Loc) (n : Nat) : M (List Cell) := do
   -- operand of a primitive, a branch, a tag, a pointer) is stuck on it.
   pure ((List.range n).map fun i => b[l.off + i]!)
 
+-- spec: core.dyn.state core.dyn.steps core.dyn.stuck
 def writeCells (l : Loc) (cs : List Cell) : M Unit := do
   let h ← get
   let some (some b) := h.blocks[l.block]? | stuck "a freed or unallocated block"
@@ -216,11 +218,13 @@ def writeCells (l : Loc) (cs : List Cell) : M Unit := do
   let b := cs.zipIdx.foldl (fun b (c, i) => b.set! (l.off + i) c) b
   set { h with blocks := h.blocks.set! l.block (some b) }
 
+-- spec: core.dyn.state core.dyn.steps
 def alloc (cs : List Cell) : M Loc := do
   let h ← get
   set { h with blocks := h.blocks.push (some cs.toArray) }
   pure ⟨h.blocks.size, 0⟩
 
+-- spec: core.dyn.state core.dyn.steps
 def free (l : Loc) : M Unit := do
   let h ← get
   match h.blocks[l.block]? with

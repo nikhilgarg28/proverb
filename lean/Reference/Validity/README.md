@@ -102,6 +102,7 @@ decisions before claiming a rule is fully specified.
 | [Runtime](Runtime.lean) | Exact interpreter steps for addition, subtraction, multiplication, negation and conversion, plus comparisons, Boolean results and signed and unsigned division and remainder | Already evaluated operands and the stated domain. Calls, snapshots, remaining primitives, recursion, termination and whole-program execution remain open |
 | [Shift](Shift.lean) | For every natural count, right shift by floor division and all three left-shift results through width 256. The implementation cap is unobservable on this domain | Count types, source translation, library methods and compound assignments |
 | [Index](Index.lean) | Element, half-open range and length results at the actual interpreter helpers. Equivalence of all five source bounds and their corresponding Core conditions | Evaluating the base, checking layouts and metadata, selecting endpoints, checking content terms and enforcing access restrictions |
+| [Storage](Storage.lean) | Fresh allocation, block release, read and write bounds, unchanged cells outside the updated span and subsequent reads | The supplied layout, evaluation order and the [active-cell read decision](../../../issues/core-empty-read.md) |
 | [Testing](Testing.lean) | Family facts, slot admission, test filtering, numeric report payloads, child success and failure and the fail-fast policy | Input facts and names, typed report creation, process and wire implementation, cleanup and launching targets |
 | [Configuration](Configuration.lean) | Evaluation, nested attribute expansion, placement tests and recursive selection of loaded forms, including inactive children | Parsing, establishing the target facts, loading files, validating supplied test metadata and enforcing selection in the rest of the pipeline |
 | [Resolution](Resolution.lean) | Scope and visibility queries, requests in arbitrary import trees, glob detection and membership of each method candidate | Building the correct scopes, diagnosing ambiguity, binding every use and inferring call arguments |
@@ -113,6 +114,44 @@ and orphan models operate on structured inputs. A proof about a helper does
 not show the source pipeline calls it. The [traversal theorem](Traversal.lean)
 lets a successful list computation account for every input in order, even
 when an individual output is empty.
+
+## Which Core programs belong to a simulation theorem?
+
+For a reproduction, run the existing Lean harness from `lean/` after
+building its imports.
+
+```sh
+lake env lean --run CoreRunMain.lean ../litmus-chapter13 32
+```
+
+The [harness](../../CoreRunMain.lean) reads accepted fixtures. It needs an
+unerased `main` with no ordinary or type parameters, and reports Core plus
+three policies for translating generic function bodies. In the review
+against `6537054ed` on 2026-12-27, 574 of 822 accepted fixtures met that
+entry condition. Every direct Core outcome was unchanged by the refactoring
+of the primitive and projection steps. The breakdown was the same for
+each translation policy.
+
+| Direct Core outcome | Count | What the comparison establishes |
+| --- | ---: | --- |
+| Returned a value, translation succeeded | 497 | All three translated executions reported the same observable result |
+| Returned a value, translation refused | 10 | All refusals concern invalid alignment. A translation theorem needs an admissible layout |
+| Stuck on a missing body | 60 | The fixture lacks code for a call. A theorem for closed programs must discharge this premise |
+| Stuck on a reached absurd statement | 1 | The logic and assumptions justifying unreachable paths matter |
+| Stuck in a memory operation | 5 | Four also got stuck after translation. A store requiring eight-byte alignment on a block promising four returned zero after translation |
+| Fuel exhausted | 1 | The observation does not establish divergence |
+
+The [memory fixtures](../../Proverb/CoreSpec/MemRunLitmus.lean) explicitly
+omit the trusted preconditions of their primitives. The misaligned store
+illustrates why checking the runtime signature alone does not justify
+the assumptions of [Core soundness](../../../spec/13-core.md#soundness).
+The current [runtime comparison](../../../compiler/xtask/src/runtime.rs)
+skips Core runs that get stuck or exhaust fuel. A future simulation proof
+needs to identify the exact domain of lawful calls and show that admitted
+programs satisfy its premises. Keep the behavior on raw faulting inputs
+separate. In particular the [fault decision](../../../issues/core-faults-after-erasure.md)
+asks whether a lower-level interpreter must diagnose the same fault on
+those inputs.
 
 ## Reproducing the checks
 
