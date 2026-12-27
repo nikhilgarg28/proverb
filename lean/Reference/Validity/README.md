@@ -204,8 +204,14 @@ existence of a solution or gives the final verdict. Substitution removes a
 variable from a finite supply, and each remaining step removes syntax.
 Thus the production solver always terminates and reports precisely the
 pairs with common instances. The proof covers every extracted source head.
-Coverage of extraction and agreement of the independent Core unifier with
-concrete Core evidence remain open.
+[CoreOverlap](CoreOverlap.lean) follows the separate Core algorithm through
+the receiver and all ordinary arguments, with the substitution from each
+step passed to the next. For a nominal head, its name and arguments enter
+that trace and its logical indices and evidence do not. An array first
+checks its count and carries the resulting substitution to its element.
+A parameter-free declaration enters the check unchanged, even when its
+head contains a nested binder. Coverage of source extraction, Core
+variable binding and agreement with concrete evidence remain open.
 
 ## Reading a claim
 

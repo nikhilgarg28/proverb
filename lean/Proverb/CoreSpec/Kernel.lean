@@ -5368,7 +5368,8 @@ partial def tyParamsIn (vars : List String) : Ty → List String
 mutual
 /-- A most general substitution of `vars` that makes two types equal, or
 `none` (first-order unification, with the occurs check). -/
-partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
+-- spec: core.check.trait
+def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
     Option (List (String × Ty)) :=
   let walk (T : Ty) : Ty := match T with
     | .param x | .const (.param x) => if vars.contains x then (σ.lookup x).getD T else T
@@ -5395,8 +5396,11 @@ partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
   | .logical A f, .logical B g => if A == B then unifyForms vars σ [f] [g] else none
   | p, T => if p == T then some σ else none
 
+partial_fixpoint
+
 /-- `unifyTy` on the forms of types of the logic, pairwise. -/
-partial def unifyForms (vars : List String) (σ : List (String × Ty)) :
+-- spec: core.check.trait
+def unifyForms (vars : List String) (σ : List (String × Ty)) :
     List (Form KTm KTy) → List (Form KTm KTy) → Option (List (String × Ty))
   | [], [] => some σ
   | f :: fs, g :: gs => do
@@ -5407,11 +5411,15 @@ partial def unifyForms (vars : List String) (σ : List (String × Ty)) :
     unifyForms vars σ fs gs
   | _, _ => none
 
-partial def unifyTys (vars : List String) (σ : List (String × Ty)) :
+partial_fixpoint
+
+-- spec: core.check.trait
+def unifyTys (vars : List String) (σ : List (String × Ty)) :
     List Ty → List Ty → Option (List (String × Ty))
   | [], [] => some σ
   | p :: ps, T :: Ts => do unifyTys vars (← unifyTy vars σ p T) ps Ts
   | _, _ => none
+partial_fixpoint
 end
 
 /-- Two implementations of one trait could apply to one type: their heads,

@@ -768,6 +768,14 @@
           "gen.impl.coherence"
         ],
         "scope": "On every extracted source head, a diagnostic has a pair of declarations and a common-instance witness in the finite structural algebra. Every such earlier/later pair forces the later declaration's location into the report."
+      },
+      {
+        "proof": "CoreOverlap.conflict",
+        "rules": [
+          "gen.impl.no-specialization",
+          "core.check.trait"
+        ],
+        "scope": "Two distinct declaration occurrences with full receiver-and-argument substitution traces against one registered implementation rule out Core admission. This remains true for duplicate entries and unused declarations."
       }
     ]
   }

@@ -718,7 +718,7 @@
       },
       {
         "quote": "Two implementations of one trait whose heads unify, with their parameters renamed apart, are rejected, so at most one applies.",
-        "scope": "Whole-program Core admission requires exactly one overlapping declaration occurrence for each original implementation, including unused ones. In the source structural algebra, the complete overlap decision is equivalent to a common finite-tree instance under independent substitutions. The kernel's separate unifier and its relationship to concrete evidence still need the corresponding result for Core types.",
+        "scope": "Whole-program Core admission requires exactly one overlapping declaration occurrence for each original implementation, including unused ones. In the source structural algebra, the complete overlap decision is equivalent to a common finite-tree instance under independent substitutions. The kernel's separate unifier and its relationship to concrete evidence still need the corresponding result for Core types. For arbitrary Core declarations a successful overlap test has a trace threading a single substitution from the receiver through all ordinary arguments and requiring the same trait and arity. The trace decomposes nominal types, tuples, pointers, slices, functions, arrays, logical types and primitive atoms according to the real Core unifier. With no right-hand binders the whole written head enters the trace unchanged. The variable-binding steps and normalization still need a common-instance interpretation.",
         "proofs": [
           "NoSpecialization.counted",
           "NoSpecialization.admitted",
@@ -758,7 +758,28 @@
           "HeadUnification.decides_scoped",
           "HeadUnification.decides",
           "HeadUnification.solved",
-          "HeadUnification.overlap_iff"
+          "HeadUnification.overlap_iff",
+          "CoreOverlap.sequence",
+          "CoreOverlap.arity",
+          "CoreOverlap.nominal",
+          "CoreOverlap.tuple",
+          "CoreOverlap.pointers",
+          "CoreOverlap.array",
+          "CoreOverlap.function",
+          "CoreOverlap.external",
+          "CoreOverlap.atoms",
+          "CoreOverlap.logical",
+          "CoreOverlap.overlap_iff",
+          "CoreOverlap.length_identity",
+          "CoreOverlap.identity_type",
+          "CoreOverlap.identity_list",
+          "CoreOverlap.identity_form",
+          "CoreOverlap.identity_forms",
+          "CoreOverlap.identity_binders",
+          "CoreOverlap.identity_bounds",
+          "CoreOverlap.monomorphic",
+          "CoreOverlap.same_arity",
+          "CoreOverlap.conflict"
         ]
       }
     ]
@@ -1483,7 +1504,7 @@
     "parts": [
       {
         "quote": "There is no specialization: no implementation overrides another.",
-        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open.",
+        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open. Any two successful Core traces at distinct table positions against the same registered implementation force whole-program rejection, including unused declarations.",
         "proofs": [
           "NoSpecialization.singleton",
           "NoSpecialization.selects",
@@ -1500,7 +1521,13 @@
           "HeadUnification.decides",
           "HeadUnification.solved",
           "HeadUnification.overlap_iff",
-          "HeadUnification.source_reports"
+          "HeadUnification.source_reports",
+          "CoreOverlap.sequence",
+          "CoreOverlap.nominal",
+          "CoreOverlap.overlap_iff",
+          "CoreOverlap.monomorphic",
+          "CoreOverlap.same_arity",
+          "CoreOverlap.conflict"
         ]
       }
     ]

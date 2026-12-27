@@ -39,7 +39,7 @@ theorem arguments (env : Nat → Tree) (xs ys : List Pattern) :
     cases ys with
     | nil => simp [instances, Satisfies]
     | cons y ys =>
-      simp [instances, ih, Satisfies, and_assoc, and_left_comm, and_comm]
+      simp [instances, ih, Satisfies, and_left_comm]
 
 /-- Decomposing an equation preserves all and only its satisfying
 environments. Both constructor identity and arity are necessary. -/
