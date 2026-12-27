@@ -10,6 +10,7 @@ mod advance;
 mod arithmetic;
 mod associated;
 mod births;
+mod bytes;
 mod check;
 pub mod codes;
 mod coherence;
@@ -74,6 +75,33 @@ pub struct FileTypes {
     /// each local of a checked body, with where it is declared and its
     /// type as found; kept only by `check_with_locals`
     pub locals: Vec<(Span, String, String)>,
+}
+
+/// A type error in a generated test, such as a non-boolean result,
+/// rejects the derive. A check outside the generated code keeps its code.
+fn finish_diagnostics(resolved: &Resolved, files: &mut [FileTypes]) {
+    for (file, types) in resolved.world.files.iter().zip(files) {
+        // The generated helper receives every preceding field. The
+        // author of a test need not mention every one in its expression.
+        types.diags.retain(|d| {
+            d.code != codes::UNUSED_PARAMETER || file.field_test(d.primary.span.start).is_none()
+        });
+        for d in &mut types.diags {
+            if !d.is_warning()
+                && let Some((at, name)) = file.field_test(d.primary.span.start)
+            {
+                *d = Diagnostic::new(
+                    codes::BYTE_DERIVE,
+                    format!("the test for `{name}` is not a boolean expression over shared fields"),
+                    at,
+                    "invalid test for this proof field",
+                )
+                .note(d.message.clone())
+                .help("return a bool using only earlier fields and no additional permissions");
+            }
+        }
+        types.order();
+    }
 }
 
 pub struct Checked {
@@ -1369,7 +1397,7 @@ fn run(
             // with all of this still to check.
             let mut files = next.reports.files(resolved);
             next.exposures.check(resolved, &sigs, &mut files);
-            files.iter_mut().for_each(FileTypes::order);
+            finish_diagnostics(resolved, &mut files);
             memo.visited = edits.len();
             memo.sparse = true;
             memo.snapshot = Some(base.clone());
@@ -1829,7 +1857,7 @@ fn run(
     for (file, d) in reports.imports.unused(resolved, skipped) {
         files[file.0 as usize].diags.push(d);
     }
-    files.iter_mut().for_each(FileTypes::order);
+    finish_diagnostics(resolved, &mut files);
     // A provisional tree cannot admit a partial target. This includes
     // errors found only after exposure and import checking.
     let functions = exported_functions;
@@ -3127,6 +3155,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     for adt in adts {
         let _row = sigs.report_reads.note(Row::Adt(adt.item));
         out.extend(check_representation(sigs, adt));
+        bytes::check(reader, sigs, adt, &mut out);
         out.extend(phantom_parts(reader, sigs, adt));
         out.extend(literal_parts(reader, sigs, adt));
         // The caller must be able to write the empty constructor and

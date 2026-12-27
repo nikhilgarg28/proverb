@@ -12,7 +12,21 @@ use std::sync::Arc;
 
 /// The std build script and the resolver must select exactly the same files.
 pub fn standard_configuration(test: bool) -> Configuration {
+    library_configuration(test, cfg!(target_endian = "little"))
+}
+
+/// The build script uses the host only for module discovery. When
+/// selecting the declarations in those modules use the requested ABI.
+pub(crate) fn library_configuration(test: bool, little_endian: bool) -> Configuration {
+    use proverb_syntax::configuration::Atom;
     let mut cfg = Configuration::default();
+    for order in ["little", "big"] {
+        let atom = Atom::Value("target_endian".into(), order.into());
+        cfg.declared.insert(atom.clone());
+        if (order == "little") == little_endian {
+            cfg.enabled.insert(atom);
+        }
+    }
     let flag = proverb_syntax::configuration::Atom::Flag("test".into());
     cfg.declared.insert(flag.clone());
     if test {

@@ -292,6 +292,27 @@ pub fn decidable_proof(decidable: Node<'_>) -> Option<Node<'_>> {
     decidable.children().find(|c| !c.is_token())
 }
 
+/// The magnitude and suffix of an integer token after removing digit
+/// separators. Retain the suffix even for a magnitude outside u128.
+pub fn integer_parts(s: &str) -> (Option<u128>, &str) {
+    let (radix, body) = if let Some(r) = s.strip_prefix("0x") {
+        (16, r)
+    } else if let Some(r) = s.strip_prefix("0o") {
+        (8, r)
+    } else if let Some(r) = s.strip_prefix("0b") {
+        (2, r)
+    } else {
+        (10, s)
+    };
+    // a suffix starts at an `i` or `u`, or an `f` in a decimal number
+    let cut = body
+        .char_indices()
+        .find(|(_, c)| *c == 'i' || *c == 'u' || (radix == 10 && *c == 'f'))
+        .map_or(body.len(), |(i, _)| i);
+    let (digits, suffix) = body.split_at(cut);
+    (u128::from_str_radix(digits, radix).ok(), suffix)
+}
+
 #[cfg(test)]
 mod image_tests {
     use super::*;

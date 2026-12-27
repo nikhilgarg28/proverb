@@ -5052,6 +5052,11 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     | .loc d "nested" =>
       if let some i := w.localFns[keyOf w.files[(← read).fi]! d]? then return ← callSig n w.fns[i]! false exp
     | .item key =>
+      -- Only the logical alignment and range queries admit unsized types.
+      if ["mem.size_of", "mem.align_of", "layout.size", "layout.count", "layout.log"].any
+          (fun tag => w.lang.get? tag == some key) then
+        for arg in argNodes f (segments f callee).2 do
+          if unsizedType w (readTy w (← scope) arg) then report "P0263" arg
       -- A proof uses the logical query from the runtime layout
       -- operation's contract. Resolve aliases by declaration identity.
       if (← get).logic then
@@ -5202,6 +5207,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           | .builtin "logical" "Nat" => some Ty.nat
           | .builtin "logical" "Int" => some Ty.logicInt
           | .builtin "prim" "bool" => some Ty.bool
+          | .builtin "prim" "char" => some Ty.char
+          | .builtin "prim" "str" => some Ty.str
           | .builtin "prim" "f32" => some (Ty.float 32)
           | .builtin "prim" "f64" => some (Ty.float 64)
           | _ => none
@@ -6346,6 +6353,14 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig)
         | none => pure none
         | some inst =>
           if !supplies w inst callee.name then report "P0250" c; pure none
+          else if (w.lang.get? "bytes.into" == some tr && callee.name == "bytes") ||
+              (w.lang.get? "bytes.try" == some tr && ["valid", "reads"].contains callee.name) then
+            -- Only the fixed byte definitions have field-based visibility.
+            if let .adt key _ := inst.application.receiver then
+              if let some a := w.adts[key]? then
+                if a.fields.any (fun field => !visibleFrom w field.vis a.file here) then
+                  report "P0250" c
+            pure none
           else pure (some (some head, inst.file))
     | none, some t => pure (some (unfoldHead w t, callee.file))
   let some (head, file) := impl? | return
@@ -6909,6 +6924,33 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
         if !incomplete && open_.any (!openKnown.contains ·) then report "P0334" n
         openKnown := open_ ++ openKnown
         continue
+    -- An ordinary type parameter is sized even if the argument was
+    -- inferred from a borrow. A library query must not pass it by value.
+    let mut badSize := false
+    for (g, i) in callee.generics.toList.zipIdx do
+      if g.kind != .type || !actual[i]?.any (unsizedType w) then continue
+      let byValue := (callee.retMode == .val && callee.ret == .param i) ||
+        callee.params.any (fun p => p.mode == .val && p.ty == .param i) ||
+        (callee.receiver.any (·.1 == .val) && (callee.writtenReceiver <|> callee.owner) == some (.param i))
+      let query := ["layout.align", "layout.fits", "bytes.fits", "bytes.value_size"].any fun tag =>
+        ((w.lang.get? tag).bind fun key => w.fnOf[key]?).any fun k =>
+          w.fns[k]!.file == callee.file && w.fns[k]!.node == callee.node
+      let bytes := callee.bounds.any fun b =>
+        b.receiver == .param i && ["bytes.into", "bytes.try", "bytes.from"].any fun tag =>
+          w.lang.get? tag == some b.key
+      -- Existing borrowed operations use a slice as the whole.
+      let src := w.files[callee.file]!
+      let borrowed := callee.traitOwner.any (fun t => isOpsTrait w t "Index" || isOpsTrait w t "IndexMut") ||
+        (src.path.startsWith "lifetime/" && (["find_ref", "split_mut", "deref", "deref_mut"].contains callee.name ||
+          callee.traitOwner.any fun t => (w.locate t).any fun (fi, n) =>
+            let f := w.files[fi]!.src
+            (f.child n "Ident").any fun id => ["Part", "PartMut", "Split"].contains (f.text id))) ||
+        (src.path.startsWith "slice/" && callee.name == "establish")
+      if (query || ((bytes || borrowed) && src.standard)) && !byValue then continue
+      report "P0263" n
+      badSize := true
+      break
+    if badSize then continue
     closedArguments n callee actual
     if let some hasEvidence ← relationEvidence w tb s callee actual then
       unless hasEvidence do
@@ -6978,7 +7020,10 @@ def unusedLocals : B Unit := do
   let tf := w.files[s.file]!
   if tf.standard then return
   let f := tf.src
-  let fixed := s.traitOwner.isSome || s.implementsTrait
+  -- Derived implementations and generated proof-field tests have
+  -- prescribed parameters. A test may need only some earlier fields.
+  let fixed := s.traitOwner.isSome || s.implementsTrait ||
+    f.generatedFrom.any (· ≤ f.elems[s.node]!.start)
   let mut used : Std.HashSet Nat := {}
   for tok in [s.node:f.elems[s.node]!.next] do
     if let some (.loc d _) := tf.names[tok]? then
@@ -7333,7 +7378,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0263", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0298", "P0327", "P0329", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0223", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0263", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0297", "P0298", "P0327", "P0329", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -8397,7 +8442,7 @@ private partial def selfAlignment (w : World) (owner : String) (fi n : Nat)
   if f.kind n == "OffsetExpr" then return (f.nodes n)[0]?.any own
   if f.kind n == "PathExpr" || f.kind n == "PathType" then
     if let some (.item key) := named n then
-      if ["mem.size_of", "mem.align_of", "layout.size", "layout.align"].any
+      if ["mem.size_of", "mem.align_of", "layout.size", "layout.align", "layout.count", "layout.log", "layout.fits"].any
           (fun tag => w.lang.get? tag == some key) then
         return (argNodes f (segments f n).2)[0]?.any own
       if w.kinds[key]? == some "ConstItem" && !busy.contains key then
@@ -8446,10 +8491,157 @@ def tagErrors (w : World) (a : Adt) : Array (String × Nat) := Id.run do
     next := next + 1
   return out
 
+/-- The standard library's byte classes. A trait with the same spelling
+in another module has no special standing. -/
+private def byteClasses := ["bytes.into", "bytes.try", "bytes.from"]
+
+private def byteDerives (w : World) (a : Adt) : Array (String × Nat) := Id.run do
+  let (fi,n) := w.structSpecs.getD (a.file,a.node) (a.file,a.node)
+  let tf := w.files[fi]!
+  let f := tf.src
+  let some bs := f.child n "Bounds" | return #[]
+  let mut out := #[]
+  for b in f.nodes bs do
+    let some path := f.child b "PathType" | continue
+    let some name := (segments f path).1.back? | continue
+    let some (.item id) := tf.names[name]? | continue
+    let some c := byteClasses.find? (w.lang.get? · == some id) | continue
+    out := out.push (c,b)
+  return out
+
+private def impliesByte (c wanted : String) : Bool :=
+  c == wanted || (c == "bytes.from" && wanted == "bytes.try")
+
+/-- All fields, even those with no storage, must have the class. -/
+private partial def byteMember (w : World) (bounds : Array TraitApplication)
+    (c : String) (t : Ty) : Bool :=
+  match t with
+  | .int _ | .float _ | .tuple [] => true
+  | .bool | .char | .str => c != "bytes.from"
+  | .array u _ | .slice u => byteMember w bounds c u
+  | .adt key _ => (w.adts[key]?).any fun a =>
+    (byteDerives w a).any fun (other,_) => impliesByte other c
+  | .param _ | .assoc .. => bounds.any fun b =>
+    b.receiver == t && byteClasses.any fun other =>
+      impliesByte other c && w.lang.get? other == some b.key
+  | _ => false
+
+private def byteTag (f : SFile) (n : Nat) : Option String :=
+  ((f.nodes n).filter (f.kind · == "Attr")).findSome? fun attr => do
+    let names := ((f.children attr).filter (f.kind · == "Ident")).map f.text
+    guard (names[0]? == some "repr")
+    let name ← names.back?
+    guard (intNames.contains name)
+    return name
+
+private def byteAlign (w : World) (a : Adt) (args : Array Ty) : Option Nat := do
+  let (fi,n) := w.structSpecs.getD (a.file,a.node) (a.file,a.node)
+  let some expr := w.files[fi]!.src.declaredAlign n | return 1
+  let sc : TyScope := { file := fi, generics := genericsOf w fi n, selfTy := none }
+  let .ok t := readCount w sc expr | none
+  let .number v := t.subst args | none
+  return v
+
+/-- For a field that already has IntoBytes the size is the sum of
+its data. Verify each intermediate alignment and the final stride.
+Text and slices have no fixed size and only occur in a transparent tail. -/
+private partial def byteShape (w : World) (busy : List String) (t : Ty) :
+    Option (Nat × Nat) := do
+  match t with
+  | .bool => return (1,1)
+  | .char => return (4,4)
+  | .int name =>
+    let n := width name w.pointerBits / 8
+    return (n, n)
+  | .float bits => return (bits/8,bits/8)
+  | .tuple [] => return (0,1)
+  | .array elem (.number n) =>
+    let (s,k) ← byteShape w busy elem
+    return if s*n == 0 then (0,1) else (s*n,k)
+  | .adt key args =>
+    guard (!busy.contains key)
+    let a ← w.adts[key]?
+    if a.kind == "EnumItem" then
+      let tag ← byteTag w.files[a.file]!.src a.node
+      byteShape w busy (.int tag)
+    else
+      let mut align ← byteAlign w a args.toArray
+      let mut size := 0
+      for field in a.fields do
+        if field.logical then continue
+        let (s,k) ← byteShape w (key::busy) (field.ty.subst args.toArray)
+        guard (size % k == 0)
+        size := size + s
+        align := max align k
+      guard (size % align == 0)
+      return (size,if size == 0 then 1 else align)
+  | _ => none
+
+private def byteDeriveErrors (w : World) (a : Adt) : Array (String × Nat) := Id.run do
+  let derives := byteDerives w a
+  let f := w.files[a.file]!.src
+  let (si,decl) := w.structSpecs.getD (a.file,a.node) (a.file,a.node)
+  let g := w.files[si]!.src
+  let fields := ((f.child a.node "FieldList").map f.nodes).getD #[]
+  let checks := (fields.filter (f.kind · == "Field")).map fun n =>
+    (f.nodes n).findSome? (fun attr => f.child attr "FieldCheck")
+  let mut out := #[]
+  if !(derives.any (·.1 == "bytes.try")) then
+    for n in checks.filterMap id do out := out.push ("P0297", f.line n)
+  if derives.isEmpty then return out
+  let sc : TyScope := { file := a.file, generics := a.generics, selfTy := none }
+  let bounds := declarationBounds w sc a.node
+  let classBounds := ((g.child decl "Bounds").map g.nodes).getD #[]
+  let linear := classBounds.any fun b => g.has b "Bang" &&
+    (g.child b "PathType").any fun p =>
+      ((segments g p).1.back?.bind fun t => w.files[si]!.names[t]?) == some (.builtin "marker" "Discard")
+  let drops := w.instances.any fun i =>
+    w.lang.get? "drop" == some i.application.key &&
+      match i.application.receiver with
+      | .adt owner _ => owner == a.key
+      | _ => false
+  let data : Array Field := (a.fields.filterM fun (field : Field) =>
+    if field.logical then pure false else reprBytes w field.ty).run' {}
+  let align := g.declaredAlign decl
+  let fixed := f.has a.node "Extern" || (g.fixedRepr decl).isSome ||
+    (byteTag g decl).isSome || (align.isSome && data.size <= 1)
+  for (c,b) in derives do
+    let member := byteMember w bounds c
+    let mut ok := fixed && !linear && !drops && a.kind != "UnionItem" &&
+      !hasClass w a.file a.node "Logical" && !hasClass w a.file a.node "Phantom" &&
+      !g.has b "Bang" && !g.has b "Question"
+    if a.kind == "EnumItem" then
+      if c == "bytes.from" then ok := false
+      for (_,payload) in a.variants do
+        if c == "bytes.into" && !payload.isEmpty then ok := false
+        if !payload.all member then ok := false
+    else
+      for (field,i) in a.fields.toList.zipIdx do
+        if field.ty == .proof then
+          if c == "bytes.from" || (c == "bytes.try" && (checks[i]?.join).isNone) then ok := false
+        else if field.logical || !member field.ty then ok := false
+      if c == "bytes.into" && !(a.fields.any fun x => unsizedType w x.ty) then
+        if a.fields.any (fun x => !x.logical && x.ty.subst #[] != x.ty) ||
+            (byteAlign w a #[]).isNone then
+          if align.isSome || data.any (fun x => some x.ty != data[0]?.map (·.ty)) then ok := false
+        else if (byteShape w [] (.adt a.key [])).isNone then ok := false
+    if !ok then out := out.push ("P0297", g.line b)
+  return out
+
 def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
   let mut w := build files pointerBits
   let mut out : Array FileResult := files.map fun tf =>
     { pkg := tf.pkg, path := tf.path, uses := #[], errors := #[], skipped := #[] }
+  -- A source impl cannot give a type any of the byte classes, even
+  -- in the type's own module. The expansion boundary is syntax metadata.
+  for c in byteClasses do
+    let some key := w.lang.get? c | continue
+    for (fi,node) in w.implSites.getD key #[] do
+      let tf := files[fi]!
+      let f := tf.src
+      if tf.standard || f.generatedFrom.any (· ≤ f.elems[node]!.start) then continue
+      let some path := (f.nodes node).find? (fun n => isType (f.kind n)) | continue
+      out := out.modify fi fun r => {r with errors := r.errors.push ("P0223", f.line path)}
   -- These compiler-known classes have no ordinary or logical arguments.
   -- Check written arguments before converting a bound into a class flag.
   for fi in [:files.size] do
@@ -8800,7 +8992,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let (ci, _) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
     if !skipped ci then
       out := out.modify ci fun r =>
-        { r with errors := r.errors ++ (literalErrors w a).map (("P0260", ·)) ++ tagErrors w a }
+        { r with errors := r.errors ++ (literalErrors w a).map (("P0260", ·)) ++ tagErrors w a ++ byteDeriveErrors w a }
   -- each field's type is an application its declarations admit, a later
   -- field taking an earlier one as a logical argument (`types.param.index`)
   for (owner, a) in w.adts.toList do

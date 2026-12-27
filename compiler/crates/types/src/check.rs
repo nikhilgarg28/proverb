@@ -105,28 +105,14 @@ pub(crate) fn text_literal(token: &str) -> bool {
 /// diagnostic can name the written type.
 fn integer_literal(text: &str) -> Option<(Option<u128>, Option<Suffix>)> {
     let s: String = text.chars().filter(|c| *c != '_').collect();
-    let (radix, body) = if let Some(r) = s.strip_prefix("0x") {
-        (16, r)
-    } else if let Some(r) = s.strip_prefix("0o") {
-        (8, r)
-    } else if let Some(r) = s.strip_prefix("0b") {
-        (2, r)
-    } else {
-        (10, s.as_str())
-    };
-    // a suffix starts at an `i` or `u`, or an `f` in a decimal number
-    let cut = body
-        .char_indices()
-        .find(|(_, c)| *c == 'i' || *c == 'u' || (radix == 10 && *c == 'f'))
-        .map_or(body.len(), |(i, _)| i);
-    let (digits, suffix) = body.split_at(cut);
+    let (value, suffix) = proverb_syntax::integer_parts(&s);
     let suffix = match suffix {
         "" => None,
         "f32" => Some(Suffix::Float(32)),
         "f64" => Some(Suffix::Float(64)),
         s => Some(Suffix::Int(IntTy::from_name(s)?)),
     };
-    Some((u128::from_str_radix(digits, radix).ok(), suffix))
+    Some((value, suffix))
 }
 
 pub(crate) fn int_value(text: &str) -> Option<(u128, Option<Suffix>)> {
@@ -3704,6 +3690,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         };
         let imp = &sigs.impls[imp_id.0 as usize];
+        // The three definitions in bytes.value are fixed by the
+        // language. They may be opened where all the fields are visible.
+        // A bound still supplies no body, and other members keep their
+        // ordinary implementation access rules.
+        if let Some((Def::Item(tr), _)) = &imp.interface
+            && matches!(
+                (
+                    crate::bytes::Class::of(&self.cx.reader, *tr),
+                    callee.name.as_str()
+                ),
+                (Some(crate::bytes::Class::Into), "bytes")
+                    | (Some(crate::bytes::Class::Try), "valid" | "reads")
+            )
+        {
+            if let Kind::Adt(id, _) = sigs.interner.global_kind(imp.self_ty) {
+                let adt = &sigs.adts[&id];
+                if !(0..adt.fields.len()).all(|i| self.field_visible(adt, i)) {
+                    deny(
+                        self,
+                        "opening this byte definition would reveal a private field".into(),
+                        "open it where all fields are visible, or use the public byte laws",
+                    );
+                    return None;
+                }
+            }
+            return Some(target);
+        }
         let imp_head = self.head_of(imp.self_ty);
         let mine = self.f.owner.map(|o| &sigs.impls[o.0 as usize]);
         let caller = Context {
@@ -4686,6 +4699,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // what a call leaves open makes its bounds unknown too
             if self.undetermined_types(span, callee, arguments, incomplete) {
+                continue;
+            }
+            if self.unsized_arguments(span, *fid, callee, arguments) {
                 continue;
             }
             self.closed_arguments(span, callee, arguments);
@@ -9666,7 +9682,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The layout of an open struct whose module has no implementation is
     /// not known (`mod.spec.complete`): a call of `size_of`, `align_of`,
     /// `layout_size` or `layout_align` at one, at `path`, is an error.
-    fn layout_known(&mut self, path: Node<'r>) {
+    fn layout_known(&mut self, path: Node<'r>, query: ItemId) {
         let args: Vec<Node<'r>> = path
             .children()
             .filter(|c| c.kind() == K::PathSeg)
@@ -9678,6 +9694,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .collect();
         for arg in args {
             let ty = self.lower(arg);
+            if crate::unsized_kind(self.cx.sigs, self.kind(ty))
+                && !self.cx.reader.is_lang(query, "layout.align")
+                && !self.cx.reader.is_lang(query, "layout.fits")
+            {
+                let name = self.show(ty);
+                self.report(crate::unsized_value(&name, arg.span()));
+                continue;
+            }
             let world = &self.cx.reader.unrecorded().world;
             if let Some(id) =
                 crate::specs::hidden_inline(world, &self.cx.sigs.adts, &mut self.tys, ty)
@@ -9726,7 +9750,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
                     (ItemKind::Fn, Some(&fid)) => {
                         if is_layout_fn(&self.cx.reader.unrecorded().world, id) {
-                            self.layout_known(callee);
+                            self.layout_known(callee, id);
                             // In a proof, use the logical layout query named
                             // by the runtime query's postcondition. Resolve
                             // both by language item, including through aliases.
@@ -10009,10 +10033,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     return self.mk(Kind::Float(width));
                 }
-                // Resolve static trait calls on floats as well as integers.
+                // Select the same trait implementation for a primitive path
+                // and its explicitly qualified form.
                 // The built-in from_bits above still takes precedence.
                 if let Some((primitive, _, _)) = std_name(base)
                     && let Some(kind) = match primitive {
+                        "bool" => Some(Kind::Bool),
+                        "char" => Some(Kind::Char),
+                        "str" => Some(Kind::Str),
                         "f32" => Some(Kind::Float(32)),
                         "f64" => Some(Kind::Float(64)),
                         "Nat" => Some(Kind::Nat),
@@ -14704,6 +14732,92 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.diags.len() > before
     }
 
+    /// Check after inference, including a type supplied only by a borrow.
+    /// The library declares the unsized queries and byte-class members.
+    /// Their callers still need a sized argument for a by-value parameter.
+    fn unsized_arguments(
+        &mut self,
+        span: Span,
+        id: FnId,
+        callee: &FnSig,
+        arguments: &[Ty],
+    ) -> bool {
+        let sigs = self.cx.sigs;
+        for (i, (g, &arg)) in callee.generics.iter().zip(arguments).enumerate() {
+            if g.kind != GenericKind::Type || !crate::unsized_kind(sigs, self.kind(arg)) {
+                continue;
+            }
+            let reader = &self.cx.reader;
+            let by_value = |t| sigs.interner.global_kind(t) == Kind::Param(i as u32);
+            // These queries and the byte-class parameters of chapter
+            // functions accept unsized arguments (bytes.class). A user
+            // function with the same bound still assumes a sized T.
+            let query = [
+                "layout.align",
+                "layout.fits",
+                "bytes.fits",
+                "bytes.value_size",
+            ]
+            .into_iter()
+            .any(|name| {
+                reader
+                    .std()
+                    .lang_item(name)
+                    .and_then(|item| sigs.fn_of_item.get(&item))
+                    == Some(&id)
+            });
+            let bytes = callee.bounds.iter().any(|b| {
+                by_value(b.receiver)
+                    && ["bytes.into", "bytes.try", "bytes.from"]
+                        .into_iter()
+                        .any(|tag| reader.is_lang(b.interface, tag))
+            });
+            // Brackets dispatch to Index even for a built-in slice.
+            // The lifetime and slice libraries also use borrowed slices
+            // as the whole in Part, Split, and their accessors.
+            let std = reader.std();
+            let borrowed = match std.std_module_name(reader.module(callee.file)) {
+                Some("ops") => callee.trait_owner.is_some_and(|tr| {
+                    ["Index", "IndexMut"]
+                        .into_iter()
+                        .any(|name| std.std_item("ops", name) == Some(tr))
+                }),
+                Some("lifetime") => {
+                    callee.trait_owner.is_some_and(|tr| {
+                        ["Part", "PartMut", "Split"]
+                            .into_iter()
+                            .any(|name| std.std_item("lifetime", name) == Some(tr))
+                    }) || matches!(
+                        callee.name.as_str(),
+                        "find_ref" | "split_mut" | "deref" | "deref_mut"
+                    )
+                }
+                Some("slice") => callee.name == "establish",
+                _ => false,
+            };
+            if (query
+                || borrowed
+                || (bytes && reader.unrecorded().world.in_std(reader.module(callee.file))))
+                && !(callee.ret_mode == Mode::Val && by_value(callee.ret))
+                && !callee
+                    .params
+                    .iter()
+                    .any(|p| p.mode == Mode::Val && by_value(p.ty))
+                && !(matches!(callee.receiver, Some((Mode::Val, _)))
+                    && callee
+                        .written_receiver
+                        .or(callee.self_ty)
+                        .is_some_and(by_value))
+            {
+                continue;
+            }
+            let name = self.show(arg);
+            self.report(crate::unsized_value(&name, span));
+            return true;
+        }
+        false
+    }
+
     /// Each argument for a parameter bounded `Closed` mentions no open
     /// name (`gen.any.closed`).
     fn closed_arguments(&mut self, span: Span, callee: &FnSig, arguments: &[Ty]) {
@@ -16611,6 +16725,7 @@ pub(crate) fn is_layout_fn(world: &proverb_resolve::World, id: ItemId) -> bool {
         "layout.align",
         "layout.log",
         "layout.count",
+        "layout.fits",
     ]
     .into_iter()
     .any(|item| world.is_lang(id, item))

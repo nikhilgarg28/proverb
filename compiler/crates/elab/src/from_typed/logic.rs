@@ -113,6 +113,9 @@ pub(super) struct Scope<'s> {
     /// due at the fn's result type.
     goal_is_type: bool,
     pub(super) openings: Vec<super::opening::Opening>,
+    /// The proofs already bound in a record declaration. In particular
+    /// an earlier bound can justify a projection in a later proposition.
+    pub(super) field_proofs: Vec<(String, c::TmTree)>,
     /// In a statement only, implicit needs of logical calls outside
     /// binders. These must be checked even if unfolding removes the call.
     pub(super) prerequisites: Option<Vec<(u32, t::NodeId, c::TmTree)>>,
@@ -609,6 +612,7 @@ impl<'s> Scope<'s> {
             deciding: false,
             goal_is_type: false,
             openings: vec![],
+            field_proofs: vec![],
             prerequisites: None,
             rewritten: vec![],
             let_values: vec![],
@@ -3928,6 +3932,13 @@ impl Types<'_> {
                 }),
             };
         }
+        if n == super::RECEIVER_FITS {
+            return Ok(if a == "Self" {
+                t_::var(super::RECEIVER_FITS)
+            } else {
+                super::sized_fits(self.env.pointer_width, a)
+            });
+        }
         // Core fixes the receiver snapshot to the runtime parameter
         // itself (see `bound_on`). Projecting a fresh associated
         // model here would give a forwarded postcondition a different
@@ -4066,6 +4077,11 @@ impl Types<'_> {
         for n in &iface.assocs {
             if n == super::RECEIVER_SNAPSHOT {
                 assocs.push(self.snapshot_type(node, i.self_ty)?);
+                continue;
+            }
+            if n == super::RECEIVER_FITS {
+                let body = self.measure_bytes(node, i.self_ty, t_::bound(0), true, false)?;
+                assocs.push(t_::lam(t_::c("Nat", &[]), body));
                 continue;
             }
             if let Some((s, m)) = super::super_assoc(n) {
@@ -6110,6 +6126,14 @@ impl Types<'_> {
             && let Some(proof) = s.openings.iter().find_map(|o| o.equation(&goal))
         {
             return Ok(proof);
+        }
+        // A declaration has no body in which to leave a hole for
+        // search. Reuse an earlier proof of this exact proposition.
+        // Its free field names are bound by the snapshot constructor.
+        if self.d.strategy(node).is_none()
+            && let Some((name, _)) = s.field_proofs.iter().find(|(_, fact)| fact == &goal)
+        {
+            return Ok(t_::var(name));
         }
         s.asked += 1;
         // In a run-time body, a proof is a hole the checker's fill pass gives
@@ -9044,6 +9068,80 @@ impl Types<'_> {
         })
     }
 
+    /// The known rows of bytes.value. Size is a property of the source
+    /// type; only a slice or text needs the snapshot to determine it.
+    fn byte_extent(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        arg: &t::Expr,
+        fits: bool,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        // Lower the argument even when its value will drop out. It may
+        // have obligations of its own, for example an index bound.
+        let input = self.term(arg, s)?;
+        if fits && s.interface.is_some() && matches!(self.d.ty(ty), t::Ty::Param(p) if p=="Self") {
+            return Ok(t_::app(t_::var(super::RECEIVER_FITS), input));
+        }
+        // ByteSequences.slice_value_fits: the count stored in a slice
+        // is already bounded by usize::MAX, even at stride zero.
+        let own_size = fits
+            && matches!(&arg.kind, t::ExprKind::Call { callee, .. }
+            if self.env.value_size.as_deref() == Some(self.d.path_of(callee.item))
+                && callee.types.as_slice() == [ty]);
+        self.measure_bytes(node, ty, input, fits, own_size)
+    }
+
+    fn measure_bytes(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        input: c::TmTree,
+        fits: bool,
+        own_size: bool,
+    ) -> R<c::TmTree> {
+        use c::tree as tr;
+        let width = self.env.pointer_width;
+        let limit = tr::nat((1u128 << width) - 1);
+        let size = |t| -> R<_> {
+            Ok(tr::apps(
+                tr::c("Layout.size", &[]),
+                [tr::nat(c::layout::max_size(width)), self.layout(node, t)?],
+            ))
+        };
+        let length = |elem: c::TmTree| {
+            tr::list_len(elem.clone(), tr::slice_list(width, elem, input.clone()))
+        };
+        let eq = |a, b| tr::eq(tr::c("Nat", &[]), a, b);
+        Ok(match self.d.ty(ty) {
+            t::Ty::Str if own_size => tr::c("True", &[]),
+            t::Ty::Str if fits => tr::nat_le(input, limit),
+            t::Ty::Str => length(tr::int_ty(8, false)),
+            t::Ty::Slice(elem) if fits => {
+                let stride = size(*elem)?;
+                let positive = tr::nat_lt(tr::nat(0), stride.clone());
+                if own_size {
+                    return Ok(positive);
+                }
+                let op = |name| tr::apps(tr::c(name, &[]), [input.clone(), stride.clone()]);
+                tr::and_prop(
+                    positive,
+                    tr::and_prop(
+                        eq(op("Nat.mod"), tr::nat(0)),
+                        tr::nat_le(op("Nat.div"), limit),
+                    ),
+                )
+            }
+            t::Ty::Slice(elem) => tr::apps(
+                tr::c("Nat.mul", &[]),
+                [length(self.snapshot_type(node, *elem)?), size(*elem)?],
+            ),
+            _ if fits => eq(input, size(ty)?),
+            _ => size(ty)?,
+        })
+    }
+
     /// A call of a logic fn: the application of its definition, named by
     /// its path (`logic.fn`).
     fn logic_call(
@@ -9056,6 +9154,12 @@ impl Types<'_> {
     ) -> R<c::TmTree> {
         let path = self.d.path_of(callee.item);
         let goal = s.goal.take();
+        let fits = self.env.byte_fits.as_deref() == Some(path);
+        if (fits || self.env.value_size.as_deref() == Some(path))
+            && let ([ty], [arg], []) = (callee.types.as_slice(), args, needs)
+        {
+            return self.byte_extent(e.node, *ty, arg, fits, s);
+        }
         // Model is carried by every runtime type parameter as its
         // snapshot type, model type and model function. A direct call
         // on a logical snapshot uses that same function.
@@ -9697,6 +9801,10 @@ impl Types<'_> {
                     // image, and the fn takes no binder for it.
                     if let Some((_, u)) = b.bindings.iter().find(|(m, _)| m == n) {
                         args.push(self.image(node, *u)?);
+                        continue;
+                    }
+                    if n == super::RECEIVER_FITS {
+                        args.push(super::sized_fits(self.env.pointer_width, &q.name));
                         continue;
                     }
                     // nor for a logical parameter's snapshot type, which is
@@ -10953,6 +11061,34 @@ impl Types<'_> {
                 let body = t_::list_map(t_::var(e), t_::var(m), t_::bound(3), t_::bound(1));
                 t_::lam(xs.clone(), t_::lam(f.clone(), body))
             }
+            (None, Some(item)) if item == "bytes.scalar" => {
+                t_::lam(t_::char_ty(), t_::char_model(t_::bound(0)))
+            }
+            (None, Some(item)) if item == "bytes.text" => {
+                let byte = t_::int_ty(8, false);
+                let width = self.env.pointer_width;
+                t_::lam(
+                    t_::slice_ty(width, byte.clone()),
+                    t_::slice_list(width, byte, t_::bound(0)),
+                )
+            }
+            (None, Some(item)) if item == "bytes.elements" => {
+                let [p] = f.params.as_slice() else {
+                    return unsupported(node, "an array projection without its parameter");
+                };
+                let t::Ty::Snap(a) = self.d.ty(self.d_fn_local(node, p.local)?.ty) else {
+                    return unsupported(node, "an array projection without a snapshot");
+                };
+                let t::Ty::Array { elem, len } = self.d.ty(*a) else {
+                    return unsupported(node, "an array projection without an array");
+                };
+                let ty = self.snapshot_type(node, *elem)?;
+                let n = len_tm(len);
+                t_::lam(
+                    t_::array_ty(ty.clone(), n.clone()),
+                    t_::array_list(ty, n, t_::bound(0)),
+                )
+            }
             (None, Some(item)) if item == "slice.snapshots" => {
                 // the element type's snapshot type, before its model
                 let [(x, _), ..] = binders.as_slice() else {
@@ -10968,7 +11104,10 @@ impl Types<'_> {
             (None, Some(item)) => match logic_lang_item(item) {
                 // a layout at the target's largest size of a value,
                 // `isize::MAX` (`mach.value`, layout-bound-by-target)
-                Some(name @ ("Layout.size" | "Layout.align" | "Layout.log" | "Layout.count")) => {
+                Some(
+                    name @ ("Layout.size" | "Layout.align" | "Layout.log" | "Layout.count"
+                    | "Layout.in_range"),
+                ) => {
                     let w = self.env.pointer_width;
                     let max = layout::max_size(w);
                     // of the type's own layout (`mach.value`), not of its
@@ -11863,6 +12002,8 @@ pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
         "layout.align" => "Layout.align",
         "layout.log" => "Layout.log",
         "layout.count" => "Layout.count",
+        "layout.fits" => "Layout.in_range",
+        "bytes.octet" => "Bytes.octet",
         // function extensionality (`logic.funext`)
         "funext" => "funext",
         _ => return None,

@@ -769,3 +769,39 @@ fn a_proof_field_test_sees_only_the_fields_before_it() {
         assert_eq!(errors, expected, "{src}");
     }
 }
+
+#[test]
+fn scalar_writers_are_selected_for_each_target_even_after_another_order() {
+    use proverb_syntax::Kind;
+    use proverb_target::{Endian, Target};
+    for endian in [Endian::Big, Endian::Little, Endian::Big] {
+        let mut target = Target::host();
+        target.endian = endian;
+        let library = proverb_resolve::organized_foundation_for(target);
+        let ((_, source), parsed) = library
+            .source
+            .files
+            .iter()
+            .zip(&library.parsed)
+            .find(|((name, _), _)| name.ends_with("mem/mod.prvb"))
+            .unwrap();
+        assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+        let selected = parsed
+            .tree
+            .root()
+            .children()
+            .filter(|node| {
+                node.kind() == Kind::FnItem
+                    && node
+                        .child(Kind::Ident)
+                        .is_some_and(|name| name.text(source) == "digits")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(selected.len(), 1);
+        // Little endian prepends the low byte, big endian appends it.
+        assert_eq!(
+            selected[0].text(source).contains("logical::append"),
+            endian == Endian::Big
+        );
+    }
+}

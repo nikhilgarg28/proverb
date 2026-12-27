@@ -357,6 +357,62 @@ fn transparent_text_and_slice_tails_can_be_borrowed() {
 }
 
 #[test]
+fn layout_fits_distinguishes_overflow_from_an_empty_value() {
+    let prelude = "
+use foundation::mem::{layout_align, layout_fits, layout_size};
+#[repr(C)]
+struct Big { a: [u8; 9223372036854775807], b: u32 }
+#[repr(C)]
+struct Small { a: u8, b: Big }
+#[repr(C, u8)]
+enum Tagged { A, B(Big) }
+#[repr(transparent)]
+struct Words { data: [u32] }
+#[repr(transparent)]
+struct WithEmpty { empty: [Big; 0], data: [u8] }
+fn main() {}
+";
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        format!(
+            "{prelude}
+             logic fn empty() -> @(layout_fits<()>() && layout_fits<[u16; 0]>()) {{ _ }}
+             logic fn sizes() -> @(layout_size<Big>() === 0 && layout_size<Small>() === 1) {{ _ }}
+             logic fn over() -> @(!layout_fits<Big>() && !layout_fits<Small>()) {{ _ }}
+             logic fn text() -> @(layout_align<str>() === 1 && layout_fits<str>()) {{ _ }}
+             logic fn words() -> @(layout_align<Words>() === 4 && layout_fits<[u32]>()) {{ _ }}"
+        ),
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for name in [
+        "Big",
+        "Small",
+        "[Big; 0]",
+        "[Big]",
+        "WithEmpty",
+        "Tagged",
+        "T",
+    ] {
+        refused(
+            &format!("{prelude}logic fn bad<T>() -> @(layout_fits<{name}>()) {{ _ }}"),
+            "P0312",
+            "",
+        );
+    }
+    refused(
+        &format!("{prelude}logic fn bad() -> @(layout_size<Words>() === 4) {{ _ }}"),
+        "P0263",
+        "",
+    );
+}
+
+#[test]
 fn repeating_a_value_zero_times_still_evaluates_it_once() {
     runs::runs(
         "fn bump(n: &mut u32) -> u8 {

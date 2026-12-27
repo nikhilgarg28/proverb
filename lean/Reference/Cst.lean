@@ -35,6 +35,8 @@ structure SFile where
   /-- The block of a module with a spec that the file holds (`mod.spec`):
   `spec` or `impl`; none for a plain module's file. -/
   block : Option String := none
+  /-- Start of the suffix added by derive expansion. -/
+  generatedFrom : Option Nat := none
   deriving Inhabited
 
 structure SPackage where
@@ -221,7 +223,8 @@ def fileOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except 
     i := i + 4
   let bytes := text.toUTF8
   let block := (j.getObjValAs? String "block").toOption
-  return { path, bytes, elems, block, lines := lineStarts bytes }
+  let generatedFrom := (j.getObjValAs? Nat "generatedFrom").toOption
+  return { path, bytes, elems, block, generatedFrom, lines := lineStarts bytes }
 
 def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String SPackage := do
   let name ← j.getObjValAs? String "name"

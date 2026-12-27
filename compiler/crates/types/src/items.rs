@@ -5885,6 +5885,34 @@ fn implementation(
             })
         })
         .collect();
+    // The byte classes have ordinary trait heads for resolution and
+    // dispatch. Their implementations come only from the library or a
+    // compiler-generated derive, even inside the declaring type's module.
+    if let (Some(site), Some((Def::Item(id), _))) = (iface, &interface)
+        && let Some(class) = crate::bytes::Class::of(reader, *id)
+        && !reader.unrecorded().world.in_std(reader.module(file))
+        && !reader
+            .unrecorded()
+            .world
+            .file(file)
+            .expansion
+            .as_ref()
+            .is_some_and(|e| e.origin(site.span().start).is_some())
+    {
+        let name = class.name();
+        sigs.diags.push((
+            file,
+            Diagnostic::new(
+                codes::CLASS_IMPLEMENTED,
+                format!("`{name}` is derived, not implemented"),
+                site.span(),
+                "a byte class",
+            )
+            .help(format!(
+                "write `#[derive({name})]` on the type's declaration"
+            )),
+        ));
+    }
     // A class is derived by the compiler, never implemented
     // (`types.class.derive.compiler`).
     if let Some(i) = iface

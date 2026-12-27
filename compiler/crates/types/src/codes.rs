@@ -138,6 +138,8 @@ pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
 /// A `repr` that does not fit its declaration (`layout.repr.align`), also
 /// reported where the attribute is read.
 pub const REPR: Code = proverb_syntax::codes::REPR;
+/// A byte class declaration or proof field test (bytes.class.derive).
+pub const BYTE_DERIVE: Code = proverb_syntax::codes::BYTE_DERIVE;
 /// A duplicate, out-of-range or misplaced variant tag (`layout.repr.tag`).
 pub const VARIANT_TAG: Code = Code(298);
 /// An offset requires a visible field of a fixed layout.
@@ -235,6 +237,7 @@ pub const ALL: &[Code] = &[
     COMPUTED_CONST_ARGUMENT,
     CONST_ARGUMENT_IN_HEAD,
     REPR,
+    BYTE_DERIVE,
     VARIANT_TAG,
     OFFSET,
     WITNESS_ESCAPES,

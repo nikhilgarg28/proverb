@@ -1,4 +1,4 @@
-//! Comparison derives are ordinary implementations. Append only to the
+//! Comparison and byte derives are ordinary implementations. Append only to the
 //! selected module tree, so disabled items stay disabled and the indices
 //! of handwritten declarations and their source spans are unchanged.
 use crate::{Def, FileId, World};
@@ -72,6 +72,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
         };
         let mut imports = std::collections::BTreeMap::new();
         let mut direct = Vec::new();
+        let mut bytes = Vec::new();
         let mut model: Vec<(&'static str, Span)> = Vec::new();
         for attr in decl.children().filter(|n| n.kind() == K::Attr) {
             let words = attr.children().map(|c| c.text(text)).collect::<Vec<_>>();
@@ -106,6 +107,14 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                 let Some(&Def::Item(id)) = defs.get(&path.index()) else {
                     continue;
                 };
+                if let Some(key) = ["bytes.into", "bytes.try", "bytes.from"]
+                    .into_iter()
+                    .find(|key| world.is_lang(id, key))
+                {
+                    bytes.push((key, Tokens::capture(path, text), id, b.span()));
+                    expanded.push(b.index());
+                    continue;
+                }
                 if world.is_lang(id, "model")
                     && let Some(args) = b.child(K::DeriveArgs)
                 {
@@ -144,7 +153,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                 }
             }
         }
-        if direct.is_empty() && model.is_empty() {
+        if direct.is_empty() && model.is_empty() && bytes.is_empty() {
             continue;
         }
         let input = Declaration::new(decl, text);
@@ -195,10 +204,57 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             && (direct.iter().map(|d| d.0))
                 .chain(model.iter().map(|m| m.0))
                 .any(|relation| relation == "logic.partial_equiv");
+        // FromBytes includes TryFromBytes. Supply the second implementation
+        // once, also when both are listed or the imported name is an alias.
+        if !bytes.iter().any(|b| b.0 == "bytes.try")
+            && let Some(at) = bytes.iter().find(|b| b.0 == "bytes.from").map(|b| b.3)
+            && let Some(id) = world.lang_item("bytes.try")
+        {
+            let path = import(world, id, &prefix, &mut imports);
+            bytes.push(("bytes.try", path, id, at));
+        }
+        let byte_site = bytes.first().map(|b| b.3);
+        for (key, path, id, at) in bytes {
+            let what = format!(
+                "the `{}` implementation derived for `{name}`",
+                world.item(id).name
+            );
+            if key == "bytes.try" {
+                for (test, site, field) in input.byte_checks(&prefix) {
+                    generate(
+                        &mut suffix,
+                        test,
+                        site,
+                        format!("the test of the proof field `{field}`"),
+                    );
+                }
+            }
+            let logical = std_name("LogicalModule");
+            let value_size = std_name("ValueSize");
+            if key == "bytes.into" {
+                imports.insert(
+                    "logical",
+                    quote!("use foundation::logical as" [logical] ";"),
+                );
+                if input.joins_fields() {
+                    imports.insert(
+                        "value_size",
+                        quote!("use foundation::mem::value_size as" [value_size] ";"),
+                    );
+                }
+            }
+            generate(
+                &mut suffix,
+                input.byte_class(key, &path, &receiver, &logical, &value_size),
+                at,
+                what,
+            );
+        }
         let first = direct
             .first()
             .map(|d| d.3)
-            .or_else(|| model.first().map(|m| m.1));
+            .or_else(|| model.first().map(|m| m.1))
+            .or(byte_site);
         for (relation, path, id, at) in direct {
             let what = format!(
                 "the `{}` implementation derived for `{name}`",
@@ -298,7 +354,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
     {
         file.parsed.diags.push(proverb_syntax::Diagnostic::new(
             crate::codes::UNRESOLVED,
-            "cannot derive comparison for this declaration",
+            "cannot generate implementations for this declaration",
             file.parsed.tree.root().span(),
             "write the implementation explicitly",
         ));

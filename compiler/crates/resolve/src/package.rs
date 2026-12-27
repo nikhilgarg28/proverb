@@ -234,6 +234,20 @@ impl File {
         }
     }
 
+    /// A generated test belongs to a particular proof field. Match the
+    /// expansion's source span, never a generated name or diagnostic text.
+    pub fn field_test(&self, pos: u32) -> Option<(Span, &str)> {
+        let at = self.expansion.as_ref()?.origin(pos)?.at;
+        let test = self
+            .parsed
+            .tree
+            .root()
+            .subtree()
+            .find(|n| n.kind() == Kind::FieldCheck && n.span() == at)?;
+        let field = test.parent()?.parent()?;
+        Some((at, field.child(Kind::Ident)?.text(&self.text)))
+    }
+
     /// The file as diagnostics show it: the written text only, with
     /// generated places shown where they come from.
     pub fn source(&self) -> proverb_syntax::Source<'_> {

@@ -18,7 +18,7 @@ impl<'a> Declaration<'a> {
             .child(K::Generics)
             .into_iter()
             .flat_map(|g| g.children())
-            .filter(|p| p.kind() == K::GenericParam)
+            .filter(|p| matches!(p.kind(), K::GenericParam | K::ConstParam))
             .collect();
         Self { decl, text, params }
     }
@@ -30,6 +30,178 @@ impl<'a> Declaration<'a> {
     pub(super) fn receiver(&self) -> Tokens {
         let name = Tokens::capture(self.decl.child(K::Ident).unwrap(), self.text);
         quote!([name][generic_list(&self.params, self.text, None)])
+    }
+
+    /// Byte classes use exactly the bounds of the declaration. A missing
+    /// bound must fail at the derive, never narrow the generated impl.
+    fn byte_head(&self) -> (Tokens, Tokens) {
+        let generics = generic_list(&self.params, self.text, Some(&|_| None));
+        let constraints = self
+            .decl
+            .child(K::WhereClause)
+            .map(|n| Tokens::capture(n, self.text))
+            .unwrap_or_default();
+        (generics, constraints)
+    }
+
+    pub(super) fn joins_fields(&self) -> bool {
+        self.decl.kind() != K::EnumItem && fields(self.decl).nth(1).is_some()
+    }
+
+    pub(super) fn byte_class(
+        &self,
+        key: &str,
+        path: &Tokens,
+        receiver: &Tokens,
+        logical: &Tokens,
+        value_size: &Tokens,
+    ) -> Tokens {
+        let (generics, constraints) = self.byte_head();
+        let members = if key == "bytes.into" {
+            let writer = if self.decl.kind() == K::EnumItem {
+                self.tag_bytes(path, logical)
+            } else {
+                self.field_bytes(path, logical, value_size)
+            };
+            quote!("logic fn bytes(x: "[logical]"::Snap<Self>) -> "[logical]"::List<"[logical]"::Snap<u8>> {"[writer]"}")
+        } else {
+            Tokens::default()
+        };
+        quote!("impl"[generics][path]"for"[receiver][constraints]"{"[members]"}")
+    }
+
+    /// A successful derive proves that these parts cover the whole
+    /// representation. In particular there is no tail padding to invent.
+    fn field_bytes(&self, path: &Tokens, logical: &Tokens, value_size: &Tokens) -> Tokens {
+        let mut parts = fields(self.decl)
+            .enumerate()
+            .filter_map(|(i, field)| {
+                let ty = Tokens::capture(
+                    field.children().find(|n| n.kind().is_type_node())?,
+                    self.text,
+                );
+                let name = field
+                    .child(K::Ident)
+                    .map_or_else(|| Tokens::index(i), |n| Tokens::capture(n, self.text));
+                Some(quote!("<"[ty]"as"[path]">::bytes(x."[name]")"))
+            })
+            .peekable();
+        let mut writer = Tokens::default();
+        let mut joins = 0;
+        while let Some(part) = parts.next() {
+            if parts.peek().is_some() {
+                writer.splice(&quote!([logical]"::append("[part]","));
+                joins += 1;
+            } else {
+                writer.splice(&part);
+            }
+        }
+        if joins == 0 {
+            return if writer.is_empty() {
+                quote!([logical]"::List::Nil")
+            } else {
+                writer
+            };
+        }
+        for _ in 0..joins {
+            writer.splice(&quote!(")"));
+        }
+        // An oversized instantiation has size zero even if its fields
+        // would separately fit. A transparent tail can be unsized.
+        quote!("if decide!("[value_size]"<Self>(x) === 0) { "[logical]"::List::Nil } else {"[writer]"}")
+    }
+
+    /// A fieldless enum writes its declared tag, including gaps and
+    /// negative discriminants. Type checking diagnoses invalid tags.
+    fn tag_bytes(&self, path: &Tokens, logical: &Tokens) -> Tokens {
+        let Some((tag, _)) = proverb_syntax::declared_tag(self.decl, self.text) else {
+            return quote!([logical]"::List::Nil");
+        };
+        if self.mixed() {
+            return quote!([logical]"::List::Nil");
+        }
+        let ty = Tokens::capture(tag, self.text);
+        let name = Tokens::capture(self.decl.child(K::Ident).unwrap(), self.text);
+        let mut next = 0i128;
+        let mut arms = Tokens::default();
+        for variant in self
+            .decl
+            .child(K::VariantList)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|n| n.kind() == K::Variant)
+        {
+            let Some(id) = variant.child(K::Ident) else {
+                continue;
+            };
+            let case = Tokens::capture(id, self.text);
+            if let Some(n) = variant.child(K::Int) {
+                let written = n.text(self.text).replace('_', "");
+                let (value, _) = proverb_syntax::integer_parts(&written);
+                let magnitude = value
+                    .and_then(|v| i128::try_from(v).ok())
+                    .unwrap_or_default();
+                next = if variant.child(K::Minus).is_some() {
+                    -magnitude
+                } else {
+                    magnitude
+                };
+            }
+            let magnitude = Tokens::integer(next.unsigned_abs());
+            let value = if next < 0 {
+                quote!("-"[magnitude])
+            } else {
+                magnitude
+            };
+            arms.splice(&quote!([name]"::"[case]"=> <"[ty]"as"[path]">::bytes("[value]"),"));
+            next = next.saturating_add(1);
+        }
+        quote!("match x {"[arms]"}")
+    }
+
+    /// A check is ordinary executable code. It can borrow earlier data
+    /// fields, and assume exactly the preceding proofs. Checking the
+    /// postcondition requires both implications, even for a constant test.
+    pub(super) fn byte_checks(&self, prefix: &str) -> Vec<(Tokens, proverb_syntax::Span, String)> {
+        let (generics, constraints) = self.byte_head();
+        let mut params = Tokens::default();
+        let mut checks = Vec::new();
+        let ok = Tokens::ident(format!("{prefix}Ok"));
+        for field in self
+            .decl
+            .child(K::FieldList)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|f| f.kind() == K::Field)
+        {
+            let (Some(n), Some(t)) = (
+                field.child(K::Ident),
+                field.children().find(|n| n.kind().is_type_node()),
+            ) else {
+                continue;
+            };
+            let name = Tokens::capture(n, self.text);
+            let ty = Tokens::capture(t, self.text);
+            if let Some(proof) = field.proof_annotation() {
+                if let Some(test) = field
+                    .children()
+                    .filter(|c| c.kind() == K::Attr)
+                    .find_map(|a| a.child(K::FieldCheck))
+                    && let Some(expr) = test.children().find(|n| !n.is_token())
+                    && let Some(stmt) = proof.children().find(|n| !n.is_token())
+                {
+                    let method = Tokens::ident(format!("{prefix}Check{}", checks.len()));
+                    let body = Tokens::capture(expr, self.text);
+                    let p = Tokens::capture(stmt, self.text);
+                    let item = quote!("fn"[method][generics]"("[params]")->("[ok]":bool)"[constraints]"gives(@("[ok]"<==>("[p]"))){"[body]"}");
+                    checks.push((item, test.span(), n.text(self.text).to_string()));
+                }
+                params.splice(&quote!([name]":"[ty]","));
+            } else {
+                params.splice(&quote!([name]": &"[ty]","));
+            }
+        }
+        checks
     }
 
     /// The implementation of `path`, the trait `DecidableEq`, for `receiver`:
@@ -55,7 +227,10 @@ impl<'a> Declaration<'a> {
         let bounded = |p| (model_of.is_none() && is_compared(p)).then_some(path);
         let mut bounds = Tokens::default();
         if let Some(model_of) = model_of {
-            for p in params.iter().filter(|p| is_compared(**p)) {
+            for p in params
+                .iter()
+                .filter(|p| p.kind() == K::GenericParam && is_compared(**p))
+            {
                 let name = Tokens::capture(p.child(K::Ident).unwrap(), text);
                 bounds.splice(&quote!([model_of] "<" [name] ">:" [path] ","));
             }
@@ -584,6 +759,11 @@ fn generic_list<'a, 'b>(
         if let Some(bound) = bound {
             for c in p.children().take_while(|c| c.kind() != K::Eq) {
                 out.splice(&Tokens::capture(c, text));
+            }
+            // A const parameter keeps its declared type. Only a type
+            // parameter can take the derive's additional bound.
+            if p.kind() == K::ConstParam {
+                continue;
             }
             let Some(bound) = bound(*p) else {
                 continue;

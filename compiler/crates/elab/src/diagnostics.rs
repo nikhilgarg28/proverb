@@ -127,8 +127,9 @@ fn range_proof() -> Failure {
 pub fn rejection<'a>(
     e: &CoreError,
     origins: &[FnOrigins],
-    file: impl Fn(u32) -> Option<(&'a Tree, &'a str)>,
+    lookup: impl Fn(u32) -> Option<&'a proverb_resolve::File>,
 ) -> Result<(u32, Diagnostic), Failure> {
+    let file = |i| lookup(i).map(|f| (&f.parsed.tree, f.text.as_str()));
     let mut failure = chapter13_failure(e);
     match e.why.as_deref() {
         Some(Why::Note(why)) => failure.notes.push(why.to_string()),
@@ -240,6 +241,20 @@ pub fn rejection<'a>(
     // The call producing the returned value may have no preconditions.
     // The obligation here belongs to the enclosing function.
     if guarantee {
+        if let Some((site, name)) =
+            lookup(f.file).and_then(|source| source.field_test(tree.node(f.decl.0).span().start))
+        {
+            let d = Diagnostic::new(
+                proverb_types::codes::BYTE_DERIVE,
+                format!("cannot prove that the test decides `{name}`"),
+                site,
+                format!(
+                    "cannot rule out that `{name}` can hold where this is false, or the reverse"
+                ),
+            )
+            .help("make the test true exactly when the proposition holds");
+            return Ok((f.file, d));
+        }
         failure.message = GUARANTEE.into();
         failure.help = GUARANTEE_HELP.into();
         if let Some(gives) = tree.node(f.decl.0).child(Kind::Gives) {

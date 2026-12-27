@@ -221,15 +221,15 @@ fn package_json(
                     {
                         return None;
                     }
-                    Some((f.text.as_str(), &f.parsed))
+                    Some((f.text.as_str(), &f.parsed, f.expansion.as_ref().map(|e|e.written)))
                 })
             });
             let raw;
-            let (text, parsed) = match selected {
+            let (text, parsed, generated_from) = match selected {
                 Some(selected) => selected,
                 None => {
                     raw = proverb_syntax::parse(text);
-                    (text.as_str(), &raw)
+                    (text.as_str(), &raw, None)
                 }
             };
             let mut elems = Vec::with_capacity(parsed.tree.len() * 4);
@@ -256,7 +256,7 @@ fn package_json(
                 }
                 _ => None,
             };
-            json!({ "path": path, "text": text, "elems": elems, "block": block })
+            json!({ "path": path, "text": text, "elems": elems, "block": block, "generatedFrom": generated_from })
         })
         .collect();
     json!({ "name": p.name, "standard": p.standard, "files": files })

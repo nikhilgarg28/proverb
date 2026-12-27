@@ -272,6 +272,12 @@ pub struct Env {
     /// snapshot as an indexed place.
     #[serde(default)]
     pub list_get: Option<String>,
+    /// Byte extents reduce according to the source type, before a
+    /// snapshot erases the difference between text and a byte slice.
+    #[serde(default)]
+    byte_fits: Option<String>,
+    #[serde(default)]
+    value_size: Option<String>,
     pub funext_fn: Option<String>,
     #[serde(default)]
     memory_bound: Option<(String, String, String)>,
@@ -1366,6 +1372,7 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
                 if q.logical {
                     fixed.push(RECEIVER_SNAPSHOT.into());
                 }
+                fixed.push(RECEIVER_FITS.into());
                 (d.path_of(b.r#trait).to_string(), fixed)
             });
             LogicGeneric {
@@ -1520,6 +1527,8 @@ impl Env {
             pow_fn: None,
             decidable_eq: None,
             list_get: None,
+            byte_fits: None,
+            value_size: None,
             funext_fn: None,
             memory_bound: None,
             fungible: None,
@@ -1737,6 +1746,10 @@ impl Env {
                         env.pow_fn = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("list.get") {
                         env.list_get = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("bytes.fits") {
+                        env.byte_fits = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("bytes.value_size") {
+                        env.value_size = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("funext") {
                         env.funext_fn = Some(path.clone());
                     }
@@ -1903,8 +1916,15 @@ impl Env {
                 env.semantic_access.insert(path.to_owned());
             }
         }
+        // The standard library normally reduces its definitions directly.
+        // The three byte operations obey source opacity even there. Export
+        // their equations for explicit openings in downstream modules.
+        let mut byte_traits = BTreeSet::new();
         for (d, tr) in &traits {
             let path = d.path_of(d.path);
+            if matches!(d.lang.as_deref(), Some("bytes.into" | "bytes.try")) {
+                byte_traits.insert(path);
+            }
             if env.core_trait(path) == "Charter"
                 || env.memory_interface() == Some(path)
                 || tr.type_params.iter().any(|p| env.carrier(d, p))
@@ -1919,6 +1939,13 @@ impl Env {
         // A struct's own model, from its `Model` implementation, replaces
         // its structural one (`types.logical.model.replace`).
         for &(d, i, tr) in &implementations {
+            if byte_traits.contains(d.path_of(tr.r#trait)) {
+                for (member, path) in &i.members {
+                    if matches!(member.as_str(), "bytes" | "valid" | "reads") {
+                        env.source_logic.insert(d.path_of(*path).to_owned(), true);
+                    }
+                }
+            }
             if d.path_of(tr.r#trait) != MODEL {
                 continue;
             }
@@ -3584,6 +3611,7 @@ fn elaborate_with_reads(
                     let i = id.0 as usize;
                     i < s.indices.len() || env.logical(d, s.locals[i].ty)
                 });
+            let mut earlier = Vec::new();
             let fields = s
                 .fields
                 .iter()
@@ -3599,8 +3627,11 @@ fn elaborate_with_reads(
                         return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
                     }
                     let mut scope = logic::Scope::new(&logical, &modeled, &names);
-                    let entry = tys.entry_type(d.node, f.ty, &mut scope)?;
-                    let entry = logic::entry_core(st, &entry);
+                    scope.field_proofs = std::mem::take(&mut earlier);
+                    let prop = tys.entry_type(d.node, f.ty, &mut scope)?;
+                    let entry = logic::entry_core(st, &prop);
+                    earlier = scope.field_proofs;
+                    earlier.push((f.name.clone(), prop));
                     Ok((f.name.clone(), c::Ty::logical(entry)))
                 })
                 .collect::<R<Vec<_>>>()?;
@@ -4121,6 +4152,24 @@ fn elaborate_with_reads(
 }
 
 const RECEIVER_SNAPSHOT: &str = "$receiver_snapshot";
+/// A law mentioning fits<Self> depends on how the receiver interprets
+/// byte counts. Neither its model nor its snapshot determines that rule.
+const RECEIVER_FITS: &str = "$receiver_fits";
+
+fn sized_fits(width: u32, name: &str) -> c::TmTree {
+    use c::tree as tr;
+    let size = tr::apps(
+        tr::c("Layout.size", &[]),
+        [
+            tr::nat(c::layout::max_size(width)),
+            tr::var(&c::kernel::layout_name(name)),
+        ],
+    );
+    tr::lam(
+        tr::c("Nat", &[]),
+        tr::eq(tr::c("Nat", &[]), tr::bound(0), size),
+    )
+}
 
 /// Whether a type parameter of the implementation `i` of `tr` for `carrier`
 /// is in no type that Core selects it by.
@@ -4464,6 +4513,18 @@ fn build_interface(
             {
                 iface.assocs.push(RECEIVER_SNAPSHOT.into());
                 iface.params.push("Self".into());
+            }
+            if iface
+                .members
+                .iter()
+                .any(|(_, ty)| ty.any_var(&|x| x == RECEIVER_FITS))
+            {
+                iface.assocs.push(RECEIVER_FITS.into());
+                iface.params.push(RECEIVER_FITS.into());
+                iface.families.insert(
+                    RECEIVER_FITS.into(),
+                    c::tree::pi(c::tree::c("Nat", &[]), c::TmTree::Sort { u: 0 }),
+                );
             }
             // likewise an associated type's snapshot, which the trait
             // names as `Self`'s associated type is in Core (`Kernel.shapeOfTy`)
@@ -8572,7 +8633,9 @@ impl Types<'_> {
                     out.bindings.push((n.clone(), ty));
                     continue;
                 }
-                let snapshot = if n == RECEIVER_SNAPSHOT {
+                let snapshot = if n == RECEIVER_FITS {
+                    sized_fits(self.env.pointer_width, recv)
+                } else if n == RECEIVER_SNAPSHOT {
                     c::TmTree::Var { x: recv.into() }
                 } else if argument_snapshot(n).is_some()
                     || assoc_snapshot(n).is_some_and(|m| {

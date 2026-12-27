@@ -275,8 +275,7 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
         }
         Err(Rejection::Core(e, origins)) => {
             out.core = Some(reported(diagnostics::rejection(&e, &origins, |file| {
-                let f = resolved.world.files.get(file as usize)?;
-                Some((&f.parsed.tree, &f.text))
+                resolved.world.files.get(file as usize)
             })));
         }
     }

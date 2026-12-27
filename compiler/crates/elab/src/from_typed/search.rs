@@ -3391,6 +3391,13 @@ pub(super) fn derive(
     found
 }
 
+fn layout_range(st: &Store, t: Tm) -> bool {
+    matches!(
+        spine(st, t),
+        Some(("Layout.in_range" | "foundation::mem::layout_fits", _, _))
+    )
+}
+
 fn derive_reporting(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -3401,6 +3408,20 @@ fn derive_reporting(
     let Some(goal) = prop_of(a) else {
         return fact(k, st, l, a);
     };
+    // layout_fits is the prelude's range flag equal to true. Try the
+    // proof for the requested polarity. Kernel conversion must check
+    // the flag, so an open parameter never succeeds by this step.
+    let negative = negation(st, goal);
+    if layout_range(st, negative.unwrap_or(goal)) {
+        let proof = if negative.is_some() {
+            tm!(st, ["Bool.eq_false.ne" ["Bool.false"] ["Eq.refl" @[1] ["Bool"] ["Bool.false"]]])
+        } else {
+            tm!(st, ["Eq.refl" @[1] ["Bool"] ["Bool.true"]])
+        };
+        if has_type(k, st, l, proof, a) {
+            return Some(proof);
+        }
+    }
     // An `==` goal by one law step (`logic.hole.laws`).
     let laws = super::laws::Laws::of(st, l);
     if laws.concerns(st, goal) {
@@ -6148,6 +6169,15 @@ fn refuted(
 ) -> Option<Tm> {
     let compares = |st: &mut Store, t: Tm| closed(st, t) && deciders::of(st, t).is_some();
     for &(h, u) in known {
+        // A negation may have already introduced its premise. A false
+        // range flag then refutes that hypothesis directly.
+        if layout_range(st, u) {
+            let proof = tm!(st, ["Bool.decides.differ" ["False"] h]);
+            let no = konst(st, "False");
+            if has_type(k, st, l, proof, &prop(no)) {
+                return Some(proof);
+            }
+        }
         let (h, p) = if let Some((domain, q)) = implication(st, u) {
             if !compares(st, q) {
                 continue;

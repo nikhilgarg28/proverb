@@ -195,6 +195,10 @@ impl Tokens {
     }
 
     pub fn index(index: usize) -> Self {
+        Self::integer(index as u128)
+    }
+
+    pub fn integer(index: u128) -> Self {
         let mut result = Self::default();
         result.push(Kind::Int, &index.to_string(), false);
         result

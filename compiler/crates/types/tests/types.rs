@@ -3029,3 +3029,145 @@ fn unsized_wrappers_are_places() {
         }
     }
 }
+
+#[test]
+fn byte_classes_are_derived_from_the_declaration_not_just_storage() {
+    let imports = "use foundation::mem::{FromBytes, TryFromBytes, IntoBytes};";
+    let mut wrong = vec![];
+    for (case, reason) in [
+        (
+            "#[derive(FromBytes)] struct Free { a: u8 }",
+            "has no fixed layout",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes)] struct Bad { a: bool }",
+            "`bool`",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes)] struct Bad<T> { a: T }",
+            "`T` is not known",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes)] struct Bad<T: IntoBytes> { a: T, b: u16 }",
+            "between `a` and `b`",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes)] struct Gap { a: u8, b: u32 }",
+            "3 bytes after `a`",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes)] struct Gap { x: u32, a: u8 }",
+            "3 bytes after `a`",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes)] struct Fine { a: u8, b: [u32; 0] }",
+            "",
+        ),
+        (
+            "#[repr(C, align(N))] #[derive(IntoBytes)] struct Gap<const N: usize> { a: u32 }",
+            "may be bytes after `a`",
+        ),
+        ("#[repr(u8)] #[derive(FromBytes)] enum E { A, B }", "tag"),
+        (
+            "#[repr(C, u8)] #[derive(IntoBytes)] enum E { A, B(u8) }",
+            "`B` has a payload",
+        ),
+        (
+            "#[repr(C)] #[derive(TryFromBytes)] struct P { a: u8, h: @(a < 10) }",
+            "has no `#[check",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes)] struct P { a: u8, h: @(a < 10) }",
+            "`h` is a proof",
+        ),
+        (
+            "struct P { a: u8, #[check(a < 10)] h: @(a < 10) }",
+            "does not derive",
+        ),
+        (
+            "struct Key { seal: () } #[repr(C)] #[derive(FromBytes)] struct Locked { n: u32, k: Key }",
+            "`Key`",
+        ),
+        (
+            "struct Key { seal: () } #[repr(C)] #[derive(TryFromBytes)] struct Locked { k: [Key;0] }",
+            "`[Key; 0]`",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes)] struct Fine { n: u8, m: u32 }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(TryFromBytes,IntoBytes)] struct Fine { n: bool, m: u8 }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes)] struct Fine<T: IntoBytes> { a: T, b: T }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes, TryFromBytes)] struct Fine { n: u32 }",
+            "",
+        ),
+        (
+            "#[repr(u8)] #[derive(IntoBytes,TryFromBytes)] enum E { A, B = 9 }",
+            "",
+        ),
+        (
+            "#[repr(transparent)] #[derive(IntoBytes)] struct W<T: IntoBytes> { item: T } #[repr(C)] #[derive(IntoBytes)] struct S { a: W<u16>, b: W<u16> }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes)] struct N { a: u32 } fn need<T: TryFromBytes>() {} fn f() { need<N>() }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(TryFromBytes)] struct P { n: u8, #[check(n < 10)] h: @(n < 10) }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes,FromBytes)] struct Arr<const N: usize> { a: [u8; N] }",
+            "",
+        ),
+    ] {
+        let source = format!("{imports}\n{case}");
+        let (r, c) = after_prefix(PackageSource::from_example(&source));
+        let text = format!("{}{}", r.render(), c.render(&r));
+        if r.errors() != 0
+            || (if reason.is_empty() {
+                c.errors() != 0
+            } else {
+                !text.contains("P0297") || !text.contains(reason)
+            })
+        {
+            wrong.push(format!("{case}: {reason}\n{text}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn byte_class_identity_follows_the_resolved_trait() {
+    for (src, code) in [
+        (
+            "use foundation::mem::FromBytes as All; struct Key {} impl All for Key {}",
+            Some("P0223"),
+        ),
+        (
+            "use foundation::mem::FromBytes as All; #[repr(C)] #[derive(All)] struct Key { x: bool }",
+            Some("P0297"),
+        ),
+        (
+            "trait FromBytes {} struct Key {} impl FromBytes for Key {}",
+            None,
+        ),
+    ] {
+        let (r, c) = after_prefix(PackageSource::from_example(src));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let text = c.render(&r);
+        if let Some(code) = code {
+            assert!(text.contains(code), "{src}\n{text}");
+        } else {
+            assert_eq!(c.errors(), 0, "{text}");
+        }
+    }
+}

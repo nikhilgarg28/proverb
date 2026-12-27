@@ -669,3 +669,39 @@ Planned at the owner's request, after RFC 0111 was accepted.
   the operand. The Lean eraser built. The driver test checks a side
   effect, a generic zero count and a nonzero control. It returned 42
   on C, LLVM and Cranelift at both optimization levels.
+
+### Milestone 2, class selection and writers
+
+- Added the three class declarations, built-in instances, and compiler
+  derives by resolved trait identity. `FromBytes` supplies the reader
+  class once, including when both are requested. The type checks include
+  zero-sized fields and the padding that follows the last field.
+  Explicit implementations are P0223. Invalid derives and field tests
+  are P0297.
+- Each proof field gets a checked function over shared fields. Earlier
+  proofs are parameters. A false equivalence fails at the source test.
+  This checks the declarations. Executing those tests from a derived
+  reader still needs the generated reader.
+- Added `layout_fits`, `fits`, `value_size`, `part` and the logical writers.
+  The target selects the scalar digit order. Generic trait laws take
+  the receiver's length predicate, including at a call through a bound.
+  A hole cannot open a writer on its own. The reader classes at this
+  step are marker declarations. Their methods and the public byte laws
+  are still in progress.
+- All eight byte-class driver tests passed. The two declaration tests
+  passed, and removing checks for padding and zero-sized fields made the
+  second fail on both kinds of counterexample. The resolver test switched
+  from big to little endian and back. All 38 recorded typed trees still
+  matched. Regenerated the standard library coverage count and checked
+  it again. The workspace Clippy rerun passed with warnings denied.
+- Compared the previous model export to all 2,920 existing fixture files.
+  They matched. Only the changed prelude and ten new layout cases were
+  different. The 32- and 64-bit type comparisons each agreed on 418
+  types and 28 errors but differed on a generated parameter warning in
+  `check-uses-earlier-proof`. Updated the reference to treat these
+  parameters like prescribed trait parameters. Rechecking is pending.
+  Thirteen functions each had unrepresented trait requirements.
+- Restricting the unsized argument exception also caught the existing
+  uses of slices in `Index`, `Part`, `Split` and the lifetime accessors.
+  Included these operations in both checkers and added a read and write
+  through brackets. The whole library resolved and type checked again.

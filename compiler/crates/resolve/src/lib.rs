@@ -177,7 +177,7 @@ impl StdPrefix {
     }
 
     pub fn organized(target: proverb_target::Target, threads: usize) -> StdPrefix {
-        let foundation = organized_foundation();
+        let foundation = organized_foundation_for(target);
         let standard = organized_standard(target);
         let resolved = resolve_organized(
             vec![foundation.source, standard.source],
@@ -428,12 +428,20 @@ fn parse_embedded(files: &[(String, String)]) -> Vec<Parsed> {
 }
 
 pub fn organized_foundation() -> organization::OrganizedCrate {
-    embedded_foundation().clone()
+    organized_foundation_for(proverb_target::Target::host())
 }
 
-fn embedded_foundation() -> &'static organization::OrganizedCrate {
-    static CRATE: std::sync::OnceLock<organization::OrganizedCrate> = std::sync::OnceLock::new();
-    CRATE.get_or_init(|| {
+pub fn organized_foundation_for(target: proverb_target::Target) -> organization::OrganizedCrate {
+    embedded_foundation(target).clone()
+}
+
+fn embedded_foundation(target: proverb_target::Target) -> &'static organization::OrganizedCrate {
+    // The digits of a scalar in foundation::mem follow the target.
+    // Never reuse the selected definition across byte orders.
+    static VARIANTS: [std::sync::OnceLock<organization::OrganizedCrate>; 2] =
+        [const { std::sync::OnceLock::new() }; 2];
+    let little = target.endian == proverb_target::Endian::Little;
+    VARIANTS[usize::from(little)].get_or_init(|| {
         let files: Vec<_> = proverb_std::FOUNDATION_FILES
             .iter()
             .map(|(path, text)| (path.to_string(), text.to_string()))
@@ -444,7 +452,7 @@ fn embedded_foundation() -> &'static organization::OrganizedCrate {
             "foundation".into(),
             files,
             parsed,
-            &Default::default(),
+            &organization::library_configuration(false, little),
         )
         .expect("the compiler embeds a complete foundation module tree")
     })
@@ -474,7 +482,7 @@ fn embedded_standard(target: proverb_target::Target) -> &'static organization::O
             "std".into(),
             files,
             parsed,
-            &organization::standard_configuration(false),
+            &organization::library_configuration(false, target.endian == Endian::Little),
         )
         .expect("the compiler embeds a complete standard module tree")
     })
@@ -500,7 +508,7 @@ pub fn configured_standard_at(
         &directory,
         std::path::Path::new("lib.prvb"),
         "std",
-        &organization::standard_configuration(test),
+        &organization::library_configuration(test, target.endian == proverb_target::Endian::Little),
     )?;
     library.source.standard = true;
     // Specialize only the exact shipped declarations selected by this root.
@@ -534,7 +542,7 @@ pub fn standard() -> PackageSource {
 }
 
 pub fn foundation() -> PackageSource {
-    embedded_source(embedded_foundation())
+    embedded_source(embedded_foundation(proverb_target::Target::host()))
 }
 
 /// Packages, with the standard library after them unless one of them is
@@ -543,7 +551,7 @@ pub fn with_std(sources: Vec<PackageSource>) -> Vec<PackageSource> {
     // A caller may already have selected another target's standard sources.
     // Resolution supplies a missing library; it must not retarget one.
     if sources.iter().any(|s| s.standard) {
-        with_foundation(sources)
+        with_foundation(sources, proverb_target::Target::host())
     } else {
         with_std_for_target(sources, proverb_target::Target::host())
     }
@@ -551,9 +559,12 @@ pub fn with_std(sources: Vec<PackageSource>) -> Vec<PackageSource> {
 
 /// Packages with `foundation`, the crate below `std` (RFC 0082), added
 /// when missing and ordered first: `foundation`, then `std`, then the rest.
-fn with_foundation(mut sources: Vec<PackageSource>) -> Vec<PackageSource> {
+fn with_foundation(
+    mut sources: Vec<PackageSource>,
+    target: proverb_target::Target,
+) -> Vec<PackageSource> {
     if !sources.iter().any(|s| s.standard && s.name == "foundation") {
-        sources.insert(0, foundation());
+        sources.insert(0, embedded_source(embedded_foundation(target)));
     }
     sources.sort_by_key(|s| (!s.standard, s.name != "foundation"));
     sources
@@ -569,7 +580,7 @@ pub fn with_std_for_target(
     if !sources.iter().any(|s| s.standard && s.name != "foundation") {
         sources.insert(0, embedded_source(embedded_standard(target)));
     }
-    with_foundation(sources)
+    with_foundation(sources, target)
 }
 
 /// Parse and resolve packages, with the standard library, on every thread

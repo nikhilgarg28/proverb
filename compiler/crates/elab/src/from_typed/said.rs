@@ -132,6 +132,8 @@ said! {
         pow_fn,
         decidable_eq,
         list_get,
+        byte_fits,
+        value_size,
         fungible,
         scope_trait,
         scope_trait_mut,

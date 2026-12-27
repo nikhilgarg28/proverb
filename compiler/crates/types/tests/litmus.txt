@@ -11,23 +11,35 @@ allocator/origin-alias-in-parens.reject.prvb: P0290
 allocator/origin-alias-of-inline.reject.prvb: P0290
 allocator/origin-associated-const.reject.prvb: P0290
 allocator/origin-from-logic-fn.reject.prvb: P0290
+bytes-class/align-parameter-padding.reject.prvb: P0297
+bytes-class/bool-field-any-bytes.reject.prvb: P0297
 bytes-class/byte-order-other.reject.prvb: P0203
 bytes-class/byte-order.accept.prvb: P0203 P0203
 bytes-class/check-uses-earlier-proof.accept.prvb: P0203
+bytes-class/drop.reject.prvb: P0297
+bytes-class/enum-payload-into.reject.prvb: P0297
 bytes-class/extern-struct.accept.prvb: P0203
+bytes-class/generic-aligned.reject.prvb: P0297
 bytes-class/generic-one-type.accept.prvb: P0203
+bytes-class/generic-padding.reject.prvb: P0297
+bytes-class/generic-without-bound.reject.prvb: P0297
 bytes-class/guard-before-slice.reject.prvb: P0203 P0203 P0203
 bytes-class/guard-in-a-variant.reject.prvb: P0203
 bytes-class/guard-without-bytes.reject.prvb: P0203 P0203 P0203
 bytes-class/newtype-of-text.accept.prvb: P0203 P0203 P0203 P0203
+bytes-class/padding-into.reject.prvb: P0297
 bytes-class/parts-make-it.accept.prvb: P0203 P0203
-bytes-class/round-trip-over-limit.reject.prvb: P0203 P0203 P0203
-bytes-class/round-trip.accept.prvb: P0203 P0203 P0203
-bytes-class/same-model-same-bytes.reject.prvb: P0203 P0203
+bytes-class/payload-proof.reject.prvb: P0297
+bytes-class/pointer-field.reject.prvb: P0297
+bytes-class/proof-field.reject.prvb: P0297
+bytes-class/round-trip-over-limit.reject.prvb: P0203
+bytes-class/round-trip.accept.prvb: P0203
 bytes-class/slice-longest.accept.prvb: P0203 P0203
 bytes-class/slice-too-long.reject.prvb: P0203 P0203
 bytes-class/unit-without-bytes.accept.prvb: P0203 P0203 P0203 P0203 P0203
 bytes-class/without-derive.reject.prvb: P0203
+bytes-class/without-repr.reject.prvb: P0297
+bytes-class/written-by-hand.reject.prvb: P0223
 coerce/drop.reject.prvb: P0203
 coerce/empty-arrays-say-nothing.reject.prvb: P0270
 coerce/empty-vec-size.reject.prvb: P0230 P0203
@@ -410,7 +422,7 @@ transmute/target-not-fixed.reject.prvb: P0203
 transmute/try-bool.accept.prvb: P0203 P0203
 transmute/try-enum.accept.prvb: P0206 P0200 P0206 P0200 P0206 P0200 P0206 P0200
 transmute/try-sizes-differ.reject.prvb: P0203
-transmute/two-bools-by-hand.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0200 P0200
+transmute/two-bools-by-hand.accept.prvb: P0203 P0203 P0200 P0200
 transmute/view-as-bytes-text.reject.prvb: P0203 P0202
 transmute/view-as-bytes.accept.prvb: P0203
 transmute/view-holds-the-place.reject.prvb: P0203

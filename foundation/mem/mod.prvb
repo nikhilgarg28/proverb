@@ -19,6 +19,11 @@ pub logic fn layout_size<T: ?Discard>() -> Nat;
 #[attr(Lang { item: "layout.align" })]
 pub logic fn layout_align<T: ?Discard>() -> Nat;
 
+// The whole value and each of its parts fit the target's size limit.
+// An oversized part has size zero in a proof, even in an empty array.
+#[attr(Lang { item: "layout.fits" })]
+pub logic fn layout_fits<T: ?Discard>() -> Prop;
+
 // The exponent of `T`'s alignment, and its size in units of its alignment:
 // the kernel's `Layout.log` and `Layout.count`, of which `layout_align`
 // and `layout_size` are made.
@@ -146,8 +151,251 @@ impl<T: ?Discard> Ptr<T> {
 
 use foundation::logical;
 
+// A type parameter here is sized. At a call with unsized contents
+// the compiler uses the element stride and slice length (bytes.value).
+#[attr(Lang { item: "bytes.fits" })]
+pub logic fn fits<T: ?Discard>(n: Nat) -> Prop {
+    n === layout_size<T>()
+}
+
+#[attr(Lang { item: "bytes.value_size" })]
+pub logic fn value_size<T: ?Discard>(_x: Snap<T>) -> Nat {
+    layout_size<T>()
+}
+
 // The bytes of a field or element, in address order (`bytes.value`).
 // The empty range is also the input to a zero-sized field's reader.
 pub logic fn part(b: List<Snap<u8>>, i: Nat, n: Nat) -> List<Snap<u8>> {
     logical::take(logical::skip(b, i), n)
 }
+
+// The classes of values and their representations (RFC 0111).
+// Deriving one is a promise about every field, including empty fields.
+#[attr(Lang { item: "bytes.into" })]
+pub trait IntoBytes {
+    logic fn bytes(x: Snap<Self>) -> List<Snap<u8>>;
+}
+
+#[attr(Lang { item: "bytes.try" })]
+pub trait TryFromBytes {}
+
+#[attr(Lang { item: "bytes.from" })]
+pub trait FromBytes: TryFromBytes {}
+
+// A byte is the low eight bits of a natural. The proof it fits and the
+// projections below are definitions in the kernel.
+#[attr(Lang { item: "bytes.octet" })]
+logic fn octet(n: Nat) -> Snap<u8> { .. }
+
+#[attr(Lang { item: "bytes.scalar" })]
+logic fn scalar(x: Snap<char>) -> Nat { .. }
+
+#[attr(Lang { item: "bytes.text" })]
+logic fn text_bytes(x: Snap<str>) -> List<Snap<u8>> { .. }
+
+#[attr(Lang { item: "bytes.elements" })]
+logic fn elements<T: ?Discard, const N: usize>(x: Snap<[T; N]>) -> List<Snap<T>> { .. }
+
+// The target fixes the order. Always include high zero bytes.
+#[cfg(target_endian = "little")]
+#[decreases(width)]
+logic fn digits(n: Nat, width: Nat) -> List<Snap<u8>> {
+    if decide!(width === 0) {
+        List::Nil
+    } else {
+        List::Cons(octet(n), digits(n / 256, width - 1))
+    }
+}
+
+#[cfg(target_endian = "big")]
+#[decreases(width)]
+logic fn digits(n: Nat, width: Nat) -> List<Snap<u8>> {
+    if decide!(width === 0) {
+        List::Nil
+    } else {
+        logical::append(digits(n / 256, width - 1), List::Cons(octet(n), List::Nil))
+    }
+}
+
+impl IntoBytes for u8 {
+    logic fn bytes(x: Snap<u8>) -> List<Snap<u8>> { List::Cons(x, List::Nil) }
+}
+
+impl IntoBytes for u16 {
+    logic fn bytes(x: Snap<u16>) -> List<Snap<u8>> {
+        digits(x.as_nat(), 2)
+    }
+}
+
+impl IntoBytes for u32 {
+    logic fn bytes(x: Snap<u32>) -> List<Snap<u8>> {
+        digits(x.as_nat(), 4)
+    }
+}
+
+impl IntoBytes for u64 {
+    logic fn bytes(x: Snap<u64>) -> List<Snap<u8>> {
+        digits(x.as_nat(), 8)
+    }
+}
+
+impl IntoBytes for u128 {
+    logic fn bytes(x: Snap<u128>) -> List<Snap<u8>> {
+        digits(x.as_nat(), 16)
+    }
+}
+
+impl IntoBytes for usize {
+    logic fn bytes(x: Snap<usize>) -> List<Snap<u8>> {
+        digits(x.as_nat(), layout_size<usize>())
+    }
+}
+
+impl IntoBytes for i8 {
+    logic fn bytes(x: Snap<i8>) -> List<Snap<u8>> {
+        digits(logical::integer_bits(pow(256, 1), x.as_int()), 1)
+    }
+}
+
+impl IntoBytes for i16 {
+    logic fn bytes(x: Snap<i16>) -> List<Snap<u8>> {
+        digits(logical::integer_bits(pow(256, 2), x.as_int()), 2)
+    }
+}
+
+impl IntoBytes for i32 {
+    logic fn bytes(x: Snap<i32>) -> List<Snap<u8>> {
+        digits(logical::integer_bits(pow(256, 4), x.as_int()), 4)
+    }
+}
+
+impl IntoBytes for i64 {
+    logic fn bytes(x: Snap<i64>) -> List<Snap<u8>> {
+        digits(logical::integer_bits(pow(256, 8), x.as_int()), 8)
+    }
+}
+
+impl IntoBytes for i128 {
+    logic fn bytes(x: Snap<i128>) -> List<Snap<u8>> {
+        digits(logical::integer_bits(pow(256, 16), x.as_int()), 16)
+    }
+}
+
+impl IntoBytes for isize {
+    logic fn bytes(x: Snap<isize>) -> List<Snap<u8>> {
+        digits(logical::integer_bits(pow(256, layout_size<isize>()), x.as_int()), layout_size<isize>())
+    }
+}
+
+impl IntoBytes for f32 {
+    logic fn bytes(x: Snap<f32>) -> List<Snap<u8>> {
+        digits(x.to_bits().as_nat(), 4)
+    }
+}
+
+impl IntoBytes for f64 {
+    logic fn bytes(x: Snap<f64>) -> List<Snap<u8>> {
+        digits(x.to_bits().as_nat(), 8)
+    }
+}
+
+impl IntoBytes for () {
+    logic fn bytes(_x: Snap<()>) -> List<Snap<u8>> { List::Nil }
+}
+
+impl IntoBytes for bool {
+    logic fn bytes(x: Snap<bool>) -> List<Snap<u8>> {
+        if decide!(x === true) { List::Cons(1, List::Nil) } else { List::Cons(0, List::Nil) }
+    }
+}
+
+impl IntoBytes for char {
+    logic fn bytes(x: Snap<char>) -> List<Snap<u8>> { digits(scalar(x), 4) }
+}
+
+impl IntoBytes for str {
+    logic fn bytes(x: Snap<str>) -> List<Snap<u8>> { text_bytes(x) }
+}
+
+logic fn sequence<T: IntoBytes>(xs: List<Snap<T>>) -> List<Snap<u8>> {
+    match xs {
+        List::Nil => List::Nil,
+        List::Cons(x, rest) => logical::append(T::bytes(x), sequence<T>(rest)),
+    }
+}
+
+impl<T: IntoBytes, const N: usize> IntoBytes for [T; N] {
+    logic fn bytes(x: Snap<[T; N]>) -> List<Snap<u8>> {
+        if decide!(layout_size<[T; N]>() === 0) {
+            List::Nil
+        } else {
+            sequence<T>(elements<T, N>(x))
+        }
+    }
+}
+
+impl<T: IntoBytes> IntoBytes for [T] {
+    logic fn bytes(x: Snap<[T]>) -> List<Snap<u8>> {
+        sequence<T>(logical::snapshots<T>(x))
+    }
+}
+
+// The byte slice passed to a checker represents its own elements.
+logic fn sequence_of_bytes(xs: List<Snap<u8>>) -> @(sequence<u8>(xs) === xs) {
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| g.open(names!(sequence)).check(),
+        List::Cons(_, rest) => {
+            let tail: @(sequence<u8>(rest) === rest) = sequence_of_bytes(rest);
+            prove!(_) by |g: Goal| g.open(names!(
+                sequence, <u8 as IntoBytes>::bytes, logical::append_cons, logical::append_nil
+            )).check()
+        },
+    }
+}
+
+logic fn byte_slice(x: Snap<[u8]>) -> @(
+    <[u8] as IntoBytes>::bytes(x) === logical::snapshots(x)
+) {
+    let identity: @(sequence<u8>(logical::snapshots(x)) === logical::snapshots(x)) =
+        sequence_of_bytes(logical::snapshots(x));
+    prove!(_) by |g: Goal| g.open(names!(<[u8] as IntoBytes>::bytes)).check()
+}
+
+impl TryFromBytes for u8 {}
+impl TryFromBytes for u16 {}
+impl TryFromBytes for u32 {}
+impl TryFromBytes for u64 {}
+impl TryFromBytes for u128 {}
+impl TryFromBytes for usize {}
+impl TryFromBytes for i8 {}
+impl TryFromBytes for i16 {}
+impl TryFromBytes for i32 {}
+impl TryFromBytes for i64 {}
+impl TryFromBytes for i128 {}
+impl TryFromBytes for isize {}
+impl TryFromBytes for f32 {}
+impl TryFromBytes for f64 {}
+impl TryFromBytes for () {}
+impl TryFromBytes for bool {}
+impl TryFromBytes for char {}
+impl TryFromBytes for str {}
+impl<T: TryFromBytes, const N: usize> TryFromBytes for [T; N] {}
+impl<T: TryFromBytes> TryFromBytes for [T] {}
+
+impl FromBytes for u8 {}
+impl FromBytes for u16 {}
+impl FromBytes for u32 {}
+impl FromBytes for u64 {}
+impl FromBytes for u128 {}
+impl FromBytes for usize {}
+impl FromBytes for i8 {}
+impl FromBytes for i16 {}
+impl FromBytes for i32 {}
+impl FromBytes for i64 {}
+impl FromBytes for i128 {}
+impl FromBytes for isize {}
+impl FromBytes for f32 {}
+impl FromBytes for f64 {}
+impl FromBytes for () {}
+impl<T: FromBytes, const N: usize> FromBytes for [T; N] {}
+impl<T: FromBytes> FromBytes for [T] {}
