@@ -776,3 +776,15 @@ Planned at the owner's request, after RFC 0111 was accepted.
   affects where the next field starts in some of the generated types.
   With the same seed, Lean and the independent decoder agreed on 528
   types and 8,167 inputs (1,114 accepted and 7,053 rejected).
+
+### Reading fields before testing a record
+
+- Added `ByteAggregates.read_field` for a part of a byte slice. A
+  successful validity check gives a typed machine decoding and a
+  unique value. The argument uses the bytes in that part only. It
+  assumes no alignment of the input.
+- Proved both directions of `guard_iff`. Guard validity is equivalent
+  to validity of the parts and the predicate for every value read from
+  them. On a second application the first proof belongs to the input.
+  The Lean build of `Proverb.Machine.ByteAggregates` passed. Applying
+  these results to data-dependent fields in the derive is pending.

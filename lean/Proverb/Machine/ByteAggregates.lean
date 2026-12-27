@@ -106,6 +106,26 @@ def ofReader {V : Values} {t : V.Ty} (d : Reader V t A) : Rule A where
     · rintro ⟨x, h⟩
       exact ⟨d.repr x, d.decodes h⟩
 
+/-- A field's value may be copied out of an unaligned byte slice
+after checking its exact representation. We only read the selected
+part. No fact about the representation of the enclosing record, or
+the alignment of the input slice, is used. -/
+theorem read_field {V : Values} {t : V.Ty} (d : Reader V t A)
+    (bs : List AByte) (i : Nat) (bound : i + V.size t ≤ bs.length)
+    (valid : ((ofReader d).field i (V.size t)).valid bs) :
+    let field := part bs i (V.size t)
+    field.length = V.size t ∧
+    ∃ x, d.read field = some x ∧
+         V.decode t field d.g = some (d.repr x) ∧
+         V.hasTy (d.repr x) t ∧
+         ∀ y, d.read field = some y → y = x := by
+  refine ⟨?_, ?_⟩
+  · simp [part, Nat.min_eq_left (show V.size t ≤ bs.length - i by omega)]
+  · obtain ⟨v, h⟩ := valid
+    obtain ⟨x, hx, eq⟩ := d.of_decode h
+    exact ⟨x, hx, by rw [eq]; exact h, d.typed x,
+      fun _ hy => (ofReader d).reads_one hy hx⟩
+
 /-- Repeated application of a reader, including at stride zero. -/
 def Rule.array (r : Rule A) (stride count : Nat) : Rule (List A) where
   valid := ByteSequences.valid r.read stride count
@@ -190,6 +210,19 @@ theorem valid_guard (r : Rule A) (p : A → Prop) (test : A → Bool)
     (proof : ∀ x, r.read bs = some x → p x) : (r.guard p test sound).valid bs := by
   obtain ⟨x, hx⟩ := (r.correct bs).mp h
   exact ⟨x, hx, proof x hx⟩
+
+/-- A proof field in valid_parts is a function of the values read and
+their reading proofs. Conversely, an accepted guard proves the predicate
+for every such value. Applying this again to the restricted reader gives
+the next test the earlier proof, even when no bytes separate them. -/
+theorem guard_iff (r : Rule A) (p : A → Prop) (test : A → Bool)
+    (sound : ∀ x, test x = true ↔ p x) (bs : List AByte) :
+    (r.guard p test sound).valid bs ↔
+      r.valid bs ∧ ∀ x, r.read bs = some x → p x := by
+  constructor
+  · rintro ⟨x, hx, hp⟩
+    exact ⟨(r.correct bs).mpr ⟨x, hx⟩, fun _ h => (r.reads_one hx h) ▸ hp⟩
+  · exact fun h => valid_guard r p test sound bs h.1 h.2
 
 /-- For a fixed-size type having both `IntoBytes` and `TryFromBytes`,
 the two operations are inverse on readable inputs. In particular, a
