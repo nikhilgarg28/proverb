@@ -9246,7 +9246,11 @@ impl Types<'_> {
                 _ => None,
             };
             let (args, result) = self.logical_args(e, ty.as_ref(), &[], callee, args, s)?;
-            return Ok(Self::call_at(f, args, result));
+            // A bound law is a local, not an interface projection. Keep
+            // its specialized telescope on the head so call_result_at
+            // can infer the proposition of an unannotated proof local.
+            let head = Self::call_at(f, vec![], ty);
+            return Ok(Self::call_at(head, args, result));
         }
         if let Some(m) = self.env.members.get(path)
             && s.interface.as_deref() == Some(m.r#trait.as_str())
