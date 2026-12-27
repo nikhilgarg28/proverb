@@ -605,7 +605,7 @@ fn mode_text(m: Mode) -> &'static str {
 /// What the compiler's type checker made of a case: for each function its
 /// signature, and for each body it checked the type of each expression and
 /// of each local; and the errors.
-fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
+fn types_of(r: &Resolved, alone: bool, pointer_bits: u32, codes: &BTreeSet<String>) -> Answer {
     let w = &r.world;
     let target = proverb_target::Target {
         pointer_width: proverb_target::PointerWidth::from_bits(pointer_bits).unwrap(),
@@ -715,10 +715,23 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         let source = proverb_syntax::Source::new(&file.path, &file.text);
         let fa = out.files.entry(file_key(w, f)).or_default();
         for d in &ft.diags {
+            let code = d.code.to_string();
+            // The reference checks P0215 for an associated declaration.
+            // Use the member's name span before reducing errors to lines,
+            // so an unrelated class error on the same line stays distinct.
+            let covered = codes.contains(&code)
+                || d.code == proverb_types::codes::COPY_FIELD
+                    && (&sigs.traits).into_iter().any(|(_, tr)| {
+                        tr.file == f
+                            && tr.associated.iter().any(|member| {
+                                file.parsed.tree.node(member.token).span() == d.primary.span
+                            })
+                    });
+            if !covered {
+                continue;
+            }
             let (line, _) = source.line_col(d.primary.span.start);
-            *fa.errors
-                .entry((d.code.to_string(), line as u32))
-                .or_default() += 1;
+            *fa.errors.entry((code, line as u32)).or_default() += 1;
         }
     }
     out
@@ -937,14 +950,17 @@ fn compare_target(
             let (case, r) = (&cases[i], &resolved[i]);
             let alone = case.packages.is_empty() || case.packages.iter().all(|p| p.standard);
             match stage {
-                Stage::Resolve => answer_of(r, alone),
-                Stage::Types => types_of(r, alone, case.pointer_bits),
+                Stage::Resolve => {
+                    let mut answer = answer_of(r, alone);
+                    for f in answer.files.values_mut() {
+                        f.errors.retain(|(code, _), _| codes.contains(code));
+                    }
+                    answer
+                }
+                Stage::Types => types_of(r, alone, case.pointer_bits, &codes),
             }
         });
         for ((case, resolved_case), mut ours) in cases.iter().zip(&resolved).zip(answers) {
-            for f in ours.files.values_mut() {
-                f.errors.retain(|(code, _), _| codes.contains(code));
-            }
             let Some(t) = theirs.get(&case.name) else {
                 bad_cases += 1;
                 eprintln!("disagreement: {}: the reference gave no answer", case.name);
