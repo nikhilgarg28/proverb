@@ -1407,6 +1407,9 @@ structure StructDecl where
   aligned to `n`, where `n` is a power of two up to `2^29` and they would be
   aligned to less. A const parameter may stand for `n`. -/
   align : Option Len := none
+  /-- The field of a transparent newtype, before substitution of its
+  parameters. Visibility is checked at use (`coerce.match`). -/
+  coerceField : Option Nat := none
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is data. A string literal is a static of type `str`

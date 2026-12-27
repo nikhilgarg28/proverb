@@ -380,6 +380,10 @@ pub struct FieldDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDecl {
+    /// The field of a transparent declaration that can be projected
+    /// by coerce.match, before checking visibility at the call site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coerce_field: Option<usize>,
     /// A checked, public empty constructor for missing contract entries.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ambient: bool,

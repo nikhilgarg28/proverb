@@ -8261,7 +8261,33 @@ pub fn emit_adt(
                         .ok_or_else(|| Unsupported::new(decl.index(), "this alignment expression"))
                 })
                 .transpose()?;
+            // coerce.match uses the declaration, even when substituting a
+            // type with no bytes for a parameter. A phantom, logical
+            // value or empty record is not an ignorable proof or unit.
+            let drops = implements_drop(sigs, adt.item);
+            let coerce_field = (|| {
+                if !adt.fixed_repr?.2 || adt.not_discard || drops || adt.logical {
+                    return None;
+                }
+                let mut field = None;
+                for (i, f) in adt.fields.iter().enumerate() {
+                    if f.proof
+                        || matches!(e.view.kind(f.ty), Kind::Tuple(xs) if e.view.list(xs).is_empty())
+                    {
+                        continue;
+                    }
+                    if f.logical
+                        || field.is_some()
+                        || !crate::repr_bytes(sigs, f.ty, &mut FastMap::default())
+                    {
+                        return None;
+                    }
+                    field = Some(i);
+                }
+                field
+            })();
             t::DeclKind::Struct(t::StructDecl {
+                coerce_field,
                 ambient: adt.ambient,
                 align,
                 c_abi: decl.child(K::Extern).is_some(),
@@ -8276,7 +8302,7 @@ pub fn emit_adt(
                 logical: adt.logical,
                 copy: adt.copy,
                 linear: adt.not_discard,
-                drops: implements_drop(sigs, adt.item),
+                drops,
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
                 phantom: adt.phantom,
                 sealed: sealed_scope(resolved, adt).map(|path| path.join("::")),

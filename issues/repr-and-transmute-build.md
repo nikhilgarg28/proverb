@@ -1237,3 +1237,21 @@ inductive types and 12,049 judgements, with 13 declarations unfinished,
 and rejected both wrong definitions. Both library snapshots passed.
 The local pr-check against the stacked base reported no errors with
 the 12 expectation changes allowed.
+
+### Comparing the parts of two types
+
+The comparison in Core records the row taken at each step, including
+which side loses a wrapper or joins an array. It tries the later rows
+when an inner comparison fails. Classification uses the declaration,
+and lookup at a call uses the module boundary that gates opening the
+record. The Core and Lean formats keep the chosen field position.
+
+All five matcher tests passed. One lists the parts of 10,000 generated
+pairs separately, with nested wrappers around the arrays and their
+elements, and compares both directions for one join or cut. The others
+cover proof-bearing common wrappers, private fields in a sibling
+module, units passed for a type parameter, empty groups, overflow and
+facts supplied in either direction. These test comparison only, before
+the call obligations and the backend tests. The Lean exporter, runner,
+erasure and library comparison executable built. The prelude, printer
+and round trip agreed, and workspace Clippy passed with warnings denied.

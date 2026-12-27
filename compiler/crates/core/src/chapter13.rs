@@ -1725,6 +1725,10 @@ pub struct EnumDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
+    /// The unique field with bytes of a transparent newtype (coerce.match).
+    /// Classified before substitution, even for a zero-size instantiation.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub coerce_field: Option<usize>,
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub c_abi: bool,
     pub name: String,
@@ -2503,6 +2507,7 @@ impl<'de> Deserialize<'de> for Integer {
 
 pub mod any;
 pub mod check;
+pub mod coerce;
 mod consts;
 pub mod context;
 pub mod erase;

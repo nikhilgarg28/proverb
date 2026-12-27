@@ -3699,6 +3699,7 @@ fn elaborate_with_reads(
                 None => None,
             };
             let s = c::StructDecl {
+                coerce_field: s.coerce_field,
                 c_abi: s.c_abi,
                 model,
                 own,

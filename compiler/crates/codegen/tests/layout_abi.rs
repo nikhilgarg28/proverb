@@ -297,6 +297,7 @@ fn random_aggregate_layouts() {
                         }
                         types.push(nominal);
                         structs.push(StructDecl {
+                            coerce_field: None,
                             name: n.clone(),
                             c_abi: false,
                             type_params: if shape == Triple {

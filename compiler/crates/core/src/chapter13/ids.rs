@@ -226,6 +226,7 @@ impl Stmt {
 impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let StructDecl {
+            coerce_field: _,
             c_abi: _,
             name: _,
             type_params,
