@@ -67,6 +67,7 @@ said! {
         trait_bounds: TraitBounds,
         bound_traits: Vec<Vec<String>>,
         interfaces: Interface,
+        parameter_laws: Vec<(String, c::TmTree)>,
         contract_calls: BTreeMap<String, restate::Calls<restate::Input>>,
         impl_members: BTreeMap<String, String>,
         supers_met: Vec<String>,

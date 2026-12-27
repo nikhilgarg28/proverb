@@ -304,6 +304,10 @@ pub struct Env {
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: LayeredMap<String, Interface>,
+    /// Required laws that depend on dictionaries of trait arguments.
+    /// A logical function takes these proofs after all its dictionaries.
+    #[serde(default)]
+    parameter_laws: LayeredMap<String, Vec<(String, c::TmTree)>>,
     #[serde(skip)]
     opened: OpenedHelpers,
     /// The logical members that the contracts of each trait's members call,
@@ -373,7 +377,7 @@ pub struct Env {
     law_calls: BTreeMap<String, (String, String, restate::Calls<c::TmTree>)>,
     #[serde(skip)]
     runtime_calls: BTreeMap<String, restate::Calls<restate::Input>>,
-    /// Argument-free implementations for nominal, unindexed types. A
+    /// Argument-free implementations for ground, unindexed types. A
     /// snapshot names the receiver but has no call-site selection record.
     #[serde(default)]
     field_witnesses: LayeredMap<String, String>,
@@ -724,6 +728,7 @@ impl Env {
         self.unreachable_fns.freeze();
         self.statics.freeze();
         self.interfaces.freeze();
+        self.parameter_laws.freeze();
         self.contract_calls.freeze();
         self.simple_supers.freeze();
         self.trait_bounds.freeze();
@@ -1379,6 +1384,23 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
         .collect()
 }
 
+/// Name a ground, unindexed receiver without losing the distinction
+/// between primitive types with the same logical image.
+fn ground_receiver(d: &t::TypedDecl, u: t::TyId) -> Option<String> {
+    match d.ty(u) {
+        t::Ty::Adt {
+            path,
+            args,
+            indices,
+        } if args.is_empty() && indices.is_empty() => Some(d.path_of(*path).to_string()),
+        t::Ty::Int(i) => Some(format!("$int{i:?}")),
+        t::Ty::Bool => Some("$bool".into()),
+        t::Ty::Char => Some("$char".into()),
+        t::Ty::Tuple(parts) if parts.is_empty() => Some("$unit".into()),
+        _ => None,
+    }
+}
+
 /// The type parameter `a` whose model `ty` is: `<a as Model>::M`.
 fn model_param(d: &t::TypedDecl, ty: t::TyId) -> Option<&str> {
     match d.ty(ty) {
@@ -1528,6 +1550,7 @@ impl Env {
             scope_trait: None,
             scope_trait_mut: None,
             interfaces: LayeredMap::new(),
+            parameter_laws: LayeredMap::new(),
             opened: OpenedHelpers::default(),
             contract_calls: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
@@ -2110,6 +2133,33 @@ impl Env {
             }
         }
         for (d, tr) in &traits {
+            // Core's interface parameters carry dictionaries of Self's
+            // supertraits. A proof-only trait may also use dictionaries
+            // of other parameters. Abstract its laws separately, after
+            // the interfaces their propositions project from are known.
+            let path = d.path_of(d.path);
+            if !env.interfaces.contains_key(path)
+                && !tr.type_params.is_empty()
+                && tr.indices.is_empty()
+                && tr.assocs.is_empty()
+                && !tr.members.is_empty()
+            {
+                let laws = tr
+                    .members
+                    .iter()
+                    .map(|(name, p)| {
+                        let (md, f) = inputs.logic_fn(d.path_of(*p))?;
+                        if f.body.is_some() || !matches!(md.ty(f.ret), t::Ty::Proof(_)) {
+                            return None;
+                        }
+                        let ty = Types::new(&env, md).member_type(f, path).ok()?;
+                        Some((name.clone(), ty))
+                    })
+                    .collect::<Option<Vec<_>>>();
+                if let Some(laws) = laws {
+                    env.parameter_laws.insert(path.to_string(), laws);
+                }
+            }
             let mut calls = BTreeMap::new();
             for (m, p) in &tr.members {
                 if let Some(&(md, f)) = inputs.contracts.get(d.path_of(*p)) {
@@ -2127,16 +2177,10 @@ impl Env {
         for &(d, i, tr) in &implementations {
             if i.type_params.is_empty()
                 && tr.args.is_empty()
-                && let t::Ty::Adt {
-                    path,
-                    args,
-                    indices,
-                } = d.ty(i.self_ty)
-                && args.is_empty()
-                && indices.is_empty()
+                && tr.indices.is_empty()
+                && let Some(receiver) = ground_receiver(d, i.self_ty)
             {
-                let key =
-                    c::kernel::dict_name(d.path_of(*path), &env.core_trait(d.path_of(tr.r#trait)));
+                let key = c::kernel::dict_name(&receiver, &env.core_trait(d.path_of(tr.r#trait)));
                 let path = d.path_of(d.path).to_string();
                 env.field_keys.insert(path.clone(), key.clone());
                 env.field_witnesses.insert(key, path);
@@ -4447,6 +4491,21 @@ fn build_interface(
     env.interfaces.remove(&path);
     match built {
         Some(()) if !iface.members.is_empty() => {
+            // An argument's dictionary is not a parameter of Core's
+            // interface. Keep such laws over the actual caller's bounds
+            // even when the model requirements were left implicit.
+            if iface.laws.len() == iface.members.len()
+                && tr.type_params.iter().any(|q| {
+                    let prefix = format!("{}::", q.name);
+                    iface.members.iter().any(|(_, ty)| {
+                        ty.any_var(&|v| {
+                            v.starts_with(&prefix) && !iface.params.iter().any(|p| p == v)
+                        })
+                    })
+                })
+            {
+                return None;
+            }
             // The interface already binds Self's model. A member naming
             // Snap<Self> also needs the receiver's actual snapshot type.
             // Carry it as a private logical associated type, like the
@@ -8819,6 +8878,14 @@ impl Types<'_> {
                 names[x.0 as usize].clone(),
                 c::LogicalTy::Ty {
                     r#type: c::tree::id(st, &self.logical_type(l.node, l.ty)?),
+                },
+            ));
+        }
+        for (x, ty) in self.law_binders(node, &f.type_params)? {
+            generic.push((
+                x,
+                c::LogicalTy::Ty {
+                    r#type: c::tree::id(st, &ty),
                 },
             ));
         }
@@ -17046,6 +17113,23 @@ impl<'a> Body<'a> {
         callee: &t::Callee,
         indices: Vec<c::TmTree>,
     ) -> R<c::Target> {
+        // The same erased proof arguments as in the signature, in
+        // source bound order, from the selections made by the typer.
+        let mut indices = indices;
+        if let Some(bounds) = self
+            .tys
+            .env
+            .bound_traits
+            .get(self.tys.d.path_of(callee.item))
+        {
+            for (tr, r) in bounds.iter().flatten().zip(&callee.impls) {
+                if let Some(laws) = self.tys.env.parameter_laws.get(tr) {
+                    for (m, _) in laws {
+                        indices.push(self.tys.law_value(node, tr, m, r, None)?);
+                    }
+                }
+            }
+        }
         let indices: Vec<c::Tm> = indices
             .iter()
             .map(|t| {

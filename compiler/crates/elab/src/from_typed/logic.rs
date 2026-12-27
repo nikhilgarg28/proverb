@@ -3409,6 +3409,153 @@ impl Types<'_> {
         })
     }
 
+    fn law_var(a: &str, tr: &str, index: usize, name: &str) -> String {
+        format!("{}$law${name}", k::dict_name(a, &k::slot_trait(tr, index)))
+    }
+
+    /// Specialize the declaration, never the caller's expected proposition.
+    /// Use the same model and dictionary variables as an ordinary member
+    /// projection at this application.
+    fn law_type(
+        &self,
+        node: t::NodeId,
+        a: &str,
+        tr: &str,
+        args: &[t::TyId],
+        ty: &c::TmTree,
+    ) -> R<c::TmTree> {
+        // Runtime functions list the direct bounds only. Core brings
+        // their supertrait dictionaries into scope too. Collect the
+        // variables the law actually projects, including those parents.
+        let mut names = BTreeSet::new();
+        ty.map(0, &mut |term, _| {
+            if let c::TmTree::Var { x } = term {
+                names.insert(x.clone());
+            }
+            t_::Part::Within
+        });
+        let mut inst = vec![];
+        let mut bind = |formal: &str,
+                        actual: Option<&str>,
+                        image: c::TmTree,
+                        ground: Option<String>|
+         -> R<()> {
+            let model = k::model_name(formal);
+            let prefix = k::dict_name(formal, "");
+            for x in &names {
+                let Some(i) = x.strip_prefix(&prefix) else {
+                    continue;
+                };
+                let value = if *x == model {
+                    image.clone()
+                } else if let Some(a) = actual {
+                    let mut index = 0;
+                    for b in self
+                        .scope_params()
+                        .iter()
+                        .filter(|q| q.name == a)
+                        .flat_map(|q| &q.bounds)
+                    {
+                        let path = self.d.path_of(b.r#trait);
+                        if !b.args.is_empty() && self.core_name(path) == i {
+                            index = self.bound_index(node, a, path, args)?;
+                            break;
+                        }
+                    }
+                    c::TmTree::Var {
+                        x: k::dict_name(a, &k::slot_trait(i, index)),
+                    }
+                } else {
+                    let Some(receiver) = &ground else {
+                        return unsupported(node, "a dependent law at a composite trait argument");
+                    };
+                    let key = k::dict_name(receiver, i);
+                    let Some((dict, _)) = self
+                        .env
+                        .field_witnesses
+                        .get(&key)
+                        .and_then(|path| self.env.witnesses.get(path))
+                    else {
+                        return unsupported(
+                            node,
+                            "a law requiring a dictionary unavailable at the trait argument",
+                        );
+                    };
+                    dict.clone()
+                };
+                inst.push((x.clone(), value));
+            }
+            Ok(())
+        };
+        bind(
+            "Self",
+            Some(a),
+            c::TmTree::Var {
+                x: self.model_var(a),
+            },
+            None,
+        )?;
+        for (p, u) in self.env.trait_bounds[tr].params.iter().zip(args) {
+            let actual = match self.d.ty(*u) {
+                t::Ty::Param(x) => Some(x.as_str()),
+                _ => None,
+            };
+            bind(
+                p,
+                actual,
+                self.image(node, *u)?,
+                super::ground_receiver(self.d, *u),
+            )?;
+        }
+        Ok(super::holes::subst_under(ty, &inst))
+    }
+
+    pub(super) fn law_value(
+        &self,
+        node: t::NodeId,
+        tr: &str,
+        name: &str,
+        r: &t::ImplRef,
+        interface: Option<&str>,
+    ) -> R<c::TmTree> {
+        match r {
+            t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr => {
+                let Some(a) = self.bound_param(*ty) else {
+                    return unsupported(node, "a dependent law outside a type parameter");
+                };
+                let index = self.bound_index(node, a, tr, &by.args)?;
+                Ok(c::TmTree::Var {
+                    x: Self::law_var(a, tr, index, name),
+                })
+            }
+            t::ImplRef::Impl {
+                path, args, impls, ..
+            } => {
+                let Some(f) = self
+                    .env
+                    .impl_members
+                    .get(self.d.path_of(*path))
+                    .and_then(|ms| ms.get(name))
+                else {
+                    return unsupported(node, "an implementation without this law");
+                };
+                let callee = t::Callee {
+                    outputs: vec![],
+                    item: *path,
+                    types: args.clone(),
+                    logical: vec![],
+                    impls: impls.clone(),
+                    agree: vec![],
+                };
+                Ok(t_::apps(
+                    t_::c(f, &[]),
+                    self.generic_args(node, f, &callee, interface)?,
+                ))
+            }
+            _ => unsupported(node, "a law without its declared trait evidence"),
+        }
+    }
+
     /// The function a call of the logical member `m` names
     /// (`core.check.trait`): at a known implementation, the logic fn that
     /// implements it; through a bound `a: I`, that member of the bound's
@@ -4337,6 +4484,17 @@ impl Types<'_> {
             }
         }
         out.extend(self.where_vars(path).into_iter().filter_map(|(_, x)| x));
+        for g in generics {
+            for (j, (tr, _)) in g.bounds.iter().enumerate() {
+                if let Some(laws) = self.env.parameter_laws.get(tr) {
+                    let index = g.bounds[..j].iter().filter(|(p, _)| p == tr).count();
+                    out.extend(
+                        laws.iter()
+                            .map(|(m, _)| Self::law_var(&g.name, tr, index, m)),
+                    );
+                }
+            }
+        }
         out
     }
 
@@ -9073,6 +9231,24 @@ impl Types<'_> {
         }
         self.call_indices(e.node, path, callee, args)?;
         if let Some(m) = self.env.members.get(path)
+            && let Some(laws) = self.env.parameter_laws.get(&m.r#trait)
+            && let Some((_, ty)) = laws.iter().find(|(n, _)| n == &m.name)
+            && let Some(r) = callee.impls.first()
+        {
+            let f = self.law_value(e.node, &m.r#trait, &m.name, r, s.interface.as_deref())?;
+            let ty = match r {
+                t::ImplRef::Bound(by, u) => {
+                    let Some(a) = self.bound_param(*u) else {
+                        return unsupported(e.node, "a law outside a type parameter");
+                    };
+                    Some(self.law_type(e.node, a, &m.r#trait, &by.args, ty)?)
+                }
+                _ => None,
+            };
+            let (args, result) = self.logical_args(e, ty.as_ref(), &[], callee, args, s)?;
+            return Ok(Self::call_at(f, args, result));
+        }
+        if let Some(m) = self.env.members.get(path)
             && s.interface.as_deref() == Some(m.r#trait.as_str())
             && let Some(t::ImplRef::Bound(_, ty)) = callee.impls.first()
             && self.bound_param(*ty) == Some("Self")
@@ -9433,6 +9609,7 @@ impl Types<'_> {
                 _ => self.image(node, *u)?,
             });
         }
+        let mut proofs = vec![];
         let mut impls = callee.impls.iter();
         for (g, u) in generics.iter().zip(&callee.types) {
             let (name, bounds) = (&g.name, &g.bounds);
@@ -9443,6 +9620,11 @@ impl Types<'_> {
                 let Some(r) = impls.next() else {
                     return unsupported(node, "a call of a generic logic fn");
                 };
+                if let Some(laws) = self.env.parameter_laws.get(tr) {
+                    for (m, _) in laws {
+                        proofs.push(self.law_value(node, tr, m, r, interface)?);
+                    }
+                }
                 let runtime_name = runtime.is_some_and(|r| r.contains(name));
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     for n in self.open_assocs(tr, fixed) {
@@ -9578,6 +9760,7 @@ impl Types<'_> {
                 }
             });
         }
+        out.extend(proofs);
         Ok(out)
     }
 
@@ -9730,6 +9913,33 @@ impl Types<'_> {
             }
         }
         out.extend(self.where_binders(node)?);
+        out.extend(self.law_binders(node, params)?);
+        Ok(out)
+    }
+
+    pub(super) fn law_binders(
+        &self,
+        node: t::NodeId,
+        params: &[t::TyParam],
+    ) -> R<Vec<(String, c::TmTree)>> {
+        let mut out = vec![];
+        for q in params {
+            for (j, b) in q.bounds.iter().enumerate() {
+                let tr = self.d.path_of(b.r#trait);
+                if let Some(laws) = self.env.parameter_laws.get(tr) {
+                    let index = q.bounds[..j]
+                        .iter()
+                        .filter(|p| p.r#trait == b.r#trait)
+                        .count();
+                    for (name, ty) in laws {
+                        out.push((
+                            Self::law_var(&q.name, tr, index, name),
+                            self.law_type(node, &q.name, tr, &b.args, ty)?,
+                        ));
+                    }
+                }
+            }
+        }
         Ok(out)
     }
 
