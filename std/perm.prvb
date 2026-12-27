@@ -2,18 +2,12 @@
 //
 use std::marker::Phantom;
 
-pub use foundation::perm::{Fungible, Charter, Asset, Share};
+pub use foundation::perm::{Fungible, Charter, Asset, Share, Abort};
 pub use std::heap::Heap;
 
 // The roots (`perm.root`): the authority to end the process, to use the
-// heap, and to use globals. Each is `Phantom` and sealed: only this module
-// builds one, and `start` builds them once for the entry (RFC 0080 D7).
-#[attr(Lang { item: "root.abort" })]
-#[derive(Phantom)]
-pub struct Abort {
-    _seal: (),
-}
-
+// heap, and to use globals. Each is `Phantom` and sealed. Only `start`
+// supplies them, once for the entry (RFC 0080 D7).
 #[attr(Lang { item: "root.globals" })]
 #[derive(Phantom)]
 pub struct Globals {
@@ -26,12 +20,6 @@ pub struct Globals {
 #[attr(Erase)]
 trusted "Start grants the roots once, to the entry"
 fn start() -> (Abort, Heap, Globals);
-
-impl Fungible for Abort {
-    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
-        _
-    }
-}
 
 impl Fungible for Globals {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {

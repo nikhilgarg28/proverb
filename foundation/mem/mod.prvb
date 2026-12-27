@@ -229,6 +229,25 @@ pub trait IntoBytes {
         take_representation<Self, B>(self) # (size, valid)
     }
 
+    fn try_transmute<B: TryFromBytes>(self) -> (r: Result<B, Self>)
+        needs(size: @(layout_size<Self>() === layout_size<B>()), fits: @(layout_fits<B>()))
+        gives(
+            @(
+                match snap!(r) {
+                    Ok(b) => B::reads(Self::bytes(snap!(self)), b),
+                    Err(e) => e === snap!(self) && !B::valid(Self::bytes(snap!(self))),
+                }
+            ),
+        )
+    {
+        let ok = check_input<Self, B>(&self) # (fits);
+        if ok {
+            Ok(self.transmute<B>())
+        } else {
+            Err(self)
+        }
+    }
+
     #[attr(Lang { item: "bytes.view" })]
     fn view<B: ?Discard + TryFromBytes>(&self) -> (b: &B)
         needs(
@@ -2057,8 +2076,11 @@ impl<T: TryFromBytes> TryFromBytes for [T] {
         fits<[T]>(len(b)) && len(snapshots(x)) === len(b) / layout_size<T>()
             && (
                 forall |j: Nat|
-                    j < len(snapshots(x))
-                        ==> T::reads(part(b, j * layout_size<T>(), layout_size<T>()), x[j])
+                    forall |h: @(j < length(snapshots(x)))|
+                        T::reads(
+                            part(b, j * layout_size<T>(), layout_size<T>()),
+                            read_at(snapshots(x), j, h),
+                        )
             )
     }
 
@@ -3190,6 +3212,552 @@ impl UniqueRead for u32 {
     }
 }
 
+#[attr(Lang { item: "bytes.same_u16" })]
+logic fn same_u16(x: Snap<u16>, y: Snap<u16>, _h: @(x.as_nat() === y.as_nat())) -> @(x === y) {
+    ..
+}
+
+logic fn read_u16_code(
+    b: List<Snap<u8>>,
+    x: Snap<u16>,
+    r: @(<u16 as TryFromBytes>::reads(b, x)),
+) -> @(x.as_nat() === code16(b)) {
+    let _read = prove!(<u16 as TryFromBytes>::reads(b, x) ==> b === <u16 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<u16 as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code16(xs));
+    let _code = code_of_u16(x);
+    logical::trans(_code, _bytes)
+}
+
+impl UniqueRead for u16 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<u16>,
+        y: Snap<u16>,
+        p: @(<u16 as TryFromBytes>::reads(b, x)),
+        q: @(<u16 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<u16>()),
+    ) -> @(x === y) {
+        same_u16(x, y, logical::trans(read_u16_code(b, x, p), logical::sym(read_u16_code(b, y, q))))
+    }
+}
+
+#[attr(Lang { item: "bytes.same_u64" })]
+logic fn same_u64(x: Snap<u64>, y: Snap<u64>, _h: @(x.as_nat() === y.as_nat())) -> @(x === y) {
+    ..
+}
+
+logic fn read_u64_code(
+    b: List<Snap<u8>>,
+    x: Snap<u64>,
+    r: @(<u64 as TryFromBytes>::reads(b, x)),
+) -> @(x.as_nat() === code64(b)) {
+    let _read = prove!(<u64 as TryFromBytes>::reads(b, x) ==> b === <u64 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<u64 as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code64(xs));
+    let _code = code_of_u64(x);
+    logical::trans(_code, _bytes)
+}
+
+impl UniqueRead for u64 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<u64>,
+        y: Snap<u64>,
+        p: @(<u64 as TryFromBytes>::reads(b, x)),
+        q: @(<u64 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<u64>()),
+    ) -> @(x === y) {
+        same_u64(x, y, logical::trans(read_u64_code(b, x, p), logical::sym(read_u64_code(b, y, q))))
+    }
+}
+
+#[attr(Lang { item: "bytes.same_u128" })]
+logic fn same_u128(x: Snap<u128>, y: Snap<u128>, _h: @(x.as_nat() === y.as_nat())) -> @(x === y) {
+    ..
+}
+
+logic fn read_u128_code(
+    b: List<Snap<u8>>,
+    x: Snap<u128>,
+    r: @(<u128 as TryFromBytes>::reads(b, x)),
+) -> @(x.as_nat() === code128(b)) {
+    let _read = prove!(<u128 as TryFromBytes>::reads(b, x) ==> b === <u128 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<u128 as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code128(xs));
+    let _code = code_of_u128(x);
+    logical::trans(_code, _bytes)
+}
+
+impl UniqueRead for u128 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<u128>,
+        y: Snap<u128>,
+        p: @(<u128 as TryFromBytes>::reads(b, x)),
+        q: @(<u128 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<u128>()),
+    ) -> @(x === y) {
+        same_u128(
+            x,
+            y,
+            logical::trans(read_u128_code(b, x, p), logical::sym(read_u128_code(b, y, q))),
+        )
+    }
+}
+
+#[attr(Lang { item: "bytes.same_i8" })]
+logic fn same_i8(x: Snap<i8>, y: Snap<i8>, _h: @(x.as_int() === y.as_int())) -> @(x === y) {
+    ..
+}
+
+logic fn read_i8_code(b: List<Snap<u8>>, x: Snap<i8>, r: @(<i8 as TryFromBytes>::reads(b, x))) -> @(
+    x.as_int() === signed_bits(128, code8(b))
+) {
+    let _read = prove!(<i8 as TryFromBytes>::reads(b, x) ==> b === <i8 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<i8 as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code8(xs));
+    let _bounds = signed_bytes(128, x.as_int(), _, _, _);
+    let v: Nat = logical::integer_bits(256, x.as_int());
+    let _n = decode8(v, _);
+    let _code = prove!(v === code8(<i8 as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<i8 as IntoBytes>::bytes)).check();
+    let _value: @(signed_bits(128, v) === x.as_int()) = _;
+    logical::trans(
+        logical::sym(_value),
+        logical::congr(logical::trans(_code, _bytes), |u: Nat| signed_bits(128, u)),
+    )
+}
+
+impl UniqueRead for i8 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<i8>,
+        y: Snap<i8>,
+        p: @(<i8 as TryFromBytes>::reads(b, x)),
+        q: @(<i8 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<i8>()),
+    ) -> @(x === y) {
+        same_i8(x, y, logical::trans(read_i8_code(b, x, p), logical::sym(read_i8_code(b, y, q))))
+    }
+}
+
+#[attr(Lang { item: "bytes.same_i16" })]
+logic fn same_i16(x: Snap<i16>, y: Snap<i16>, _h: @(x.as_int() === y.as_int())) -> @(x === y) {
+    ..
+}
+
+logic fn read_i16_code(
+    b: List<Snap<u8>>,
+    x: Snap<i16>,
+    r: @(<i16 as TryFromBytes>::reads(b, x)),
+) -> @(x.as_int() === signed_bits(32768, code16(b))) {
+    let _read = prove!(<i16 as TryFromBytes>::reads(b, x) ==> b === <i16 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<i16 as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code16(xs));
+    let _bounds = signed_bytes(32768, x.as_int(), _, _, _);
+    let v: Nat = logical::integer_bits(65536, x.as_int());
+    let _n = decode16(v, _);
+    let _code = prove!(v === code16(<i16 as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<i16 as IntoBytes>::bytes)).check();
+    let _value: @(signed_bits(32768, v) === x.as_int()) = _;
+    logical::trans(
+        logical::sym(_value),
+        logical::congr(logical::trans(_code, _bytes), |u: Nat| signed_bits(32768, u)),
+    )
+}
+
+impl UniqueRead for i16 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<i16>,
+        y: Snap<i16>,
+        p: @(<i16 as TryFromBytes>::reads(b, x)),
+        q: @(<i16 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<i16>()),
+    ) -> @(x === y) {
+        same_i16(x, y, logical::trans(read_i16_code(b, x, p), logical::sym(read_i16_code(b, y, q))))
+    }
+}
+
+#[attr(Lang { item: "bytes.same_i32" })]
+logic fn same_i32(x: Snap<i32>, y: Snap<i32>, _h: @(x.as_int() === y.as_int())) -> @(x === y) {
+    ..
+}
+
+logic fn read_i32_code(
+    b: List<Snap<u8>>,
+    x: Snap<i32>,
+    r: @(<i32 as TryFromBytes>::reads(b, x)),
+) -> @(x.as_int() === signed_bits(2147483648, code32(b))) {
+    let _read = prove!(<i32 as TryFromBytes>::reads(b, x) ==> b === <i32 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<i32 as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code32(xs));
+    let _bounds = signed_bytes(2147483648, x.as_int(), _, _, _);
+    let v: Nat = logical::integer_bits(4294967296, x.as_int());
+    let _n = decode32(v, _);
+    let _code = prove!(v === code32(<i32 as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<i32 as IntoBytes>::bytes)).check();
+    let _value: @(signed_bits(2147483648, v) === x.as_int()) = _;
+    logical::trans(
+        logical::sym(_value),
+        logical::congr(logical::trans(_code, _bytes), |u: Nat| signed_bits(2147483648, u)),
+    )
+}
+
+impl UniqueRead for i32 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<i32>,
+        y: Snap<i32>,
+        p: @(<i32 as TryFromBytes>::reads(b, x)),
+        q: @(<i32 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<i32>()),
+    ) -> @(x === y) {
+        same_i32(x, y, logical::trans(read_i32_code(b, x, p), logical::sym(read_i32_code(b, y, q))))
+    }
+}
+
+#[attr(Lang { item: "bytes.same_i64" })]
+logic fn same_i64(x: Snap<i64>, y: Snap<i64>, _h: @(x.as_int() === y.as_int())) -> @(x === y) {
+    ..
+}
+
+logic fn read_i64_code(
+    b: List<Snap<u8>>,
+    x: Snap<i64>,
+    r: @(<i64 as TryFromBytes>::reads(b, x)),
+) -> @(x.as_int() === signed_bits(9223372036854775808, code64(b))) {
+    let _read = prove!(<i64 as TryFromBytes>::reads(b, x) ==> b === <i64 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<i64 as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code64(xs));
+    let _bounds = signed_bytes(9223372036854775808, x.as_int(), _, _, _);
+    let v: Nat = logical::integer_bits(18446744073709551616, x.as_int());
+    let _n = decode64(v, _);
+    let _code = prove!(v === code64(<i64 as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<i64 as IntoBytes>::bytes)).check();
+    let _value: @(signed_bits(9223372036854775808, v) === x.as_int()) = _;
+    logical::trans(
+        logical::sym(_value),
+        logical::congr(logical::trans(_code, _bytes), |u: Nat| signed_bits(9223372036854775808, u)),
+    )
+}
+
+impl UniqueRead for i64 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<i64>,
+        y: Snap<i64>,
+        p: @(<i64 as TryFromBytes>::reads(b, x)),
+        q: @(<i64 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<i64>()),
+    ) -> @(x === y) {
+        same_i64(x, y, logical::trans(read_i64_code(b, x, p), logical::sym(read_i64_code(b, y, q))))
+    }
+}
+
+#[attr(Lang { item: "bytes.same_i128" })]
+logic fn same_i128(x: Snap<i128>, y: Snap<i128>, _h: @(x.as_int() === y.as_int())) -> @(x === y) {
+    ..
+}
+
+logic fn read_i128_code(
+    b: List<Snap<u8>>,
+    x: Snap<i128>,
+    r: @(<i128 as TryFromBytes>::reads(b, x)),
+) -> @(x.as_int() === signed_bits(170141183460469231731687303715884105728, code128(b))) {
+    let _read = prove!(<i128 as TryFromBytes>::reads(b, x) ==> b === <i128 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<i128 as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code128(xs));
+    let _bounds = signed_bytes(170141183460469231731687303715884105728, x.as_int(), _, _, _);
+    let v: Nat = logical::integer_bits(340282366920938463463374607431768211456, x.as_int());
+    let _n = decode128(v, _);
+    let _code = prove!(v === code128(<i128 as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<i128 as IntoBytes>::bytes)).check();
+    let _value: @(signed_bits(170141183460469231731687303715884105728, v) === x.as_int()) = _;
+    logical::trans(
+        logical::sym(_value),
+        logical::congr(
+            logical::trans(_code, _bytes),
+            |u: Nat| signed_bits(170141183460469231731687303715884105728, u),
+        ),
+    )
+}
+
+impl UniqueRead for i128 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<i128>,
+        y: Snap<i128>,
+        p: @(<i128 as TryFromBytes>::reads(b, x)),
+        q: @(<i128 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<i128>()),
+    ) -> @(x === y) {
+        same_i128(
+            x,
+            y,
+            logical::trans(read_i128_code(b, x, p), logical::sym(read_i128_code(b, y, q))),
+        )
+    }
+}
+
+#[attr(Lang { item: "bytes.same_f32" })]
+logic fn same_f32(
+    x: Snap<f32>,
+    y: Snap<f32>,
+    _h: @(x.to_bits().as_nat() === y.to_bits().as_nat()),
+) -> @(x === y) {
+    ..
+}
+
+logic fn read_f32_code(
+    b: List<Snap<u8>>,
+    x: Snap<f32>,
+    r: @(<f32 as TryFromBytes>::reads(b, x)),
+) -> @(x.to_bits().as_nat() === code32(b)) {
+    let _read = prove!(<f32 as TryFromBytes>::reads(b, x) ==> b === <f32 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<f32 as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code32(xs));
+    let _number = decode32(x.to_bits().as_nat(), _);
+    let _code = prove!(x.to_bits().as_nat() === code32(<f32 as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<f32 as IntoBytes>::bytes)).check();
+    logical::trans(_code, _bytes)
+}
+
+impl UniqueRead for f32 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<f32>,
+        y: Snap<f32>,
+        p: @(<f32 as TryFromBytes>::reads(b, x)),
+        q: @(<f32 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<f32>()),
+    ) -> @(x === y) {
+        same_f32(x, y, logical::trans(read_f32_code(b, x, p), logical::sym(read_f32_code(b, y, q))))
+    }
+}
+
+#[attr(Lang { item: "bytes.same_f64" })]
+logic fn same_f64(
+    x: Snap<f64>,
+    y: Snap<f64>,
+    _h: @(x.to_bits().as_nat() === y.to_bits().as_nat()),
+) -> @(x === y) {
+    ..
+}
+
+logic fn read_f64_code(
+    b: List<Snap<u8>>,
+    x: Snap<f64>,
+    r: @(<f64 as TryFromBytes>::reads(b, x)),
+) -> @(x.to_bits().as_nat() === code64(b)) {
+    let _read = prove!(<f64 as TryFromBytes>::reads(b, x) ==> b === <f64 as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<f64 as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code64(xs));
+    let _number = decode64(x.to_bits().as_nat(), _);
+    let _code = prove!(x.to_bits().as_nat() === code64(<f64 as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<f64 as IntoBytes>::bytes)).check();
+    logical::trans(_code, _bytes)
+}
+
+impl UniqueRead for f64 {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<f64>,
+        y: Snap<f64>,
+        p: @(<f64 as TryFromBytes>::reads(b, x)),
+        q: @(<f64 as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<f64>()),
+    ) -> @(x === y) {
+        same_f64(x, y, logical::trans(read_f64_code(b, x, p), logical::sym(read_f64_code(b, y, q))))
+    }
+}
+
+// The second projection of a character snapshot.
+#[attr(Lang { item: "bytes.scalar_range" })]
+logic fn scalar_range(x: Snap<char>) -> @(
+    scalar(x) <= 0x10FFFF && (scalar(x) <= 0xD7FF || 0xE000 <= scalar(x))
+) {
+    ..
+}
+
+#[attr(Lang { item: "bytes.same_char" })]
+logic fn same_char(x: Snap<char>, y: Snap<char>, _h: @(scalar(x) === scalar(y))) -> @(x === y) {
+    ..
+}
+
+logic fn read_char_code(
+    b: List<Snap<u8>>,
+    x: Snap<char>,
+    r: @(<char as TryFromBytes>::reads(b, x)),
+) -> @(scalar(x) === code32(b)) {
+    let _read = prove!(<char as TryFromBytes>::reads(b, x) ==> b === <char as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<char as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code32(xs));
+    let _range = scalar_range(x);
+    let _number = decode32(scalar(x), _);
+    let _code = prove!(scalar(x) === code32(<char as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<char as IntoBytes>::bytes)).check();
+    logical::trans(_code, _bytes)
+}
+
+impl UniqueRead for char {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<char>,
+        y: Snap<char>,
+        p: @(<char as TryFromBytes>::reads(b, x)),
+        q: @(<char as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<char>()),
+    ) -> @(x === y) {
+        same_char(
+            x,
+            y,
+            logical::trans(read_char_code(b, x, p), logical::sym(read_char_code(b, y, q))),
+        )
+    }
+}
+
+// Both word sizes use the decoder for their native width.
+logic fn decode_word(v: Nat, _bound: @(v <= USIZE_MAX)) -> @(
+    v === code_word(digits(v, layout_size<usize>()))
+) {
+    if decide!(layout_size<usize>() === 4) {
+        let _decoded = decode32(v, _);
+        prove!(_) by |g: Goal| g.open(names!(code_word)).check()
+    } else {
+        let _decoded = decode64(v, _);
+        prove!(_) by |g: Goal| g.open(names!(code_word)).check()
+    }
+}
+
+#[attr(Lang { item: "bytes.same_usize" })]
+logic fn same_usize(x: Snap<usize>, y: Snap<usize>, _h: @(x.as_nat() === y.as_nat())) -> @(
+    x === y
+) {
+    ..
+}
+
+logic fn read_usize_code(
+    b: List<Snap<u8>>,
+    x: Snap<usize>,
+    r: @(<usize as TryFromBytes>::reads(b, x)),
+) -> @(x.as_nat() === code_word(b)) {
+    let _read = prove!(
+        <usize as TryFromBytes>::reads(b, x) ==> b === <usize as IntoBytes>::bytes(x)
+    )
+        by |g: Goal| g.open(names!(<usize as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code_word(xs));
+    let _number = decode_word(x.as_nat(), _);
+    let _code = prove!(x.as_nat() === code_word(<usize as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<usize as IntoBytes>::bytes)).check();
+    logical::trans(_code, _bytes)
+}
+
+impl UniqueRead for usize {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<usize>,
+        y: Snap<usize>,
+        p: @(<usize as TryFromBytes>::reads(b, x)),
+        q: @(<usize as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<usize>()),
+    ) -> @(x === y) {
+        same_usize(
+            x,
+            y,
+            logical::trans(read_usize_code(b, x, p), logical::sym(read_usize_code(b, y, q))),
+        )
+    }
+}
+
+#[attr(Lang { item: "bytes.same_isize" })]
+logic fn same_isize(x: Snap<isize>, y: Snap<isize>, _h: @(x.as_int() === y.as_int())) -> @(
+    x === y
+) {
+    ..
+}
+
+logic fn read_isize_code(
+    b: List<Snap<u8>>,
+    x: Snap<isize>,
+    r: @(<isize as TryFromBytes>::reads(b, x)),
+) -> @(x.as_int() === signed_bits((USIZE_MAX / 2 + 1), code_word(b))) {
+    let _read = prove!(
+        <isize as TryFromBytes>::reads(b, x) ==> b === <isize as IntoBytes>::bytes(x)
+    )
+        by |g: Goal| g.open(names!(<isize as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(logical::sym(_read(r)), |xs: List<Snap<u8>>| code_word(xs));
+    let h: Nat = USIZE_MAX / 2 + 1;
+    let _bounds = signed_bytes(h, x.as_int(), _, _, _);
+    let v: Nat = logical::integer_bits(h + h, x.as_int());
+    let _limit = prove!(h + h === USIZE_MAX + 1);
+    let _below = prove!(v < h + h);
+    let _n = decode_word(v, _);
+    let _code = prove!(v === code_word(<isize as IntoBytes>::bytes(x)))
+        by |g: Goal| g.open(names!(<isize as IntoBytes>::bytes)).check();
+    let _value: @(signed_bits((USIZE_MAX / 2 + 1), v) === x.as_int()) = _;
+    logical::trans(
+        logical::sym(_value),
+        logical::congr(logical::trans(_code, _bytes), |u: Nat| signed_bits((USIZE_MAX / 2 + 1), u)),
+    )
+}
+
+impl UniqueRead for isize {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<isize>,
+        y: Snap<isize>,
+        p: @(<isize as TryFromBytes>::reads(b, x)),
+        q: @(<isize as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<isize>()),
+    ) -> @(x === y) {
+        same_isize(
+            x,
+            y,
+            logical::trans(read_isize_code(b, x, p), logical::sym(read_isize_code(b, y, q))),
+        )
+    }
+}
+
+logic fn read_bool_code(
+    b: List<Snap<u8>>,
+    x: Snap<bool>,
+    r: @(<bool as TryFromBytes>::reads(b, x)),
+) -> @(x === true <==> digit(b, 0) === 1) {
+    let read = prove!(<bool as TryFromBytes>::reads(b, x) ==> b === <bool as IntoBytes>::bytes(x))
+        by |g: Goal| g.open(names!(<bool as TryFromBytes>::reads)).check();
+    let _bytes = logical::congr(read(r), |xs: List<Snap<u8>>| digit(xs, 0));
+    if decide!(x === true) {
+        let _yes = prove!(digit(<bool as IntoBytes>::bytes(x), 0) === 1)
+            by |g: Goal| g.open(names!(<bool as IntoBytes>::bytes, digit)).check();
+        _
+    } else {
+        let _no = prove!(digit(<bool as IntoBytes>::bytes(x), 0) === 0)
+            by |g: Goal| g.open(names!(<bool as IntoBytes>::bytes, digit)).check();
+        _
+    }
+}
+
+impl UniqueRead for bool {
+    logic fn one(
+        b: List<Snap<u8>>,
+        x: Snap<bool>,
+        y: Snap<bool>,
+        p: @(<bool as TryFromBytes>::reads(b, x)),
+        q: @(<bool as TryFromBytes>::reads(b, y)),
+        _f: @(layout_fits<bool>()),
+    ) -> @(x === y) {
+        let _x = read_bool_code(b, x, p);
+        let _y = read_bool_code(b, y, q);
+        if decide!(x === true) {
+            _
+        } else {
+            _
+        }
+    }
+}
+
 impl<T: UniqueRead, const N: usize> UniqueRead for [T; N] {
     logic fn one(
         b: List<Snap<u8>>,
@@ -4149,4 +4717,69 @@ impl<T: Zeroable, const N: usize> Zeroable for [T; N] {
 
 pub logic fn zeros(n: Nat) -> List<Snap<u8>> {
     logical::repeat(n, snap!(0u8))
+}
+
+// A view as a byte slice has the same bytes, in address order.
+logic fn read_octets(
+    b: List<Snap<u8>>,
+    x: Snap<[u8]>,
+    r: @(<[u8] as TryFromBytes>::reads(b, x)),
+) -> @(<[u8] as IntoBytes>::bytes(x) === b) {
+    let openx = prove!(
+        <[u8] as TryFromBytes>::reads(b, x) ==> unfold!(<[u8] as TryFromBytes>::reads(b, x))
+    )
+        by |g: Goal| g.open(names!(<[u8] as TryFromBytes>::reads)).check();
+    let ax = openx(r);
+    let one: @(
+        forall |j: Nat|
+            forall |h: @(j < length(snapshots(x)))|
+                u8::reads(
+                    part(b, j * layout_size<u8>(), layout_size<u8>()),
+                    read_at(snapshots(x), j, h),
+                )
+    ) = _;
+    let xs = snapshots(x);
+    let n: @(len(xs) === len(b) / layout_size<u8>()) = _;
+    let lx = length_is_len(xs);
+    let lb = length_is_len(b);
+    let at: @(
+        forall |i: Nat|
+            forall |a: @(i < length(xs))|
+                forall |c: @(i < length(b))| read_at(xs, i, a) === read_at(b, i, c)
+    ) =
+        |i: Nat, a, c| {
+
+            let t = part(b, i * layout_size<u8>(), layout_size<u8>());
+            let _r = one(i, a);
+            let _part = sequence_part<u8>(b, i)(c);
+            let _q: @(t === u8::bytes(read_at(b, i, c))) =
+                subst(
+                    sequence_of_bytes(b),
+                    |zs: List<Snap<u8>>| part(zs, i * layout_size<u8>(), layout_size<u8>())
+                        === u8::bytes(read_at(b, i, c)),
+                    _part,
+                );
+            let other = prove!(u8::reads(t, read_at(b, i, c)))
+                by |g: Goal| g.open(names!(u8::reads)).check();
+            reads_one<u8>(t, read_at(xs, i, a), read_at(b, i, c), _r, other, _)
+        };
+    let eq = same_list(xs)(b, _, at);
+    logical::trans(byte_slice(x), eq)
+}
+
+// Check the exact byte sequence a subsequent consuming conversion will
+// read. The loan ends here, before either branch moves the source.
+fn check_input<A: ?Discard + IntoBytes, B: TryFromBytes>(a: &A) -> (ok: bool)
+    needs(fits: @(layout_fits<B>()))
+    gives(@(ok <==> B::valid(A::bytes(snap!(a)))))
+{
+    let bytes = &a.view<[u8]>();
+    let x = snap!(bytes);
+    let b = A::bytes(snap!(a));
+    let same = read_octets(b, x, _);
+    let result = B::check(&bytes);
+    let tested: @(layout_fits<B>() ==> (result <==> B::valid(<[u8] as IntoBytes>::bytes(x)))) = _;
+    let checked: @(result <==> B::valid(b)) =
+        subst(same, |zs: List<Snap<u8>>| result <==> B::valid(zs), tested(fits));
+    result
 }

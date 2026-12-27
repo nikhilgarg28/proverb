@@ -1042,3 +1042,16 @@ fn homogeneous_writers_account_for_the_whole_record() {
          }",
     );
 }
+
+#[test]
+fn checked_conversions_return_the_untouched_source_on_failure() {
+    let source = include_str!("../../../../litmus/transmute/try-enum.accept.prvb");
+    let read = source.split_once("fn main()").unwrap().0;
+    runs::runs(&format!(
+        "{read}
+        fn main() -> u32 {{
+            if read([0, 2]) == 0 && read([1, 1]) == 11 &&
+               read([1, 2]) == 101 && read([7, 1]) == 102 {{ 42 }} else {{ 1 }}
+        }}"
+    ));
+}

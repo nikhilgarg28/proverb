@@ -1080,3 +1080,18 @@ Planned at the owner's request, after RFC 0111 was accepted.
 - On 2e3297a2, the compile-time gate measured +19.44% for the package and
   +9.37% for types. Local profiles show the extra generated declarations
   in both stages, including the cost of parsing their token streams.
+
+### Returning the source after a failed check
+
+- The ordinary body of `IntoBytes::try_transmute` checks the borrowed byte
+  slice, proves that it contains the receiver's bytes, ends the loan, and
+  either consumes the source or returns it. The proof of uniqueness now
+  covers the remaining fixed-width scalar types and target words.
+- As for Option, std re-exports Result from Foundation. Its inherent
+  method `or_abort` uses the same sealed Abort permission and primitive,
+  now re-exported too. The entry still receives the roots from std.
+- The bool, tagged enum and vec push examples check. Different sizes
+  still fail with P0312. The enum test runs on all three native backends
+  in both profiles. It ignores the unused payload, rejects a bad
+  boolean and an unknown tag, and verifies both bytes on each failure.
+  The empty replacement std also passed the library check.
