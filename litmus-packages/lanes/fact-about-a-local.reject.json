@@ -1,0 +1,20 @@
+{
+  "question": "May a step give a fact about a local that nobody outside can see?",
+  "spec": [
+    "pack.value"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn digits(xs: &[u8; 32]) {\n    let _h = pack for k in 0..32 across lanes {\n        let d = xs[k] % 16;\n        let h: @(d < 16) = _;\n        h\n    };\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`d` has no meaning after the loop"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

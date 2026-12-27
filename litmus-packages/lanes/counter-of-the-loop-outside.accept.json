@@ -1,0 +1,17 @@
+{
+  "question": "May a fact in the body name a `mut` local from outside?",
+  "spec": [
+    "lanes.body",
+    "pack.value"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn low_digits(xs: &[u8]) {\n    let mut i = 0usize;\n    while i + 32 <= xs.len() {\n        let (_low, _h) = pack for k in 0..32 across lanes {\n            let d: (r: u8, @(r === xs[i + k] % 16)) = (xs[i + k] % 16, _);\n            d\n        };\n        i = i + 32;\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

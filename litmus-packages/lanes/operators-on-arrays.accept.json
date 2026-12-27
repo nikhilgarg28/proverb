@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::lanes::sum;\nfn dot(a: &[u32; 8], b: &[u32; 8]) -> u32\n    needs(@(forall |k: Nat| k < 8 ==> a[k] < 1000), @(forall |k: Nat| k < 8 ==> b[k] < 1000))\n{\n    sum(&(a * b))\n}\n"
+    "app/src/lib.prvb": "use std::lanes::sum;\nfn total(a: &[u32; 8], b: &[u32; 8]) -> u32\n    needs(@(forall |k: Nat| k < 8 ==> a[k] + b[k] <= u32::MAX))\n{\n    sum(&(a + b))\n}\n"
   }
 }

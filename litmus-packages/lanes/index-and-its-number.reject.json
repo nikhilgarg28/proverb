@@ -1,0 +1,20 @@
+{
+  "question": "Is the sum of `k` and a number from a table an own element?",
+  "spec": [
+    "across.own"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn put(a: &mut [u32; 8], idx: &[usize; 4]) needs(@(forall |k: Nat| k < 4 ==> idx[k] < 4)) {\n    for k in 0..4 across lanes { a[idx[k] + k] = 1; }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "two steps could write the same element"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

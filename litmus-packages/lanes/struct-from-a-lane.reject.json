@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "struct Point { x: u32, y: u32 }\nfn points(a: &[u32; 8]) -> [Point; 8] {\n    pack for k in 0..8 across lanes { Point { x: a[k], y: a[k] } }\n}\n"
+    "app/src/lib.prvb": "#[derive(Copy)]\nstruct Point { x: u32, y: u32 }\nfn points(a: &[u32; 8]) -> [Point; 8] {\n    pack for k in 0..8 across lanes { Point { x: a[k], y: a[k] } }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

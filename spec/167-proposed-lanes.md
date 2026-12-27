@@ -38,19 +38,20 @@ for k in 0..text.len() across lanes { text[k] = upper(text[k]); }
 ```
 
 r[ops.for.array]
-`for x in a { .. }`, where `a` has a type `[T; N]` and `T` is `Copy`, runs the body once for each element, in order.
-`a` is evaluated once, and `x` is a copy of the element. It means `for k in 0..N { let x = a[k]; .. }` with a name `k`
-that the body cannot use. An array whose elements are not `Copy` still needs a call, as in `ops.for.consume`.
+`for x in a { .. }`, where `a` has a type `[T; N]` and `T` is `Copy`, runs the body once for each element, in order. `a`
+is evaluated once, before the first step, and `x` is a copy of the element that this value has. So it means
+`let hidden = a; for k in 0..N { let x = hidden[k]; .. }` with names `hidden` and `k` that the body cannot use. An array
+whose elements are not `Copy` still needs a call, as in `ops.for.consume`.
 
 r[pack.steps]
 The head of a loop with `pack` or `across` is a range `a..b` of type `usize`, written in the head itself, or an array
-as in `ops.for.array`. The pattern is a plain name. In the body `a <= k && k < b` is known of a range's variable `k`,
-which the body cannot assign.
+as in `ops.for.array`. The pattern is a plain name or `_`. In the body `a <= k && k < b` is known of a range's variable
+`k`. The body cannot assign the loop's variable.
 
 A packed loop that collects values has a number of steps that is an array length: `b` as
 [types.arg.const](138-proposed-constants.md) allows, where `a` is the literal 0, and `b - a` where both are constant
-expressions that name no generic parameter. It is an error if `a` is larger. Any other loop here may compute `a` and
-`b` as it runs. It evaluates each once, `a` first, and has no step unless `a < b`.
+expressions that name no generic parameter. There it is an error if `a` is larger. Any other loop here may compute `a`
+and `b` as it runs. It evaluates each once, `a` first. It has `b - a` steps, or none where `a` is not less than `b`.
 
 r[pack.value]
 The body of a packed loop gives a value at the end of each step. The type of that value decides what the loop gives:
@@ -58,29 +59,37 @@ The body of a packed loop gives a value at the end of each step. The type of tha
 | The body gives | The loop gives |
 |---|---|
 | `T`, not a tuple | `[T; N]`, in the order of the steps |
-| a proof `@(P)` | `@(forall \|j: Nat\| j < N ==> P)`, with step `j` for the loop's variable |
-| a tuple | a tuple of the same length, where each part is made by the two lines above |
+| a proof `@(P)` | `@(forall \|j: Nat\| j < N ==> P)`, where `P` speaks of step `j` |
+| a tuple | a tuple with as many parts, each made from its part by this table |
 
-For step `j`, `k` stands for `a + j` in a range `a..b`, and `x` for element `j` of the array. In a tuple
-`(r: T, @(P))`, `P` speaks of element `j` of the array in place of `r`. A type parameter is no tuple, whatever type it
-stands for. A body that gives `()` is an error that proposes to leave out `pack`.
+A type parameter is no tuple, whatever type it stands for. A body that gives `()` is an error that proposes to leave out
+`pack`. A step's value gets its type as any expression does. So the statement of a proof comes from the result of a
+function, or from a `let` with a type.
 
-`P` names nothing that the loop changes, but for the elements that `across.own` gives to a step: there it speaks of
-what the step leaves behind. A step's value gets its type as any expression does. So the statement of a proof comes
-from the result of a function, or from a `let` with a type.
+`P` may name only what means something after the loop:
 
-Nothing else that a step finds out is known after the loop, also not the value of a simple body.
+- the loop's variable. For step `j` a range's `k` stands for `a + j`, and an array's `x` for its element `j`;
+- a part of the tuple that stands before the proof, as in `(r: T, @(P))`. It stands for element `j` of that array;
+- what the body finds outside and the loop doesn't change, such as `let before = model!(xs);` from before the loop;
+- the step's own element `p[e]` (`across.own`). It stands for what `p` holds there after the loop, so the fact must
+  hold when the step ends;
+- a local of the body that never changes, if the step gives it as a part, or ends with it in an own element after
+  `p[e] = u`. It stands for that element.
+
+Any other name in `P`, such as another local or a total, is an error that proposes a `let` with a statement about the
+element. Nothing else that a step finds out is known after the loop, also not the value of a simple body.
 
 ```
 let (low, h) = pack for k in 0..32 across lanes { digit(xs[k]) };
 // `digit` gives (r: u8, @(r < 16)), so h: @(forall |j: Nat| j < 32 ==> low[j] < 16)
+let h3 = h(3, _);                                             // low[3] < 16
 ```
 
 r[pack.body]
 Without `across`, a packed loop runs its steps in order, and its body is any code that the body of a `for` may be:
-it may loop, call, allocate and change variables outside. Nothing leaves a step before its end but an abort: a
-`break` or `continue` of this loop, a `return` and a `?` are errors. The array exists once the loop has ended. No
-step can name it.
+it may loop, call, allocate and change variables outside. A step may abort. It cannot leave the loop in another way: a
+`break` or `continue` of this loop, and a `return` or `?` that would leave the loop, are errors. The array exists once
+the loop has ended. No step can name it.
 
 `T` is any type that an array can have as its element.
 
@@ -103,14 +112,20 @@ So no step can tell whether another has run. The loop means the plain loop witho
 which order the steps ran, or that some ran at the same time.
 
 r[across.own]
-A step may read and assign `p[e]`, where
+In a loop over a range, a step may read and assign `p[e]`, where
 
-- `p` is an array or a slice outside the body that the code there could assign, and names no local of the body;
-- `e` is `k`, the variable of a range, or a sum of `k` and numbers. Beside `k` it names no local of the body.
+- `p` is an array or a slice outside the body that the code there could assign, or a part of one, and names nothing
+  that the body declares. Its elements have a lane type (`lanes.type`);
+- `e` is `k`, or a sum of `k` and numbers that are even (`lanes.read`).
 
-This is the step's *own element* of `p`. The body then reaches `p` only by this same `e`, or as `p.len()`, and no
-other place that may overlap `p`. No two steps have the same own element. Reading it after an assignment gives the
-new value. After the loop, the length of `p` and its other elements are as before.
+This is the step's *own element* of `p`. The body then reaches `p` only by this same `e`, or as `p.len()`, its length
+before the loop. A place that may overlap `p` is out of reach, by the rules for two borrows that are held at the same
+time: a proof of `i !== j` keeps `m[i]` and `m[j]` apart. No two steps have the same own element.
+
+`e` is in bounds in every step, whatever the tests in the body say. The error for a proof that needs an even test
+proposes to put the `if` around the loop. Reading `p[e]` after an assignment gives the new value. After the loop, the
+length of `p` and its other elements are as before. If a type or a proof outside depends on what `p` holds, the
+assignment is an error as it is in other code.
 
 ```
 for k in 0..32 across lanes { a[i + k] = a[i + k].wrapping_add(b[k]); }      // accept
@@ -125,11 +140,12 @@ mention of a total `t` in the body is in an assignment of one of these forms, al
 doesn't name `t`:
 
 - `t = t.wrapping_add(e)`, `t = t.wrapping_mul(e)`, `t = t.min(e)`, `t = t.max(e)`;
-- `t = t & e`, `t = t | e`, `t = t ^ e`.
+- `t = t & e`, `t = t | e`, `t = t ^ e`, or with `t` on the right, or as `t &= e`, `t |= e`, `t ^= e`.
 
-An assignment may stand under an `if`. In each of these operations the order of the steps does not change the
-result, so `t` has the value that the plain loop gives it. For any other operation, and for floats, the error says
-that the order would show. Nothing is known of `t` after the loop but its type.
+An assignment may stand under an `if`. In each of these operations the order of the steps does not change the result,
+so `t` has the value that the plain loop gives it. Any other assignment to a variable outside is an error that lists
+these forms. For `t + e` it proposes `wrapping_add`, for `t || e` it proposes `|`, and for `saturating_add` and for
+floats it says that the order of the steps would show. Nothing is known of `t` after the loop but its type.
 
 ## The body of a lane
 
@@ -144,57 +160,68 @@ forms:
 - `if`, and `match` on a number or a `bool`;
 - tuples and *plain structs*: `Copy` structs whose fields that exist at run time have lane types, or are plain structs
   or tuples of them;
-- `for r in c..d { .. }`, without `break` and `continue`, where `c` and `d` are the same in every lane;
+- `for r in c..d { .. }`, without `break` and `continue`, where `c` and `d` are even (`lanes.read`), and `for c in cs`
+  over an array that is even;
 - `xs.len()` of a slice or an array;
 - calls of `#[lane]` functions (`lanes.mark`);
 - logical code, proofs, and calls of erased functions.
 
-Any other form is an error that names it and says why the lanes can't do it together: a `while`, a `loop`, a
-`return` or `?`, a closure, an `asm` block, a `using`, another loop across lanes, a borrow with `&mut`, a move out
-of a variable outside. The error for a division by a number that differs per lane says that CPUs have no instruction
-for it.
+Any other form is an error that names it and says why the lanes can't do it together: a `while`, a `loop`, a `return`
+or `?`, a closure, an `asm` block, a `using`, another loop across lanes, a borrow with `&mut`, a move out of a variable
+outside. The error for a division by a number that differs per lane says that CPUs have no instruction for it.
 
-In a packed loop across lanes the body gives a lane type, a proof, or a tuple of these. A plain struct is an error at
+Every value that exists at run time and is not even has a lane type, or is a plain struct or a tuple of them. In a
+packed loop across lanes the body gives a lane type, a proof, or a tuple of these. A plain struct is an error at
 first: its fields would have to be interleaved in memory.
+
+A variable outside the body cannot change while the loop runs, but for own elements and totals. So a tuple type in the
+body may name it even if it is a `mut` local (`types.tuple.dependent`).
 
 So a lane allocates nothing, waits for nothing and never aborts.
 
 r[lanes.read]
 A value in the body is
 
-- *even* if it is the same in every lane: an expression that names neither the loop's variable nor a local that is not
-  even. The variable of an inner `for` is even, and a `let mut` is not;
-- *fixed* if it is made of the loop's variable, literals, constants and const parameters alone, in a loop over an
-  array or over a range between constants, so that the compiler knows it for each lane.
+- *even* if it is the same in every lane: an expression that names neither the loop's variable, an own element, nor a
+  local that is not even. The variable of an inner `for` is even, and a `let mut` is not;
+- *fixed* if it is made of literals, constants, const parameters and the variable `k` of a range between constants
+  alone, so that the compiler knows it for each lane.
 
 A local of the body that has only the value of its `let` counts as that value, here and in `across.own`.
 
-A place that the body reads through indexes has one of these forms:
+What the body reads through indexes has a lane type. A read whose indexes are all even may also give a plain struct.
+The place has one of these forms:
 
 - every index is even. All lanes read one element;
 - every index is even but the last one, no field follows that one, and it is a sum or difference of even numbers and
-  one `p`, or `p` alone, where `p` is `k`, `k` times 2, 3 or 4, or `k` divided by a constant. The lanes read elements
-  that lie close together;
-- every index is fixed, and the place is part of an array, not of a slice;
-- the last index is anything, no field follows it, and it is an index into an array whose type alone says that it
-  has at most 64 elements. The indexes before it are even.
+  one `p`, or `p` alone, where `p` is `k`, `k` times 2, 3 or 4, or `k` divided by a constant, for the variable `k` of
+  a range. The lanes read elements that lie close together;
+- every index is fixed, no field follows the last one, and the place is part of an array, not of a slice;
+- the last index is anything, no field follows it, and it is an index into an array whose type alone says that it has at
+  most 64 elements. The indexes before it are even.
 
-An `as usize` changes nothing here. Any other read is an error that says that each lane would read its own place in
-memory, and names `lanes::gather`.
+An `as usize` changes nothing here. In a loop over an array, its variable `x` is an element and none of the numbers
+above. Any other read is an error that says that each lane would read its own place in memory, and names
+`lanes::gather`. A read through a method, as of a `Vec`, is an error that proposes to borrow it as a slice before the
+loop.
 
 r[lanes.reach]
-A read or an assignment is *partial* if only some lanes may reach it: it stands in a branch of an `if` or a `match`,
-or in the right operand of `&&` or `||`, and the test is not even. A vector load or store covers all lanes. So a
-partial read of a slice, or a partial assignment to an own element, needs its index in bounds in every lane: the
-proof uses what is known before the outermost such test around it, with the values of the locals in the index, and
-not what the tests give. The error says so, and proposes `lanes::load_part` for a read.
+A read is *partial* if only some lanes may reach it: it stands in a branch of an `if` or a `match`, or in the right
+operand of `&&` or `||`, and the test is not even. A vector load covers all lanes. So a partial read in one of the first
+two forms of `lanes.read` must be right in every lane: its index is in bounds, and each proof that computing the index
+needs, such as `1 <= k` for `k - 1`, holds. These proofs use what is known before the outermost such test around the
+read, with the values of the locals in the index, and not what the tests give. The error says so, and proposes
+`lanes::load_part`.
 
-A read in one of the last two forms of `lanes.read` is not affected. The compiler knows how long that array is, and
-loads nothing outside it.
+If the index names the variable of an inner `for`, that loop stands around the outermost such test. The error proposes
+to put the `if` inside the loop.
 
-In the core the read stands before that test, and so does its proof. A partial assignment becomes an assignment in
-every lane, which writes back the old value where the lane doesn't assign. No other thread can see that, since `p`
-is held exclusively.
+A read in one of the last two forms is not affected. The compiler knows how long that array is, and loads nothing
+outside it. Neither is an own element, which is in bounds in every step by `across.own`.
+
+In the core a partial read of the first two forms stands before that test, and so do its proofs. A partial assignment to
+an own element becomes an assignment in every lane, which writes back the old value where the lane doesn't assign. No
+other thread can see that, since `p` is held exclusively.
 
 ```
 fn some(want: &[bool; 32], xs: &[u8], i: usize) -> [u8; 32] needs(@(i + 32 <= xs.len())) {
@@ -214,7 +241,8 @@ r[lanes.mark]
 - its body has the forms of `lanes.body`. Its parameters are not even. It reads no slice, and an array only as the
   last two forms of `lanes.read` say, so also a constant;
 - `return` is allowed outside an inner loop, where it is another way to write an `if` with an `else`;
-- it does not call itself, also not through other functions.
+- it does not call itself, also not through other functions. A call of a method on a type parameter counts as a call of
+  that method in every implementation.
 
 It is checked where it is written, so an error in it is reported there and not at a call. It is an ordinary function
 otherwise, and any code may call it. A loop across lanes, and a `#[lane]` function, call only functions that have the
@@ -234,7 +262,8 @@ r[lanes.code]
 Every build accepts the same loops, whatever its backend, its target and its optimization.
 
 An optimizing build for an architecture with vector registers turns each operation of the body into operations on
-whole registers. An `if` whose test is not even becomes a choice between the values of its branches. A loop with
+whole registers. An `if` whose test is not even becomes a choice between the values of its branches. A read that the
+core has in such a branch is made only for the lanes that reach it, and is never widened. A loop with
 more steps than a register has lanes runs in pieces of one register or a few. Steps that are left over at the end
 run in smaller pieces, or one after another. A total is kept in one register or a few and put together after the
 last step. Where the CPU has no instruction for an operation, the compiler uses several, and a report that the build
@@ -260,10 +289,11 @@ fn sum(xs: &[u32]) -> u32 { sum_avx2(&xs) }                   // reject: nothing
 ## The library
 
 r[lanes.type]
-`foundation::lanes::Lane` is a trait without members. The integer types of up to 64 bits, `usize`, `isize`, `bool`
+`foundation::lanes::Lane: Copy` is a trait without members. The integer types of up to 64 bits, `usize`, `isize`, `bool`
 and, once they are built, the float types of [RFC 0060](../design/rfcs/0060-floats.md) implement it. No other type
 does, and a program cannot add one. A *lane type* is one that implements it, so generic code uses `T: Lane`.
-`Number: Lane` is implemented by the same types but `bool`.
+`Number: Lane` is implemented by the same types but `bool`. It has the traits of the arithmetic operators as
+supertraits. On operands of a type `T: Number` they are operations of a lane, as on the numbers themselves.
 
 r[lanes.width]
 `std::lanes` has a trait that gives the number of lanes that one register holds with a feature:
@@ -276,14 +306,16 @@ trait Vectors<T: Lane> {
 ```
 
 Each feature type for which the registers get wider implements it, as `Avx2` does with 32 lanes of `u8`. So does
-`Baseline`, which stands for what every CPU of the target has. `Baseline` is a feature type of `foundation` with a
-trusted `logic fn has_baseline() -> @Has(Baseline)`. `std::lanes` exports the `Has` of the build's architecture, so
-a function that is generic over `F` names no architecture.
+`Baseline`, a feature type of `foundation::lanes` that stands for what every CPU of the architecture has. Its `LANES`
+depends on the architecture alone, and not on the CPUs that a build is for: 16 lanes of `u8` on x86-64 and AArch64,
+and 1 where the architecture promises no vector registers. `Has(Baseline)` needs no test. A trusted `logic fn
+has_baseline() -> @Has(Baseline)` gives it. `std::lanes` exports the `Has` of the build's architecture, so a function
+that is generic over `F` names no architecture.
 
-`for_cpu!(F => e)` is a chain of `if`s: for each feature type that std lists for the architecture, widest first, it
-tests the CPU and is `e` with that type in place of `F`, and at the end it is `e` with `Baseline`. Every branch proves
-what `e` needs and gives, as in an `if` that the program writes. On an architecture without such a list it is the last
-one alone.
+`for_cpu!(F => e)`, a macro of `std::lanes`, is a chain of `if`s: for each feature type that std lists for the
+architecture, widest first, it tests the CPU and is `e` with that type in place of `F`, and at the end it is `e` with
+`Baseline`. Every branch proves what `e` needs and gives, as in an `if` that the program writes. On an architecture
+without such a list it is the last one alone.
 
 ```
 fn find<F: Vectors<u8>>(xs: &[u8], b: u8) -> usize needs(@Has(F)) { .. }
@@ -299,11 +331,11 @@ What needs several lanes at once is an ordinary function of `std::lanes`, called
 | Function | Value |
 |---|---|
 | `any(m)`, `all(m)`, `count(m)` | Whether some lane of the mask is true, whether every one is, how many are |
-| `first(m)`, `last(m)` | `Some(k)` of the first or last true lane, or `None` |
+| `first(m)`, `last(m)` | `Some(k)` of the first or last true lane, or `None`. A `match` on it knows `m[k]` |
 | `bits(m)` | A `u64` whose bit `k` is lane `k`, for at most 64 lanes |
-| `sum(v)`, `min(v)`, `max(v)` | Over all lanes, which are numbers. The sum of integers wraps |
+| `sum(v)`, `min(v)`, `max(v)` | Over all lanes, which are numbers. The sum of integers wraps. `min` and `max` need `0 < N` |
 | `eq(a, b)`, `ne`, `lt`, `le`, `gt`, `ge` | The mask that compares lane by lane |
-| `interleave(a, b)`, `split(v)` | `a[0], b[0], a[1], b[1], ..`, and back |
+| `interleave(a, b)`, `split(c, d)` | Two arrays that hold `a[0], b[0], a[1], b[1], ..` one after the other, and back to `(a, b)`. `N` is even |
 | `transpose(m)` | Rows as columns |
 | `gather(xs, idx)` | `xs[idx[k]]` in lane `k`. It needs a proof that every index is in bounds |
 | `scatter(xs, idx, v)` | Writes `v[k]` to `xs[idx[k]]` for each `k` in order, so the last one stays where two are equal. It needs the same proof |
@@ -330,33 +362,45 @@ r[core.pack.syntax]
 
 ```
 s ::= pack H (d..) [k < n; h] as (P..) { s }; s        one step for each k; d.. are its destinations; P.. as gives
-    | yield (o..) using (t..)                          end a step
+    | yield (o..; u..) using (t..)                     end a step; u.. are the next arguments of a loop's header
 H ::= [p -> v, ..](y: A := t, ..)                      steps in order, with the header of a loop
     | across                                           steps that don't see each other
 d ::= p: [T; n] as r                                   a new array: o is its element, r its name in P..
-    | q[i + k] as x -> r                               the step's own element of q: the place x during the step
-    | t by op as r                                     a total: o is added to t with op
+    | q[i + k] by b as x -> r                          the step's own element of q: the place x during the step
+    | t with op                                        a total: o is added to t with op
 ```
 
-A loop from `a` to `b` is a statement with `b - a` steps, and one over an array binds the element first.
+`n` is a number that is known before the statement. Elaboration makes it `if a < b { b - a } else { 0 }` for a range
+from `a` to `b`, and `k` counts from 0. A loop over an array binds the element first.
 
 r[core.pack.check]
-At `pack across (d..) [k < n; h] as (P..) { s1 }; s2`, each `p` is a moved-out place, `q` is a whole place that is
-held exclusively, with a proof that `i + n` is at most its length, and `t` is a whole place whose type and `op` are
-among those of `across.total`. `s1` is checked once with a fresh `k: usize`, `h: k < n`, and every place around it
-readable and otherwise untouched. `q` and `t` cannot be named. `x` is a whole place that holds element `i + k` of
-`q`. `s1` assigns, takes from, holds by `&mut` and ends no other place that it did not declare, and the permissions
-of the context are not in scope. Each path of `s1` ends in `yield` or `absurd`, not in a jump, `return` or `abort`
-that leaves it. At `yield (o..) using (t..)`, each `o` has the type of its destination, each `x` is whole, and `t..`
-prove `P..`, with `o`, and what `x` holds, for the `r`s.
+At `pack across (d..) [k < n; h] as (P..) { s1 }; s2`:
 
-After it each `p` is whole at a fresh logical variable, and `q` and `t` are whole at fresh ones. Known in `L` are:
-for each `P` the fact `forall k: Nat, k < n -> P`, with element `k` of the new contents for `r`, and for each `q`
-that its length and its elements outside `i..i + n` are as before.
+- *The destinations.* Each `p` is a moved-out place. Each `q` and each `t` is taken as a call takes a `&mut` argument
+  (`core.check.call.part`): it is whole, no hold or type depends on what it holds, and it is out of reach until the
+  statement ends, with every place that overlaps it. All `q` and `t` are pairwise apart, with the proofs of
+  `core.check.apart`. `b` proves `forall k: Nat, k < n -> i + k < len q`. The type of `t` and `op` are among those of
+  `across.total`.
+- *A step.* `s1` is checked once with a fresh `k: usize` and `h: k < n`. It may read every place around it that is
+  not out of reach. `x` is a whole place that holds element `i + k` of what `q` held before the statement. `s1`
+  assigns, takes from, holds by `&mut` and ends no other place that it did not declare. The permissions of the
+  context are not in scope.
+- *Its end.* Each path of `s1` ends in `yield` or `absurd`, and not in a jump, `return` or `abort` that leaves it. At
+  `yield (o..) using (t..)` the conditions of `core.check.return` hold: every local of `s1` can end, each linear
+  variable that `s1` introduced is used, and none that it found is, and no hold of `s1` is in force. There is one `o`
+  for each new array and each total, of its element's type or its type. A step that adds nothing to a total gives the
+  value that `op` leaves alone, such as 0 for `wrapping_add`. Each `x` is whole. `t..` prove `P..`, with `o` for the
+  `r` of a new array, and what `x` holds for the `r` of an own element. `P..` name no total.
+- *After it.* Each `p` is whole at a fresh logical variable `p'`, and each `q` and `t` at a fresh `q'` and `t'`. What
+  was known of the old contents of `q` and `t` stays known of those old values only. New in `L` are, for each `P`,
+  the fact `forall k: Nat, k < n -> P` with element `k` of `p'` and element `i + k` of `q'` for the `r`s, and for
+  each `q` that `q'` has the length of `q`, and its elements outside `i..i + n`.
 
 With a loop's header in place of `across`, `s1` is checked as the body of a loop is (`core.check.loop`), with
-permissions and with `yield` for its `continue`. Its destinations are new arrays only, `T` is any type, and `P..` name
-no place that the header lists.
+permissions, and `yield` checks `u..` as a `continue` checks its arguments. Its destinations are new arrays only, and
+`T` is any type. An `o` is moved into its array. `P..` name no place that the header lists and none of its
+parameters. After the statement each listed place is whole at a fresh variable, with nothing known of it but what the
+parameters say at the places' new contents.
 
 The core does not check `lanes.body` and `lanes.read`, and nor does it need to: they decide what code is fast, not
 what is safe. A backend that cannot turn a statement into vector instructions runs its steps one after another.
@@ -371,4 +415,7 @@ Accepting the RFC changes these rules in their own chapters:
 - `ops.for.consume`: an array of `Copy` elements is the one head that needs no `Iterator` (`ops.for.array`).
 - `core.syntax.statements`: the statements of `core.pack.syntax` join the list.
 - `asm.code`: a packed loop and a loop across lanes join the code that is an error in asm code.
-- `trust.base`: `trusted.lanes` joins what is trusted.
+- `asm.arch.has`: `has_baseline()` proves `Has(Baseline)` without a test. No instruction asks for it.
+- `types.tuple.dependent`: a `mut` local may be named where `lanes.body` says so.
+- `trust.base`: `trusted.lanes` joins what is trusted: the instructions chosen for a function of `std::lanes`, and
+  `has_baseline`.

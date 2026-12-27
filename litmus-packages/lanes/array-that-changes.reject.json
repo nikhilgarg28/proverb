@@ -1,0 +1,17 @@
+{
+  "question": "Does a loop over an array see what its body writes to that array?",
+  "spec": [
+    "ops.for.array"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn last() {\n    let mut a = [1u32, 2, 3, 4];\n    for x in a { a[3] = 0; prove!(x === a[3]); }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

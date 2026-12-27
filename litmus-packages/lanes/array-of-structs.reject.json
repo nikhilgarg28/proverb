@@ -1,0 +1,21 @@
+{
+  "question": "May the lanes read a whole struct each?",
+  "spec": [
+    "lanes.read",
+    "lanes.type"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Copy)]\nstruct Point { x: u32, y: u32 }\nfn xs(ps: &[Point], i: usize) -> [u32; 8] needs(@(i + 8 <= ps.len())) {\n    pack for k in 0..8 across lanes { let p = ps[i + k]; p.x }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "each lane would read its own place in memory"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

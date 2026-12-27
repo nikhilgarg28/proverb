@@ -1,0 +1,20 @@
+{
+  "question": "May a test that differs from lane to lane keep an index from going below 0?",
+  "spec": [
+    "lanes.reach"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn previous(xs: &[u8]) -> [u8; 32] needs(@(32 <= xs.len())) {\n    pack for k in 0..32 across lanes { if k >= 1 { xs[k - 1] } else { 0 } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a vector load reads for all lanes"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

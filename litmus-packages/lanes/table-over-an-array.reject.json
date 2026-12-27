@@ -1,0 +1,21 @@
+{
+  "question": "May a lane look up an element of the array that the loop goes over in a table of 256?",
+  "spec": [
+    "lanes.read",
+    "ops.for.array"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn substitute(xs: [u8; 32], table: &[u8; 256]) -> [u8; 32] {\n    pack for x in xs across lanes { table[x as usize] }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "each lane would read its own place in memory"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}

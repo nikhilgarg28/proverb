@@ -24,8 +24,8 @@ and 2026-12-27 the owner chose these:
 - a slice is read under an `if` only if the index is in bounds in every lane without help from the `if`. An inner loop
   must be equally long in every lane. A table has up to 64 entries;
 - the steps may add to a variable outside with an integer operation whose order doesn't show;
-- a function that a lane calls has the attribute `#[lane]`, also within one package. It takes and gives numbers, `bool`s,
-  tuples or simple structs of them, and proofs;
+- a function that a lane calls has the attribute `#[lane]`, also within one package. It takes and gives numbers,
+  `bool`s, tuples or simple structs of them, and proofs;
 - the number of lanes comes from the CPU feature by default, `F::LANES`, and from a `const N` where the author wants
   to tune it. A macro writes the tests of the CPU;
 - `std::lanes` has a checked body for each function, and an optimizing build may use chosen instructions in its place.
@@ -40,11 +40,17 @@ These are open. RFC 0167 takes the recommended answer in each:
    sum over all steps, which needs one such function in the logic for each operation.
 2. **May a step of a `pack for` without lanes leave the function with `return` or `?`?** Recommended: not at first. The
    elements made so far would have to be dropped, which the core has no form for. It can be allowed later.
-3. **What does such a loop become in the core?** Recommended: a statement of its own, with a proof in Lean that it equals
-   the plain loop. The alternative, a loop with its proof, adds nothing to the core, and costs more checking time per
-   use.
+3. **What does such a loop become in the core?** Recommended: a statement of its own, with a proof in Lean that it
+   equals the plain loop. The alternative, a loop with its proof, adds nothing to the core, and costs more checking
+   time per use.
 4. **Which types can lanes have?** Recommended: integers of up to 64 bits, floats and `bool`, through a trait `Lane`
    that only `foundation` implements. A step across lanes that gives a struct is an error at first.
+5. **May an array stand in the head of a `for`?** Recommended: yes, for `Copy` elements, so that `pack for x in a`
+   and `for x in a` both work. The decision of 2026-12-20 on [loop heads](../design/decisions/explicit-lending.md)
+   asks for an `Iterator` there. This would be the one exception. Without it, one writes `for k in 0..N` and `a[k]`.
+6. **How does code for every CPU of an architecture prove its `Has`?** Recommended: `has_baseline()`, a trusted function
+   without a test. RFC 0171 says that only tests prove a `Has`. The alternative is a kernel without `needs(@Has(F))` for
+   the last branch of `for_cpu!`, so each kernel would be written twice.
 
 ## Log
 
@@ -54,3 +60,6 @@ Raised with the draft of RFC 0167, as `tile` blocks.
 ### 2026-12-27, thread on native SIMD types
 The draft now has the form that the owner chose, `pack for .. across lanes`. Two questions of the first draft are
 settled by it: two indexes are nested loops, and there is no new keyword.
+
+A review of the draft by a fresh reader found errors in the rules on own elements, partial reads, facts and the core
+statement, and several wrong examples. They are corrected. Questions 5 and 6 come from it.

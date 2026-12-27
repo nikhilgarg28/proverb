@@ -1,0 +1,17 @@
+{
+  "question": "May a step state a fact about the elements from before the loop?",
+  "spec": [
+    "pack.value",
+    "across.own"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn halve(xs: &mut [u8]) {\n    let before = model!(xs);\n    let _h = pack for k in 0..xs.len() across lanes {\n        xs[k] = xs[k] / 2;\n        let e: @(xs[k] === before[k] / 2) = _;\n        e\n    };\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."
+  }
+}
