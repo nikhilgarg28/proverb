@@ -1,8 +1,8 @@
-# 173. Proposed `whenever` traits
+# 173. `whenever` traits
 
-**Proposed [RFC 0173](../design/rfcs/0173-whenever-traits.md). All rules
-here and the two proposed amendments in [chapter 30](30-proposed-surface-grammar.md)
-await a decision.** These rules extend chapters 7, 16 and 17.
+The owner accepted [RFC 0173](../design/rfcs/0173-whenever-traits.md) on
+2026-12-27. These rules extend chapters 7, 16 and 17. The syntax is in
+[chapter 30](30-proposed-surface-grammar.md).
 
 ## Declarations
 

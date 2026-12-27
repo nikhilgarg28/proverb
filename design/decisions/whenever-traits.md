@@ -2,8 +2,8 @@
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-27
-- **Rules or area:** `gen.whenever.anchor`, `gen.whenever.owner` (proposed)
+- **Rules or area:** `gen.whenever.anchor`, `gen.whenever.owner`
 - **Source:** Project thread on std borrowing laws and conditional traits, “Yeah let's go with B and `whenever`” and the request for an RFC with the anchor rules
 - **Serves:** —
-- **Recorded in:** RFC 0173 (proposed)
+- **Recorded in:** RFC 0173
 - **Audit:** —

@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-27
 
+### Conditional traits with explicit use (RFC 0173, accepted)
+
+- A trait such as `BorrowHash<Q>: Borrow<Q> whenever Self: Hash, Q: Hash` requires the crate
+  that implements `Borrow<Q>` to cover every case where both types implement `Hash`.
+  Generic code that uses the combined law names `BorrowHash<Q>` explicitly
+  (`gen.whenever.owner`, `gen.whenever.coverage`, `gen.whenever.use`).
+
 ### Four more steps for claims (RFC 0174, accepted)
 
 - A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state
