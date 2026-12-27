@@ -5,7 +5,7 @@
 // 0082 layer 1) will be written here.
 
 use foundation::proof::Goal;
-use foundation::logical::{Nat, pow, pow2_pos};
+use foundation::logical::{List, Nat, Snap, pow, pow2_pos};
 
 // A type's layout as proofs see it (RFC 0082 `mach.value`): the size and
 // alignment of `T` itself, not of its snapshot type: `Snap<u32>` has
@@ -142,4 +142,12 @@ impl<T: ?Discard> Ptr<T> {
     // zero-size cell index. It neither accesses nor retags the allocation.
     #[attr(Lang { item: "mem.ptr_cast" })]
     pub fn cast<U: ?Discard>(self) -> (q: Ptr<U>) gives(@(q.loc() === self.loc()));
+}
+
+use foundation::logical;
+
+// The bytes of a field or element, in address order (`bytes.value`).
+// The empty range is also the input to a zero-sized field's reader.
+pub logic fn part(b: List<Snap<u8>>, i: Nat, n: Nat) -> List<Snap<u8>> {
+    logical::take(logical::skip(b, i), n)
 }

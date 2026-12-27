@@ -358,3 +358,7 @@ Planned at the owner's request, after RFC 0111 was accepted.
   code, with and without optimization. The driver also accepted the
   in-bounds snapshot reads and rejected index 2 into a two-element
   snapshot with P0312. The tag diagnostic is boxed to satisfy Clippy.
+- Defined `foundation::mem::part` by skipping the prefix and taking the
+  requested count, as in `ByteSequences.part`. Checked the full library
+  with a client asking for a zero-length part. The four examples using
+  it now resolve that name and still need the byte classes.

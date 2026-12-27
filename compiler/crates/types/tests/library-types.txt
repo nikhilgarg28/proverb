@@ -1762,6 +1762,9 @@ foundation/mem/mod.prvb:
   86:19 g: Goal
   116:23 self: Ptr<T>
   129:22 f: Frac
+  151:19 b: List<Snap<u8>>
+  151:38 i: Nat
+  151:46 n: Nat
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:

@@ -14,11 +14,11 @@ bytes-class/generic-padding.reject.prvb: foundation::mem
 bytes-class/generic-without-bound.reject.prvb: foundation::mem
 bytes-class/guard-before-slice.reject.prvb: foundation::mem foundation::mem
 bytes-class/guard-in-a-variant.reject.prvb: foundation::mem foundation::mem
-bytes-class/guard-without-bytes.reject.prvb: foundation::mem foundation::mem
+bytes-class/guard-without-bytes.reject.prvb: foundation::mem
 bytes-class/newtype-of-text.accept.prvb: foundation::mem foundation::mem foundation::mem
 bytes-class/padding-from.accept.prvb: foundation::mem foundation::mem
 bytes-class/padding-into.reject.prvb: foundation::mem
-bytes-class/parts-make-it.accept.prvb: foundation::mem foundation::mem
+bytes-class/parts-make-it.accept.prvb: foundation::mem
 bytes-class/payload-proof.reject.prvb: foundation::mem
 bytes-class/plain-struct.accept.prvb: foundation::mem foundation::mem
 bytes-class/pointer-field.reject.prvb: foundation::mem
@@ -28,7 +28,7 @@ bytes-class/round-trip.accept.prvb: foundation::mem foundation::mem foundation::
 bytes-class/same-model-same-bytes.reject.prvb: foundation::mem
 bytes-class/slice-longest.accept.prvb: foundation::mem foundation::mem
 bytes-class/slice-too-long.reject.prvb: foundation::mem foundation::mem
-bytes-class/unit-without-bytes.accept.prvb: foundation::mem foundation::mem foundation::mem foundation::mem
+bytes-class/unit-without-bytes.accept.prvb: foundation::mem foundation::mem foundation::mem
 bytes-class/without-derive.reject.prvb: foundation::mem
 bytes-class/without-repr.reject.prvb: foundation::mem
 bytes-class/written-by-hand.reject.prvb: foundation::mem
@@ -177,7 +177,7 @@ transmute/target-not-fixed.reject.prvb: foundation::mem
 transmute/try-bool.accept.prvb: foundation::mem
 transmute/try-enum.accept.prvb: foundation::mem foundation::mem
 transmute/try-sizes-differ.reject.prvb: foundation::mem
-transmute/two-bools-by-hand.accept.prvb: foundation::mem foundation::mem foundation::mem foundation::mem foundation::mem
+transmute/two-bools-by-hand.accept.prvb: foundation::mem foundation::mem foundation::mem foundation::mem
 transmute/two-bools.reject.prvb: foundation::mem foundation::mem
 transmute/view-as-bytes-text.reject.prvb: foundation::mem
 transmute/view-as-bytes.accept.prvb: foundation::mem
