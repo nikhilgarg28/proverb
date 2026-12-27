@@ -194,6 +194,19 @@
       }
     ]
   },
+  "core.check.assign": {
+    "open": "Handle arbitrary target places and types, right-hand side evaluation, conversion, access and failures, logical fields and source elaboration of replacement and drop.",
+    "parts": [
+      {
+        "quote": "G(p) = _|_ r has type T and value t under G, L, leaving G1, L1 D; J; G1[p -> t]; L1 |- s : R",
+        "scope": "For a moved-out writable whole local of abstract parameter type, a compatible successful right-hand side supplies the new term, store and generator. The actual statement checks the continuation with exactly that term installed, retaining the right-hand side effects. A following move returns that term.",
+        "proofs": [
+          "ParameterMove.reinitialize",
+          "ParameterMove.restored_move"
+        ]
+      }
+    ]
+  },
   "core.check.call.part": {
     "open": "Prove freshness and operand formation at calls, the implementation of withPath and each primitive update, array-covering ranges, dependency discovery and preservation of facts about old contents.",
     "parts": [
@@ -296,7 +309,10 @@
           "CopyBound.local_copy",
           "CopyBound.repeat_reads",
           "CopyBound.no_bound",
-          "CopyBound.witnesses"
+          "CopyBound.witnesses",
+          "ParameterMove.empty_local",
+          "ParameterMove.after_move",
+          "ParameterMove.choice"
         ],
         "quote": "G(p) = t T is Copy ---------------------------------------------- copy p has value t, and leaves G unchanged",
         "scope": "Conditional on resolution and Copy agreement, the real copy branch is equivalent to OperandOk, including the exact value and unchanged store and generator. Its rejection rule is determined by prior resolution, wholeness, Copy, sizedness and read access. Discharged for all local and static roots, including a previously moved local. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. The same local can be read any finite number of times. Opposite bound declarations give both acceptance and the copy diagnostic in an explicit store."
@@ -361,7 +377,8 @@
           "Copy.derivation",
           "Copy.checked",
           "Copy.kernel",
-          "CopyBound.local_copy"
+          "CopyBound.local_copy",
+          "ParameterMove.unbounded_move"
         ],
         "quote": "While it is in force, a place that overlaps `p` is not used except through `x` if `M` is `&mut`, and is only read (copied, passed or held by `&`, branched on by `case &`) if `M` is `&`.",
         "scope": "On resolved places, canRead checks for shared access on every overlapping hold. canWrite requires no overlapping hold and exclusive access. The latter is checked for each root, including yielded components, relative to sharedOpenOn. The actual operand branch requires read access on copy and write access on move, including the respective failure labels. Traversal through a payload opened for sharing rules out mutation even when nested. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup."
@@ -462,7 +479,13 @@
           "Symbolic.root_effect",
           "Symbolic.moved",
           "Symbolic.cannot_reuse",
-          "Symbolic.reuse_labels"
+          "Symbolic.reuse_labels",
+          "ParameterMove.root_write",
+          "ParameterMove.unbounded_move",
+          "ParameterMove.empty_local",
+          "ParameterMove.after_move",
+          "ParameterMove.restored_move",
+          "ParameterMove.choice"
         ],
         "quote": "G(p) = t T not Copy ---------------------------------------------- move p has value t, and leaves G[p -> _|_]",
         "scope": "For resolved places the actual move is equivalent to OperandOk including write-back, and failures follow the first unmet requirement. The context requires Copy agreement and the write premises. For a local the content becomes moved, access and type stay fixed, other locals are unchanged, and a following move or copy is rejected with its operand label."
@@ -665,7 +688,8 @@
           "Write.root_error",
           "Place.localName",
           "Symbolic.update",
-          "Symbolic.root_effect"
+          "Symbolic.root_effect",
+          "ParameterMove.root_write"
         ],
         "quote": "`G` | Locals and held names to a type and a *content*",
         "scope": "Direct writes require a local entry and use its type and content. A missing root gives core.ctx. Store lookup, update and forgetting are shared with the judgment. The real place checker resolves an existing local to its type and content exactly, without a generator change, or reports core.ctx. Updating a root replaces only that local's content in the lookup map."
@@ -1977,7 +2001,7 @@
     ]
   },
   "types.param.copy": {
-    "open": "Connect generic call admission to actual argument classes, unbounded moves and reinitialization, validation of class declarations and erasure. Repeated reads are shown for whole, readable locals in Core.",
+    "open": "Connect generic call admission to actual argument classes, source elaboration of by-value uses, declaration validation and erasure. Core move and assignment proofs cover whole, writable locals of abstract parameter type. General places and right-hand side checking remain open.",
     "parts": [
       {
         "quote": "A parameter bounded `T: Copy` accepts only Copy types and permits repeated by-value uses of its values.",
@@ -1993,9 +2017,15 @@
       },
       {
         "quote": "Without Copy evidence, a by-value use moves the value under the ordinary ownership rules; a later use requires reinitialization.",
-        "scope": "An explicit copy of a whole local of parameter type lacking the bound fails with core.check.copy. Choosing and carrying out the source move is open.",
+        "scope": "On every initialized writable whole local of abstract parameter type, exactly one of copy and move succeeds, as determined by the bound. A move returns the stored term and both further uses fail on the resulting state. Given a checked compatible right hand side, the real assignment checker passes the updated state to its continuation, which can move the newly written term if the target is writable.",
         "proofs": [
-          "CopyBound.no_bound"
+          "CopyBound.no_bound",
+          "ParameterMove.unbounded_move",
+          "ParameterMove.empty_local",
+          "ParameterMove.after_move",
+          "ParameterMove.reinitialize",
+          "ParameterMove.restored_move",
+          "ParameterMove.choice"
         ]
       },
       {

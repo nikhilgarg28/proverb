@@ -96,7 +96,13 @@ The first classifier dependency is a type parameter. [CopyBound](CopyBound.lean)
 provides a stage for that query with independent `Bound` derivations on
 the declaration scope. The actual kernel agrees on both Boolean answers.
 The same declaration evidence feeds the whole local read and arbitrary
-finite repetitions. [CopyDepth](CopyDepth.lean) discharges the clause “a tuple
+finite repetitions. [ParameterMove](ParameterMove.lean) proves the other outcome
+on a writable local. Moving empties the local, and both uses reject on the
+resulting store. Reinitialization by a checked assignment makes the new
+term available to the next move. Right-hand side evaluation, conversion
+and the source choice of operation are separate obligations.
+
+[CopyDepth](CopyDepth.lean) discharges the clause “a tuple
 or array of Copy types” for any tuple, array length and nesting depth.
 Its proof exposed the old classifier’s limit at 64 nested Boolean arrays.
 [The independent correction](https://github.com/nikhilgarg28/proverb/pull/937)

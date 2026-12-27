@@ -428,7 +428,9 @@
       "types.param.copy",
       "core.check.copy",
       "core.check.hold",
-      "core.syntax.statements"
+      "core.syntax.statements",
+      "core.check.move",
+      "core.check.assign"
     ],
     "open": "Discharge generic call admission, source-to-Core binding and the remaining forms of structural Copy. Confirm classifier agreement over all well-founded declarations.",
     "evidence": [
@@ -473,6 +475,24 @@
           "core.ctx.own.cell"
         ],
         "scope": "On all aggregates of supported scalar and pointer leaves, the actual Copy, plain and Discard queries simultaneously return true, irrespective of program declarations or nesting."
+      },
+      {
+        "proof": "ParameterMove.choice",
+        "rules": [
+          "types.param.copy",
+          "core.check.copy",
+          "core.check.move"
+        ],
+        "scope": "For the same writable local, the Copy bound uniquely decides which operation returns the original value. The other operation rejects with its own rule label."
+      },
+      {
+        "proof": "ParameterMove.restored_move",
+        "rules": [
+          "types.param.copy",
+          "core.check.assign",
+          "core.check.move"
+        ],
+        "scope": "In the exact store supplied to the assignment continuation, a writable non-Copy parameter local returns the new right-hand side term on its next move."
       }
     ]
   }
