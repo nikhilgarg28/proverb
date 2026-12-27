@@ -457,6 +457,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
         ),
         None => match e.rule {
+            Rule::CheckSliceExtent => Failure::new(
+                312,
+                "cannot prove that this mutable slice kept its length",
+                "Each borrowed range must keep the length it had when it was lent. Check which range is returned on each path.",
+            ),
             Rule::ElabHole => Failure::new(
                 312,
                 "no fact in scope proves what this needs",

@@ -97,6 +97,8 @@ pub enum Rule {
     CheckPut,
     #[serde(rename = "core.check.release")]
     CheckRelease,
+    #[serde(rename = "core.check.slice-extent")]
+    CheckSliceExtent,
     #[serde(rename = "core.check.return")]
     CheckReturn,
     #[serde(rename = "core.check.select")]
@@ -204,6 +206,7 @@ impl Rule {
             Rule::CheckPlaceTuple => "core.check.place-tuple",
             Rule::CheckPut => "core.check.put",
             Rule::CheckRelease => "core.check.release",
+            Rule::CheckSliceExtent => "core.check.slice-extent",
             Rule::CheckReturn => "core.check.return",
             Rule::CheckSelect => "core.check.select",
             Rule::CheckForeign => "core.check.foreign",

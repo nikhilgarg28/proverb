@@ -296,6 +296,7 @@ pub enum HoldKind {
 pub struct Hold {
     pub name: String,
     pub held: Vec<(RPlace, Mode)>,
+    pub initial: Vec<Tm>,
     pub kind: HoldKind,
     pub entered: bool,
     /// The hold's own place while a scope is entered through it by `&mut`:
@@ -314,6 +315,7 @@ impl Hold {
             name,
             held,
             kind: HoldKind::Path,
+            initial: vec![],
             entered: false,
             own: None,
             exit_fn: None,
@@ -332,6 +334,8 @@ impl Hold {
 pub struct State {
     pub locals: Shared<(String, Local)>,
     pub holds: Shared<Hold>,
+    /// Checked extent transitions, in creation order (RFC 0176).
+    pub extents: Shared<(Tm, Tm)>,
     pub logic: Shared<(String, LogicalTy)>,
     pub known: Shared<(RPlace, String)>,
     pub payloads: Shared<(RPlace, String, Tm)>,
@@ -345,7 +349,73 @@ pub struct State {
     pub closed_vars: Shared<String>,
 }
 
+impl Local {
+    /// A whole slice or one component of an accessor's returned places.
+    fn slice(&self, field: Option<&str>) -> Option<(&Ty, Tm)> {
+        match (&self.ty, &self.content, field) {
+            (ty @ Ty::Slice { .. }, Content::Whole(t), None) => Some((ty, *t)),
+            (_, Content::Opened(fs, _), Some(f)) => fs.iter().find_map(|(name, ty, c)| {
+                match (name == f, ty, c) {
+                    (true, Ty::Slice { .. }, Content::Whole(t)) => Some((ty, *t)),
+                    _ => None,
+                }
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn parent_slice(&self, path: &[RProj]) -> Option<Tm> {
+        let (field, rest) = match path {
+            [RProj::Field(f), rest @ ..] => (Some(f.as_str()), rest),
+            _ => (None, path),
+        };
+        match rest.first()? {
+            RProj::Elem(_) | RProj::Range(..) => Some(self.slice(field)?.1),
+            _ => None,
+        }
+    }
+}
+
 impl State {
+    pub fn listed_slice(&self, x: &super::Listed) -> Option<(&Ty, Tm)> {
+        let f = match x.fields.as_slice() {
+            [] => None,
+            [f] => Some(f.as_str()),
+            _ => return None,
+        };
+        self.lookup(&x.place)?.slice(f)
+    }
+
+    /// Walk backwards to the specific snapshot at loan creation. Only a
+    /// call, checked join, constrained return or length-preserving subplace
+    /// update can produce an edge. An unrelated slice cannot supply it.
+    pub fn preserves(&self, old: Tm, mut new: Tm) -> bool {
+        for &(to, from) in self.extents.iter().rev() {
+            if old == new {
+                break;
+            }
+            if new == to {
+                new = from;
+            }
+        }
+        new == old
+    }
+
+    pub fn held_extents(&self, l: &Local, initial: &[Tm], ts: &[Tm]) -> bool {
+        if initial.len() != ts.len() {
+            return false;
+        }
+        let ok = |ty: &Ty, i: usize| {
+            !matches!(ty, Ty::Slice { .. }) || self.preserves(initial[i], ts[i])
+        };
+        match &l.content {
+            Content::Opened(fs, _) => {
+                fs.len() == ts.len() && fs.iter().enumerate().all(|(i, e)| ok(&e.1, i))
+            }
+            _ => ts.len() == 1 && ok(&l.ty, 0),
+        }
+    }
+
     pub fn lookup(&self, x: &str) -> Option<&Local> {
         lookup(&self.locals, x)
     }

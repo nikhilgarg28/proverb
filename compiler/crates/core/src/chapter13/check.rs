@@ -1294,8 +1294,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(l) = s.local_mut(x) else {
                     fail!(Rule::Ctx, "no local {x}")
                 };
+                // List.modify and List.splice keep the parent length.
+                // A whole-place write never receives an edge here.
+                let before = l.parent_slice(&p.path);
                 let old = std::mem::replace(&mut l.content, Content::Moved);
                 l.content = self.replace(&l.ty, old, &p.path, c)?;
+                if let Some(old) = before
+                    && let Some(new) = l.parent_slice(&p.path)
+                {
+                    s.extents.push((new, old));
+                }
                 Ok(s.forget(p))
             }
         }
@@ -1410,6 +1418,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             "a type argument bounded Phantom has a runtime representation"
         );
         Ok(inst)
+    }
+
+    /// Constrain a fresh variable while checking both sides of a call.
+    /// The proof variable is internal and erased. The caller must trace
+    /// the actual final contents back to this loan before using its gives.
+    fn constrain(&mut self, s: &mut State, ty: &Ty, old: Tm, new: Tm) {
+        if !matches!(ty, Ty::Slice { .. }) {
+            return;
+        }
+        let a = self.k.count(self.st, ty, &new);
+        let b = self.k.count(self.st, ty, &old);
+        let nat = mk::c(self.st, "Nat", &[]);
+        let r#type = super::kernel::eq(self.st, nat, a, b);
+        let mut i = 0;
+        while s.has_name(&format!("%extent{i}")) {
+            i += 1;
+        }
+        s.logic.push((format!("%extent{i}"), LogicalTy::Ty { r#type }));
+        s.extents.push((new, old));
     }
 
     /// The element type and the length of an array or a slice whose content
@@ -1963,11 +1990,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
-                    let lent = self.lent(&s, place, rp.clone(), t)?;
+                    let lent = self.lent(&s, place, rp.clone(), t.clone())?;
                     let fv = self.fresh(&s)?;
                     s = s.add_logic([(fv.clone(), k.snap(self.st, &lent.ty))]);
                     let new = var(self.st, &fv);
                     let last = self.lent_final(&lent, new);
+                    self.constrain(&mut s, &t, v, last);
                     inst = inst.bind(x, v).bind(&final_name(x), last);
                     ws.push((lent.place, new));
                     used.push((rp.clone(), Mode::Mut));
@@ -2017,6 +2045,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let news: Vec<Tm> = (0..lents.len())
                         .map(|i| k.part(self.st, &new, &RProj::Field(i.to_string())))
                         .collect();
+                    for ((l, new), (_, ty, old)) in lents.iter().zip(&news).zip(&parts) {
+                        if matches!(ty, Ty::Slice { .. }) {
+                            let last = self.lent_final(l, *new);
+                            self.constrain(&mut s, ty, *old, last);
+                        }
+                    }
                     // the fresh tuple itself, unless a part covers an array
                     // (`lentTuple`)
                     let last = if lents.iter().any(|l| l.whole.is_some()) {
@@ -2578,6 +2612,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
         };
         self.listed_agree(s, &sig.listed, &sig.base)?;
+        for x in &sig.listed {
+            if let Some((_, old)) = sig.base.listed_slice(x) {
+                need!(
+                    s.listed_slice(x).is_some_and(|(_, t)| s.preserves(old, t)),
+                    Rule::CheckSliceExtent,
+                    "the slice length changed at the join"
+                );
+            }
+        }
         let d = Self::differing(&sig.listed, s, &sig.base)?;
         let moved: Vec<String> = s
             .locals
@@ -2893,7 +2936,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         logic.extend(shape_vars);
         logic.extend(params.iter().cloned());
         let at = self.at_listed(base.clone(), listed)?;
-        Ok(State {
+        let mut entered = State {
+            extents: base.extents.clone(),
             locals: at
                 .locals
                 .iter()
@@ -2938,7 +2982,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             opened: base.opened.clone(),
             open_params: base.open_params.clone(),
             closed_vars: base.closed_vars.clone(),
-        })
+        };
+        for x in listed {
+            if let Some((ty, t)) = base.listed_slice(x) {
+                let v = var(self.st, &x.var);
+                self.constrain(&mut entered, ty, t, v);
+            }
+        }
+        Ok(entered)
     }
 
     // -- Right-hand sides -----------------------------------------------------
@@ -3597,6 +3648,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the held place is not whole"
                     )
                 };
+                need!(
+                    s.held_extents(&l, &h.initial, &[t]),
+                    Rule::CheckSliceExtent,
+                    "the released slice has a different length"
+                );
                 self.writes(s.drop_hold(x), rp, Content::Whole(t))
             }
             (
@@ -3609,6 +3665,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 _,
             ) => {
                 let ts = Self::yielded_whole(&l.content)?;
+                need!(
+                    s.held_extents(&l, &h.initial, &ts),
+                    Rule::CheckSliceExtent,
+                    "the released slice has a different length"
+                );
                 let s1 = self.writes_all(s.drop_hold(x), writes)?;
                 let inst = inst.bind(&final_name(result), self.result_term(&l.ty, ts));
                 Ok(self.gives(s1, inst, zs, finals)?.0)
@@ -3946,6 +4007,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 },
             )
             .map_err(|e| e.because(Cause::IncompleteReturn))?;
+        for x in mut_params(sig) {
+            if let Some((_, t)) = s.listed_slice(&x) {
+                need!(
+                    s.preserves(var(self.st, &x.place), t),
+                    Rule::CheckSliceExtent,
+                    "the mutable slice argument has a different length"
+                );
+            }
+        }
         let mut terms = inst0.terms;
         terms.extend(inst.terms);
         self.jump_args(
@@ -4773,11 +4843,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 self.locals_let_go(&s, Rule::CheckReturn)?;
                 let fvs = self.fresh_names(&s, cs.len())?;
-                let s0 = s.clone().add_logic(
+                let mut s0 = s.clone().add_logic(
                     fvs.iter()
                         .zip(cs)
                         .map(|(x, c)| (x.clone(), k.snap(self.st, &c.1))),
                 );
+                for ((c, t), v) in cs.iter().zip(&ts).zip(&fvs) {
+                    if c.0 {
+                        let fresh = var(self.st, v);
+                        self.constrain(&mut s0, &c.1, *t, fresh);
+                    }
+                }
                 let ws: Vec<(RPlace, Tm)> = rps
                     .iter()
                     .zip(&fvs)
@@ -4957,8 +5033,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         content: Content::Whole(v),
                     },
                 ));
-                s1.holds
-                    .push(Hold::new(x.clone(), vec![(rp, mode_of(*exclusive))]));
+                s1.holds.push(Hold {
+                    initial: vec![v],
+                    ..Hold::new(x.clone(), vec![(rp, mode_of(*exclusive))])
+                });
                 Ok(Some((s1, rest)))
             }
             Stmt::HoldCall {
@@ -5018,6 +5096,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 s3.locals
                     .push((x.clone(), self.yielded_local(&inst, cs, &es)));
                 s3.holds.push(Hold {
+                    initial: es.iter().map(|e| var(self.st, e)).collect(),
                     held: used.into_iter().filter(|e| e.1 != Mode::Val).collect(),
                     kind: HoldKind::Accessor {
                         inst: inst2,
@@ -5153,6 +5232,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let w = self.fresh(&s)?;
         s.logic.push((w.clone(), self.k.snap(self.st, ty)));
         let w = var(self.st, &w);
+        if let Some(Local {
+            content: Content::Whole(t),
+            ..
+        }) = s.lookup(x)
+        {
+            let old = *t;
+            self.constrain(&mut s, ty, old, w);
+        }
         Ok((s.set_content(x, Content::Whole(w)), w))
     }
 
@@ -5354,6 +5441,7 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
             })
             .collect(),
         holds: Shared::default(),
+        extents: Shared::default(),
         logic: logic.into(),
         known: Shared::default(),
         payloads: Shared::default(),
