@@ -132,7 +132,10 @@ impl Ty {
                 types(params, m);
                 ret.ids(m);
             }
-            Ty::Logical { ty } => ty.ids(m),
+            Ty::Logical { ty, form } => {
+                ty.ids(m);
+                form.each_mut(&mut |t| t.ids(m));
+            }
             Ty::Any {
                 binders,
                 logicals,

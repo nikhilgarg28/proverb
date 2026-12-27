@@ -2955,6 +2955,17 @@ impl CheckedLogicEnv {
             && self.reserved.iter().eq(reserved)
     }
 
+    /// Whether the declarations here have these names, in this order.
+    pub(crate) fn declares_in_order(
+        &self,
+        inductives: &LayeredVec<Inductive>,
+        definitions: &Definitions,
+    ) -> bool {
+        let types = self.inductives.iter().map(|i| &i.name);
+        let terms = self.definitions.iter().map(|d| d.name.as_str());
+        types.eq(inductives.iter().map(|i| &i.name)) && terms.eq(definitions.names())
+    }
+
     /// How many leading definitions include every one that was taken as
     /// checked ([`Self::admit_checked`]), not checked here.
     pub(crate) fn assumed(&self) -> usize {
@@ -3049,9 +3060,10 @@ impl CheckedLogicEnv {
     /// others stand: the caller has found that they name none of the former,
     /// directly or through others, and that every row that differs is among
     /// them. That each row stands after those that it uses is the caller's too:
-    /// one that only moved was admitted before, and its place is not looked at. Nothing that was worked out before is kept, for it can be about
-    /// them. None when one is not admitted: only a check in full order can
-    /// say why.
+    /// one that only moved was admitted before, and its place is not looked
+    /// at. Such rows, by where they are in the new revision, are `moved`.
+    /// Nothing that was worked out before is kept, for it can be about them.
+    /// None when one is not admitted: only a check in full order can say why.
     pub(crate) fn exchange(
         &self,
         st: &mut Store,
@@ -3059,6 +3071,7 @@ impl CheckedLogicEnv {
         definitions: &Definitions,
         last: &LogicRows,
         now: &LogicRows,
+        moved: &LogicRows,
     ) -> Option<Self> {
         let mut kernel = self.inductive_kernel();
         kernel.reserved = self.kernel.reserved.clone();
@@ -3072,7 +3085,9 @@ impl CheckedLogicEnv {
         }
         let after = |rows: &LayeredVec<Inductive>, i: usize| rows.get(i)?.after.clone();
         let follows = |i: &usize| after(&self.inductives, *i) == after(inductives, *i);
-        let same_order = last.inductives.iter().chain(&now.inductives).all(follows);
+        let same_order = moved.inductives.is_empty()
+            && last.inductives.iter().chain(&now.inductives).all(follows);
+        let same_definitions = [last, now, moved].iter().all(|r| r.definitions.is_empty());
         let mut next = Self {
             inductives: Arc::new(inductives.clone()),
             following: if same_order {
@@ -3080,7 +3095,7 @@ impl CheckedLogicEnv {
             } else {
                 following(inductives)
             },
-            definitions: match last.definitions.is_empty() && now.definitions.is_empty() {
+            definitions: match same_definitions {
                 true => self.definitions.clone(),
                 false => Arc::new(definitions.0.clone()),
             },
@@ -3091,6 +3106,7 @@ impl CheckedLogicEnv {
             before_trial: None,
             record: self.record.clone(),
         };
+        debug_assert_eq!(next.following, following(inductives));
         // An inductive declaration comes before every definition, or right
         // after the one that it follows.
         let mut order = std::collections::BTreeSet::new();
@@ -5365,6 +5381,77 @@ mod take_tests {
         assert!(before.revise(&mut st, 0, edited[..1].iter()).is_err());
         let other = [edited[0].clone(), definition("other", constant("True"))];
         assert!(before.revise(&mut st, 0, other.iter()).is_err());
+    }
+
+    /// Two propositions change places while a definition is exchanged. Each
+    /// is then still admitted after the definition that it follows.
+    #[test]
+    fn a_proposition_that_moved_follows_its_definition() {
+        let constant = |name: &str| Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        };
+        let definition = |name: &str, value: Term| Definition {
+            name: name.into(),
+            r#type: Term::Sort { level: 0 }.into(),
+            value: value.into(),
+            opaque_body: false,
+        };
+        let shown = |name: &str, after: &str| Inductive {
+            name: name.into(),
+            params: 0,
+            r#type: Term::Sort { level: 0 }.into(),
+            ctors: vec![Ctor {
+                name: format!("{name}.Arm"),
+                r#type: Term::Pi {
+                    domain: Box::new(constant(after)),
+                    body: Box::new(constant(name)),
+                }
+                .into(),
+            }],
+            after: Some(after.into()),
+        };
+        let table = |rows: &[Inductive]| {
+            let mut table = LayeredVec::default();
+            rows.iter().for_each(|row| table.push(row.clone()));
+            table
+        };
+        let (first, second) = (shown("First", "one"), shown("Second", "two"));
+        let rows = |edited: &str| {
+            [
+                definition("one", constant("True")),
+                definition("uses", constant("First")),
+                definition("two", constant("True")),
+                definition("last", constant(edited)),
+            ]
+        };
+        let mut st = Store::new();
+        let declared = [first.clone(), second.clone()];
+        let mut before = CheckedLogicEnv::with_inductives_in(&mut st, &declared, vec![]).unwrap();
+        before.with_store(&mut st, |env| {
+            for d in rows("True") {
+                env.admit(d).unwrap();
+            }
+            env.all_inductives_admitted().unwrap();
+        });
+        let mut definitions = Definitions::default();
+        rows("Second").into_iter().for_each(|d| definitions.push(d));
+        let edited = LogicRows {
+            inductives: vec![],
+            definitions: vec![3],
+        };
+        let moved = table(&[second, first]);
+        let places = LogicRows {
+            inductives: vec![0, 1],
+            definitions: vec![],
+        };
+        let after = before.exchange(&mut st, &moved, &definitions, &edited, &edited, &places);
+        // checked again from the first definition on, both are admitted again
+        let mut again = rows("Second");
+        again[0].value = constant("False").into();
+        let revised = after.unwrap().revise(&mut st, 0, again.iter());
+        let (mut revised, _) = revised.ok().unwrap();
+        revised.all_inductives_admitted().unwrap();
     }
 
     /// A term made in the store outside the kernel is taken in: checked as
