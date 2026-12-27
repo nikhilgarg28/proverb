@@ -1,0 +1,16 @@
+{
+  "question": "Can a provider omit the guard on the query when the key satisfies its guard?",
+  "spec": [
+    "gen.whenever.requires"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q> {}\ntrait Mark {}\ntrait Extra<Q>: Base<Q> whenever Self: Mark, Q: Mark {\n    fn code(&self) -> u32;\n}\n\nstruct Key {}\nstruct Query {}\nimpl Mark for Key {}\nimpl Base<Query> for Key {}\nimpl Extra<Query> for Key { fn code(&self) -> u32 { 1 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Query: Mark"
+  }
+}

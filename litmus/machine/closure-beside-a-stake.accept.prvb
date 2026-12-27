@@ -1,0 +1,23 @@
+//~ question: May code generic over a stake pass a closure on that doesn't mention the stake?
+//~ spec: mach.type, mach.type.arg
+//~ rfc: 0166
+
+use foundation::corp::Holding;
+use std::heap::HeapStake;
+use std::perm::Heap;
+
+fn apply(f: |u32| -> u32, x: u32) -> u32 {
+    f(x)
+}
+
+fn largest<x: HeapStake>(claim: Holding<HeapStake, Heap, x>, n: u32) -> (
+    claim: Holding<HeapStake, Heap, x>,
+    m: u32,
+) {
+    let m = apply([n] |v| if v > n { v } else { n }, 5);
+    (claim, m)
+}
+
+fn main() -> u32 {
+    0
+}

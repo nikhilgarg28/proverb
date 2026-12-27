@@ -3,7 +3,46 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-27
+
+### Conditional traits with explicit use (RFC 0173, accepted)
+
+- A trait such as `BorrowHash<Q>: Borrow<Q> whenever Self: Hash, Q: Hash` requires the crate
+  that implements `Borrow<Q>` to cover every case where both types implement `Hash`.
+  Generic code that uses the combined law names `BorrowHash<Q>` explicitly
+  (`gen.whenever.owner`, `gen.whenever.coverage`, `gen.whenever.use`).
+
+### Four more steps for claims (RFC 0174, accepted)
+
+- A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state
+  lends its stake (`corp.trait`, `corp.claim`, `env.birth`). Authors of types such as `Arc` need these.
+- On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
+
 ## 2026-12-26
+
+### Asm code for RISC-V (RFC 0172, accepted)
+
+- Asm code can be written for 64-bit RISC-V, `asm riscv64 [a0 = x] { .. }`, with the names of the calling convention.
+  There are no flags, an address has no index, and loads and stores ask for alignment (`asm.arch`, `asm.reg`,
+  `asm.mem.address`). An assembler that writes one line as two instructions is ruled out (`asm.exact`).
+
+### How a waiting fiber keeps its memory (RFC 0175, accepted)
+
+A function that may wait is cut into pieces, one after each call that may wait, and keeps what it still needs in the fiber's own block. A
+waiting fiber then holds only that, and `std::fiber` can exist on every target. Nothing changes in the source language. Not built.
+
+### Only a test proves a CPU feature (RFC 0171, accepted)
+
+- `has_popcnt()` is the one way to learn that the CPU has `popcnt`. It is the constant `true` where the program is built
+  only for CPUs that have it. Before, proofs knew the feature in such a build without a call (`asm.arch.has`).
+
+### A memory cell records the exact type of its value (RFC 0166, accepted, not built)
+
+- The record of a stored value also says which type it was stored with, logical arguments included (`mach.type`). This
+  closes a soundness hole: a claim to a cell of one type could become one to a cell of another.
+- A type with a value among its arguments that holds typed records, such as `Holding<HeapStake, Heap, x>`, can't be given
+  to a type parameter of a function (`mach.type.arg`, P0336).
+- The core compares a model that is an argument by the type it is the model of (`core.type.logical`).
 
 ### `Copy` for generic types (RFC 0162, accepted)
 
@@ -15,6 +54,11 @@ only the current rules; the history lives here.
 - A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes
   (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
 - Any other type parameter takes ordinary types, and P0336 says so ([chapter 159](spec/159-proposed-type-levels.md)).
+
+### Forms of operands in asm code (RFC 0169, accepted, not built)
+
+- The contract of an instruction can refuse an operand that the CPU can't encode, such as a constant for `mul`. The core
+  gets a form for `operand!(s)`, and contracts open such a condition with `unfold!` ([chapter 169](spec/169-proposed-asm-operand-forms.md)).
 
 ### Pointers in memory in asm code (RFC 0158, accepted, not built)
 

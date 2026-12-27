@@ -2,6 +2,7 @@ import Reference.Foreign
 import Reference.Coherence
 import Reference.GenericQueries
 import Reference.Usefulness
+import Reference.Conditional
 
 /-!
 The bodies of functions: what type each expression has, and whether each
@@ -3922,11 +3923,13 @@ private partial def tryParts (carrier : Ty) : B (Except String (Option (Ty × Ty
   let cx ← read
   let some key := cx.w.lang.get? "try" | return .error "missing standard Try"
   let carrier ← zonk carrier
-  let .ok (some out) := Queries.protocolMember cx.w (← scope) (← bounds) key "Output" carrier
-    | return .ok none
-  let .ok (some res) := Queries.protocolMember cx.w (← scope) (← bounds) key "Residual" carrier
-    | return .ok none
-  return .ok (some (out, res))
+  let sc ← scope
+  let bs ← bounds
+  let member := (Queries.protocolMember cx.w sc bs key · carrier)
+  return do
+    let some out ← member "Output" | return none
+    let some res ← member "Residual" | return none
+    return some (out, res)
 
 /-- Whether nothing more is to be said of a type: not known here, or an
 error already reported. -/
@@ -6166,7 +6169,7 @@ def toCome (f : SFile) (b : Nat) : Bool :=
 
 /-- Whether a signature contains an ADT indexed by logical values. -/
 def signatureHasLogicalIndices (w : World) (s : FnSig) : Bool :=
-  hasLogicalIndices w s.ret || s.params.any (fun p => hasLogicalIndices w p.ty)
+  unrepresentedIndices w s.generics s.ret || s.params.any (fun p => unrepresentedIndices w s.generics p.ty)
 
 /-- A logical declaration with a permission contract has a statement body. -/
 private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
@@ -6510,6 +6513,19 @@ partial def search (classes : TraitInstance → Array Ty → Bool) (w : World) (
   if metByEvery w goal.key then return true
   let goal := normalApp w tb s goal
   if assumed.contains goal then return true
+  -- Abstract outputs have the bounds declared for that member. Tuple
+  -- permissions have no implementation header: check each component.
+  if let .assoc owner name args := goal.receiver then
+    let bounds := (w.associatedBounds.getD (owner,name) #[]).map (substApp args.toArray)
+    if (assume w tb s bounds.toList #[]).contains goal then return true
+  if w.lang.get? "fungible" == some goal.key && goal.arguments.isEmpty then
+    match goal.receiver with
+    | .proof => return true
+    | .tuple parts =>
+      for receiver in parts do
+        if !(← search classes w tb s assumed depth {goal with receiver}) then return false
+      return true
+    | _ => pure ()
   -- `Typed` by the type's structure, its parameters by what is assumed
   -- (`logic.typeid`)
   if isTyped w goal.key && goal.arguments.isEmpty then
@@ -7472,6 +7488,274 @@ def tables (w : World) : Tables := Id.run do
           bounds := w.instances.map (instanceBounds w),
           fixed := w.instances.map (fixedParameters w)}
 
+namespace Coverage
+open Conditional
+
+private def written (f : SFile) (n : Nat) :=
+  (((f.child n "Bounds").map f.nodes).getD #[]).filter (f.kind · == "Bound")
+
+private def exported (w : World) (key : String) : Bool :=
+  (w.locate key).any fun (fi,d) => visibility w.files[fi]!.src d == 3
+
+/-- Read the original syntax too. Lowering to ordinary bounds intentionally
+drops class tests and fills defaults, both of which matter here. -/
+def rule (w : World) (tb : Tables) (key : String) (decl : Nat) (sc : TyScope) :
+    Option (String × List TraitApplication) := do
+  let tf := w.files[sc.file]!
+  let f := tf.src
+  let [b] := (written f decl).toList | none
+  guard (!f.has b "Question")
+  let a ← boundApplication w sc (.param 0) b
+  let (fi,d,parent) ← traitScope w a.key
+  guard (w.files[fi]!.pkg == tf.pkg && sc.generics.size == parent.generics.size)
+  let supplied := (segments f (← f.child b "PathType")).2
+  let args := (supplied.map f.nodes).getD #[]
+  guard (args.size + 1 == sc.generics.size)
+  let ps ← (parameters w sc.file sc.generics).toOption
+  let qs ← (parameters w fi parent.generics).toOption
+  for i in [1:ps.size] do
+    let p := ps[i]!
+    let q := qs[i]!
+    guard (p.kind == .type && q.kind == .type && p.copyClass == q.copyClass &&
+      p.maybeLinear == q.maybeLinear && p.logical == q.logical && p.closed == q.closed &&
+      p.default.map (readTy w sc ·) == q.default.map (readTy w parent ·) &&
+      a.arguments[i-1]? == some (.param i) && f.text args[i-1]! == p.name)
+  let own := boundsOf w sc
+  let inherited := boundsOf w parent
+  guard (own.all inherited.contains && inherited.all own.contains)
+  let members := ((f.child decl "ItemList").map f.nodes).getD #[]
+  guard (!members.any (f.kind · == "TypeItem"))
+  let mut guards := #[]
+  for clause in ["WheneverClause", "WhereClause"] do
+    for pred in ((f.child decl clause).map f.nodes).getD #[] do
+      if f.kind pred != "WherePred" then continue
+      let receiver := readTy w sc (← (f.nodes pred).find? (fun c => isType (f.kind c)))
+      for n in written f pred do
+        let g ← boundApplication w sc receiver n
+        guard (!f.has n "Question")
+        if clause != "WheneverClause" then continue
+        let .param slot := receiver | none
+        guard (slot < sc.generics.size && g.arguments.isEmpty && !metByEvery w g.key)
+        guard ((segments f (← f.child n "PathType")).2.isNone)
+        let (gi,gd,gs) ← traitScope w g.key
+        guard (gs.generics.size == 1 && (w.files[gi]!.src.child gd "WheneverClause").isNone)
+        guards := guards.push g
+  guard (!guards.isEmpty)
+  if exported w a.key then
+    guard (exported w key && guards.all (exported w ·.key))
+  let facts := assume w tb default (a :: guards.toList) #[]
+  guard ((clauseBounds w sc decl "WhereClause").all fun g =>
+    facts.contains (normalApp w tb default g))
+  let fixed := traitDeclEqualities w parent d
+  guard ((traitDeclEqualities w sc decl).all fun e =>
+    fixed.any fun p => e.projection == p.projection && e.value == p.value)
+  return (a.key, guards.toList)
+
+private def bindings (w : World) (i : TraitInstance) :=
+  declarationEqualities w (instanceScope i) i.node
+
+private def validHead (w : World) (tb : Tables) (ix : Nat) : Bool :=
+  let i := w.instances[ix]!
+  uniform w i tb.bounds[ix]! (bindings w i)
+
+private def require (w : World) (tb : Tables) (r : Region) (ix : Nat)
+    (gs : Array Generic) (args : Array Ty) : Region := Id.run do
+  let mut classes := r.classes
+  for (g,t) in gs.zip args do
+    if g.kind == .type && (g.copyClass || !g.maybeLinear) then
+      classes := classes.push (t,g.copyClass,!g.maybeLinear)
+  let mut outputs := r.outputs
+  for e in bindings w w.instances[ix]! do
+    let l := e.projection.subst args
+    let h := e.value.subst args
+    if l != h then outputs := outputs.push (l,h)
+  return {r with classes, outputs, bounds := r.bounds ++ tb.bounds[ix]!.map (substApp args)}
+
+/-- A fresh copy of the implementation. Resolve parameters fixed by
+associated bindings in dependency order, before using any of its bounds. -/
+private def fresh (w : World) (tb : Tables) (r : Region) (ix : Nat) :
+    Result (Region × Array Ty) := do
+  let i := w.instances[ix]!
+  let gs ← parameters w i.file i.generics
+  let mut args := (Array.range gs.size).map fun j => Ty.param (r.sub.size + j)
+  for (n,p) in tb.fixed[ix]! do
+    args := args.set! n (p.subst args)
+  let group := (List.range gs.size).filter (gs[·]!.kind != .type)
+  let independent := group.map (· + r.sub.size) :: r.independent
+  let next := {r with independent, sub := r.sub ++ args, gs := r.gs ++ gs}
+  return (require w tb next ix gs args, args)
+
+private def unify (w : World) (r : Region) (xs ys : List Ty) :=
+  intersect w r xs ys boundLimit (typeSize · ≤ sizeLimit)
+
+/-- Resolve the same output consistently even if two different headers
+constrain it. A substitution may expose another concrete projection. -/
+private def consistent (w : World) (tb : Tables) (start : Region) :
+    Result (Option Region) := do
+  let mut r := start
+  for _ in [:r.sub.size+1] do
+    let before := r.sub
+    let mut known : List (Ty × Ty) := []
+    for (l,h) in r.outputs do
+      let a := resolve w tb default 129 (l.subst r.sub)
+      let b := resolve w tb default 129 (h.subst r.sub)
+      let mut x := a
+      if (a matches .assoc ..) && (structuralSource w a).isNone then
+        let some (_,other) := known.find? (·.1 == a) | do
+          known := (a,b) :: known
+          continue
+        x := other
+      let some next ← unify w r [x] [b] | return none
+      r := next
+    if r.sub == before then return some r
+  throw ()
+
+/-- Search only the anchor owner's dependencies and the shipped libraries.
+Reachability is computed from manifest edges, independently of imports. -/
+private def available (w : World) (tb : Tables) (owner : String)
+    (edges : Array (String × String)) : Tables := Id.run do
+  let mut seen := [owner]
+  for _ in [:edges.size] do
+    let before := seen.length
+    for (source,target) in edges do
+      if seen.contains source && !seen.contains target then seen := target :: seen
+    if seen.length == before then break
+  let byTrait := tb.byTrait.map fun _ ids => ids.filter fun ix =>
+    let f := w.files[w.instances[ix]!.file]!
+    f.standard || seen.contains f.pkg
+  return {tb with byTrait}
+
+/-- A partial intersection keeps the prerequisite abstract. Only a whole
+match entitles us to add that implementation's prerequisites. -/
+private def expand (w : World) (tb : Tables) (start : Region)
+    (budget : Nat) : Result (Option Region × Nat) := do
+  let mut r := start
+  let mut seen := #[]
+  let mut n := 0
+  for used in [:budget] do
+    let some b := r.bounds[n]? | return (some r, budget-used)
+    n := n + 1
+    let g := normalApp w tb default (substApp r.sub b)
+    if seen.contains g || metByEvery w g.key || (g.receiver matches .param _ | .assoc ..) then continue
+    seen := seen.push g
+    let actual := head g
+    if actual.any (typeSize · > sizeLimit) then throw ()
+    let mut possible := false
+    let mut full := none
+    for ix in tb.byTrait.getD g.key #[] do
+      if let some args := instanceArguments w tb default 129 ix actual then
+        if full.isSome then throw ()
+        full := some (ix,args)
+      else
+        let (probe,args) ← fresh w tb r ix
+        let other := substApp args w.instances[ix]!.application
+        if (← unify w probe actual (head other)).isNone then continue
+      unless validHead w tb ix do throw ()
+      possible := true
+    if !possible && !g.arguments.any (fun t => t matches .param _ | .assoc ..) then
+      return (none,budget-used-1)
+    if let some (ix,args) := full then
+      let i := w.instances[ix]!
+      r := require w tb r ix (← parameters w i.file i.generics) args
+  if n < r.bounds.size then throw ()
+  return (some r,0)
+
+/-- Instantiate only the provider parameters. No collection of narrower
+providers can stand in for a provider of the whole remaining region. -/
+private def covered (w : World) (tb : Tables) (file : Nat) (key : String)
+    (r : Region) (actual : List Ty) (guards : List TraitApplication) : Result Bool := do
+  let facts := guards ++ r.bounds.toList.map (substApp r.sub)
+  let normalize := resolve w tb default 129
+  let some sc ← reduceClasses w file r normalize namesAssociated facts.toArray | return true
+  let assumed := assume w tb default facts #[]
+  let classes := Queries.instanceClasses w sc facts.toArray
+  let mut found := false
+  for ix in tb.byTrait.getD key #[] do
+    let i := w.instances[ix]!
+    if w.files[i.file]!.pkg != w.files[file]!.pkg then continue
+    let some args := instanceArguments w tb default 129 ix actual | continue
+    if found || !classes i args then return false
+    found := true
+    for b in tb.bounds[ix]! do
+      unless holdsWith classes w tb default assumed (substApp args b) do return false
+    for e in bindings w i do
+      let l := e.projection.subst args
+      let h := e.value.subst args
+      if normalize l != normalize h &&
+          !r.outputs.any (fun (a,b) => a.subst r.sub == l && b.subst r.sub == h) then
+        return false
+  return found
+
+/-- Revisit free subjects when another guard specializes them. Bounds and
+bindings follow the same substitution through all branches. -/
+private def cover (w : World) (tb : Tables) (key : String) (anchor : Nat)
+    (guards : List TraitApplication) : Result Bool := do
+  let i := w.instances[anchor]!
+  let (first,args) ← fresh w tb {} anchor
+  let original := head (substApp args i.application)
+  let mut todo := [(first,guards)]
+  let mut budget := boundLimit
+  for _ in [:boundLimit] do
+    let (branch,pending) :: rest := todo | return true
+    todo := rest
+    let some r ← consistent w tb branch | continue
+    let actual := original.map (·.subst r.sub)
+    let goals := pending.map (substApp actual.toArray)
+    if let some n := goals.findIdx? (fun g => !(g.receiver matches .param _)) then
+      let g := goals[n]!
+      let remaining := pending.eraseIdx n
+      for ix in tb.byTrait.getD g.key #[] do
+        if budget == 0 then throw ()
+        budget := budget - 1
+        let (probe,params) ← fresh w tb r ix
+        let other := substApp params w.instances[ix]!.application
+        let some next ← unify w probe (head g) (head other) | continue
+        unless validHead w tb ix do throw ()
+        todo := (next,remaining) :: todo
+      continue
+    let (expanded,left) ← expand w tb r budget
+    budget := left
+    let some expanded := expanded | continue
+    let some next ← consistent w tb expanded | continue
+    if next.sub != r.sub then
+      todo := (next,pending) :: todo
+      continue
+    if !(← covered w tb i.file key next actual goals) then return false
+  throw ()
+
+/-- Check every anchor, even one never used by a caller. Report an
+ill-shaped provider once, at its own header. -/
+def check (w : World) (tb : Tables) (cycles : Array (Nat × String × Nat))
+    (edges : Array (String × String)) :
+    Array (Nat × String × Nat) := Id.run do
+  let mut out := #[]
+  let mut scopes : Std.HashMap String Tables := {}
+  for (key, _) in tb.traits.toList do
+    let some (fi,decl,sc) := traitScope w key | continue
+    let f := w.files[fi]!.src
+    let some clause := f.child decl "WheneverClause" | continue
+    if cycles.contains (fi,"P0247",(f.child decl "Ident").getD decl) then continue
+    let some (base,guards) := rule w tb key decl sc | do
+      out := out.push (fi,"P0225",clause)
+      continue
+    let mut invalid := #[]
+    for ix in tb.byTrait.getD key #[] do
+      let i := w.instances[ix]!
+      unless validHead w tb ix do
+        out := out.push (i.file,"P0225",i.node)
+        invalid := invalid.push w.files[i.file]!.pkg
+    for ix in tb.byTrait.getD base #[] do
+      let i := w.instances[ix]!
+      let owner := w.files[i.file]!.pkg
+      if !scopes.contains owner then scopes := scopes.insert owner (available w tb owner edges)
+      let some scope := scopes[owner]? | continue
+      if !validHead w tb ix || (!invalid.contains owner &&
+          (cover w scope key ix guards).toOption != some true) then
+        out := out.push (i.file,"P0225",i.node)
+  return out
+
+end Coverage
+
 /-- The form checks of each implementation, as (file, code, node), and the
 traits whose implementations define an associated type against the rule. -/
 def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List String := Id.run do
@@ -7548,8 +7832,15 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
   let mut out := #[]
   for ix in [:w.instances.size] do
     let i := w.instances[ix]!
-    let required := tb.traits.getD i.application.key #[]
-    let some (_, tdecl, tsc) := traitScope w i.application.key | continue
+    let mut required := tb.traits.getD i.application.key #[]
+    let some (fi, tdecl, tsc) := traitScope w i.application.key | continue
+    -- Bounds on associated outputs are obligations of this implementation
+    -- too. Check them after substituting the head, in the same scope.
+    let f := w.files[fi]!.src
+    for m in ((f.child tdecl "ItemList").map f.nodes).getD #[] do
+      if f.kind m != "TypeItem" then continue
+      let some tok := f.child m "Ident" | continue
+      required := required ++ w.associatedBounds.getD (i.application.key, f.text tok) #[]
     let fixes := traitDeclEqualities w tsc tdecl
     if required.isEmpty && fixes.isEmpty then continue
     if tsc.generics.size - 1 != i.application.arguments.size then continue
@@ -7557,8 +7848,9 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
     let s : FnSig := {(default : FnSig) with file := i.file, node := i.node + 1}
     let assumed := assume w tb s tb.bounds[ix]!.toList.reverse #[]
     let head := #[i.application.receiver] ++ i.application.arguments
+    let classes := Queries.instanceClasses w (instanceScope i) tb.bounds[ix]!
     for r in required do
-      match answer (fun _ _ => true) w tb s assumed (substApp head r) with
+      match answer classes w tb s assumed (substApp head r) with
       | some true => pure ()
       | some false => out := out.push (i.file, "P0225", i.node)
       | none => out := out.push (i.file, "P0288", i.node)
@@ -8270,7 +8562,8 @@ partial def logicalArgErrors (w : World) (sc : TyScope) (found : String → Opti
     out := out.push (f.line n)
   return out
 
-def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
+def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64)
+    (dependencies : Array (String × String) := #[]) : Array FileResult × Array String := Id.run do
   let mut w := build files pointerBits
   let mut out : Array FileResult := files.map fun tf =>
     { pkg := tf.pkg, path := tf.path, uses := #[], errors := #[], skipped := #[] }
@@ -8399,7 +8692,9 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   let tb := Founded.tables w
   let (prepared, founded) := Founded.prepare w tb
   w := prepared
-  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w ++ Growth.check w ++
+  let cycles := Founded.acyclic w tb
+  for (fi, code, pos) in founded ++ cycles ++ Founded.requirements w tb ++
+      Founded.Coverage.check w tb cycles dependencies ++ Finite.check w ++ Growth.check w ++
       Recursive.check w (fun fi => !alone && files[fi]!.standard) ++
       Finite.traitValues w (fun fi => !alone && files[fi]!.standard) do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}

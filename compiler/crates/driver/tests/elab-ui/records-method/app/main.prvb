@@ -1,0 +1,11 @@
+use foundation::corp::Holding;
+use std::heap::HeapStake;
+use std::perm::Heap;
+
+fn first<x: HeapStake>(
+    claim: Result<Holding<HeapStake, Heap, x>, u32>,
+) -> Result<Holding<HeapStake, Heap, x>, u32> {
+    Ok(claim?)
+}
+
+fn main() {}

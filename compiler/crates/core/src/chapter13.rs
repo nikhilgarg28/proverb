@@ -312,9 +312,12 @@ pub enum Ty {
     Const {
         arg: Len,
     },
-    /// A logical type in a field or parameter position.
+    /// A type of the logic, `ty`, in a field or parameter position or among
+    /// the arguments of a type, with its form as the source has it.
     Logical {
         ty: LogicalTy,
+        #[serde(default, skip_serializing_if = "Form::omit")]
+        form: Form,
     },
     /// `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`).
     /// One type binder per entry of `binders`: its bounds, each a trait and
@@ -329,6 +332,66 @@ pub enum Ty {
         logicals: Vec<LogicalTy>,
         body: Box<Ty>,
     },
+}
+
+/// Which type of the logic an argument of a type is (`core.type.logical`), as
+/// far as what it is to proofs doesn't say: the models of two run-time types
+/// can be one type to proofs. Proofs see nothing of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Form {
+    /// What it is to proofs tells all.
+    #[default]
+    Plain,
+    /// `Snap<T>`.
+    Snap { ty: Box<Ty> },
+    /// `ModelOf<T>`.
+    Model { ty: Box<Ty> },
+    /// A type `T` that stands there itself, as in `List<T>`.
+    #[serde(rename = "self")]
+    Itself { ty: Box<Ty> },
+    /// The forms of its arguments that are types, in order: those of
+    /// `List<ModelOf<T>>` are one, `ModelOf<T>`.
+    Parts { forms: Vec<Form> },
+}
+
+impl Form {
+    /// Whether `Plain` may be left out when written ([`Evidence::omit`]).
+    pub fn omit(&self) -> bool {
+        *self == Form::Plain && !terms::as_ids()
+    }
+
+    /// The form with `f` applied to each type in it.
+    pub fn map(&self, f: &mut dyn FnMut(&Ty) -> Ty) -> Form {
+        let mut form = self.clone();
+        form.each_mut(&mut |t| *t = f(t));
+        form
+    }
+
+    pub fn each_mut(&mut self, f: &mut dyn FnMut(&mut Ty)) {
+        match self {
+            Form::Plain => {}
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => f(ty),
+            Form::Parts { forms } => forms.iter_mut().for_each(|g| g.each_mut(f)),
+        }
+    }
+
+    /// Whether `p` holds of some type in it.
+    pub fn any(&self, p: &mut dyn FnMut(&Ty) -> bool) -> bool {
+        match self {
+            Form::Plain => false,
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => p(ty),
+            Form::Parts { forms } => forms.iter().any(|g| g.any(p)),
+        }
+    }
+}
+
+impl Ty {
+    /// The type of the logic `ty`, which says all of itself.
+    pub fn logical(ty: LogicalTy) -> Ty {
+        let form = Form::Plain;
+        Ty::Logical { ty, form }
+    }
 }
 
 /// A type binder of a trait value type: its bounds and whether it is
@@ -1150,6 +1213,12 @@ impl Bound {
         }
     }
 
+    /// Whether it is the name of a trait and nothing else, in which there is
+    /// nothing to replace.
+    pub fn is_name(&self) -> bool {
+        self.args.is_empty() && self.indices.is_empty() && self.bindings.is_empty()
+    }
+
     /// The bound with type parameters replaced and terms substituted in its
     /// arguments, indices and bindings.
     pub fn subst_all(
@@ -1622,6 +1691,11 @@ pub struct StructDecl {
     /// Its logical parameters, each with its type over the type parameters
     /// and those before it.
     pub indices: Vec<(String, LogicalTy)>,
+    /// The logical parameters whose types are propositions, which elaboration
+    /// knows from the source: what tells an exact type nothing is a proof
+    /// (`mach.type`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub proof_indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
     /// The fields whose types are propositions, which elaboration knows
     /// from the source: a proof field's snapshot is the proof
@@ -1673,6 +1747,13 @@ pub struct StructDecl {
 }
 
 impl StructDecl {
+    /// The logical parameters that are no proofs, as positions
+    /// (`Kernel.valueArgs`).
+    pub fn values(&self) -> Vec<usize> {
+        let value = |i: &usize| !self.proof_indices.contains(&self.indices[*i].0);
+        (0..self.indices.len()).filter(value).collect()
+    }
+
     /// The number that the struct is declared aligned to, at the type
     /// arguments `types`, where it is known.
     pub fn align_number(&self, types: &[(String, Ty)]) -> Option<u64> {
@@ -1701,6 +1782,10 @@ pub struct OwnModel {
     pub ty: Tm,
     #[serde(rename = "fn")]
     pub r#fn: String,
+    /// The form of `ty` over the struct's type parameters
+    /// (`core.type.logical`).
+    #[serde(default, skip_serializing_if = "Form::omit")]
+    pub form: Form,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical
@@ -2367,7 +2452,9 @@ mod consts;
 pub mod context;
 pub mod erase;
 pub mod error;
+pub mod exact;
 pub mod fill;
+pub mod form;
 pub mod founded;
 mod functions;
 pub use functions::Functions;

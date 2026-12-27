@@ -3587,12 +3587,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
     let open = b.func("app::open", vec![(a, t::Mode::Val)], account, body);
     let p = checks(&[logical_adt(false), account_decl, open]);
     let s = p.structs.iter().find(|s| s.name == "app::Account").unwrap();
-    assert_eq!(
-        s.fields[1].1,
-        c::Ty::Logical {
-            ty: lt(k::c("app::Credits", &[]))
-        }
-    );
+    assert_eq!(s.fields[1].1, c::Ty::logical(lt(k::c("app::Credits", &[]))));
     let text = show(body_of(&p, "app::open"));
     assert!(text.contains("app::Credits.mk"), "{text}");
 }
@@ -4007,6 +4002,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         c_abi: false,
         type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],
         indices: vec![("x".into(), c::LogicalTy::None)],
+        proof_indices: vec![],
         fields: vec![("_seal".into(), c::Ty::unit())],
         proofs: vec![],
         plain: true,
@@ -4058,9 +4054,7 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     );
     e.large_types.insert("Record".into());
     let st = &mut c::new_store();
-    let stake = c::Ty::Logical {
-        ty: trees::prop(st, &c::tree::c("Record", &[])),
-    };
+    let stake = c::Ty::logical(trees::prop(st, &c::tree::c("Record", &[])));
     let issuer = c::Ty::Named {
         name: "lib::Ledger".into(),
         args: vec![],

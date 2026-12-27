@@ -1,0 +1,12 @@
+{
+  "question": "Can a caller with both conditional bounds select a method by trait name?",
+  "spec": [
+    "gen.whenever.use"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q> {}\ntrait Mark {}\ntrait Extra<Q>: Base<Q> whenever Self: Mark, Q: Mark {\n    fn code(&self) -> u32;\n}\n\ntrait Other<Q>: Base<Q> whenever Self: Mark, Q: Mark {\n    fn code(&self) -> u32;\n}\nfn pick<Q: Mark, K: Extra<Q> + Other<Q>>(key: &K) -> u32 {\n    <K as Other<Q>>::code(&key)\n}\n"
+  }
+}

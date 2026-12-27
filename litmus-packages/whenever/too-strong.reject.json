@@ -1,0 +1,16 @@
+{
+  "question": "Can the only implementation demand an unrelated extra bound?",
+  "spec": [
+    "gen.whenever.coverage"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q> {}\ntrait Mark {}\ntrait Input {}\ntrait Stored {}\ntrait Extra<Q>: Base<Q> whenever Self: Mark, Q: Mark {}\nstruct Wrap<T> { value: T }\nimpl<T: Input> Base<T> for Wrap<T> {}\nimpl<T: Stored> Mark for Wrap<T> {}\ntrait Special {}\nimpl<T: Input + Stored + Mark + Special> Extra<T> for Wrap<T> {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "T: Special"
+  }
+}

@@ -1990,6 +1990,21 @@ impl<'w> R<'w> {
             item.name,
             self.w.visibility_written(vis, self.id)
         ));
+        let d = if let Some(Owner::Item(id)) = self.signature_owner
+            && vis == Vis::Public
+            && self
+                .w
+                .file(self.w.item(id).file)
+                .parsed
+                .tree
+                .node(self.w.item(id).node)
+                .child(Kind::WheneverClause)
+                .is_some()
+        {
+            d.note("a public conditional trait needs a public path to every guard")
+        } else {
+            d
+        };
         self.error(d);
     }
 
@@ -3812,8 +3827,27 @@ impl<'w> R<'w> {
             // half of a tree is tokens, which hold nothing to resolve
             if !c.is_token() {
                 self.walk(c);
+            } else if c.kind() == Kind::LeftOut {
+                self.left_out(c);
             }
         }
+    }
+
+    /// The names in a branch that configuration leaves out are not looked
+    /// up, but an import that has one of them counts as used (`cfg.helpers`).
+    fn left_out(&mut self, n: Node<'w>) {
+        let mut used = Vec::new();
+        for word in n.left_out_words(&self.f.text) {
+            for ty in [false, true] {
+                for block in &self.blocks {
+                    block.lookup(word, ty);
+                }
+                let imports = &self.w.imports;
+                imports.lookup(self.w, self.f.module, word, ty, self.id, &mut used);
+            }
+        }
+        let used = used.into_iter().map(|origin| (n.index(), origin));
+        self.used_imports.extend(used);
     }
 
     /// A called path: a value, or an alias of a trait value type, which

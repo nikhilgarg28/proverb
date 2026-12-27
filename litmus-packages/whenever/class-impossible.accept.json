@@ -1,0 +1,12 @@
+{
+  "question": "Can a guard require Copy of a type without a Copy declaration?",
+  "spec": [
+    "gen.whenever.regions"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base {}\ntrait Mark {}\ntrait Extra: Base whenever Self: Mark {}\nstruct Bag<T: ?Discard> { x: T }\nstruct Cup<T: ?Discard> { x: T }\nimpl<T: Copy> Mark for Cup<T> {}\nimpl<U: ?Discard> Base for Cup<Bag<U>> {}\n"
+  }
+}

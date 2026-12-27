@@ -428,3 +428,15 @@ fn short_matches_expand_in_proofs_and_executable_code() {
 ",
     );
 }
+
+#[test]
+fn contextual_whenever() {
+    golden(
+        "trait Extra<Q>:Base<Q> whenever Self:P+R,Q:S{} fn whenever(){}",
+        "trait Extra<Q>: Base<Q> whenever Self: P + R, Q: S {}\n\nfn whenever() {}\n",
+    );
+    golden(
+        "trait Compatible<Query>:Borrow<Query> whenever Self:Equality+Ordering+Hash, Query:Equality+Ordering+Hash where Query:Equality{}",
+        "trait Compatible<Query>: Borrow<Query>\nwhenever Self: Equality + Ordering + Hash, Query: Equality + Ordering + Hash\nwhere Query: Equality\n{}\n",
+    );
+}

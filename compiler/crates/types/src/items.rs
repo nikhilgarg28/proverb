@@ -3591,9 +3591,30 @@ pub(crate) fn read_generics(
                 }
             }
         }
+        // Parameter guards are ordinary parameter bounds at use sites.
+        // Keep them separate in the syntax for declaration and coverage checks.
+        if decl.kind() == K::TraitItem {
+            generic
+                .bound_nodes
+                .extend(guard_nodes(decl, text, &generic.name));
+        }
         out.push(generic);
     }
     out
+}
+
+fn guard_nodes(decl: Node<'_>, text: &str, name: &str) -> Vec<u32> {
+    decl.child(K::WheneverClause)
+        .into_iter()
+        .flat_map(|clause| clause.children())
+        .filter(|p| {
+            p.kind() == K::WherePred && p.child(K::PathType).is_some_and(|t| t.text(text) == name)
+        })
+        .filter_map(|p| p.child(K::Bounds))
+        .flat_map(|b| b.children())
+        .filter(|b| b.kind() == K::Bound)
+        .map(|b| b.index())
+        .collect()
 }
 
 /// The value of a numeral written as a type argument, `7` in `Right<7>`,
@@ -5007,6 +5028,9 @@ fn interface(
         .map(|b| b.index())
         .collect::<Vec<_>>();
     bounds.extend(lower.requirements(self_ty, &inherited));
+    // Self guards use the existing supertrait dictionary and cycle checks.
+    let guards = guard_nodes(decl, reader.text(item.file), "Self");
+    bounds.extend(lower.requirements(self_ty, &guards));
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(decl, Some(&app));
     // what the trait's bounds fix holds in its members too

@@ -96,6 +96,11 @@ fn borrows_do_not_leave_the_block_that_lends_them() {
 }
 
 #[test]
+fn a_memory_cell_keeps_the_exact_type_of_its_value() {
+    each_is_refused("records.prvb");
+}
+
+#[test]
 fn a_function_that_should_not_pass_fails_this_test() {
     let text = "\
 fn in_bounds(s: &[u32]) needs(@(0 < s.len())) {

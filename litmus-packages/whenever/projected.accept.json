@@ -1,0 +1,13 @@
+{
+  "question": "Can a binding in the guard determine the type used by a projected provider bound?",
+  "spec": [
+    "gen.whenever.regions",
+    "gen.whenever.coverage"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q> {}\ntrait Mark {}\ntrait Source { type Item; }\ntrait Show {}\ntrait Extra<Q>: Base<Q> whenever Self: Mark {}\nstruct Wrap<I> { value: I }\nimpl<I> Base<I> for Wrap<I> {}\nimpl<X: Show, I: Source<Item = X>> Mark for Wrap<I> {}\nimpl<I: Source> Extra<I> for Wrap<I> where I::Item: Show {}\n"
+  }
+}

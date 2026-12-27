@@ -48,11 +48,13 @@ when it is out of date.
 | [Instructions and register types are imported as any other item, and only the registers are there by name](asm-names-are-imported.md) | 2026-12-24 20:51Z | `asm.arch`, `asm.reg` (proposed) | — |
 | [Asm code names its architecture, and `cfg` selects it](asm-names-its-architecture.md) | 2026-12-24 19:32Z | `syntax.asm`, `asm.arch` (proposed) | — |
 | [`asm` is a keyword, and running assembly code needs no permission](asm-needs-no-permission.md) | 2026-12-23 23:05Z | `syntax.asm` (proposed) | — |
+| [Only a call of `has_f()` proves that the CPU has a feature](asm-only-a-test-proves-a-feature.md) | 2026-12-26 21:53Z | `asm.arch.has` | — |
 | [Asm code says so where an instruction uses only a part of a number, unless a proof shows that nothing is lost](asm-partial-reads-are-written.md) | 2026-12-24 16:32Z | `asm.reg.read`, `asm.operand` (proposed) | — |
 | [In asm code a pointer in memory has a rule of its own, and `bool` and `char` wait for `transmute`](asm-pointers-in-memory-have-their-own-rule.md) | 2026-12-26 07:14Z | `core.asm.mem.at`, `core.asm.mem.ptr` (proposed) | — |
 | [A register is a place of an ordinary union type, `Unset` or `Set`, with methods that read it as other types](asm-registers-are-unions.md) | 2026-12-24 18:10Z | `asm.reg`, `asm.reg.read` (proposed) | — |
 | [A register that assembly code has not given a value cannot be read until it is written](asm-registers-are-written-before-read.md) | 2026-12-24 04:09Z | `asm.reg.read` (proposed) | — |
 | [In asm code a register is a place with its bare name](asm-registers-have-bare-names.md) | 2026-12-24 19:02Z | `asm.reg` (proposed) | — |
+| [Asm code for RISC-V names registers as the calling convention does, and wide loads there prove their alignment](asm-riscv-names-and-alignment.md) | 2026-12-26 23:45Z | `asm.arch`, `asm.reg`, `asm.mem.address` | — |
 | [Every assignment installs the new value, then drops the old one, for locals, fields, elements and places reached through references alike](assignment-installs-then-drops.md) | 2026-12-18 08:34Z | `mach.assign`, `values.open.assign`, ch14 `p = e`, `values.element.move` | D160 |
 | [Nikhil: an associated type's logical arguments are part of its type, so `S::Inside<{k}>` and `S::Inside<{j}>` are one type only when `k` and `j` are the same term](associated-index-arguments-are-identity.md) | 2026-12-19 15:38Z | ch7 `gen.assoc`; ch6 `ops.using.key`; the type checker's projections | — |
 | [An atomic instruction in asm code promises what one call of std does, its order included](atomic-instructions-promise-one-std-call.md) | 2026-12-25 22:54Z | `asm.instr.atomic` (proposed) | — |
@@ -155,6 +157,8 @@ when it is out of date.
 | [Require explicit lending blocks and iterator loop heads](explicit-lending.md) | 2026-12-20 | ops.receiver.lend, ops.receiver.only, elab.receiver.order, elab.receiver.extent, elab.receiver.exit, ops.for.consume, ops.for.lend | — |
 | [Decision 8: explicit model relation for handwritten and derived `PartialEq`](explicit-model-relation-for-partial-eq.md) | 2026-12-15 | ch07 | D92 |
 | [Only the programmer introduces a case split on an enum or struct value](explicit-value-cases.md) | 2026-12-19 | search, Core | — |
+| [Write the bounds of a generic `whenever` implementation explicitly](explicit-whenever-bounds.md) | 2026-12-27 | `gen.whenever.requires`, `gen.whenever.coverage` | — |
+| [Require explicit use of a `whenever` trait in the first version](explicit-whenever-use.md) | 2026-12-27 | `gen.whenever.use` | — |
 | [Statement facts end with their block; tail-expression facts go where the value goes; join and exit facts scoped to the join's block](fact-scopes-at-blocks-and-joins.md) | 2026-12-15 21:12Z | ch14 | D98 |
 | [A fact that every path out of a construct has is known after it, and no other](facts-every-exit-has-are-known-after.md) | 2026-12-26 07:02Z, 07:07Z | `logic.facts.exits`, `logic.facts.loop-exit`, `ops.loop.named`, `ops.match.while-let`, `elab.join` | — |
 | [fd24ae: migrate the program; no search change, no richer primitive fact](fd24ae-migrate-program.md) | 2026-12-15 23:49Z | search | D101 |
@@ -186,6 +190,7 @@ when it is out of date.
 | [`foundation` holds the basics it needs (the marker traits, `Option`, and the logical basics such as `Nat`, `List` and `Snap`), and `std` re-exports them, as Rust's `core` and `std` do; every `std::` path keeps working. The move is made after #270 lands](foundation-holds-the-basics.md) | 2026-12-19 02:25Z | packages, `mod.prelude` | — |
 | [`foundation` is its own built-in crate from the start (not a `std` module first): the compiler ships it beside `std`, loads it before `std`, and `std` depends on it](foundation-is-its-own-crate.md) | 2026-12-19 01:00Z | `mach.model`, packages | — |
 | [Fractions stay in the Heap's cell permission, with `Ref`/`RefMut` on top](fractions-in-heap-cell-permission.md) | 2026-12-18 03:04Z | `heap.grant` | D156 |
+| [A function that may wait is cut at each call that may wait](functions-that-may-wait-are-cut.md) | 2026-12-27 07:02Z | `fiber.cut`, `fiber.frame` | — |
 | [`Fungible`'s law is an ordinary `fn same(a: &Self, b: &Self)`: two values held at once have equal snapshots](fungible-law-takes-held-values.md) | 2026-12-23 06:08Z | `perm.fungible`, `fn.contract.fungible` | — |
 | [Generated impls in the same file's tree, own text buffer and origin table](generated-impls-in-same-file-tree.md) | 2026-12-15 19:06Z | diagnostics | D84 |
 | [Generic code is checked once for types of every level, as in Lean, so it works at `Heap`: type parameters of types, and those bounded by `Logical`, take types that hold typed memory's records, and all others take ordinary types](generic-code-takes-records.md) | 2026-12-26 10:31Z | `logic.level`, `logic.level.param`, `logic.level.arg`, `core.level`, `core.level.check`, `core.kernel.level` | — |
@@ -227,6 +232,7 @@ when it is out of date.
 | [A let binds only the outermost operation’s outputs, so `let x # known = f()?;` names the continuing proof from `Try::branch` and a separate let can name what `f` gives.](let-binds-outermost-operation-outputs.md) | 2026-12-18 09:08Z | `fn.contract.explicit`, `ops.try.fact`, `elab.table` | D134 |
 | [`let` may take a proof apart in any function, when it names only proofs](let-takes-a-proof-apart-in-running-code.md) | 2026-12-25 05:47Z | `logic.prop.match.let` | — |
 | [Library functions have kernel-checked bodies; no binding std fns to prelude definitions](library-fns-have-kernel-checked-bodies.md) | 2026-12-09 | std | D24 |
+| [Move Lifetime to foundation](lifetime-in-foundation.md) | 2026-12-26 | foundation and standard library layout, `life.rules`, `mod.prelude` | — |
 | [`linear` considers at most 64 facts and 64 atoms, twice as many as before](linear-considers-64-facts-and-atoms.md) | 2026-12-24 12:02Z | `logic.hole.linear.facts` | — |
 | [`linear` counts only the facts that can help towards its limit of 64](linear-counts-facts-that-can-help.md) | 2026-12-26 10:53Z | `logic.hole.linear.facts` | — |
 | [RFC 0090's example of a fact about a struct that holds itself through `Box` becomes an accepted one, since RFC 0108 gives the struct a snapshot type](list-value-example-is-accepted.md) | 2026-12-26 00:27Z | `mem.containers`, `types.snapshot.recursive` | — |
@@ -253,6 +259,7 @@ when it is out of date.
 | [Map array fields in Core (M1-207)](map-array-fields-in-core.md) | 2026-12-16 06:08Z | Core | D107 |
 | [The block of bytes that a value holds and a `using` block lends is `MemBlock<N, ALIGN>`: two numbers give its size and alignment, and it is not tied to the stack](mem-block-takes-two-numbers.md) | 2026-12-24 00:34Z, 06:00Z | `mem.block` | — |
 | [A permission reaches memory through a claim to a state; two generic functions lend through it, and `Place`, `PlaceMut`, `stakes`, `frame` and `via` go](memory-access-goes-through-claims.md) | 2026-12-23 05:44Z | `corp.claim`, `ptr.borrow`, `ptr.offset`, `heap.grant` | — |
+| [The record that typed memory keeps of a stored value holds the exact type that it was stored with, all of its arguments included, and a type with records among its arguments can't be given to a type parameter of a function](memory-records-the-exact-type.md) | 2026-12-26 15:44Z | `mach.model`, `mach.type`, `mach.type.records`, `mach.type.arg`, `core.type.logical`, `core.type.exact` | — |
 | [Order of memory work: up to Heap (unlocking `Box`/`Vec`), then transmute and its relatives, then threads and atomics; the machine RFC carries the plan](memory-work-order.md) | 2026-12-18 06:10Z | RFC 0082 plan | D159 |
 | [Merges to main by squash or rebase only](merge-by-squash-or-rebase.md) | 2026-12-12 19:18Z | process | D67 |
 | [Agents proceed with the migration without waiting for RFC acceptance or merges; the owner accepts afterwards](migration-proceeds-before-acceptance.md) | 2026-12-17 19:12Z | process | D124 |
@@ -366,6 +373,9 @@ when it is out of date.
 | [RFC 0152 accepted: an arena takes its pages from any allocator, can start in a page of the caller's and be emptied, and an `Issuer` says who takes memory back](rfc-0152-accepted.md) | 2026-12-26 04:15Z | `mem.alloc.arena`, `heap.bytes`, `heap.grants`, `mem.alloc.id`, `mem.alloc.trait`, `mem.alloc.block`, `mem.alloc.ledger`, `mem.containers.release`, `perm.fungible.held`, `perm.rules.validate-two.borrowed`, `core.check.trait` | — |
 | [RFC 0160 is accepted: a `Relaxed` step takes a claim only if it could take it whatever deposit lay there](rfc-0160-accepted.md) | 2026-12-26 09:57Z | `mach.atomic.step`, `corp.apart` | — |
 | [RFC 0168 is accepted: atomic reads stay before later stores by a branch that the compiler can't remove](rfc-0168-accepted.md) | 2026-12-26 12:19Z | `mach.thread`, `asm.instr.atomic`, `mod.prelude` | — |
+| [Accept RFC 0173 on `whenever` traits with anchor ownership and explicit use](rfc-0173-accepted.md) | 2026-12-27 | `gen.whenever`, `syntax.lex.contextual`, `syntax.trait-impl` | — |
+| [RFC 0174 is accepted: four more trusted steps for claims, and a fence for the compiler alone on x86-64](rfc-0174-accepted.md) | 2026-12-27 03:07Z | `corp.trait`, `corp.claim`, `env.birth`, `trusted.atomics` | — |
+| [RFC 0175 is accepted: how a waiting fiber keeps its memory](rfc-0175-accepted.md) | 2026-12-27 07:27Z | `fiber.memory`, `fiber.cut`, `fiber.frame`, `fiber.trace`, `trusted.fibers` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |
@@ -444,6 +454,11 @@ when it is out of date.
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
 | [Nikhil: a `using` block may use up the permission it holds, as long as it holds one of the same type again at every exit](using-permission-may-be-used-up.md) | 2026-12-23 07:10Z | `ops.using.deed`; Core `core.check.enter.pinned` | — |
 | [Between Proverb functions, values up to four words travel in registers, as arguments and as results](values-up-to-four-words-in-registers.md) | 2026-12-25 04:16Z | `trust.abi.foreign` | — |
+| [A public anchor requires public conditional traits and public guards](whenever-public-names.md) | 2026-12-27 | `gen.whenever.visibility` | — |
+| [Keep a nested prerequisite symbolic when splitting it would specialize a region parameter](whenever-symbolic-coverage.md) | 2026-12-27 | `gen.whenever.regions` | — |
+| [Write the proposal as a separate trait with one anchor and a `whenever` clause](whenever-traits.md) | 2026-12-27 | `gen.whenever.anchor`, `gen.whenever.owner` | — |
+| [Allow independent indices in whenever implementations and preserve equality of repeated type arguments](whenever-uniform-indices.md) | 2026-12-27 | `gen.whenever.domain` | — |
+| [Treat newly activated obligations as potentially breaking changes in release policy](whenever-upgrades.md) | 2026-12-27 | `gen.whenever.owner`, API compatibility | — |
 | [An arm that the facts rule out is written `unreachable(_)`; `_` alone doesn't close it from `!(a === a)`](write-unreachable-in-an-impossible-arm.md) | 2026-12-26 08:11Z | `logic.hole.fact`, `logic.unreachable.logic` | — |
 | [Every write (`store`, `copy`, `write_bytes`) may overwrite a stored value whose ghost part is copyable (nothing linear, no Share), and faults over any other](writes-overwrite-copyable-ghost-only.md) | 2026-12-18 19:57Z | `mach.model` | D163 |
 | [A written proof has exactly the proposition stated for it: one that differs only in a `Nat` conversion is refused](written-proof-has-exactly-its-stated-proposition.md) | 2026-12-23 15:44Z | `logic.prop`, `logic.fn.lemma` | — |

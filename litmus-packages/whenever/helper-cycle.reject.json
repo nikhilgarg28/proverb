@@ -1,0 +1,16 @@
+{
+  "question": "May an implementation prove its own law through a helper with an explicit bound?",
+  "spec": [
+    "gen.whenever.requires"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base {}\ntrait Mark {}\ntrait Extra: Base whenever Self: Mark { logic fn bad() -> @(0 === 1); }\nlogic fn helper<K: Extra>() -> @(0 === 1) { <K as Extra>::bad() }\nstruct Key {}\nimpl Base for Key {}\nimpl Mark for Key {}\nimpl Extra for Key { logic fn bad() -> @(0 === 1) { helper<Key>() } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "depends on itself"
+  }
+}

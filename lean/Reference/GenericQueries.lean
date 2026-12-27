@@ -63,6 +63,8 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .nat => require (.atom "Nat"); return .named (atomName "Nat")
   | .logicInt => require (.atom "Int"); return .named (atomName "Int")
   | .prop => require (.atom "Prop"); return .named (atomName "Prop")
+  -- a proof, whose proposition says nothing of its type's classes
+  | .proof => require (.atom "proof"); return .named (atomName "proof")
   | .arrow a b =>
     require .arrow
     return .apply "source arrow" [← encode traitScope a, ← encode traitScope b] []
@@ -112,7 +114,7 @@ private def application (traitScope : Bool) (a : TraitApplication) : Build Prove
     name := traitName a.key,receiver := ← encode traitScope a.receiver
     types := ← a.arguments.toList.mapM (encode traitScope)}
 
-private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except String (List Proverb.TypeParameter) := do
+def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except String (List Proverb.TypeParameter) := do
   let tf := w.files[fi]!
   let f := tf.src
   gs.toList.zipIdx |>.mapM fun (g,i) => do
@@ -173,11 +175,12 @@ private def genericBounds (w : World) (sc : TyScope) (traitScope : Bool) (logica
 /-- The trait bounds of a declaration's `where` clause, whatever their
 receivers. A class there has no trait application, so it stops the
 component. -/
-private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Proverb.TraitApplication) := do
+private def whereBounds (w : World) (sc : TyScope) (decl : Nat)
+    (clause := "WhereClause") (traitScope := false) : Build (List Proverb.TraitApplication) := do
   let tf := w.files[sc.file]!
   let f := tf.src
   let mut result := []
-  for p in ((f.child decl "WhereClause").map f.nodes).getD #[] do
+  for p in ((f.child decl clause).map f.nodes).getD #[] do
     if f.kind p != "WherePred" then continue
     let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | throw "unrepresented where predicate"
     let nodes := (((f.child p "Bounds").map f.nodes).getD #[]).filter (f.kind · == "Bound")
@@ -186,7 +189,7 @@ private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Pr
       match name with
       | some (.builtin ..) | some (.planned ..) => throw "unrepresented class requirement in a where clause"
       | _ => pure ()
-    result := result ++ (← bounds w sc (readTy w sc r) nodes false)
+    result := result ++ (← bounds w sc (readTy w sc r) nodes traitScope)
   return result
 
 /-- Whether an associated type is declared `Copy`, and whether it is `Discard`. -/
@@ -303,6 +306,9 @@ private def readTrait (w : World) (key : String) : Build Unit := do
     if readTy w sc r != .param 0 then continue
     let nodes := (((f.child p "Bounds").map f.nodes).getD #[]).filter (f.kind · == "Bound")
     inherited := inherited ++ (← bounds w sc (.param 0) nodes true)
+  -- Naming the conditional trait gives its ordinary prerequisites. The
+  -- converse would manufacture evidence for callers with split bounds.
+  let guards ← whereBounds w sc n "WheneverClause" true
   let ordinary ← genericBounds w sc true
   let mut associated := []
   for a in ((f.child n "ItemList").map f.nodes).getD #[] do
@@ -317,7 +323,7 @@ private def readTrait (w : World) (key : String) : Build Unit := do
     let promised ← bounds w sc receiver (((f.child a "Bounds").map f.nodes).getD #[]) true
     associated := associated ++ [{name,copy,discard,bounds := promised : Proverb.AssociatedDecl}]
   modify fun s => {s with program := {s.program with traits := s.program.traits ++ [
-    {name := traitName key,parameters := ps,bounds := inherited ++ ordinary,associated,typed := isTyped w key}]}}
+    {name := traitName key,parameters := ps,bounds := inherited ++ ordinary ++ guards,associated,typed := isTyped w key}]}}
   -- Scan all implementations of this declaration, including unused ones.
   for (source,n) in w.implSites.getD key #[] do
     let f := w.files[source]!.src
@@ -487,8 +493,6 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
   -- logical value never supplies a type parameter, including in the
   -- caller. A type use of its number must therefore fail well-formedness.
   if omitDeclared then discard <| (genericBounds w scope traitScope).run (start w)
-  else if scope.generics.any (·.kind == .logical) then
-    throw "logical or constant parameters are not represented in this source query"
   let run : Build (Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
     let args ← types.mapM (encodeArgument w scope.generics traitScope)
     let requirements ← if omitDeclared then pure [] else declared.toList.mapM (application traitScope)
@@ -525,6 +529,7 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     | "Nat" => return .nat
     | "Int" => return .logicInt
     | "Prop" => return .prop
+    | "proof" => return .proof
     | "str" => return .str
     | _ => throw "unknown source atom"
   | .bool => return .bool
@@ -826,12 +831,18 @@ def instanceClasses (w : World) (scope : TyScope) (declared : Array TraitApplica
   -- The matched head and the recursive prerequisites keep all arguments.
   -- Only type parameters carry Copy or Discard obligations. Project them
   -- together with their actuals, keeping each original binder for bounds.
-  let classes := (i.generics.zip args).filter fun (g, _) => g.kind != .logical
+  -- A model is logical even for an abstract receiver. Its Copy and
+  -- Discard premises are immediate, without importing implementations
+  -- of Model into the ordinary query for the remaining arguments.
+  let classes := (i.generics.zip args).filter fun (g, t) =>
+    g.kind != .logical && !(match t with
+      | .assoc key "M" [_] => w.lang.get? "model" == some key
+      | _ => false)
   let classScope := { sc with generics := classes.map Prod.fst }
-  represented && args.size == i.generics.size &&
+  represented && args.size == i.generics.size && (classes.isEmpty ||
     match applicationRequirements w scope declared classScope false #[] (classes.map Prod.snd) with
   | .ok none => true
-  | _ => false
+  | _ => false)
 
 def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (callee : FnSig) (actual : Array Ty) : Except String (Option RequirementFailure) := do

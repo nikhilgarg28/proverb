@@ -680,6 +680,7 @@ machine/borrow-without-proof.reject.prvb:21 P0312: reported
 machine/cell-misaligned.reject.prvb:17 P0312: reported
 machine/cell-past-end.reject.prvb:17 P0312: reported
 machine/cell-weak-block.reject.prvb:17 P0312: reported
+machine/claim-as-a-trait-argument.reject.prvb:13 P0336: reported
 machine/claim-assign-state.reject.prvb:21 P0313: reported
 machine/claim-dropped.reject.prvb:21 P0311: reported
 machine/claim-duplicate.reject.prvb:21 P0310: reported
@@ -689,9 +690,15 @@ machine/claim-given-back-wrong.reject.prvb:22 P0312: reported
 machine/claim-other-index.reject.prvb:21 P0200: reported
 machine/claim-stale-after-write.reject.prvb:103 P0312: reported
 machine/claim-swap-states.reject.prvb:21 P0313: wrong: reports P0100
+machine/claim-to-a-generic-function.reject.prvb:11 P0336: reported
+machine/claim-to-another-number.reject.prvb:64 P0312: reported
+machine/claim-to-another-type.reject.prvb:144 P0312: reported
+machine/claim-with-question-mark.reject.prvb:11 P0336: reported
 machine/claim-without-invariant.reject.prvb:22 P0312: reported
 machine/claim-write-other-field.reject.prvb:103 P0312: reported
 machine/claim-wrong-stake.reject.prvb:25 P0312: reported
+machine/closure-over-a-claim.reject.prvb:14 P0336: wrong: reports P0100, P0206, P0211
+machine/copyable-of-a-snapshot.reject.prvb:14 P0312: reported
 machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
 machine/corp-value-unowned.reject.prvb:126 P0312: reported
@@ -700,6 +707,16 @@ machine/grant-write-half.reject.prvb:14 P0200: reported
 machine/heap-claim-for-nothing.reject.prvb:25 P0203: reported
 machine/offset-past-run.reject.prvb:24 P0312: reported
 machine/read-after-take.reject.prvb:14 P0312: stopped: P0100 on line 5
+machine/record-for-a-model-in-a-tuple.reject.prvb:29 P0312: reported
+machine/record-for-a-snapshot-of-a-tuple.reject.prvb:19 P0312: reported
+machine/record-for-another-contract.reject.prvb:22 P0312: not yet: the snapshot type of this type
+machine/record-for-another-implementation.reject.prvb:23 P0312: reported
+machine/record-for-another-model.reject.prvb:26 P0312: reported
+machine/record-for-another-number.reject.prvb:14 P0312: reported
+machine/record-for-another-pointer-model.reject.prvb:19 P0312: reported
+machine/record-for-swapped-parts.reject.prvb:11 P0312: reported
+machine/record-of-none-for-another-pointer.reject.prvb:13 P0312: reported
+machine/share-to-a-generic-function.reject.prvb:10 P0336: reported
 machine/size-of-associated.reject.prvb:10 P0312: reported
 machine/size-of-parameter.reject.prvb:8 P0312: reported
 machine/size-of-snapshot-generic.reject.prvb:9 P0312: reported
@@ -708,6 +725,7 @@ machine/size-of-snapshot.reject.prvb:9 P0312: reported
 machine/size-of-union.reject.prvb:11 P0312: reported
 machine/size-option-of-parameter.reject.prvb:8 P0312: reported
 machine/size-over-limit.reject.prvb:9 P0312: reported
+machine/stake-in-a-cell.reject.prvb:14 P0336: wrong: reported on line 10
 machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0100 on line 5
 machine/store-only-live.reject.prvb:13 P0312: reported
 machine/store-over-linear.reject.prvb:11 P0312: reported

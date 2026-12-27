@@ -1,0 +1,13 @@
+{
+  "question": "Does matching Option<U> expose U: Show for coverage of the selected anchor?",
+  "spec": [
+    "gen.whenever.regions",
+    "gen.whenever.coverage"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Show {}\ntrait Base<T> {}\ntrait Mark {}\ntrait Extra<T>: Base<T> whenever Self: Mark {}\nstruct Wrap<T> { value: T }\nimpl<U: Show> Show for Option<U> {}\nimpl<T: Show> Base<T> for Wrap<T> {}\nimpl<U> Mark for Wrap<Option<U>> {}\nimpl<U: Show> Extra<Option<U>> for Wrap<Option<U>> {}\n"
+  }
+}

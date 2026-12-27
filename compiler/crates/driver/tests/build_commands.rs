@@ -11360,8 +11360,8 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
     };
     let opt = include_str!("../../../../litmus/logic-hole/constructor-facts.accept.prvb");
     // Owner decision 8 (M1-134): the example states its model relation and
-    // its implementation admits only what the declaration does. Undoing
-    // either migration brings back its obligation, reported alone.
+    // its implementation admits only what the declaration does. Relaxing
+    // Discard breaks both the nominal type and the derived model evidence.
     let check_requirements = |src: &str, expected: &[&str]| {
         let out = check(src);
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
@@ -11379,6 +11379,7 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
                 "missing {requirement} in {diagnostics:?}"
             );
         }
+        diagnostics
     };
     let migrated = opt.replace(
         "#[model(derive(PartialEquiv))]",
@@ -11394,7 +11395,14 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
     assert_ne!(unbounded, opt);
     success(check(opt));
     check_requirements(&underived, &["PartialEquiv"]);
-    check_requirements(&unbounded, &["Discard"]);
+    let unbounded_errors = check_requirements(&unbounded, &["PartialEquiv", "Discard"]);
+    // Distinguish a missing derivation from a derivation with an unmet
+    // class bound. Both prevent the implementation from supplying evidence.
+    assert!(
+        unbounded_errors.iter().any(|d| {
+            d["primary"]["label"] == "the matching implementation requires `T: Discard`"
+        })
+    );
     check_requirements(
         &underived.replace("impl<T: PartialEq>", "impl<T: ?Discard + PartialEq>"),
         &["PartialEquiv", "Discard"],
@@ -11600,11 +11608,13 @@ fn accessor_fact_timing_is_a_caller_dependency() {
     assert!(child.wait().unwrap().success());
 }
 
-/// Checks each example of `litmus-packages/<topic>` as a package, but those
+/// Checks each example of `litmus-packages/<topic>` as a package, or those
+/// of a folder whose names begin as `<folder>/<name>` says, but not those
 /// the parser does not read and those `pending`: an accepted one checks,
 /// and a rejected one stops with its expected text in the first error.
 /// Returns how many were checked.
 fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
+    let (topic, start) = topic.split_once('/').unwrap_or((topic, ""));
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../litmus-packages")
         .join(topic);
@@ -11612,6 +11622,10 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(start))
+        })
         .collect();
     paths.sort();
     let check = |path: &std::path::Path| -> Option<Result<(), String>> {
@@ -11669,6 +11683,40 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
     let failures: Vec<_> = results.iter().filter_map(|r| r.as_ref().err()).collect();
     assert!(failures.is_empty(), "{failures:#?}");
     results.len()
+}
+
+/// RFC 0173. Exercise actual packages, including cross-crate checks and
+/// the first error of each rejected case.
+#[test]
+fn whenever_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("whenever", &[]), 61);
+}
+
+#[test]
+fn whenever_calls_use_the_provider_and_recheck_changed_guards() {
+    let w = Workspace::new();
+    let src = "trait Base {} trait Mark {}
+trait Extra: Base whenever Self: Mark { fn code(&self) -> u32; }
+struct Key {}
+impl Base for Key {}
+fn read<K: Extra>(key: &K) -> u32 { <K as Extra>::code(&key) }
+";
+    w.write("main.prvb", format!("{src}fn main() {{}}"));
+    success(w.run(&["check", "main.prvb"]));
+    let active = format!("{src}impl Mark for Key {{}}");
+    w.write("main.prvb", format!("{active} fn main() {{}}"));
+    let out = w.run(&["check", "main.prvb"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).contains("Extra for Key"), "{}", text(&out));
+    w.write(
+        "main.prvb",
+        format!(
+            "{active}
+impl Extra for Key {{ fn code(&self) -> u32 {{ 7 }} }}
+fn main() -> u32 {{ let key = Key {{}}; if read<Key>(&key) == 7 {{ 0 }} else {{ 1 }} }}"
+        ),
+    );
+    success(w.run(&["run", "main.prvb", "--backend", "c"]));
 }
 
 /// Owner decision 10: the source prelude stays fixed, so the proof-slot
@@ -14694,4 +14742,54 @@ fn main() -> u32 needs(Heap, Abort) {
         assert!(!bad.status.success());
         assert!(text(&bad).contains(message), "{}", text(&bad));
     }
+}
+
+/// `if cfg!(..)` leaves out the branch that is not selected, and `cfg!` is
+/// refused in a signature (RFC 0121 `cfg.helpers`, `cfg.placement`).
+#[test]
+fn cfg_packages_reach_their_decided_verdicts() {
+    // RFC 0138 allows the `if` that this example has refused
+    let reversed = ["cfg-if-in-a-constant.reject.json"];
+    let checked = packages_reach_their_verdicts("asm-code/cfg-", &reversed);
+    assert_eq!(checked, 14);
+    let helpers = packages_reach_their_verdicts("code-organization/cfg-helpers", &[]);
+    assert_eq!(helpers, 1);
+}
+
+/// A name that stands only in a branch that configuration leaves out may be
+/// used in another build, so there is no warning that it is unused.
+#[test]
+fn a_name_in_a_branch_that_is_left_out_is_not_unused() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"use std::option::Option;
+use std::result::Result;
+
+fn early(on: bool, other: u32, never: u32) -> u32 {
+    let size: u32 = 4;
+    let spare: u32 = 5;
+    if cfg!(false) && on { missing(size, other) } else { 0 }
+}
+
+fn in_a_block(x: u32) -> u32 {
+    use std::cmp::Ordering;
+    use std::mem::size_of;
+    if cfg!(true) { x } else { Ordering::missing(x) }
+}
+
+fn imported(x: u32) -> u32 {
+    if cfg!(true) { x } else { let y: Option<u32> = 4; x }
+}
+
+fn main() {}
+"#,
+    );
+    let out = w.run(&["check", "--json", "main.prvb"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let shown = String::from_utf8_lossy(&out.stdout);
+    for unused in ["`Result`", "`never`", "`spare`", "`size_of`"] {
+        assert!(shown.contains(unused), "{unused}: {shown}");
+    }
+    assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
 }

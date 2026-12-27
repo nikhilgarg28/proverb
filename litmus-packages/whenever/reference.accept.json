@@ -1,0 +1,12 @@
+{
+  "question": "Can an implementation cover every lifetime of a reference?",
+  "spec": [
+    "gen.whenever.domain"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Lifetime, Ref};\ntrait Base<Q> {}\ntrait Mark {}\ntrait Extra<Q>: Base<Q> whenever Self: Mark {}\nimpl<k: Lifetime, T> Base<T> for Ref<k, T> {}\nimpl<k: Lifetime, T> Mark for Ref<k, T> {}\nimpl<k: Lifetime, T> Extra<T> for Ref<k, T> {}\nfn require<Q, K: Extra<Q>>(_key: &K) {}\nfn run<k: Lifetime, T>(key: &Ref<k, T>) { require<T, Ref<k, T>>(&key); }\n"
+  }
+}

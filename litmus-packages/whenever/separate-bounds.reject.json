@@ -1,0 +1,16 @@
+{
+  "question": "Can separate anchor and guard bounds authorize a call through the conditional trait?",
+  "spec": [
+    "gen.whenever.use"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q> {}\ntrait Mark {}\ntrait Extra<Q>: Base<Q> whenever Self: Mark, Q: Mark {\n    fn code(&self) -> u32;\n}\n\nfn read<Q: Mark, K: Base<Q> + Mark>(key: &K) -> u32 {\n    <K as Extra<Q>>::code(&key)\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "K: Extra<Q>"
+  }
+}

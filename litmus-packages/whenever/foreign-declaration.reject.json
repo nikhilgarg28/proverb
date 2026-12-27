@@ -1,0 +1,18 @@
+{
+  "question": "May a client add an obligation to another crate\u2019s anchor?",
+  "spec": [
+    "gen.whenever.owner"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "api/Proverb.toml": "manifest-version = 1\n[package]\nname = \"api\"\nversion = \"0.1.0\"\n",
+    "api/src/lib.prvb": "pub trait Base<Q> {}\npub trait Mark {}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\napi = { path = \"../api\", public = true }\n",
+    "app/src/lib.prvb": "use api::{Base, Mark};\npub trait Extra<Q>: Base<Q> whenever Q: Mark {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "same crate as Base"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Does an implicit Discard requirement on the provider leave linear queries uncovered?",
+  "spec": [
+    "gen.whenever.coverage"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q: ?Discard> {}\ntrait Mark {}\ntrait Extra<Q: ?Discard>: Base<Q> whenever Q: Mark {}\nstruct Wrap<T: ?Discard> { value: T }\nimpl<T: ?Discard> Base<T> for Wrap<T> {}\nimpl<T: Mark> Extra<T> for Wrap<T> {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Discard"
+  }
+}

@@ -1846,10 +1846,10 @@ partial def parameterNames : Ty → List Nat
 /-- The trait bounds of a declaration: its generic parameters' bounds, then
 the predicates of its `where` clause, whatever their receiver
 (`gen.trait.assoc-bound`). -/
-def declarationBounds (w : World) (sc : TyScope) (decl : Nat) : Array TraitApplication := Id.run do
+def clauseBounds (w : World) (sc : TyScope) (decl : Nat) (clause : String) : Array TraitApplication := Id.run do
   let f := w.files[sc.file]!.src
-  let mut out := boundsOf w sc
-  for p in ((f.child decl "WhereClause").map f.nodes).getD #[] do
+  let mut out := #[]
+  for p in ((f.child decl clause).map f.nodes).getD #[] do
     if f.kind p != "WherePred" then continue
     let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
     let receiver := readTy w sc r
@@ -1857,6 +1857,9 @@ def declarationBounds (w : World) (sc : TyScope) (decl : Nat) : Array TraitAppli
       if f.kind b != "Bound" then continue
       if let some a := boundApplication w sc receiver b then out := out.push a
   return out
+
+def declarationBounds (w : World) (sc : TyScope) (decl : Nat) : Array TraitApplication :=
+  boundsOf w sc ++ clauseBounds w sc decl "WhereClause" ++ clauseBounds w sc decl "WheneverClause"
 
 /-- Both Drop checks use the resolved language item (values.drop.trait). -/
 def namesDrop (w : World) (fi tok : Nat) : Bool :=

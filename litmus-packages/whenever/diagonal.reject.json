@@ -1,0 +1,16 @@
+{
+  "question": "Can one repeated provider parameter cover two independent type parameters?",
+  "spec": [
+    "gen.whenever.coverage"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base {}\ntrait Mark {}\ntrait Extra: Base whenever Self: Mark {}\nstruct At<n: Nat> {}\nstruct Pair<A, B> { a: A, b: B }\n\nimpl<A, B> Base for Pair<A, B> {}\nimpl<A, B> Mark for Pair<A, B> {}\nimpl<T> Extra for Pair<T, T> {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Extra for Pair"
+  }
+}

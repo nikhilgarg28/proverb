@@ -1,0 +1,16 @@
+{
+  "question": "May a query type occur only in the guard?",
+  "spec": [
+    "gen.whenever.anchor"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base {}\ntrait Mark {}\ntrait Extra<Q>: Base whenever Self: Mark, Q: Mark {\n    fn code(&self) -> u32;\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "anchor must carry Q"
+  }
+}
