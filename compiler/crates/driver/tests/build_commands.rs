@@ -5225,9 +5225,10 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
         Some(1),
         "{report}"
     );
-    assert!(
-        report["grants"][0].to_string().contains("std::perm::Abort"),
-        "{report}"
+    // std::perm re-exports the authority. The report names its declaration.
+    assert_eq!(
+        report["grants"][0]["named"]["name"],
+        "foundation::perm::Abort"
     );
     assert!(report["entry"].as_str().unwrap().ends_with("main"));
     let out = w.run(&["check", "--trust-report", "main.prvb", "main.prvb"]);

@@ -9,14 +9,14 @@ error[P0297]: cannot derive `FromBytes` for `Flags`
  --> app/main.prvb:8:10
   |
 8 | #[derive(FromBytes)]
-  |          ^^^^^^^^^ `bool` is not known to be `FromBytes`
+  |          ^^^^^^^^^ field `on`: `bool` is not known to be `FromBytes`
 help: use `TryFromBytes` if only some byte sequences are values
 
 error[P0297]: cannot derive `TryFromBytes` for `Secret`
   --> app/main.prvb:14:10
    |
 14 | #[derive(TryFromBytes)]
-   |          ^^^^^^^^^^^^ `Seal` is not known to be `TryFromBytes`
+   |          ^^^^^^^^^^^^ field `key`: `Seal` is not known to be `TryFromBytes`
 help: use a fixed layout, provide a test for each proof, and require every other field to be `TryFromBytes`
 
 error[P0297]: cannot derive `TryFromBytes` for `Unchecked`

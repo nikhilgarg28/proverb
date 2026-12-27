@@ -1264,3 +1264,15 @@ modules. The diagnostic for a module used as a value is shared. The
 20-copy Callgrind run took 9,215,881,470 instructions, down from
 9,367,236,652 and still 11.3% above the base. The resolver unit tests
 and all tests in the syntax and formatter crates passed.
+
+### Rust CI on 283d9141
+
+The run completed 1,926 tests with three failures. Test the path of
+Abort in the trust report as a declaration in foundation::perm. The
+client still imports it through std::perm. Check the two P0297 messages
+including the name of the offending field. The additional source file
+in the library moved the fixture file IDs from 65 to 66. Two snapshots
+also name the new home of Abort and one now has the typed tree for the
+Pair model constructor. No program, error code or rejection changed.
+The trust-report case, the byte-classes UI case and the full typed-tree
+fixture test passed on rerun.
