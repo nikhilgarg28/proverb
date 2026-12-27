@@ -61,6 +61,58 @@ statement with proof strategies and amends the helper's use.
 [Current derive syntax](../../../spec/30-proposed-surface-grammar.md) ·
 [Current use of equality](../../../spec/120-proposed-without-rewrite.md)
 
+## Stage contracts and consistency for the first five rules
+
+The [source theorem](EquivalenceSource.lean) uses the actual
+`Reference.Types.missingMember` called by `memberErrors`. For an unelided
+implementation of one of the three named, default-free method interfaces,
+the missing-member gate passes exactly when every required name denotes a
+function in the implementation. A rejection at this gate has a missing
+name as a witness. The caller emits P0225 there. The proof covers any
+order of declarations, extra implementation items and arbitrary method
+bodies. The [source tests](../EquivalenceStageTests.lean) pass the actual
+foundation interfaces and five existing litmus files through the Lean
+parser and the certified gate. The key-only ExactEquiv implementation
+passes this gate because its method is present. Its semantic law fails
+on two records with different notes.
+
+[EquivalenceStage](EquivalenceStage.lean) composes two executable decisions
+using `Stage.thenDo`. The first consumes a resolved structural schema, a
+requested trait and the visible parent and component evidence. It produces
+an entry carrying the ordinary law proofs. The second consumes exactly
+that entry and an established fact `a == b`; its successful output carries
+a proof of `a === b`.
+
+| Outcome | Necessary and sufficient condition |
+| --- | --- |
+| Equality returned | The derive is eligible and the requested level is ExactEquiv |
+| Derive fails | The request, immediate parent or a compared field lacks the required evidence |
+| Helper fails | The derive is eligible and the installed level is PartialEquiv or Equiv |
+
+`pipeline_accepts` characterizes each returned value by the declarative
+helper judgment. `pipeline_errors` and `success_domain` give the three
+disjoint cases above for every input, without assuming the equality the
+helper would return. `reachable_outcomes` exhibits all three cases on a
+two-field record. These stages decide on resolved evidence. Connecting
+that evidence and the submitted member proofs to the production checker
+requires a further theorem. The source gate and the derive/use pipeline
+have different inputs and serve different paths through the language.
+
+[EquivalenceModel](EquivalenceModel.lean) states the consistency question
+as existence of one interpretation satisfying all five translated rule
+judgments at once. The fields of `Satisfies` quantify over arbitrary
+logical carriers, bodies, scopes, standard requests and eligible structural
+derives. Lawful evidence can exist while remaining unavailable at a use
+site. In `joint_model`, standard Nat equality, the record relation that
+compares only its key, and the Bool relation that relates only true to
+itself coexist. They distinguish all three levels of the hierarchy.
+As a negative control, `universal_promotion_inconsistent` proves that adding
+“every Equiv is exact” would leave no satisfying interpretation. The two
+records with matching keys and distinct notes contradict that requirement.
+Consistency here is relative to Lean and the translation of these five
+rules. Extending that conclusion to another family requires a common
+interpretation for their shared types, evidence and operations.
+
 ## What constitutes evidence
 
 1. Identify a clause and write the judgment in terms a reviewer can

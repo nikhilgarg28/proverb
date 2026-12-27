@@ -1590,7 +1590,11 @@
           "DerivedRelation.generated_members",
           "EquivalenceCases.shade_symm",
           "EquivalenceCases.derived_transport",
-          "EquivalenceCases.point_transport"
+          "EquivalenceCases.point_transport",
+          "EquivalenceStage.install_iff",
+          "EquivalenceStage.pipeline_accepts",
+          "EquivalenceModel.satisfies_all",
+          "EquivalenceModel.joint_model"
         ],
         "quote": "The derive writes each implementation with its `symm`, `trans`, `refl` and `exact` proofs, which are checked like written ones."
       },
@@ -1599,7 +1603,11 @@
         "exhaustive": "The schema accounts for all compared field indices. A single missing component witnesses failure even if other bounds hold.",
         "proofs": [
           "DerivedRelation.generates_iff",
-          "EquivalenceCases.inexact_field"
+          "EquivalenceCases.inexact_field",
+          "EquivalenceStage.eligible_iff",
+          "EquivalenceStage.pipeline_errors",
+          "EquivalenceStage.success_domain",
+          "EquivalenceModel.reachable_outcomes"
         ],
         "quote": "`ExactEquiv` requires it of every compared component's type."
       },
@@ -1805,7 +1813,10 @@
           "Equivalence.declarations",
           "DerivedRelation.faithful",
           "DerivedRelation.exact_members",
-          "DerivedRelation.generated_members"
+          "DerivedRelation.generated_members",
+          "EquivalenceSource.named_iff",
+          "EquivalenceSource.source_members",
+          "EquivalenceSource.missing_name"
         ],
         "quote": "`std::logical::ExactEquiv: Equiv` (lang item `logic.exact_equiv`) has one member, `logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b)`. Its body is a proof the kernel checks like any logic fn body; an implementation whose body does not prove it is rejected."
       },
@@ -1816,7 +1827,10 @@
           "Equivalence.coincides",
           "Equivalence.helper_equality",
           "EquivalenceLibrary.from_coincidence",
-          "EquivalenceCases.derived_transport"
+          "EquivalenceCases.derived_transport",
+          "EquivalenceStage.pipeline_accepts",
+          "EquivalenceModel.satisfies_all",
+          "EquivalenceModel.joint_model"
         ],
         "quote": "With `refl`, it makes `==` and `===` one relation on the type."
       },
@@ -1850,7 +1864,9 @@
         "scope": "The record relation forgets the note. Records with identical keys and different notes contradict the proposed member.",
         "exhaustive": "A concrete pair refutes every possible ExactEquiv declaration for this relation. The historical spelling of the proof attempt has no bearing on the counterexample.",
         "proofs": [
-          "EquivalenceCases.key_inexact"
+          "EquivalenceCases.key_inexact",
+          "EquivalenceModel.distinguishes_levels",
+          "EquivalenceModel.universal_promotion_inconsistent"
         ],
         "authority": {
           "chapter": "spec/120-proposed-without-rewrite.md",
@@ -1880,7 +1896,12 @@
           "Equivalence.helper_available",
           "EquivalenceCases.key_inexact",
           "EquivalenceCases.equiv_cannot_transport",
-          "EquivalenceCases.equiv_only_helper"
+          "EquivalenceCases.equiv_only_helper",
+          "EquivalenceStage.call_iff",
+          "EquivalenceStage.pipeline_errors",
+          "EquivalenceStage.success_domain",
+          "EquivalenceModel.distinguishes_levels",
+          "EquivalenceModel.reachable_outcomes"
         ],
         "quote": "std's `logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b)`"
       },
@@ -1890,7 +1911,10 @@
         "proofs": [
           "Equivalence.replace_in_fact",
           "EquivalenceCases.derived_transport",
-          "EquivalenceCases.point_transport"
+          "EquivalenceCases.point_transport",
+          "EquivalenceStage.pipeline_accepts",
+          "EquivalenceModel.satisfies_all",
+          "EquivalenceModel.joint_model"
         ],
         "authority": {
           "chapter": "spec/120-proposed-without-rewrite.md",
@@ -1916,7 +1940,10 @@
           "Equivalence.partial_laws",
           "Equivalence.partial_iff",
           "Equivalence.named_laws",
-          "EquivalenceCases.missing_symm"
+          "EquivalenceCases.missing_symm",
+          "EquivalenceSource.named_iff",
+          "EquivalenceSource.source_members",
+          "EquivalenceSource.missing_name"
         ],
         "quote": "`PartialEquiv` has, beside `equiv`, the members `logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a)` and `logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c)`, which every implementation defines, with no default."
       },
@@ -1936,7 +1963,11 @@
           "EquivalenceCases.shade_symm",
           "EquivalenceCases.derived_transport",
           "EquivalenceLibrary.elements_equiv",
-          "EquivalenceLibrary.library_members"
+          "EquivalenceLibrary.library_members",
+          "EquivalenceStage.pipeline_accepts",
+          "EquivalenceModel.satisfies_all",
+          "EquivalenceModel.partial_without_refl",
+          "EquivalenceModel.joint_model"
         ],
         "quote": "They are its laws; their bodies are proofs the kernel checks, like any logic fn body. A relation's laws are not decided from the form of its body, and std's implementations prove theirs like any other."
       },
@@ -1982,7 +2013,15 @@
           "DerivedRelation.reflexive",
           "DerivedRelation.equiv_members",
           "DerivedRelation.generated_members",
-          "EquivalenceCases.derived_transport"
+          "EquivalenceCases.derived_transport",
+          "EquivalenceSource.named_iff",
+          "EquivalenceSource.source_members",
+          "EquivalenceStage.pipeline_accepts",
+          "EquivalenceModel.satisfies_all",
+          "EquivalenceModel.distinguishes_levels",
+          "EquivalenceModel.partial_without_refl",
+          "EquivalenceModel.joint_model",
+          "EquivalenceModel.universal_promotion_inconsistent"
         ],
         "quote": "`Equiv` has one member, `logic fn refl(a: Self) -> @(a == a)`, which every implementation defines. It names the reflexivity that `gen.std.logical` states for `Equiv`; its body is a proof the kernel checks."
       },
@@ -2003,7 +2042,8 @@
         "proofs": [
           "EquivalenceCases.by_key",
           "EquivalenceCases.key_members",
-          "EquivalenceCases.missing_refl"
+          "EquivalenceCases.missing_refl",
+          "EquivalenceSource.missing_name"
         ],
         "authority": {
           "chapter": "spec/120-proposed-without-rewrite.md",

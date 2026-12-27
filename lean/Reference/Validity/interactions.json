@@ -954,7 +954,7 @@
       "gen.derive.exact-equiv",
       "gen.std.exact-equiv.helper"
     ],
-    "open": "Pass two must connect source declarations, installation of generated instances, body checking and helper lookup to these judgments on the same actual program. Cross-family proof search and elaboration remain separate obligations.",
+    "open": "The member-presence gate is certified on unelided CSTs of the specified trait shapes. The derive and helper stages consume resolved evidence. Proving world formation, body checking, production derive generation and source-level helper resolution remains open, as does composition with other rule families.",
     "evidence": [
       {
         "proof": "EquivalenceCases.derived_transport",
@@ -982,6 +982,61 @@
           "gen.std.exact-equiv.helper"
         ],
         "scope": "The key-only relation compares two records with different notes, which prevents obtaining a valid exact implementation or a generally sound helper at this relation."
+      },
+      {
+        "proof": "EquivalenceSource.source_members",
+        "rules": [
+          "gen.std.logical.laws",
+          "gen.std.logical.refl",
+          "gen.std.exact-equiv"
+        ],
+        "scope": "The production missingMember scan accepts exactly the implementations supplying every named method of the selected RFC signature on its unelided method-only domain. A present method can still have an invalid proof."
+      },
+      {
+        "proof": "EquivalenceStage.pipeline_accepts",
+        "rules": [
+          "gen.std.logical.laws",
+          "gen.std.logical.refl",
+          "gen.std.exact-equiv",
+          "gen.derive.exact-equiv",
+          "gen.std.exact-equiv.helper"
+        ],
+        "scope": "For any resolved structural schema, a successful derive installs the requested level with checked law members. Every successful helper call produces precisely a permitted equality from this installed entry."
+      },
+      {
+        "proof": "EquivalenceStage.pipeline_errors",
+        "rules": [
+          "gen.derive.exact-equiv",
+          "gen.std.exact-equiv.helper"
+        ],
+        "scope": "For every request and known relational fact, early failure is equivalent to ineligibility. A later failure is equivalent to an eligible derive at a level below ExactEquiv."
+      },
+      {
+        "proof": "EquivalenceModel.joint_model",
+        "rules": [
+          "gen.std.logical.laws",
+          "gen.std.logical.refl",
+          "gen.std.exact-equiv",
+          "gen.derive.exact-equiv",
+          "gen.std.exact-equiv.helper"
+        ],
+        "scope": "One interpretation satisfies the universal requirements on declarations, builtins, conditional library instances, derives and helper use. In that same interpretation Nat is exact, key-only comparison is reflexive and inexact, and the Bool relation restricted to true is partial and nonreflexive."
+      },
+      {
+        "proof": "EquivalenceModel.reachable_outcomes",
+        "rules": [
+          "gen.derive.exact-equiv",
+          "gen.std.exact-equiv.helper"
+        ],
+        "scope": "A two-field point and the same relational fact realize all three composed stage outcomes as the requested level or visible field evidence varies."
+      },
+      {
+        "proof": "EquivalenceModel.universal_promotion_inconsistent",
+        "rules": [
+          "gen.std.logical.refl",
+          "gen.std.exact-equiv"
+        ],
+        "scope": "A hypothetical rule requiring every Equiv to be exact would make the translated family unsatisfiable in every interpretation. Two records with the same key and different notes witness the contradiction."
       }
     ]
   }

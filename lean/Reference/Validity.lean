@@ -26,6 +26,9 @@ import Reference.Validity.DerivedRelation
 import Reference.Validity.Equivalence
 import Reference.Validity.EquivalenceCases
 import Reference.Validity.EquivalenceLibrary
+import Reference.Validity.EquivalenceModel
+import Reference.Validity.EquivalenceSource
+import Reference.Validity.EquivalenceStage
 import Reference.Validity.FieldArguments
 import Reference.Validity.FieldMove
 import Reference.Validity.Formula
