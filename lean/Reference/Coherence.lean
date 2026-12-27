@@ -146,14 +146,14 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
       | some parts => heads := heads.push {file := fi, node := n, traitId := key, parts}
   return (heads, skipped)
 
-def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id.run do
-  let (heads, skipped) := implementationHeads w
-  let mut errors := #[]
-  for i in [:heads.size] do
-    let h := heads[i]!
-    if (heads.toList.take i).any (fun g => g.traitId == h.traitId && overlap g.parts h.parts) then
-      errors := errors.push (h.file,h.node)
-  return (errors,skipped)
+-- spec: gen.impl.coherence gen.impl.no-specialization
+def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) :=
+  let (known, skipped) := implementationHeads w
+  let heads := known.toList
+  let conflicts := heads.zipIdx.filter fun entry =>
+    (heads.take entry.2).any fun g =>
+      g.traitId == entry.1.traitId && overlap g.parts entry.1.parts
+  ((conflicts.map fun entry => (entry.1.file, entry.1.node)).toArray, skipped)
 
 /-- The const arguments a type gives to structs and enums. -/
 partial def constArguments (w : World) : Ty → List Ty

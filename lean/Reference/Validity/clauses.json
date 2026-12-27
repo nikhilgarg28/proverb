@@ -715,6 +715,14 @@
           "BoundReach.bare_complete",
           "BoundReach.witnessed"
         ]
+      },
+      {
+        "quote": "Two implementations of one trait whose heads unify, with their parameters renamed apart, are rejected, so at most one applies.",
+        "scope": "Whole-program Core admission requires exactly one overlapping declaration occurrence for each original implementation, including unused ones. The semantic characterization of the overlap predicate and its relationship to concrete evidence remain open.",
+        "proofs": [
+          "NoSpecialization.counted",
+          "NoSpecialization.admitted"
+        ]
       }
     ]
   },
@@ -1415,6 +1423,36 @@
           "AssociatedAdmission.outputs",
           "AssociatedAdmission.program_outputs",
           "AssociatedAdmission.checked_impls"
+        ]
+      }
+    ]
+  },
+  "gen.impl.coherence": {
+    "open": "Prove structural overlap equivalent to existence of a common instance, coverage of source head extraction across the build graph, index erasure, and correctness of bounds, ownership and the remaining admission conditions.",
+    "parts": [
+      {
+        "quote": "The frontend diagnoses overlap across the selected build graph before bodies are checked, and the core checks it independently even without a use.",
+        "scope": "For every source world the report on successfully extracted heads contains exactly the locations with an earlier same-trait head accepted by the structural overlap test. This does not establish that every declaration is extracted.",
+        "proofs": [
+          "NoSpecialization.source"
+        ]
+      }
+    ]
+  },
+  "gen.impl.no-specialization": {
+    "open": "Characterize when two independently instantiated heads share an application. Connect that judgment to source head extraction, Core overlap and evidence selection, including projected and const-generic heads.",
+    "parts": [
+      {
+        "quote": "There is no specialization: no implementation overrides another.",
+        "scope": "The generic selector returns exactly the sole matching declaration occurrence and its substitution. Permuting the declarations preserves every successful answer. Two matches anywhere force ambiguity. On extracted source heads and admitted Core declarations the overlap checks run independently of use. Both matching and structural overlap still need to be related to common instances.",
+        "proofs": [
+          "NoSpecialization.singleton",
+          "NoSpecialization.selects",
+          "NoSpecialization.reorder",
+          "NoSpecialization.ambiguous",
+          "NoSpecialization.source",
+          "NoSpecialization.counted",
+          "NoSpecialization.admitted"
         ]
       }
     ]

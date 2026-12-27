@@ -728,5 +728,31 @@
         "scope": "In a ranked parameter scope the abstract lookup's candidate set and the path witnesses through independently declared supertraits agree in both directions. The scope requires faithful duplicate comparison only on reachable applications."
       }
     ]
+  },
+  "Implementation selection and declaration coherence": {
+    "rules": [
+      "gen.impl.no-specialization",
+      "gen.impl.coherence",
+      "core.check.trait"
+    ],
+    "open": "Relate successful matching of the same application to the common-instance judgment used by source and Core declaration checking. Prove coverage of head extraction and of concrete associated-type resolution.",
+    "evidence": [
+      {
+        "proof": "NoSpecialization.source",
+        "rules": [
+          "gen.impl.no-specialization",
+          "gen.impl.coherence"
+        ],
+        "scope": "The source report identifies every later position with an earlier conflicting extracted head. No specificity ranking, bounds or use sites enter that decision."
+      },
+      {
+        "proof": "NoSpecialization.admitted",
+        "rules": [
+          "gen.impl.no-specialization",
+          "core.check.trait"
+        ],
+        "scope": "Each original implementation in an accepted Core program has exactly one overlapping occurrence in the original table, including declarations that no client selects."
+      }
+    ]
   }
 }
