@@ -331,3 +331,18 @@ Planned at the owner's request, after RFC 0111 was accepted.
   properties. The tests contrast a selected variant with an impossible
   zero-byte payload and another variant without that obligation. These
   are model results. The compiler derives and runtime checks are pending.
+- A binary library round trip exposed an omitted empty tag vector
+  (`DeserializeBadBool`). Preserved the position in the binary encoding
+  and kept the JSON omission. The same test now reads both enums back.
+- Checked all 150 files marked RFC 0111 through name and type checking
+  and checked their single-file positives and negative marks through
+  the testkit. #605 predates some of the final examples. Recorded the
+  missing observations for later milestones, including missing imports
+  from `foundation::mem` and `foundation::marker`. No example, mark,
+  or run result changed. The type corpus passed. A separate run using
+  the shared std prefix matched both recorded lists on 2,767 programs.
+- All five positive contract examples now pass erasure, and the two
+  negative ones report P0201 at their marks. The layout examples
+  without later features also pass these checks, except the build-only
+  P0901 for an invalid alignment argument, which the testkit does not
+  reach. The driver has a separate build test for that case.

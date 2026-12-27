@@ -13,12 +13,35 @@ allocator/origin-associated-const.reject.prvb: P0290
 allocator/origin-from-logic-fn.reject.prvb: P0290
 bytes-class/byte-order-other.reject.prvb: P0203
 bytes-class/byte-order.accept.prvb: P0203 P0203
+bytes-class/check-uses-earlier-proof.accept.prvb: P0203
 bytes-class/extern-struct.accept.prvb: P0203
 bytes-class/generic-one-type.accept.prvb: P0203
+bytes-class/guard-before-slice.reject.prvb: P0203 P0203 P0203
+bytes-class/guard-in-a-variant.reject.prvb: P0203
+bytes-class/guard-without-bytes.reject.prvb: P0203 P0203 P0203
+bytes-class/newtype-of-text.accept.prvb: P0203 P0203 P0203 P0203
+bytes-class/parts-make-it.accept.prvb: P0203 P0203
 bytes-class/round-trip-over-limit.reject.prvb: P0203 P0203 P0203
 bytes-class/round-trip.accept.prvb: P0203 P0203 P0203
 bytes-class/same-model-same-bytes.reject.prvb: P0203 P0203
+bytes-class/slice-longest.accept.prvb: P0203 P0203
+bytes-class/slice-too-long.reject.prvb: P0203 P0203
+bytes-class/unit-without-bytes.accept.prvb: P0203 P0203 P0203 P0203 P0203
 bytes-class/without-derive.reject.prvb: P0203
+coerce/drop.reject.prvb: P0203
+coerce/empty-arrays-say-nothing.reject.prvb: P0270
+coerce/empty-vec-size.reject.prvb: P0230 P0203
+coerce/inner.accept.prvb: P0203
+coerce/newtype-generic-proof.accept.prvb: P0203
+coerce/newtype-mut-proof.reject.prvb: P0203
+coerce/newtype-shared-proof.accept.prvb: P0203
+coerce/newtype-without-proof.reject.prvb: P0203
+coerce/newtype.accept.prvb: P0203 P0203 P0203
+coerce/other-type.reject.prvb: P0203
+coerce/permission.reject.prvb: P0203
+coerce/same-type-untested.reject.prvb: P0203
+coerce/same-type.accept.prvb: P0203
+coerce/whole-vec.reject.prvb: P0203
 conservative-extern/alias-target.reject.prvb: P0222
 conservative-extern/borrow.reject.prvb: P0221
 conservative-extern/elided-gives.reject.prvb: P0221
@@ -120,9 +143,22 @@ gen-trait/supertrait-bounds-generic-callers.reject.prvb: P0225
 gen-trait/supertrait-type-from-its-impl.reject.prvb: P0200
 impl-evidence/logical-head-growing-bound.reject.prvb: P0236
 impl-evidence/missing-implementation.reject.prvb: P0225
+layout-repr/align-by-own-size.reject.prvb: P0296
 layout-repr/align-no-bytes.reject.prvb: P0296
 layout-repr/align-not-a-power.reject.prvb: P0296
 layout-repr/align-too-large.reject.prvb: P0296
+layout-repr/enum-parameter-without-c.reject.prvb: P0296
+layout-repr/enum-payload-without-c.reject.prvb: P0296
+layout-repr/enum-without-variants.reject.prvb: P0296
+layout-repr/offset-of-a-proof.reject.prvb: P0329
+layout-repr/offset-without-repr.reject.prvb: P0329
+layout-repr/on-extern-struct.reject.prvb: P0296
+layout-repr/transparent-two-fields.reject.prvb: P0296
+layout-repr/transparent-two-parameters.reject.prvb: P0296
+layout-repr/union-common-enum.reject.prvb: P0203
+layout-repr/union-common-pointer.reject.prvb: P0203
+layout-repr/union-common.accept.prvb: P0203
+layout-repr/union-word.accept.prvb: P0203
 life-alive/lifetime-arguments-binders-variant-3.reject.prvb: P0200
 life-alive/lifetime-arguments-binders-variant-4.reject.prvb: P0200
 life-alive/lifetime-opaque-type-variant-2.reject.prvb: P0200
@@ -353,6 +389,7 @@ static-mut/static-mut-no-permission.reject.prvb: P0228 P0200
 static-read/static-written.reject.prvb: P0228
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
+transmute/align-to-bool.reject.prvb: P0203
 transmute/bool-known.accept.prvb: P0203
 transmute/bool-unknown.reject.prvb: P0203
 transmute/char-above-surrogates.accept.prvb: P0203
@@ -362,18 +399,29 @@ transmute/enum-tags-in-a-row.accept.prvb: P0203
 transmute/generic-size-unknown.reject.prvb: P0203
 transmute/int-to-float.accept.prvb: P0203
 transmute/packet.accept.prvb: P0203
+transmute/recast-vec-alignment.reject.prvb: P0203
+transmute/recast-vec.accept.prvb: P0203
 transmute/signed-to-bool.reject.prvb: P0203
+transmute/tagged-pointer-too-large.reject.prvb: P0200
+transmute/tagged-pointer.accept.prvb: P0200
 transmute/target-from-context.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203
 transmute/target-not-fixed.reject.prvb: P0203
 transmute/try-bool.accept.prvb: P0203 P0203
+transmute/try-enum.accept.prvb: P0206 P0200 P0206 P0200 P0206 P0200 P0206 P0200
 transmute/try-sizes-differ.reject.prvb: P0203
 transmute/two-bools-by-hand.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0200 P0200
+transmute/view-as-bytes-text.reject.prvb: P0203 P0202
+transmute/view-as-bytes.accept.prvb: P0203
 transmute/view-holds-the-place.reject.prvb: P0203
 transmute/view-mut-bool.reject.prvb: P0203
+transmute/view-mut-checked.accept.prvb: P0203
 transmute/view-mut-row.accept.prvb: P0203
+transmute/view-mut-unchecked.reject.prvb: P0203
 transmute/view-over-limit.reject.prvb: P0203
 transmute/view-page.accept.prvb: P0203
 transmute/view-try-none.reject.prvb: P0203
+transmute/view-try-returned.accept.prvb: P0203
+transmute/view-try-slice.accept.prvb: P0203
 transmute/view-try.accept.prvb: P0203
 trust-abi/extern-fn-call-untrusted.reject.prvb: P0231
 trust-conditional/conditional-result-perm.accept.prvb: P0201 P0205 P0205 P0205 P0205 P0205

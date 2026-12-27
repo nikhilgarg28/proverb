@@ -40,15 +40,36 @@ bytes-class/enum-payload-into.reject.prvb:8 P0297: stopped: P0100 on line 5
 bytes-class/generic-aligned.reject.prvb:8 P0297: stopped: P0100 on line 5
 bytes-class/generic-padding.reject.prvb:8 P0297: stopped: P0100 on line 5
 bytes-class/generic-without-bound.reject.prvb:8 P0297: stopped: P0100 on line 5
+bytes-class/guard-before-slice.reject.prvb:24 P0312: wrong: reports P0203
+bytes-class/guard-in-a-variant.reject.prvb:24 P0312: wrong: reports P0203
+bytes-class/guard-without-bytes.reject.prvb:26 P0312: wrong: reports P0203
 bytes-class/padding-into.reject.prvb:8 P0297: stopped: P0100 on line 5
 bytes-class/payload-proof.reject.prvb:8 P0297: stopped: P0100 on line 5
 bytes-class/pointer-field.reject.prvb:8 P0297: stopped: P0100 on line 5
 bytes-class/proof-field.reject.prvb:8 P0297: stopped: P0100 on line 5
 bytes-class/round-trip-over-limit.reject.prvb:11 P0312: wrong: reports P0203
 bytes-class/same-model-same-bytes.reject.prvb:10 P0312: wrong: reports P0203
+bytes-class/slice-too-long.reject.prvb:10 P0312: wrong: reports P0203
 bytes-class/without-derive.reject.prvb:14 P0225: wrong: reports P0203
 bytes-class/without-repr.reject.prvb:7 P0297: stopped: P0100 on line 5
 bytes-class/written-by-hand.reject.prvb:12 P0223: stopped: P0100 on line 6
+coerce/drop.reject.prvb:17 P0312: wrong: reports P0203
+coerce/empty-arrays-say-nothing.reject.prvb:8 P0312: wrong: reports P0270
+coerce/empty-vec-size.reject.prvb:11 P0312: wrong: reports P0203
+coerce/newtype-mut-proof.reject.prvb:14 P0312: wrong: reports P0203
+coerce/newtype-without-proof.reject.prvb:14 P0312: wrong: reports P0203
+coerce/other-type.reject.prvb:8 P0312: wrong: reports P0203
+coerce/permission.reject.prvb:15 P0312: wrong: reports P0203
+coerce/regroup-count.reject.prvb:8 P0312: stopped: P0100 on line 5
+coerce/regroup-empty.reject.prvb:8 P0312: stopped: P0100 on line 5
+coerce/regroup-inner-empty.reject.prvb:8 P0312: stopped: P0100 on line 5
+coerce/regroup-proofs.reject.prvb:14 P0312: stopped: P0100 on line 5
+coerce/regroup-rest.reject.prvb:8 P0312: stopped: P0100 on line 5
+coerce/same-type-lengths.reject.prvb:8 P0312: not yet: the key of this type
+coerce/same-type-lifetime.reject.prvb:11 P0225: stopped: P0100 on line 5
+coerce/same-type-untested.reject.prvb:9 P0312: wrong: reports P0203
+coerce/text-by-value.reject.prvb:10 P0263: not yet: dropping a value of this type
+coerce/whole-vec.reject.prvb:15 P0312: wrong: reports P0203
 conservative-extern/alias-target.reject.prvb:6 P0222: reported
 conservative-extern/borrow.reject.prvb:4 P0221: reported
 conservative-extern/elided-gives.reject.prvb:4 P0221: reported
@@ -367,23 +388,25 @@ gen-trait/supertrait-type-keeps-parameters-apart.reject.prvb:16 P0312: reported
 gen-trait/unused-false-law.reject.prvb:4 P0312: reported
 impl-evidence/logical-head-growing-bound.reject.prvb:14 P0236: reported
 impl-evidence/missing-implementation.reject.prvb:12 P0225: reported
-layout-repr/align-by-own-size.reject.prvb:9 P0296: not yet: the compiler cannot yet emit this initializer
+layout-repr/align-by-own-size.reject.prvb:9 P0296: reported
 layout-repr/align-no-bytes.reject.prvb:5 P0296: reported
 layout-repr/align-not-a-power.reject.prvb:5 P0296: reported
 layout-repr/align-parameter-not-a-power.reject.prvb:11 P0901: wrong: accepted
 layout-repr/align-parameter-unknown.reject.prvb:14 P0312: reported
 layout-repr/align-too-large.reject.prvb:5 P0296: reported
-layout-repr/c-offset-is-padded.reject.prvb:12 P0312: stopped: P0296 on line 5
+layout-repr/c-offset-is-padded.reject.prvb:12 P0312: reported
 layout-repr/enum-c-alone.reject.prvb:5 P0296: reported
 layout-repr/enum-parameter-without-c.reject.prvb:5 P0296: reported
 layout-repr/enum-payload-without-c.reject.prvb:5 P0296: reported
 layout-repr/enum-without-variants.reject.prvb:5 P0296: reported
-layout-repr/offset-of-a-proof.reject.prvb:12 P0329: wrong: reports P0100
-layout-repr/offset-without-repr.reject.prvb:11 P0329: wrong: reports P0100
+layout-repr/offset-of-a-proof.reject.prvb:12 P0329: reported
+layout-repr/offset-without-repr.reject.prvb:11 P0329: reported
 layout-repr/on-extern-struct.reject.prvb:5 P0296: reported
 layout-repr/packed.reject.prvb:5 P0296: reported
 layout-repr/transparent-two-fields.reject.prvb:5 P0296: reported
 layout-repr/transparent-two-parameters.reject.prvb:5 P0296: reported
+layout-repr/union-common-enum.reject.prvb:18 P0312: wrong: reports P0203
+layout-repr/union-common-pointer.reject.prvb:20 P0312: wrong: reports P0203
 life-alive/alive-through-fields-variant-2.reject.prvb:19 P0310: stopped: P0311 on line 17
 life-alive/alive-through-fields-variant-3.reject.prvb:11 P0224: stopped: P0311 on line 24
 life-alive/alive-through-parameters-variant-2.reject.prvb:12 P0224: wrong: reports P0310
@@ -1158,20 +1181,31 @@ static-mut-cell/without-globals.reject.prvb:9 P0224: reported
 static-read/static-written.reject.prvb:7 P0228: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
+transmute/align-to-bool.reject.prvb:10 P0225: wrong: reports P0203
 transmute/bool-unknown.reject.prvb:10 P0312: wrong: reports P0203
 transmute/char-surrogate.reject.prvb:10 P0312: wrong: reports P0203
 transmute/generic-size-unknown.reject.prvb:8 P0312: wrong: reports P0203
 transmute/generic-some-bytes.reject.prvb:10 P0312: stopped: P0100 on line 5
+transmute/recast-vec-alignment.reject.prvb:10 P0312: wrong: reports P0203
 transmute/signed-to-bool.reject.prvb:10 P0312: wrong: reports P0203
 transmute/sizes-differ.reject.prvb:8 P0312: stopped: P0100 on line 5
+transmute/tagged-pointer-too-large.reject.prvb:10 P0312: stopped: P0100 on line 5
 transmute/target-not-fixed.reject.prvb:8 P0201: wrong: reports P0203
 transmute/try-sizes-differ.reject.prvb:8 P0312: wrong: reports P0203
 transmute/two-bools.reject.prvb:17 P0312: stopped: P0100 on line 5
+transmute/view-as-bytes-text.reject.prvb:14 P0263: wrong: reports P0202
+transmute/view-bools.reject.prvb:8 P0312: stopped: P0100 on line 5
 transmute/view-holds-the-place.reject.prvb:10 P0307: stopped: P0100 on line 5
+transmute/view-larger-elements.reject.prvb:16 P0312: stopped: P0100 on line 5
 transmute/view-mut-bool.reject.prvb:8 P0225: wrong: reports P0203
+transmute/view-mut-unchecked.reject.prvb:8 P0312: wrong: reports P0203
+transmute/view-no-bytes.reject.prvb:8 P0312: stopped: P0100 on line 5
 transmute/view-over-limit.reject.prvb:8 P0901: wrong: reports P0203
+transmute/view-try-after-end.reject.prvb:8 P0224: reported
 transmute/view-try-none.reject.prvb:14 P0312: stopped: P0203 on line 11
 transmute/view-unaligned.reject.prvb:8 P0312: stopped: P0100 on line 5
+transmute/zeroed-present-pointer.reject.prvb:7 P0297: stopped: P0100 on line 5
+transmute/zeroed-proof.reject.prvb:7 P0297: stopped: P0100 on line 5
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
 trust-assume/trust-marker-keeps-obligations-variant-2.reject.prvb:19 P0312: reported
 trust-assume/trust-marker-keeps-obligations-variant-3.reject.prvb:7 P0312: reported
