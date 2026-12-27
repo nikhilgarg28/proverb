@@ -1,0 +1,109 @@
+warning[W0002]: the parameter `a` is never used
+ --> app/main.prvb:8:9
+  |
+8 | fn byte(a: Option<u8>) {}
+  |         ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+8 | fn byte(_a: Option<u8>) {}
+
+warning[W0002]: the parameter `s` is never used
+ --> app/main.prvb:9:9
+  |
+9 | fn side(s: Side<u8, bool>) {}
+  |         ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+9 | fn side(_s: Side<u8, bool>) {}
+
+warning[W0002]: the parameter `p` is never used
+  --> app/main.prvb:10:9
+   |
+10 | fn pair(p: Pair<u8, bool>) {}
+   |         ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+10 | fn pair(_p: Pair<u8, bool>) {}
+
+error[P0200]: expected `Option<u8>`, found `Option<u64>`
+  --> app/main.prvb:20:28
+   |
+ 8 | fn byte(a: Option<u8>) {}
+   |            ---------- the parameter `a` is `Option<u8>`
+...
+20 | fn after_the_type() { byte(Option<u64>::Some(1)); }
+   |                            ^^^^^^^^^^^^^^^^^^^^ this is `Option<u64>`
+
+error[P0200]: expected `Option<u8>`, found `Option<u64>`
+  --> app/main.prvb:21:28
+   |
+ 8 | fn byte(a: Option<u8>) {}
+   |            ---------- the parameter `a` is `Option<u8>`
+...
+21 | fn at_the_variant() { byte(Some<u64>(1)); }
+   |                            ^^^^^^^^^^^^ this is `Option<u64>`
+
+error[P0200]: expected `Option<u8>`, found `Option<u64>`
+  --> app/main.prvb:22:29
+   |
+ 8 | fn byte(a: Option<u8>) {}
+   |            ---------- the parameter `a` is `Option<u8>`
+...
+22 | fn without_a_value() { byte(Option<u64>::None); }
+   |                             ^^^^^^^^^^^^^^^^^ this is `Option<u64>`
+
+error[P0200]: expected `Side<u8, bool>`, found `Side<u8, u8>`
+  --> app/main.prvb:23:24
+   |
+ 9 | fn side(s: Side<u8, bool>) {}
+   |            -------------- the parameter `s` is `Side<u8, bool>`
+...
+23 | fn one_of_two() { side(Side<u8, u8>::Left(1)); }
+   |                        ^^^^^^^^^^^^^^^^^^^^^ this is `Side<u8, u8>`
+
+error[P0200]: expected `Pair<u8, bool>`, found `Pair<u8, u8>`
+  --> app/main.prvb:24:25
+   |
+10 | fn pair(p: Pair<u8, bool>) {}
+   |            -------------- the parameter `p` is `Pair<u8, bool>`
+...
+24 | fn of_a_struct() { pair(Pair<u8, u8>(1, 2)); }
+   |                         ^^^^^^^^^^^^^^^^^^ this is `Pair<u8, u8>`
+
+warning[W0003]: `a` is never used
+  --> app/main.prvb:25:26
+   |
+25 | fn what_it_holds() { let a = Option<u8>::Some(true); }
+   |                          ^ unused name
+help: begin the name with `_`, or remove it
+   |
+25 | fn what_it_holds() { let _a = Option<u8>::Some(true); }
+
+error[P0200]: expected `u8`, found `bool`
+  --> app/main.prvb:25:47
+   |
+25 | fn what_it_holds() { let a = Option<u8>::Some(true); }
+   |                                               ^^^^ this is `bool`
+
+warning[W0003]: `a` is never used
+  --> app/main.prvb:26:21
+   |
+26 | fn too_many() { let a = Option<u8, u8>::Some(1); }
+   |                     ^ unused name
+help: begin the name with `_`, or remove it
+   |
+26 | fn too_many() { let _a = Option<u8, u8>::Some(1); }
+
+error[P0201]: `Option` takes 1 generic argument, and 2 are given
+  --> app/main.prvb:26:31
+   |
+26 | fn too_many() { let a = Option<u8, u8>::Some(1); }
+   |                               ^^^^^^^^ 2 here
+
+error[P0200]: expected `Two<u64>`, found `Two<u8>`
+  --> app/main.prvb:30:29
+   |
+30 |     fn wide() -> Two<u64> { Self { a: 1 } }
+   |                  -------- the function returns `Two<u64>`
+   |                             ^^^^^^^^^^^^^ this is `Two<u8>`
+

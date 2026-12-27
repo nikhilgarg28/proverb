@@ -1,0 +1,31 @@
+// The type arguments written at a variant or a tuple struct are those of the
+// value, whatever is expected there.
+
+struct Pair<A, B>(A, B);
+
+enum Side<A, B> { Left(A), Right(B), Neither }
+
+fn byte(a: Option<u8>) {}
+fn side(s: Side<u8, bool>) {}
+fn pair(p: Pair<u8, bool>) {}
+
+fn agree() {
+    byte(Option<u8>::Some(1));
+    byte(Some<u8>(1));
+    side(Side<u8, bool>::Left(1));
+    side(Side<u8, bool>::Neither);
+    pair(Pair<u8, bool>(1, true));
+}
+
+fn after_the_type() { byte(Option<u64>::Some(1)); }
+fn at_the_variant() { byte(Some<u64>(1)); }
+fn without_a_value() { byte(Option<u64>::None); }
+fn one_of_two() { side(Side<u8, u8>::Left(1)); }
+fn of_a_struct() { pair(Pair<u8, u8>(1, 2)); }
+fn what_it_holds() { let a = Option<u8>::Some(true); }
+fn too_many() { let a = Option<u8, u8>::Some(1); }
+
+struct Two<A> { a: A }
+impl Two<u8> {
+    fn wide() -> Two<u64> { Self { a: 1 } }
+}
