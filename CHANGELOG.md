@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-27
 
+### Four more steps for claims (RFC 0174, accepted)
+
+- A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state
+  lends its stake (`corp.trait`, `corp.claim`, `env.birth`). Authors of types such as `Arc` need these.
+- On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
+
 ### Fixed layouts, `transmute` and `coerce` (RFC 0111, accepted, only `align` built)
 
 - `#[repr(..)]` fixes where a type's bytes are (`layout.repr`). `IntoBytes`, `TryFromBytes` and `FromBytes` are derived,
