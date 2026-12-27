@@ -24,7 +24,7 @@ use foundation::corp::{
     view_recs_own,
 };
 use foundation::logical::{Nat, Snap, congr, funext, subst, sym, trans};
-use foundation::marker::{Copy, Logical, TypeId, Typed, id_eq, id_eq_of, id_eq_sound, typeid};
+use foundation::marker::{TypeId, Typed, id_eq, id_eq_of, id_eq_sound, typeid};
 use foundation::mem::{layout_align, layout_size};
 use foundation::option::Option;
 use foundation::perm::Charter;
@@ -56,7 +56,6 @@ use foundation::typed::{
     store_hits,
     store_of,
     stored,
-    take,
     take_stored,
     with_rec,
 };

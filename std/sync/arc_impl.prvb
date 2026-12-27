@@ -55,7 +55,6 @@ use foundation::corp::atomic::{
 use foundation::logical::{
     pow2,
     Nat,
-    Or,
     congr,
     pow,
     pow2_grows,
@@ -65,9 +64,7 @@ use foundation::logical::{
     pred_pos,
     subst,
     sym,
-    to_nat,
     trans,
-    zero_mul,
 };
 use foundation::mem::{
     Addr,
@@ -115,7 +112,6 @@ use std::sync::handles::{
     Part,
     part,
     again,
-    late,
     mix,
     name,
     second,
@@ -167,7 +163,6 @@ use std::sync::counting::{
     first_end,
     first_ends,
     first_in,
-    info,
     lent,
     left,
     mark_in,

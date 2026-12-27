@@ -6,45 +6,15 @@
 // Where a Corp allows it, a claim lies with the value there, its deposit.
 // A step takes the deposit and leaves another one, all at once.
 
-use foundation::bytes::Block;
 use foundation::corp::atomic::known::Known;
-use foundation::corp::{Corp, Holding, View, exchanges, view, view_recs_at};
-use foundation::logical::{
-    Exists,
-    Model,
-    Nat,
-    Snap,
-    bit_and,
-    bit_or,
-    bit_xor,
-    funext,
-    integer_bits,
-    pow,
-    subst,
-    to_nat,
-    trans,
-};
-use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, id_eq, id_eq_of, typeid};
+use foundation::corp::{Corp, Holding, View, exchanges, view};
+use foundation::logical::{Model, Nat, Snap, bit_and, bit_or, bit_xor, integer_bits, pow, to_nat};
+use foundation::marker::{Copy, Phantom, Typed, typeid};
 use foundation::mem::{Ptr, layout_size};
 use foundation::option::Option;
 use foundation::perm::Charter;
 use foundation::proof::Goal;
-use foundation::typed::{
-    Loc,
-    Mem,
-    Rec,
-    Word,
-    after_store,
-    after_store_at,
-    atomic_rec,
-    clearable,
-    fits,
-    keep_record,
-    rec_of,
-    same,
-    same_other,
-    with_rec,
-};
+use foundation::typed::{Loc, Mem, Word, after_store, atomic_rec, clearable, fits, with_rec};
 
 #[path = "seen.prvb"]
 pub mod seen;
@@ -81,9 +51,8 @@ pub struct SeqCst {}
 
 // The traits below are for the types of this module alone, since a backend
 // has to know what they stand for: nobody else can name `Known`.
-mod known {
-    pub trait Known {}
-}
+#[path = "known.prvb"]
+mod known;
 
 impl Known for Relaxed {}
 

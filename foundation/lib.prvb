@@ -20,7 +20,7 @@ mod cmp_int;
 pub mod corp;
 
 // Atomic steps. They are inside `corp`, since they give and take its claims.
-pub use corp::atomic;
+pub use foundation::corp::atomic;
 
 pub mod logical;
 

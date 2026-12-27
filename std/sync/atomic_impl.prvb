@@ -1,7 +1,6 @@
 // `Atomic`: the implementation of atomic.prvb.
 
-use std::alloc::{Allocator, Raw, SYS};
-use std::proof::Goal;
+use std::alloc::{Allocator, Raw};
 use std::heap::{
     Bytes,
     Grant,
