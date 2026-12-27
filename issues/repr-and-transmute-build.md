@@ -559,3 +559,18 @@ Planned at the owner's request, after RFC 0111 was accepted.
   and text to fixed layouts, leaving the existing return-place checks
   intact. The test for both the permitted and refused borrows is unchanged.
   A rerun of the repository tests is due.
+
+### Reading scalar representations
+
+- `Proverb.Machine.ByteScalars` supplies readers for native bit patterns,
+  booleans, characters in either byte order and length-bounded UTF-8.
+  It works at the snapshot representation, before mapping bits to a
+  number. The reader of a number accepts every run of data bytes of
+  the right length. Checked representations keep those exact bytes.
+- `lake build Proverb.Machine.ByteScalars` passed, including tests for
+  both sides of the surrogate gap, the largest scalar, malformed text,
+  a short target limit, invalid booleans and uninitialized storage.
+  In a copy, admitting U+D800 and increasing the text limit by one
+  failed two guards and the proof of the length bound.
+- These are the model rules. The source-level members, the executable
+  checks generated from them and the independent comparison are still due.

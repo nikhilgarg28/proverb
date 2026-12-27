@@ -16,6 +16,7 @@ import Proverb.Machine.Reinterpret
 import Proverb.Machine.ByteViews
 import Proverb.Machine.ByteSequences
 import Proverb.Machine.ByteAggregates
+import Proverb.Machine.ByteScalars
 import Proverb.Machine.Heap
 import Proverb.Machine.Adoption
 import Proverb.Machine.Direct
