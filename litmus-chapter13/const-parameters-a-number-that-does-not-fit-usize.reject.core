@@ -92,8 +92,8 @@ fn size<const N: usize>(b: &Buf<N>) -> (result: val u8) {
     return (copy r)
 }
 
-fn count<const N: usize>(b: &Buf<N>) -> (result: val usize; same: Eq.{1} (PSigma.{1, 0} Nat u64.fits) result (PSigma.mk.{1, 0} Nat u64.fits N N::fits)) {
-    return (N; Eq.refl.{1} (PSigma.{1, 0} Nat u64.fits) (PSigma.mk.{1, 0} Nat u64.fits N N::fits))
+fn count<const N: usize>(b: &Buf<N>) -> (result: val usize; same: Eq.{1} (PSigma.{1, 0} Nat u32.fits) result (PSigma.mk.{1, 0} Nat u32.fits N N::fits)) {
+    return (N; Eq.refl.{1} (PSigma.{1, 0} Nat u32.fits) (PSigma.mk.{1, 0} Nat u32.fits N N::fits))
 }
 
 fn tagged<const N: usize>() -> (result: val Tag<; N>) {

@@ -2170,6 +2170,22 @@ fn integer_width_admission() {
                 check(8, false, 256, int(8, false)),
                 Err("core.check.literal")
             );
+
+            // Static initializers must report a width defect even when 0 fits.
+            let mut c = int(96 - target, true);
+            c["int"]["value"] = json!("0");
+            let p: Program = from_json(
+                &mut st,
+                json!({
+                    "pointerWidth": target, "inductives": [], "definitions": [],
+                    "structs": [], "enums": [], "traits": [], "impls": [],
+                    "fns": [], "erasedFns": [], "bodies": [],
+                    "statics": [{"name": "K", "ty": int(target, true), "init": {"const": {"c": c}}}]
+                }),
+            );
+            let e = super::check::check_program(&mut st, &p).unwrap_err();
+            assert_eq!(e.rule.id(), "core.check.static");
+            assert_eq!(e.detail, "invalid integer width for this target");
         }
     }
 }

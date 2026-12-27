@@ -164,7 +164,7 @@ pub(super) fn int_width_ok(word: u32, width: u32, size: bool) -> bool {
 }
 
 /// `constTyAt`: validate the annotation before computing a range from it.
-pub(super) fn const_ty(word: u32, c: &Const) -> Chk<Ty> {
+pub(super) fn const_ty(word: u32, c: &Const) -> Result<Ty, &'static str> {
     match c {
         Const::Int {
             value,
@@ -172,16 +172,12 @@ pub(super) fn const_ty(word: u32, c: &Const) -> Chk<Ty> {
             signed,
             size,
         } => {
-            need!(
-                int_width_ok(word, *width, *size),
-                Rule::CheckLiteral,
-                "invalid integer width for this target"
-            );
-            need!(
-                value.fits(*width, *signed),
-                Rule::CheckLiteral,
-                "the integer is out of range"
-            );
+            if !int_width_ok(word, *width, *size) {
+                return Err("invalid integer width for this target");
+            }
+            if !value.fits(*width, *signed) {
+                return Err("the integer is out of range");
+            }
             Ok(Ty::Int {
                 width: *width,
                 signed: *signed,
@@ -190,12 +186,9 @@ pub(super) fn const_ty(word: u32, c: &Const) -> Chk<Ty> {
         }
         Const::Bool { .. } => Ok(Ty::Bool),
         Const::Char { scalar } => {
-            let c = *scalar;
-            need!(
-                c < 0xD800 || (0xDFFF < c && c < 0x110000),
-                Rule::CheckLiteral,
-                "not a Unicode scalar value"
-            );
+            if !(*scalar < 0xD800 || (0xDFFF < *scalar && *scalar < 0x110000)) {
+                return Err("not a Unicode scalar value");
+            }
             Ok(Ty::Char)
         }
         Const::Unit => Ok(unit()),
@@ -1776,7 +1769,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Ok((t, w, s1))
             }
             Operand::Const { c } => {
-                let t = const_ty(k.usize(), c)?;
+                let t = const_ty(k.usize(), c)
+                    .map_err(|why| CoreError::new(Rule::CheckLiteral, why))?;
                 need!(
                     !t.unsized_(),
                     Rule::CtxUnsized,
