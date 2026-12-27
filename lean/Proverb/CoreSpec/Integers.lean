@@ -867,16 +867,22 @@ def layoutArray : ProofKernel.Definition :=
       inheritRange max (inRangeOf max l) <| casesNat (layoutTy max) count (.app (.c "Layout.zero") max) "p"
         (ap (.c "Layout.make") [max, logOf max l, succ (.v "p")])
 
+/-- The successful branch of Layout.make, abstracted over its tests. -/
+def layoutPass (max k m : N) : N :=
+  let (size, align, top) := (nmul m (npow k), npow k, succ max)
+  let (a, b) := (ap (.c "Nat.ble") [size, max], ap (.c "Nat.ble") [align, top])
+  .lam "h" (isTrue a) <| .lam "g" (isTrue b) <|
+    layoutMk max k m (ap (.c "And.intro")
+      [nle size max, nle align top, ap (.c "Nat.ble.sound") [size, max, .v "h"],
+       ap (.c "Nat.ble.sound") [align, top, .v "g"]])
+
 /-- A successful pair of bounds checks leaves exactly the proposed
 size. The proof is independent of the proof fields of the extent. -/
 def layoutMadeSize (bound : Bool) (nonempty : Bool := false) : ProofKernel.Definition :=
   let (max, k, m) : N × N × N := (.v "max", .v "k", .v "m")
   let (size, align, top) := (nmul m (npow k), npow k, succ max)
   let (a, b) := (ap (.c "Nat.ble") [size, max], ap (.c "Nat.ble") [align, top])
-  let pass : N := .lam "h" (isTrue a) <| .lam "g" (isTrue b) <|
-    layoutMk max k m (ap (.c "And.intro")
-      [nle size max, nle align top, ap (.c "Nat.ble.sound") [size, max, .v "h"],
-       ap (.c "Nat.ble.sound") [align, top, .v "g"]])
+  let pass := layoutPass max k m
   let made := ap (.c "Layout.make") [max, k, m]
   if nonempty then
     let actual := ap (.c "Layout.size") [max, made]
@@ -934,6 +940,35 @@ def layoutNonemptyArray : ProofKernel.Definition :=
         [layoutTy max, .app (.c "Layout.size") max, .app (.c "Layout.zero") max,
          ap (.c "Layout.make") [max, k], npow k, reflT nat (.nat 0),
          ap (.c "Layout.nonempty_size") [max, k], n, ap (.c "Layout.count") [max, l]]
+
+/-- Equal sizes and alignments imply equal array sizes, including
+when the common extent exceeds the target limit. -/
+def layoutSameArray : ProofKernel.Definition :=
+  let (max, l, r, n) : N × N × N × N := (.v "max", .v "l", .v "r", .v "n")
+  let size := fun a => ap (.c "Layout.size") [max, a]
+  let align := fun a => ap (.c "Layout.align") [max, a]
+  let array := fun a => ap (.c "Layout.array") [max, a, n]
+  let clipped (a : N) : N :=
+    let k := logOf max a
+    let m : N := .v "m"
+    let width := nmul m (npow k)
+    let fits := ap (.c "Nat.ble") [width, max]
+    let aligned := ap (.c "Nat.ble") [npow k, succ max]
+    let law := ap (.c "Layout.made_clipped")
+      [layoutTy max, .app (.c "Layout.size") max, fits, aligned, .app (.c "Layout.overflow") max,
+       layoutPass max k m, width, reflT nat (.nat 0),
+       .lam "_" (isTrue fits) (.lam "_" (isTrue aligned) (reflT nat width))]
+    ap (.c "Layout.clipped_array")
+      [layoutTy max, .app (.c "Layout.size") max, .app (.c "Layout.zero") max, max, npow k,
+       ap (.c "Layout.make") [max, k], reflT nat (.nat 0), .lam "m" nat law, n,
+       ap (.c "Layout.count") [max, a]]
+  defn "Layout.same_array"
+    (.pi "max" nat <| .pi "l" (layoutTy max) <| .pi "r" (layoutTy max) <| .pi "n" nat <|
+      .pi "_" (eqT nat (size l) (size r)) <| .pi "_" (eqT nat (align l) (align r))
+        (eqT nat (size (array l)) (size (array r)))) <|
+    .lam "max" nat <| .lam "l" (layoutTy max) <| .lam "r" (layoutTy max) <| .lam "n" nat <|
+      ap (.c "Layout.same_size") [max, size l, size r, align l, align r, n,
+        size (array l), size (array r), clipped l, clipped r]
 
 /-- Parts being placed, `(bytes, k, pointer)`: the bytes used so far, the
 exponent of the largest alignment, and whether the parts so far are one
@@ -1208,7 +1243,7 @@ def definitions : List ProofKernel.Definition :=
   Exported.merge (Exported.merge BoolLemmas.definitions
     (Exported.merge NatLemmas.definitions LinLemmas.definitions)) LayoutLemmas.definitions ++
   [octet, sameSnapshot, layoutMadeSize false, layoutMadeSize true, layoutArraySize,
-   layoutMadeSize false true, layoutNonemptyArray,
+   layoutMadeSize false true, layoutNonemptyArray, layoutSameArray,
    layoutUniform false, layoutUniform true, layoutWholeBound, layoutFieldBound false, layoutFieldBound true]
 
 /-- A program with integer order and arithmetic. -/

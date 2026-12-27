@@ -92,6 +92,48 @@ theorem nonemptyArray (α : Type) (size : α → Nat) (empty : α) (build : Nat 
     | succ k => exact step (Nat.succ k)
   exact fun h => (atCount _ h).trans (NatLemmas.mul_assoc' n m factor)
 
+/-- Compare two arrays without assuming either fits. The empty extent
+and either failed test give size zero. Otherwise only the requested
+size and alignment enter the calculation. -/
+noncomputable def clipped (max align n : Nat) : Nat :=
+  Bool.rec (motive := fun _ => Nat) 0
+    (Bool.rec (motive := fun _ => Nat) 0 n (Nat.ble align (Nat.succ max))) (Nat.ble n max)
+
+theorem madeClipped (α : Type) (size : α → Nat) (a b : Bool) (fail : α)
+    (pass : a = true → b = true → α) (n : Nat)
+    (bad : size fail = 0) (good : ∀ x y, size (pass x y) = n) :
+    size (select α a fail fun x => select α b fail (pass x)) =
+      Bool.rec (motive := fun _ => Nat) 0 (Bool.rec (motive := fun _ => Nat) 0 n b) a := by
+  cases a
+  · exact bad
+  · cases b
+    · exact bad
+    · exact good rfl rfl
+
+theorem clippedArray (α : Type) (size : α → Nat) (empty : α)
+    (max factor : Nat) (build : Nat → α) (zero : size empty = 0)
+    (step : ∀ k, size (build k) = clipped max factor (Nat.mul k factor))
+    (n m : Nat) : size (repeatLayout α empty build (Nat.mul n m)) =
+      clipped max factor (Nat.mul n (Nat.mul m factor)) := by
+  have atCount (k : Nat) : size (repeatLayout α empty build k) =
+      clipped max factor (Nat.mul k factor) := by
+    cases k with
+    | zero =>
+      have h : clipped max factor 0 = 0 := by
+        unfold clipped
+        cases Nat.ble factor (Nat.succ max) <;> cases Nat.ble 0 max <;> rfl
+      exact zero.trans (h.symm.trans
+        (congrArg (clipped max factor) (NatLemmas.zero_mul' factor).symm))
+    | succ k => exact step (Nat.succ k)
+  exact (atCount _).trans (congrArg (clipped max factor) (NatLemmas.mul_assoc' n m factor))
+
+theorem sameSize (max x y a b n u v : Nat)
+    (left : u = clipped max a (Nat.mul n x))
+    (right : v = clipped max b (Nat.mul n y))
+    (sizes : x = y) (alignments : a = b) : u = v :=
+  left.trans ((congrArg (fun k => clipped max k (Nat.mul n x)) alignments).trans
+    ((congrArg (fun s => clipped max b (Nat.mul n s)) sizes).trans right.symm))
+
 open NatLemmas
 
 /-- Rounding to the next aligned address never moves a cursor back.
@@ -216,6 +258,8 @@ theorem uniformEnd (used width i n total : Nat) (ok fit : Bool)
     (NatLemmas.le_trans _ _ _ (scale _ _ width le) (le_of_eq' _ _ arr.right.symm)))
 
 #export_definitions exported [
+  "Layout.made_clipped", madeClipped; "Layout.clipped_array", clippedArray;
+  "Layout.same_size", sameSize;
   "Layout.nonempty_made", nonemptyMade; "Layout.nonempty_repeat", nonemptyArray;
   "Layout.uniform_start", uniformStart; "Layout.uniform_step", uniformStep;
   "Layout.uniform_end", uniformEnd;

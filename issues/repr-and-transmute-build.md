@@ -870,3 +870,10 @@ Planned at the owner's request, after RFC 0111 was accepted.
   in both byte orders. A Proverb caller read a u32 at byte offset 1
   on all three backends in dev and release. A separate round trip
   through the consuming operation preserved the NaN payload on all six.
+- Proved `Layout.same_array` in the checked prelude. Two element
+  layouts with the same size and alignment give arrays of the same
+  size at a common count, even at zero or on overflow. Added four
+  model cases, including a rejection for unequal counts. The Lean
+  build completed 218 jobs. Rust agreed with all seven array-size
+  fixtures, and the prelude, printer and JSON tests passed with the
+  new count of 1,488 programs.

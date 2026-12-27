@@ -4400,7 +4400,18 @@ def layoutCases : List TraitCase :=
     let bound := apps (c "Layout.uniform_bound") [max, two, A, .nat 2, .nat n, .bound 0, done,
       apps (c "Nat.ble.sound") [.nat 2, .nat n, good]]
     KTm.lam (valid (repeated n)) (apps (c "Layout.field_bound") [max, one, A, repeated n, bound])
-  [case "field bounds, second repeated field" (second 2) (twice 2) "ok",
+  let same (n : Nat) :=
+    apps (c "Layout.same_array") [max, A, byte, .nat n]
+  let sizeOfBytes (n : Nat) := bytes (apps (c "Layout.array") [max, byte, .nat n])
+  let sameExtent (n m : Nat) :=
+    KTm.pi (eqN size (bytes byte)) <|
+      KTm.pi (eqN align (apps (c "Layout.align") [max, byte]))
+        (eqN (bytes (repeated n)) (sizeOfBytes m))
+  [case "array size, equal representations" (sameExtent 3 3) (same 3) "ok",
+   case "array size, zero count" (sameExtent 0 0) (same 0) "ok",
+   case "array size, common overflow" (sameExtent (2 ^ 63) (2 ^ 63)) (same (2 ^ 63)) "ok",
+   case "array size, different counts" (sameExtent 3 2) (same 3) "core.check.join",
+   case "field bounds, second repeated field" (second 2) (twice 2) "ok",
    case "field bounds, repeated field beyond end" (second 1) (twice 1) "core.check.join",
    case "field bounds, generic middle field"
      (.pi (valid whole) (contains size)) (.lam (valid whole) (field (.bound 0))) "ok",
