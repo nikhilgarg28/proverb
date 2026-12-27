@@ -263,6 +263,71 @@ def wrapTy (A : Ty S) (P : A.Val → Prop) : Ty S :=
     count := A.count, pos := A.pos, len := fun v => A.len v.1
     size := A.size, align := A.align, size_eq := A.size_eq, align_eq := A.align_eq }
 
+/-! ### What occupies the place
+
+The compiler stops at a nominal type that it cannot open, including a
+type that owns a permission. Give each such type its own encoding. Run
+the construction once for machine bytes and once for logical fields.
+An empty array still distinguishes part types but contributes neither
+bytes nor fields. No field of a base value is discarded. -/
+
+def atom (b : S.B) : Ty S where
+  Val := S.Val b
+  part := .base b
+  parts x := [⟨.base b, x⟩]
+  tags := by simp
+  inj _ _ h := eq_of_heq (Sigma.mk.inj (List.cons.inj h).1).2
+  count := 1
+  pos := Nat.one_pos
+  len _ := rfl
+  size := S.size b
+  align := S.align b
+  size_eq := by simp [Part.size]
+  align_eq := rfl
+
+variable {F : Type}
+
+def fieldsOf (f : (b : S.B) → S.Val b → List F) : Cell S → List F
+  | ⟨.base b, x⟩ => f b x
+  | ⟨.none _, _⟩ => []
+
+def fields (f : (b : S.B) → S.Val b → List F) (A : Shape S) (a : A.Val) : List F :=
+  (A.parts a).flatMap (fieldsOf f)
+
+section
+variable (f : (b : S.B) → S.Val b → List F)
+
+theorem fields_atom (b : S.B) (a : S.Val b) :
+    fields f (atom b).toShape a = f b a := by
+  simp [fields, atom, fieldsOf]
+
+theorem fields_wrap (A : Shape S) (P : A.Val → Prop) (a : (wrap A P).Val) :
+    fields f (wrap A P) a = fields f A a.1 := rfl
+
+theorem fields_array (A : Ty S) (n : Nat) (a : (arr A n).Val) :
+    fields f (arr A n).toShape a = (elems a).flatMap (fields f A.toShape) := by
+  cases n with
+  | zero =>
+    have h : elems a = [] := List.eq_nil_of_length_eq_zero a.2
+    rw [h]
+    rfl
+  | succ n =>
+    change (a.1.flatMap A.parts).flatMap _ = a.1.flatMap _
+    rw [List.flatMap_assoc]
+    rfl
+
+theorem fields_slice (A : Ty S) (max : Nat) (a : (slice max A).Val) :
+    fields f (slice max A) a = a.1.flatMap (fields f A.toShape) := by
+  change (a.1.flatMap A.parts).flatMap _ = a.1.flatMap _
+  rw [List.flatMap_assoc]
+  rfl
+
+theorem same_fields {A B : Shape S} {a : A.Val} {b : B.Val} (h : Same A B a b) :
+    fields f A a = fields f B b :=
+  congrArg (List.flatMap (fieldsOf f)) h
+
+end
+
 /-! ### Steps 1 and 4 -/
 
 theorem self_coerces (A : Ty S) : Coerces A A := ⟨rfl, rfl⟩

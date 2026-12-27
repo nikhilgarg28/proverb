@@ -14,6 +14,7 @@ import Proverb.Machine.Place
 import Proverb.Machine.IndexedPlace
 import Proverb.Machine.Reinterpret
 import Proverb.Machine.ByteViews
+import Proverb.Machine.Coerce
 import Proverb.Machine.ByteSequences
 import Proverb.Machine.ByteAggregates
 import Proverb.Machine.ByteScalars

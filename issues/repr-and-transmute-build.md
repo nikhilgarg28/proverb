@@ -922,3 +922,19 @@ Planned at the owner's request, after RFC 0111 was accepted.
   compiler at `-O3 -fstrict-aliasing -fno-inline`, the new test passed.
   Replacing the emitter by its parent version made the executable fail
   the comparison.
+
+### Coercions and the logical part of memory
+
+- In `Proverb.Coerce`, a nominal part has its own encoding. The
+  sequence of fields of an array or slice concatenates those of its
+  elements. A proof wrapper adds none, and neither does an array of
+  length zero. Equal parts give equal sequences for any such encoding.
+- `Proverb.Machine.Coerce` applies this once to bytes, including
+  provenance, and once to logical fields. Given a representation of
+  each type by these encodings, the ordinary decoder round trip proves
+  that a read as the other type succeeds. The return condition gives
+  the same fact after a write. No permission is copied.
+- `lake build Proverb.Machine.Coerce` passed. In a separate copy,
+  replacing the original logical fields with an empty record prevented
+  the read proof. This checks the consequence of the matching rules.
+  Generating those matches in the compiler remains open.
