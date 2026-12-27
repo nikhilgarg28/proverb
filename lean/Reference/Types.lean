@@ -1394,7 +1394,7 @@ partial def typeOf (c : ConstCx) (n : Nat) : Want :=
     else .unknown
   | "IfExpr" => if parts.size == 3 then either (part 1) (part 2) else .unknown
   | "CastExpr" => c.declaredWant n
-  | "PathExpr" | "Ident" => ((c.declaration? n).map Prod.fst).getD .unknown
+  | "PathExpr" | "PathType" | "Ident" => ((c.declaration? n).map Prod.fst).getD .unknown
   -- `len()` is the only call of a method that has a value
   | "MethodCall" => .int "usize"
   | "FieldExpr" => (do
