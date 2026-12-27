@@ -53,3 +53,27 @@ Reproduced all three outcomes with a driver built at `1a01af3` after
 the [review](https://github.com/nikhilgarg28/proverb/pull/920#issuecomment-8109735255).
 The related [library PR](https://github.com/nikhilgarg28/proverb/pull/913)
 uses the repeated model bounds.
+
+### 2026-12-27, std borrowing with RFC 0173
+
+With the conditional declarations in `std::borrow`, save this as
+`trace_law.prvb` and run `proverb check trace_law.prvb`.
+
+```proverb
+use std::borrow::{Borrow, BorrowHash};
+use std::logical::ModelOf;
+use std::hash::Hash;
+
+logic fn trace_law<Q: Hash, K: BorrowHash<Q>>(x: ModelOf<K>) -> @(
+    K::trace(x) === Q::trace(K::view(x))
+) {
+    <K as BorrowHash<Q>>::preserves_trace(x)
+}
+```
+
+At `2ca1d76fe` the call fails with P0312. Binding the proof to a local
+and returning `_` also fails with P0312. The checker accepts the law
+implementations for singleton tuples and rejects a missing provider.
+The [runtime client](../compiler/crates/testkit/tests/source-runs/borrow.prvb)
+can call both `hash` and `borrow` through the same bound. Include this
+forwarding case in the fix alongside `preserves`.

@@ -127,7 +127,8 @@ The [lookup example](../compiler/crates/testkit/tests/source-runs/borrow.prvb)
 compares keys by ID and borrows their ID field. Borrowing an ignored field can
 split equal keys. A constant view can collapse distinct keys. The compiler
 checks the law bodies when admitting each implementation. Directly calling
-the proof members through generic bounds still has compiler limitations.
+the proof members through generic bounds still has
+[compiler limitations](../issues/borrowing-law-evidence.md).
 
 All twelve integer types and bool have identity views, all three compatibility
 proofs and `ToOwned`. A singleton tuple borrows its element, including
