@@ -73,11 +73,51 @@ pub fn layout_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
     Some(Rule(walk.d.width(), None).term(layout))
 }
 
-/// A field offset known without a run-time layout argument (`layout.offset`).
-/// The caller has checked the field's visibility and the declaration's
+/// The size or alignment of a layout fits `usize` by `Layout.fits`
+/// (`Kernel.primValue`). The offset of a field is the size of the
+/// prefix padded to that field's alignment, bounded by the same rule.
+pub fn snapshot(w: u32, layout: Tm, size_query: bool) -> Tm {
+    use super::tree::{app, usize_snap};
+    let max = max_size(w);
+    let at = |f: &str| apps(c(f, &[]), [nat(max), layout.clone()]);
+    let (size, align) = (at("Layout.size"), at("Layout.align"));
+    let size_fits = apps(c("Nat.le", &[]), [size.clone(), nat(max)]);
+    let align_fits = apps(
+        c("Nat.le", &[]),
+        [align.clone(), app(c("Nat.succ", &[]), nat(max))],
+    );
+    let (e, bound, part) = if size_query {
+        (size, max, "And.left")
+    } else {
+        (align, max + 1, "And.right")
+    };
+    let proof = apps(
+        c("Nat.le_trans", &[]),
+        [
+            e.clone(),
+            nat(bound),
+            nat(super::kernel::usize_max(w)),
+            apps(c(part, &[]), [size_fits, align_fits, at("Layout.fits")]),
+            apps(
+                c("Nat.ble.sound", &[]),
+                [
+                    nat(bound),
+                    nat(super::kernel::usize_max(w)),
+                    apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+                ],
+            ),
+        ],
+    );
+    usize_snap(w, e, proof)
+}
+
+/// A field offset (`layout.offset`). The caller has checked visibility and
 /// representation. An oversized record has the empty layout in a proof.
 pub struct FieldOffset {
-    pub value: Tm,
+    /// Known in a closed instance, or for a leading field.
+    pub bytes: Option<u128>,
+    /// The layout of the padded prefix, with the enclosing size limit.
+    pub layout: Tm,
     /// A part can exceed the limit even if the record's proof layout
     /// fits after replacing that part by the empty layout.
     pub exceeded: bool,
@@ -110,13 +150,14 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
     // Check the entire record even for an offset known to be zero.
     // A field after the requested one can make the record oversized.
     let whole = of(&mut walk, DEPTH, t.clone());
+    let rule = Rule(walk.d.width(), walk.exceeded);
     let offset = |n| {
         Some(FieldOffset {
-            value: nat(n),
+            bytes: Some(n),
+            layout: rule.term(rule.make(0, n)),
             exceeded: exceeded.get(),
         })
     };
-    let rule = Rule(walk.d.width(), walk.exceeded);
     let mut placed = Parts::NONE;
     for (name, ty) in &decl.fields {
         if matches!(ty, Ty::Logical { .. }) {
@@ -134,18 +175,21 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
             if matches!(whole, Layout::Known { count: 0, .. }) {
                 return offset(0);
             }
-            let Parts::Known { bytes, .. } = placed else {
-                return None;
-            };
-            // An open record may be oversized at some instantiation.
-            // In that case a nonzero offset cannot be folded yet.
-            if matches!(whole, Layout::Open(_)) {
-                return None;
+            if let (Parts::Known { bytes, .. }, Layout::Known { log, .. }, Layout::Known { .. }) =
+                (&placed, &next, &whole)
+            {
+                return offset(units(*bytes, *log) << *log);
             }
-            let Layout::Known { log, .. } = next else {
-                return None;
-            };
-            return offset(units(bytes, log) << log);
+            // The record may be oversized only at some instantiations.
+            // The prelude tests it before returning the padded prefix.
+            return Some(FieldOffset {
+                bytes: None,
+                layout: rule.call(
+                    "Layout.offset",
+                    [rule.parts(placed), rule.term(next), rule.term(whole)],
+                ),
+                exceeded: exceeded.get(),
+            });
         }
         placed = rule.field(placed, next);
     }

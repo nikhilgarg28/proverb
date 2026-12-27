@@ -1788,6 +1788,23 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 Ok((t, v, s))
             }
+            Operand::OffsetOf { record, field } => {
+                let t = Ty::Int {
+                    width: k.usize(),
+                    signed: false,
+                    size: true,
+                };
+                let Some(v) = k.offset_of(self.st, record, field) else {
+                    fail!(Rule::CheckConst, "no such record field")
+                };
+                let of = k.snap(self.st, &t);
+                need!(
+                    k.has_type(self.st, &s.logic, &v, &of),
+                    Rule::CheckConst,
+                    "invalid field offset"
+                );
+                Ok((t, v, s))
+            }
             Operand::FnAddr {
                 g,
                 types,
@@ -6640,36 +6657,8 @@ fn prim_value_tree(
             },
         ) if w > 0 => {
             let [t] = types else { return None };
-            let max = signed_max(w);
-            let at = |f: &str| {
-                apps(
-                    c(f, &[]),
-                    [nat(max), super::tree::var(&super::kernel::layout_name(t))],
-                )
-            };
-            let (size, align) = (at("Layout.size"), at("Layout.align"));
-            let size_fits = apps(c("Nat.le", &[]), [size.clone(), nat(max)]);
-            let align_fits = apps(
-                c("Nat.le", &[]),
-                [align.clone(), app(c("Nat.succ", &[]), nat(max))],
-            );
-            let fits = at("Layout.fits");
-            let (e, bound, part) = if op == super::MemOp::SizeOf {
-                (size, max, "And.left")
-            } else {
-                (align, max + 1, "And.right")
-            };
-            let proof = apps(
-                c("Nat.le_trans", &[]),
-                [
-                    e.clone(),
-                    nat(bound),
-                    nat(cap(w, false)),
-                    apps(c(part, &[]), [size_fits, align_fits, fits]),
-                    decided(bound, cap(w, false)),
-                ],
-            );
-            return snap(w, false, e, proof);
+            let l = super::tree::var(&super::kernel::layout_name(t));
+            return Some(super::layout::snapshot(w, l, op == super::MemOp::SizeOf));
         }
         // Both directions preserve the complete bounded bit snapshot.
         (

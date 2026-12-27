@@ -194,6 +194,7 @@ partial def operand : Operand KTm KTy → String
   | .move p => "move " ++ place p
   | .const c => const c
   | .param n => n
+  | .offsetOf record field => "offset_of!(" ++ ty record ++ ", " ++ field ++ ")"
   | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
 end
 

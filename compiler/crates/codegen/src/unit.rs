@@ -226,6 +226,7 @@ enum ImageWord {
     Function([u8; 32]),
     Size(u32),
     Align(u32),
+    Offset(u32),
     IsPointer(bool),
     Literal(Operand),
 }
@@ -245,6 +246,7 @@ impl ImageData {
                         ImageWord::Function(self.program().function_symbol(*id))
                     }
                     Operand::SizeOf(t) => ImageWord::Size(layout(*t).size),
+                    Operand::OffsetOf(t, i) => ImageWord::Offset(layout(*t).fields[*i]),
                     Operand::AlignOf(t) => ImageWord::Align(layout(*t).align),
                     Operand::IsPointer(t) => ImageWord::IsPointer(self.program().is_pointer(*t)),
                     other => ImageWord::Literal(other.clone()),
@@ -298,9 +300,10 @@ fn selected_data(
         eligible_type(data.ty, p, &mut layouts)?;
         for word in &data.init {
             match word {
-                Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
-                    eligible_type(*t, p, &mut layouts)?
-                }
+                Operand::SizeOf(t)
+                | Operand::AlignOf(t)
+                | Operand::OffsetOf(t, _)
+                | Operand::IsPointer(t) => eligible_type(*t, p, &mut layouts)?,
                 Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
                 o if literal(o) => {}
                 _ => return None,
@@ -706,9 +709,10 @@ fn eligible_body(
     // Materializing a callback signature or a literal type can wait.
     let mut operand = |o: &Operand| {
         match o {
-            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
-                eligible_type(*t, p, layouts)?
-            }
+            Operand::SizeOf(t)
+            | Operand::AlignOf(t)
+            | Operand::OffsetOf(t, _)
+            | Operand::IsPointer(t) => eligible_type(*t, p, layouts)?,
             Operand::Function(id) => p.functions[*id].linkage.is_internal().then_some(())?,
             Operand::Read(_) => {}
             _ => literal(o).then_some(())?,
@@ -813,7 +817,7 @@ enum Implicit {
 
 fn implicit(o: &Operand) -> Option<Implicit> {
     match *o {
-        Operand::SizeOf(_) | Operand::AlignOf(_) => Some(Implicit::Word),
+        Operand::SizeOf(_) | Operand::AlignOf(_) | Operand::OffsetOf(_, _) => Some(Implicit::Word),
         Operand::Function(id) => Some(Implicit::Callback(id)),
         Operand::Integer { bits, signed, .. } if bits != 32 || signed => {
             Some(Implicit::Integer(bits, signed))

@@ -691,12 +691,12 @@ impl Lower<'_, '_> {
                 ty: self.type_id(Type::Unit),
                 value: self.b.ins().iconst(types::I64, 0),
             },
-            Operand::SizeOf(t) | Operand::AlignOf(t) => {
+            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) => {
                 let l = &self.shared.layouts[t.0];
-                let n = if matches!(o, Operand::SizeOf(_)) {
-                    l.size
-                } else {
-                    l.align
+                let n = match *o {
+                    Operand::SizeOf(_) => l.size,
+                    Operand::OffsetOf(_, i) => l.fields[i],
+                    _ => l.align,
                 };
                 let ty = self.shared.p.usize_type();
                 let word = if self.shared.p.pointer_bits() == 32 {

@@ -216,6 +216,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
                 Operand::Unit => 0,
                 // A witness in a member table.
                 Operand::SizeOf(t) => u128::from(layouts[t.0].size),
+                Operand::OffsetOf(t, i) => u128::from(layouts[t.0].fields[*i]),
                 Operand::AlignOf(t) => u128::from(layouts[t.0].align),
                 Operand::IsPointer(t) => u128::from(p.is_pointer(*t)),
                 Operand::Function(f) => {

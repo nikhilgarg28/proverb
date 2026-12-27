@@ -231,6 +231,8 @@ inductive Operand (Tm LT : Type) where
   | const (c : Const)
   /-- The value of a const parameter, a `usize` (`core.syntax.const`). -/
   | param (n : String)
+  /-- A field offset computed from the layout arguments (`layout.offset`). -/
+  | offsetOf (record : CTy Tm LT) (field : String)
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
 end
 

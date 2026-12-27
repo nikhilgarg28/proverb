@@ -295,6 +295,9 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
   | .char c => pure (scalar (.char c) 4, .char)
   | .unit => pure (#[], .unit)
   | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P), usize P)
+  | .offsetOf t i => do
+    let some off := (← lay P t).fields[i]? | stuck "no such record field"
+    pure (scalar (.int off) (ptrBytes P), usize P)
   | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P), usize P)
   | .isPointer t => pure (scalar (.bool (isPointer P t)) 1, .bool)
 

@@ -7770,10 +7770,10 @@ impl Types<'_> {
                         }),
                     });
                 }
-                let c::TmTree::Nat { n } = offset.value else {
+                let Some(n) = offset.bytes else {
                     return unsupported(e.node, "a field offset that depends on a type parameter");
                 };
-                return self.literal(st, e, &t::Lit::Int(n));
+                return self.literal(st, e, &t::Lit::Int(n.to_string()));
             }
             t::Lit::Int(digits) => {
                 let c::Ty::Int {
@@ -16382,6 +16382,20 @@ impl<'a> Body<'a> {
             K::Giving { value, entries } => {
                 self.giving = Some(entries.clone());
                 self.operand_before(value, later)
+            }
+            K::Lit(lit @ t::Lit::Offset { record, field }) => {
+                let t = self.tys.ty(self.st, e.node, *record)?;
+                // Even a leading field needs the record's layout at build
+                // time. An instantiation can exceed the target size limit.
+                if t.is_closed() && self.tys.env.offset(&t, field).is_some() {
+                    return Ok(c::Operand::Const {
+                        c: self.lit(e, lit)?,
+                    });
+                }
+                Ok(c::Operand::OffsetOf {
+                    record: Box::new(t),
+                    field: field.clone(),
+                })
             }
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,

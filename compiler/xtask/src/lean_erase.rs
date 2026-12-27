@@ -125,6 +125,7 @@ impl Canon<'_> {
             Operand::Unit => json!("unit"),
             Operand::SizeOf(t) => tagged("sizeOf", self.ty(t)),
             Operand::AlignOf(t) => tagged("alignOf", self.ty(t)),
+            Operand::OffsetOf(t, i) => tagged("offsetOf", json!([self.ty(t), i])),
             Operand::IsPointer(t) => tagged("isPointer", self.ty(t)),
         })
     }

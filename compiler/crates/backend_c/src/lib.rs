@@ -443,7 +443,9 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 Operand::Char(n) => format!("UINT32_C({n})"),
                 Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
                 // A witness in a member table.
-                Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
+                Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) => {
+                    emit::layout_word(p, o, t)
+                }
                 Operand::IsPointer(t) => p.is_pointer(t).to_string(),
                 _ => unreachable!("verified static initializer"),
             })
@@ -571,6 +573,7 @@ pub fn field_name(p: &Program, id: usize, field: usize) -> String {
 const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 representation. */
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>

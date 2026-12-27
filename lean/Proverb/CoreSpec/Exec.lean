@@ -767,6 +767,12 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     need (O.hasType S.logic (K.constParam n) (K.snap T))
       (err "core.check.const" s!"{n} is not a const parameter in scope")
     pure (T, K.constParam n, S)
+  | .offsetOf record field => do
+    let T := CTy.int D.usize false true
+    let some v := K.offsetOf record field
+      | throw (err "core.check.const" "no such record field")
+    need (O.hasType S.logic v (K.snap T)) (err "core.check.const" "invalid field offset")
+    pure (T, v, S)
   | .fnAddr g types idx es => do
     let some sig := D.sig (.fn g) es | throw (err "core.check.fn-address" s!"no function {g}")
     need (!sig.erased) (err "fn.erase.signature" "an erased function has no address")

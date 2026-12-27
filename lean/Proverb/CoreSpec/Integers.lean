@@ -871,6 +871,20 @@ def layoutField : ProofKernel.Definition :=
     fun max p l => ifBytes bool max l (partsPointer p)
       (casesNat bool (partsBytes p) (isPointerOf max l) "_" no)
 
+/-- A layout whose size is the offset of the next field after `p`.
+Use the record's entire layout for the size limit and the next field's
+alignment for rounding. `Layout.fits` then bounds the result as for size. -/
+def layoutOffset : ProofKernel.Definition :=
+  let (max, p, l, record) : N × N × N × N := (.v "max", .v "p", .v "l", .v "record")
+  let k := logOf max l
+  let start := nmul (units (partsBytes p) k) (npow k)
+  defn "Layout.offset" (.pi "max" nat (.pi "p" partsTy (.pi "l" (layoutTy max)
+      (.pi "record" (layoutTy max) (layoutTy max))))) <|
+    .lam "max" nat <| .lam "p" partsTy <| .lam "l" (layoutTy max) <| .lam "record" (layoutTy max) <|
+      -- A leading field has offset zero even before the record is known.
+      ap (.c "Layout.make") [max, .nat 0, casesNat nat (partsBytes p) (.nat 0) "_"
+        (ifBytes nat max record (.nat 0) start)]
+
 /-- One more variant: in the same bytes. -/
 def layoutVariant : ProofKernel.Definition :=
   withPart "Layout.variant" (fun bytes _ size => larger bytes size) fun _ _ _ => no
@@ -944,7 +958,7 @@ def layoutPackage : ProofKernel.Definition :=
 
 def layoutDefinitions : List ProofKernel.Definition :=
   [layoutFamily, layoutIsPointer, layoutLog, layoutCount, layoutAlign, layoutSize, layoutFitsProof, layoutZero,
-   layoutMake, layoutScalar, layoutMarked, layoutPointer, layoutArray, layoutParts, layoutPlaced, layoutField,
+   layoutMake, layoutScalar, layoutMarked, layoutPointer, layoutArray, layoutParts, layoutPlaced, layoutField, layoutOffset,
    layoutVariant, layoutWhole, layoutTagged, layoutEither, layoutExponent, layoutAligned, layoutPackage]
 
 /-- The range of an integer type (`Kernel.fitsName`): `v <= 2^W - 1`, or

@@ -487,6 +487,21 @@ impl Verify<'_> {
                 self.ty(Type::Char)
             }
             Operand::Unit => self.ty(Type::Unit),
+            Operand::OffsetOf(t, i) => {
+                let Some(Type::Struct(s)) = self.p.types.get(t.0) else {
+                    return Err("an offset outside a struct".into());
+                };
+                if self
+                    .p
+                    .structs
+                    .get(*s)
+                    .and_then(|s| s.fields.get(i))
+                    .is_none()
+                {
+                    return Err(format!("unknown field {i} of struct {s}"));
+                }
+                self.word()
+            }
             Operand::SizeOf(t) | Operand::AlignOf(t) => {
                 if t.0 >= self.p.types.len() {
                     return Err(format!("unknown type {}", t.0));

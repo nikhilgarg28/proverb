@@ -3394,6 +3394,24 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
   | _, _ => none
 end
 
+/-- Place the fields before `field` without tail padding. Keep the
+enclosing record in the term, since a later field can exceed the limit.
+The result has the same bound and snapshot as a size query. -/
+def offsetTerm (P : Program) (T : Ty) (field : String) : Option KTm := do
+  let .named n args _ es := normTy P T | none
+  let d ← P.structs.find? (·.name == n)
+  let max : KTm := .nat P.maxSize
+  let mut p := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
+  for (f, t) in d.fields do
+    if t matches .logical .. then continue
+    let l := layoutTerm P (P.partTyAt d.typeParams args es t)
+    if f == field then
+      let off := apps (c "Layout.offset") [max, p, l, layoutTerm P T]
+      let size ← primValue (.mem .sizeOf) ["T"] [] (.int P.usize false true) []
+      return size.subst [(layoutName "T", off)]
+    p := apps (c "Layout.field") [max, p, l]
+  none
+
 /-- The snapshot type of a runtime type, from outside it. -/
 def shapeOfTy (P : Program) : Nat → Ty → Option Shape := shapeWithin P
 
@@ -4561,6 +4579,7 @@ def logic (P : Program) : Logic KTm KTy where
     | some (E, R, _, _) => listLen E (seqList E R t)
     | none => .unrepresented "the length of text"
   lenOf := lenTm
+  offsetOf := offsetTerm P
   constParam n := constArg P (.param n)
   elem T t i h :=
     match seqParts P T with
@@ -5797,6 +5816,7 @@ def targetTys (f : Target KTm KTy) : List Ty :=
 
 /-- The types an operand writes: a function's type arguments. -/
 def operandTys : Operand KTm KTy → List Ty
+  | .offsetOf t _ => [t]
   | .fnAddr _ ts _ => ts
   | _ => []
 

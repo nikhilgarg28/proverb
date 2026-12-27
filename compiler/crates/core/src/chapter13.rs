@@ -633,6 +633,11 @@ pub enum Operand {
     Param {
         n: String,
     },
+    /// An offset computed from the layout arguments (`layout.offset`).
+    OffsetOf {
+        record: Box<Ty>,
+        field: String,
+    },
     FnAddr {
         g: String,
         types: Vec<Ty>,

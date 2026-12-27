@@ -6271,12 +6271,20 @@ impl Types<'_> {
 
     pub(super) fn lit_at(&self, node: t::NodeId, ty: t::TyId, l: &t::Lit) -> R<c::TmTree> {
         if let t::Lit::Offset { record, field } = l {
-            let t = self.layout_type(node, *record, &RefCell::new(vec![]))?;
-            let Some(c::TmTree::Nat { n }) = self.env.offset(&t, field).map(|offset| offset.value)
-            else {
-                return unsupported(node, "a field offset that depends on a type parameter");
-            };
-            return self.lit_at(node, ty, &t::Lit::Int(n));
+            let offset = self.with_layout_type(node, *record, |t, open| {
+                c::layout::offset_of(&mut self.env.layout_declarations(open), t, field)
+            })?;
+            if let Some(n) = offset.bytes {
+                return self.lit_at(node, ty, &t::Lit::Int(n.to_string()));
+            }
+            let w = self.env.pointer_width;
+            if matches!(self.d.ty(ty), t::Ty::Snap(_)) {
+                return Ok(c::layout::snapshot(w, offset.layout, true));
+            }
+            return Ok(t_::apps(
+                t_::c("Layout.size", &[]),
+                [t_::nat(c::layout::max_size(w)), offset.layout],
+            ));
         }
         // a numeral of a bounded integer type: the value with the proof
         // that it is in range, by evaluating the numeral comparison
@@ -12537,6 +12545,15 @@ impl Types<'_> {
     /// The layout of the run-time type `a` (`Kernel.layoutTerm`,
     /// `mach.value`), as Core gives it.
     pub(super) fn layout(&self, node: t::NodeId, a: t::TyId) -> R<c::TmTree> {
+        self.with_layout_type(node, a, |t, open| self.env.layout(t, open))
+    }
+
+    fn with_layout_type<V>(
+        &self,
+        node: t::NodeId,
+        a: t::TyId,
+        query: impl FnOnce(&c::Ty, &dyn Fn(&str) -> Option<c::TmTree>) -> Option<V>,
+    ) -> R<V> {
         let indexed = RefCell::new(vec![]);
         let t = self.layout_type(node, a, &indexed)?;
         let indexed = indexed.into_inner();
@@ -12544,7 +12561,7 @@ impl Types<'_> {
             let at = indexed.iter().find(|(name, _)| name == x);
             Some(at.map_or_else(|| t_::var(&k::layout_name(x)), |(_, layout)| layout.clone()))
         };
-        match self.env.layout(&t, &var) {
+        match query(&t, &var) {
             Some(l) => Ok(l),
             None => unsupported(node, "the layout of this type"),
         }

@@ -2893,7 +2893,7 @@ pub fn match_tys(vars: &[&str], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty])
 impl Ty {
     /// The type mentions no type parameter, nor binds one, and so does the
     /// evidence it carries.
-    pub(super) fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         match self {
             Ty::Param { .. } | Ty::Any { .. } => false,
             Ty::Const { arg } | Ty::Array { len: arg, .. } if arg.param().is_some() => false,
@@ -5632,6 +5632,24 @@ impl<'p> Kernel<'p> {
     /// The layout of a runtime type ([`super::layout`]). A type
     /// parameter's is its own variable, as is an associated type's of one.
     pub fn layout(&self, st: &mut Store, t: &Ty) -> Tm {
+        let layout = super::layout::layout_of(&mut self.layout_declarations(st), t);
+        match layout {
+            Some(l) => super::tree::id(st, &l),
+            None => {
+                let t = self.norm_ty(st, t);
+                super::any::unknown_of(st, "the layout", &t)
+            }
+        }
+    }
+
+    /// Snapshot of an offset in a possibly open record (`Kernel.offsetTerm`).
+    pub fn offset_of(&self, st: &mut Store, t: &Ty, field: &str) -> Option<Tm> {
+        let off = super::layout::offset_of(&mut self.layout_declarations(st), t, field)?;
+        let value = super::layout::snapshot(self.usize(), off.layout, true);
+        Some(super::tree::id(st, &value))
+    }
+
+    fn layout_declarations<'k>(&'k self, st: &mut Store) -> impl super::layout::Declarations<'k> {
         struct Declarations<'k, 'p, 's> {
             kernel: &'k Kernel<'p>,
             st: &'s mut Store,
@@ -5677,13 +5695,7 @@ impl<'p> Kernel<'p> {
                 }
             }
         }
-        match super::layout::layout_of(&mut Declarations { kernel: self, st }, t) {
-            Some(l) => super::tree::id(st, &l),
-            None => {
-                let t = self.norm_ty(st, t);
-                super::any::unknown_of(st, "the layout", &t)
-            }
-        }
+        Declarations { kernel: self, st }
     }
 
     /// The exact type of a runtime type ([`super::exact`]). A type

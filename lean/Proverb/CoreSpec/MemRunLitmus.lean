@@ -302,7 +302,25 @@ def cases : List (String × Ty × Ty × S) := [
     op "c" "copy" u32 [p_ "p", p_ "p", .val (un 1)] <|
     freeP "p" <| .ret (int 0 32 false) [])]
 
+/-- The second field starts at 1 for a byte and 8 for a word.
+The same operand travels through specialization and a shared body. -/
+def offsets (base : Program) : Program :=
+  let row : StructDecl :=
+    { name := "Row", typeParams := [{ name := "T" }],
+      fields := [("first", u8), ("second", T)], plain := true }
+  let sig : Sg := { typeParams := [{ name := "T" }], params := [], ret := .owned usize }
+  let body : S := .ret (.offsetOf (.named "Row" [T] [] []) "second") []
+  let main := let_ "b" usize (call "second" [u8] []) <|
+    let_ "w" usize (call "second" [u64] []) <|
+    let_ "r" usize (call "addSize" [] [.val (.copy (loc "b")), .val (.copy (loc "w"))]) <|
+    .ret (.copy (loc "r")) []
+  { base with
+    structs := row :: base.structs
+    fns := base.fns ++ [("addSize", sizeOp .add), ("second", sig), ("main", { params := [], ret := .owned usize })]
+    bodies := base.bodies ++ [("second", body), ("main", main)] }
+
 def programs (base : Program) : List (String × Program) :=
+  ("memory runs, field offset at two layouts", offsets base) ::
   cases.map fun (name, E, R, body) => (s!"memory runs, {name}", program base E R body)
 
 end Proverb.CoreSpec.Kernel.MemRunLitmus

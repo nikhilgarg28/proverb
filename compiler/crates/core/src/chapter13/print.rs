@@ -456,6 +456,7 @@ pub fn operand(st: &Store, o: &Operand) -> String {
         Operand::Copy { p } => format!("copy {}", place(st, p)),
         Operand::Move { p } => format!("move {}", place(st, p)),
         Operand::Const { c } => constant(c),
+        Operand::OffsetOf { record, field } => format!("offset_of!({}, {field})", ty(st, record)),
         Operand::Param { n } => n.clone(),
         Operand::FnAddr {
             g, types, indices, ..

@@ -468,3 +468,25 @@ Planned at the owner's request, after RFC 0111 was accepted.
   RFC 0166 step 4 (#908), which added a form to logical types. Synced
   the draft with a0ee53b7 and used its Ty::logical constructor for the
   generated proof field. Rustfmt checked the updated test.
+
+### Generic field offsets on PR 914
+
+- The draft includes main through b141240e. CI on 54fc52b3 reached the
+  Rust tests after lint, and the model job passed the four-target layout
+  comparison.
+- An open record's offset is the size of the prefix rounded to the
+  requested field's alignment, with the size limit checked against the
+  whole record. The kernel uses the same bound on its snapshot as on
+  a size query. At run time a shared body reuses the offset computed for
+  a projection. A specialization uses the native field layout. C uses
+  `offsetof` and accounts for empty fields omitted from a declaration.
+- The first build rejected the offset after an array of const-parameter
+  length with P0300. Only closed records can now be folded to a runtime
+  literal. Even a leading field in an open record keeps the layout
+  requirement. Building either offset of the oversized generic record
+  gave P0901. Changing a guarantee from 4 to 1 gave P0312.
+- The source test combining type parameters, a proof field, a field
+  instantiated at `()`, and two array lengths returned 42 in dev and
+  release on C, LLVM and Cranelift. In the new core program the offsets
+  at u8 and u64 sum to 9. Lean's run and its three erasures returned 9,
+  with 12 matching backend runs and no skipped or blocked cases.

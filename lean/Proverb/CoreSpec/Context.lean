@@ -506,6 +506,8 @@ structure Logic (Tm LT : Type) where
   array : CTy Tm LT → List Tm → Tm
   /-- `[t; n]`, of the element type given. -/
   repeated : CTy Tm LT → Tm → Len → Tm
+  /-- The bounded byte offset of a field, if the record declares it. -/
+  offsetOf : CTy Tm LT → String → Option Tm := fun _ _ => none
   /-- The content of the operand that names a const parameter: a `usize`
   whose model is the parameter's variable (`core.check.const`). -/
   constParam : String → Tm
@@ -1305,6 +1307,9 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
   in scope. -/
   | param {S n} : K.hasType S.logic (K.constParam n) (K.snap (.int D.usize false true)) →
       OperandOk S (.param n) (.int D.usize false true) (K.constParam n) S
+  | offsetOf {S record field v} : K.offsetOf record field = some v →
+      K.hasType S.logic v (K.snap (.int D.usize false true)) →
+      OperandOk S (.offsetOf record field) (.int D.usize false true) v S
   | fnAddr {S g types indices es sig R σ} :
       D.sig (.fn g) es = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
       sig.ret = .owned R →

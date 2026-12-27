@@ -497,6 +497,14 @@ impl Fx<'_, '_> {
                     }
                 }
             }
+            c::Operand::OffsetOf { .. } => {
+                let value = self
+                    .operand(o)?
+                    .ok_or_else(|| unsupported("an offset without a value"))?;
+                let tmp = self.temp(self.cx.usize_rty());
+                self.emit(Stmt::Assign(Place::local(tmp), Value::Use(value)));
+                Ok(Index::Local(tmp))
+            }
             c::Operand::Param { n } => Ok(Index::Literal(self.const_value(n)?)),
             _ => Err(unsupported("an index that is not an integer")),
         }
@@ -573,6 +581,28 @@ impl Fx<'_, '_> {
             c::Operand::Param { n } => {
                 self.type_id(self.cx.usize_rty());
                 Some(self.cx.usize_const(self.const_value(n)?))
+            }
+            c::Operand::OffsetOf { record, field } => {
+                let t = self.close(record);
+                let fs = self.cx.struct_fields(&t)?;
+                let i = fs
+                    .iter()
+                    .position(|(name, _)| name == field)
+                    .ok_or_else(|| unsupported("no such record field"))?;
+                self.type_id(self.cx.usize_rty());
+                if self.is_dyn(&t) {
+                    Some(self.dynamic_offset(&t, i)?)
+                } else {
+                    let rts = fs
+                        .iter()
+                        .map(|(_, f)| self.rty(f))
+                        .collect::<Result<Vec<_>>>()?;
+                    if !rts[i].is_runtime() {
+                        return Err(unsupported("an erased field has no offset"));
+                    }
+                    let id = self.type_id(self.rty(&t)?);
+                    Some(Operand::OffsetOf(id, runtime_position(&rts, i)))
+                }
             }
             c::Operand::FnAddr {
                 g, types, evidence, ..

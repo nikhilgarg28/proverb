@@ -53,7 +53,9 @@ impl Emit<'_> {
             // A zero-sized type has no C declaration; by the layout rule it
             // has size 0 and alignment 1. `layout_assertions` checks the
             // others against the rule where the C compiler lays them out.
-            Operand::SizeOf(t) | Operand::AlignOf(t) => layout_word(self.p, o, t),
+            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) => {
+                layout_word(self.p, o, t)
+            }
             Operand::IsPointer(t) => self.p.is_pointer(t).to_string(),
             Operand::Function(id) => c_function(id),
             Operand::Integer { .. } => constant(o),
@@ -388,7 +390,9 @@ impl Emit<'_> {
                     Operand::Bool(_) | Operand::IsPointer(_) => Type::Bool,
                     Operand::Char(_) => Type::Char,
                     Operand::Unit => Type::Unit,
-                    Operand::SizeOf(_) | Operand::AlignOf(_) => self.p.usize_type(),
+                    Operand::SizeOf(_) | Operand::AlignOf(_) | Operand::OffsetOf(_, _) => {
+                        self.p.usize_type()
+                    }
                     _ => unreachable!(),
                 };
                 TypeId(self.p.types.iter().position(|t| *t == ty).unwrap())
@@ -675,6 +679,23 @@ pub(super) fn constant(o: &Operand) -> String {
 /// where the C compiler lays them out.
 pub(crate) fn layout_word(p: &proverb_erase::Program, o: &Operand, t: TypeId) -> String {
     let bits = p.pointer_bits();
+    if let Operand::OffsetOf(_, i) = *o {
+        let Type::Struct(id) = p.types[t.0] else {
+            unreachable!("verified struct offset")
+        };
+        let fields = &p.structs[id].fields;
+        let at = |j| format!("offsetof({}, {})", c_type(t), field_name(p, id, j));
+        // C omits empty fields. An empty instance has alignment one and
+        // starts immediately after the last nonempty field.
+        let value = if !p.zero_sized(fields[i].ty) {
+            at(i)
+        } else if let Some(j) = fields[..i].iter().rposition(|f| !p.zero_sized(f.ty)) {
+            format!("{} + sizeof({})", at(j), c_type(fields[j].ty))
+        } else {
+            "0".to_string()
+        };
+        return format!("((uint{bits}_t)({value}))");
+    }
     let size = matches!(o, Operand::SizeOf(_));
     if p.zero_sized(t) {
         format!("UINT{bits}_C({})", u8::from(!size))

@@ -47,6 +47,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
   | param {S n} : OperandUses S (.param n) []
+  | offsetOf {S record field} : OperandUses S (.offsetOf record field) []
   | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
@@ -663,7 +664,7 @@ def Place.noStatic : Place Tm LT → Bool
 /-- The operand names no static and takes no function's address. -/
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
-  | .const _ | .param _ => true
+  | .const _ | .param _ | .offsetOf .. => true
   | .fnAddr .. => false
 end
 

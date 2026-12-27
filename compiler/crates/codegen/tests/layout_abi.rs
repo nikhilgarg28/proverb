@@ -454,7 +454,12 @@ fn random_aggregate_layouts() {
                         for (f, &offset) in p.structs[s].fields.iter().zip(&l.fields) {
                             let at = layout::offset_of(&mut decls, &types[i], &f.name).unwrap();
                             assert!(!at.exceeded);
-                            assert_eq!(number(&at.value), offset, "{triple} {n}.{}", f.name);
+                            assert_eq!(
+                                at.bytes,
+                                Some(u128::from(offset)),
+                                "{triple} {n}.{}",
+                                f.name
+                            );
                             offsets.push(offset);
                             if f.ty.0 == 5 {
                                 assert_eq!(offset, layouts[a].size);

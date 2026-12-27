@@ -538,6 +538,18 @@ partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (L
   | .copy p | .move p => do read P (← place P fr p)
   | .const c => pure (constCells c)
   | .param n => return [.int (← constValue fr (.param n))]
+  | .offsetOf record field => do
+    let t := close P fr record
+    let some fs := fieldsOf P t | stuck "an offset outside a record"
+    let (size, _) ← bytesM P t
+    if size > P.maxSize then stuck "an offset in an oversized record"
+    let mut pos := 0
+    for (name, ty) in fs do
+      let (bytes, align) ← bytesM P ty
+      let start := alignUp pos align
+      if name == field then return [.int start]
+      pos := start + bytes
+    stuck "no such record field"
   | .fnAddr g ts _ es => pure [.fn g (ts.map (close P fr)) (es.map (closeEv P fr))]
 
 partial def read (P : Kernel.Program) : Binding → M (List Cell)

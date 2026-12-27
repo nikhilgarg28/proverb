@@ -489,6 +489,8 @@ pub enum Operand {
     SizeOf(TypeId),
     /// The alignment in bytes of a concrete type, as a `usize`.
     AlignOf(TypeId),
+    /// The byte offset of a concrete struct field, counting retained fields.
+    OffsetOf(TypeId, usize),
     /// Whether a value of a concrete type is one pointer and nothing else
     /// ([`Program::is_pointer`]), as a `bool`.
     IsPointer(TypeId),
@@ -689,7 +691,7 @@ macro_rules! globals {
                 match o {
                     Operand::Function(id) => visit(GlobalRef::Function(id)),
                     Operand::Read(p) => place(p, visit),
-                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) | Operand::IsPointer(t) => {
                         visit(GlobalRef::Type(t))
                     }
                     Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)

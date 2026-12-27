@@ -103,6 +103,7 @@ impl Operand {
         match self {
             Operand::Copy { p } | Operand::Move { p } => p.map(m),
             Operand::Const { .. } | Operand::Param { .. } => {}
+            Operand::OffsetOf { record, .. } => m.ty(record),
             Operand::FnAddr {
                 g: _,
                 types: ts,

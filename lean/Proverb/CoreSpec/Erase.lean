@@ -301,6 +301,8 @@ inductive IOperand where
   | sizeOf (t : IType)
   /-- The alignment in bytes of a concrete type, a `u64`. -/
   | alignOf (t : IType)
+  /-- An offset in a concrete record, counting only retained fields. -/
+  | offsetOf (t : IType) (i : Nat)
   /-- Whether a value of a concrete type is one pointer and nothing else
   (`CoreSpec.Layout.isPointer`), a `bool`. -/
   | isPointer (t : IType)
@@ -2131,6 +2133,11 @@ partial def indexOf : Operand KTm KTy → LM Index
       let tmp ← liftM (temp rt)
       emit (.assign ⟨tmp, []⟩ (.use (.read path.ir)))
       pure (.local tmp)
+  | o@(.offsetOf ..) => do
+    let some value ← operand o | throwE (unsupported "an offset without a value")
+    let tmp ← liftM (temp (← liftM wordR))
+    emit (.assign ⟨tmp, []⟩ (.use value))
+    pure (.local tmp)
   | .param n => do pure (.literal (← constValue n))
   | _ => throwE (unsupported "an index that is not an integer")
 
@@ -2157,6 +2164,18 @@ partial def operand : Operand KTm KTy → LM (Option IOperand)
     | .dyn .. => throwE (unsupported "a value of a type parameter where a scalar is needed")
   | .const c => do pure (some (← liftE (constant c)))
   | .param n => do pure (some (← liftM (wordC (← constValue n))))
+  | .offsetOf record field => do
+    let t ← liftM (closeTy P record)
+    let fs ← liftE (structFields P t)
+    let some i := fs.findIdx? (·.1 == field) | throwE (unsupported "no such record field")
+    if ← liftM (isDyn t) then
+      let l ← liftM (layout P t)
+      let some off := l.fields[i]! | throwE (unsupported "an erased field has no offset")
+      return some off
+    let rts ← fs.mapM fun f => liftE (rty P f.2)
+    if !rts[i]!.isRuntime then throwE (unsupported "an erased field has no offset")
+    let it ← liftM (typeOf P (← liftE (rty P t)))
+    return some (.offsetOf it (runtimePosition rts i))
   | .fnAddr g types _ es => do
     let types ← types.mapM fun t => liftM (closeTy P t)
     let es ← es.mapM fun e => liftM (closeEv P e)
@@ -4405,6 +4424,7 @@ def IOperand.json : IOperand → Json
   | .unit => "unit"
   | .sizeOf t => tagged "sizeOf" t.json
   | .alignOf t => tagged "alignOf" t.json
+  | .offsetOf t i => tagged "offsetOf" (arr [t.json, toJson i])
   | .isPointer t => tagged "isPointer" t.json
 
 /-- The scalars of an initializer and the variants it picks, each in order:

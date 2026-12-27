@@ -282,3 +282,60 @@ fn unsupported_alignment_identifies_the_expression() {
         "this alignment expression",
     );
 }
+
+#[test]
+fn field_offsets_use_the_instantiated_layout() {
+    runs(
+        r#"
+#[repr(C)]
+struct P<T> { a: u8, h: @(a === a), b: T, c: u16 }
+#[repr(C)]
+struct Q<T> { a: u64, b: u8, c: T }
+#[repr(C)]
+struct A<const N: usize> { a: [u8; N], b: u32 }
+fn second<T>() -> (n: usize) gives(@(n === offset_of!(P<T>, b))) { offset_of!(P<T>, b) }
+fn third<T>() -> usize { offset_of!(P<T>, c) }
+fn unpadded<T>() -> usize { offset_of!(Q<T>, c) }
+fn after<const N: usize>() -> usize { offset_of!(A<N>, b) }
+fn word() -> (n: usize) gives(@(n === 4)) { second<u32>() }
+fn main() -> u32 {
+    if word() != 4 || second<u8>() != 1 || second<u64>() != 8 { return 1; }
+    if third<u8>() != 2 || third<u64>() != 16 { return 2; }
+    if second<()>() != 1 || third<()>() != 2 { return 3; }
+    if unpadded<u16>() != 10 || unpadded<u8>() != 9 { return 4; }
+    if after<3>() != 4 || after<5>() != 8 { return 5; }
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn a_generic_offset_is_neither_constant_nor_exempt_from_the_size_limit() {
+    refused(
+        "#[repr(C)] struct P<T> { a: u8, b: T }
+         fn offset<T>() -> (n: usize) gives(@(n === offset_of!(P<T>, b))) { offset_of!(P<T>, b) }
+         fn wrong() -> (n: usize) gives(@(n === 1)) { offset<u32>() }
+         fn main() {}",
+        "P0312",
+        "cannot prove",
+    );
+
+    let w = workspace::Workspace::new();
+    for field in ["first", "last"] {
+        w.write(
+            "main.prvb",
+            format!(
+                "#[repr(C)] struct Big<T> {{ first: [u8; 9223372036854775807], last: T }}
+                 fn offset<T>() -> usize {{ offset_of!(Big<T>, {field}) }}
+                 fn main() -> u32 {{ if offset<u32>() == 0 {{ 1 }} else {{ 2 }} }}"
+            ),
+        );
+        let out = w.run(&["build", "main.prvb"]);
+        let shown = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && shown.contains("P0901"),
+            "{field}: {shown}"
+        );
+    }
+}

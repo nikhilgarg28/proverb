@@ -836,6 +836,13 @@ impl Fx<'_, '_> {
         tmp
     }
 
+    /// Reuse the same prologue calculation as a projection of this field.
+    pub(super) fn dynamic_offset(&mut self, t: &Ty, i: usize) -> Result<Operand> {
+        self.layout(t)?.fields[i]
+            .clone()
+            .ok_or_else(|| unsupported("an erased field has no offset"))
+    }
+
     /// The place of field `f` of the dynamic place whose address is in `l`.
     pub(super) fn dyn_field(&mut self, l: LocalId, t: &Ty, f: &str) -> Result<PlaceL> {
         let (tys, i) = match t {

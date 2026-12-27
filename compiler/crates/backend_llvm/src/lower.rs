@@ -331,6 +331,10 @@ impl Lower<'_> {
                 ty: self.type_id(self.p.usize_type()),
                 v: self.layouts[t.0].size.to_string(),
             },
+            Operand::OffsetOf(t, i) => Val {
+                ty: self.type_id(self.p.usize_type()),
+                v: self.layouts[t.0].fields[i].to_string(),
+            },
             Operand::AlignOf(t) => Val {
                 ty: self.type_id(self.p.usize_type()),
                 v: self.layouts[t.0].align.to_string(),
