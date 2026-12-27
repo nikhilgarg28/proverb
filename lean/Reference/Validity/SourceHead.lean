@@ -71,6 +71,38 @@ theorem array (element : Option Pattern) (x y : Unit → Option Pattern) :
     arrayHead .coherence element x = arrayHead .coherence element y := rfl
 
 
+-- spec: gen.impl.coherence
+private theorem argument_map {α β : Type} (use : HeadUse) (read : β → Option Pattern)
+    (f : α → β) (gs : List GKind) (xs : List α) :
+    headArguments use (fun x => read (f x)) gs xs = headArguments use read gs (xs.map f) := by
+  induction gs generalizing xs with
+  | nil => cases xs <;> rfl
+  | cons g gs ih => cases xs <;> simp [headArguments, ih]
+
+/-- Array length cannot distinguish heads even if reading the length would
+fail. The element is still checked recursively. -/
+-- spec: gen.impl.coherence gen.impl.const
+theorem array_pattern (w : World) (elem n : Ty) :
+    headPatternFor w .coherence (.array elem n) =
+      (headPatternFor w .coherence elem).map (fun p => .node "array" [p]) := by
+  rw [headPatternFor]
+  cases headPatternFor w .coherence elem <;> rfl
+
+/-- The actual reader for a nested nominal type uses exactly the declared
+ordinary slots. Both the accepted outputs and an arity mismatch are covered
+by the field judgment. -/
+-- spec: gen.impl.coherence gen.impl.const
+theorem nominal_fields (w : World) (name : String) (args : List Ty) (data : Adt)
+    (found : w.adts[name]? = some data) (ps : List Pattern) :
+    headPatternFor w .coherence (.adt name args) = some (.node name ps) ↔
+      Fields (headPatternFor w .coherence) (data.generics.toList.map (·.kind)) args ps := by
+  have projection := argument_map .coherence (headPatternFor w .coherence)
+    (fun x : { t // t ∈ args } => x.val) (data.generics.toList.map (·.kind)) args.attach
+  simp only [List.attach_map_subtype_val] at projection
+  rw [headPatternFor, ← arguments]
+  simp only [found, Option.bind_some, projection]
+  cases headArguments .coherence (headPatternFor w .coherence) (data.generics.toList.map (·.kind)) args <;> simp
+
 -- The executable extractor must apply the mode at every nesting level.
 #guard headPatternFor default .coherence (.ptr (.array .bool .unknown)) ==
   some (.node "Ptr" [.node "array" [.node "bool" []]])

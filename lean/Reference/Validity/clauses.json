@@ -1519,12 +1519,15 @@
       },
       {
         "quote": "Implementations of one trait may not have overlapping receiver and ordinary trait-argument patterns, ignoring logical indices.",
-        "scope": "Once the trait parameter kinds and syntax arguments are known, the actual frontend declaration extractor consumes exactly one argument per parameter and reads only ordinary type arguments. Its receiver and all ordinary arguments must produce structural patterns in order. Arbitrarily changing const or logical arguments cannot affect the answer. In coherence an array's length cannot select its head; ordinary applicability still reads the length.",
+        "scope": "Once the trait parameter kinds and syntax arguments are known, the actual frontend declaration extractor consumes exactly one argument per parameter and reads only ordinary type arguments. Its receiver and all ordinary arguments must produce structural patterns in order. Arbitrarily changing const or logical arguments cannot affect the answer. In coherence an array's length cannot select its head; ordinary applicability still reads the length. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth.",
         "proofs": [
           "SourceHead.arguments",
           "SourceHead.declaration",
           "SourceHead.ignored",
-          "SourceHead.array"
+          "SourceHead.array",
+          "SourceHead.array_pattern",
+          "SourceHead.nominal_fields",
+          "SourceHead.argument_map"
         ]
       }
     ]
@@ -1534,12 +1537,14 @@
     "parts": [
       {
         "quote": "it ignores const arguments, as it ignores logical ones.",
-        "scope": "All parameter positions of the actual trait-argument extractor count for arity. Only ordinary types are read. Renaming, replacing or failing to read an erased value cannot change its result. The array head omits the length when checking coherence. These claims concern overlap and do not validate a head's const uses at its declaration.",
+        "scope": "All parameter positions of the actual trait-argument extractor count for arity. Only ordinary types are read. Renaming, replacing or failing to read an erased value cannot change its result. The array head omits the length when checking coherence. These claims concern overlap and do not validate a head's const uses at its declaration. For any source world, the recursive reader on an array returns precisely the element's pattern wrapped as an array. For a known nominal declaration it returns its name and precisely the fields allowed by the same judgment, at any nesting depth.",
         "proofs": [
           "SourceHead.arguments",
           "SourceHead.declaration",
           "SourceHead.ignored",
-          "SourceHead.array"
+          "SourceHead.array",
+          "SourceHead.array_pattern",
+          "SourceHead.nominal_fields"
         ]
       }
     ]

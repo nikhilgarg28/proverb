@@ -71,7 +71,7 @@ def arrayHead (use : HeadUse) (element : Option Pattern) (count : Unit → Optio
 arguments. None for a type that may be equal to one with another head, as a
 projection may. -/
 -- spec: gen.impl.coherence gen.impl.const
-partial def headPatternFor (w : World) (use : HeadUse) : Ty → Option Pattern
+def headPatternFor (w : World) (use : HeadUse) : Ty → Option Pattern
   | .param n => some (.variable n)
   | .int n => some (.node n [])
   | .float n => some (.node s!"f{n}" [])
@@ -82,7 +82,11 @@ partial def headPatternFor (w : World) (use : HeadUse) : Ty → Option Pattern
   | .char => some (.node "char" [])
   | .str => some (.node "str" [])
   | .never => some (.node "!" [])
-  | .tuple ts => do return .node "tuple" (← ts.mapM (headPatternFor w use))
+  | .tuple ts => do
+    let parts ← ts.attach.mapM fun child => do
+      have _ := List.sizeOf_lt_of_mem child.property
+      headPatternFor w use child.val
+    return .node "tuple" parts
   | .array t n => arrayHead use (headPatternFor w use t) (fun _ => headPatternFor w use n)
   | .number n => some (.node s!"number:{n}" [])
   | .slice t => do return .node "slice" [← headPatternFor w use t]
@@ -91,8 +95,12 @@ partial def headPatternFor (w : World) (use : HeadUse) : Ty → Option Pattern
   -- for one type of the core, whose pointers have the entries as their last
   -- parameters and results
   | .fnPtr ps r ext => do
-    let inputs ← (ps.filter (fun | .entry _ true => false | _ => true)).mapM (headPatternFor w use)
-    let results ← (ps.filter (fun | .entry _ true => true | _ => false)).mapM (headPatternFor w use)
+    let isResult := fun (t : Ty) => match t with | .entry _ true => true | _ => false
+    let read := fun (child : { t // t ∈ ps }) => do
+      have _ := List.sizeOf_lt_of_mem child.property
+      headPatternFor w use child.val
+    let inputs ← (ps.attach.filter fun p => !isResult p.val).mapM read
+    let results ← (ps.attach.filter fun p => isResult p.val).mapM read
     let r ← headPatternFor w use r
     let r := if results.isEmpty then r else .node "tuple" (r :: results)
     return .node s!"fn:{ext}" (inputs ++ [r])
@@ -101,10 +109,20 @@ partial def headPatternFor (w : World) (use : HeadUse) : Ty → Option Pattern
   | .snap t => do return .node "Snap" [← headPatternFor w use t]
   | .adt k args => do
     let adt ← w.adts[k]?
-    return .node k (← headArguments use (headPatternFor w use) (adt.generics.toList.map (·.kind)) args)
+    let read := fun (child : { t // t ∈ args }) => do
+      have _ := List.sizeOf_lt_of_mem child.property
+      headPatternFor w use child.val
+    return .node k (← headArguments use read (adt.generics.toList.map (·.kind)) args.attach)
   | .proof => some (.node "@" [])
   | .arrow a b => do return .node "arrow" [← headPatternFor w use a, ← headPatternFor w use b]
-  | t => do return .node "structural-model" [← headPatternFor w use (← structuralSource w t)]
+  | .assoc traitName member [t@(.adt _ _)] => do
+    guard (structuralSource w (.assoc traitName member [t])).isSome
+    return .node "structural-model" [← headPatternFor w use t]
+  | _ => none
+termination_by t => sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals omega
 
 -- spec: gen.impl.coherence
 def headPattern (w : World) := headPatternFor w .applicability
