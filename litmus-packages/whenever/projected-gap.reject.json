@@ -1,0 +1,20 @@
+{
+  "question": "May the provider strengthen the requirement on the associated type?",
+  "spec": [
+    "gen.whenever.regions",
+    "gen.whenever.coverage"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q> {}\ntrait Mark {}\ntrait Source { type Item; }\ntrait Show {}\ntrait Extra<Q>: Base<Q> whenever Self: Mark {}\nstruct Wrap<I> { value: I }\nimpl<I> Base<I> for Wrap<I> {}\nimpl<X: Show, I: Source<Item = X>> Mark for Wrap<I> {}\ntrait More {}\nimpl<I: Source> Extra<I> for Wrap<I> where I::Item: Show + More {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "More"
+  }
+}

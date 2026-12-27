@@ -1,0 +1,19 @@
+{
+  "question": "Can the checker ignore logical indices on a matching receiver guard?",
+  "spec": [
+    "gen.whenever.domain"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base {}\ntrait Mark {}\ntrait Extra: Base whenever Self: Mark {}\nstruct Two<a: Nat, b: Nat> {}\nstruct Wrap<T> { value: T }\nimpl<T> Base for Wrap<T> {}\nimpl<a: Nat> Mark for Wrap<Two<a, a>> {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "indexed guard"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Should coverage split a nested Pair<T>: P to discover that neither specialization satisfies the other bounds?",
+  "spec": [
+    "gen.whenever.regions"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait P {}\ntrait Base {}\ntrait Mark {}\ntrait Extra: Base whenever Self: Mark {}\nstruct Pair<T> { left: T, right: T }\nstruct Wrap<T> { value: T }\nimpl<T: P> Base for Wrap<T> {}\ntrait Allowed {}\nimpl Allowed for bool {}\nimpl P for Pair<u32> {}\nimpl<T: Allowed> Mark for Wrap<Pair<T>> {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  },
+  "issue": "whenever-traits"
+}

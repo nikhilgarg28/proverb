@@ -158,6 +158,7 @@ when it is out of date.
 | [Decision 8: explicit model relation for handwritten and derived `PartialEq`](explicit-model-relation-for-partial-eq.md) | 2026-12-15 | ch07 | D92 |
 | [Only the programmer introduces a case split on an enum or struct value](explicit-value-cases.md) | 2026-12-19 | search, Core | — |
 | [Write the bounds of a generic `whenever` implementation explicitly](explicit-whenever-bounds.md) | 2026-12-27 | `gen.whenever.requires`, `gen.whenever.coverage` (draft) | — |
+| [Require explicit use of a `whenever` trait in the first version](explicit-whenever-use.md) | 2026-12-27 | `gen.whenever.use` (draft) | — |
 | [Statement facts end with their block; tail-expression facts go where the value goes; join and exit facts scoped to the join's block](fact-scopes-at-blocks-and-joins.md) | 2026-12-15 21:12Z | ch14 | D98 |
 | [A fact that every path out of a construct has is known after it, and no other](facts-every-exit-has-are-known-after.md) | 2026-12-26 07:02Z, 07:07Z | `logic.facts.exits`, `logic.facts.loop-exit`, `ops.loop.named`, `ops.match.while-let`, `elab.join` | — |
 | [fd24ae: migrate the program; no search change, no richer primitive fact](fd24ae-migrate-program.md) | 2026-12-15 23:49Z | search | D101 |

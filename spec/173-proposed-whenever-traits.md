@@ -1,100 +1,127 @@
 # 173. Proposed `whenever` traits
 
 **Draft [RFC 0173](../design/rfcs/0173-whenever-traits.md). All rules
-here await a decision.** These rules extend chapters 7, 16 and 17.
-They apply only to traits declared with `whenever`.
+here and the two proposed amendments in [chapter 30](30-proposed-surface-grammar.md)
+await a decision.** These rules extend chapters 7, 16 and 17.
 
 ## Declarations
 
 r[gen.whenever.anchor]
 A conditional trait has exactly one direct supertrait, its *anchor*.
 In `trait C<Q>: A<Q> whenever Self: P, Q: R { ... }`, the anchor is
-`Self: A<Q>`. The application passes all of C's ordinary type parameters
-once, unchanged and in declaration order. C has the same type parameter
-requirements as A and introduces no further parameters or trait-level
-`where` clause. The zero-parameter form is `trait C: A whenever Self: P`.
-An anchor may itself be conditional. Ordinary traits retain
-`gen.trait.super`.
+`Self: A<Q>`. Pass all ordinary type parameters once, unchanged and in
+declaration order. Copy the anchor's parameter declarations up to
+renaming, including any `?Discard` marks. The zero-parameter form is
+`trait C: A whenever Self: P`. An anchor may itself be conditional.
+An optional `where` after the guard may only restate facts that follow
+from the anchor and guard by ordinary trait requirements, including
+bounds on model types. Check that implication without assuming C or the
+restatement. It cannot narrow the cases requiring C. Ordinary traits
+retain `gen.trait.super`.
 
 r[gen.whenever.guard]
-The *guard* after `whenever` is a nonempty comma-separated list of bounds
-on `Self` or a declared type parameter. Each bound names one or more
-traits joined by `+`. All must hold. Each named trait has a receiver
-and no other arguments. The first version admits ordinary nominal trait
-bounds only. It excludes compiler classes, projections as subjects,
-associated bindings, logical or constant parameters and arbitrary
-propositions. Members of C may be runtime or logical functions, including
-laws, with the ordinary rules for required bodies, defaults and contracts.
-C declares no associated types in this version.
+The *guard* after `whenever` is a nonempty conjunction of bounds on
+`Self` or a declared type parameter. Each bound names one or more
+ordinary traits joined by `+`, each taking only its receiver. Exclude
+class tests, negation, projections as subjects, associated bindings,
+logical and constant parameters and arbitrary propositions. C may
+declare runtime and logical functions, including laws and defaults.
+It declares no associated types in this version.
 
 r[gen.whenever.acyclic]
 For `core.check.trait.acyclic`, C requires A and each trait named in
 its guard. This graph of declarations must be acyclic, irrespective of
-arguments. The coverage obligation from A to C adds no edge to this
-graph. Two declarations with identical requirements remain distinct.
+arguments. The coverage obligation from A to C adds no edge. Two
+declarations with identical requirements remain distinct.
 
 ## Responsibility and validity
 
 r[gen.whenever.owner]
-C and A must be declared in the same crate. For each implementation of A,
-the crate that defines that implementation owes coverage for C and
-alone may supply the corresponding implementations of C. Apply this rule
-one anchor at a time. The ordinary orphan test, visibility, declaration
-identity and overlap checks still apply. A derive counts where it
-generates the ordinary implementation. Reexports and source order have
-no effect.
+C and A must be declared in the same crate. Check coverage for each
+implementation of A in the crate defining that implementation, using
+providers of C defined in that crate. Apply this rule one anchor at a
+time. The ordinary orphan and overlap rules apply across the selected
+crate graph. A derive counts where it generates the ordinary
+implementation. Reexports and source order have no effect.
 
 r[gen.whenever.requires]
-Each implementation of C must establish one matching implementation of A
-and every guard bound at its head using its own declared bounds and
-ordinary evidence. Check this before using the implementation itself as
-evidence. No premises are added to its parameter list or `where` clause
-from the guard, anchor or coverage check. Its bounds must satisfy the
-ordinary rules for well-founded implementations. Check every member and
-proof as for an ordinary trait, even for an unused implementation.
+A *provider* is an ordinary implementation of C. At its head, establish
+one matching implementation of A and every guard requirement with the
+provider's declared bounds and ordinary evidence. Add no implicit
+implementation bounds. Check its contract, bodies, defaults and proofs
+even if unused. Apply ordinary termination and logical dependency checks
+to the provider, including evidence passed through helpers. Coverage
+cannot justify a premise or a proof.
+
+r[gen.whenever.domain]
+The first version compares ordinary type patterns. Reject a logical
+or constant parameter, argument or index constraint in an anchor or
+provider implementation header. Also reject an indexed implementation
+needed for a guard or prerequisite intersection if its ordinary head
+can match. Test applicability to this restriction before using that
+intersection. Unrelated implementations are unaffected. A free type
+variable remains universal and may stand for an indexed type. Erasing
+indices for the ordinary overlap check never establishes coverage.
 
 ## Coverage
 
 r[gen.whenever.regions]
-For each anchor implementation, form the following *regions*, each a
-head with conditions on its remaining type parameters. Start with the
-anchor head and its bounds, and apply its substitution to the guard.
-For a guard subject with a fixed outer constructor, intersect it with
-each possible implementation head for that guard trait by first-order
-unification with fresh parameters and an occurs check. Carry the common
-substitution through the entire head, all conditions and all guards, and
-add the matched implementation's bounds. Drop structural mismatches.
-Repeat for each constructed guard subject, including any fixed by a later
-match. Leave a guard on a free parameter as a bound on that parameter.
-Never enumerate the types currently implementing such a bound.
+A *region* is a head and conditions on its remaining parameters.
+Start one per anchor implementation, with its declared bounds and
+class requirements. Apply its substitution to the guard. In the
+following steps retain the same substitution throughout a region.
 
-Use the same head identities as `gen.impl.coherence`. A fixed subject with
-no possible head under the orphan rules yields no region. A fully
-concrete prerequisite that definitively fails ordinary resolution also
-removes that region. Retain symbolic prerequisites as assumptions.
-An unsupported intersection, ambiguous result or failure to finish
-checking is an error, never evidence that a region is empty.
+1. For a guard on a fixed outer constructor, branch over matching
+   implementation heads. Unify with fresh parameters and an occurs
+   check, respecting ordinary head identity. Apply the substitution to
+   the entire region, adding the selected implementation's requirements.
+   Process each guard once when its subject becomes constructed. Keep
+   guards left on free parameters as bounds. Do not enumerate witnesses
+   for an abstract parameter.
+2. For each implementation, resolve parameters fixed by associated
+   bindings in rounds as in [chapter 99](99-proposed-projected-bounds.md).
+   For `I: Source<Item = X>` fixing `X`, substitute the projection for
+   `X` throughout, including its bounds. Retain required equalities.
+   Keep a projection symbolic when its evidence cannot reduce it.
+3. Revisit constructed prerequisites after substitution. When one
+   ordinary head matches the entire remaining subject and arguments
+   without fixing a region variable, include its requirements and
+   repeat on those requirements. Use the decreasing plain-bound rule
+   of [chapter 44](44-proposed-impl-termination.md) and the counted
+   search for projected bounds of chapter 99. This analysis supplies
+   no new inference rule to a program.
+4. Discard inconsistent substitutions, definitively failed concrete
+   prerequisites and requirements with no unifying head where the
+   orphan rules exclude new downstream candidates. Retain abstract
+   obligations, including ones open to downstream implementations.
+   The proposed conservative treatment of a nested prerequisite that
+   matches only some substitutions is to retain it as a bound
+   ([open case](../litmus-packages/whenever/pair.open.json)).
+   Reject unsupported intersections, ambiguity and exhausted limits.
+   None of these establishes an empty region.
 
 r[gen.whenever.coverage]
-Each resulting region requires one implementation of C in the responsible
-crate. Match that implementation's head to the region, instantiating only
-the implementation's parameters. The region's conditions must entail
-every resulting implementation bound by ordinary evidence, including
-supertraits. Remaining region parameters are arbitrary. A list of
-narrower cases cannot cover such a parameter. One implementation may
-cover several regions if it passes each check. Distinct implementations
-must have disjoint heads even if their bounds differ. Check coverage at
-declaration checking time for the selected crate graph, independently of
-uses, and recheck it when the relevant declarations change.
+Each remaining region requires one provider. Hold region parameters
+rigid and instantiate only provider parameters, including those fixed
+by associated bindings. The provider must match the entire head and
+every resulting requirement must follow from the region by ordinary
+evidence. Include implicit `Discard` bounds. A parameter marked
+`?Discard` supplies no such guarantee. A list of narrower cases cannot
+cover a free parameter. A provider may cover several regions. Distinct
+providers must have disjoint heads regardless of bounds. Check even
+unused anchors and recheck affected regions when declarations change.
 
 ## Use
 
 r[gen.whenever.use]
-Evidence for C gives its anchor and all its guard bounds. Conversely,
-evidence for the anchor and every guard at the same arguments makes C
-available to a caller, including in an abstract generic body. Elaborate
-each use with checked evidence for C. A requirement cannot discharge
-itself through either implication. Conditional traits obey ordinary scope,
-member selection and qualification. Missing evidence makes a use ill-typed.
-There is no runtime guard test or fallback body. Proofs erase and runtime
-members have the ordinary trait calling convention.
+Use ordinary trait resolution for C. An abstract receiver needs a
+declared bound naming C or one that provides it through ordinary
+supertraits. Anchor and guard evidence alone never supplies C. A
+concrete or constructed receiver may use an applicable ordinary
+implementation of C. Qualification selects a member and supplies no
+evidence. Treat receiver guards as ordinary supertrait requirements
+and guards on other parameters as bounds on those parameters when
+using C. Thus `fn f<Q: R, K: C<Q>>` can use `K: A<Q> + P` and
+`Q: R`. There is no new projection from K's dictionary to a bound
+on Q. Calls carry ordinary checked implementation or bound evidence.
+There is no runtime guard test or fallback. Proofs erase as usual.

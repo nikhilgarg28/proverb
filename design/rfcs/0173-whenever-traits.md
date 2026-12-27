@@ -6,22 +6,19 @@
 
 ## Summary
 
-A library can require a second trait exactly when a particular combination
-of traits exists. For example, every implementation of `Borrow<Q>` must
-prove that borrowing preserves and reflects equality whenever the key and
-the query both implement `Eq`. A generic lookup function can use that law
-from those three bounds alone. A type with no equality can still borrow.
+**The anchor owner must provide the implementation. Generic callers
+must name the capability they use.** For example, the library can require
+`BorrowHash<Q>` for every `Borrow<Q>` implementation whose key and query
+both implement `Hash`. A lookup that uses the trace law writes
+`K: BorrowHash<Q>` and `Q: Hash`. A borrow without hashing remains useful.
 
-The new trait has a name, one direct supertrait (its *anchor*) and a
-`whenever` clause (its *guard*). The crate implementing the anchor owes
-the implementation, including all required methods and proofs. Generic
-implementations write their bounds explicitly.
-
-Acceptance would add the [proposed rules](../../spec/173-proposed-whenever-traits.md).
-It would leave existing declarations unchanged. Converting any library
-trait would be a separate compatibility decision. This draft implements
-no syntax and changes no trusted rule. Its package cases are paper
-examples awaiting parser support and semantic tests.
+`whenever` adds a check at the declaration of an implementation. Separate
+bounds on a generic caller never synthesize the combined trait. Calls
+keep ordinary evidence and dispatch. The
+[explicit-use decision](../decisions/explicit-whenever-use.md) applies
+to this draft. Acceptance would add [chapter 173](../../spec/173-proposed-whenever-traits.md)
+and amend two grammar rules in [chapter 30](../../spec/30-proposed-surface-grammar.md).
+Library migration and compiler changes are separate work.
 
 ## Motivation
 
@@ -56,9 +53,9 @@ weaker conversion such as `AsRef` remains useful.
 
 ### A required runtime operation
 
-A collection interface might deliberately hide its storage and offer no
-iterator. When elements support equality, every implementation must
-provide a membership test. The interface cannot supply a general body.
+A collection may hide its representation and expose no iterator. When
+its elements support equality it must supply a membership test, even
+though the interface has no way to write a general body.
 
 ```proverb
 trait Collection<T> {}
@@ -67,29 +64,26 @@ trait Search<T>: Collection<T> whenever T: Eq {
     fn contains(&self, needle: &T) -> bool;
 }
 
-fn has<T: Eq, C: Collection<T>>(c: &C, needle: &T) -> bool {
+fn has<T: Eq, C: Search<T>>(c: &C, needle: &T) -> bool {
     c.contains(&needle)
 }
 ```
 
-A tree and a packed array may implement the operation differently. Take
-away `T: Eq` from `has` and the call is a type error. There is no value to
-return in that case. The method is unavailable. An ordinary `where` bound
-can restrict a call, and a default can supply a body. Neither requires
-every collection author to supply a separate implementation precisely
-where equality exists.
+Replacing `C: Search<T>` with `C: Collection<T>` loses the method, even
+with `T: Eq`. There is no fallback value. A concrete call can resolve an
+ordinary `Search` implementation without a written generic bound.
 
 ## Design
 
 ### Declaration and use
 
-Here is how the borrowing laws could be grouped. These sketches use
-the [hash proposal](https://github.com/nikhilgarg28/proverb/pull/902)
-and omit imports and the body of the existing `Borrow` trait.
+These sketches use the [hash proposal](https://github.com/nikhilgarg28/proverb/pull/902)
+and omit imports and the existing `Borrow` declaration.
 
 ```proverb
 pub trait BorrowEq<Q: ?Discard + Model>: Borrow<Q>
 whenever Self: Eq, Q: Eq
+where ModelOf<Self>: Equiv, ModelOf<Q>: Equiv
 {
     logic fn preserves(a: ModelOf<Self>, b: ModelOf<Self>, h: @(a == b))
         -> @(Self::view(a) == Self::view(b));
@@ -100,47 +94,57 @@ whenever Self: Eq, Q: Eq
 
 pub trait BorrowHash<Q: ?Discard + Model>: BorrowEq<Q>
 whenever Self: Hash, Q: Hash
+where ModelOf<Self>: Equiv, ModelOf<Q>: Equiv
 {
     logic fn preserves_trace(a: ModelOf<Self>)
         -> @(Self::trace(a) === Q::trace(Self::view(a)));
 }
 ```
 
-`BorrowOrd<Q>` could likewise anchor on `BorrowEq<Q>` and require both
-orders. In Proverb, `Hash` in the proposal and `Ord` each require `Eq`.
-Neither follows from `Eq`. For a caller with `K: Borrow<Q> + Hash` and
-`Q: Hash`, the two equality bounds enable `BorrowEq<Q>`, then the two
-hash bounds enable `BorrowHash<Q>`. The caller may invoke
-`<K as BorrowHash<Q>>::preserves_trace(a)`. The proof is the one the
-implementer wrote. The compiler never infers the equation from `Eq`.
+`Hash` in the proposal and `Ord` each require `Eq`. For a hashable key
+and query the borrow owner therefore owes `BorrowEq<Q>` first, then
+`BorrowHash<Q>`. `BorrowOrd<Q>` could similarly anchor on `BorrowEq<Q>`.
+A missing link is an error at the implementation even if no one calls it.
 
-A caller may instead write `K: BorrowHash<Q>` and recover the anchor
-and guards, including bounds on `Q`. All ordinary parameter requirements
-still apply. A generic body is checked once. A later concrete use cannot
-supply a missing bound to that body.
+| Generic signature fragment | Can call `<K as BorrowHash<Q>>::preserves_trace(a)`? |
+|---|---|
+| `Q: Hash, K: Borrow<Q> + Hash` | No. The compatibility proof is missing from the signature. |
+| `Q: Hash, K: BorrowEq<Q> + Hash` | No. Equality agreement alone supplies no trace law. |
+| `Q: Hash, K: BorrowHash<Q>` | Yes. The ordinary bound selects the proof, once generic law calls work through Core. |
 
-The proposed spelling is `trait C<Q>: A<Q> whenever Self: P + R, Q: S`.
-The comma and `+` both mean conjunction. Use an ordinary `impl C<...> for ...`
-to provide the members. The implementation does not repeat `whenever`.
+The anchor and receiver guards act as ordinary supertraits at use sites.
+Write required query bounds on the query parameter, as in `Q: Hash`.
+For example, read `trait C<Q>: A<Q> whenever Self: P, Q: R` at a call
+like `trait C<Q: R>: A<Q> + P`. Forwarding a call uses
+`fn pass<Q: R, K: C<Q>>`. There is no new way to extract an independent
+dictionary for `Q` from `K`. A stronger ordinary bound that includes C
+works too. Qualification selects a name and cannot create evidence.
 
-- Only a conditional declaration needs exactly one direct supertrait.
-  Ordinary traits keep multiple supertraits. The anchor must carry every
-  parameter unchanged and in order. For example, `C<Q>: A` leaves the
-  implementation of `A` responsible for an unrelated choice of `Q`.
-- In the first version guards test ordinary, receiver-only traits on
-  `Self` or a parameter. There are no fresh variables, negative tests,
-  disjunctions, projections or value-dependent tests. A guard trait may
-  have its own associated types or supertraits. The conditional trait
-  itself may declare required and default functions and laws.
-- Conditional traits may anchor other conditional traits. Draw edges
-  from a declaration to what it requires, including each guard. Reject a
-  cycle. Follow implications at use sites from known evidence, recording
-  each reached application once. An implication cannot justify its own
-  premise or prove its own law.
-- Two traits with the same anchor and guard are two independent promises.
-  Both must be implemented. Ordinary visibility and lookup still apply.
-  If both define `code`, write `<K as First<Q>>::code(&key)` or qualify
-  it with `Second`. Activation imports no names and assigns no priority.
+### Syntax and limits
+
+- `whenever` is contextual after the supertrait list. A conditional
+  declaration has one direct anchor carrying all type parameters in
+  declaration order. Ordinary traits still allow several supertraits.
+  Copy the anchor's type parameter declarations, including `?Discard`.
+  A provider uses ordinary `impl` syntax with its own explicit bounds.
+- Commas and `+` both mean conjunction. Guards test ordinary traits
+  taking only a receiver, on `Self` or a type parameter. A trailing
+  `where` may repeat consequences of those bounds and the anchor.
+  In the sketch, `Eq` already requires the model's `Equiv`. An unrelated
+  `where Self: Special` cannot quietly shrink the obligation.
+- Reject cycles among declaration requirements, including guards.
+  Two traits with identical requirements remain distinct. A caller with
+  both bounds can disambiguate `code` with `<K as First<Q>>::code(&key)`.
+  No name is imported implicitly.
+- Exclude indexed heads from this check in v1. An anchor and guard
+  for every `Two<a, b>` cannot be covered by a provider for `Two<a, a>`.
+  Erasing indices suffices to detect overlap, but would miss the gap at
+  `Two<0, 1>`. Reject the indexed anchor itself and any indexed provider
+  or matching guard head. The restriction also covers constant indices
+  and headers encountered when expanding prerequisites. A future extension
+  would need to retain index equalities and prove the provider applies
+  at every allowed index. It would affect examples such as arrays with
+  a length parameter.
 
 ### Who owes the implementation?
 
@@ -168,12 +172,16 @@ Two ways a guard can become true later have different consequences.
    its compatibility law are already present. While `UserId` has no hash,
    B owes no trace proof. If A adds `Hash for UserId`, rebuilding B now
    requires B's proof. The diagnostic points to B's borrow and names the
-   new guard implementation in A. A dependency upgrade can break B.
+   new guard implementation in A. This upgrade can break B. An
+   application depending on both cannot supply the missing proof. It
+   needs a repaired B or compatible dependency versions.
 2. A library implements `Base<Q> for Key<Q>` for every `Q`. Its conditional
    trait requires `Q: Mark`. A client can add `Mark for Local` and use the
    library's `impl<Q: Mark> Extra<Q> for Key<Q>` immediately. The client
    owns `Local` and might otherwise pass the orphan test for
-   `Extra<Local> for Key<Local>`. It cannot take over the library's obligation.
+   `Extra<Local> for Key<Local>`. Its own provider would overlap the
+   library's provider. Checking coverage locally and overlap globally
+   already excludes it. No additional ownership test is needed.
 
 ### Generic coverage
 
@@ -210,12 +218,62 @@ Dropping `Stored` from the last line makes the implementation invalid.
 Adding `Special` leaves a gap for any `T` without that guarantee. Listing
 the one currently known qualifying type leaves the same gap. Explicit
 bounds need only entail the requirements. For instance `Ord` already gives
-`Eq`. The compiler neither copies absent bounds onto an implementation
-nor exposes the premises of a selected implementation to generic callers.
+`Eq`. The implementation keeps its written bounds. Generic callers have no
+access to hidden prerequisites of a selected implementation.
+
+### Checking generic coverage
+
+Start with the anchor head and its declared conditions. Call a possible
+head with the conditions on its remaining variables a *region*.
+
+1. **Intersect the guard heads.** Freshen parameters and unify constructed
+   subjects with matching implementation heads, including derives. Use
+   one substitution across the whole region and reject infinite types.
+   Revisit a guard if a later match fixes its outer constructor. A guard on
+   a remaining free variable stays a requirement on every possible type,
+   including future client types. A fixed constructor and a receiver-only
+   guard leave no orphan opening downstream. An empty lookup there can
+   exclude a case. Record that lookup for incremental checking.
+2. **Resolve associated bindings.** Follow the rules built in
+   [#484](https://github.com/nikhilgarg28/proverb/pull/484) for
+   [RFC 0099](0099-projected-bounds.md). Its document still says
+   `proposed`. The [decision](../decisions/projected-bounds-in-implementations.md)
+   and compiler support projected bounds. For
+   `impl<X: Show, I: Source<Item = X>> Mark for Wrap<I>`, the head fixes
+   `I` and the binding fixes `X` as `I::Item`. Carry `I::Item: Show` into
+   the region. Resolve bindings in rounds, for providers too. Preserve
+   equality constraints and leave unresolved projections symbolic.
+3. **Follow constructed prerequisites.** Suppose the anchor asks for
+   `T: Show` and a guard fixes `T = Option<U>`. The only applicable head
+   is `impl<U: Show> Show for Option<U>`. Include `U: Show` and accept
+   the natural provider with that bound. Repeat for prerequisites that
+   have a matching head for the whole subject without specializing
+   remaining region variables. Drop impossible cases only where ordinary
+   coherence and the orphan rules justify it. This is analysis of the
+   selected declarations. A caller cannot infer `U: Show` by inverting
+   an abstract dictionary.
+4. **Check each provider against a whole region.** Keep the region's
+   variables rigid. Instantiate the provider's parameters and check its
+   prerequisites. Include the default `Discard` on every unmarked type
+   parameter. Forgetting `?Discard` on the provider can exclude linear
+   queries. Neither observed clients nor an exhaustive list of today's
+   concrete witnesses covers a free variable.
+
+For example, two guard heads `Mark for Wrap<u32>` and `Mark for Wrap<bool>`
+can require two disjoint providers. If the guard also requires `T: Mark`
+and only `bool` of those types qualifies, only the second remains.
+The receiver and query share `T`. A match on one side fixes the other.
+
+Each initial guard is processed at most once per branch. Plain recursive
+requirements decrease by [RFC 0044](0044-impl-termination.md). For
+projected search apply chapter 99's work, depth and size limits, including
+to the requirements below a projection. Exhaustion, ambiguity or
+unsupported reasoning cannot discharge coverage. Avoid blindly splitting
+nested symbolic requirements. A decreasing head for each concrete input
+alone does not bound the number of symbolic specializations. Independent
+guard heads can still multiply the number of regions.
 
 ### When the required bounds cannot be written
-
-Change `Key<Q>` in the client example to a fixed type `Key`.
 
 ```proverb
 trait Extra<Q>: Base<Q> whenever Q: Mark {}
@@ -223,78 +281,33 @@ impl<Q> Base<Q> for Key {}
 impl<Q: Mark> Extra<Q> for Key {}
 ```
 
-The last line looks like exact coverage. It fails an independent check.
-Under [RFC 0044](0044-impl-termination.md), the receiver of the required
-bound, `Q`, must be smaller than or no larger than the implementation
-receiver. It mentions `Q` once and `Key` mentions it zero times. Even
-though the trait argument fixes `Q`, the bound fails the occurrence
-test. With `Key<Q>` the same bound is strictly smaller and is legal.
-
-Omitting the last line leaves an uncovered case. Omitting `: Mark`
-makes the provider unable to establish its guard. The draft therefore
-rejects this combination of declarations. A diagnostic should explain
-the termination restriction instead of suggesting an illegal provider.
-This matters for a library considering a new obligation on an existing
-anchor whose clients already implement it for arbitrary queries.
-
-### Computing the cases
-
-A *region* is a structural head together with assumptions on its free
-parameters. Use the following conservative check.
-
-1. Start with one anchor implementation at a time. Substitute its head
-   into the guard. Include declared bounds and ordinary parameter
-   requirements, including the usual `Discard` defaults and relaxations.
-2. For a constructed subject like `Wrap<T>`, unify it with each matching
-   guard implementation head. Rename parameters apart, reject cyclic
-   substitutions and carry **one shared substitution** through all guards,
-   the anchor and all accumulated bounds. Include the selected head's
-   explicit prerequisites. A derive contributes the implementation it
-   generates. Use ordinary structural coherence, including the identity
-   of model heads as written.
-3. Postpone a guard on an unconstrained variable. Revisit it if another
-   match fixes its outer constructor. Otherwise keep it universally
-   quantified with that bound. Discard structurally incompatible cases
-   and definitively impossible ground requirements. A missing head on
-   a fixed constructor counts only when the orphan rules exclude a new
-   downstream provider. Keep unresolved symbolic conditions. Never
-   interpret an unsupported check or exhausted search as impossibility.
-4. In each remaining region, hold its parameters fixed and instantiate
-   only the proposed provider. One provider must match the whole region
-   and its bounds must follow by ordinary evidence. A provider can cover
-   multiple regions. Overlap is still checked on heads alone, before
-   considering bounds. No priority or specialization is introduced.
-
-For example, replace the generic receiver guard implementation above
-with `Mark for Wrap<u32>` and `Mark for Wrap<bool>`. With only the receiver
-guard, two disjoint implementations suffice, one for each type that also
-meets the anchor. With the query guard too, if only `bool` implements
-`Mark` and both implement `Input`, only the boolean case remains. The
-checker cannot combine `Wrap<u32>` with the query `bool` since both
-positions share `T`.
-
-This check can reject a program whose symbolic conditions are in fact
-impossible. It avoids proving arbitrary negative facts or partitioning
-an abstract type by all the implementations in today's graph. Index by
-trait and outer constructor, prune incompatible heads early and share
-identical remaining checks. The number of combinations can still grow
-as a product of the matching heads of independent guards.
+The provider fails RFC 0044's occurrence test. `Q` occurs in the bound's
+receiver but never in `Key`. The same happens with a generic receiver
+`Wrap<T>` unrelated to `Q`. With `Key<Q>` the bound is strictly smaller
+and legal. The existing counted search in RFC 0099 applies to projections.
+This plain bound does not qualify. The draft rejects an uncovered anchor
+even in this case. Diagnostics should explain the restriction instead of
+suggesting an illegal provider. Extending counted search to these bounds
+would be a separate change.
 
 ## Rules
 
-All eight rules are proposed additions. Each fixture marks only the
-sources that need the new grammar as pending.
+Nine proposed rules and two proposed grammar amendments. The open case
+records a decision boundary. The other outcomes remain proposals.
 
 | Rule | Examples |
 |---|---|
-| `gen.whenever.anchor` | `litmus-packages/whenever/both-bounds.accept.json`, `litmus-packages/whenever/two-anchors.reject.json`, `litmus-packages/whenever/uncovered.reject.json` |
+| `syntax.lex.contextual` | `litmus-packages/whenever/both-bounds.accept.json`, `litmus-packages/whenever/identifier.accept.json`, `litmus-packages/whenever/impl-clause.reject.json` |
+| `syntax.trait-impl` | `litmus-packages/whenever/both-bounds.accept.json`, `litmus-packages/whenever/impl-clause.reject.json` |
+| `gen.whenever.anchor` | `litmus-packages/whenever/both-bounds.accept.json`, `litmus-packages/whenever/narrowed.reject.json`, `litmus-packages/whenever/restated.accept.json`, `litmus-packages/whenever/two-anchors.reject.json`, `litmus-packages/whenever/uncovered.reject.json` |
 | `gen.whenever.guard` | `litmus-packages/whenever/both-bounds.accept.json`, `litmus-packages/whenever/guard-argument.reject.json` |
 | `gen.whenever.acyclic` | `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/cycle.reject.json` |
 | `gen.whenever.owner` | `litmus-packages/whenever/foreign-declaration.reject.json`, `litmus-packages/whenever/future-type.accept.json`, `litmus-packages/whenever/repaired.accept.json` |
-| `gen.whenever.requires` | `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/implement.accept.json`, `litmus-packages/whenever/too-weak.reject.json` |
-| `gen.whenever.regions` | `litmus-packages/whenever/before.accept.json`, `litmus-packages/whenever/correlated.accept.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/two-heads.accept.json` |
-| `gen.whenever.coverage` | `litmus-packages/whenever/after.reject.json`, `litmus-packages/whenever/enumerated.reject.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/fixed-receiver.reject.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/repaired.accept.json`, `litmus-packages/whenever/too-strong.reject.json`, `litmus-packages/whenever/two-heads.accept.json` |
-| `gen.whenever.use` | `litmus-packages/whenever/both-bounds.accept.json`, `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/future-type.accept.json`, `litmus-packages/whenever/implement.accept.json`, `litmus-packages/whenever/missing-query.reject.json`, `litmus-packages/whenever/reverse.accept.json`, `litmus-packages/whenever/same-guards.accept.json` |
+| `gen.whenever.requires` | `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/helper-cycle.reject.json`, `litmus-packages/whenever/implement.accept.json`, `litmus-packages/whenever/missing-query.reject.json`, `litmus-packages/whenever/too-weak.reject.json` |
+| `gen.whenever.domain` | `litmus-packages/whenever/head-parameters.accept.json`, `litmus-packages/whenever/indexed-guard.reject.json`, `litmus-packages/whenever/two-indices.reject.json` |
+| `gen.whenever.regions` | `litmus-packages/whenever/before.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/correlated.accept.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/no-pair.accept.json`, `litmus-packages/whenever/pair.open.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/two-heads.accept.json` |
+| `gen.whenever.coverage` | `litmus-packages/whenever/after.reject.json`, `litmus-packages/whenever/chain-missing.reject.json`, `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/constructed-gap.reject.json`, `litmus-packages/whenever/constructed.accept.json`, `litmus-packages/whenever/discard-only.reject.json`, `litmus-packages/whenever/enumerated.reject.json`, `litmus-packages/whenever/explicit.accept.json`, `litmus-packages/whenever/fixed-receiver.reject.json`, `litmus-packages/whenever/linear.accept.json`, `litmus-packages/whenever/missed-head.reject.json`, `litmus-packages/whenever/projected-gap.reject.json`, `litmus-packages/whenever/projected.accept.json`, `litmus-packages/whenever/repaired.accept.json`, `litmus-packages/whenever/shared-element.accept.json`, `litmus-packages/whenever/too-strong.reject.json`, `litmus-packages/whenever/two-heads.accept.json` |
+| `gen.whenever.use` | `litmus-packages/whenever/both-bounds.accept.json`, `litmus-packages/whenever/chain.accept.json`, `litmus-packages/whenever/future-type.accept.json`, `litmus-packages/whenever/implement.accept.json`, `litmus-packages/whenever/reverse.accept.json`, `litmus-packages/whenever/same-guards.accept.json`, `litmus-packages/whenever/separate-bounds.reject.json`, `litmus-packages/whenever/visit-explicit.accept.json`, `litmus-packages/whenever/visit.reject.json` |
 
 ## Interactions
 
@@ -306,49 +319,80 @@ sources that need the new grammar as pending.
 | Erasure and runtime behavior | A call uses the selected ordinary trait member. A proof erases. There is no dynamic test for trait availability. Ordinary runtime method evidence may still have to be passed. |
 | Modules, compilation and caching | Export the obligations with the anchor. Track affected anchor and guard heads, including empty lookups, derive output and transitive requirements. Recheck after additions and removals, even across crates. A private body edit that leaves a checked signature intact need not repeat structural coverage. |
 | C interoperability | No new C surface or ABI. |
-| Diagnostics | For a missing provider show the anchor, the guard implementations, the uncovered head and sufficient bounds. For an overconstrained provider underline the extra bound. For a failed call identify the missing premise. For wrong ownership identify the crate and matching anchor implementation. |
+| Diagnostics | For a missing provider show the anchor, the guard implementations, the uncovered head and sufficient bounds. For an overconstrained provider underline the extra bound. For a call with separate bounds suggest the named trait. For a dependency change identify the responsible anchor and newly applicable guard. |
 | Trust model and Lean model | No additional trusted function or law. Elaboration must supply evidence that Core can check independently, including in a generic body. A coverage result by itself proves no user proposition. |
 
-### Consistency with existing decisions
+### Evidence and proof cycles
 
-The proposal adds a responsibility check to [RFC 0006](0006-code-organization.md)
-and preserves the abstract checking of [RFC 0007](0007-generic-declarations.md).
-It retains [full implementation contracts](../decisions/impls-restate-full-trait-signatures.md),
-[structural model head identity](../decisions/equal-structural-models.md)
-and [syntactic termination](../decisions/syntactic-impl-termination.md).
-The guard is a declaration requirement like a supertrait. Treating it as
-an inferred implementation bound could violate [RFC 0044](0044-impl-termination.md)
-when the receiver has the same size as the head. This proposal keeps the
-two checks separate. It does not depend on the proposed relaxation in
-[RFC 0099](0099-projected-bounds.md).
+This preserves [RFC 0006](0006-code-organization.md)'s orphan test,
+[RFC 0007](0007-generic-declarations.md)'s abstract checking,
+[full implementation contracts](../decisions/impls-restate-full-trait-signatures.md)
+and [structural head identity](../decisions/equal-structural-models.md).
+[Elaboration supplies ordinary evidence](0089-impl-evidence.md). A
+generic implementation must prove a law with the actual implementations
+it names. The front end checks coverage alongside crate
+coherence. Core checks the supplied evidence for each use. A missing
+unused provider is a declaration error, and no program can cite coverage
+itself as a proof term.
 
-[RFC 0089](0089-impl-evidence.md) assigns selection to elaboration and
-checking to Core. Its evidence for a bound or a path through supertraits
-alone cannot combine two independent abstract bounds. For example,
-`K: Base<Q>` and `Q: Mark` may be supplied by unrelated parameters.
-The elaborator must explain how a call to an `Extra<Q>` member obtains
-its dictionary. It cannot project one unconditionally from `Base<Q>`,
-recover hidden bounds by running an implementation backwards, or ask Core
-to search. The representation is an open design question below.
+For example, suppose `Extra::bad` claims `@(0 === 1)`. A helper calling
+it must request `K: Extra`. If the provider for `Key` uses `helper<Key>()`
+to prove `bad`, the helper's explicit evidence refers back to the provider.
+Reject the cycle under `core.check.generic-logic`, even if no caller uses
+the law. Passing an ordinary `Base` dictionary does not carry a conditional
+law. A helper that needs only the anchor remains usable.
 
 ## Alternatives
 
-- **Keep ordinary compatibility traits.** This works today and allows a
-  conventional opt-in relation. Every consumer must ask for it. An omitted
-  proof remains invisible until a consumer does.
-- **Put a bound on the method or supply a default.** This handles operations
-  defined uniformly in terms of other members. It leaves no separate place
-  to require a representation-specific proof on only part of an existing
-  implementation's domain.
-- **Nest the additional members in the anchor.** Ownership is clear, but
-  one generic body may need several disjoint implementations and a client
-  loses an ordinary trait name for the combined capability.
-- **Allow several equal parents and charge the last implementer.** The
-  independent `Reader` and `Writer` example has no such owner. Picking the
-  first bound as a tie-breaker would make order determine responsibility.
-- **Infer the missing implementation bounds.** Adding an implementation
-  elsewhere could silently narrow an existing provider. Explicit bounds
-  show precisely where its bodies must work. Diagnostics can suggest them.
+### Automatic use from separate bounds
+
+In the [first review](https://github.com/nikhilgarg28/proverb/pull/920#issuecomment-8109735255),
+a `Visit<Q>` method receives `K: Base<Q>` while its enclosing
+`impl<Q: Mark>` supplies the guard. The body sees both. The caller of
+`visit` knows only `V: Visit<Q>` and cannot pass hidden `Extra<Q>`
+evidence. In v1 the trait method must request `K: Extra<Q>` and the
+query must satisfy `Mark`. An implementation of an unchanged third-party
+interface cannot strengthen that method signature. Opening an existential
+that carries only the anchor has the same limitation.
+
+The [alternative of storing a guarded operation with the anchor](https://github.com/nikhilgarg28/proverb/pull/920#issuecomment-8109947849)
+can handle these runtime calls. The [second review](https://github.com/nikhilgarg28/proverb/pull/920#issuecomment-8109993878)
+identifies the difficulty for laws. An operation taking arbitrary
+`Self: Hash` and `Q: Hash` interfaces would have to prove trace agreement
+for every such pair. Two constant traces can each respect equality and
+still disagree. Coherent selection gives a unique implementation for a
+source type. It gives no proof that an arbitrary interface over its model
+equals that implementation. Different source types can share a model.
+Putting an unproved law inside the anchor also creates a dependency
+through helpers that receive the anchor alone.
+
+### Uniform providers and evidence inversion
+
+Consider a future `Borrow<[T]>` implementation for `Vec<T, A>` with a
+suitable allocator `A`. Suppose both containers implement `Hash` for
+`T: Hash`. A provider using `T: Hash`
+can prove the trace law using those specific container implementations.
+The coverage checker sees their shared prerequisite while matching
+the two guard heads. A uniform operation given only `Vec<T, A>: Hash` and
+`[T]: Hash` cannot recover that prerequisite from the two interfaces.
+
+Recovering it at use sites would also require justifying the identity
+of the reconstructed implementations. Leave that question to separate
+work. The draft keeps one provider per region. Restricting it to one
+per anchor would also exclude the disjoint `Wrap<u32>` and `Wrap<bool>`
+providers, even though both are ordinary coherent implementations.
+
+### Other options
+
+- **Optional compatibility traits** let a provider omit a proof until
+  a consumer asks for it. This is the current library approach.
+- **A required method with its own bound** can express a uniform runtime
+  operation. It offers no separate implementation at each matching head
+  or named bound for a group of methods and laws. A default helps only
+  if the interface supplies enough information to write one.
+- **Inferred implementation bounds** would let a change elsewhere silently
+  narrow a provider. The compiler should instead suggest sufficient
+  explicit bounds and show the case a stricter provider misses.
 
 ## Prior art
 
@@ -362,51 +406,53 @@ check across generic implementations.
 
 ## Unresolved questions
 
-The [decision issue](../../issues/whenever-traits.md) collects the choices.
-The first four block implementation of the indicated part. The last
-can be deferred by keeping the initial scope. The recommendations are
-for review.
+The [decision issue](../../issues/whenever-traits.md) tracks these choices.
+Explicit use is settled for this version of the proposal.
 
-1. **How does evidence travel through generic calls?** This blocks the
-   Core design. Prefer passing checked extra evidence at a signature
-   boundary where the premises meet. Compare a checked function from
-   guard evidence stored with the anchor. Require a Lean substitution
-   argument, identical selection along different paths, no circular
-   evidence and no global implementation search in Core.
-2. **How conservative should symbolic coverage be?** This blocks finalizing
-   the checker. Prefer the finite head intersections above. A residual
-   bound such as `Pair<T>: P` can be impossible for every `T` yet still
-   require coverage. Decide whether to expand prerequisites recursively.
-   Require a termination argument and measurements on products of guards
-   before adopting a more permissive check. For the [fixed receiver
-   case](#when-the-required-bounds-cannot-be-written), prefer rejection
-   unless a separate change to RFC 0044 can justify the bound.
-3. **What changes are breaking for libraries?** This blocks publication
-   and migration guidance. Prefer treating a new obligation or a newly
-   activated concrete guard as potentially breaking. Require a clean and
-   incremental rebuild to agree when a dependency adds or removes an
-   implementation. Decide whether public anchors must also make their
-   conditional traits and guards public so downstream owners can name them.
-4. **How should the grammar preserve existing names?** This blocks parser
-   and formatter work. Prefer a contextual `whenever` after the anchor.
-   Test an existing identifier named `whenever`, multiline guards and
-   ordinary multi-supertrait declarations.
-5. **Which generalizations should follow?** The initial scope leaves
-   parameterized guard traits, class guards, projections, indexed heads,
-   conditional associated types, automatic derivation of providers and
-   bounds on erased trait values for later decisions. Require a motivating
-   program, unambiguous ownership and checked evidence for each extension.
+1. **How far should nested intersections go?** This blocks finalizing
+   coverage. In the [open case](../../litmus-packages/whenever/pair.open.json),
+   the region needs `Pair<T>: P` and `T: Allowed`. Only `Pair<u32>`
+   implements P and only `bool` implements `Allowed`. Prefer retaining
+   symbolic requirements when proving impossibility would require
+   specializing a remaining variable during recursive expansion. That
+   can demand an unnecessary provider. More precise splitting needs a
+   termination argument and a work budget for the entire coverage check.
+2. **How should public obligations evolve?** This blocks publication and
+   migration guidance. Prefer requiring public anchors to expose their
+   conditional traits and guards so downstream providers can name them.
+   Treat a new obligation or newly satisfied guard as potentially breaking.
+   Decide whether to restrict additions or rely on release compatibility
+   policy. Rebuilds must diagnose the same missing provider with and
+   without cached results.
+3. **Should counted search cover parameters absent from the receiver?**
+   This blocks only those provider shapes. Keep the current rejection
+   until a separate proposal justifies changing RFC 0044. Require a cost
+   bound and agreement between the checker and model.
 
-### Implementation and verification after acceptance
+### Checks and implementation sequence
 
-First model the coverage and evidence rules in Lean. Check abstract
-substitution and reject forged, missing, mismatched and circular evidence.
-Then add parser, formatter and elaborator support in build PRs, with
-diagnostics at the declaration even in the absence of a call. Replay the
-package cases on both sides of each boundary. In particular, remove a
-provider, strengthen it by one bound and add a downstream type after the
-anchor crate is compiled. Compare fresh and incremental results across
-dependency edits. Measure cold and warm checking with independent and
-correlated guards. Check runtime dispatch and proof erasure separately.
-Finally try the borrow laws on one-tuples and a deliberately incompatible
-hash trace before proposing any standard library migration.
+The 44 package cases are design fixtures. In scratch copies we replaced
+conditional declarations with ordinary parameter bounds and supertraits
+and ran `proverb check` through Core. All 20 positive controls checked.
+The explicit `Visit` signature checked, the split signature failed at
+the call, and the circular proof failed with P0326. Ordinary versions
+can omit providers, so these checks cannot test mandatory coverage.
+The driver also rejected a duplicate client provider with P0235 and
+a `Discard`-only provider used with a linear query with P0225.
+
+There are existing implementation gaps. The ordinary `BorrowEq` sketch
+checks with the repeated model bounds. Omitting them passed `typecheck`
+but failed `check` with P0300. Calling its generic proof member still
+failed with [P0312](../../issues/borrowing-law-evidence.md). Resolve that
+before migrating [std borrowing](https://github.com/nikhilgarg28/proverb/pull/913).
+Projecting a query guard from a receiver alone also reached P0300.
+Writing the query bound explicitly checked. A method-level `where` on
+an implementation parameter independently triggers
+[P0907](../../issues/trait-method-where-on-impl-parameter.md).
+
+After acceptance, model coverage and its relationship to ordinary
+evidence in Lean, then add grammar, formatting, checking and diagnostics
+in build PRs. Run the actual package cases and compare fresh and
+incremental checks when adding and removing a guard in a dependency.
+Measure independent and correlated guard combinations. Exercise actual
+lookup, incompatible traces and proof erasure before changing std.

@@ -1,0 +1,15 @@
+{
+  "question": "May a where clause repeat a model bound that follows from the guard?",
+  "spec": [
+    "gen.whenever.anchor"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::{ModelOf, Equiv};\ntrait Base {}\ntrait Extra: Base whenever Self: Eq where ModelOf<Self>: Equiv {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  }
+}
