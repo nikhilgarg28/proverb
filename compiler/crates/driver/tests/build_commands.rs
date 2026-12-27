@@ -11360,8 +11360,8 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
     };
     let opt = include_str!("../../../../litmus/logic-hole/constructor-facts.accept.prvb");
     // Owner decision 8 (M1-134): the example states its model relation and
-    // its implementation admits only what the declaration does. Undoing
-    // either migration brings back its obligation, reported alone.
+    // its implementation admits only what the declaration does. Relaxing
+    // Discard breaks both the nominal type and the derived model evidence.
     let check_requirements = |src: &str, expected: &[&str]| {
         let out = check(src);
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
@@ -11379,6 +11379,7 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
                 "missing {requirement} in {diagnostics:?}"
             );
         }
+        diagnostics
     };
     let migrated = opt.replace(
         "#[model(derive(PartialEquiv))]",
@@ -11394,7 +11395,14 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
     assert_ne!(unbounded, opt);
     success(check(opt));
     check_requirements(&underived, &["PartialEquiv"]);
-    check_requirements(&unbounded, &["Discard"]);
+    let unbounded_errors = check_requirements(&unbounded, &["PartialEquiv", "Discard"]);
+    // Distinguish a missing derivation from a derivation with an unmet
+    // class bound. Both prevent the implementation from supplying evidence.
+    assert!(
+        unbounded_errors.iter().any(|d| {
+            d["primary"]["label"] == "the matching implementation requires `T: Discard`"
+        })
+    );
     check_requirements(
         &underived.replace("impl<T: PartialEq>", "impl<T: ?Discard + PartialEq>"),
         &["PartialEquiv", "Discard"],
