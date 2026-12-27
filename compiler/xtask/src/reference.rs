@@ -182,6 +182,41 @@ fn corpus(root: &Path) -> Vec<Case> {
     cases
 }
 
+/// Only the loader's logical path and spec/implementation pairing. The
+/// independent source pipeline builds all syntax and names itself.
+pub(crate) fn module_path(
+    p: &PackageSource,
+    index: usize,
+    physical: &str,
+) -> (String, Option<&'static str>) {
+    // The reference wire format keys files by logical module and
+    // basename, including paired spec and implementation blocks.
+    use proverb_resolve::package::Layout;
+    let module = match &p.layout {
+        Layout::Embedded(input) => Some(&input.modules[index].logical_path),
+        Layout::Fixture(paths) => paths.get(physical),
+        Layout::Root => None,
+    };
+    let base = physical.rsplit('/').next().unwrap();
+    let path = module
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .chain(std::iter::once(base))
+        .collect::<Vec<_>>()
+        .join("/");
+    // Share the loader's source blocks. Name lookup and pairing
+    // are performed independently by the reference.
+    let block = match &p.layout {
+        Layout::Embedded(input) => input.modules[index].block.as_ref().map(|b| match b.kind {
+            proverb_resolve::organization::BlockKind::Spec => "spec",
+            proverb_resolve::organization::BlockKind::Implementation => "impl",
+        }),
+        _ => None,
+    };
+    (path, block)
+}
+
 /// A package, its files with their trees, as the reference reads them.
 fn package_json(
     p: &PackageSource,
@@ -193,22 +228,7 @@ fn package_json(
         .iter()
         .enumerate()
         .map(|(index, (physical, text))| {
-            // The reference wire format keys files by logical module and
-            // basename, including paired spec and implementation blocks.
-            use proverb_resolve::package::Layout;
-            let module = match &p.layout {
-                Layout::Embedded(input) => Some(&input.modules[index].logical_path),
-                Layout::Fixture(paths) => paths.get(physical),
-                Layout::Root => None,
-            };
-            let base = physical.rsplit('/').next().unwrap();
-            let path = module
-                .into_iter()
-                .flatten()
-                .map(String::as_str)
-                .chain(std::iter::once(base))
-                .collect::<Vec<_>>()
-                .join("/");
+            let (path, block) = module_path(p, index, physical);
             // A token index only has meaning in the tree that assigned it.
             // Share syntax after selection and expansion, never the answers
             // of the stage under comparison.
@@ -245,17 +265,6 @@ fn package_json(
                 let span = n.span();
                 elems.extend([k as u32, span.start, span.end, n.end_index()]);
             }
-            // Share the loader's source blocks. Name lookup and pairing
-            // are performed independently by the reference.
-            let block = match &p.layout {
-                Layout::Embedded(input) => {
-                    input.modules[index].block.as_ref().map(|b| match b.kind {
-                        proverb_resolve::organization::BlockKind::Spec => "spec",
-                        proverb_resolve::organization::BlockKind::Implementation => "impl",
-                    })
-                }
-                _ => None,
-            };
             json!({ "path": path, "text": text, "elems": elems, "block": block })
         })
         .collect();
@@ -606,7 +615,6 @@ fn mode_text(m: Mode) -> &'static str {
 /// signature, and for each body it checked the type of each expression and
 /// of each local; and the errors.
 fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
-    let w = &r.world;
     let target = proverb_target::Target {
         pointer_width: proverb_target::PointerWidth::from_bits(pointer_bits).unwrap(),
         ..proverb_target::Target::host()
@@ -617,6 +625,11 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
     } else {
         proverb_types::check_beside_checked_std(r, 1, true, target)
     };
+    type_facts(r, &checked, alone)
+}
+
+fn type_facts(r: &Resolved, checked: &proverb_types::Checked, alone: bool) -> Answer {
+    let w = &r.world;
     let sigs = &checked.sigs;
     let none = Interner::default();
     let mut out = Answer::default();
@@ -722,6 +735,39 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         }
     }
     out
+}
+
+/// In the joined path Lean gets source alone. Compare all decisions for the
+/// single module here, with no filtering by supported code or skipped span.
+pub(crate) fn source_facts(
+    r: &Resolved,
+    checked: &proverb_types::Checked,
+    row: &Value,
+) -> Result<(usize, usize), String> {
+    let key = ("example".to_owned(), "main.prvb".to_owned());
+    let compare = |field: &str, mut answer: Answer| {
+        let rust = answer
+            .files
+            .remove(&key)
+            .ok_or_else(|| format!("no {field} for main.prvb"))?;
+        let mut lean = FileAnswer::default();
+        for (at, fact) in serde_json::from_value::<Vec<(u32, String)>>(row[field].clone())
+            .map_err(|e| format!("invalid {field}: {e}"))?
+        {
+            lean.bind(at, fact);
+        }
+        if rust.uses != lean.uses || rust.uses.is_empty() {
+            return Err(format!(
+                "{field}: compiler {:?}, Lean {:?}",
+                rust.uses, lean.uses
+            ));
+        }
+        Ok(rust.uses.len())
+    };
+    Ok((
+        compare("names", answer_of(r, false))?,
+        compare("types", type_facts(r, checked, false))?,
+    ))
 }
 
 /// The error codes the reference reports. Others are left out of the
@@ -867,6 +913,10 @@ fn compare_target(
     if let Some(f) = filter {
         cases.retain(|c| c.name.contains(f));
     }
+    if cases.is_empty() {
+        eprintln!("error: no programs selected");
+        return false;
+    }
     if stage == Stage::Types {
         for c in &mut cases {
             c.name.push_str(&format!("@{pointer_bits}"));
@@ -887,6 +937,9 @@ fn compare_target(
     // copy of the standard library, so the whole corpus at once takes
     // more memory than a CI machine has.
     let compared = cases.len();
+    let mut coverage = Vec::new();
+    let mut reported = None;
+    let mut omitted = BTreeMap::<String, usize>::new();
     let mut rest = cases.into_iter();
     loop {
         let mut cases: Vec<Case> = rest.by_ref().take(CHUNK).collect();
@@ -932,6 +985,13 @@ fn compare_target(
         };
         let theirs = theirs(&v);
         let codes = covered(&v);
+        if reported.get_or_insert_with(|| codes.clone()) != &codes
+            || theirs.len() != cases.len()
+            || v["cases"].as_array().map(Vec::len) != Some(cases.len())
+        {
+            eprintln!("error: varying diagnostic coverage or incomplete reference batch");
+            return false;
+        }
         // the compiler's answers, each case on its own: in parallel
         let answers = proverb_resolve::in_parallel(cases.len(), 0, |i| {
             let (case, r) = (&cases[i], &resolved[i]);
@@ -943,13 +1003,30 @@ fn compare_target(
         });
         for ((case, resolved_case), mut ours) in cases.iter().zip(&resolved).zip(answers) {
             for f in ours.files.values_mut() {
-                f.errors.retain(|(code, _), _| codes.contains(code));
+                f.errors.retain(|(code, _), n| {
+                    let keep = codes.contains(code);
+                    if !keep {
+                        *omitted.entry(code.clone()).or_default() += *n;
+                    }
+                    keep
+                });
             }
             let Some(t) = theirs.get(&case.name) else {
                 bad_cases += 1;
                 eprintln!("disagreement: {}: the reference gave no answer", case.name);
                 continue;
             };
+            let regions: Vec<_> = t
+                .files
+                .iter()
+                .flat_map(|((package, path), f)| {
+                    f.skipped
+                        .iter()
+                        .map(move |k| json!([package, path, k.from, k.to, k.why]))
+                })
+                .collect();
+            coverage
+                .push(json!({"case": case.name, "unsupported": t.unsupported, "regions": regions}));
             if !t.unsupported.is_empty() {
                 // not compared: the reference does not cover the case yet
                 skipped += 1;
@@ -1047,6 +1124,27 @@ fn compare_target(
         println!("not covered by the reference yet, programs not compared:");
         for (what, n) in &unsupported {
             println!("  {what}: {n}");
+        }
+    }
+    {
+        let all = match stage {
+            Stage::Resolve => proverb_resolve::codes::ALL,
+            Stage::Types => proverb_types::codes::ALL,
+        };
+        let all: BTreeSet<_> = all.iter().map(ToString::to_string).collect();
+        let codes = reported.unwrap_or_default();
+        let missing: Vec<_> = all.difference(&codes).collect();
+        let report = json!({"cases": coverage, "uses": uses, "errors": errors, "omitted": omitted,
+            "codes": all.len(), "missing": missing, "disagreements": bad_cases});
+        let suffix = if filter.is_none() {
+            "coverage"
+        } else {
+            "selection"
+        };
+        let file = dir.join(format!("{}-{pointer_bits}-{suffix}.json", stage.name()));
+        if let Err(e) = fs::write(&file, report.to_string()) {
+            eprintln!("{}: {e}", file.display());
+            return false;
         }
     }
     bad_cases == 0

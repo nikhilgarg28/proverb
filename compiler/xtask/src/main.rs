@@ -2,6 +2,7 @@
 
 mod backend_bench;
 mod bench;
+mod census;
 mod chapter13_corpus;
 mod configuration_reference;
 mod core_input;
@@ -22,6 +23,7 @@ mod reference;
 pub(crate) mod repo;
 mod rfc;
 mod runtime;
+mod source_compare;
 mod stdgen;
 mod syntax_fmt;
 mod targets;
@@ -63,7 +65,9 @@ fn main() -> ExitCode {
                 args.iter().any(|a| a == "--allow-design-and-build"),
             )
         }
+        Some("source-census") => census::run(&root, flag(&args, "--only").as_deref()),
         Some("lean-compare") => match args.get(1) {
+            Some(stage) if stage == "source" => source_compare::compare(&root),
             Some(stage) if stage == "erase" => lean_erase::compare(
                 &root,
                 flag(&args, "--only").as_deref(),
@@ -193,8 +197,9 @@ fn usage() -> bool {
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\
          \x20 diff-run --fuzz <n> [--seed <s>]   the same for n random programs, from seed s (default 0)\n\
+         \x20 source-census [--only <text>]  first blockers in the surface corpus\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
-         \x20                           a stage against its Lean reference (resolve, types, instances, ..)\n\
+         \x20                           a stage against its Lean reference, or source for both full paths on selected cases\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
          \x20                           time the core checker; --record adds to perf/log.jsonl\n\
          \x20 bench-backends [--functions N] [--units N] [--threads N] [--runs N] [--record] [--note TEXT]\n\

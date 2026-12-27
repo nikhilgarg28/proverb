@@ -236,10 +236,16 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
     }
     let dir = root.join("compiler/target/reference");
     let mut texts = corpus(root);
-    let from_repository = texts.len();
-    texts.extend(generated(4000));
+    let mut extra = generated(4000);
     if let Some(only) = filter {
         texts.retain(|(name, _)| name.contains(only));
+        extra.retain(|(name, _)| name.contains(only));
+    }
+    let from_repository = texts.len();
+    texts.extend(extra);
+    if texts.is_empty() {
+        eprintln!("error: no texts selected");
+        return false;
     }
     let result = (|| -> Result<bool, Box<dyn std::error::Error>> {
         fs::create_dir_all(&dir)?;
@@ -248,6 +254,7 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
         let inputs: Vec<_> = texts.iter().map(|(_, t)| json!(t)).collect();
         fs::write(&input, serde_json::to_vec(&inputs)?)?;
         if !Command::new(&exe)
+            .env("LEAN_ABORT_ON_PANIC", "1")
             .arg("lex")
             .arg(&input)
             .arg(&output)
@@ -257,9 +264,15 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
             return Err("the Lean reference failed".into());
         }
         let answers: Vec<Value> = serde_json::from_slice(&fs::read(&output)?)?;
+        if answers.len() != texts.len() {
+            return Err("wrong number of lexer answers".into());
+        }
         let (mut agree, mut uncovered, mut differ) = (0, 0, 0);
         for ((name, text), lean) in texts.iter().zip(&answers) {
             if lean["covered"] != json!(true) {
+                if lean["covered"] != json!(false) || text.is_ascii() {
+                    return Err(format!("{name}: unexplained gap in lexer coverage").into());
+                }
                 uncovered += 1;
                 continue;
             }
@@ -281,7 +294,11 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
                 }
             }
         }
-        let trees_agree = compare_trees(&exe, &dir, &texts, verbose)?;
+        let (trees_agree, parse) = compare_trees(&exe, &dir, &texts, verbose)?;
+        if filter.is_none() {
+            let report = json!({"lex": {"agree": agree, "uncovered": uncovered, "differ": differ}, "parse": parse});
+            fs::write(dir.join("parse-coverage.json"), report.to_string())?;
+        }
         println!(
             "lex: {agree} texts agree, {differ} differ, {uncovered} not covered by the reference \
              ({from_repository} from the repository, {} generated)",
@@ -359,7 +376,7 @@ fn compare_trees(
     dir: &Path,
     texts: &[(String, String)],
     verbose: bool,
-) -> Result<bool, Box<dyn std::error::Error>> {
+) -> Result<(bool, Value), Box<dyn std::error::Error>> {
     let mut all: Vec<(String, String)> = texts.to_vec();
     all.extend(mutants(texts, 2));
     let generated = programs(6000);
@@ -370,6 +387,7 @@ fn compare_trees(
     let inputs: Vec<_> = all.iter().map(|(_, t)| json!(t)).collect();
     fs::write(&input, serde_json::to_vec(&inputs)?)?;
     if !Command::new(exe)
+        .env("LEAN_ABORT_ON_PANIC", "1")
         .arg("parse")
         .arg(&input)
         .arg(&output)
@@ -379,9 +397,15 @@ fn compare_trees(
         return Err("the Lean reference failed".into());
     }
     let answers: Vec<Value> = serde_json::from_slice(&fs::read(&output)?)?;
+    if answers.len() != all.len() {
+        return Err("wrong number of parser answers".into());
+    }
     let (mut trees, mut errors, mut uncovered, mut differ) = (0, 0, 0, 0);
     for ((name, text), lean) in all.iter().zip(&answers) {
         if lean["covered"] != json!(true) {
+            if lean["covered"] != json!(false) || (text.is_ascii() && lex(text).diags.is_empty()) {
+                return Err(format!("{name}: parser skipped lexically clean input").into());
+            }
             uncovered += 1;
             continue;
         }
@@ -437,7 +461,10 @@ fn compare_trees(
         texts.len(),
         all.len() - texts.len() - 12000
     );
-    Ok(differ == 0)
+    Ok((
+        differ == 0,
+        json!({"trees":trees, "rejections":errors, "uncovered":uncovered, "differ":differ}),
+    ))
 }
 
 /// Programs built from the grammar's forms at random: declarations of every
