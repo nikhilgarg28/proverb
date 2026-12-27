@@ -400,3 +400,9 @@ Planned at the owner's request, after RFC 0111 was accepted.
   1,024 configuration predicates agreed. Regenerated the two typed
   snapshots for the extra library declaration and the logical list
   read, whose tree no longer copies a runtime place.
+- Reused the bounded stride test in the model's slice reader. Proved
+  the slice versions of `reads_bytes`, `bytes_read` and `any`. The
+  first succeeds for a slice of representable length exactly when
+  its elements have positive size. Lean checked the four boundary
+  cases. Dropping the count bound in a temporary reader made the
+  two-element example with limit one fail.

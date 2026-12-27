@@ -112,15 +112,19 @@ def Rule.array (r : Rule A) (stride count : Nat) : Rule (List A) where
   read := ByteSequences.decode r.read stride count
   correct := ByteSequences.valid_iff_reads r.read stride count
 
+local instance (stride limit n : Nat) : Decidable (ByteSequences.sliceFits stride limit n) := by
+  unfold ByteSequences.sliceFits
+  infer_instance
+
 /-- For slices, recover a bounded element count before reading. -/
 def Rule.slice (r : Rule A) (stride limit : Nat) : Rule (List A) where
   valid b := ByteSequences.sliceFits stride limit b.length ∧
     (r.array stride (b.length / stride)).valid b
-  read b := if 0 < stride ∧ b.length % stride = 0 ∧ b.length / stride ≤ limit then
+  read b := if ByteSequences.sliceFits stride limit b.length then
     (r.array stride (b.length / stride)).read b else none
   correct b := by
-    by_cases h : 0 < stride ∧ b.length % stride = 0 ∧ b.length / stride ≤ limit
-    · rw [ite_eq_left h, (r.array _ _).correct, ByteSequences.sliceFits, and_iff_right h]
+    by_cases h : ByteSequences.sliceFits stride limit b.length
+    · rw [ite_eq_left h, (r.array _ _).correct, and_iff_right h]
     · rw [ite_eq_right h]
       exact iff_of_false (fun a => h a.1) (by simp)
 
@@ -141,6 +145,43 @@ theorem array_any {V : Values} {t : V.Ty} (d : Reader V t A) (total : d.Any)
     (data : ∀ c ∈ b, c.isData) : ((ofReader d).array (V.size t) n).valid b :=
   ByteSequences.valid_any d.read (V.size t) total n b h data
 
+/-- When the bytes fit a slice, the element count is forced. In particular
+an empty slice can be read exactly when the stride is positive. -/
+theorem Rule.read_slice (r : Rule A) (stride limit : Nat) (b : List AByte) (xs : List A) :
+    (r.slice stride limit).read b = some xs ↔
+    ByteSequences.sliceFits stride limit b.length ∧
+      (r.array stride (b.length / stride)).read b = some xs := by
+  simp only [slice]
+  split
+  · rename_i h
+    exact (and_iff_right h).symm
+  · rename_i h
+    exact iff_of_false (by simp) (fun a => h a.1)
+
+theorem slice_reads_bytes {V : Values} {t : V.Ty} (d : Reader V t A)
+    (limit : Nat) (xs : List A) (bounded : xs.length ≤ limit) :
+    ((ofReader d).slice (V.size t) limit).read
+      (ByteSequences.bytes (fun x => V.encode (d.repr x)) xs) = some xs ↔ 0 < V.size t := by
+  rw [Rule.read_slice, ByteSequences.bytes_len _ (V.size t)
+    (fun x => V.encode_len _ _ (d.typed x)), ByteSequences.slice_value_fits _ _ _ bounded]
+  refine ⟨And.left, fun pos => ⟨pos, ?_⟩⟩
+  rw [Nat.mul_div_cancel _ pos]
+  exact array_reads_bytes d xs
+
+theorem slice_bytes_read {V : Values} {t : V.Ty} (d : Writer V t A)
+    (limit : Nat) (b : List AByte) (xs : List A)
+    (h : ((ofReader d.toReader).slice (V.size t) limit).read b = some xs) :
+    ByteSequences.bytes (fun x => V.encode (d.repr x)) xs = b :=
+  array_bytes_read d _ b xs ((Rule.read_slice ..).mp h).2
+
+theorem slice_any {V : Values} {t : V.Ty} (d : Reader V t A) (total : d.Any)
+    (limit : Nat) (b : List AByte) (fit : ByteSequences.sliceFits (V.size t) limit b.length)
+    (data : ∀ c ∈ b, c.isData) : ((ofReader d).slice (V.size t) limit).valid b := by
+  refine ⟨fit, array_any d total _ b ?_ data⟩
+  have eq := Nat.mod_add_div b.length (V.size t)
+  rw [fit.2.1, Nat.zero_add, Nat.mul_comm] at eq
+  exact eq.symm
+
 theorem valid_parts (a : Rule A) (b : Rule B) (bs : List AByte)
     (ha : a.valid bs) (hb : b.valid bs) : (pair a b).valid bs := ⟨ha, hb⟩
 
@@ -151,6 +192,12 @@ theorem valid_guard (r : Rule A) (p : A → Prop) (test : A → Bool)
   exact ⟨x, hx, proof x hx⟩
 
 namespace Tests
+
+/-- The count bound matters even for a reader that accepts every element. -/
+example : ((unit.field 0 0).slice 1 1).read [.data 0, .data 0] = none := by rfl
+example : ((unit.field 0 0).slice 1 1).read [.data 0] = some [()] := by rfl
+example : (unit.slice 0 1).read [] = none := by rfl
+example : (unit.slice 1 0).read [] = some [] := by rfl
 
 def impossible := unit.guard (fun _ => False) (fun _ => false) (by simp)
 
