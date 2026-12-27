@@ -261,12 +261,12 @@ impl<'r> Eval<'_, 'r> {
         list.into_iter()
             .flat_map(|list| list.children())
             .filter(|c| c.kind() == K::Variant)
-            .map(|variant| match variant.child(K::TupleType) {
-                None => vec![],
-                Some(payload) => match self.shape(&self.part_ty(id, args, |_| Some(payload))) {
-                    Shape::Tuple(parts) => parts,
-                    _ => vec![],
-                },
+            .map(|variant| {
+                let payload = variant.child(K::TupleType).into_iter();
+                (payload.flat_map(|payload| payload.children()))
+                    .filter(|c| !c.is_token())
+                    .map(|c| self.part_ty(id, args, |_| super::component(c)))
+                    .collect()
             })
             .collect()
     }

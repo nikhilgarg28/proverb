@@ -253,11 +253,12 @@ const SIZES: [usize; {n}] = [{}];
 const ALIGNS: [usize; {n}] = [{}];
 struct Framed {{ body: [u8; size_of<Three>() * 2], tail: [u8; align_of<Line>()] }}
 fn framed() -> usize {{ size_of<Framed>() }}
+const FRAMED: usize = SIZES[29] * 2 + 64;
 fn main() -> u32 {{
     let sizes = SIZES;
     let aligns = ALIGNS;
     {tests}
-    if framed() == SIZES[29] * 2 + 64 {{ 42 }} else {{ 1 }}
+    if framed() == FRAMED {{ 42 }} else {{ 1 }}
 }}",
         each("size_of"),
         each("align_of"),
@@ -457,10 +458,11 @@ impl Page {
     fn first(&self) -> [u8; Self::HEADER] { self.header }
 }
 struct Ring<const N: usize> { at: [u8; N] }
-fn of_leaf(r: Ring<Leaf::HEADER>, bytes: Ring<{ u8::BITS as usize }>) -> usize {
+fn of_leaf(r: Ring<Leaf::HEADER>, bytes: Ring<{ BITS * 2 }>) -> usize {
     r.at.len() + bytes.at.len()
 }
 const TWICE: usize = Page::HEADER * 2;
+const BITS: usize = (u8::BITS / 2) as usize;
 fn main() -> u32 {
     let page = Page { header: [7; Page::HEADER], body: [1; TWICE] };
     let first = page.first();

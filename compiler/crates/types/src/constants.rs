@@ -699,13 +699,8 @@ impl<'e, 'r> Eval<'e, 'r> {
                 return Ok(Shape::Slice(parts.next().map_or(Want::Unknown, within)));
             }
             K::TupleType => {
-                let part = |c: Node<'r>| match c.kind() {
-                    K::Param => (c.children())
-                        .find(|t| t.kind().is_type_node())
-                        .map_or(Want::Unknown, within),
-                    _ => within(c),
-                };
-                return Ok(Shape::Tuple(parts.map(part).collect()));
+                let parts = parts.map(|c| component(c).map_or(Want::Unknown, within));
+                return Ok(Shape::Tuple(parts.collect()));
             }
             K::FnType => return Ok(Shape::Function),
             K::NeverType => return Ok(Shape::Empty),
@@ -889,7 +884,7 @@ impl<'e, 'r> Eval<'e, 'r> {
                 .filter(|v| v.kind() == K::Variant)
                 .nth(v as usize)?;
             let payload = variant.child(K::TupleType)?;
-            payload.children().filter(|c| !c.is_token()).nth(i)
+            component(payload.children().filter(|c| !c.is_token()).nth(i)?)
         })
     }
 
@@ -1776,6 +1771,14 @@ fn unparenthesized(mut e: Node<'_>) -> Node<'_> {
         e = inner;
     }
     e
+}
+
+/// The type of a part of a tuple type, which may have a name.
+fn component(part: Node<'_>) -> Option<Node<'_>> {
+    match part.kind() {
+        K::Param => part.children().find(|c| c.kind().is_type_node()),
+        _ => Some(part),
+    }
 }
 
 /// The last name of a path, or the name `e` itself is.
