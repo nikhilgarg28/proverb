@@ -1,6 +1,6 @@
 # RFC 0176: Keep the length of a mutable slice through release
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/slice-release-length.md
 - **Supersedes:** none
 
@@ -101,12 +101,10 @@ names. That operation does not resize the original place.
 
 ## Unresolved questions
 
-The [decision issue](../../issues/slice-release-length.md) asks whether
-to give proofs this evidence. The recommendation is to check the invariant
-at both ends of the loan. First exercise the Lean checker with an empty
+The owner accepted checking the invariant at both ends of the loan.
+The [decision issue](../../issues/slice-release-length.md) records the choice. First exercise the Lean checker with an empty
 range, two different extents, a forwarded subrange, a loop and a
 deliberately mismatched release. Compare Core on the same programs.
 Then check the two source examples and a whole-array mutable borrow
 through a generic call. A proof using another result's extent must fail
-unless the two extents are proved equal. The proposed rule has not been
-implemented.
+unless the two extents are proved equal. The rule was unimplemented at acceptance.

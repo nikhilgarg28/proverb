@@ -1,6 +1,6 @@
-# Proposed 176. The length of a mutable slice at release
+# 176. The length of a mutable slice at release
 
-Proposed by [RFC 0176](../design/rfcs/0176-slice-release-length.md).
+Accepted in [RFC 0176](../design/rfcs/0176-slice-release-length.md).
 
 r[core.check.slice-extent]
 For each place of type `[T]` borrowed exclusively, record the length

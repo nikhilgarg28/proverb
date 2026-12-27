@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-27
 
+### Keep mutable slice lengths through release (RFC 0176, accepted)
+
+A proof about a returned mutable slice may use the length at yield.
+Previously the proof had to cover snapshots of any length. Core must
+check preservation of each loan’s length before using its guarantees,
+including a forwarded subrange (`core.check.slice-extent`).
+
 ### Four more steps for claims (RFC 0174, accepted)
 
 - A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state

@@ -1,7 +1,8 @@
 # How should Core enforce fixed slice lengths at release?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** `design/decisions/check-slice-extents.md`
 - **Blocks:** proving the final view of `BorrowMut<[T]> for [T; N]`
 - **Rules:** `types.slice`, `core.check.accessor-def`, `fn.contract.release`, `core.check.release`
 
@@ -49,3 +50,7 @@ of the identity accessor in the RFC examples currently fail with P0312.
 The fresh review identified abstract associated types and the restriction
 on joining holds. The proposal now covers both and includes a caller
 that passes a subrange through a second call.
+
+The owner accepted RFC 0176 and requested implementation in Lean and
+Core. Check the extent of each individual loan before using its release
+guarantees. A reborrow of a range preserves the length of that range.
