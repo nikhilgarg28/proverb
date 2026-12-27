@@ -556,6 +556,49 @@ fn main() -> u32 {
     );
 }
 
+/// A constant of a block is a pattern, the end of a loop and a const argument
+/// too, and one of a `prop` stands before its condition.
+#[test]
+fn a_constant_of_a_block_is_used_as_any_other() {
+    runs(
+        "struct Ring<const N: usize> { at: [u8; N] }
+prop Small(x: u32) {
+    Low => {
+        const TOP: u32 = 3;
+        x < TOP
+    },
+}
+fn digit(x: u32) -> (r: u32) gives(@(r <= 9)) {
+    const LOW: u32 = 3;
+    const HIGH: u32 = 9;
+    match x {
+        LOW => 1,
+        HIGH => 2,
+        _ => if x < HIGH { x } else { HIGH },
+    }
+}
+fn sum(n: u32) -> u32 {
+    const END: u32 = 8;
+    let mut i = 0;
+    let mut s = 0u32;
+    while i < END { s = s.wrapping_add(n); i += 1; }
+    for j in 0..END { s = s.wrapping_add(j); }
+    s
+}
+fn ring() -> usize {
+    const LEN: usize = 4;
+    let r: Ring<LEN> = Ring { at: [0; LEN] };
+    r.at.len()
+}
+fn proven(x: u32) -> u32 needs(@(Small(x))) { x }
+fn main() -> u32 {
+    if ring() != 4 || digit(3) != 1 || digit(9) != 2 || digit(12) != 9 { return 1; }
+    let small: @(Small(2)) = Small::Low @ _;
+    sum(1).wrapping_add(proven(2)).wrapping_add(4)
+}",
+    );
+}
+
 /// A generic function's static names nothing of an instance, so that all of
 /// them can use one.
 #[test]
