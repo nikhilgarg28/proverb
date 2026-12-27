@@ -2,6 +2,7 @@
 
 - **Kind:** task
 - **Status:** closed
+- **Closed by:** PR #864, which substitutes trait argument evidence in both kernels
 - **Rules:** `gen.trait.contract.restate`, `core.check.trait`, `perm.charter`
 
 ## Goal
