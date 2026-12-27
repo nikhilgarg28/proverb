@@ -991,3 +991,15 @@ Planned at the owner's request, after RFC 0111 was accepted.
   return. The 32-bit result is in a general register in Proverb's C
   representation. The Rust comparison uses a floating-point register
   and a move into it. Neither emits a call to copy the bytes.
+- Re-ran the marked rejections. Thirteen more errors are reported on
+  their marked lines, including all three guards with no bytes. No
+  previously reported error stopped being reported. Two still stop
+  early. The over-limit round trip needs the general uniqueness law
+  and the excessive slice length needs the proof of its bound.
+- Ran the 112 accepted programs in the five affected directories
+  through erasure. Fourteen leave the gap list, including a padded
+  record, the zero-width unit field, the two boolean fields, the
+  generic target and both sides of the Unicode surrogate range.
+  The homogeneous generic writers still need the case where the
+  outer layout is too large. The two examples with views of a
+  record or of text wait for the view operations.

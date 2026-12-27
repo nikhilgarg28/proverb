@@ -34,23 +34,23 @@ allocator/zero-release.reject.prvb:10 P0312: reported
 allocator/zero-split.reject.prvb:10 P0312: reported
 bytes-class/align-parameter-padding.reject.prvb:8 P0297: reported
 bytes-class/bool-field-any-bytes.reject.prvb:8 P0297: reported
-bytes-class/byte-order-other.reject.prvb:12 P0312: stopped: P0203 on line 11
+bytes-class/byte-order-other.reject.prvb:12 P0312: reported
 bytes-class/drop.reject.prvb:8 P0297: reported
 bytes-class/enum-payload-into.reject.prvb:8 P0297: reported
 bytes-class/generic-aligned.reject.prvb:8 P0297: reported
 bytes-class/generic-padding.reject.prvb:8 P0297: reported
 bytes-class/generic-without-bound.reject.prvb:8 P0297: reported
-bytes-class/guard-before-slice.reject.prvb:24 P0312: wrong: reports P0203
-bytes-class/guard-in-a-variant.reject.prvb:24 P0312: wrong: reports P0203
-bytes-class/guard-without-bytes.reject.prvb:26 P0312: wrong: reports P0203
+bytes-class/guard-before-slice.reject.prvb:24 P0312: reported
+bytes-class/guard-in-a-variant.reject.prvb:24 P0312: reported
+bytes-class/guard-without-bytes.reject.prvb:26 P0312: reported
 bytes-class/padding-into.reject.prvb:8 P0297: reported
 bytes-class/payload-proof.reject.prvb:8 P0297: reported
 bytes-class/pointer-field.reject.prvb:8 P0297: reported
 bytes-class/proof-field.reject.prvb:8 P0297: reported
-bytes-class/round-trip-over-limit.reject.prvb:11 P0312: stopped: P0100 on line 6
+bytes-class/round-trip-over-limit.reject.prvb:11 P0312: wrong: reports P0225
 bytes-class/same-model-same-bytes.reject.prvb:10 P0312: not yet: a logical value of this type
-bytes-class/slice-too-long.reject.prvb:10 P0312: wrong: reports P0203
-bytes-class/without-derive.reject.prvb:14 P0225: wrong: reports P0203
+bytes-class/slice-too-long.reject.prvb:10 P0312: not yet: a proof of what is not known here
+bytes-class/without-derive.reject.prvb:14 P0225: reported
 bytes-class/without-repr.reject.prvb:7 P0297: reported
 bytes-class/written-by-hand.reject.prvb:12 P0223: reported
 coerce/drop.reject.prvb:17 P0312: wrong: reports P0203
@@ -1182,17 +1182,17 @@ static-read/static-written.reject.prvb:7 P0228: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
 transmute/align-to-bool.reject.prvb:10 P0225: wrong: reports P0203
-transmute/bool-unknown.reject.prvb:10 P0312: wrong: reports P0203
-transmute/char-surrogate.reject.prvb:10 P0312: wrong: reports P0203
-transmute/generic-size-unknown.reject.prvb:8 P0312: wrong: reports P0203
-transmute/generic-some-bytes.reject.prvb:10 P0312: not yet: this type
+transmute/bool-unknown.reject.prvb:10 P0312: reported
+transmute/char-surrogate.reject.prvb:10 P0312: reported
+transmute/generic-size-unknown.reject.prvb:8 P0312: reported
+transmute/generic-some-bytes.reject.prvb:10 P0312: reported
 transmute/recast-vec-alignment.reject.prvb:10 P0312: wrong: reports P0203
-transmute/signed-to-bool.reject.prvb:10 P0312: wrong: reports P0203
-transmute/sizes-differ.reject.prvb:8 P0312: not yet: this type
+transmute/signed-to-bool.reject.prvb:10 P0312: reported
+transmute/sizes-differ.reject.prvb:8 P0312: reported
 transmute/tagged-pointer-too-large.reject.prvb:10 P0312: stopped: P0100 on line 5
-transmute/target-not-fixed.reject.prvb:8 P0201: wrong: reports P0203
+transmute/target-not-fixed.reject.prvb:8 P0201: reported
 transmute/try-sizes-differ.reject.prvb:8 P0312: wrong: reports P0203
-transmute/two-bools.reject.prvb:17 P0312: not yet: this type
+transmute/two-bools.reject.prvb:17 P0312: reported
 transmute/view-as-bytes-text.reject.prvb:14 P0263: wrong: reports P0202
 transmute/view-bools.reject.prvb:8 P0312: not yet: this type
 transmute/view-holds-the-place.reject.prvb:10 P0307: stopped: P0203 on line 9
