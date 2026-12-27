@@ -11690,11 +11690,13 @@ fn proof_strategy_packages_reach_their_verdicts() {
 /// type argument is not refused yet anywhere (`gen.unsized`).
 #[test]
 fn deref_packages_reach_their_verdicts() {
-    let unsized_argument = ["target-size.reject.json"];
-    assert_eq!(
-        packages_reach_their_verdicts("deref", &unsized_argument),
-        42
-    );
+    let pending = [
+        // an element of a constant, read in place (RFC 0138, step 3)
+        "constant.accept.json",
+        // which type parameters stand for an unsized type (P0263)
+        "target-size.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("deref", &pending), 41);
 }
 
 /// The examples of what a loop forgets (RFC 0132), each checked the same
