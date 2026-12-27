@@ -103,10 +103,10 @@ of a 4-core virtual machine.
 
 | 100,000 fibers | wait and wake | memory of each | the four calls if nothing waits |
 |---|---|---|---|
-| **cut, LLVM** | 12.5 ns | 261 B | 9.1 ns |
-| cut, Cranelift | 13.6 ns | 261 B | 9.9 ns |
-| cut, plain C with a loop | 17.6 ns | 261 B | 19.3 ns |
-| ordinary calls, return addresses copied (RFC 0021's draft) | 25.7 ns | 340 B | 12.8 ns |
+| **cut, LLVM** | 12.5 ns | 246 B | 9.1 ns |
+| cut, Cranelift | 13.6 ns | 246 B | 9.9 ns |
+| cut, plain C with a loop | 17.6 ns | 246 B | 19.3 ns |
+| ordinary calls, return addresses copied (RFC 0021's draft) | 25.7 ns | 290 B | 12.8 ns |
 | a stack for each fiber | 58 ns | 4,143 B | 6.5 ns |
 | Rust `async`, boxed | 17.2 ns | 272 B | 8.3 ns |
 | Go | 512 ns | 2,755 B | not comparable |
