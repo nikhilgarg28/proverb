@@ -394,6 +394,27 @@
       }
     ]
   },
+  "core.check.impl.founded": {
+    "open": "The accepted head-form amendment is anchored in RFC 0072. Ground all recursive positions, source-world formation, the rest of the form and bound rules and Core admission. Reconcile the older marked text with the accepted revisions before whole-rule review.",
+    "parts": [
+      {
+        "rfc": "0072",
+        "quote": "`ModelOf<S<B..>>` for a run-time struct or enum `S`, where no `Model` is implemented for `S` at any arguments. `B..` are any types a head may name (M3). A union's model is its snapshot, and a logical struct's is the struct itself, so neither counts.",
+        "scope": "For a resolved projection over a nominal receiver the source head gate has an exact two-sided decision from the language item, member, declaration, class, written Model table and inner head check. The union exclusion is checked here. Every other receiver shape is rejected. A bad head in any registered declaration produces P0236 at that implementation before its bounds and members are read.",
+        "proofs": [
+          "HeadAdmission.replacement",
+          "HeadAdmission.structural",
+          "HeadAdmission.nominal",
+          "HeadAdmission.ordinary",
+          "HeadAdmission.replaced_head",
+          "HeadAdmission.admitted_pattern",
+          "HeadAdmission.error",
+          "HeadAdmission.instance_error",
+          "HeadAdmission.reported"
+        ]
+      }
+    ]
+  },
   "core.check.len": {
     "open": "Prove the connection to content, unsigned length types, proof parameters, const evaluation and emission of length reads in the checker.",
     "parts": [
@@ -1538,6 +1559,15 @@
           "SourceHead.argument_map",
           "SourceHead.reports"
         ]
+      },
+      {
+        "rfc": "0072",
+        "quote": "Overlap of two models is overlap of the types inside them.",
+        "scope": "Once admitted, the actual source projection reader wraps the nominal as written. On structural patterns wrapping preserves the overlap answer for the complete receiver and argument list, including shared variables.",
+        "proofs": [
+          "HeadAdmission.admitted_pattern",
+          "SourceHead.model_overlap"
+        ]
       }
     ]
   },
@@ -1564,7 +1594,7 @@
     "parts": [
       {
         "quote": "There is no specialization: no implementation overrides another.",
-        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open. Any two successful Core traces at distinct table positions against the same registered implementation force whole-program rejection, including unused declarations. For every finite ground nominal forest, two original implementations of the same trait with that receiver and arguments force rejection. Their logical indices and evidence may differ independently at every occurrence. Both overlap decisions are derived from the common structure. The Core binder lists passed to unification are disjoint for every string spelling and the transformation is injective within the right-hand list. The complete generic registration pass accepts precisely when every declaration has a structural head and each pair for the same trait has disjoint instance sets. Every successful source query returns a program with such a registry. Across the whole selected graph the source table contains every resolved written head and the unsupported list accounts for each unresolved written head. The complete table equals an order- and multiplicity-preserving traversal of those source sites. Its report is exact for later sites whose resolved heads have a common finite instance with an earlier site. Wrapping the first arguments in the structural model constructor preserves overlap of the full heads.",
+        "scope": "The generic selector returns exactly the sole matching declaration occurrence and substitution. A second match anywhere forces ambiguity, independent of order. For all extracted source heads the actual report detects a pair exactly when independent assignments of finite structural trees give both the same receiver and arguments. The complete unifier terminates at every depth, including repeated variables and cyclic equations. Core independently checks overlaps even for unused implementations. Coverage of source head extraction and the Core common-instance bridge remain open. Any two successful Core traces at distinct table positions against the same registered implementation force whole-program rejection, including unused declarations. For every finite ground nominal forest, two original implementations of the same trait with that receiver and arguments force rejection. Their logical indices and evidence may differ independently at every occurrence. Both overlap decisions are derived from the common structure. The Core binder lists passed to unification are disjoint for every string spelling and the transformation is injective within the right-hand list. The complete generic registration pass accepts precisely when every declaration has a structural head and each pair for the same trait has disjoint instance sets. Every successful source query returns a program with such a registry. Across the whole selected graph the source table contains every resolved written head and the unsupported list accounts for each unresolved written head. The complete table equals an order- and multiplicity-preserving traversal of those source sites. Its report is exact for later sites whose resolved heads have a common finite instance with an earlier site. Wrapping the first arguments in the structural model constructor preserves overlap of the full heads. Every implementation that fails the source projection gate contributes a P0236 diagnostic even if no use needs its evidence.",
         "proofs": [
           "NoSpecialization.singleton",
           "NoSpecialization.selects",
@@ -1606,7 +1636,8 @@
           "SourceHead.skipped",
           "SourceHead.order",
           "SourceHead.source_diagnostics",
-          "SourceHead.model_overlap"
+          "SourceHead.model_overlap",
+          "HeadAdmission.reported"
         ]
       }
     ]
@@ -2626,6 +2657,34 @@
         ],
         "quote": "For a negated integer literal, the check uses the signed value, so the minimum signed value is admitted.",
         "scope": "The range is applied after sign and includes the signed minimum."
+      }
+    ]
+  },
+  "types.logical.model.replace": {
+    "open": "Ground replacement in every model query and contract, including the interpretation of the declared associated type.",
+    "parts": [
+      {
+        "quote": "Implementing `Model` for a type replaces its structural model.",
+        "scope": "For a nominal type used in an implementation head the source lookup tests the entire written Model table independently of the nominal arguments. One matching implementation excludes the structural fallback and forces the head gate to reject the projection.",
+        "proofs": [
+          "HeadAdmission.replacement",
+          "HeadAdmission.structural",
+          "HeadAdmission.replaced_head"
+        ]
+      }
+    ]
+  },
+  "types.logical.model.structural": {
+    "open": "Ground the actual structures, field models, variant models, erasure of proof fields, other type families and the abstract generic model.",
+    "parts": [
+      {
+        "quote": "A type that does not implement `Model` has its *structural model*:",
+        "scope": "In a source implementation head, a nominal's model can retain the structural-model constructor only under the accepted head exception. The form checker excludes a union, a logical declaration and a written replacement. The input is a resolved world whose nominal table contains structs, enums and unions.",
+        "proofs": [
+          "HeadAdmission.structural",
+          "HeadAdmission.nominal",
+          "HeadAdmission.admitted_pattern"
+        ]
       }
     ]
   },

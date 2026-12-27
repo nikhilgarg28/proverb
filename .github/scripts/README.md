@@ -172,3 +172,9 @@ The one computed argument in the initial inventory is the label forwarded
 by the local `bad` function in the implementation-foundedness checker.
 The literal arguments to that wrapper are listed separately. No proposed
 mapping above changes an emitted code or establishes the meaning of a rule.
+
+A clause can use `"rfc": "0072"` to anchor its quote in the Design section
+of an accepted RFC whose Rules table names the same rule ID. These quotes
+carry their own proof links and preserve all unmapped text in the marked
+specification paragraph. A changed or withdrawn design makes its affected
+claims stale. Quotes from different sources have independent text spans.

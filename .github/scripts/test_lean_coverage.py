@@ -208,6 +208,25 @@ throw (CoreSpec.err rule "detail")
         with self.assertRaisesRegex(ValueError, 'overlapping quotes'):
             audit.attach_clauses(index, rows, {'a.b': dict(parts=[part, part], open='C.')}, {})
 
+    def test_accepted_amendment_has_its_own_english_anchor(self):
+        path = 'design/rfcs/0007-heads.md'
+        design = ('- **Status:** accepted\n\n## Motivation\nExample only.\n'
+                  '## Design\nA model wraps its type.\n## Rules\n| `a.b` | example |\n')
+        self.put(path, design)
+        rows = {audit.VALIDITY + 'Head.lean': [dict(kind='theorem', name='form', rules=['a.b'])]}
+        part = dict(quote='A model wraps its type.', rfc='0007', scope='The form check.', proofs=['Head.form'])
+        rec = {'a.b': dict(parts=[part], open='Review the original rule and the other cases.')}
+        index = {'a.b': dict(english='Original rule.')}
+        audit.attach_clauses(index, rows, rec, {audit.CLAUSES: '{}'})
+        self.assertEqual(index['a.b']['unmapped'], ['Original rule.'])
+        for invalid in [design.replace('accepted', 'proposed'), design.replace('a.b', 'a.c'),
+                        design.replace('A model wraps its type.', 'Another rule.')]:
+            self.put(path, invalid)
+            with self.assertRaisesRegex(ValueError, 'quote missing'):
+                audit.attach_clauses(index, rows, rec, {audit.CLAUSES: '{}'})
+        audit.attach_clauses(index, rows, rec, {})
+        self.assertTrue(index['a.b']['stale'])
+
     def test_replaced_claim_is_audited_separately(self):
         path = audit.VALIDITY + 'Demo.lean'
         rows = {path: [{'kind': 'theorem', 'name': 'go', 'rules': ['a.b']}]}

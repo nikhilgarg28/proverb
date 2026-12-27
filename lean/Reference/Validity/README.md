@@ -207,6 +207,16 @@ pairs with common instances. The proof covers every extracted source head. The n
 accepts exactly when every declaration has a structural head and no earlier
 head of the same trait has a common instance. Its first-overlap diagnostic
 names the earliest conflicting declaration.
+[HeadAdmission](HeadAdmission.lean) characterizes the separate source form
+check for an associated type in an implementation head. For a structural
+model it checks the resolved trait and member, logical class, union kind,
+written implementations of `Model` and the enclosed head. Every failed
+head in the source instance table produces P0236 at its declaration before
+the checker examines its bounds or defaults. This accounts for the head
+gate even on unused declarations. Source-world construction and Core
+eligibility remain separate obligations. The current rule comes from the
+[accepted head amendment](../../../design/rfcs/0072-model-heads.md).
+
 [SourceHead](SourceHead.lean) checks how a declaration's trait parameters
 control extraction. Constant and logical arguments occupy slots but cannot
 choose an implementation. An array's count and nominal const arguments
@@ -220,8 +230,7 @@ contain behavior here. [Frontend audit FE-4](../../../issues/consistency-audit.m
 records the gap. Head completeness for such declarations is open. [RFC 0044](../../../spec/44-proposed-impl-termination.md)
 forbids ordinary associated projections in implementation heads. The exception
 is the structural model of a qualifying runtime struct or enum (RFC 0072).
-The foundedness check reports ordinary projections as P0236. Coverage here
-must link that rejection and the exception to admission. The table and its skipped list
+The source admission and diagnostic theorems above cover the projection gate. Core admission remains open. The table and its skipped list
 are characterized from the top-level nodes of every selected file. Every
 resolved written head enters the table; an unresolved one is reported as
 unsupported at its actual file and node.

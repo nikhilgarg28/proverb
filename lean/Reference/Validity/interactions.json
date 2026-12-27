@@ -845,5 +845,42 @@
         "scope": "Starting at all top-level sites in the selected files, the exact diagnostic locations are the later resolved heads with a common finite instance with some earlier same-trait head in source order. Equal declarations remain distinct occurrences."
       }
     ]
+  },
+  "Structural models in implementation heads": {
+    "rules": [
+      "core.check.impl.founded",
+      "types.logical.model.structural",
+      "types.logical.model.replace",
+      "gen.impl.coherence",
+      "gen.impl.no-specialization"
+    ],
+    "open": "Ground construction of legal source worlds and the corresponding Core admission and selection, including source declarations omitted from the instance table.",
+    "evidence": [
+      {
+        "rules": [
+          "core.check.impl.founded",
+          "types.logical.model.replace"
+        ],
+        "proof": "HeadAdmission.replaced_head",
+        "scope": "A written Model at any nominal arguments prevents the model of that nominal from being admitted as a structural constructor."
+      },
+      {
+        "rules": [
+          "core.check.impl.founded",
+          "types.logical.model.structural",
+          "gen.impl.coherence"
+        ],
+        "proof": "HeadAdmission.admitted_pattern",
+        "scope": "Every admitted nominal projection uses the same structural-model wrapper around its actual inner head that the coherence unifier compares."
+      },
+      {
+        "rules": [
+          "core.check.impl.founded",
+          "gen.impl.no-specialization"
+        ],
+        "proof": "HeadAdmission.reported",
+        "scope": "Every registered implementation whose head gate fails contributes the source diagnostic at its declaration, independent of search or use."
+      }
+    ]
   }
 }

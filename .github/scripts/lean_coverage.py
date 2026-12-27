@@ -226,6 +226,23 @@ def current_claim_counts(index):
     return started, len(current)
 
 
+def accepted_design(number, key):
+    """Find the design section of an accepted RFC whose Rules table names this ID."""
+    require(isinstance(number, str) and re.fullmatch(r'[0-9]{4}', number),
+            f'{key}: expected a four-digit RFC number')
+    paths = list((ROOT / 'design/rfcs').glob(f'{number}-*.md'))
+    if len(paths) != 1:
+        return ''
+    text = paths[0].read_text()
+    if not re.search(r'^- \*\*Status:\*\* accepted\s*$', text, re.M):
+        return ''
+    sections = re.split(r'^## (.+)\n', text, flags=re.M)
+    bodies = dict(zip(sections[1::2], sections[2::2]))
+    if not re.search(r'^\|\s*`' + re.escape(key) + r'`\s*\|', bodies.get('Rules', ''), re.M):
+        return ''
+    return ' '.join(bodies.get('Design', '').split())
+
+
 def attach_clauses(index, audit, records, changed):
     """Locate each scoped claim and leave all unmatched prose visible."""
     edges = Counter((key, Path(path).stem + '.' + row['name'])
@@ -246,9 +263,9 @@ def attach_clauses(index, audit, records, changed):
                 f'{key}: describe the claim and remaining obligations')
         row[review] = record[review]
         row['parts'] = record['parts']
-        spans = []
+        spans = {}
         for part in record['parts']:
-            require(part.keys() - {'revisedBy', 'exhaustive'} == {'quote', 'scope', 'proofs'} and part['scope'].strip()
+            require(part.keys() - {'revisedBy', 'exhaustive', 'rfc'} == {'quote', 'scope', 'proofs'} and part['scope'].strip()
                     and part['proofs'] and part['quote'].strip(), f'{key}: incomplete clause')
             if 'exhaustive' in part:
                 require(isinstance(part['exhaustive'], str) and part['exhaustive'].strip()
@@ -260,20 +277,25 @@ def attach_clauses(index, audit, records, changed):
                 require(edges[key, proof] == 1, f'{key}: missing or ambiguous theorem {proof}')
                 unused.discard((key, proof))
             quote = ' '.join(part['quote'].split())
-            start = body.find(quote)
-            if start < 0 or body.find(quote, start + 1) >= 0:
+            source = part.get('rfc')
+            english = accepted_design(source, key) if 'rfc' in part else body
+            start = english.find(quote)
+            if start < 0 or english.find(quote, start + 1) >= 0:
                 # Design-only edits may invalidate a citation before a build
                 # updates it. Keep the gap visible across subsequent runs.
                 require(CLAUSES not in changed or previous.get(key) == record,
                         f'{key}: quote missing or ambiguous: {quote}')
                 row['stale'] = True
             else:
-                spans.append((start, start + len(quote)))
+                spans.setdefault(source, []).append((start, start + len(quote)))
         if row.get('stale'):
             continue
+        for intervals in spans.values():
+            ordered = sorted(intervals)
+            require(all(b <= c for (_, b), (c, _) in zip(ordered, ordered[1:])),
+                    f'{key}: overlapping quotes')
         rest, end = [], 0
-        for start, finish in sorted(spans):
-            require(start >= end, f'{key}: overlapping quotes')
+        for start, finish in sorted(spans.get(None, [])):
             rest.append(body[end:start].strip())
             end = finish
         rest.append(body[end:].strip())

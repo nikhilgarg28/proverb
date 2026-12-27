@@ -6423,22 +6423,6 @@ partial def namesAssociated : Ty → Bool
   | .fnPtr ps r _ => ps.any namesAssociated || namesAssociated r
   | _ => false
 
-/-- Whether a type of a head names an associated type. The structural model
-of a struct or enum is a type of its own there (RFC 0072), and what is inside
-it is held to the same rule. -/
-partial def headNamesAssociated (w : World) : Ty → Bool
-  | t@(.assoc ..) => (structuralSource w t).all fun s =>
-    -- a union's model is its snapshot, not a type of its own
-    -- (`types.logical.model.structural`)
-    (match s with
-      | .adt k _ => (w.adts[k]?).any (·.kind == "UnionItem")
-      | _ => false) || headNamesAssociated w s
-  | .tuple ts | .adt _ ts => ts.any (headNamesAssociated w)
-  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => headNamesAssociated w e
-  | .arrow a b => headNamesAssociated w a || headNamesAssociated w b
-  | .fnPtr ps r _ => ps.any (headNamesAssociated w) || headNamesAssociated w r
-  | _ => false
-
 /-- A bound is projected if it names an associated type, or a parameter
 that only a binding fixes (`core.check.impl.founded`). -/
 def projectedBound (fixed : Array (Nat × Ty)) (b : TraitApplication) : Bool :=
@@ -7483,49 +7467,55 @@ def tables (w : World) : Tables := Id.run do
           bounds := w.instances.map (instanceBounds w),
           fixed := w.instances.map (fixedParameters w)}
 
-/-- The form checks of each implementation, as (file, code, node), and the
-traits whose implementations define an associated type against the rule. -/
-def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List String := Id.run do
+/-- The form checks for one source declaration. A disallowed head is
+reported at the implementation before inspecting its bounds or members. -/
+-- spec: core.check.impl.founded core.check.impl.founded.assoc
+def checkInstance (w : World) (tb : Tables) (ix : Nat) : Array (Nat × String × Nat) × List String := Id.run do
+  let i := w.instances[ix]!
+  if let .error diag := checkHead w i then return (#[diag], [])
   let mut out := #[]
   let mut rejected : List String := []
-  for ix in [:w.instances.size] do
-    let i := w.instances[ix]!
-    let f := w.files[i.file]!.src
-    let gs := i.generics
-    let head := i.application.receiver :: i.application.arguments.toList
-    if head.any (headNamesAssociated w) then
-      out := out.push (i.file, "P0236", i.node); continue
-    let fixed := tb.fixed[ix]!
-    let headParams := params gs head ++ fixed.toList.map (·.1)
-    for b in tb.bounds[ix]! do
-      let goal := b.receiver :: b.arguments.toList
-      if (params gs goal).any (!headParams.contains ·) ||
-          !(projectedBound fixed b || below gs goal head) then
-        out := out.push (i.file, "P0236", i.node)
-    -- a binding `N = U` of a bound names no associated type, and only
-    -- parameters the implemented type and trait name
-    for e in declarationEqualities w (instanceScope i) i.node do
-      if namesAssociated e.value || (params gs [e.value]).any (!headParams.contains ·) then
-        out := out.push (i.file, "P0236", e.node)
-    let own := (((f.child i.node "ItemList").map f.nodes).getD #[]).filter (f.kind · == "TypeItem")
-    let ownNames := own.filterMap fun m => (f.child m "Ident").map f.text
-    for m in own do
-      let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
-      if !definitionOk gs head fixed (readTy w (instanceScope i) v) then
-        out := out.push (i.file, "P0236", v)
-        rejected := i.application.key :: rejected
-    -- the trait's defaults it takes
-    let some (tfi, tdecl, tsc) := traitScope w i.application.key | continue
-    let tf := w.files[tfi]!.src
-    for d in ((tf.child tdecl "ItemList").map tf.nodes).getD #[] do
-      if tf.kind d != "TypeItem" then continue
-      let some name := (tf.child d "Ident").map tf.text | continue
-      if ownNames.contains name then continue
-      let some v := (tf.nodes d).find? (fun c => isType (tf.kind c)) | continue
-      if !definitionOk gs head fixed ((readTy w tsc v).subst head.toArray) then
-        out := out.push (i.file, "P0236", i.node)
-        rejected := i.application.key :: rejected
+  let f := w.files[i.file]!.src
+  let gs := i.generics
+  let head := i.application.receiver :: i.application.arguments.toList
+  let fixed := tb.fixed[ix]!
+  let headParams := params gs head ++ fixed.toList.map (·.1)
+  for b in tb.bounds[ix]! do
+    let goal := b.receiver :: b.arguments.toList
+    if (params gs goal).any (!headParams.contains ·) ||
+        !(projectedBound fixed b || below gs goal head) then
+      out := out.push (i.file, "P0236", i.node)
+  -- a binding `N = U` of a bound names no associated type, and only
+  -- parameters the implemented type and trait name
+  for e in declarationEqualities w (instanceScope i) i.node do
+    if namesAssociated e.value || (params gs [e.value]).any (!headParams.contains ·) then
+      out := out.push (i.file, "P0236", e.node)
+  let own := (((f.child i.node "ItemList").map f.nodes).getD #[]).filter (f.kind · == "TypeItem")
+  let ownNames := own.filterMap fun m => (f.child m "Ident").map f.text
+  for m in own do
+    let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
+    if !definitionOk gs head fixed (readTy w (instanceScope i) v) then
+      out := out.push (i.file, "P0236", v)
+      rejected := i.application.key :: rejected
+  -- the trait's defaults it takes
+  let some (tfi, tdecl, tsc) := traitScope w i.application.key | return (out, rejected)
+  let tf := w.files[tfi]!.src
+  for d in ((tf.child tdecl "ItemList").map tf.nodes).getD #[] do
+    if tf.kind d != "TypeItem" then continue
+    let some name := (tf.child d "Ident").map tf.text | continue
+    if ownNames.contains name then continue
+    let some v := (tf.nodes d).find? (fun c => isType (tf.kind c)) | continue
+    if !definitionOk gs head fixed ((readTy w tsc v).subst head.toArray) then
+      out := out.push (i.file, "P0236", i.node)
+      rejected := i.application.key :: rejected
   return (out, rejected)
+
+/-- The form checks of each implementation, as (file, code, node), and the
+traits whose implementations define an associated type against the rule. -/
+-- spec: core.check.impl.founded core.check.impl.founded.assoc
+def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List String :=
+  let checked := (List.range w.instances.size).map (checkInstance w tb)
+  ((checked.flatMap (·.1.toList)).toArray, checked.reverse.flatMap (·.2))
 
 /-- Record the prerequisite for associated normalization, including when
 there were no rejected components. -/

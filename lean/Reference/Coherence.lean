@@ -127,6 +127,38 @@ decreasing_by
 -- spec: gen.impl.coherence
 def headPattern (w : World) := headPatternFor w .applicability
 
+namespace Founded
+
+/-- A projection in an implementation head is forbidden. Its sole
+exception is the structural model of a runtime struct or enum; the
+arguments of that model must themselves pass the same check. -/
+-- spec: core.check.impl.founded types.logical.model.structural
+def headNamesAssociated (w : World) : Ty → Bool
+  | .assoc tr member [.adt k args] =>
+    (structuralSource w (.assoc tr member [.adt k args])).isNone ||
+      (w.adts[k]?).any (·.kind == "UnionItem") || headNamesAssociated w (.adt k args)
+  | .assoc .. => true
+  | .tuple ts | .adt _ ts => ts.attach.any fun t =>
+    have _ := List.sizeOf_lt_of_mem t.property
+    headNamesAssociated w t.val
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => headNamesAssociated w e
+  | .arrow a b => headNamesAssociated w a || headNamesAssociated w b
+  | .fnPtr ps r _ =>
+    (ps.attach.any fun t =>
+      have _ := List.sizeOf_lt_of_mem t.property
+      headNamesAssociated w t.val) || headNamesAssociated w r
+  | _ => false
+termination_by t => sizeOf t
+decreasing_by all_goals simp_wf <;> omega
+
+/-- Decide the projection restriction before any bound or member check. -/
+-- spec: core.check.impl.founded
+def checkHead (w : World) (i : TraitInstance) : Except (Nat × String × Nat) Unit :=
+  if (i.application.receiver :: i.application.arguments.toList).any (headNamesAssociated w)
+  then .error (i.file, "P0236", i.node) else .ok ()
+
+end Founded
+
 partial def rigidReceiver : Pattern → Pattern
   | .variable n => .node s!"abstract:{n}" []
   | .node k xs => .node k (xs.map rigidReceiver)
