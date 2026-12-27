@@ -458,15 +458,16 @@ impl Page {
     fn first(&self) -> [u8; Self::HEADER] { self.header }
 }
 struct Ring<const N: usize> { at: [u8; N] }
-fn of_leaf(r: Ring<Leaf::HEADER>, bytes: Ring<{ BITS * 2 }>) -> usize {
+fn of_leaf(r: Ring<Leaf::HEADER>, bytes: Ring<{ FOUR * 2 }>) -> usize {
     r.at.len() + bytes.at.len()
 }
 const TWICE: usize = Page::HEADER * 2;
-const BITS: usize = (u8::BITS / 2) as usize;
+const FOUR: usize = (u8::MAX / 64) as usize + 1;
 fn main() -> u32 {
     let page = Page { header: [7; Page::HEADER], body: [1; TWICE] };
     let first = page.first();
-    let all = of_leaf(Ring { at: first }, Ring { at: [0; 8] }) + page.body.len();
+    let bytes = of_leaf(Ring { at: first }, Ring { at: [0; 8] });
+    let all = bytes.wrapping_add(page.body.len());
     if all == 20 { 42 } else { 1 }
 }",
     );
