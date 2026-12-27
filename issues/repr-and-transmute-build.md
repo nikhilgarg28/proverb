@@ -1,0 +1,299 @@
+# Build `repr`, `transmute`, views and `coerce`
+
+- **Kind:** task
+- **Status:** open
+- **Rules:** `layout.repr`, `layout.offset`, `layout.repr.common`, `bytes.class`, `bytes.value`, `bytes.order`, `transmute.value`, `transmute.try`, `transmute.proof`, `transmute.view`, `transmute.view.mut`, `transmute.view.try`, `transmute.zeroed`, `coerce.match`, `coerce.value`, `coerce.inner`, `types.same`, `ptr.tag`, `mem.recast`, `fn.contract.determined`
+
+## Goal
+
+[RFC 0111](../design/rfcs/0111-repr-and-transmute.md), all of it: a program can fix a type's layout, read a
+value's bytes as another type, by value or through a borrow, and give a value's type another name. Every such
+conversion is proved. Only `#[repr(align(..))]` is on main today.
+
+The owner accepted the RFC on 2026-12-27 and gives this build to Codex. Read
+[chapter 111](../spec/111-proposed-fixed-layouts.md) first. It has the exact rules, and the RFC the reasons.
+Then read the notes below, above all [what is easy to get wrong](#what-is-easy-to-get-wrong).
+
+**Before starting.** The examples and rules come with PR 603, and their recorded results with PR 605. Start when both are
+on main, or on a branch that contains both. Start the Lean work from the branch
+`claude/rfc-0111-lean-proofs`, which has proofs of the riskiest parts and no pull request of its own.
+
+## Milestones
+
+All of it can go on one pull request, one milestone after another. Each ends with a commit at which every
+suite is green, so that the owner can also merge what is there and let the rest follow. In each, the Lean model
+comes first, then the core checker, then the front end and the backends.
+
+| Milestone | What | Needs |
+|---|---|---|
+| 1. Layouts | `repr(C)`, `repr(transparent)`, integer tags, `offset_of!` | |
+| 2. Bytes | The three classes, their derives and their laws | 1 |
+| 3. `transmute` | By value, with its proof found by `_`. `zeroed`. Contract types from the context | 2 |
+| 4. Views | `view`, `view_mut`, `try_transmute`, `try_view`, `align_to`, `as_array` | 3 |
+| 5. `coerce` | The matching of types, the three methods, `same_type` | 1, and the first step of 3 |
+| 6. Owned memory | `recast`, `coerce_cells`, `coerce_inner` | 4 and 5 |
+| 7. Pointers and unions | `Ptr::address`, `Tagged`, `common` | 3 |
+| 8. Closing | Everything on every backend, final measurements, texts | all |
+
+"The examples of a rule" are the files in `litmus/` and `litmus-packages/` whose `spec` line names it. "They
+pass" means that an accepted one is accepted and gives its `run` result on C, Cranelift and LLVM and in the Lean
+interpreter, and that a rejected one has its error code on its line. Take each file out of the lists of
+recorded results (`chapter13_positive_gaps.txt`, `litmus_marks.txt` and the two `litmus.txt`) as it starts
+to pass. An example that also needs a later milestone waits for that one. Say which in the log.
+
+### 1. Layouts
+
+- One rule for layouts in the Lean model, for `repr(C)` structs and unions, `transparent`, and enums with `repr(u8)`
+  or `repr(C, u8)`. The kernel's `layout`, the backends and the shared bodies of generic code follow it.
+- Offsets become known to proofs for types with a fixed layout, and only for these.
+- Tags: `= n` in the grammar, `repr` on enums and unions, P0296, P0298, `offset_of!` with P0329.
+- `layout_size<Rgb<T>>()` is `layout_size<[T; 3]>()`, and `layout_size<W<T>>()` is `layout_size<T>()` for a newtype `W`, for a type
+  parameter `T` too. Milestones 3 and 5 rest on this.
+- [PR 828](https://github.com/nikhilgarg28/proverb/pull/828) (draft, on the interop branches) has stored tags for `extern enum`. Extend it if it is on main by then, and
+  otherwise build it so that `extern enum` can use it.
+
+**Done when**
+
+- [ ] The examples of `layout.repr`, `.c`, `.transparent`, `.tag`, `.align` and `layout.offset` pass, but for those that call `transmute`, `view` or `coerce`.
+- [ ] A test lays out at least 10,000 random types, nested structs, unions, enums and arrays, with and without
+  `repr`. Sizes, alignments, offsets and tags agree between the Lean rule, the Rust kernel, the layout that the backends share and what a C compiler says for the
+  same declarations, on x86-64, 32-bit x86, 32-bit Arm and s390x. For the last three, `_Static_assert` in cross-compiled C is enough.
+- [ ] That test fails when one rule is broken on purpose, such as no padding at the end of a struct.
+- [ ] A type without `repr` has the layout and the code it had. Compare the LLVM output of the port and of std.
+
+### 2. Bytes
+
+- The C backend's own `u128`, for compilers without one, stores its halves in the target's byte order. This comes first and stands alone.
+- `IntoBytes`, `TryFromBytes` and `FromBytes` in `foundation::mem`, for the built-in types and as derives that the compiler writes, with P0297 and `#[check(c)]`.
+- `bytes`, `valid`, `reads`, `any`, `check`, `fits`, `value_size`, `part`, `layout_fits`, `S::valid_parts`, the laws, and
+  `sum_of_bytes` for each integer type. `unfold!` opens the first three. A hole doesn't.
+- Gaps in the compiler that the declarations need, listed under [what is missing today](#what-is-missing-today).
+
+**Done when**
+
+- [ ] The examples of `bytes.class`, `bytes.class.derive`, `bytes.value` and `bytes.order` pass, but for those that call a later function.
+- [ ] Lean proves, for the type former of each row of the table in `bytes.value`, the laws and that `valid(b)` holds exactly if some `x` has
+  `reads(b, x)`. Only the bytes of integers, floats, `bool`, `char` and `str` are assumed, and `design/TRUST.md` has that row.
+- [ ] For random types with the derives and random bytes, `check(b)`, the Lean interpreter's `valid(b)` and a decoder written
+  apart from the compiler agree. The bytes include each tag, `bool`s of 2 and 255, both ends of `char`'s gap, bad UTF-8, padding that is not 0,
+  and bytes one shorter and one longer than the type.
+- [ ] Removing the condition on fields without bytes makes a test fail (`guard-without-bytes`, `guard-in-a-variant`), and so does removing that on padding.
+
+### 3. `transmute`
+
+- The correction to `fn.contract.determined`, first and alone: the type a result must have, or a later use, may fix a
+  parameter of a contract. The caller's scope never does.
+- `transmute` as a step of the machine in the Lean model, in the core, in erasure and in the three backends.
+- The two steps of `_`, in the place that `logic.hole.laws` has. The equations between the sizes of arrays.
+- `Zeroable` and `zeroed`.
+
+**Done when**
+
+- [ ] The examples of `fn.contract.determined`, `transmute.value`, `transmute.proof` and `transmute.zeroed` pass, but for those that call `view`, `as_array` or `try_transmute`.
+- [ ] `litmus-packages/fn-determined/expected-result-does-not-fix.reject.json` is replaced by
+  `litmus/fn-contract/result-index-from-context.accept.prvb`. The RFC decided this. `pr-check` asks for the label
+  `expectation-change`, which the owner sets.
+- [ ] Every pair of two built-in types of one size converts with the right bits on each backend, for the smallest and largest numbers, -0.0,
+  infinities and NaNs with a payload. The payload has to survive.
+- [ ] In release code, `u32` to `f32`, `[u8; 8]` to `u64` and a struct of 16 bytes to `u128` compile to no call and to no copy
+  through memory that the same Rust `transmute` doesn't have. Compare the assembly for x86-64 and aarch64.
+- [ ] One small program that prints the bytes of numbers and of a struct runs on s390x under QEMU, in CI. Nothing runs on a big-endian target today.
+- [ ] The time limits [below](#measuring) hold.
+
+### 4. Views
+
+- `view` and `view_mut` first between types of one size, then for slices and `str`.
+- `as_array` and `as_mut_array` of `types.slice.array-loan`, which are decided and not built.
+- `n * layout_size<u16>()` counts as `n * 2` for `linear`.
+- `try_transmute`, written in Proverb over `check` and `view`. It has to wait for `view`, though the RFC's list has it earlier.
+- The rule *View* of the lifetimes, `try_view` and `align_to`.
+
+**Done when**
+
+- [ ] The examples of `transmute.try` and `transmute.view`, `.mut` and `.try` pass, and those left over from 2 and 3.
+- [ ] The Lean machine model has the step of an access through a view, with proofs that a read gives the value of the bytes read,
+  that a write changes these bytes only, and that memory still holds an `A` afterwards.
+- [ ] Random programs write through a view and read through the place, and the other way round, also through two
+  halves of one view, and through a view of a view. All backends agree with the Lean interpreter, in dev and release, with GCC and with Clang at `-O2`, and with the address and undefined-behavior sanitizers on.
+- [ ] A test fails without the answer to strict aliasing (see the notes). If none does, the test is too weak.
+- [ ] `try_view` is tested at every address from 0 to 15 past an aligned one and at lengths around each multiple of the element's size, the empty slice included.
+- [ ] A loop over `&bytes.view<[u32]>()` compiles to the same loop as one over a `&[u32]`, and vectorizes with LLVM.
+
+### 5. `coerce`
+
+- `coerces`, `same_parts`, `takes` and `returns` with the table of `coerce.match` as laws, and the comparison of types that proves them.
+- `coerce`, `coerce_ref`, `coerce_mut` and `same_type`.
+
+**Done when**
+
+- [ ] The examples of `coerce.match`, `coerce.value` and `types.same` pass, but for those with `Vec`.
+- [ ] `lean/Proverb/Coerce.lean` proves each row of the table for what the compiler's types mean, and also what is still open there: that the bytes and logical fields of a value are
+  read as the same value under the other type.
+- [ ] Random pairs of nested newtypes and arrays: the compiler matches them exactly if a slow, separate program that lists their parts says so.
+  Where they match, the value comes out with the same parts on each backend.
+- [ ] The error for two types that don't match names the two inner types that differ, not only the outer ones.
+- [ ] `coerce` of a value makes no code but a copy, and `coerce_ref` none at all.
+
+### 6. Owned memory
+
+- `recast` and `coerce_cells` of `std::heap`. `recast` of `Box` and `Vec`, and `coerce_inner` of both, as ordinary code over these.
+
+**Done when**
+
+- [ ] The examples of `mem.recast` and `coerce.inner` pass, and those of milestone 5 with `Vec`.
+- [ ] The machine model proves both steps, with the record of the exact type that RFC 0166 adds (see the notes).
+- [ ] A `Vec<[u8; 4]>` becomes a `Vec<u32>` only where the alignments are equal, and each block goes back to an allocator that tests the size and the alignment it is told, also after
+  growing, and for an empty `Vec` and one with spare capacity.
+- [ ] No name of a std type is in the compiler for this.
+
+### 7. Pointers and unions
+
+- `Ptr::address`, `Tagged<T, MASK>`, and `common` of a `repr(C)` union.
+
+**Done when**
+
+- [ ] The examples of `ptr.tag` and `layout.repr.common` pass.
+- [ ] A pointer that went through a `Tagged` is read and written correctly in LLVM release code, with low and with high bits.
+  No integer becomes a pointer in the output: look for `inttoptr`, which stands today only for the address of a value without bytes. LLVM has `llvm.ptrmask`, and C can do arithmetic on `char *`.
+- [ ] A union that is a pointer or a number in one word gives its bits for either variant, also under the sanitizers.
+
+### 8. Closing
+
+**Done when**
+
+- [ ] Every example of RFC 0111 passes on every backend, and none is left in a list of recorded results.
+- [ ] `cargo xtask check`, `pr-check`, `diff-run`, `cargo test --workspace`, the Lean suite and all four parts of `lean-compare` pass.
+- [ ] The measurements below are in this issue's log, against the commit of main that the build started from.
+- [ ] `litmus/` has more examples where they are thin today: an accepted `align_to`, `Box::recast`, `Ptr::address`, and `coerce_cells` on a part of a run.
+- [ ] A second pull request, which changes only texts, moves chapter 111 into the chapters it amends, drops "not implemented" in `design/TRUST.md` and closes this issue.
+  Design and build can't be in one (`pr-check`).
+
+## Measuring
+
+Compare with the commit of main that the branch contains, on one machine, both in release mode. Instruction counts decide where there
+are some, since times on the cloud machines move by a fifth.
+
+| What | How | Limit |
+|---|---|---|
+| Code that uses none of this | `cargo xtask bench-gate --base origin/main` before and after milestones 1, 3 and 5 | 1% more in each row |
+| Checking std | The gate's row for std, and the time of `proverb std build` with an empty `PROVERB_SYSROOT` | 2% more, without the new declarations |
+| The two steps of `_` | Count how often each is tried and how often it fits, over all of std | Tried only for goals whose head is `valid` |
+| A derive | 200 structs of 8 fields with all three derives, against the same with `Copy` alone | Report it. If a struct takes over 1 ms, profile it |
+| `coerce` | 1,000 calls, against 1,000 calls of a function with two proofs in `needs` | Report it |
+| Speed of the program | The loops of milestones 3 and 4, against Rust | 2% slower |
+
+The limits are proposals of this plan and not the owner's. The owner's rule is: above 5%, profile once, fix what is easy, and ask if it still is above.
+
+## Notes
+
+### What is decided, and what is open
+
+The RFC and chapter 111 are decided. The order here, the tests and the limits are a plan, and can change with a
+reason in the log. If a rule turns out to be wrong or can't be built, stop that part and add a `decision` issue. Three things in
+particular are the owner's: what is trusted, a new step of `_`, and the compiler knowing a type of std.
+
+### What is missing today
+
+Each was tried on main at cda87b7af7.
+
+| Missing | What happens today | For |
+|---|---|---|
+| Any `repr` but `align`, on anything but a struct | P0296 | 1 |
+| An index into the snapshot of an array: `x[0]` for `x: Snap<[u8; 2]>`, in a logic fn | P0300 | 2, `sum_of_bytes` and `array_part` |
+| A trait's method with a dot on an array or a borrow of one: `a.one()`. `<[u8; 2] as T>::one(&a)` works | P0300 | 3 |
+| A trait's method with a bound on `Self`: `fn m(&self) where Self: P;` | P0300 | 4, `view_mut` |
+| `gives` about a type that only the result's type fixes: `let x: u32 = conv(3);` | P0201 | 3 |
+| `a === b * layout_size<u16>()` as a fact, for a proof of `a === 2 * b`. With `2` in its place it works | P0312 | 4 |
+| `as_array` in std | P0103 | 4 |
+
+The size of `Self` in a logic fn of a trait and in the contract of its methods works by now. The RFC still lists it as missing.
+
+### Where things are
+
+Names are those of main at cda87b7af7.
+
+| What | Where |
+|---|---|
+| Layouts for proofs | `layout_of` in `compiler/crates/core/src/chapter13/layout.rs`, and `Kernel::layout` and `layout_name` in `kernel.rs` beside it. In Lean, `lean/Proverb/CoreSpec/Layout.lean` |
+| Layouts for the backends | `compiler/crates/codegen/src/native_layout.rs`. `layout_assertions` in `backend_c/src/lib.rs` makes the C compiler check them |
+| Layouts of generic code at run time | `erase/src/chapter13/body/shared.rs`, which computes them from the type arguments |
+| `repr` in the parser | `syntax/src/configuration.rs`, with `align_argument`. Tests in `driver/tests/declared_alignment.rs` |
+| Derives that the compiler writes | Follow `Copy` in `types/src/items.rs` and `types/src/queries.rs` |
+| Steps of `_` | `derive_reporting` in `elab/src/from_typed/search.rs` calls `Laws::concerns` and `Laws::goal` of `laws.rs` |
+| Which arguments a contract fixes | `call_defaults` in `types/src/check.rs`. Two tests hold the old rule: `expected_results_cannot_supply_a_contract_index` in `types/tests/types.rs`, and one in `driver/tests/build_commands.rs` that reads the same example. PR 605 teaches the Lean type checker (`lean/Reference/Check.lean`) the old rule, so it changes too |
+| Places in the runtime IR | `enum Proj` in `erase/src/ir.rs`. It has no projection that changes the type, which a view needs |
+| The C backend's own `u128` | `backend_c/src/int128_portable.c` |
+| Flags for the C compiler | `COMPILER_FLAGS` in `backend_c/src/lib.rs` |
+| Memory of the Heap | `into_grants`, `convert_at` and `Spent` in `std/heap/` |
+| Rules of the lifetimes | `std/lifetime/`, and `project_range` there as a model for `try_view` |
+| Proofs that exist | On `claude/rfc-0111-lean-proofs`: `lean/Proverb/Machine/ByteViews.lean` (reads with padding, views that split or join elements, writes to a part) and `lean/Proverb/Coerce.lean` (each row of the table) |
+
+### What is easy to get wrong
+
+**Soundness**
+
+- **A field without bytes counts.** `struct Guard { #[check(false)] h: @(1 === 2) }` has no bytes and no value. If such a field is
+  skipped, any byte becomes a proof of false. The same goes for the payload of an enum's variant. A review found this hole after two others had missed it.
+- **Size 0 in a proof.** A type over the size limit has size 0 there. Without `layout_fits`, two of its values, both
+  "without bytes", would be equal. Keep the condition on each law that has it.
+- **`valid` of a slice is bounded.** A list in a proof can be longer than any slice, so `fits` has the bound `usize::MAX`. Without it `valid`
+  holds for bytes that no slice has.
+- **The meaning of `coerces` depends on the two types only.** An earlier design had evidence values that remembered how two types matched. It
+  was unsound. Visibility of fields decides who gets the proof, never what it says.
+- **Empty arrays.** `[[u8; 2]; 0]` matches `[[u8; 3]; 0]`, which says nothing of `[u8; 2]` and `[u8; 3]`. The rows of the table hold in one direction there. The alignment of a type of size 0 is 1.
+- **Look a layout up by the type, not by its snapshot type.** `u32` and `Snap<u32>` have one snapshot type and not one size.
+  See [layout-from-a-snapshot-type](layout-from-a-snapshot-type.md).
+- **Lifetimes.** `same_type` and `coerce` must never turn a `Ref<k, u8>` into a `Ref<j, u8>`.
+- **Exact types.** [RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md) is newer than RFC 0111. Memory will record with which type a value was stored.
+  A view leaves that record alone. `recast` and `coerce_cells` have to write a new one, for the new type, and a type that names
+  records has none to write. Chapter 111 doesn't say this. If a rule is needed for it, that is a question to the owner.
+
+**Backends**
+
+- **Strict aliasing.** The C backend compiles without `-fno-strict-aliasing`, and others compile the C it writes. Reading a `u32` place as an `f32` through a
+  cast pointer is undefined there. Use `memcpy`, or a type with `may_alias`, or the flag. A flag alone doesn't help who compiles
+  the `.c` file by other means.
+- **Test before forming the type.** A `bool` of 2 is undefined behavior in C, and LLVM loads a `bool` with `!range`. `check` has to read `u8`s.
+- **Padding is not data.** RFC 0129 passes small structs in registers as whole words. A word with padding in it is partly undefined in LLVM. Don't compare it, branch on it or hand it to
+  `transmute` as data. `IntoBytes` rules out padding, so a word made from a type without it is the only one to read as bytes.
+- **Promises to LLVM.** Arguments are `noalias`, `readonly` and `dereferenceable(n)`. For a view, `n` is the size of the viewed bytes, and a `&mut` view and its
+  place must not both be promised to be alone.
+- **Large values.** `transmute` of an array of a megabyte must not make a second copy on the stack where the value is moved.
+- **`usize` and `u64`.** The Lean model's erased types don't tell them apart, so `lean-compare erase` differs on a place that is reached as both.
+
+**Proofs and the compiler**
+
+- **Test the goal's head first** in the two steps of `_`. They run in every search, and nearly no goal is about `valid`.
+- **The derives are not macros over shapes.** The compiler writes them, as it does `Copy`. An `impl` by hand is P0223.
+- **`<[u8]>::valid` doesn't parse.** Write `<[u8] as TryFromBytes>::valid`.
+- **A new error kind** in the type checker also needs a case in `xtask/src/reference.rs`, which no crate's suite builds.
+- **Stand-ins work well for trying a proof** before its function exists: declare it with its contract and the body `loop {}`. The RFC's proofs were tried so. Never commit one.
+
+**Running the tests**
+
+- `lean-compare` doesn't rebuild the Lean side. Run `lake build reference export core-erase core-instances test-core-spec-kernel` first. With an old binary it shows differences or
+  hides them.
+- `lean-compare types` with no differences says nothing of name resolution. Run `resolve`, `types`, `erase` and `instances`.
+- A machine without LLVM fails each test that runs all backends. `.github/scripts/llvm23.sh` prints the variable that points to one.
+- `proverb test --std` runs on Cranelift only. Programs in `testkit/tests/source-runs` run on C and Cranelift, and need LLVM apart.
+- Two worktrees need two `CARGO_TARGET_DIR`s, or they overwrite each other's crates.
+- `cargo xtask check` prints its result and then works on for some minutes.
+
+### Other work in the same files
+
+- RFC 0159 ([PR 864](https://github.com/nikhilgarg28/proverb/pull/864)) and RFC 0164 ([PR 875](https://github.com/nikhilgarg28/proverb/pull/875)), both also for Codex, change
+  `check.rs`, `Kernel.lean` and `from_typed.rs`. Whoever comes second has conflicts there. Milestone 1 touches these least.
+- RFC 0115 ([PR 557](https://github.com/nikhilgarg28/proverb/pull/557)) takes the layout of `extern enum` from `layout.repr`.
+- `convert_at` of the Heap and `Encode` and `Decode` stay, for values that have more than bytes.
+
+## Out of scope
+
+- What [conversions-left-by-rfc-0111](conversions-left-by-rfc-0111.md) lists.
+- `packed`, vector types, and a proof of an address as a reason for `view`.
+- New shapes of `coerce`, and derives for unions.
+
+## Log
+
+### 2026-12-27, project thread "Design repr and transmute"
+
+Planned at the owner's request, after RFC 0111 was accepted.
