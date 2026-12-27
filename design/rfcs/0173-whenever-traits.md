@@ -1,6 +1,6 @@
 # RFC 0173: Traits required whenever a condition holds
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/whenever-traits.md
 - **Supersedes:** none
 
@@ -16,8 +16,8 @@ both implement `Hash`. A lookup that uses the trace law writes
 bounds on a generic caller never synthesize the combined trait. Calls
 keep ordinary evidence and dispatch. The
 [explicit-use decision](../decisions/explicit-whenever-use.md) applies
-to this proposal. Acceptance would add [chapter 173](../../spec/173-proposed-whenever-traits.md)
-and amend two grammar rules in [chapter 30](../../spec/30-proposed-surface-grammar.md).
+to this RFC. Acceptance adds [chapter 173](../../spec/173-proposed-whenever-traits.md)
+and amends two grammar rules in [chapter 30](../../spec/30-proposed-surface-grammar.md).
 Library migration and compiler changes are separate work.
 
 ## Motivation
@@ -310,7 +310,7 @@ The provider fails RFC 0044's occurrence test. `Q` occurs in the bound's
 receiver but never in `Key`. The same happens with a generic receiver
 `Wrap<T>` unrelated to `Q`. With `Key<Q>` the bound is strictly smaller
 and legal. The existing counted search in RFC 0099 applies to projections.
-This plain bound does not qualify. The proposal rejects an uncovered anchor
+This plain bound does not qualify. The rule rejects an uncovered anchor
 even in this case. Diagnostics should explain the restriction instead of
 suggesting an illegal provider. Extending counted search to these bounds
 would be a separate change.
@@ -337,7 +337,7 @@ be a separate change.
 
 ## Rules
 
-Ten proposed rules and two proposed grammar amendments.
+Ten rules and two grammar amendments.
 
 | Rule | Examples |
 |---|---|
@@ -451,8 +451,8 @@ check across generic implementations.
 
 ## Unresolved questions
 
-The [decision issue](../../issues/whenever-traits.md) awaits acceptance
-of the proposal as a whole. The [review of generic coverage](https://github.com/nikhilgarg28/proverb/pull/920#issuecomment-8110861772)
+The owner [accepted RFC 0173](../decisions/rfc-0173-accepted.md) on 2026-12-27.
+The [review of generic coverage](https://github.com/nikhilgarg28/proverb/pull/920#issuecomment-8110861772)
 and the owner's choices resolve the following boundaries for v1.
 
 - In the [nested example](../../litmus-packages/whenever/pair.reject.json)
@@ -488,7 +488,7 @@ Writing the query bound explicitly checked. A method-level `where` on
 an implementation parameter independently triggers
 [P0907](../../issues/trait-method-where-on-impl-parameter.md).
 
-After acceptance, model coverage and its relationship to ordinary
+Model coverage and its relationship to ordinary
 evidence in Lean, then add grammar, formatting, checking and diagnostics
 in build PRs. Run the actual package cases and compare fresh and
 incremental checks when adding and removing a guard in a dependency.

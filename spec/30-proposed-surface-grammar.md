@@ -65,7 +65,7 @@ a path or in a visibility. Elsewhere each is an ordinary name.
 `mod` and a name follow it, and `mod` is a word after `spec` and after
 `impl` when a name follows it.
 
-**Proposed amendment, RFC 0173.** `whenever` is a keyword only
+**Amendment accepted in RFC 0173.** `whenever` is a keyword only
 immediately after the completed supertrait bounds in a trait header.
 Elsewhere it remains a name, including as the name of a trait or function.
 
@@ -241,7 +241,7 @@ impl        = `derive`? `impl` generics? type (`for` type)? where? `{` (item | `
 
 An `impl` always has its braces.
 
-**Proposed amendment, RFC 0173.** Add the following alternative
+**Amendment accepted in RFC 0173.** Add the following alternative
 to the `trait` production. The `impl` production stays as above.
 
 ```

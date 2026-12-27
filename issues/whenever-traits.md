@@ -1,7 +1,8 @@
 # When must a combination of traits supply another implementation?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0173, accepted 2026-12-27
 - **Blocks:** acceptance of RFC 0173 and implementation of conditional trait obligations
 - **Rules:** `gen.whenever.anchor`, `gen.whenever.guard`, `gen.whenever.acyclic`, `gen.whenever.owner`, `gen.whenever.visibility`, `gen.whenever.requires`, `gen.whenever.domain`, `gen.whenever.regions`, `gen.whenever.coverage`, `gen.whenever.use`, `syntax.lex.contextual`, `syntax.trait-impl`
 
@@ -63,3 +64,9 @@ equalities from repeated type parameters, conservative nested coverage,
 public names and release-level compatibility policy. Moved RFC 0173
 to proposed. The owner requested a separate implementation PR while
 the RFC awaits acceptance.
+
+### 2026-12-27, PR #920
+The owner [accepted RFC 0173](../design/decisions/rfc-0173-accepted.md)
+after review clarified class reduction and the limit on a guard whose
+argument comes from an associated binding. Implementation follows in
+[PR #926](https://github.com/nikhilgarg28/proverb/pull/926).
