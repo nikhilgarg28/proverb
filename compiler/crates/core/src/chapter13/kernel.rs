@@ -3491,7 +3491,9 @@ impl<'p> Impls<'p, '_> {
             if seen.contains(&c) {
                 continue;
             }
-            if let Some(tr) = declared(&self.program.traits, &c.r#trait) {
+            if let Some(tr) = declared(&self.program.traits, &c.r#trait)
+                && !tr.supers.is_empty()
+            {
                 let mut sigma = vec![("Self".to_string(), t.clone())];
                 sigma.extend(tr.params.iter().cloned().zip(c.args.iter().cloned()));
                 // the trait's indices are the bound's
@@ -6930,6 +6932,14 @@ impl<'p> Kernel<'p> {
             .map(|p| p.name.clone())
             .collect();
         for a in &self.scope {
+            // With no supertraits or open outputs, no bound can
+            // contribute another level. Avoid constructing its evidence.
+            if a.bounds.iter().all(|b| {
+                declared(&self.program.traits, &b.r#trait)
+                    .is_none_or(|t| t.supers.is_empty() && t.marked_assocs.is_empty())
+            }) {
+                continue;
+            }
             let slots = self.impls().bound_slots(st, a);
             for (key, b) in self.slot_order(&slots) {
                 if let Some(t) = declared(&self.program.traits, &b.r#trait) {

@@ -12172,97 +12172,148 @@ impl super::Env {
         ty: &mut c::TmTree,
         vars: &[(String, proverb_core::proof_kernel::Level)],
     ) {
+        if let Some(new) = self.with_field_levels(ty, vars) {
+            *ty = new;
+        }
+    }
+
+    /// Rebuild only the paths to constants whose levels changed. The
+    /// arguments of a proof can share large subtrees with its type.
+    fn with_field_levels(
+        &self,
+        ty: &c::TmTree,
+        vars: &[(String, proverb_core::proof_kernel::Level)],
+    ) -> Option<c::TmTree> {
         use c::TmTree as T;
+        let child = |t: &Arc<T>| self.with_field_levels(t, vars).map(Arc::new);
         match ty {
             T::App { .. } => {
                 let mut args = vec![];
                 let mut head = ty;
+                let mut changed = false;
                 while let T::App { f, a } = head {
-                    self.field_levels(Arc::make_mut(a), vars);
-                    args.push(a.clone());
-                    head = Arc::make_mut(f);
+                    let new = child(a);
+                    changed |= new.is_some();
+                    args.push(new.unwrap_or_else(|| a.clone()));
+                    head = f;
                 }
+                let mut new_head = None;
                 if let T::Const { name, levels } = head {
-                    let path = name
-                        .strip_suffix(".rec")
-                        .or_else(|| {
-                            name.rsplit_once('.').and_then(|(owner, ctor)| {
-                                // Constructors take the levels of their parent,
-                                // including named enum alternatives such as List.Cons.
-                                (ctor == "mk"
-                                    || !self.adt_slots(owner).is_empty()
-                                        && levels.len() == self.adt_slots(owner).len())
-                                .then_some(owner)
-                            })
-                        })
-                        .unwrap_or(name);
-                    if matches!(
-                        name.as_str(),
-                        "PSigma" | "PSigma.mk" | "PSigma.fst" | "PSigma.snd"
-                    ) && let [a, b] = levels.as_mut_slice()
-                        && let [.., family, carrier] = args.as_slice()
-                    {
-                        if *a != 0.into() {
-                            *a = self.level_under(carrier, vars);
-                        }
-                        if *b != 0.into()
-                            && let T::Lam { body, .. } = family.as_ref()
-                        {
-                            *b = self.level_under(body, vars);
-                        }
-                        return;
-                    }
-                    if name == "Eq.rec"
-                        && let (Some(carrier), Some(level)) = (args.last(), levels.last_mut())
-                    {
-                        *level = self.level_under(carrier, vars);
-                    }
-                    let slots = if name == "funext" {
-                        vec![0, 1]
-                    } else if name == "Eq" || name == "Eq.refl" {
-                        vec![0]
-                    } else {
-                        if !self.function_slots(name).is_empty() {
-                            self.function_slots(name).to_vec()
-                        } else {
-                            self.adt_slots(path)
-                        }
-                    };
-                    if !slots.is_empty() {
-                        args.reverse();
-                        let motive = if name.ends_with(".rec") {
-                            let mut result = levels.last().cloned();
-                            if result != Some(0.into())
-                                && let Some(c::TmTree::Lam { body, .. }) =
-                                    args.iter().find_map(|v| {
-                                        matches!(&**v, c::TmTree::Lam { .. }).then_some(&**v)
-                                    })
-                            {
-                                result = Some(self.level_under(body, vars));
-                            }
-                            result
-                        } else {
-                            None
-                        };
-                        *levels = slots
-                            .into_iter()
-                            .filter_map(|i| args.get(i))
-                            .map(|a| self.level_under(a, vars))
-                            .chain(motive)
-                            .collect();
+                    let mut updated = levels.clone();
+                    self.field_head(name, &mut updated, &args, vars);
+                    if &updated != levels {
+                        new_head = Some(T::Const {
+                            name: name.clone(),
+                            levels: updated,
+                        });
                     }
                 }
+                if !changed && new_head.is_none() {
+                    return None;
+                }
+                let head = new_head.unwrap_or_else(|| head.clone());
+                Some(
+                    args.into_iter()
+                        .rev()
+                        .fold(head, |f, a| T::App { f: Arc::new(f), a }),
+                )
             }
             T::LetE { ty, value, body } => {
-                self.field_levels(Arc::make_mut(ty), vars);
-                self.field_levels(Arc::make_mut(value), vars);
-                self.field_levels(Arc::make_mut(body), vars);
+                let (t, v, b) = (child(ty), child(value), child(body));
+                (t.is_some() || v.is_some() || b.is_some()).then(|| T::LetE {
+                    ty: t.unwrap_or_else(|| ty.clone()),
+                    value: v.unwrap_or_else(|| value.clone()),
+                    body: b.unwrap_or_else(|| body.clone()),
+                })
             }
             T::Pi { domain, body } | T::Lam { domain, body } => {
-                self.field_levels(Arc::make_mut(domain), vars);
-                self.field_levels(Arc::make_mut(body), vars);
+                let (a, b) = (child(domain), child(body));
+                if a.is_none() && b.is_none() {
+                    return None;
+                }
+                let domain = a.unwrap_or_else(|| domain.clone());
+                let body = b.unwrap_or_else(|| body.clone());
+                Some(if matches!(ty, T::Pi { .. }) {
+                    T::Pi { domain, body }
+                } else {
+                    T::Lam { domain, body }
+                })
             }
-            _ => {}
+            _ => None,
+        }
+    }
+
+    /// Arguments are in reverse order, from the outermost application.
+    fn field_head(
+        &self,
+        name: &str,
+        levels: &mut Vec<proverb_core::proof_kernel::Level>,
+        args: &[Arc<c::TmTree>],
+        vars: &[(String, proverb_core::proof_kernel::Level)],
+    ) {
+        use c::TmTree as T;
+        let path = name
+            .strip_suffix(".rec")
+            .or_else(|| {
+                name.rsplit_once('.').and_then(|(owner, ctor)| {
+                    // Constructors take the levels of their parent,
+                    // including named enum alternatives such as List.Cons.
+                    (ctor == "mk"
+                        || !levels.is_empty() && levels.len() == self.adt_slots(owner).len())
+                    .then_some(owner)
+                })
+            })
+            .unwrap_or(name);
+        if matches!(name, "PSigma" | "PSigma.mk" | "PSigma.fst" | "PSigma.snd")
+            && let [a, b] = levels.as_mut_slice()
+            && let [.., family, carrier] = args
+        {
+            if *a != 0.into() {
+                *a = self.level_under(carrier, vars);
+            }
+            if *b != 0.into()
+                && let T::Lam { body, .. } = &**family
+            {
+                *b = self.level_under(body, vars);
+            }
+            return;
+        }
+        if name == "Eq.rec"
+            && let (Some(carrier), Some(level)) = (args.last(), levels.last_mut())
+        {
+            *level = self.level_under(carrier, vars);
+        }
+        let slots = if name == "funext" {
+            vec![0, 1]
+        } else if name == "Eq" || name == "Eq.refl" {
+            vec![0]
+        } else {
+            match self.function_slots(name) {
+                [] => self.adt_slots(path),
+                slots => slots.to_vec(),
+            }
+        };
+        if !slots.is_empty() {
+            let motive = if name.ends_with(".rec") {
+                let mut result = levels.last().cloned();
+                if result != Some(0.into())
+                    && let Some(c::TmTree::Lam { body, .. }) = args
+                        .iter()
+                        .rev()
+                        .find_map(|v| matches!(&**v, c::TmTree::Lam { .. }).then_some(&**v))
+                {
+                    result = Some(self.level_under(body, vars));
+                }
+                result
+            } else {
+                None
+            };
+            *levels = slots
+                .into_iter()
+                .filter_map(|i| args.iter().rev().nth(i))
+                .map(|a| self.level_under(a, vars))
+                .chain(motive)
+                .collect();
         }
     }
 

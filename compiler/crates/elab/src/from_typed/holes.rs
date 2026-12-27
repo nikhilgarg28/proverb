@@ -517,6 +517,9 @@ pub(super) fn subst_under(t: &c::TmTree, s: &[(String, c::TmTree)]) -> c::TmTree
 
 /// `t` moved under `by` more binders.
 pub(super) fn shift(t: &c::TmTree, by: u32) -> c::TmTree {
+    if by == 0 {
+        return t.clone();
+    }
     map_free(t, 0, &|j, d| c::TmTree::Bound { i: j + by + d })
 }
 

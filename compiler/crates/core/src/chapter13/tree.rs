@@ -529,6 +529,22 @@ fn parts<const N: usize>(
     }))
 }
 
+/// The common two-child case. Reuse both arcs on an unchanged path
+/// without building arrays of intermediate terms for every application.
+#[inline]
+fn pair(
+    [(a, da), (b, db)]: [(&Arc<Tm>, u32); 2],
+    f: &mut dyn FnMut(&Tm, u32) -> Part,
+) -> Option<[Arc<Tm>; 2]> {
+    match (a.mapped(da, f), b.mapped(db, f)) {
+        (None, None) => None,
+        (x, y) => Some([
+            x.map_or_else(|| a.clone(), Arc::new),
+            y.map_or_else(|| b.clone(), Arc::new),
+        ]),
+    }
+}
+
 /// What [`Tm::subst`] does with `t`.
 fn replaced(t: &Tm, s: &[(String, Tm)]) -> Part {
     match t {
@@ -583,15 +599,15 @@ impl Tm {
         }
         match self {
             Tm::App { f: g, a } => {
-                let [g, a] = parts([(g, d), (a, d)], f)?;
+                let [g, a] = pair([(g, d), (a, d)], f)?;
                 Some(Tm::App { f: g, a })
             }
             Tm::Lam { domain, body } => {
-                let [domain, body] = parts([(domain, d), (body, d + 1)], f)?;
+                let [domain, body] = pair([(domain, d), (body, d + 1)], f)?;
                 Some(Tm::Lam { domain, body })
             }
             Tm::Pi { domain, body } => {
-                let [domain, body] = parts([(domain, d), (body, d + 1)], f)?;
+                let [domain, body] = pair([(domain, d), (body, d + 1)], f)?;
                 Some(Tm::Pi { domain, body })
             }
             Tm::LetE { ty, value, body } => {
@@ -604,7 +620,7 @@ impl Tm {
                 Some(Tm::Field { t, f })
             }
             Tm::SetField { t, f: field, v } => {
-                let [t, v] = parts([(t, d), (v, d)], f)?;
+                let [t, v] = pair([(t, d), (v, d)], f)?;
                 let f = field.clone();
                 Some(Tm::SetField { t, f, v })
             }
@@ -632,7 +648,7 @@ impl Tm {
             }),
             Tm::Cases { s, t, r, u, arms } => {
                 let shape = s.mapped(d, f);
-                let scrutinee = parts([(t, d), (r, d)], f);
+                let scrutinee = pair([(t, d), (r, d)], f);
                 let new = mapped_all(arms, d, f);
                 if shape.is_none() && scrutinee.is_none() && new.is_none() {
                     return None;
@@ -647,7 +663,7 @@ impl Tm {
                 })
             }
             Tm::Model { t, r } => {
-                let [t, r] = parts([(t, d), (r, d)], f)?;
+                let [t, r] = pair([(t, d), (r, d)], f)?;
                 Some(Tm::Model { t, r })
             }
             Tm::Var { .. }

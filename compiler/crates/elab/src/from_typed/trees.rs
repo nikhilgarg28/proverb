@@ -194,7 +194,10 @@ pub(super) fn forward_at(
 /// from where `t` stands), shifting under `t`'s own binders; `None` where
 /// `t` has a form this walk does not look into.
 pub(super) fn abstract_var(t: &c::TmTree, x: &str, depth: u32) -> Option<c::TmTree> {
-    abstract_term(t, &c::TmTree::Var { x: x.to_string() }, depth)
+    super::binding::bind(t.clone(), &|u| match u {
+        c::TmTree::Var { x: name } if name == x => Some(depth),
+        _ => None,
+    })
 }
 
 /// `t` with each occurrence of `target`, a term with no loose binder,
