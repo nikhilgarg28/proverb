@@ -971,12 +971,21 @@ impl<'s> Solver<'s> {
         depth: u32,
     ) -> Option<Vec<Ty>> {
         let app = imp.application()?;
-        if app.arguments.len() + 1 != actual.len() {
+        // Selection uses the ordinary arguments. Evidence for a fully
+        // applied bound must also agree at every logical position.
+        let args = if actual.len() > app.arguments.len() + 1 {
+            let tr = self.sigs.traits.get(&app.interface)?;
+            ordered_arguments(tr, &app.arguments, &imp.interface_indices)
+                .collect::<Option<Vec<_>>>()?
+        } else {
+            app.arguments
+        };
+        if args.len() + 1 != actual.len() {
             return None;
         }
         let mut subst: Vec<Option<Ty>> = vec![None; imp.generics.len()];
         if !std::iter::once(app.receiver)
-            .chain(app.arguments.iter().copied())
+            .chain(args)
             .zip(actual)
             .all(|(p, &a)| matches(store, p, a, &mut subst))
         {
@@ -1315,14 +1324,29 @@ pub(crate) fn trait_head(
     receiver: Ty,
     arguments: &[Ty],
 ) -> Vec<Ty> {
-    let mut arguments = arguments.iter().copied();
     std::iter::once(receiver)
-        .chain(t.generics.iter().map(|g| match g.kind {
-            GenericKind::Logical => store.mk(Kind::Unknown),
-            _ => arguments.next().unwrap_or_else(|| store.mk(Kind::Unknown)),
-        }))
+        .chain(
+            ordered_arguments(t, arguments, &[])
+                .map(|arg| arg.unwrap_or_else(|| store.mk(Kind::Unknown))),
+        )
         .collect()
 }
+
+// The implementation stores types and indices separately. Substitution
+// and matching both use the declaration order, including interleaved indices.
+fn ordered_arguments<'a>(
+    t: &'a crate::items::TraitSig,
+    arguments: &'a [Ty],
+    indices: &'a [Ty],
+) -> impl Iterator<Item = Option<Ty>> + 'a {
+    let mut types = arguments.iter().copied();
+    let mut indices = indices.iter().copied();
+    t.generics.iter().map(move |g| match g.kind {
+        GenericKind::Logical => indices.next(),
+        _ => types.next(),
+    })
+}
+
 /// A bound names all of a trait's parameters; its application keeps
 /// the types.
 pub(crate) fn trait_types(t: &crate::items::TraitSig, arguments: Vec<Ty>) -> Vec<Ty> {
@@ -1391,7 +1415,12 @@ pub(crate) fn argument_evidence(
     let Some(tr) = sigs.traits.get(&app.interface) else {
         return vec![];
     };
-    let head = trait_head(store, tr, app.receiver, &app.arguments);
+    let head: Vec<_> = std::iter::once(app.receiver)
+        .chain(
+            ordered_arguments(tr, &app.arguments, &imp.interface_indices)
+                .map(|arg| arg.unwrap_or_else(|| store.mk(Kind::Unknown))),
+        )
+        .collect();
     let mut solver = Solver::new(sigs, Some(id));
     solver.assume(store, &imp.bounds);
     let mut out = vec![];

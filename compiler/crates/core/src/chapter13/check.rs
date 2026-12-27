@@ -5801,7 +5801,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             for bound in &param.bounds {
                 let goal = bound.subst_all(st, &types, &terms);
                 need!(proofs.next().is_some_and(|e| under.impls().check_evidence(st,e,arg,&goal)),
-                    Rule::CheckEvidence, "the argument {} of {} does not meet {}", param.name,i.r#trait,goal.r#trait);
+                    Rule::CheckEvidence, "unproved argument bound of {}", i.r#trait);
             }
         }
         need!(proofs.next().is_none(), Rule::CheckEvidence, "extra trait argument evidence");

@@ -132,6 +132,7 @@ fn indexed_argument_bound_uses_the_actual_index_even_under_shadowing() {
         let fixture: Fixture = from_json(&mut st, read(&path));
         let program = fixture.program.complete_after(&mut st, super::prelude());
         let result = super::check::check_program(&mut st, &program);
+        assert_eq!(result.as_ref().err(), fixture.error.as_ref(), "{case}");
         assert_eq!(result.err().map(|e| e.rule), expected, "{case}");
     }
 }
