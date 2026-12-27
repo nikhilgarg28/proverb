@@ -1,0 +1,21 @@
+//~ question: Does a derived type have the law that valid parts make a valid value?
+//~ spec: bytes.value
+//~ rfc: 0111
+
+use foundation::logical::{List, Snap};
+use foundation::mem::{layout_size, part, TryFromBytes};
+use std::logical::len;
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Two {
+    a: bool,
+    b: bool,
+}
+
+logic fn two(b: List<Snap<u8>>, n: @(len(b) === layout_size<Two>()),
+             x: @(bool::valid(part(b, 0, 1))), y: @(bool::valid(part(b, 1, 1)))) -> @(Two::valid(b)) {
+    Two::valid_parts(b, n, x, y)
+}
+
+fn main() {}

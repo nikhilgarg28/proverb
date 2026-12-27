@@ -1,0 +1,19 @@
+{
+  "question": "May a variant state its tag in an enum with no `repr`?",
+  "spec": [
+    "layout.repr.tag",
+    "syntax.data"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "enum Kind {\n    Data = 1,\n    Ack = 4,\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`repr`"
+  },
+  "unparsed": {
+    "app/main.prvb": "a variant's `= value` awaits implementation"
+  }
+}

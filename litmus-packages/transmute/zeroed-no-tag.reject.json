@@ -1,0 +1,18 @@
+{
+  "question": "Has an enum without the tag 0 a value of zeros?",
+  "spec": [
+    "transmute.zeroed"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use foundation::mem::Zeroable;\n\n#[repr(u8)]\n#[derive(Zeroable)]\nenum Kind {\n    Data = 1,\n    Ack = 4,\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Kind`"
+  },
+  "unparsed": {
+    "app/main.prvb": "a variant's `= value` awaits implementation"
+  }
+}

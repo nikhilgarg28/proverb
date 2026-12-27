@@ -1,0 +1,14 @@
+//~ question: May a generic struct have `FromBytes` when its parameter is not known to?
+//~ spec: bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::FromBytes;
+
+#[repr(C)]
+#[derive(FromBytes)] //~ error[P0297]: `T` is not known to be `FromBytes`
+struct Pair<T> {
+    a: T,
+    b: T,
+}
+
+fn main() {}

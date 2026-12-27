@@ -1,0 +1,18 @@
+{
+  "question": "May two variants have one tag, when one of them gets it by counting on?",
+  "spec": [
+    "layout.repr.tag"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "#[repr(u8)]\nenum Kind {\n    Data = 1,\n    Ack = 0,\n    Reset,\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Reset` has the tag 1, as `Data` has"
+  },
+  "unparsed": {
+    "app/main.prvb": "a variant's `= value` awaits implementation"
+  }
+}
