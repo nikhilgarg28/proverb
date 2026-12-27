@@ -1764,12 +1764,17 @@ impl Env {
         }
         env.classify_records(&aggregates);
         // Only bodyless rules on the primitive's record can reuse their
-        // authority at a concrete semantic carrier.
+        // authority at a concrete semantic carrier: erased ones, and the
+        // steps that the machine has.
         for decl in decls {
             let d = decl.borrow();
             let path = d.path_of(d.path);
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.attrs.trusted
+                && (f.attrs.erase
+                    || f.attrs.erased
+                    || (d.lang.as_deref())
+                        .is_some_and(|i| mem_intrinsic(i).is_some() || atomic_op(i).is_some()))
                 && f.body.is_none()
                 && env.carrier_pair(d, &f.type_params).is_some()
             {
