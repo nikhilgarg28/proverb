@@ -1,0 +1,19 @@
+{
+  "question": "May a fixed receiver omit universal query coverage when the natural provider would violate the implementation termination rule?",
+  "spec": [
+    "gen.whenever.coverage"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub trait Base<Q> {}\npub trait Mark {}\npub trait Extra<Q>: Base<Q> whenever Q: Mark {}\n\npub struct Key {}\nimpl<Q> Base<Q> for Key {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Extra<Q> for Key"
+  }
+}

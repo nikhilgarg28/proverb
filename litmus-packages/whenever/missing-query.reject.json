@@ -1,0 +1,19 @@
+{
+  "question": "Can the receiver guard stand in for the missing query guard?",
+  "spec": [
+    "gen.whenever.use"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q> {}\ntrait Mark {}\ntrait Extra<Q>: Base<Q> whenever Self: Mark, Q: Mark {\n    fn code(&self) -> u32;\n}\n\nfn read<Q, K: Base<Q> + Mark>(key: &K) -> u32 {\n    <K as Extra<Q>>::code(&key)\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Q: Mark"
+  }
+}

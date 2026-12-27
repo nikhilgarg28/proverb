@@ -1,0 +1,19 @@
+{
+  "question": "Can a guard depend on the conditional trait it enables?",
+  "spec": [
+    "gen.whenever.acyclic"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base {}\ntrait Mark: Extra {}\ntrait Extra: Base whenever Self: Mark {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cycle"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Can a caller obtain a law through two successive conditional traits?",
+  "spec": [
+    "gen.whenever.acyclic",
+    "gen.whenever.use"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q> {}\ntrait Mark {}\ntrait Extra<Q>: Base<Q> whenever Self: Mark, Q: Mark {\n    fn code(&self) -> u32;\n}\n\ntrait Strong: Mark {}\ntrait Law<Q>: Extra<Q> whenever Self: Strong {\n    logic fn refl(x: Nat) -> @(x === x);\n}\nlogic fn use_law<Q: Mark, K: Base<Q> + Strong>(n: Nat) -> @(n === n) {\n    <K as Law<Q>>::refl(n)\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  }
+}

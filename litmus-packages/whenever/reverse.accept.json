@@ -1,0 +1,15 @@
+{
+  "question": "Does a bound on the conditional trait give the anchor and its guard on another type?",
+  "spec": [
+    "gen.whenever.use"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base<Q> {}\ntrait Mark {}\ntrait Extra<Q>: Base<Q> whenever Self: Mark, Q: Mark {\n    fn code(&self) -> u32;\n}\n\nfn need<Q: Mark, K: Base<Q> + Mark>(_key: &K) {}\nfn pass<Q, K: Extra<Q>>(key: &K) { need<Q, K>(&key); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  }
+}
