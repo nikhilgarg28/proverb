@@ -1164,3 +1164,24 @@ focused driver tests passed after fixing the source stride check. Among
 the six litmus directories above, three more positives now erase and
 the failed projection reports P0312 at its mark. All 173 marks stayed
 the same or improved. The four type and coverage snapshots passed.
+
+### Measured cost through 8ab6dcc3
+
+The four new entries in perf/log.jsonl are the small and long cases
+before and after sharing checked prelude definitions. With one worker,
+56b51bbd to a367ff56, the small case went from 252,867,077 instructions
+to 143,116,884, the long from 795,026,193 to 683,700,290. Each long
+case has "+changes" because the preceding small case had appended to
+the log. That log is the only change in each checkout. A workspace
+restart interrupted the first after-long run. These are the complete
+runs on the same CPU model. Use instruction counts here, since elapsed
+times varied with load.
+
+In the separate name resolution comparison above, sharing two field
+proofs in generated readers brought the 20-copy run to 9,367,236,652
+instructions (+13.1% over 6537054e). All five targeted reader tests,
+including generic layouts, guarded fields and ignored padding, passed.
+The four type snapshots and the 118 positive programs and 173 marks
+in the six directories had no regressions. The CI gate on 283d9141,
+before these changes, reported +19.93% for name resolution, +9.92%
+for types, +4.58% for std per line. Both package rows need more work.
