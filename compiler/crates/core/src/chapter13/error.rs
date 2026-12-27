@@ -269,6 +269,7 @@ pub struct FieldIndex {
 /// consists of the declaration, rule, path and detail alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cause {
+    UnsizedArgument,
     UnavailableCopy,
     UnavailableMove,
     MoveFromShared,

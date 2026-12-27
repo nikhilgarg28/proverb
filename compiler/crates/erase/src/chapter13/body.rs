@@ -2947,45 +2947,7 @@ impl Fx<'_, '_> {
         let Some(sig) = self.cx.signature(name) else {
             return Ok(false);
         };
-        if !name.starts_with("std::lifetime::")
-            || sig.c_abi
-            || sig.erased
-            || sig.intrinsic.is_some()
-            || !sig.needs.is_empty()
-            // what it gives is a fact (`view.value === self`), erased; a
-            // logical result would be no view
-            || sig.results != 0
-        {
-            return Ok(false);
-        }
-        let ([t], [(_, (mode, Ty::Param { name: x, .. }))]) =
-            (sig.type_params.as_slice(), sig.params.as_slice())
-        else {
-            return Ok(false);
-        };
-        let FnResult::Places { components } = &sig.ret else {
-            return Ok(false);
-        };
-        let [
-            (
-                exclusive,
-                Ty::Named {
-                    name: view, args, ..
-                },
-            ),
-        ] = components.as_slice()
-        else {
-            return Ok(false);
-        };
-        let wanted = match mode {
-            CMode::Shr => "std::lifetime::Lending",
-            CMode::Mut => "std::lifetime::LendingMut",
-            CMode::Val => return Ok(false),
-        };
-        Ok(view == wanted
-            && *exclusive == (mode == &CMode::Mut)
-            && *x == t.name
-            && matches!(args.as_slice(), [Ty::Param { name: a, .. }] if *a == t.name))
+        Ok(sig.is_lend_view(name))
     }
 }
 

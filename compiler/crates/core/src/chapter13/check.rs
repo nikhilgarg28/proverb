@@ -1347,13 +1347,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// `Instantiates`.
-    fn instantiate(
-        &mut self,
-        l: &[(String, LogicalTy)],
-        type_params: &[TyParam],
-        generic: &[(String, LogicalTy)],
-        f: &Target,
-    ) -> Chk<Inst> {
+    fn instantiate(&mut self, l: &[(String, LogicalTy)], sig: &FnSig, f: &Target) -> Chk<Inst> {
+        let type_params = &sig.type_params;
+        let generic = &sig.generic;
         need!(
             f.types.len() == type_params.len(),
             Rule::CheckCall,
@@ -1363,6 +1359,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             super::kinds_match(type_params, &f.types),
             Rule::CheckConst,
             "a const argument stands for a type, or a type for a const argument"
+        );
+        // A type passed through a handle such as Ref can be unsized.
+        // A direct parameter can be moved or replaced as a whole.
+        need!(
+            type_params.iter().zip(&f.types).all(|(q, t)| {
+                if !t.unsized_() {
+                    return true;
+                }
+                let direct = |ty: &Ty| matches!(ty, Ty::Param { name } if name == &q.name);
+                matches!(&f.callee, super::Callee::Fn { g } if sig.is_lend_view(g))
+                    || (!sig.params.iter().any(|(_, (_, ty))| direct(ty))
+                        && !matches!(&sig.ret, FnResult::Owned { ty } if direct(ty)))
+            }),
+            Rule::CtxUnsized,
+            Cause::UnsizedArgument,
+            "an unsized function type argument"
         );
         need!(
             self.k.member_bounds(self.st, f),
@@ -1845,7 +1857,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     indices: indices.clone(),
                     evidence: evidence.clone(),
                 };
-                let inst = self.instantiate(&s.logic, &sig.type_params, &sig.generic, &target)?;
+                let inst = self.instantiate(&s.logic, &sig, &target)?;
                 self.closed_args(&s, &sig, &target)?;
                 let params = sig
                     .params
@@ -2306,7 +2318,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return Err(no_sig(&f.callee));
         };
         let f = &self.target_here(&s, &fs, f)?;
-        let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
+        let inst0 = self.instantiate(&s.logic, &fs, f)?;
         self.closed_args(&s, &fs, f)?;
         need!(
             fs.needs.iter().zip(largs).all(|(q, a)| {
@@ -5134,7 +5146,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckEnter,
                     "enter returns one logical key"
                 );
-                let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
+                let inst0 = self.instantiate(&s.logic, &fs, f)?;
                 self.closed_args(&s, &fs, f)?;
                 let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
                     fail!(Rule::CheckEnter, "{x} is not bound by a hold")

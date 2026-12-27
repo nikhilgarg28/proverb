@@ -259,7 +259,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
     List (RPlace Tm × Mode) → Prop
   | intro {S S1 f args largs us fs σ0 σ1 σ2 ws used held} :
       D.sig f.callee f.evidence = some fs →
-      Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
+      Instantiates K D S.logic fs f σ0 →
       ClosedArgs K S fs f →
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
@@ -1244,7 +1244,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   until the exit (`core.check.enter.exclusive`). -/
   | enter {exclusive : Bool} {J S Sx S0 S1 v f fs x key facts target σ1 h l t self P R σ0 σx σ' w s} :
       D.sig f.callee f.evidence = some fs → D.scopeEnter f.callee = true → fs.results = 1 →
-      Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
+      Instantiates K D S.logic fs f σ0 →
       ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →
       S.lookup x = some l → l.access = .lent exclusive → l.content = .whole t →

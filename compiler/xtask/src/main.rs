@@ -560,7 +560,7 @@ fn check(root: &Path) -> bool {
                 let mut errors: Vec<_> = if number >= 300
                     || matches!(
                         number,
-                        207 | 224 | 227 | 230 | 237 | 239 | 256 | 262 | 267 | 291
+                        207 | 224 | 227 | 230 | 237 | 239 | 256 | 262 | 263 | 267 | 291
                     ) {
                     litmus::report(code).all().map(|e| e.code.clone()).collect()
                 } else {

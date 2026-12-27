@@ -554,11 +554,15 @@ def closedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm L
     | .term t => tmClosed K S t
 
 /-- `Instantiates`. -/
-def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
-    (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
+def instantiate (L : List (String × LT)) (fs : FnSig Tm LT)
+    (f : Target Tm LT) : Chk (Inst Tm LT) := do
+  let typeParams := fs.typeParams
+  let generic := fs.generic
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
   need (kindsMatch typeParams f.types)
     (err "core.check.const" "a const argument stands for a type, or a type for a const argument")
+  need (sizedArguments fs f)
+    (err "core.ctx.unsized" "an unsized function type argument")
   need (O.memberBounds f)
     (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
   let own := f.ownEvidence typeParams
@@ -773,7 +777,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     need (sig.needs.isEmpty && sig.gives.isEmpty)
       (err "core.check.fn-address" "the function has a needs or gives block")
     let .owned R := sig.ret | throw (err "core.check.fn-address" "the function yields places")
-    let σ ← instantiate K O S.logic sig.typeParams sig.generic ⟨.fn g, types, idx, es⟩
+    let σ ← instantiate K O S.logic sig ⟨.fn g, types, idx, es⟩
     closedArgs K S sig ⟨.fn g, types, idx, es⟩
     let T : CTy Tm LT :=
       if sig.cAbi then
@@ -983,7 +987,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   let some fs := D.sig f.callee f.evidence | throw (noSig f.callee)
   let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types, params := fs.typeParams } f.indices fs.generic
   let f := { f with indices := idx }
-  let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
+  let σ0 ← instantiate K O S.logic fs f
   closedArgs K S fs f
   need ((fs.needs.zip ls).all fun e => !fs.closed.contains e.1.name || match e.2 with
       | .term t => tmClosed K S t)
@@ -1993,7 +1997,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some fs := D.sig f.callee f.evidence | throw (err "core.check.enter" "no such function")
     need (D.scopeEnter f.callee) (err "core.check.enter" "the function does not implement Scope::enter")
     need (fs.results == 1) (err "core.check.enter" "enter returns one logical key")
-    let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
+    let σ0 ← instantiate K O S.logic fs f
     closedArgs K S fs f
     let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter" s!"{x} is not bound by a hold")
     need (!h.entered) (err "core.check.enter" "the hold was entered before")

@@ -4120,3 +4120,28 @@ fn caller(a: &mut [u32; 4]) -> (n: usize) gives(@(n === 2)) {
         assert!(litmus::report(&wrong).all().any(|e| e.code == "P0312"));
     }
 }
+
+#[test]
+fn slice_trait_arguments_do_not_authorize_whole_value_swaps() {
+    let client = r#"
+use std::borrow::BorrowMut;
+use std::mem::swap;
+fn edit<B: BorrowMut<[u32]>>(b: &mut B) {
+    let s = &mut b.borrow_mut();
+    s.reverse();
+}
+fn arrays(a: &mut [u32; 2], b: &mut [u32; 2]) {
+    edit(&mut a);
+    swap(&mut a, &mut b);
+}
+"#;
+    if let Some(error) = litmus::report(client).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let source =
+        "use std::mem::swap; fn bad(a: &mut [u32], b: &mut [u32]) { swap(&mut a, &mut b); }";
+    let report = litmus::report(source);
+    let error = report.all().next().expect("swapped unsized places");
+    assert_eq!(error.code, "P0263", "{}", error.rendered);
+    assert!(error.rendered.contains("requires a sized type"));
+}

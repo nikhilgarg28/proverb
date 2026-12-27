@@ -1296,12 +1296,41 @@ def Target.ownEvidence (f : Target Tm LT) (typeParams : List (TyParam Tm LT)) : 
   | .member .. => f.evidence.drop (f.evidence.length - (typeParams.map (·.bounds.length)).sum)
   | .fn _ => f.evidence
 
-def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
+/-- The derived lending accessors view exactly their argument place
+through the standard lifetime wrapper (life.lend). -/
+def lendView (fs : FnSig Tm LT) (f : Target Tm LT) : Bool :=
+  match f.callee, fs.typeParams, fs.params, fs.ret with
+  | .fn g, [t], [(_, mode, .param x)], .places [(ex, .named view [.param a] _ _)] =>
+    g.startsWith "std::lifetime::" && !fs.cAbi && !fs.erased && fs.intrinsic.isNone &&
+    fs.needs.isEmpty && fs.results == 0 && x == t.name && a == t.name &&
+    match mode with
+    | .shr => !ex && view == "std::lifetime::Lending"
+    | .mut => ex && view == "std::lifetime::LendingMut"
+    | .val => false
+  | _, _, _, _ => false
+
+/-- The parameter of a borrowed handle may name a slice. A function
+taking or replacing the whole value needs a sized argument. -/
+def sizedArguments (fs : FnSig Tm LT) (f : Target Tm LT) : Bool :=
+  (fs.typeParams.zip f.types).all fun (q, t) =>
+    let direct : CTy Tm LT → Bool
+      | .param x => x == q.name
+      | _ => false
+    !t.unsized || lendView fs f || (!(fs.params.any fun p => direct p.2.2) &&
+      match fs.ret with
+      | .owned ty => !direct ty
+      | _ => true)
+
+def Instantiates (L : List (String × LT)) (fs : FnSig Tm LT)
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
+  let typeParams := fs.typeParams
+  let generic := fs.generic
   D.memberBounds f ∧
   f.types.length = typeParams.length ∧
   -- a const argument for a const parameter, and a type for any other
   kindsMatch typeParams f.types = true ∧
+  -- A member's trait arguments are separate from its own parameters.
+  sizedArguments fs f = true ∧
   -- one piece of evidence for each bound, in declaration order
   (f.ownEvidence typeParams).length = (typeParams.map (·.bounds.length)).sum ∧
   IndicesOk K L
@@ -1379,7 +1408,7 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
   | fnAddr {S g types indices es sig R σ} :
       D.sig (.fn g) es = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
       sig.ret = .owned R →
-      Instantiates K D S.logic sig.typeParams sig.generic ⟨.fn g, types, indices, es⟩ σ →
+      Instantiates K D S.logic sig ⟨.fn g, types, indices, es⟩ σ →
       ClosedArgs K S sig ⟨.fn g, types, indices, es⟩ →
       OperandOk S (.fnAddr g types indices es)
         (if sig.cAbi then
