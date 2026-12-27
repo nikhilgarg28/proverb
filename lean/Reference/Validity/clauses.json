@@ -768,7 +768,7 @@
       },
       {
         "quote": "a struct or enum declared `Copy` whose fields or payloads are Copy at its arguments.",
-        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. Nested nominal fields may still exhaust the declaration budget. For any struct, enum or union described by its written fields or payloads, Copy requires the mark and evidence for all used parameter occurrences. The proof follows every scalar and pointer leaf, parameter lookup, tuple, array and actual operand result. The supplied arguments may themselves be aggregates of scalars, pointers and parameters. It covers repeated or unused binders and all tuple arities. Projection resolution, recursively named fields and source translation remain open.",
+        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. Nested nominal fields may still exhaust the declaration budget. For any struct, enum or union described by its written fields or payloads, Copy requires the mark and evidence for all used parameter occurrences. The proof follows every scalar and pointer leaf, parameter lookup, tuple, array and actual operand result. The supplied arguments may themselves be aggregates of scalars, pointers and parameters. It covers repeated or unused binders and all tuple arities. Projection resolution, recursively named fields and source translation remain open. A generic record containing its single parameter has an independent derivation at every finite nesting over Bool. The checker agrees whenever the number of wrappers is below its nominal expansion budget.",
         "proofs": [
           "NominalCopy.field_copy",
           "NominalCopy.unique",
@@ -790,7 +790,11 @@
           "FieldArguments.optional",
           "FieldArguments.witnesses",
           "FieldArguments.local_read",
-          "FieldArguments.local_move"
+          "FieldArguments.local_move",
+          "NominalDepth.derivable",
+          "NominalDepth.normalized",
+          "NominalDepth.wrap",
+          "NominalDepth.sufficient"
         ]
       }
     ]
@@ -1950,7 +1954,7 @@
     ]
   },
   "types.class.copy": {
-    "open": "Validate all field types, permissions, Drop and Discard restrictions and combinations of parameter bounds at declaration admission. Establish reachability from source uses.",
+    "open": "Validate declaration admission under the all-parameters-Copy hypothesis, permissions, the prohibition on an own Drop and !Discard, derived Drop at non-Copy arguments, and Discard where an instance is Copy. These obligations follow the accepted amendments in Chapter 162. Establish reachability from source uses.",
     "parts": [
       {
         "quote": "A type declared `Copy` may be used by value any number of times.",
@@ -1990,7 +1994,7 @@
     ]
   },
   "types.class.copy.param": {
-    "open": "Verify class checking of nominal fields at their arguments, associated projections, recursive fields, permissions, logical types and declaration admission. Establish that body checking constructs the specified scope.",
+    "open": "Cover associated projections, logical and permission fields, recursive nominal fields, and declaration admission under the all-parameters-Copy hypothesis. A finite chain of nested wrappers already exceeds the nominal budget at 64. Source checking and the standard Option and Result declarations remain to be connected.",
     "parts": [
       {
         "quote": "A type parameter is `Copy` where its bounds say so",
@@ -2011,7 +2015,7 @@
       },
       {
         "quote": "A struct, enum or union declared `Copy` is `Copy` for exactly the arguments at which each of its fields is.",
-        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. Nested nominal fields may still exhaust the declaration budget. For any struct, enum or union described by its written fields or payloads, Copy requires the mark and evidence for all used parameter occurrences. The proof follows every scalar and pointer leaf, parameter lookup, tuple, array and actual operand result. The supplied arguments may themselves be aggregates of scalars, pointers and parameters. It covers repeated or unused binders and all tuple arities. Projection resolution, recursively named fields and source translation remain open.",
+        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. Nested nominal fields may still exhaust the declaration budget. For any struct, enum or union described by its written fields or payloads, Copy requires the mark and evidence for all used parameter occurrences. The proof follows every scalar and pointer leaf, parameter lookup, tuple, array and actual operand result. The supplied arguments may themselves be aggregates of scalars, pointers and parameters. It covers repeated or unused binders and all tuple arities. Projection resolution, recursively named fields and source translation remain open. A generic record containing its single parameter has an independent derivation at every finite nesting over Bool. The checker agrees whenever the number of wrappers is below its nominal expansion budget.",
         "proofs": [
           "NominalCopy.field_copy",
           "NominalCopy.unique",
@@ -2033,7 +2037,11 @@
           "FieldArguments.optional",
           "FieldArguments.witnesses",
           "FieldArguments.local_read",
-          "FieldArguments.local_move"
+          "FieldArguments.local_move",
+          "NominalDepth.derivable",
+          "NominalDepth.normalized",
+          "NominalDepth.wrap",
+          "NominalDepth.sufficient"
         ]
       },
       {

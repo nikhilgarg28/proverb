@@ -122,7 +122,12 @@ parameters, arrays and tuples and the class of substituted scalars and
 pointers. It relates the written field requirements to a copy or move from
 a local. A single generic enum at two different arguments witnesses both
 class decisions. Associated projection evidence is still open.
-Nested nominal expansion remains bounded, as recorded in
+[NominalDepth](NominalDepth.lean) derives Copy for any finite nesting of a
+marked record `Wrap<T> { value: T }` over Bool. The proof follows each
+field substitution through the kernel. Its default budget accepts 63 wrappers
+and rejects 64. This leaves completeness for nominal fields open under
+the [accepted generic Copy amendment](../../../spec/162-proposed-copy-for-generic-types.md).
+The general traversal limit is tracked in
 [CORE-21](../../../issues/consistency-audit.md#core-21-fuel-caps-in-type-traversals).
 
 ## Reading a claim

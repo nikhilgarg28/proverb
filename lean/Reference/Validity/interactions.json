@@ -554,6 +554,14 @@
           "core.ctx.own.cell"
         ],
         "scope": "On that same domain, precisely the complementary class decision makes a move legal. A writable local yields the term and is then moved out."
+      },
+      {
+        "proof": "NominalDepth.sufficient",
+        "rules": [
+          "core.ctx.own.cell",
+          "types.class.copy.param"
+        ],
+        "scope": "Every finite nesting of the one-field generic Copy record over Bool has a derivation. Under sufficient nominal expansion budget the production class query accepts that same type."
       }
     ]
   }

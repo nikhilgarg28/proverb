@@ -12,6 +12,7 @@ import Reference.Validity.CopyBound
 import Reference.Validity.CopyDepth
 import Reference.Validity.CopyParameters
 import Reference.Validity.FieldArguments
+import Reference.Validity.NominalDepth
 import Reference.Validity.FieldMove
 import Reference.Validity.Formula
 import Reference.Validity.Index
