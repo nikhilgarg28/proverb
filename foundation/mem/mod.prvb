@@ -687,7 +687,7 @@ fn read_byte(b: &[u8], i: usize) -> (v: u8)
     needs(h: @(i < b.len()))
     gives(@(v === digit(snapshots(snap!(b)), i)))
 {
-    let v = b[i];
+    let v = b.project_element(i);
     let xs: List<Snap<u8>> = snapshots(snap!(b));
     let _eq = length_is_len(xs);
     let n: @(i < len(xs)) = _;
@@ -2351,7 +2351,7 @@ fn check_utf8(b: &[u8]) -> (ok: bool) gives(@(ok <==> utf8(snapshots(snap!(b))))
     let mut suffix: @(utf8(xs) <==> remaining(skip(xs, i), state)) = prove!(_)
         by |g: Goal| g.substitute().check();
     while i < n {
-        let byte = b[i];
+        let byte = b.project_element(i);
         let a: @(i < length(xs)) = _;
         let h: @(i < len(xs)) = _;
         let _read = read_is_get(xs, i, a, h);

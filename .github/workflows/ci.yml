@@ -257,7 +257,11 @@ jobs:
           lake build export
           rm -rf ../litmus-chapter13
           ./.lake/build/bin/export chapter13 ../litmus-chapter13
-          test -z "$(git status --porcelain -- ../litmus-chapter13)"
+          changes=$(git status --porcelain -- ../litmus-chapter13)
+          if [[ -n "$changes" ]]; then
+            printf '%s\n' "$changes"
+            exit 1
+          fi
       - name: Explicit proof terms, and the proofs of std and the examples, against Lean's kernel
         working-directory: ${{ steps.validation.outputs.root }}
         run: |

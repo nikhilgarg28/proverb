@@ -1035,3 +1035,25 @@ Planned at the owner's request, after RFC 0111 was accepted.
   the old bytes first. Ubuntu GCC now folds the entire program to
   returning 22 at `-O2`. The strict aliasing test still passes on
   both Ubuntu and Debian. No build flag or source verdict changed.
+
+### CI on 4d46bfaf
+
+- Clippy passed. Of 1,917 Rust tests run, 1,907 passed and 10 failed.
+  Six more were skipped. Neither C regression from 41521a2e recurred.
+- Seven failures stopped at `foundation::mem::read_byte` with a
+  replacement standard library. The two byte loads in the scalar and
+  UTF-8 readers used brackets, which call `std::ops::Index`. Use the
+  same element projection as the slice accessor. The Core checker
+  still requires a proof that the index is in range. The replacement
+  library tests exercise this dependency without changes to the tests.
+- Two generic record readers failed to prove a generated obligation
+  (P0312). The call to `first` on a boxed point failed Core's bound
+  evidence check (P0907).
+- The model exported 1,494 programs and the check of the working tree
+  failed. Print the affected paths on failure so the next run shows
+  which programs differ.
+- Against 6537054e, the package used 19.46% more instructions in name
+  resolution and 9.40% more in type checking. Both exceed the 5% limit.
+  The small and long Core checks used 36.87% and 11.04% fewer.
+  Proof filling used 48.38% fewer. The standard library check cost
+  4.46% more per line.
