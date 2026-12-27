@@ -1,0 +1,58 @@
+# Rule review index
+
+Each row names the precise claim to review. Fingerprints cover the English block and Lean statement separately.
+The links and fingerprints are generated with `python3 check.py --write-index`.
+
+English rule | Lean theorem | Scope | English | Statement
+--- | --- | --- | --- | ---
+[`cfg.predicate`](../../spec/19-configuration-and-tests.md?plain=1#L18) | [`strictOptions`](Selection.lean#L11) | A false left operand cannot hide an undeclared option on the right. | `5426a8fa07a86dc4` | `e4fcdbb86bef2458`
+[`cfg.placement`](../../spec/19-configuration-and-tests.md?plain=1#L39) | [`slot`](Selection.lean#L18) | Slot legality after removal, given the grammar's cardinality. | `c89ba9532116b68d` | `14703669833252b8`
+[`cfg.helpers`](../../spec/19-configuration-and-tests.md?plain=1#L54) | [`nestedOption`](Selection.lean#L24) | Even an inactive cfg_attr validates the predicate of a nested cfg. | `1cfdd7e170bf7c4b` | `81330b50e508b657`
+[`cfg.selection`](../../spec/19-configuration-and-tests.md?plain=1#L66) | [`inactiveModule`](Selection.lean#L32) | No file lookup error is observable for a disabled out-of-line module. | `bb13b2f403c6c397` | `516b6d13ec8192a9`
+[`pkg.optional-dependencies`](../../spec/17-packages.md?plain=1#L185) | [`activation`](Selection.lean#L39) | The optional switch can only remove an otherwise active edge. | `f735db79d01c8b44` | `f4cc482c2fc533a3`
+[`pkg.dev-dependencies`](../../spec/17-packages.md?plain=1#L250) | [`development`](Selection.lean#L46) | For a selected, unconditional development edge the test context is decisive. | `bf1ce3505b4c0221` | `655a85e22591db52`
+[`pkg.target-dependencies`](../../spec/17-packages.md?plain=1#L210) | [`platform`](Selection.lean#L52) | Matching an edge's platform never selects an omitted crate or vice versa. | `c62ffed1f13533bf` | `b4075b3763cf4790`
+[`test.declaration`](../../spec/19-configuration-and-tests.md?plain=1#L233) | [`shape`](Selection.lean#L60) | Single marker on a selected function. Termination is a nominal fact supplied by typing. | `402b0d322f120985` | `c66c094f0eb9c139`
+[`test.inclusion`](../../spec/19-configuration-and-tests.md?plain=1#L243) | [`testFlag`](Selection.lean#L70) | Selection of a test, even with an ignore reason, follows the test flag. | `f47419e2fcb3d06a` | `ac81b43267ca7ac8`
+[`test.selection`](../../spec/19-configuration-and-tests.md?plain=1#L339) | [`filterExact`](Selection.lean#L82) | Exact filtering and ignore modes inside an already selected target. | `0f9a6c6f05df5a99` | `09524332e8526bb8`
+[`test.isolation`](../../spec/19-configuration-and-tests.md?plain=1#L311) | [`passed`](Selection.lean#L94) | A valid success frame and a successful process exit are both necessary. | `b5a5155d1fb86453` | `b8e3d2d26fc950d4`
+[`builtin.assert`](../../spec/20-builtin-forms.md?plain=1#L25) | [`equalityTrace`](Selection.lean#L102) | Equality inputs occur exactly once, left to right. Messages are failure-only. | `f53af149eeea8697` | `53a9e35bf4f91ab2`
+[`mod.names.lookup`](../../spec/16-modules.md?plain=1#L69) | [`nearest`](Resolution.lean#L14) | Membership, with no assumption that names or identities are distinct. | `a6d61b9ed5e8d196` | `35721e7689c5413f`
+[`mod.vis.default`](../../spec/16-modules.md?plain=1#L134) | [`privateReach`](Resolution.lean#L34) | Default access is exactly ancestry within one crate. | `1019b81f76a537e4` | `43688ec8519c91f7`
+[`mod.vis`](../../spec/16-modules.md?plain=1#L116) | [`restricted`](Resolution.lean#L40) | A resolved restricted path is legal precisely at a containing module. | `76d1f645dbeea858` | `7f8275a13f8c6378`
+[`mod.vis.local`](../../spec/16-modules.md?plain=1#L176) | [`reexport`](Resolution.lean#L46) | Re-export to a restricted audience must not widen the original private binding. | `08599eeb8c0b4c43` | `44bf7d30acbf9cf2`
+[`mod.use`](../../spec/16-modules.md?plain=1#L187) | [`root`](Resolution.lean#L55) | Absolute dependency roots bypass a shadowing local. Relative roots prefer it. | `9dd4af07a61053e7` | `637f762e3b34dd92`
+[`mod.use.forms`](../../spec/16-modules.md?plain=1#L196) | [`brace`](Resolution.lean#L63) | A self leaf selects only the type, while a named sibling selects both namespaces. | `68891cd3f8a66703` | `12e5bbc8e7826f12`
+[`mod.use.glob`](../../spec/16-modules.md?plain=1#L212) | [`glob`](Resolution.lean#L74) | Detection anywhere in an arbitrarily nested import tree. | `8003b629d79e272e` | `e2a473e10d172484`
+[`mod.method.own`](../../spec/16-modules.md?plain=1#L322) | [`inherent`](Resolution.lean#L93) | Accessibility alone decides a single inherent method after receiver matching. | `a356617dd7506189` | `2698de7c85e1f411`
+[`mod.method.outside`](../../spec/16-modules.md?plain=1#L328) | [`imported`](Resolution.lean#L99) | A visible trait candidate requires its trait in scope or a matching bound. | `cefc604ab0fc43e3` | `44126f3b2018c3be`
+[`mod.method.clash`](../../spec/16-modules.md?plain=1#L336) | [`precedes`](Resolution.lean#L107) | An inherent candidate wins even when an applicable trait was seen first. | `7a4adac83e5b2eec` | `a961ace18803f8d1`
+[`values.modes.call-site`](../../spec/03-values-and-places.md?plain=1#L36) | [`receiver`](Resolution.lean#L115) | In a qualified call an omitted receiver marker always means by value. | `a0806f581bbb0095` | `e5bbb810babbe207`
+[`mod.coherence.orphan`](../../spec/16-modules.md?plain=1#L410) | [`orphan`](Resolution.lean#L169) | All resolved ordinary heads, in order, including the receiver. No bound on arity. | `af568a34dfea9421` | `729173acdc1f7087`
+[`types.primitive`](../../spec/02-types.md?plain=1#L5) | [`widths`](Numbers.lean#L10) | All supported integer spellings with an explicit target pointer size. | `65b87f0d0643eac4` | `1e9c722b989c4550`
+[`types.literal.range`](../../spec/02-types.md?plain=1#L17) | [`literal`](Numbers.lean#L27) | Exact bounds, including the asymmetric negative limit. The sign is a syntax fact. | `030227690aa7b289` | `61e94b009f38f5a2`
+[`core.check.literal`](../../spec/13-core.md?plain=1#L1213) | [`constant`](Numbers.lean#L44) | The Chapter 13 checker agrees with its declarative judgment on integer constants. The type annotation's width and size flag are inputs, as in ConstOk. | `efbe42f05946d86f` | `9a868aa7f4a433f4`
+[`ops.split`](../../spec/06-operations.md?plain=1#L44) | [`addAbort`](Numbers.lean#L72) | Ordinary checked addition aborts exactly on an out-of-range mathematical sum. | `781a6c8df3f09a9b` | `d3a1386086540c71`
+[`ops.checked.elide`](../../spec/06-operations.md?plain=1#L82) | [`elide`](Numbers.lean#L79) | Given a fit proof the run cannot distinguish checked and proved addition. | `1b1cf235ef04d38e` | `3ffc7f215c907dd9`
+[`ops.int.neg`](../../spec/06-operations.md?plain=1#L146) | [`negativeUnsigned`](Numbers.lean#L86) | Negative zero demonstrates why dropping the sign before checking is unsound. | `1881e502e07028da` | `3028224205b16cca`
+[`ops.int.div`](../../spec/06-operations.md?plain=1#L152) | [`divRem`](Numbers.lean#L93) | On the admitted domain the primitives give truncating division and remainder. Overflow of the quotient is excluded, as is the signed MIN/-1 remainder pair. | `b427ea687c425fe0` | `e6e9f658ad845f56`
+[`ops.int.variants`](../../spec/06-operations.md?plain=1#L168) | [`flag`](Numbers.lean#L103) | Overflow flag of an addition, including sums below the lower bound. | `42e455b7e01af3c9` | `96300285f3fc6e3b`
+[`ops.int.convert`](../../spec/06-operations.md?plain=1#L237) | [`convert`](Numbers.lean#L111) | For checked integer conversions the only successful answer is the original value. | `b86eb4f64945db6c` | `d479b63aefed6b3f`
+[`ops.result-facts`](../../spec/06-operations.md?plain=1#L86) | [`remainder`](Numbers.lean#L119) | For unsigned remainder infer fit and both bounds from the operand preconditions. | `15c2e8ad55a39a1d` | `0856c2f8df47dfa0`
+[`core.check.prim`](../../spec/13-core.md?plain=1#L973) | [`compare`](Numbers.lean#L139) | The six integer primitives reflect exactly the corresponding mathematical facts. | `7e783459add53b8d` | `1dfc20e9e1f8016c`
+[`types.class.copy`](../../spec/02-types.md?plain=1#L280) | [`Local.copyDecl`](Ownership.lean#L42) | Class prerequisites for a Copy declaration with any number of non-permission fields. | `8efd35b40fa23a99` | `6ecb97b68a0252fe`
+[`types.class.discard.fields`](../../spec/02-types.md?plain=1#L294) | [`Local.linearField`](Ownership.lean#L48) | A linear field forces exactly one of !Discard and Drop. Checking the body is separate. | `e1665d88e88f5381` | `8077d0be5e903560`
+[`types.class.logical`](../../spec/02-types.md?plain=1#L317) | [`Local.logicalFields`](Ownership.lean#L57) | Logical derivation checks every field. | `c0c457556b84dec8` | `869dd9d0bfa6150e`
+[`types.class.default`](../../spec/02-types.md?plain=1#L276) | [`Local.unmarked`](Ownership.lean#L63) | Default is movable and discardable, even if field cleanup makes it non-plain. | `273cb3531e75496c` | `f4a5df945313d817`
+[`values.local`](../../spec/03-values-and-places.md?plain=1#L456) | [`Local.assignOnce`](Ownership.lean#L142) | An uninitialized declaration can be assigned once, even if the value later moves. | `31cdf848e5201afd` | `87364fcf5b9f5524`
+[`values.modes`](../../spec/03-values-and-places.md?plain=1#L5) | [`Local.passing`](Ownership.lean#L148) | By-value use chooses the appropriate operand and changes availability. | `cde8b73e9778d71e` | `5685bc5bb8dabfc5`
+[`values.drop`](../../spec/03-values-and-places.md?plain=1#L246) | [`Local.cleanup`](Ownership.lean#L155) | An owned non-plain discardable local emits a drop before the scope ends. | `a506ab4588dca23d` | `3a91f0963d5c56f8`
+[`elab.table`](../../spec/14-elaboration.md?plain=1#L34) | [`Local.complete`](Ownership.lean#L206) | All supported surface derivations generate exactly their prescribed Core sequence. | `22f926b7f633cde0` | `a7ece37ee67d6e56`
+[`elab.deterministic`](../../spec/14-elaboration.md?plain=1#L295) | [`Local.unique`](Ownership.lean#L240) | Determinism of the relation, even though two proofs may use different evidence. | `219964ce13b1a0cb` | `9e041b72abca526f`
+[`types.class.discard`](../../spec/02-types.md?plain=1#L287) | [`Local.linearOnce`](Ownership.lean#L246) | On entry with a live linear value, every successful derivation consumes exactly that value once, with no trace of an implicit drop. | `ad52c172b34b997e` | `791245c1d222415a`
+[`core.check.copy`](../../spec/13-core.md?plain=1#L445) | [`Local.copy`](Ownership.lean#L285) | Copy requires a live Copy local and preserves its content. | `6e1a3693839f790a` | `e3fc8851691c99cd`
+[`core.check.move`](../../spec/13-core.md?plain=1#L433) | [`Local.move`](Ownership.lean#L291) | Move requires an owned, occupied non-Copy local and empties it. | `62ce5e2f2e855c9c` | `4410717ae778950c`
+[`core.check.assign`](../../spec/13-core.md?plain=1#L453) | [`Local.assign`](Ownership.lean#L297) | These right-hand sides are already evaluated and type-correct. | `efc41238ec9d1784` | `f56051efd1ccff99`
+[`core.check.end`](../../spec/13-core.md?plain=1#L964) | [`Local.close`](Ownership.lean#L303) | Ending a hold-free, unopened local is legal precisely when empty or plain. | `71d3d508568e1eaa` | `25d47b2a160afce6`
+[`core.dyn.erasure`](../../spec/13-core.md?plain=1#L1234) | [`Local.erasure`](Ownership.lean#L350) | Compare the runtime event trace with that of the derivation. This includes payloads, ordering, drops and the erasure of unused logical snapshots. | `baae4367c9653447` | `4d589e5fa855d369`
+[`core.syntax.types`](../../spec/13-core.md?plain=1#L35) | [`targetWidth`](Widths.lean#L21) | Integer type admission needs the target as well as the literal's own annotation. | `19542bc3402efdd4` | `7b1d3c5c130e5336`
