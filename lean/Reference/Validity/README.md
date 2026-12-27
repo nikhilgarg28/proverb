@@ -130,6 +130,12 @@ the [accepted generic Copy amendment](../../../spec/162-proposed-copy-for-generi
 The general traversal limit is tracked in
 [CORE-21](../../../issues/consistency-audit.md#core-21-fuel-caps-in-type-traversals).
 
+[LogicalField](LogicalField.lean) connects the class checker to runtime type
+translation. Substituting an unbounded parameter into a field of type `T`
+requires its Copy bound. The same substitution into a field of type
+`Snap<T>` or `ModelOf<T>` needs no bound. Inserting any logical field
+leaves the index of the next runtime tuple component unchanged.
+
 ## Reading a claim
 
 For each proof, the [clause index](clauses.json) quotes the part of a rule

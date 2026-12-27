@@ -96,10 +96,11 @@ theorem copy_discard (P : Program) (t : Ty)
   intro allowed
   exact (discard P t 63).mpr (fun u member => leaf u member ((copy P t).mp allowed u member))
 
-/-- The unconditional scalar and pointer leaves of the Core ownership rule.
-The pointee, argument and result types do not contribute requirements. -/
+/-- The unconditional leaves of the Core ownership rule. Neither a pointed-to
+type nor the contents of a logical form impose a Copy requirement. -/
 -- spec: core.ctx.own.cell
 inductive Atomic : Ty → Prop where
+  | logical (A : KTy) (form : Form KTm KTy) : Atomic (.logical A form)
   | boolean : Atomic .bool
   | integer : Atomic (.int w signed word)
   | character : Atomic .char

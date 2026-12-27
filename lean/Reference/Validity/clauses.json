@@ -313,10 +313,11 @@
           "ParameterMove.empty_local",
           "ParameterMove.after_move",
           "ParameterMove.choice",
-          "FieldArguments.local_read"
+          "FieldArguments.local_read",
+          "LogicalField.repeated"
         ],
         "quote": "G(p) = t T is Copy ---------------------------------------------- copy p has value t, and leaves G unchanged",
-        "scope": "Conditional on resolution and Copy agreement, the real copy branch is equivalent to OperandOk, including the exact value and unchanged store and generator. Its rejection rule is determined by prior resolution, wholeness, Copy, sizedness and read access. Discharged for all local and static roots, including a previously moved local. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. The same local can be read any finite number of times. Opposite bound declarations give both acceptance and the copy diagnostic in an explicit store."
+        "scope": "Conditional on resolution and Copy agreement, the real copy branch is equivalent to OperandOk, including the exact value and unchanged store and generator. Its rejection rule is determined by prior resolution, wholeness, Copy, sizedness and read access. Discharged for all local and static roots, including a previously moved local. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. The same local can be read any finite number of times. Opposite bound declarations give both acceptance and the copy diagnostic in an explicit store. Repeated readable logical locals retain the store and holds, and their Core types erase."
       }
     ]
   },
@@ -796,6 +797,18 @@
           "NominalDepth.wrap",
           "NominalDepth.sufficient"
         ]
+      },
+      {
+        "quote": "a proof or logical value other than a permission, which holds nothing",
+        "scope": "For any Core logical constructor the class decision holds without inspecting the ownership class of its argument. Every legal repetition of a local copy preserves its store and holds. Field instantiation preserves the logical constructor and erasure returns the erased representation. Relating that representation to authority over individual cells is open.",
+        "proofs": [
+          "LogicalField.logical",
+          "LogicalField.instantiated",
+          "LogicalField.field",
+          "LogicalField.same_argument",
+          "LogicalField.unbounded",
+          "LogicalField.repeated"
+        ]
       }
     ]
   },
@@ -1117,6 +1130,23 @@
         ],
         "quote": "The term found is written into the core program.",
         "scope": "Boundary case of term filling. A term with no holes survives termHere unchanged without any new fills or generator effects. This does not establish search for a missing proof."
+      }
+    ]
+  },
+  "erase.phantom": {
+    "open": "Ground declaration validation, all code paths for construction, moves, calls and returns, references, and the emitted code. The present claim covers the type translation and tuple index for logical inputs.",
+    "parts": [
+      {
+        "quote": "A value whose type is `Phantom` has no runtime representation",
+        "scope": "For logical Core fields, including a snapshot and model mentioning an unbounded parameter, runtime type translation yields erased. Inserting such a field after any prefix leaves the following runtime component index unchanged. This also composes with preservation of the store under repeated copies.",
+        "proofs": [
+          "LogicalField.logical",
+          "LogicalField.field",
+          "LogicalField.same_argument",
+          "LogicalField.unbounded",
+          "LogicalField.position",
+          "LogicalField.repeated"
+        ]
       }
     ]
   },
@@ -1994,7 +2024,7 @@
     ]
   },
   "types.class.copy.param": {
-    "open": "Cover associated projections, logical and permission fields, recursive nominal fields, and declaration admission under the all-parameters-Copy hypothesis. A finite chain of nested wrappers already exceeds the nominal budget at 64. Source checking and the standard Option and Result declarations remain to be connected.",
+    "open": "Cover associated projections, permission fields and the source translation of logical fields, recursive nominal fields, and declaration admission under the all-parameters-Copy hypothesis. A finite chain of nested wrappers already exceeds the nominal budget at 64. Source checking and the standard Option and Result declarations remain to be connected.",
     "parts": [
       {
         "quote": "A type parameter is `Copy` where its bounds say so",
@@ -2052,6 +2082,19 @@
           "FieldArguments.local_move",
           "FieldArguments.optional",
           "FieldArguments.witnesses"
+        ]
+      },
+      {
+        "quote": "A field of a logical type, such as `ModelOf<T>`, `Snap<T>` or a proof, is `Copy` for every `T`. It holds nothing.",
+        "scope": "All Core logical types and forms preserve their logical constructor through substitution at any arguments. They are Copy, plain and Discard. Erasure yields no runtime component and insertion preserves the following tuple index. In particular the snapshot and model of an unbounded parameter satisfy Copy although the parameter itself does not. Source lowering, permission holdings and all uses of the runtime representation remain open.",
+        "proofs": [
+          "LogicalField.logical",
+          "LogicalField.instantiated",
+          "LogicalField.field",
+          "LogicalField.same_argument",
+          "LogicalField.unbounded",
+          "LogicalField.position",
+          "LogicalField.repeated"
         ]
       }
     ]

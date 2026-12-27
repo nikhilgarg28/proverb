@@ -144,7 +144,8 @@ def packageGroups (P : Kernel.Program) (bs : List (List (String × List Kernel.T
     pure (refs.map (·.trait))
 
 /-- The runtime type of a closed, normalized core type. -/
-partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
+-- spec: erase.phantom
+def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .int w s size => pure (if size then .size w s else .int w s)
   | .bool => pure .bool
   | .char => pure .char

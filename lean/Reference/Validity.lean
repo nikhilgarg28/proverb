@@ -12,13 +12,14 @@ import Reference.Validity.CopyBound
 import Reference.Validity.CopyDepth
 import Reference.Validity.CopyParameters
 import Reference.Validity.FieldArguments
-import Reference.Validity.NominalDepth
 import Reference.Validity.FieldMove
 import Reference.Validity.Formula
 import Reference.Validity.Index
 import Reference.Validity.Integer
 import Reference.Validity.Literal
+import Reference.Validity.LogicalField
 import Reference.Validity.NominalCopy
+import Reference.Validity.NominalDepth
 import Reference.Validity.Obligation
 import Reference.Validity.Operands
 import Reference.Validity.Orphan

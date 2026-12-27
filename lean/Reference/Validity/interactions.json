@@ -430,7 +430,8 @@
       "core.check.hold",
       "core.syntax.statements",
       "core.check.move",
-      "core.check.assign"
+      "core.check.assign",
+      "erase.phantom"
     ],
     "open": "Discharge generic call admission, source-to-Core binding and the remaining forms of structural Copy. Confirm classifier agreement over all well-founded declarations.",
     "evidence": [
@@ -562,6 +563,25 @@
           "types.class.copy.param"
         ],
         "scope": "Every finite nesting of the one-field generic Copy record over Bool has a derivation. Under sufficient nominal expansion budget the production class query accepts that same type."
+      },
+      {
+        "proof": "LogicalField.repeated",
+        "rules": [
+          "core.ctx.own.cell",
+          "core.check.copy",
+          "types.class.copy.param",
+          "erase.phantom"
+        ],
+        "scope": "Every repeated local copy of the logical type preserves the store and its holds, and the runtime type translator erases that same type."
+      },
+      {
+        "proof": "LogicalField.unbounded",
+        "rules": [
+          "core.ctx.own.cell",
+          "types.class.copy.param",
+          "erase.phantom"
+        ],
+        "scope": "For the same abstract non-Copy argument, a direct parameter field fails Copy while its snapshot and model fields are Copy and erase."
       }
     ]
   }
