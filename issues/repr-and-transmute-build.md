@@ -596,3 +596,19 @@ Planned at the owner's request, after RFC 0111 was accepted.
   existing token and node tags against the stacked base and recomputed
   each of the 13 identities from the CI log. All 13 map back to the
   exact entries in `UNFINISHED`. No time limit or entry changed.
+
+### Comparing code for types without `repr`
+
+- Compared x86-64 release `--emit llvm-ir --lib` output of the stacked
+  base (4fc9be7c) to the layout build through ee3f8753. `cmp` found both
+  modules byte-for-byte identical. No name or metadata was stripped.
+- The LevelDB comparison covers 25 entry points in the ten byte-algorithm
+  modules at 7d81f53c, with 26 definitions and 969 lines of IR. The
+  temporary harness called local functions through public wrappers.
+  It excluded `block_builder` and the newer port's cross-module extern
+  imports, which need other interop changes.
+- The standard library comparison exported 56 test functions from
+  13 files under `std`, reporting each result with `std::test::Termination`.
+  This exercised numbers, slices, arrays, ASCII and test reporting.
+  Both modules had 86 definitions and 24,092 lines. This measures code
+  reachable from those entry points, not every generic instantiation.
