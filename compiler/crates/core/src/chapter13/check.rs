@@ -7829,6 +7829,11 @@ fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
 /// module.
 const OPENED_SEALED: &str = "the struct is sealed: its fields are opened only in its own module";
 
+/// Whether a struct has a field named like a side of a `Merged`.
+fn has_side(d: &super::StructDecl) -> bool {
+    d.fields.iter().any(|f| other_side(&f.0).is_some())
+}
+
 /// `core.check.merged`: `Merged` is one struct of two sides, with no cleanup
 /// of its own, and no other struct has fields of their names.
 fn merged_ok(p: &Program) -> Chk<()> {
@@ -7845,7 +7850,7 @@ fn merged_ok(p: &Program) -> Chk<()> {
             let plain = !d.copy && !d.c_abi && d.drop.is_none() && d.own.is_none();
             sides && plain && d.indices.is_empty() && !std::mem::replace(&mut seen, true)
         } else {
-            d.fields.iter().all(|f| other_side(&f.0).is_none())
+            !has_side(d)
         };
         if !ok {
             let detail = "the sides of a `Merged` are its two fields, and those of no other struct";
@@ -8927,6 +8932,10 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     drop_ok(st, k.program(), k.functions(), dropped_struct(d))?;
     params_ok(&d.name, &d.type_params)?;
     struct_phantom_ok(k, st, d)?;
+    // that there is one `Merged` is asked of the whole program
+    if d.merged || has_side(d) {
+        merged_ok(k.program())?;
+    }
     own_model_ok(k, st, d)
 }
 
@@ -9227,10 +9236,12 @@ impl Session {
             program: p,
             definitions: &definitions,
         };
-        let retyped = Retyped::between(base.revision(), now)?;
+        let mut retyped = Retyped::between(base.revision(), now)?;
         if !retyped.only_after(pinned) {
             return None;
         }
+        let signatures = RowChanges::signatures(&base.program.fns, &p.fns);
+        retyped.follow_drops(&base.program, p, &signatures.positions);
         let known = library?.places();
         let (reached, names) = if retyped.is_empty() {
             Default::default()
@@ -9245,7 +9256,6 @@ impl Session {
             return None;
         }
         let statics = RowChanges::statics(&base.program.statics, &p.statics);
-        let signatures = RowChanges::signatures(&base.program.fns, &p.fns);
         let (last, given) = (&base.program.bodies, &p.bodies);
         let stay = |&i: &usize| {
             let names = last.get(i).zip(given.get(i));
@@ -9300,13 +9310,6 @@ impl Session {
                     checks.entry(b).or_insert(false);
                 }
             }
-        }
-        // What a `drop` asks for says whether its type is `Discard`, which
-        // any body may have used (`values.drop.discard`).
-        let drops = |sig: Option<&FnSig>| sig.is_some_and(|sig| sig.drop_def);
-        let stands = |name: &str| Some(&p.fns[directory.positions(name)?.0].1);
-        if (declared.iter()).any(|&name| drops(base.signature(name)) || drops(stands(name))) {
-            return None;
         }
         // The functions whose signature leads to a type that differs, and
         // the other rows to check again, where they stand now.
@@ -9437,8 +9440,14 @@ impl Session {
             assert_eq!(logic, LogicRows::named(types, terms, &differs));
         }
         let differ = logic.definitions.len();
-        let admission = if replaced != LogicRows::default() || logic != LogicRows::default() {
-            let exchange = (old.admission).exchange(st, types, terms, &replaced, &logic);
+        // Its rows are found by position, so one that only moved counts too.
+        let admission = if replaced != LogicRows::default()
+            || logic != LogicRows::default()
+            || retyped.touches(&[Table::Inductive, Table::Definition])
+        {
+            let same_terms = !retyped.touches(&[Table::Definition]);
+            let exchange =
+                (old.admission).exchange(st, types, (terms, same_terms), &replaced, &logic);
             Some(exchange?)
         } else {
             None
