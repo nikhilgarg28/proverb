@@ -184,6 +184,37 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
         e
     }
 
+    fn coerce_inner<U: ?Discard>(self) -> (b: Box<U, A>)
+        needs(ok: @(coerces<T, U>()), accepts: @(takes<T, U>(Self::value(snap!(self)))))
+        gives(@(same_parts<T, U>(Self::value(snap!(self)), Box::value(snap!(b)))))
+    {
+        let old = Self::value(snap!(self));
+        let Box { ptr, a, at, cell, n, sized, rest, carved, ticket, from } = self;
+        let grant = unseal(cell, old);
+        let (q, w, g) = std::heap::coerce_cell<T, U, a>(ptr, grant, old) # (at, _, ok, accepts);
+        let layout = coerces_layout<T, U>(ok);
+        let width: @(layout_size<T>() === layout_size<U>()) = _;
+        let size = logical::trans(sized, width);
+        let keep: @(rest.size() === layout_size<U>() && rest.count() === 1) = _;
+        let b: Box<U, A> = Box {
+            ptr: q,
+            a,
+            at: _,
+            cell: seal(g, w),
+            n,
+            sized: size,
+            rest,
+            carved: keep,
+            ticket,
+            from,
+        };
+        let holds: @(Box::value(snap!(b)) === w) = Box::value_is(snap!(b), w, _);
+        let kept: @(same_parts<T, U>(old, w)) = _;
+        let shown: @(same_parts<T, U>(old, Box::value(snap!(b)))) =
+            logical::subst(logical::sym(holds), |y: Snap<U>| same_parts<T, U>(old, y), kept);
+        b
+    }
+
     fn new(x: T) -> (r: Result<Self, T>)
         needs(&Heap, alloc: &mut A)
         gives(

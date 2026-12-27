@@ -1103,3 +1103,30 @@ pub fn coerce_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
                 i < len(g2.slots()) ==> slot_same<T, U>(get(g.slots(), i), get(g2.slots(), i))
         ),
     );
+
+pub logic fn slot_takes_init<T: ?Discard, U: ?Discard>(v: Snap<T>, h: @(takes_parts<T, U>(v))) -> @(
+    slot_takes<T, U>(Slot::Init(v))
+);
+
+pub logic fn slot_same_init<T: ?Discard, U: ?Discard>(
+    v: Snap<T>,
+    r: Snap<Slot<U>>,
+    same: @(slot_same<T, U>(Slot::Init(v), r)),
+) -> @(
+    matches!(r, Slot::Init(_))
+        && (forall |y: Snap<U>| r === Slot::Init(y) ==> same_parts<T, U>(v, y))
+);
+
+// A full singleton, through coerce_cells.
+pub fn coerce_cell<T: ?Discard, U: ?Discard, a: Loc>(
+    p: Ptr<T>,
+    c: Grant<T, a, FULL>,
+    v: Snap<T>,
+) -> (q: Ptr<U>, w: Snap<U>, d: Grant<U, a, FULL>)
+    needs(
+        @(p.loc() === a),
+        @(c.slot() === Slot::Init(v)),
+        ok: @(coerces<T, U>()),
+        accepts: @(takes_parts<T, U>(v)),
+    )
+    gives(@(q.loc() === a), @(d.slot() === Slot::Init(w)), @(same_parts<T, U>(v, w)));

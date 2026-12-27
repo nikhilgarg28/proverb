@@ -3,6 +3,7 @@
 
 use foundation::logical::{Nat, get, len, take};
 use foundation::mem::{FULL, Loc, coerces};
+use std::proof::Goal;
 use std::heap::{Grants, coerce_cells, slot_takes, split_at};
 
 fn prefix<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
@@ -27,7 +28,7 @@ fn prefix<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
     let rel: @(forall |i: Nat| i < len(l.slots()) ==> slot_takes<T, U>(get(l.slots(), i))) = prove!(
         _
     )
-        by |g: std::proof::Goal| g.substitute().check();
+        by |g: Goal| g.substitute().check();
     let (q, front) = coerce_cells<T, U, a, k>(p, l) # (_, _, rel);
     (b, m, q, front, r)
 }

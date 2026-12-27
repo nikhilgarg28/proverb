@@ -1395,3 +1395,20 @@ expectation changed in those fixes. Workspace Clippy passed with
 warnings denied. Before the new permission operations, the kernel
 suite passed 1218 programs and diff-run compared 480 programs in 3522
 backend runs with no disagreements (67 skipped, 30 policies refused).
+
+### Box and a full singleton
+
+Box now unseals its full cell, changes it through the one-element
+case of coerce_cells and seals it with the new value. The element
+law identifies that value. The equations from coerces_layout let
+the checked body reuse the same Spent, issuer and receipt. No call
+to the allocator or instruction to copy an element is needed.
+
+The new example reads 41 through the newtype, writes 42, converts
+back and consumes the box. It returned 42 on C, LLVM and Cranelift
+in both modes. The 173 diagnostic marks in the six affected groups
+and the known source gaps for 122 positive examples are unchanged.
+The prefix example now imports Goal directly. The standalone driver
+accepted the qualified annotation but testkit resolved the proof
+parameter differently. Both now check it. The earlier kernel run
+also finished its JSON pass, 1090 of 1090.

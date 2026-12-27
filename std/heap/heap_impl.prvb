@@ -14034,10 +14034,8 @@ logic fn slot_takes<T: ?Discard, U: ?Discard>(s: Snap<Slot<T>>) -> Prop {
 
 logic fn slot_same<T: ?Discard, U: ?Discard>(s: Snap<Slot<T>>, r: Snap<Slot<U>>) -> Prop {
     match s {
-        Slot::Init(x) => match r {
-            Slot::Init(y) => same_parts<T, U>(x, y),
-            Slot::Uninit => false,
-        },
+        Slot::Init(x) => matches!(r, Slot::Init(_))
+            && (forall |y: Snap<U>| r === Slot::Init(y) ==> same_parts<T, U>(x, y)),
         Slot::Uninit => matches!(r, Slot::Uninit),
     }
 }
@@ -14083,3 +14081,111 @@ fn change_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(g: Grants<T, a, n, FUL
                 i < len(g2.slots()) ==> slot_same<T, U>(get(g.slots(), i), get(g2.slots(), i))
         ),
     );
+
+// Introduction and elimination for a full cell. A container can use
+// these without opening the definition of a slot conversion.
+logic fn slot_takes_init<T: ?Discard, U: ?Discard>(v: Snap<T>, h: @(takes_parts<T, U>(v))) -> @(
+    slot_takes<T, U>(Slot::Init(v))
+) {
+    let step: @(slot_takes<T, U>(Slot::Init(v)) === unfold!(slot_takes<T, U>(Slot::Init(v)))) = _;
+    let now: @(unfold!(slot_takes<T, U>(Slot::Init(v)))) = _;
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn slot_same_init<T: ?Discard, U: ?Discard>(
+    v: Snap<T>,
+    r: Snap<Slot<U>>,
+    same: @(slot_same<T, U>(Slot::Init(v), r)),
+) -> @(
+    matches!(r, Slot::Init(_))
+        && (forall |y: Snap<U>| r === Slot::Init(y) ==> same_parts<T, U>(v, y))
+) {
+    let known: @(unfold!(slot_same<T, U>(Slot::Init(v), r))) = same;
+    _
+}
+
+// The singleton case of coerce_cells, for owners of one full cell.
+logic fn singleton_slot<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    s: Snap<Slot<T>>,
+    i: Nat,
+    one: @(xs === List::Cons(s, List::Nil)),
+    b: @(i < len(xs)),
+) -> @(get(xs, i) === s) {
+    let n = logical::len_one(s);
+    let z: @(i === 0) = _;
+    let start = logical::skip_start(xs);
+    logical::get_from_suffix(xs, i, s, List::Nil, b, _)
+}
+
+logic fn singleton_ready<T: ?Discard, U: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    v: Snap<T>,
+    one: @(xs === List::Cons(Slot::Init(v), List::Nil)),
+    accepts: @(slot_takes<T, U>(Slot::Init(v))),
+) -> @(forall |i: Nat| i < len(xs) ==> slot_takes<T, U>(get(xs, i))) {
+    |i: Nat| |b: @(i < len(xs))| {
+        let found = singleton_slot<T>(xs, Slot::Init(v), i, one, b);
+        let ok = accepts;
+        logical::subst(logical::sym(found), |t: Snap<Slot<T>>| slot_takes<T, U>(t), ok)
+    }
+}
+
+logic fn single_after<T: ?Discard, U: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    ys: List<Snap<Slot<U>>>,
+    v: Snap<T>,
+    r: Snap<Slot<U>>,
+    one: @(xs === List::Cons(Slot::Init(v), List::Nil)),
+    two: @(List::Cons(r, List::Nil) === ys),
+    size: @(len(ys) === len(xs)),
+    each: @(forall |i: Nat| i < len(ys) ==> slot_same<T, U>(get(xs, i), get(ys, i))),
+) -> @(slot_same<T, U>(Slot::Init(v), r)) {
+    let n = logical::len_one(r);
+    let b: @(0 < len(ys)) = _;
+    let known = each(0)(b);
+    let before = singleton_slot<T>(xs, Slot::Init(v), 0, one, _);
+    let after = singleton_slot<U>(ys, r, 0, logical::sym(two), b);
+    let middle = logical::subst(after, |y: Snap<Slot<U>>| slot_same<T, U>(get(xs, 0), y), known);
+    logical::subst(before, |x: Snap<Slot<T>>| slot_same<T, U>(x, r), middle)
+}
+
+fn coerce_cell<T: ?Discard, U: ?Discard, a: Loc>(p: Ptr<T>, c: Grant<T, a, FULL>, v: Snap<T>) -> (
+    q: Ptr<U>,
+    w: Snap<U>,
+    d: Grant<U, a, FULL>,
+)
+    needs(
+        @(p.loc() === a),
+        @(c.slot() === Slot::Init(v)),
+        ok: @(coerces<T, U>()),
+        accepts: @(takes_parts<T, U>(v)),
+    )
+    gives(@(q.loc() === a), @(d.slot() === Slot::Init(w)), @(same_parts<T, U>(v, w)))
+{
+    let old = Grant::slot(snap!(c));
+    let at: @(old === Slot::Init(v)) = _;
+    let xs = range(c);
+    let before = Grants::slots(snap!(xs));
+    let split: @(before === List::Cons(old, List::Nil)) = _;
+    let one: @(before === List::Cons(Slot::Init(v), List::Nil)) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    let accepted = singleton_ready<T, U>(before, v, one, slot_takes_init<T, U>(v, accepts));
+    let (q, ys) = coerce_cells<T, U, a, 1>(p, xs) # (ok, _, accepted);
+    let after = Grants::slots(snap!(ys));
+    let d = single(ys);
+    let two: @(List::Cons(d.slot(), List::Nil) === after) = _;
+    let size: @(len(after) === len(before)) = _;
+    let eq: @(
+        forall |i: Nat| i < len(after) ==> slot_same<T, U>(get(before, i), get(after, i))
+    ) = _;
+    let same = single_after<T, U>(before, after, v, Grant::slot(snap!(d)), one, two, size, eq);
+    let r = Grant::slot(snap!(d));
+    let result = slot_same_init<T, U>(v, r, same);
+    let full: @(matches!(r, Slot::Init(_))) = _;
+    let match_value: @(forall |y: Snap<U>| r === Slot::Init(y) ==> same_parts<T, U>(v, y)) = _;
+    let w = contents<U>(r, full);
+    let wrote = init_contents<U>(r, full);
+    let related = match_value(w)(wrote);
+    (q, w, d)
+}
