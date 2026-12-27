@@ -1,6 +1,6 @@
 # RFC 0176: Keep the length of a mutable slice through release
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/slice-release-length.md
 - **Supersedes:** none
 
