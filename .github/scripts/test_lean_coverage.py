@@ -25,6 +25,45 @@ class Coverage(unittest.TestCase):
         file.write_text(text)
         return path
 
+    def test_core_label_sites_ignore_comments_and_strings(self):
+        source = r'''def err (rule detail : String) : CoreError := { rule, detail }
+-- err "line.comment"
+/- bad "outer.comment" /- err "nested.comment" -/ -/
+def example := "quoted err \"example.literal\""
+throw (err /- explanation -/
+    "core.check.prim" s!"detail")
+throw { rule := "test.other", detail := "x" }
+bad "core.check.impl.founded" "detail"
+bad "this is an ordinary message"
+throw (CoreSpec.err rule "detail")
+'''
+        self.assertEqual(list(audit.core_labels(source)), [
+            (6, 'core.check.prim'), (7, 'test.other'), (8, 'core.check.impl.founded'),
+            (10, audit.COMPUTED)])
+
+    def test_new_unmapped_error_or_computed_argument_breaks_the_audit(self):
+        file = self.put(audit.CORE + 'Example.lean', 'err "a.rule" "detail"')
+        index = {'a.rule': {'spec': 'spec/a.md'}}
+        labels = audit.core_diagnostics(index, {file: ''})
+        self.assertEqual(labels['a.rule'], {'exactSpec': 'spec/a.md', 'sites': [file + ':1']})
+        for mutant in ('err "a.rul" "detail"', 'err label "detail"',
+                       'throw { rule := "a.rule.variant" }', 'bad "a.unknown" "detail"'):
+            self.put(file, mutant)
+            with self.assertRaisesRegex(ValueError, 'without exact spec IDs'):
+                audit.core_diagnostics(index, {file: ''})
+
+    def test_unmatched_sites_remain_visible_and_cannot_grow(self):
+        original = 'err "old.code" "detail"'
+        file = self.put(audit.CORE + 'Check.lean', '-- shifted\n' + original)
+        labels = audit.core_diagnostics({}, {file: original})
+        self.assertEqual(labels['old.code'], {'exactSpec': None, 'sites': [file + ':2']})
+        self.put(file, original + '\n' + original)
+        with self.assertRaisesRegex(ValueError, 'old.code'):
+            audit.core_diagnostics({}, {file: original})
+        self.put(file, 'err "different.code" "detail"')
+        with self.assertRaisesRegex(ValueError, 'different.code'):
+            audit.core_diagnostics({}, {file: original})
+
     def test_new_rule_must_be_accounted_for_even_on_design_only_prs(self):
         rule = self.put('spec/a.md', 'r[a.b]\nAccept A.\n```\nr[not.a.rule]\n```\n')
         delta = {rule: ''}

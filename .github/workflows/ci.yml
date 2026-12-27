@@ -281,6 +281,7 @@ jobs:
             --provenance compiler/target/lean-compare/provenance.json \
             --surrounding compiler/target/lean-compare/surrounding-coverage.json \
             --out compiler/target/lean-compare/rules-coverage.json \
+            --diagnostics compiler/target/lean-compare/diagnostics-coverage.json \
             --declarations compiler/target/lean-compare/declarations-coverage.json
       - name: Keep the rule index and stage observations
         if: always() && steps.validation.outcome == 'success'

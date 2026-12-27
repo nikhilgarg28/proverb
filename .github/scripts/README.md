@@ -141,3 +141,34 @@ The scope job checks the proposed tree even on design-only changes.
   Inspect the per-case artifact, reduce limits as gaps close and explain any
   new exception in review. Parser cases left to the lexer include invalid
   generated input. Clean ASCII inputs must always reach the parser.
+
+### Core rejection labels
+
+CI emits `diagnostics-coverage.json` (locally use `--diagnostics FILE`).
+This reverse lookup includes the file and line of each literal label
+passed to `err`, set in a `rule :=` field, or supplied to the local
+`bad` wrapper in `lean/Proverb/CoreSpec`. Computed arguments appear
+separately. The source lint handles nested comments and ordinary quoted
+strings. It is not a Lean parser. New wrappers, macros and generated
+expressions can escape it. An exact ID gives a reviewer a starting point.
+The scan cannot tell whether the rejection is reachable or justified.
+It gives no credit in the rule coverage counts.
+
+With `--base`, adding an unmatched label or computed argument in an
+edited file fails the audit. Existing unmatched counts are compared
+per file and label. Moving a site within the same file keeps the count.
+A design edit that retires a rule exposes the mismatch without requiring
+a simultaneous Lean change.
+
+| Label without an exact rule ID | Where to review the behavior |
+| --- | --- |
+| `core.check.bind` | [Provisional bind decision](../../design/decisions/core-bind-names-place-value.md). An agent decision still needs owner review. |
+| `core.check.clear` | [Consistency audit](../../issues/consistency-audit.md), CORE-7. Chapter 13 lacks this statement and its rule. |
+| `core.check.const` | [Constants](../../spec/138-proposed-constants.md) and the [implementation issue](../../issues/constants.md). The current parameter path assumes `usize`. The distinct `core.check.const.item` concerns declared constants. |
+| `core.check.place-tuple` | [Place tuples](../../spec/03-values-and-places.md) and [the proof component rules](../../spec/136-proposed-places-with-proofs.md). The latter cover only part of this label. |
+| `fn.erase.signature`, `fn.erase.body` | Compare with [fn.erase](../../spec/80-proposed-permissions-as-structs.md). Review the checks individually, including the current restrictions on trait values, indirect calls and accessors. |
+
+The one computed argument in the initial inventory is the label forwarded
+by the local `bad` function in the implementation-foundedness checker.
+The literal arguments to that wrapper are listed separately. No proposed
+mapping above changes an emitted code or establishes the meaning of a rule.

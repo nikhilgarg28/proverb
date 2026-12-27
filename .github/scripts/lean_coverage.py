@@ -339,6 +339,59 @@ def inventory(changed):
     return index, audit
 
 
+# Trace direct Core error labels and the local "bad" helper. An exact
+# spelling is a review lead. It does not establish a semantic link.
+CORE = 'lean/Proverb/CoreSpec/'
+TOKEN = re.compile(r'--[^\n]*|/-|"(?:[^"\\]|\\.)*"|[\w.\']+|:=|\S', re.S)
+BLOCK = re.compile(r'/-|-/')
+COMPUTED = '<computed>'
+
+
+def core_labels(text):
+    previous, last, pos, number = '', '', 0, 1
+    while token := TOKEN.search(text, pos):
+        number += text.count('\n', pos, token.start())
+        word = token[0]
+        if word == '/-':
+            depth = 1
+            for marker in BLOCK.finditer(text, token.end()):
+                depth += 1 if marker[0] == '/-' else -1
+                if not depth:
+                    break
+            if depth:
+                break  # Incomplete source is diagnosed by Lean.
+            pos = marker.end()
+            number += text.count('\n', token.start(), pos)
+            continue
+        pos = token.end()
+        if word.startswith('--'):
+            continue
+        direct = (last in ('err', 'CoreSpec.err', 'Proverb.CoreSpec.err') and previous != 'def')
+        if direct or (previous, last) == ('rule', ':='):
+            yield number, word[1:-1] if word.startswith('"') else COMPUTED
+        elif last == 'bad' and re.fullmatch(r'"[a-z][\w.-]*\.[\w.-]+"', word):
+            yield number, word[1:-1]
+        previous, last = last, word
+        number += word.count('\n')
+
+
+def core_diagnostics(index, changed):
+    sites = {}
+    for file in sorted((ROOT / CORE).rglob('*.lean')):
+        path = str(file.relative_to(ROOT))
+        labels = list(core_labels(file.read_text()))
+        if path in changed:
+            # A design change can retire a rule before the build catches up.
+            # Limit growth of unmatched sites within the edited Lean file.
+            before = Counter(k for _, k in core_labels(changed[path]) if k not in index)
+            extra = Counter(k for _, k in labels if k not in index) - before
+            require(not extra, f'{path}: new Core labels without exact spec IDs: {dict(extra)}')
+        for line, label in labels:
+            entry = sites.setdefault(label, {'exactSpec': index.get(label, {}).get('spec'), 'sites': []})
+            entry['sites'].append(f'{path}:{line}')
+    return sites
+
+
 def stage_check(stage, data, gaps):
     cases = data['cases']
     require(cases and data['uses'] and not data['disagreements'], f'{stage}: empty or failed comparison')
@@ -397,9 +450,15 @@ def main():
     parser.add_argument('--out', type=Path)
     parser.add_argument('--declarations', type=Path)
     parser.add_argument('--surrounding', type=Path)
+    parser.add_argument('--diagnostics', type=Path)
     parser.add_argument('--provenance', type=Path, help='output of cargo xtask rfcs --rules-json')
     args = parser.parse_args()
-    index, audit = inventory(changes(args.base))
+    changed = changes(args.base)
+    index, audit = inventory(changed)
+    labels = core_diagnostics(index, changed)
+    dynamic = len(labels.get(COMPUTED, {}).get('sites', []))
+    literals = {k: v for k, v in labels.items() if k != COMPUTED}
+    unknown = sorted(k for k, v in literals.items() if not v['exactSpec'])
     sections = surrounding(index)
     defs = [d for rows in audit.values() for d in rows if d['kind'] == 'def']
     cited = sum('rules' in d for d in defs)
@@ -426,7 +485,12 @@ def main():
              f'These sets overlap. {unlinked} lack an explicit link in this inventory.',
              f"Of {len(defs)} recognized Lean definitions, {cited} cite rules, "
              f"{plumbing} explain bookkeeping and {len(defs) - cited - plumbing} are untagged.",
+             f"Core error label scan: {sum(len(v['sites']) for v in literals.values())} literal sites, "
+             f"{len(literals)} labels, {len(unknown)} without exact rule IDs. "
+             f"Unmatched sites: {sum(len(labels[k]['sites']) for k in unknown)}. Computed arguments: {dynamic}.",
              'Links record partial evidence, never proof of the entire rule.', '']
+    if unknown:
+        lines.append(f"Review Core labels without exact IDs: {', '.join(unknown)}.")
     if stale:
         lines.append(f"Refresh English anchors for {', '.join(stale)}.")
     if args.provenance:
@@ -435,6 +499,8 @@ def main():
         lines += dashboard(index)
     if args.surrounding:
         args.surrounding.write_text(json.dumps(sections, indent=2) + '\n')
+    if args.diagnostics:
+        args.diagnostics.write_text(json.dumps(labels, indent=2, sort_keys=True) + '\n')
     if args.declarations:
         args.declarations.write_text(json.dumps(audit, indent=2) + '\n')
     if args.out:
