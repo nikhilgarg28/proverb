@@ -1,6 +1,6 @@
 # RFC 0175: The memory of a waiting fiber
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/memory-of-a-waiting-fiber.md
 - **Supersedes:** none
 
@@ -56,21 +56,24 @@ piece serve_3(f, result)      { ...                                             
 A call is a jump to the callee, after the address of the next piece is written to memory. A return is a jump to that address. A wait stores one
 address, the one to go on at, and jumps to the scheduler. Waking up jumps to it.
 
-A function is cut if it can be set aside, which its type says: it takes `Suspend` or something that holds one, such as a closure that captured `&mut Suspend`. One that takes only
-`&mut Locked<A>` isn't cut, since a wait under a lock stops the thread in any case (`suspend.where`). A function pointer has the same information in its type.
-All other functions are compiled as they are now.
+A function is cut if it can be set aside, which its type says: the type of a parameter, or of an entry of its `needs`, reaches `Suspend`. "Reaches" is the relation that decides `Send` (`types.class.send`), so it
+goes through fields, a closure's captures and what a `Box` holds. A function that takes only `&mut Locked<A>` isn't cut, since a wait under a lock stops the thread in any case (`suspend.where`). A
+function pointer has the same information in its type. All other functions are compiled as they are now. A thread and a fiber run the same code. There is no second version for threads.
 
-**Generic functions.** `fn twice<F: FnMut()>(f: &mut F)` may wait for some `F` and not for others. A release build makes one version for each `F` anyway. A development build compiles
-the body once for all `F`. With this RFC it compiles it once more if some caller's `F` holds a `Suspend`. So there are at most as many versions as there are different
-answers for its type parameters, and a program without waits compiles nothing twice.
+**Generic functions.** `fn twice<F: FnMut()>(f: &mut F)` may wait for some closures and not for others. A release build makes one version for each `F` anyway. A development build compiles
+the body once for all `F` and passes it a table of `F`'s functions. With this RFC there are up to two such bodies:
 
-**Trait values.** What an `Any` hides is `Send` unless its bound says `?Send`, and `Suspend` isn't `Send`. So only for a type hidden with `?Send` is the answer unknown. It counts as holding
-one: the functions in such a value's tables get an entry that can be called as if they waited.
+- One for type arguments that don't reach `Suspend`. This is today's.
+- One for all others, made only if a caller needs it. In it every abstract type that may stand for one that reaches `Suspend` is treated as if it did, and its functions are called as waiting ones. Those
+  that don't wait get a small adapter in the table.
 
-**A function that isn't cut but calls one that is**, for example with a trait value of its own making, runs the small loop that C uses (below).
+So it doesn't matter how many type parameters there are or which of them wait, and a program without waits compiles nothing twice. Only type parameters with `?Send`, closures and associated types can reach a `Suspend`,
+since it isn't `Send` itself.
 
-There is one version of each function. A plain thread has a block of its own, on which its waiting functions keep their frames, and there the
-lowest wait stops the thread instead of jumping to a scheduler.
+**Trait values.** An `Any` whose bound says `?Send` hides whether its type reaches `Suspend`. Code that opens one treats it as in the second body. A method with type parameters of its own has two entries in every
+table, one for each body.
+
+**A function that isn't cut but calls one that is**, for example with an `Any` of its own making, runs the small loop that C uses (below). No `Suspend` can be in reach there, so nothing below that loop waits.
 
 ### On each backend
 
@@ -99,9 +102,10 @@ The first block has a fixed small size. Nothing more is taken before it is neede
 
 Without step 3, a loop whose calls cross the end of a block would take and free one each time. Go left its segmented stacks for that reason.
 
-A plain thread has a block of its own and follows the same steps, but keeps its empty block when it waits.
+A plain thread has a block of its own and follows the same steps, but keeps its empty block when it waits. There the lowest wait stops the thread instead of jumping to a scheduler.
 
-The test may be left out only for a function that calls through no pointer and in no circle, where the compiler has added up the largest frames below it and a caller has tested for the sum.
+The test may be left out only for a function that calls through no pointer and in no circle, where the compiler has added up the largest frames below it and the caller has tested for the sum. For callers that haven't,
+such as those through a pointer or a table, the function has a second entry that tests.
 
 Two variables may share bytes if they are never needed at once. A mistake here would quietly corrupt a value, so the compiler doesn't trust its own layout. Each one is
 checked by a small checker, whose rules are proved in Lean to be enough (`sound` in the model of PR 111). A rule that only looks at calls would be
@@ -120,12 +124,13 @@ It also looks at calls that can't wait, for what they may write through a refere
 load key       store tag       wipe(&mut key)       wait       load tag
 ```
 
-`key` isn't read after `tag` is written, and still `tag` can't have its bytes. And it treats the address of the caller's next piece as a variable that every return reads.
+`key` isn't read after `tag` is written, and still `tag` can't have its bytes. Two variables that are lent to the same call can't share bytes either, even if nobody reads them afterwards: in `let _ = transform(big)` the function would write its
+result over its argument while it still reads it. And the address of the caller's next piece is a variable that every return reads.
 
 ### C in between
 
 C's frames can't be left. So where C calls a Proverb function that may wait, an ordinary entry around it runs a loop until the function has returned, and the thread waits meanwhile, as RFC 0150 says. The entry
-puts the function's first frame in a block of its own. The thread keeps that block for the next such entry, and frees it when it ends. So the entry needn't know how far a block
+puts the function's first frame in a block that is empty: the one that the thread has kept, or a new one, which it then keeps. So the entry needn't know how far a block
 below C's frames is in use, and works on a thread that C made.
 
 A call from Proverb to a function of C, also through a pointer to one, is always an ordinary call. If the imported function lists `&mut Suspend`, the piece calls std's code for helper threads (`suspend.foreign`), and that waits as
@@ -167,8 +172,8 @@ of a 4-core virtual machine.
 |---|---|
 | `fiber.memory` | `litmus-packages/fibers/deep-calls-that-wait.accept.json` |
 | `fiber.cut` | `litmus-packages/fibers/value-kept-across-a-wait.accept.json` |
-| `fiber.cut.which` | `litmus-packages/fibers/wait-behind-a-function-pointer.accept.json`, `litmus-packages/fibers/generic-that-waits-for-one-type.accept.json` |
-| `fiber.cut.entry` | `litmus-packages/fibers/exported-function-that-waits.accept.json` |
+| `fiber.cut.which` | `litmus-packages/fibers/wait-behind-a-function-pointer.accept.json`, `litmus-packages/fibers/generic-that-waits-for-one-type.accept.json`, `litmus-packages/fibers/two-closures-of-which-one-waits.accept.json`, `litmus-packages/fibers/closure-that-waits-behind-a-trait-value.accept.json` |
+| `fiber.cut.entry` | `litmus-packages/fibers/exported-function-that-waits.accept.json`, `litmus-packages/fibers/hidden-type-that-does-not-wait.accept.json` |
 | `fiber.frame` | `litmus-packages/fibers/value-kept-across-a-wait.accept.json`, `litmus-packages/fibers/large-argument-and-result.accept.json` |
 | `fiber.frame.grow` | `litmus-packages/fibers/wait-in-a-recursion.accept.json`, `litmus-packages/fibers/loop-of-deep-calls.accept.json` |
 | `fiber.frame.write` | `litmus-packages/fibers/two-values-across-two-waits.accept.json` |
@@ -204,13 +209,13 @@ the tests of the Lean model.
 The older draft had to trust that a backend keeps nothing in a register or on the stack across a call. That falls away, since a piece is a
 function of its own and gets nothing but its arguments.
 
-`design/TRUST.md` changes in the row `trusted.fibers`. "The switch between fibers" becomes "the cutting of functions that may wait, the jump into and out of a waiting fiber", and the claim gets: the pieces do what the checked function says; a callee and
+`design/TRUST.md` changes in the row `trusted.fibers`. "The switch between fibers" becomes "the cutting of functions that may wait, the jump into and out of a waiting fiber", and the claim gets: the pieces do what the checked function says; caller and callee agree on whether a function is cut; a callee and
 the piece that gives a block back hand on the address of the caller's frame; and nothing writes in a frame but what the rules allow. A violation would show in runs on every
 backend against the interpreter, with garbage written at each wait to all bytes that the rules call free.
 
 The Lean model (`FiberFrame.lean`) has one function, before it is cut. A call that may wait destroys every register and every byte that the rules leave to the callee. One that can't wait destroys
-what is lent. `sound` says that a function whose frame passes the check does nothing that it couldn't do with separate memory for each variable. The model has one long
-block. So that blocks are taken and freed correctly is not proved.
+what is lent. `sound` says that a function whose frame passes the check does nothing that it couldn't do with separate memory for each variable. A call is one step there. That variables lent to the same call are apart from each other and from
+the callee's frame, while the callee runs, is stated beside it (`lent_apart`, `lent_below`). Not in the model: taking and freeing blocks, and the choice of which functions are cut.
 
 ## Alternatives
 
