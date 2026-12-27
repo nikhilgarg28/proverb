@@ -96,6 +96,11 @@ fn borrows_do_not_leave_the_block_that_lends_them() {
 }
 
 #[test]
+fn cloning_preserves_neither_storage_identity_nor_a_right_to_escape() {
+    each_is_refused("cow.prvb");
+}
+
+#[test]
 fn a_memory_cell_keeps_the_exact_type_of_its_value() {
     each_is_refused("records.prvb");
 }

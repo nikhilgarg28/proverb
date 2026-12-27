@@ -1261,18 +1261,17 @@ impl BorrowOrd<{T}> for {T} {
     }
 }
 
+impl std::clone::Clone for {T} {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for {T} {
     type Owned = {T};
 
     fn to_owned(&self) -> (r: {T}) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut {T})
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }

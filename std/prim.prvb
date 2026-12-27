@@ -1380,19 +1380,18 @@ impl BorrowOrd<i128> for i128 {
     }
 }
 
+impl std::clone::Clone for i128 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for i128 {
     type Owned = i128;
 
     fn to_owned(&self) -> (r: i128) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut i128)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -2637,19 +2636,18 @@ impl BorrowOrd<i16> for i16 {
     }
 }
 
+impl std::clone::Clone for i16 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for i16 {
     type Owned = i16;
 
     fn to_owned(&self) -> (r: i16) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut i16)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -3925,19 +3923,18 @@ impl BorrowOrd<i32> for i32 {
     }
 }
 
+impl std::clone::Clone for i32 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for i32 {
     type Owned = i32;
 
     fn to_owned(&self) -> (r: i32) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut i32)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -5241,19 +5238,18 @@ impl BorrowOrd<i64> for i64 {
     }
 }
 
+impl std::clone::Clone for i64 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for i64 {
     type Owned = i64;
 
     fn to_owned(&self) -> (r: i64) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut i64)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -6476,19 +6472,18 @@ impl BorrowOrd<i8> for i8 {
     }
 }
 
+impl std::clone::Clone for i8 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for i8 {
     type Owned = i8;
 
     fn to_owned(&self) -> (r: i8) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut i8)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -7798,19 +7793,18 @@ impl BorrowOrd<isize> for isize {
     }
 }
 
+impl std::clone::Clone for isize {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for isize {
     type Owned = isize;
 
     fn to_owned(&self) -> (r: isize) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut isize)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -9049,19 +9043,18 @@ impl BorrowOrd<u128> for u128 {
     }
 }
 
+impl std::clone::Clone for u128 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for u128 {
     type Owned = u128;
 
     fn to_owned(&self) -> (r: u128) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut u128)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -10177,19 +10170,18 @@ impl BorrowOrd<u16> for u16 {
     }
 }
 
+impl std::clone::Clone for u16 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for u16 {
     type Owned = u16;
 
     fn to_owned(&self) -> (r: u16) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut u16)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -11307,19 +11299,18 @@ impl BorrowOrd<u32> for u32 {
     }
 }
 
+impl std::clone::Clone for u32 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for u32 {
     type Owned = u32;
 
     fn to_owned(&self) -> (r: u32) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut u32)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -12504,19 +12495,18 @@ impl BorrowOrd<u64> for u64 {
     }
 }
 
+impl std::clone::Clone for u64 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for u64 {
     type Owned = u64;
 
     fn to_owned(&self) -> (r: u64) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut u64)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -13613,19 +13603,18 @@ impl BorrowOrd<u8> for u8 {
     }
 }
 
+impl std::clone::Clone for u8 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for u8 {
     type Owned = u8;
 
     fn to_owned(&self) -> (r: u8) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut u8)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -14758,19 +14747,18 @@ impl BorrowOrd<usize> for usize {
     }
 }
 
+impl std::clone::Clone for usize {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for usize {
     type Owned = usize;
 
     fn to_owned(&self) -> (r: usize) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut usize)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 

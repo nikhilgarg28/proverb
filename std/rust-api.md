@@ -145,10 +145,51 @@ implementations are unavailable.
 `ToOwned::to_owned` and `clone_into` both guarantee the original model when
 the owned result is borrowed again.
 
+### Copy on write
+
 Within a lending scope, `borrowed(r)` infers `Cow<Ref<k, T>, T::Owned>`.
-`as_ref` reads either arm. `to_mut` converts a borrowed arm once, then
-reuses the owned value. `into_owned` consumes the wrapper. These operations
-require the live handle's `Alive<k>` permission even in the owned arm.
+`From<Ref<k, T>>` constructs the borrowed arm when the destination type
+specifies its owned representation. The inherent `as_ref` and the
+`Deref` implementation expose the same model, either the one captured
+by the handle or the owned value's `Borrow<T>` view. Both require
+`Alive<k>`. The `Deref` trait carries this permission as `Needs`.
+
+`to_mut` converts a borrowed arm once, then reuses the owned value.
+`into_owned` consumes the wrapper. Both require the live handle's
+permission even in the owned arm. `ToOwned::clone_into` defaults to
+replacing the destination with `to_owned()`. Implementations can reuse
+storage if they prove the same round trip.
+
+`Clone` preserves the entire model of the enum, including the arm.
+Cloning a shared handle copies the handle without reading the referent.
+Cloning an owned value requires its own `Clone` implementation. Rebuilding
+it from the borrowed view could lose information, as the revision field
+in the [client](../compiler/crates/testkit/tests/source-runs/cow.prvb)
+illustrates. All integer types, bool and char support cloning.
+
+`Borrow`, `AsRef`, `PartialEq`, `Ord` and `Hash` have no slot for the
+permission to read a handle. Code in a live scope can use the view from
+`as_ref()` for comparison, ordering and hashing. A `Cow` cannot itself
+satisfy those generic bounds by reading through the handle.
+
+### Where conditional laws help
+
+A [conditional trait](../spec/173-proposed-whenever-traits.md) adds an
+obligation to each implementation of its anchor when the guard holds.
+Callers still name the conditional trait explicitly. It helps when two
+independently defined operations must agree. A fact already derivable
+from either operation's signature needs no extra trait.
+
+| Contract | Recommendation |
+|---|---|
+| `PartialEq`, `Eq` | Keep both. The first decides model equivalence. The second supplies reflexivity, which IEEE NaN lacks. A guard on `ModelOf<Self>` is outside the current guard language. |
+| `Clone` with `Eq` | Use `r === self` and reflexivity to prove `r == self`. The client above checks that derivation generically. A snapshot identity guarantee would also constrain storage. |
+| `PartialOrd` with `Ord` | Highest priority gap. Give `partial_cmp` a model relation and tie its four outcomes to that relation first. When both orders exist, require agreement with `cmp`, including that the result is never `None`. A conditional law can connect the relations if they remain independent. If both use the same relation, prove agreement directly. |
+| `Hash` with `Eq` | Keep `same_trace` on `Hash` while `Hash: Eq`. A conditional law would only add value if hashing were independently available without `Eq`. |
+| `BorrowEq`, `BorrowHash`, `BorrowOrd` | Keep the distinct guards. An equality lookup should require neither hashing nor ordering. Consider extending preservation and reflection to `PartialEq` pairs if partial comparisons become a use case. That would impose new proofs on existing implementations. |
+| `BorrowMut`, `ToOwned` | Keep the final-view and round-trip laws in their signatures. Both apply unconditionally. |
+| `AsRef` and `Borrow` | A cheap projection need not identify a key. A guard such as `Self: Borrow<Q>` is also outside the current guard language. |
+| `From` and `Into` | The free `into` and `try_into` functions already derive the reverse operation. A conditional trait cannot swap the anchor's receiver and type argument or generate a reverse implementation. |
 
 ## Conversions and hashing
 

@@ -15,6 +15,9 @@ use std::logical::{
 use std::slice::splice_whole;
 use std::lifetime::{Ref, Alive, Lifetime};
 use std::cmp::Ord;
+use std::clone::Clone;
+use std::ops::Deref;
+use std::convert::From;
 use std::hash::Hash;
 
 // A shared borrow exposes exactly the view of the source model.
@@ -81,7 +84,10 @@ pub trait ToOwned: Model {
         gives(@(<Self::Owned as Borrow<Self>>::view(r) === self));
 
     fn clone_into(&self, target: &mut Self::Owned)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self));
+        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
+    {
+        target = self.to_owned();
+    }
 }
 
 // A slice already has the requested view. An array projects the
@@ -222,19 +228,18 @@ impl BorrowHash<bool> for bool {
     }
 }
 
+impl Clone for bool {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for bool {
     type Owned = bool;
 
     fn to_owned(&self) -> (r: bool) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut bool)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -298,19 +303,18 @@ impl BorrowOrd<char> for char {
     }
 }
 
+impl Clone for char {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
 impl ToOwned for char {
     type Owned = char;
 
     fn to_owned(&self) -> (r: char) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
         let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
         self
-    }
-
-    fn clone_into(&self, target: &mut char)
-        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
-    {
-        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
-        target = self;
     }
 }
 
@@ -319,6 +323,58 @@ impl ToOwned for char {
 pub enum Cow<R, O> {
     Borrowed(R),
     Owned(O),
+}
+
+// Copy the handle without reading the referent. Cloning an owned value
+// preserves its model, including information its borrowed view may omit.
+impl<k: Lifetime, T: ?Discard> Clone for Ref<k, T> {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl<R: Clone, O: Clone> Clone for Cow<R, O> {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        match &self {
+            Cow::Borrowed(x) => Cow::Borrowed(x.clone()),
+            Cow::Owned(o) => Cow::Owned(o.clone()),
+        }
+    }
+}
+
+impl<k: Lifetime, T: Model, O: Borrow<T>> Deref for Cow<Ref<k, T>, O> {
+    type Target = T;
+
+    type Needs = Alive<k>;
+
+    logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop {
+        T::model(v) === match p {
+            Cow::Borrowed(x) => <Ref<k, T> as Model>::model(x),
+            Cow::Owned(o) => <O as Borrow<T>>::view(O::model(o)),
+        }
+    }
+
+    fn deref(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
+    {
+        match &self {
+            Cow::Borrowed(x) => x.deref(),
+            Cow::Owned(o) => o.borrow(),
+        }
+    }
+}
+
+impl<k: Lifetime, T: Model, O: Borrow<T>> From<Ref<k, T>> for Cow<Ref<k, T>, O> {
+    logic fn converts(x: ModelOf<Ref<k, T>>, y: ModelOf<Self>) -> Prop {
+        y === Cow::Borrowed(x)
+    }
+
+    fn from(value: Ref<k, T>) -> (r: Self)
+        gives(@(unfold!(<Self as From<Ref<k, T>>>::converts(value, r))))
+    {
+        Cow::Borrowed(value)
+    }
 }
 
 impl<R, O> Cow<R, O> {

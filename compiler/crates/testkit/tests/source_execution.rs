@@ -1716,4 +1716,5 @@ fn returned_tuple_loans_refer_to_the_callers_storage() {
 #[test]
 fn lawful_borrow_and_copy_on_write_agree_across_backends() {
     assert_source_returns_42(include_str!("source-runs/borrow.prvb"));
+    assert_source_returns_42(include_str!("source-runs/cow.prvb"));
 }

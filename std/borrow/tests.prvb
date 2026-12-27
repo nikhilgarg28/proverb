@@ -1,5 +1,8 @@
 use std::test::{expect, TestResult};
-use std::borrow::{Borrow, BorrowMut, ToOwned, borrowed};
+use std::borrow::{Borrow, BorrowMut, Cow, ToOwned, borrowed};
+use std::convert::From;
+use std::clone::Clone;
+use std::ops::Deref;
 
 #[test]
 fn copy_on_write() -> TestResult {
@@ -42,7 +45,7 @@ fn borrowed_into_owned() -> TestResult {
 }
 
 // Neither the payload nor its tuple implements Eq.
-struct Payload {
+pub struct Payload {
     value: u32,
 }
 
@@ -91,4 +94,70 @@ fn mutable_array_views() -> TestResult {
     let len = reverse_view(&mut a);
     let zero = reverse_view(&mut empty);
     expect(len == 2 && zero == 0 && a[0] == 42 && a[1] == 7)
+}
+
+fn duplicate<T: Clone>(x: &T) -> (r: T) gives(@(r === x)) {
+    x.clone()
+}
+
+#[test]
+fn clone_both_arms() -> TestResult {
+    let original = 7u32;
+    let ok = using original.lend() as r {
+        let mut first = borrowed(r);
+        let other = duplicate(&first);
+        {
+            let slot = &mut first.to_mut();
+            slot = 42;
+        }
+        let saved = duplicate(&first);
+        {
+            let slot = &mut first.to_mut();
+            slot = 9;
+        }
+        other.is_borrowed() && other.deref() == 7 && saved.is_owned() && saved.deref() == 42
+            && first.into_owned() == 9
+    };
+    expect(ok && original == 7)
+}
+
+// The owned representation is a tuple. The payload itself has no Clone or Eq.
+impl ToOwned for Payload {
+    type Owned = (Payload,);
+
+    fn to_owned(&self) -> (r: Self::Owned)
+        gives(@(<Self::Owned as Borrow<Self>>::view(r) === self))
+    {
+        (Payload { value: self.value },)
+    }
+}
+
+#[test]
+fn different_owned_type() -> TestResult {
+    let source = Payload { value: 7 };
+    let mut dst = (Payload { value: 0 },);
+    source.clone_into(&mut dst);
+    let result = using source.lend() as r {
+        let mut c = borrowed(r);
+        {
+            let x = &mut c.to_mut();
+            x = (Payload { value: 42 },);
+        }
+        c.as_ref().value == 42 && read_owned(c.into_owned()) == 42
+    };
+    expect(result && dst.0.value == 7 && source.value == 7)
+}
+
+#[test]
+fn from_shared_handle() -> TestResult {
+    let n = 42u32;
+    let ok = using n.lend() as r {
+        let c = Cow::from(r);
+        c.is_borrowed() && c.into_owned() == n
+    };
+    expect(ok)
+}
+
+fn read_owned(x: (Payload,)) -> u32 {
+    x.0.value
 }
