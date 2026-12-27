@@ -1016,3 +1016,22 @@ Planned at the owner's request, after RFC 0111 was accepted.
   identity with zero broke the proof and both equal-address tests.
   `lake build Proverb.Machine.Tagged` passed after restoring it.
   This is the model step. The backend tests still have to follow.
+
+### CI on 41521a2e
+
+- Clippy passed and the Rust suite ran 1,894 tests. Two failed.
+  The call that takes a struct through a pointer still returned 7 in
+  both modes. Its C test looked for a typed load before the call.
+  Check that the byte reader supplies the local and the call still
+  takes that local.
+- Reproduced the other failure with Ubuntu 24.04's GCC
+  13.3.0-6ubuntu2~24.04.2. The unchanged `tuple-of-places` program
+  returned 1 at `-O2` and `-O3`, and 22 at `-O0`. The same C gave 22
+  on Debian GCC 13.3 and 14. Disabling strict aliasing did not help.
+  The failure depended on fortified `memcpy` and went away with
+  `-fno-tree-fre`.
+- Emit indirect stores through a loop over unsigned characters. The
+  source is a distinct typed local, so even a self-assignment reads
+  the old bytes first. Ubuntu GCC now folds the entire program to
+  returning 22 at `-O2`. The strict aliasing test still passes on
+  both Ubuntu and Debian. No build flag or source verdict changed.

@@ -17,12 +17,17 @@ logical origin/slot identity is erased. Arrays use a struct containing an
 array, slices a pointer and length, and function pointers typed C function
 pointer aliases. C11's fixed-width types must exist on the target.
 
-A borrow can be a view of storage declared at another C type. The
-place expression takes its address. Indirect loads and stores copy bytes
-between that address and a typed local with C11 `memcpy`. This also
-applies to a borrow forwarded to a separately compiled function or an
-element accessed through a slice. No aliasing flag is required of the
-consumer.
+A borrow can be a view of storage declared at another C type, even
+when it reaches a separately compiled function or a slice element.
+The place expression supplies the address. Indirect loads copy the
+bytes to a typed local with C11 `memcpy`. Stores copy from a typed
+local through `unsigned char`, which may access any object
+representation. No aliasing flag is required of the consumer.
+
+The distinction on stores matters for `tuple-of-places`. Ubuntu GCC
+13.3 at `-O2` with fortified `memcpy` lost writes through a returned
+pair of pointers. Its optimized code for the byte loop gives the
+expected result.
 
 `Options::model_memory` supplies explicit bindings for the five one-cell
 memory primitives. Each binding checks its complete erased signature.

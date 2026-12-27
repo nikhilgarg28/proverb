@@ -5821,7 +5821,13 @@ fn main() -> u32 {
         "main.c",
     ]));
     let c = fs::read_to_string(w.0.join("main.c")).unwrap();
-    assert!(c.contains(" pv_arg0 = (*pv_l0).f0;"), "{c}");
+    // The indirect load is a byte copy. The argument is still a local,
+    // evaluated before the call. Its type number depends on erasure.
+    assert!(
+        c.lines()
+            .any(|line| line.contains(" pv_arg0 = pv_read") && line.ends_with("(&((*pv_l0).f0));")),
+        "{c}"
+    );
     assert!(c.contains("(pv_arg0);"), "{c}");
 }
 

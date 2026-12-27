@@ -8,6 +8,7 @@ struct Emit<'p> {
     next: usize,
     borrowed: Vec<bool>,
     readers: &'p [AtomicBool],
+    stores: &'p AtomicBool,
     breaks: Vec<bool>,
 }
 impl Emit<'_> {
@@ -51,7 +52,7 @@ impl Emit<'_> {
     /// Internal calls can forward a view as a normal borrow or slice.
     /// The pointed-to bytes may belong to a different C type even if
     /// this function contains no cast. Keep place expressions as lvalues
-    /// for addressing, but perform the access itself with memcpy.
+    /// for addressing, but copy the representation for the access itself.
     fn indirect(&self, p: &Place) -> bool {
         if matches!(p.root, Root::Local(id) if self.borrowed[id.0]) {
             return true;
@@ -84,9 +85,10 @@ impl Emit<'_> {
         let dst = self.place(p);
         if self.indirect(p) {
             let t = c_type(self.p.place_ty(self.f, p));
+            self.stores.store(true, Ordering::Relaxed);
             // Evaluate the RHS once, including when the regions overlap.
             self.line(format!(
-                "{{ {t} pv_value = {value}; memcpy(&({dst}), &pv_value, sizeof pv_value); }}"
+                "{{ {t} pv_value = {value}; pv_store_bytes(&({dst}), &pv_value, sizeof pv_value); }}"
             ));
         } else {
             self.line(format!("{dst} = {value};"));
@@ -481,7 +483,8 @@ impl Emit<'_> {
                     self.depth += 1;
                     self.line(format!("{} pv_elem = {};", c_type(t), self.operand(o)));
                     let put = if self.indirect(p) {
-                        format!("memcpy(&({dst}.data[pv_i]), &pv_elem, sizeof pv_elem);")
+                        self.stores.store(true, Ordering::Relaxed);
+                        format!("pv_store_bytes(&({dst}.data[pv_i]), &pv_elem, sizeof pv_elem);")
                     } else {
                         format!("{dst}.data[pv_i] = pv_elem;")
                     };
@@ -653,7 +656,12 @@ impl Emit<'_> {
         }
     }
 }
-pub(super) fn function(p: &Program, id: usize, readers: &[AtomicBool]) -> String {
+pub(super) fn function(
+    p: &Program,
+    id: usize,
+    readers: &[AtomicBool],
+    stores: &AtomicBool,
+) -> String {
     let f = &p.functions[id];
     let mut borrowed = vec![false; f.locals.len()];
     for p in &f.params {
@@ -674,6 +682,7 @@ pub(super) fn function(p: &Program, id: usize, readers: &[AtomicBool]) -> String
         next: 0,
         borrowed,
         readers,
+        stores,
         breaks,
     };
     e.line(format!(
