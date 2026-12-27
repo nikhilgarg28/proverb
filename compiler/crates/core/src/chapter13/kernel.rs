@@ -5566,11 +5566,17 @@ impl<'p> Kernel<'p> {
                 out.push((f, self.model_fn_within(st, read, at, t)));
             }
             if wanted.has(&l) {
-                let binding = params
-                    .iter()
-                    .flat_map(|q| &q.bounds)
-                    .flat_map(|b| &b.bindings)
-                    .any(|(_, u)| matches!(u, Ty::Logical { .. }) && u.any_name(st, &|x| x == l));
+                // A named snapshot can itself be an associated binding.
+                // Its layout arguments must match those obtained by
+                // substituting inside the implementation's snapshot.
+                let binding = matches!(wanted, Wanted::Only(_))
+                    || params
+                        .iter()
+                        .flat_map(|q| &q.bounds)
+                        .flat_map(|b| &b.bindings)
+                        .any(|(_, u)| {
+                            matches!(u, Ty::Logical { .. }) && u.any_name(st, &|x| x == l)
+                        });
                 let layout = if binding {
                     self.binding_layout(st, t)
                 } else {
