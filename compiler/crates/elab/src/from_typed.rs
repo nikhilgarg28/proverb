@@ -383,7 +383,7 @@ pub struct Env {
     /// Each implementation's associated types, by name: the snapshot type,
     /// model type, model function and layout a call passes where a run-time type
     /// parameter's bound leaves one open (`generic_binders`).
-    pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 5])>>,
+    pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 8])>>,
     /// The logical parameters by function path, with the propositions of
     /// the run-time proof parameters, then of the proofs in `needs` where
     /// there are logical parameters. A caller uses the propositions for
@@ -463,6 +463,8 @@ pub struct Env {
 pub struct OwnModel {
     pub ty: c::TmTree,
     pub r#fn: String,
+    /// The form of `ty` ([`c::OwnModel::form`]), where it is known.
+    form: Option<c::Form>,
 }
 
 impl Env {
@@ -678,6 +680,11 @@ impl Env {
                 .flat_map(|b| &mut b.args);
             args.for_each(|t| t.ids(m));
         }
+        let named = |own: &OwnModel| own.form.as_ref().is_some_and(|f| *f != c::Form::Plain);
+        if self.own_models.values().any(named) {
+            let forms = self.own_models.values_mut().flat_map(|own| &mut own.form);
+            forms.for_each(|f| f.each_mut(&mut |t| t.ids(m)));
+        }
     }
 
     /// The terms it holds that a library's store keeps
@@ -691,9 +698,12 @@ impl Env {
 /// Each logical type written inside the run-time type `u`, in order.
 fn logical_args_in(u: &c::Ty, f: &mut dyn FnMut(c::Tm)) {
     match u {
-        c::Ty::Logical {
-            ty: c::LogicalTy::Ty { r#type },
-        } => f(*r#type),
+        c::Ty::Logical { ty, form } => {
+            if let c::LogicalTy::Ty { r#type } = ty {
+                f(*r#type);
+            }
+            logical_args_of(form, f);
+        }
         // an index term too, which a field's shape reads its type's
         // fields at (`Kernel.fieldsAt`)
         c::Ty::Named { args, indices, .. } | c::Ty::Assoc { args, indices, .. } => {
@@ -705,6 +715,14 @@ fn logical_args_in(u: &c::Ty, f: &mut dyn FnMut(c::Tm)) {
         c::Ty::Array { elem, .. } | c::Ty::Slice { elem } => logical_args_in(elem, f),
         _ => {}
     }
+}
+
+/// [`logical_args_in`] for the types in a form.
+fn logical_args_of(form: &c::Form, f: &mut dyn FnMut(c::Tm)) {
+    form.any(&mut |u| {
+        logical_args_in(u, f);
+        false
+    });
 }
 
 /// The bounds a trait declares, as Core lists them.
@@ -1015,11 +1033,15 @@ impl used_params::Known for Env {
 
     fn of_type(&self, path: &str, i: usize) -> used_params::Exact {
         let used = self.exact_params.get(path).and_then(|used| used.get(i));
-        used.copied().unwrap_or(used_params::Exact::Used)
+        used.copied().unwrap_or(used_params::Exact::Logic)
     }
 
     fn own_model(&self, path: &str) -> bool {
         self.own_models.contains_key(path)
+    }
+
+    fn logical(&self, path: &str) -> bool {
+        self.logical_adts.contains_key(path)
     }
 }
 
@@ -1884,6 +1906,18 @@ impl Env {
                     }
                 }
                 _ => {}
+            }
+        }
+        // the types that a struct's own model names, once all is known that a
+        // type needs
+        for &(d, i, tr) in &implementations {
+            if d.path_of(tr.r#trait) == MODEL
+                && let t::Ty::Adt { path, .. } = d.ty(i.self_ty)
+                && let Some((_, m)) = i.assoc_tys.iter().find(|(n, _)| n == "M")
+                && let Ok(form) = Types::new(&env, d).form(st, d.node, *m)
+                && let Some(own) = env.own_models.get_mut(d.path_of(*path))
+            {
+                own.form = Some(form);
             }
         }
         // A language item std declares without a body is the prelude
@@ -3471,21 +3505,16 @@ fn elaborate_with_reads(
                     // a value of a parameter bound `Logical` is a logical
                     // value: its own model (`types.logical`)
                     if matches!(tys.d.ty(f.ty), t::Ty::Param(_)) && env.logical(d, f.ty) {
-                        let ty = tys.logical_type(d.node, f.ty)?;
-                        return Ok((
-                            f.name.clone(),
-                            c::Ty::Logical {
-                                ty: c::LogicalTy::Ty {
-                                    r#type: c::tree::id(st, &ty),
-                                },
-                            },
-                        ));
+                        let a = tys.logical_type(d.node, f.ty)?;
+                        let form = tys.part_form(st, d.node, f.ty)?;
+                        return Ok((f.name.clone(), logical_ty(st, &a, form)));
                     }
                     if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) {
                         let mut field = tys.ty(st, d.node, f.ty)?;
                         if !vars.is_empty()
                             && let c::Ty::Logical {
                                 ty: c::LogicalTy::Ty { r#type },
+                                ..
                             } = &mut field
                         {
                             let mut term = c::tree::tree(st, *r#type);
@@ -3499,19 +3528,24 @@ fn elaborate_with_reads(
                     if !vars.is_empty() {
                         env.field_levels(&mut entry, &vars);
                     }
-                    Ok((
-                        f.name.clone(),
-                        c::Ty::Logical {
-                            ty: logic::entry_core(st, &entry),
-                        },
-                    ))
+                    let entry = logic::entry_core(st, &entry);
+                    Ok((f.name.clone(), c::Ty::logical(entry)))
                 })
                 .collect::<R<Vec<_>>>()?;
             let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole(env)));
-            let own = env.own_models.get(&name).map(|o| c::OwnModel {
-                ty: c::tree::id(st, &o.ty),
-                r#fn: o.r#fn.clone(),
-            });
+            let own = match env.own_models.get(&name) {
+                Some(OwnModel {
+                    ty,
+                    r#fn,
+                    form: Some(form),
+                }) => Some(c::OwnModel {
+                    ty: c::tree::id(st, ty),
+                    r#fn: r#fn.clone(),
+                    form: form.clone(),
+                }),
+                Some(_) => return unsupported(d.node, "the model type of this struct"),
+                None => None,
+            };
             let s = c::StructDecl {
                 c_abi: s.c_abi,
                 model,
@@ -3874,11 +3908,7 @@ fn elaborate_with_reads(
                         let of_super = super_assoc(n).and_then(|(s, m)| super_type(d, i, s, m));
                         let ty = match of_super {
                             Some(u) => tys.ty(st, d.node, u)?,
-                            None => c::Ty::Logical {
-                                ty: c::LogicalTy::Ty {
-                                    r#type: c::tree::id(st, &m),
-                                },
-                            },
+                            None => logical_ty(st, &m, c::Form::Plain),
                         };
                         assoc_tys.push((n.clone(), ty));
                     }
@@ -4157,6 +4187,9 @@ impl Layouts<'_, '_> {
                         };
                         for (_, u) in &s.fields {
                             logical_args_in(u, &mut keep);
+                        }
+                        if let Some(own) = &s.own {
+                            logical_args_of(&own.form, &mut keep);
                         }
                         // the types of the values that an exact type names
                         for (_, a) in &s.indices {
@@ -6924,6 +6957,15 @@ fn bind_ty(st: &mut Store, ty: c::Ty, names: &[(proverb_store::terms::Sym, u32)]
     })
 }
 
+/// The type of the logic `a`, of the form `form`.
+fn logical_ty(st: &mut Store, a: &c::TmTree, form: c::Form) -> c::Ty {
+    let r#type = c::tree::id(st, a);
+    c::Ty::Logical {
+        ty: c::LogicalTy::Ty { r#type },
+        form,
+    }
+}
+
 /// `ty`, `d` binders in, with each term in it replaced by what `f` gives
 /// at its depth.
 fn map_ty_terms(
@@ -6980,10 +7022,12 @@ fn map_ty_terms(
         },
         c::Ty::Logical {
             ty: c::LogicalTy::Ty { r#type },
+            form,
         } => c::Ty::Logical {
             ty: c::LogicalTy::Ty {
                 r#type: f(st, r#type, d),
             },
+            form: form.map(&mut |t| map_ty_terms(st, t.clone(), d, f)),
         },
         ty => ty,
     }
@@ -7478,6 +7522,7 @@ impl Types<'_> {
             OwnModel {
                 ty,
                 r#fn: f.to_string(),
+                form: None,
             },
         ))
     }
@@ -7858,11 +7903,8 @@ impl Types<'_> {
             t::Ty::Adt { path, .. }
                 if self.env.logical_adts.contains_key(self.d.path_of(*path)) =>
             {
-                c::Ty::Logical {
-                    ty: c::LogicalTy::Ty {
-                        r#type: c::tree::id(st, &self.logical_type(node, id)?),
-                    },
-                }
+                let a = self.logical_type(node, id)?;
+                self.of_logic(st, node, id, &a)?
             }
             t::Ty::Adt {
                 path,
@@ -7908,11 +7950,7 @@ impl Types<'_> {
                     },
                     _ => self.model_type(node, args[0])?,
                 };
-                c::Ty::Logical {
-                    ty: c::LogicalTy::Ty {
-                        r#type: c::tree::id(st, &r#type),
-                    },
-                }
+                self.of_logic(st, node, id, &r#type)?
             }
             t::Ty::Assoc {
                 r#trait,
@@ -7968,21 +8006,67 @@ impl Types<'_> {
             t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),
             // A logical value in a run-time position (a field, a
             // parameter): its logical type (`core.syntax.types`).
-            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Arrow { .. } => c::Ty::Logical {
-                ty: c::LogicalTy::Ty {
-                    r#type: c::tree::id(st, &self.logical_type(node, id)?),
-                },
-            },
+            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Arrow { .. } => {
+                let a = self.logical_type(node, id)?;
+                self.of_logic(st, node, id, &a)?
+            }
             t::Ty::Proof(_) => {
                 return unsupported(node, "a proof in this position");
             }
             // a snapshot in a run-time position: a logical value of the
             // snapshot type (`types.logical.snapshot`)
-            t::Ty::Snap(u) => c::Ty::Logical {
-                ty: c::LogicalTy::Ty {
-                    r#type: c::tree::id(st, &self.snapshot_type(node, *u)?),
-                },
+            t::Ty::Snap(u) => {
+                let a = self.snapshot_type(node, *u)?;
+                self.of_logic(st, node, id, &a)?
+            }
+        })
+    }
+
+    /// The type `id` of the logic, `a` to proofs, in a run-time position.
+    fn of_logic(&self, st: &mut Store, node: t::NodeId, id: t::TyId, a: &c::TmTree) -> R<c::Ty> {
+        let form = self.form(st, node, id)?;
+        Ok(logical_ty(st, a, form))
+    }
+
+    /// Which type of the logic `id` is, as far as what it is to proofs doesn't
+    /// say it (`core.type.logical`).
+    fn form(&self, st: &mut Store, node: t::NodeId, id: t::TyId) -> R<c::Form> {
+        let parts = |st: &mut Store, ts: &[t::TyId]| -> R<c::Form> {
+            let forms = ts.iter().map(|u| self.part_form(st, node, *u));
+            Ok(c::Form::Parts {
+                forms: forms.collect::<R<_>>()?,
+            })
+        };
+        Ok(match self.d.ty(id) {
+            t::Ty::Snap(u) => c::Form::Snap {
+                ty: Box::new(self.ty(st, node, *u)?),
             },
+            t::Ty::Assoc { r#trait, args, .. } if self.path(*r#trait) == MODEL => c::Form::Model {
+                ty: Box::new(self.ty(st, node, args[0])?),
+            },
+            t::Ty::Arrow { param, ret } => parts(st, &[*param, *ret])?,
+            t::Ty::Adt { args, .. } => {
+                let types = args.iter().copied();
+                let types = types.filter(|u| !matches!(self.d.ty(*u), t::Ty::Const(_)));
+                match types.collect::<Vec<_>>() {
+                    types if types.is_empty() => c::Form::Plain,
+                    types => parts(st, &types)?,
+                }
+            }
+            _ => c::Form::Plain,
+        })
+    }
+
+    /// The form of `id` as a part of a type of the logic, or of a run-time type
+    /// where it stands for one: a type parameter that is `Logical`, say.
+    fn part_form(&self, st: &mut Store, node: t::NodeId, id: t::TyId) -> R<c::Form> {
+        // two proof types are one if their propositions are
+        if let t::Ty::Proof(_) = self.d.ty(id) {
+            return Ok(c::Form::Plain);
+        }
+        Ok(match self.ty(st, node, id)? {
+            c::Ty::Logical { form, .. } => form,
+            ty => c::Form::Itself { ty: Box::new(ty) },
         })
     }
 
@@ -8027,11 +8111,8 @@ impl Types<'_> {
             && (self.env.logical_assocs.get(self.d.path_of(*r#trait)))
                 .is_some_and(|ns| ns.contains(name))
         {
-            *ty = c::Ty::Logical {
-                ty: c::LogicalTy::Ty {
-                    r#type: c::tree::id(st, &self.logical_type(node, id)?),
-                },
-            };
+            let form = self.part_form(st, node, id)?;
+            *ty = logical_ty(st, &self.logical_type(node, id)?, form);
         }
         Ok(())
     }
@@ -8058,11 +8139,7 @@ impl Types<'_> {
                 t::Ty::Proof(_) => {
                     proofs.push(i);
                     let prop = self.entry_type(node, part, s)?;
-                    c::Ty::Logical {
-                        ty: c::LogicalTy::Ty {
-                            r#type: c::tree::id(st, &prop),
-                        },
-                    }
+                    logical_ty(st, &prop, c::Form::Plain)
                 }
                 _ => {
                     let mut ty = self.ty_in(st, node, part, Some(s))?;
@@ -8172,7 +8249,7 @@ impl Types<'_> {
                 let ty = c::LogicalTy::Ty {
                     r#type: c::tree::id(st, &snapshot),
                 };
-                out.bindings.push((n.clone(), c::Ty::Logical { ty }));
+                out.bindings.push((n.clone(), c::Ty::logical(ty)));
             }
         }
         Ok(out)
@@ -8577,7 +8654,8 @@ impl Types<'_> {
             &sig.ret,
             c::FnResult::Owned {
                 ty: c::Ty::Logical {
-                    ty: c::LogicalTy::Ty { .. }
+                    ty: c::LogicalTy::Ty { .. },
+                    ..
                 }
             }
         ) {
@@ -18731,13 +18809,8 @@ impl<'a> Body<'a> {
             let c::Ty::Param { name: q } = t else {
                 continue;
             };
-            let mut renamed = vec![
-                (a.clone(), q.clone()),
-                (c::kernel::model_name(a), c::kernel::model_name(q)),
-                (c::kernel::model_fn_name(a), c::kernel::model_fn_name(q)),
-                (c::kernel::layout_name(a), c::kernel::layout_name(q)),
-                (c::kernel::exact_name(a), c::kernel::exact_name(q)),
-            ];
+            let of = |x| logic::type_vars(x).into_iter();
+            let mut renamed: Vec<(String, String)> = of(a).zip(of(q)).collect();
             if let c::Callee::Member { r#trait, .. } = &f.callee
                 && a == "Self"
             {
@@ -20865,6 +20938,7 @@ impl<'a> Body<'a> {
                 } else if !t::is_evidence(&self.tys.d.tys, self.f_local_ty(*x))
                     && let c::Ty::Logical {
                         ty: c::LogicalTy::Ty { r#type },
+                        ..
                     } = self.binder_ty(node, *x)?
                 {
                     bound.push((name.clone(), c::tree::tree(self.st, r#type)));
@@ -21329,7 +21403,7 @@ impl<'a> Body<'a> {
     /// is of its shape (`types.logical.snapshot`).
     fn logical_let_ty(&mut self, node: t::NodeId, ty: t::TyId) -> R<c::LogicalTy> {
         let ty = match self.body_ty(node, ty)? {
-            c::Ty::Logical { ty } => ty,
+            c::Ty::Logical { ty, .. } => ty,
             // a type that is its own snapshot, `bool`: its logical type
             _ => c::LogicalTy::Ty {
                 r#type: c::tree::id(self.st, &self.tys.logical_type(node, ty)?),

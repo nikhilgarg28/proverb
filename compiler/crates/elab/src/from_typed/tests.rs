@@ -3604,12 +3604,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
     let open = b.func("app::open", vec![(a, t::Mode::Val)], account, body);
     let p = checks(&[logical_adt(false), account_decl, open]);
     let s = p.structs.iter().find(|s| s.name == "app::Account").unwrap();
-    assert_eq!(
-        s.fields[1].1,
-        c::Ty::Logical {
-            ty: lt(k::c("app::Credits", &[]))
-        }
-    );
+    assert_eq!(s.fields[1].1, c::Ty::logical(lt(k::c("app::Credits", &[]))));
     let text = show(body_of(&p, "app::open"));
     assert!(text.contains("app::Credits.mk"), "{text}");
 }

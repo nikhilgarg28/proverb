@@ -38,7 +38,7 @@ def staticMut (t : Ty) : Ty := .named "StaticMut" [t] [] []
 
 def staticMutDecl : StructDecl :=
   { name := "StaticMut", typeParams := [{ name := "T" }]
-    fields := [("key", .logical (.ty nat)), ("storage", slot T), ("mark", slot .bool)] }
+    fields := [("key", .logical (.ty nat) .plain), ("storage", slot T), ("mark", slot .bool)] }
 
 def turnDecl : StructDecl := { name := "Turn", indices := [("k", .ty nat)], fields := [], phantom := true, plain := true }
 def heldDecl : StructDecl := { name := "Held", indices := [("k", .ty nat)], fields := [], linear := true, phantom := true }
@@ -201,7 +201,7 @@ def cases : List (TraitCase × Option Int) := [
     (slots := { slotDecl true with copy := true }), none),
   -- The fields of the place's type are what the steps read.
   (case_ "a step on another struct" (ret 0) "core.check.prim" (statics := [])
-    (structs := [{ staticMutDecl with fields := [("key", .logical (.ty nat)), ("storage", slot T), ("mark", .bool)] },
+    (structs := [{ staticMutDecl with fields := [("key", .logical (.ty nat) .plain), ("storage", slot T), ("mark", .bool)] },
       turnDecl, heldDecl]), none),
   (case_ "a mark that gives a run-time value more" (ret 0) "core.check.prim"
     (mark := { markSig with ret := .owned (.tuple [.bool, .bool]) }), none),
@@ -245,7 +245,7 @@ def cases : List (TraitCase × Option Int) := [
     (statics := [shared_ "LIMITS" limits (.within "stdlib" tenToTwenty)]), none),
   (case_ "data with a logical part" (ret 0) "core.check.static"
     (structs := [staticMutDecl, turnDecl, heldDecl,
-      { limitsDecl with fields := [("low", u8), ("high", .logical (.ty nat))] }])
+      { limitsDecl with fields := [("low", u8), ("high", .logical (.ty nat) .plain)] }])
     (statics := [shared_ "LIMITS" limits tenToTwenty]), none),
   (case_ "data of a linear struct" (ret 0) "core.check.static"
     (structs := [staticMutDecl, turnDecl, heldDecl,

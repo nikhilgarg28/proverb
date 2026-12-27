@@ -744,7 +744,21 @@ def layoutName (a : String) : String := a ++ "::layout"
 named parts of the tuple types around a use. -/
 def exactName (a : String) : String := a ++ "::exact"
 
-/-- The type of that variable. -/
+/-- The logical variable for the exact type of the form of `Snap<a>`
+(`Kernel.exactTerm`, `core.type.logical`), a function as `exactName a`'s is.
+At `a` a type of the logic it is that of `a`. -/
+def exactSnapName (a : String) : String := a ++ "::exact_snap"
+
+/-- The same for `ModelOf<a>`. -/
+def exactModelName (a : String) : String := a ++ "::exact_model"
+
+/-- The same for `a` as an argument of a type of the logic, as in `List<a>`. -/
+def exactSelfName (a : String) : String := a ++ "::exact_self"
+
+/-- The variables for exact types that go with the type variable `a`. -/
+def exactNames (a : String) : List String := [exactName a, exactSnapName a, exactModelName a, exactSelfName a]
+
+/-- The type of those variables. -/
 def exactVarType : KTm := .pi (.sort 1) (c "ExactType")
 
 /-- The logical variable for the proof that the const parameter `n`, a
@@ -1225,6 +1239,7 @@ abbrev TyParam := CoreSpec.TyParam KTm KTy
 abbrev Bound := CoreSpec.Bound KTm KTy
 abbrev Ev := CoreSpec.Ev KTm KTy
 
+mutual
 /-- A text that two types share only when they are one type, up to the
 evidence in them, which their arguments fix. -/
 partial def tyKey (T : Ty) : String :=
@@ -1245,7 +1260,8 @@ partial def tyKey (T : Ty) : String :=
   | .array T n => s!"(array {tyKey T} {len n})"
   | .const n => s!"(const {len n})"
   | .param a => s!"(param {keyName a})"
-  | .logical A => s!"(logical {A.key})"
+  | .logical A .plain => s!"(logical {A.key})"
+  | .logical A f => s!"(logical {A.key} {formKey f})"
   | .tuple Ts proofs => s!"(tuple {proofs}{types Ts})"
   | .named n Ts is _ => s!"(named {keyName n} {Ts.length}{types Ts}{terms is})"
   | .assoc I n Ts is _ => s!"(assoc {keyName I} {keyName n} {Ts.length}{types Ts}{terms is})"
@@ -1257,6 +1273,14 @@ partial def tyKey (T : Ty) : String :=
     let bound (b : String × List Ty) := s!" ({keyName b.1}{types b.2})"
     let binder (b : List (String × List Ty) × Bool) := s!" ({b.2}{String.join (b.1.map bound)})"
     s!"(any{String.join (bs.map binder)}{String.join (ls.map fun A => " " ++ A.key)} {tyKey body})"
+
+partial def formKey : Form KTm KTy → String
+  | .plain => "plain"
+  | .snap T => s!"(snap {tyKey T})"
+  | .model T => s!"(model {tyKey T})"
+  | .self T => s!"(self {tyKey T})"
+  | .parts fs => s!"(parts{String.join (fs.map fun f => " " ++ formKey f)})"
+end
 
 /-- What stands for something of `T` that no term is known for. It says
 which type, since a term that nothing is known of may still be compared as it
@@ -1325,6 +1349,9 @@ snapshot. -/
 structure OwnModel where
   ty : KTm
   fn : String
+  /-- The form of `ty` over the struct's type parameters
+  (`core.type.logical`). -/
+  form : Form KTm KTy := .plain
 
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
@@ -1720,7 +1747,7 @@ def paramRenaming (types : List (String × Ty)) : List (String × KTm) :=
     | .param b =>
       if a == b then [] else
         [(a, .var b), (modelName a, .var (modelName b)), (modelFnName a, .var (modelFnName b)),
-         (layoutName a, .var (layoutName b)), (exactName a, .var (exactName b))]
+         (layoutName a, .var (layoutName b))] ++ (exactNames a).zip ((exactNames b).map .var)
     | _ => []
 
 /-- The bounds a bound `b` on the receiver `T` brings: `b` and,
@@ -2129,7 +2156,7 @@ partial def namesPart (P : Program) (x : String) (T : Ty) : Bool :=
   | .named n ts is _ => ts.any (namesPart P x) || (valueArgs P n is).any (term ·.2)
   | .assoc _ _ ts is _ => ts.any (namesPart P x) || is.any term
   | .fnPtr _ ps r | .externFn ps r => (r :: ps).any (namesPart P x)
-  | .logical A => A.anyVar (· == x)
+  | .logical A f => A.anyVar (· == x) || f.mentions "" (·.anyVar (· == x)) (·.anyVar (· == x))
   | .any bs ls body => (bs.any fun b => b.1.any fun e => e.2.any (namesPart P x)) ||
       ls.any (·.anyVar (· == x)) || namesPart P x body
   | _ => false
@@ -2434,14 +2461,14 @@ bindings. -/
 partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (String × KTm))
     (params : List TyParam) (evs : List (String × List Ev)) (bindings : List Ty) : List (String × KTm) :=
   let mentions (p : String → Bool) := bindings.any fun
-    | .logical A => A.anyVar p
+    | .logical A f => A.anyVar p || f.mentions "" (·.anyVar p) (·.anyVar p)
     | _ => false
   let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
   let model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
   let ofType (v : String) (T : Ty) : List (String × (Unit → KTm)) :=
-    [(v, fun _ => image T), (modelName v, fun _ => model T),
-     (modelFnName v, fun _ => modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T),
-     (layoutName v, fun _ => layoutTerm P T), (exactName v, fun _ => exactTerm P T)]
+    (v, fun _ => image T) :: (modelName v, fun _ => model T) ::
+      (modelFnName v, fun _ => modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T) ::
+      (layoutName v, fun _ => layoutTerm P T) :: exactTerms P v T
   -- one with logical parameters of the types `Us` is a function of them
   let terms := fun (v, T, (Us : List Ty)) =>
     (ofType v T).filterMap fun (x, t) =>
@@ -2490,6 +2517,7 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
   | .fnPtr ms ps r => .fnPtr ms (ps.map (normTyIn P seen)) (normTyIn P seen r)
   | .externFn ps r => .externFn (ps.map (normTyIn P seen)) (normTyIn P seen r)
   | .any bs ls body => .any bs ls (normTyIn P seen body)
+  | .logical A f => .logical A (normForm P seen f)
   | .assoc I N ts is es =>
     let ts := ts.map (normTyIn P seen)
     match ts with
@@ -2516,6 +2544,53 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
         | _ => .assoc I N ts is es
     | [] => .assoc I N ts is es
   | T => T
+
+/-- The form of a type of the logic with everything done that `Snap` and
+`ModelOf` do at a type that is known (`types.logical.snapshot`,
+`types.logical.model.structural`): two types of the logic are one type if
+they are one to proofs and their forms are one here (`core.type.logical`).
+`seen` also bounds how often a struct's own model names another's. -/
+partial def normForm (P : Program) (seen : List Ty) : Form KTm KTy → Form KTm KTy
+  | .plain => .plain
+  | .parts fs => .parts (fs.map (normForm P seen))
+  | .self T => match normTyIn P seen T with
+    | .logical _ f => f
+    | .bool => .plain
+    | .tuple Ts ps => if apart Ts ps then normForm P seen (.parts (Ts.map .self)) else .self (.tuple Ts ps)
+    | T => .self T
+  | .snap T => match normTyIn P seen T with
+    | .logical _ f => f
+    | .bool => .plain
+    -- `usize` is the integer type of its width to proofs
+    | .int w s true => .snap (.int w s false)
+    | T => .snap T
+  | .model T => match normTyIn P seen T with
+    | .logical _ f => f
+    | .int .. | .char | .bool => .plain
+    | .ptr T => .self (.ptr T)
+    | .tuple Ts ps => if apart Ts ps then normForm P seen (.parts (Ts.map .model)) else .model (.tuple Ts ps)
+    | .array T _ | .slice T => normForm P seen (.parts [.model T])
+    | T@(.named n ts _ es) =>
+      match P.structs.find? (·.name == n) with
+      | some { own := some o, typeParams, .. } =>
+        if o.form matches .plain then .plain else
+        if seen.length ≥ 64 then .model T else
+        let types := (typeParams.map (·.name)).zip ts
+        let evs := evidenceFor typeParams es
+        let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
+        let model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
+        let read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
+        let σ := typeTerms P image model read types typeParams evs ++
+          (types.filter (!·.2.isConst)).map fun (a, T) => (modelName a, model T)
+        match P.declTyAt typeParams types evs σ (.logical .none o.form) with
+        | .logical _ f => normForm P (seen ++ [T]) f
+        | _ => .model T
+      | _ => .model T
+    | T => .model T
+where
+  /-- No part of a tuple type mentions another. -/
+  apart (Ts : List Ty) (proofs : List Nat) : Bool :=
+    proofs.isEmpty && !Ts.any (·.mentions "" (·.boundBelow 1000 0) (·.asType.boundBelow 1000 0))
 
 /-- A type with each associated type of a concrete receiver replaced by
 the type its implementation gives, and of a type parameter by the type a
@@ -2866,7 +2941,7 @@ partial def isPhantomF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
   | n + 1, t =>
     match normTy P t with
-    | .never | .logical _ => true
+    | .never | .logical .. => true
     | .tuple ts .. => ts.all (isPhantomF P n)
     | .array e _ => isPhantomF P n e
     | .param x => (P.scope.find? (·.name == x)).any (·.phantom)
@@ -2907,7 +2982,7 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
   -- a struct's fields in order; a logical one takes no bytes
   let struct (ts : List KTm) : KTm :=
     whole (ts.foldl (fun p t => apps (c "Layout.field") [max, p, t]) noParts)
-  let runtime (ts : List Ty) := ts.filter fun t => !(t matches .logical _)
+  let runtime (ts : List Ty) := ts.filter fun t => !(t matches .logical ..)
   let rec go (depth : Nat) (T : Ty) : KTm :=
     let T := normTy P T
     let unknown := unknownOf "the layout" T
@@ -2925,7 +3000,7 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .ptr _ => apps (c "Layout.pointer") [max, .nat (Nat.log2 (P.usize / 8))]
     | .fnPtr .. | .externFn .. => word
     | .slice _ | .str => struct [word, word]
-    | .never | .logical _ => zero
+    | .never | .logical .. => zero
     | .array t n => apps (c "Layout.array") [max, go (depth - 1) t, lenTm n]
     | .tuple ts _ => struct (all ts)
     | .named n args _ es =>
@@ -2985,7 +3060,15 @@ in `Type` (`mach.type.records`, `hasExact`). `unnamed`, if given, stands for
 the exact type of an associated type that no variable is for, one of another
 associated type. -/
 partial def exactTerm (P : Program) (T : Ty) (unnamed : Option KTm := none) : KTm :=
-  lamName "%outer" (.sort 1) (go { type := .var "%outer" } T)
+  exactOf P (.inl T) unnamed
+
+/-- The exact type of the form `f`, as `exactTerm` gives a type's
+(`core.type.logical`). -/
+partial def exactForm (P : Program) (f : Form KTm KTy) : KTm := exactOf P (.inr (normForm P [] f)) none
+
+partial def exactOf (P : Program) (T : Ty ⊕ Form KTm KTy) (unnamed : Option KTm) : KTm :=
+  let Γ : Around := { type := .var "%outer" }
+  lamName "%outer" (.sort 1) (T.elim (go Γ) (form Γ))
 where
   name (n : Nat) : KTm := .app (c "ExactType.Name") (.nat n)
   apply (f : KTm) (xs : List KTm) : KTm := xs.foldl (fun f x => apps (c "ExactType.Apply") [f, x]) f
@@ -3023,13 +3106,12 @@ where
       let modes := ms.foldl (fun n m => 3 * n + (match m with | .val => 0 | .shr => 1 | .mut => 2)) 1
       head .fnPtr (name modes :: ps.map (go Γ) ++ [go Γ r])
     | .externFn ps r => head .externFn (ps.map (go Γ) ++ [go Γ r])
-    -- a type of the logic is told apart by which type it is to the kernel
-    | .logical A =>
+    -- a type of the logic is told apart by which type it is to the kernel,
+    -- and by its form where that is not all
+    | .logical A f =>
       let A := KTy.asType A
-      if A.anyVar Γ.isPart then unknown
-      -- A logical type itself is not an index value. Only hasExact
-      -- supplies a placeholder, never the computation of a record.
-      else unnamed.getD (head .logical [value { type := A } unitTy (c "PUnit.unit" [1])])
+      if A.anyVar Γ.isPart || f.mentions "" (·.anyVar Γ.isPart) (·.anyVar Γ.isPart) then unknown
+      else unnamed.getD (head .logical [value { type := A } unitTy (c "PUnit.unit" [1]), form Γ f])
     | T@(.any ..) =>
       match anySkeleton T with
       | some (skeleton, holes) => head .any (name (nameNumber skeleton) :: holes.map (go Γ))
@@ -3041,6 +3123,21 @@ where
           (ts.map (go Γ) ++ values.map fun (A, t) => value Γ (A.asType.instNames σ 0) t)
       | none => unknown
     | .tuple Ts proofs => tuple Γ Ts proofs
+  /-- The exact type of a form that `normForm` gives (`core.type.logical`). -/
+  form (Γ : Around) (f : Form KTm KTy) : KTm :=
+    -- `Snap` or `ModelOf` of a type that is not known yet
+    let of (n : Nat) (var : String → String) (T : Ty) : KTm :=
+      match T with
+      | .param a => if (anyBinderDepth? a).isSome then apply (name n) [go Γ T] else .app (.var (var a)) Γ.type
+      | .assoc I N (.param a :: args) is _ =>
+        apps (.var (var (assocName a (boundKey P a I args) N))) (is ++ [Γ.type])
+      | _ => apply (name n) [go Γ T]
+    match f with
+    | .plain => name 0
+    | .snap T => of 1 exactSnapName T
+    | .model T => of 2 exactModelName T
+    | .self T => of 3 exactSelfName T
+    | .parts fs => apply (name 4) (fs.map (form Γ))
   /-- Each part after a number that says whether `Γ` holds it, in bit 0, and
   whether it names part `j`, in bit `j + 1`. -/
   tuple (Γ : Around) (Ts : List Ty) (proofs : List Nat) : KTm := Id.run do
@@ -3065,13 +3162,18 @@ where
         Γ := Γ.extend (partName (n + i)) (image T) (if proofs.contains i then 0 else 1)
     return head .tuple out
 
+/-- What the variables for exact types of `v` stand for at `T`. -/
+partial def exactTerms (P : Program) (v : String) (T : Ty) : List (String × (Unit → KTm)) :=
+  [(exactName v, fun _ => exactTerm P T), (exactSnapName v, fun _ => exactForm P (.snap T)),
+   (exactModelName v, fun _ => exactForm P (.model T)), (exactSelfName v, fun _ => exactForm P (.self T))]
+
 /-- What a type variable `v` instantiated at `T` replaces: its snapshot
 type, model type, model function, layout and exact type, the first three as
 the walk that asks gives them. -/
 partial def varTerms (P : Program) (image model read : Ty → KTm) (v : String) (T : Ty) :
     List (String × KTm) :=
-  [(v, image T), (modelName v, model T), (modelFnName v, read T), (layoutName v, layoutTerm P T),
-   (exactName v, exactTerm P T)]
+  [(v, image T), (modelName v, model T), (modelFnName v, read T), (layoutName v, layoutTerm P T)] ++
+    (exactTerms P v T).map fun (x, t) => (x, t ())
 
 /-- The snapshot types, by `image`, layouts, exact types and dictionaries: what a
 declaration's field and payload types need for their shapes. A dictionary
@@ -3079,7 +3181,8 @@ is a term over models too (`varTerms`). -/
 partial def typeTerms (P : Program) (image model read : Ty → KTm) (types : List (String × Ty))
     (params : List TyParam) (evs : List (String × List Ev) := []) : List (String × KTm) :=
   typeTermsWith P (fun v T =>
-    let terms := [(v, image T), (layoutName v, layoutTerm P T), (exactName v, exactTerm P T)]
+    let terms := [(v, image T), (layoutName v, layoutTerm P T)] ++
+      (exactTerms P v T).map fun (x, t) => (x, t ())
     match T with
     | .assoc .. => terms ++ [(modelName v, model T)]
     | _ => terms)
@@ -3163,13 +3266,13 @@ partial def Program.snapTerms (P : Program) (image model read : Ty → KTm) (wan
   guard (types.length == params.length && indices.length == names.length &&
     boundsMetBy P params types es ι)
   let terms (v : String) (T : Ty) : List (String × KTm) :=
-    [(v, fun (_ : Unit) => image T), (modelName v, fun _ => model T),
-     (modelFnName v, fun _ => read T), (layoutName v, fun _ => layoutTerm P T),
-     (exactName v, fun _ => exactTerm P T)].filterMap fun (x, t) =>
+    ((v, fun (_ : Unit) => image T) :: (modelName v, fun _ => model T) ::
+      (modelFnName v, fun _ => read T) :: (layoutName v, fun _ => layoutTerm P T) ::
+      exactTerms P v T).filterMap fun (x, t) =>
       if wanted.contains x then some (x, t ()) else none
   -- a bound's associated types and dictionaries, only where one is wanted
   let own := params.flatMap fun a =>
-    [a.name, modelName a.name, modelFnName a.name, layoutName a.name, exactName a.name, fitsVar a.name] ++ names
+    [a.name, modelName a.name, modelFnName a.name, layoutName a.name, fitsVar a.name] ++ exactNames a.name ++ names
   let bounded := if wanted.all own.contains then [] else params
   some (typeTermsWith P terms (varTerms P image model read) ((params.map (·.name)).zip types)
     bounded (evidenceFor params es) ++ ι)
@@ -3267,8 +3370,8 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
     | k + 1, some d@{ own := some o, .. } =>
       let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
         if let .const n := U then (constVarTerms P "" n).map (·.2) else
-        [imageWith P shape U, modelWith P shape model U, modelFnWith P shape model inside k U, layoutTerm P U,
-         exactTerm P U]
+        [imageWith P shape U, modelWith P shape model U, modelFnWith P shape model inside k U, layoutTerm P U] ++
+          (exactTerms P "" U).map (·.2 ())
       let dom := match shape T' with
         | some s => .shapeTy s
         | none => imageWith P shape T'
@@ -3304,7 +3407,7 @@ partial def shapeWithin (P : Program) : Nat → Ty → Option Shape
   | _, .int w s _ => some (.scalar (intTy w s))
   -- A float snapshot observes its exact bits, including NaN payloads.
   | _, .float w => some (.scalar (intTy w false))
-  | _, .logical (.ty A) => some (.scalar A)
+  | _, .logical (.ty A) _ => some (.scalar A)
   | _, .param a => some (.scalar (.var a))
   -- one type of pointers, whatever the target (`core.check.snapshot.ptr`)
   | _, .ptr _ => some (.scalar (.const "Ptr" []))
@@ -3347,7 +3450,7 @@ partial def shapeWithin (P : Program) : Nat → Ty → Option Shape
     let s ← shapeWithin P fuel T
     some (.scalar (arrayTy s.asType (lenTm n)))
   -- a logical trait value is a Phantom value: its snapshot is `()`.
-  | _, .any _ _ (.logical _) => some (.scalar unitTy)
+  | _, .any _ _ (.logical ..) => some (.scalar unitTy)
   -- `core.any.kernel`: the opaque constant of the skeleton, applied to the
   -- snapshot types of the parts it abstracts.
   | fuel + 1, T@(.any ..) => do
@@ -3369,7 +3472,7 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
   | _, .bool => some boolTy
   | _, .tuple [] .. => some unitTy
   | _, .int _ s _ => some (c (if s then "Int" else "Nat"))
-  | _, .logical (.ty A) => some A
+  | _, .logical (.ty A) _ => some A
   | _, .param a => some (.var (modelName a))
   | fuel + 1, .named n ts _ _ => do
     -- a struct's own model, at its type arguments' snapshot and model
@@ -3441,8 +3544,8 @@ def modelFn (P : Program) (T : Ty) : KTm := modelFnF P fuel T
 type in `Type` but the function, and its layout and its exact type. -/
 def typeVarContext (maxSize : Nat) (v : String) (u vLevel : ProofKernel.Univ := 1) : List (String × KTy) :=
   [(v, .ty (.sort u)), (modelName v, .ty (.sort vLevel)),
-   (modelFnName v, .ty (.pi (.var v) (.var (modelName v)))), (layoutName v, .ty (layoutType maxSize)),
-   (exactName v, .ty exactVarType)]
+   (modelFnName v, .ty (.pi (.var v) (.var (modelName v)))), (layoutName v, .ty (layoutType maxSize))] ++
+    (exactNames v).map (·, .ty exactVarType)
 
 /-- The variables of an associated type of a type variable that takes
 logical parameters of types `As` (`gen.assoc`): each a function of the
@@ -3452,7 +3555,7 @@ def indexedVarContext (maxSize : Nat) (v : String) (As : List KTm) (u vLevel : P
   let args (lift : Nat) : List KTm := (List.range As.length).reverse.map (.bound <| · + lift)
   [(v, .ty (pis (.sort u))), (modelName v, .ty (pis (.sort vLevel))),
    (modelFnName v, .ty (pis (.pi (apps (.var v) (args 0)) (apps (.var (modelName v)) (args 1))))),
-   (layoutName v, .ty (pis (layoutType maxSize))), (exactName v, .ty (pis exactVarType))]
+   (layoutName v, .ty (pis (layoutType maxSize)))] ++ (exactNames v).map (·, .ty (pis exactVarType))
 
 /-- What a type variable `v` instantiated at `T` replaces, from outside
 `T` (`varTerms`). -/
@@ -3489,7 +3592,7 @@ def staticMutOf (P : Program) (S : Ty) : Option Ty := do
   -- the declaration tells most structs apart, before the fields are read at
   -- the type's arguments
   let .named n .. := S | none
-  let [(_, .logical (.ty key)), _, _] := (← P.structs.find? (·.name == n)).fields | none
+  let [(_, .logical (.ty key) _), _, _] := (← P.structs.find? (·.name == n)).fields | none
   guard (key == c "Nat")
   let [_, (_, storage), (_, mark)] ← fieldsOf P S | none
   guard (slotOf P mark == some .bool)
@@ -4480,10 +4583,17 @@ where
       if n == m && ts.length == us.length && is.length == js.length &&
           (is.zip js).all (fun e => accepted (sameIn P L e.1 e.2))
       then all L (ts.zip us) else none
-    | .logical A, .logical B =>
-      if part then if accepted (convertible P L A B) then some false else none
+    | .logical A f, .logical B g =>
+      if part then if accepted (convertible P L A B) && forms L f g then some false else none
       else some (A != B)
     | T, U => if T == U then some false else none
+  /-- Two types of the logic, one to the kernel, have one form
+  (`core.type.logical`). -/
+  forms (L : List (String × KTy)) : Form KTm KTy → Form KTm KTy → Bool
+    | .plain, .plain => true
+    | .snap T, .snap U | .model T, .model U | .self T, .self U => skeleton true L T U == some false
+    | .parts fs, .parts gs => fs.length == gs.length && (fs.zip gs).all fun e => forms L e.1 e.2
+    | _, _ => false
   all (L : List (String × KTy)) : List (Ty × Ty) → Option Bool
     | [] => some false
     | (T, U) :: rest => do
@@ -4777,7 +4887,7 @@ def isCopyF (P : Program) : Nat → Ty → Bool
     | .tuple ts .. => ts.all (isCopyF P n)
     | .array e _ => isCopyF P n e
     | .any bs _ body => isCopyF (P.inAny bs) n body
-    | .logical _ => true
+    | .logical .. => true
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
     -- an abstract associated type, by its declaration (`gen.assoc.copy`)
     | .assoc I N _ _ _ => (P.traits.find? (·.name == I)).any (·.copyAssocs.contains N)
@@ -4809,7 +4919,7 @@ def isPlainF (P : Program) : Nat → Ty → Bool
     | .tuple ts .. => ts.all (isPlainF P n)
     | .array e _ => isPlainF P n e
     | .any bs _ body => isPlainF (P.inAny bs) n body
-    | .logical _ => true
+    | .logical .. => true
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
     | .assoc I N _ _ _ => (P.traits.find? (·.name == I)).any (·.copyAssocs.contains N)
     | .named nm args _ es =>
@@ -5103,7 +5213,7 @@ def anyTypeOk (P : Program) : Ty → Bool
       let is := bounds.map fun b => index b.1
       is.all Option.isSome && sorted (is.filterMap id)
     let layout := match body with
-      | .logical _ => true
+      | .logical .. => true
       | _ => (holdsInline P.heldParams body).2.all fun x =>
           (List.range binders.length).all fun i => x != anyBinder 0 i
     ordered && layout
@@ -5424,7 +5534,7 @@ partial def tyParamsIn (vars : List String) : Ty → List String
   | .ptr T | .slice T | .array T _ => tyParamsIn vars T
   | .tuple Ts .. | .named _ Ts _ _ | .assoc _ _ Ts _ _ => Ts.flatMap (tyParamsIn vars)
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap (tyParamsIn vars)
-  | .logical A =>
+  | .logical A _ =>
     let xs := match A with
       | .ty t => t.vars
       | .snap s => s.vars
@@ -5459,7 +5569,20 @@ partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
   | .named n ps _ _, .named m Ts _ _ => if n == m then unifyTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
   | .externFn ps r, .externFn Ts R => unifyTys vars σ (r :: ps) (R :: Ts)
+  | .logical A f, .logical B g => if A == B then unifyForms vars σ [f] [g] else none
   | p, T => if p == T then some σ else none
+
+/-- `unifyTy` on the forms of types of the logic, pairwise. -/
+partial def unifyForms (vars : List String) (σ : List (String × Ty)) :
+    List (Form KTm KTy) → List (Form KTm KTy) → Option (List (String × Ty))
+  | [], [] => some σ
+  | f :: fs, g :: gs => do
+    let σ ← match f, g with
+      | .snap p, .snap T | .model p, .model T | .self p, .self T => unifyTy vars σ p T
+      | .parts fs, .parts gs => unifyForms vars σ fs gs
+      | f, g => if f == g then some σ else none
+    unifyForms vars σ fs gs
+  | _, _ => none
 
 partial def unifyTys (vars : List String) (σ : List (String × Ty)) :
     List Ty → List Ty → Option (List (String × Ty))
@@ -5547,7 +5670,7 @@ partial def tySize (vars : List String) : Ty → Nat
   | .ptr T | .slice T | .array T _ => 1 + tySize vars T
   | .tuple Ts .. | .named _ Ts _ _ | .assoc _ _ Ts _ _ => 1 + (Ts.map (tySize vars)).sum
   | .fnPtr _ Ts R | .externFn Ts R => 1 + ((R :: Ts).map (tySize vars)).sum
-  | T@(.logical A) =>
+  | T@(.logical A _) =>
     let consts := match A with
       | .ty t => t.constCount
       | .snap s => s.constCount
@@ -5941,7 +6064,7 @@ def proofPositionsOk (ts : List Ty) (ps : List Nat) : Bool := Id.run do
   let mut next := 0
   for i in ps do
     if i < next then return false
-    let some (.logical (.ty _)) := ts[i]? | return false
+    let some (.logical (.ty _) _) := ts[i]? | return false
     next := i + 1
   return true
 
@@ -6349,8 +6472,8 @@ def Program.check (P : Program) : Chk Unit := do
         | fail "the struct has no snapshot type"
       let args := d.typeParams.flatMap fun a =>
         if a.const then [KTm.var a.name, .var (fitsVar a.name)] else
-        [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name), .var (layoutName a.name),
-         .var (exactName a.name)]
+        [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name), .var (layoutName a.name)] ++
+          (exactNames a.name).map .var
       unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ [.var "s"])) (.ty o.ty)) do
         fail "the model definition does not read the struct's snapshot into its model type"
   for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do

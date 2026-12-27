@@ -170,7 +170,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .assoc .. => throw (unsupported "an associated type with no implementation")
   | .never => pure .never
   | .param _ => throw (unsupported "an unsubstituted type parameter")
-  | .logical _ | .any _ _ (.logical _) => pure .erased
+  | .logical .. | .any _ _ (.logical ..) => pure .erased
   | .any bs _ body => return .package (← rty P body) (← packageGroups P bs)
 
 /-- Whether a runtime type leaves out a type that has no value at run time,
@@ -242,7 +242,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
       | .value => .val | .shared => .shr | .mutable => .mut) (ps.map (·.2.toTy)) r.toTy
   | .never => .never
   | .const n => .const (.lit n)
-  | .erased => .logical .none
+  | .erased => .logical .none .plain
   | .table _ | .record _ => panic! "a member table or a record is no type argument"
 
 /-! ## The IR, as trees -/
@@ -955,7 +955,7 @@ partial def tyKey : Kernel.Ty → String
   | .assoc I n ts _ _ => s!"assoc {I} {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
   | .never => "never"
   | .param n => s!"param {n}"
-  | .logical _ => "logical"
+  | .logical .. => "logical"
   | .any bs ls body =>
     let b := bs.map fun (bounds, m) => s!"{m} (" ++ ", ".intercalate (bounds.map fun (I, as) =>
       I ++ " (" ++ ", ".intercalate (as.map tyKey) ++ ")") ++ ")"
@@ -2030,7 +2030,7 @@ partial def place : Place KTm KTy → LM PlaceL
         pure (.whole (path.then (.payload v (runtimePosition rts i))) ti)
       else pure (.erased ti)
     | .dynPayload l t v => do dynPayloadField P l t v (← liftE (tupleIndex f))
-    | .erased _ => pure (.erased (.logical .none))
+    | .erased _ => pure (.erased (.logical .none .plain))
   | .elem p index _ => do
     let base ← place p
     if let .dyn l (.array e _) := base then

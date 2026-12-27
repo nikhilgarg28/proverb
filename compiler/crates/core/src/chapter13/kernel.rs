@@ -18,8 +18,8 @@ use super::lower::{Memo, Scope, TypeDecls, changes_meaning, lower_id, lower_ty_i
 use super::snaps::SnapDecl;
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
-    Bound, Callee, Const, EnumDecl, Ev, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm,
-    Ty, TyParam, exactly,
+    Bound, Callee, Const, EnumDecl, Ev, Form, Integer, Len, LogicalTy, Program, Shape, StructDecl,
+    Tm, Ty, TyParam, exactly, form,
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{
@@ -36,6 +36,10 @@ use std::rc::Rc;
 impl super::exact::Declarations for Kernel<'_> {
     fn normal(&self, st: &mut Store, t: &Ty) -> Ty {
         self.norm_ty(st, t)
+    }
+
+    fn normal_form(&self, st: &mut Store, f: &Form) -> Form {
+        form::normal(&self.impls(), st, f, &[])
     }
 
     fn assoc_var(&self, st: &mut Store, t: &Ty) -> Option<String> {
@@ -1107,6 +1111,7 @@ fn carries_evidence(t: &Ty) -> bool {
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
             carries_evidence(ret) || any(params)
         }
+        Ty::Logical { form, .. } => form.any(&mut carries_evidence),
         _ => false,
     }
 }
@@ -1239,8 +1244,9 @@ impl Ty {
                     .collect(),
                 evidence: evidence.map_free(st, d, f),
             },
-            Ty::Logical { ty } => Ty::Logical {
+            Ty::Logical { ty, form } => Ty::Logical {
                 ty: ty.map_free(st, d, f),
+                form: form.map(&mut |t| t.map_free(st, d, f)),
             },
             Ty::Any {
                 binders,
@@ -1379,6 +1385,10 @@ impl Ty {
                 logicals: logicals.clone(),
                 body: Box::new(body.map_ev(st, f)),
             },
+            Ty::Logical { ty, form } => Ty::Logical {
+                ty: ty.clone(),
+                form: form.map(&mut |t| t.map_ev(st, f)),
+            },
             _ => self.clone(),
         }
     }
@@ -1457,6 +1467,10 @@ impl Ty {
                     .collect(),
                 logicals: logicals.clone(),
                 body: one(body),
+            },
+            Ty::Logical { ty, form } => Ty::Logical {
+                ty: ty.clone(),
+                form: form.map(&mut |t| t.subst_types(types)),
             },
             _ => self.clone(),
         }
@@ -1543,8 +1557,9 @@ impl Ty {
             Ty::Param { name } => lookup(types, name.as_str())
                 .cloned()
                 .unwrap_or_else(|| self.clone()),
-            Ty::Logical { ty } => Ty::Logical {
+            Ty::Logical { ty, form } => Ty::Logical {
                 ty: ty.subst_at(st, s, levels),
+                form: form.map(&mut |t| t.subst_at(st, types, s, levels)),
             },
             Ty::Any {
                 binders,
@@ -1655,25 +1670,27 @@ impl Wanted<'_> {
 
 /// The logical variable for the bound `a: I`.
 pub fn dict_name(a: &str, i: &str) -> String {
-    format!("{a}::{i}")
+    // these names are made at every use of a type parameter, so formatting
+    // them would show in the time to check std
+    [a, "::", i].concat()
 }
 
 /// The logical variable for the snapshot type of the associated type
 /// `a::N` of the bound `a: I` (`Kernel.assocName`, `core.ty.assoc`).
 pub fn assoc_name(a: &str, i: &str, n: &str) -> String {
-    format!("{a}::{i}::{n}")
+    [a, "::", i, "::", n].concat()
 }
 
 /// The logical variable for the model type of the type variable `a`, a
 /// type parameter or an associated type of one (`Kernel.modelName`).
 pub fn model_name(a: &str) -> String {
-    format!("{a}::model")
+    [a, "::model"].concat()
 }
 
 /// The logical variable for the function from `a`'s snapshots to its
 /// models (`Kernel.modelFnName`).
 pub fn model_fn_name(a: &str) -> String {
-    format!("{a}::model_of")
+    [a, "::model_of"].concat()
 }
 
 /// The logical variable for the layout of the type variable `a`
@@ -1681,20 +1698,55 @@ pub fn model_fn_name(a: &str) -> String {
 /// `size_of<a>()` names, since two types with one snapshot type can differ
 /// in size (`mach.value`).
 pub fn layout_name(a: &str) -> String {
-    format!("{a}::layout")
+    [a, "::layout"].concat()
 }
 
 /// The logical variable for the exact type of the type variable `a`
 /// ([`Kernel::exact`], `core.type.exact`, `Kernel.exactName`), a function of
 /// the type that holds the parts of the tuple types around `a`.
 pub fn exact_name(a: &str) -> String {
-    format!("{a}::exact")
+    ExactAs::Itself.name(a)
+}
+
+/// What an exact type is of, at a type `T` (`Kernel.exactNames`). At a type
+/// parameter each is a variable, since what the last three come to depends on
+/// what the parameter is ([`form::normal`]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExactAs {
+    /// Of `T`.
+    Itself,
+    /// Of the form of `Snap<T>`, as an argument of a type.
+    Snap,
+    /// Of the form of `ModelOf<T>`.
+    Model,
+    /// Of the form of `T` as an argument of a type of the logic.
+    Argument,
+}
+
+impl ExactAs {
+    pub const ALL: [ExactAs; 4] = [
+        ExactAs::Itself,
+        ExactAs::Snap,
+        ExactAs::Model,
+        ExactAs::Argument,
+    ];
+
+    /// The logical variable for it that goes with the type variable `a`.
+    pub fn name(self, a: &str) -> String {
+        let of = match self {
+            ExactAs::Itself => "::exact",
+            ExactAs::Snap => "::exact_snap",
+            ExactAs::Model => "::exact_model",
+            ExactAs::Argument => "::exact_self",
+        };
+        [a, of].concat()
+    }
 }
 
 /// The logical variable for the proof that the const parameter `n`, a
 /// number, fits `usize` (`core.check.const`, `Kernel.fitsVar`).
 pub fn fits_var(n: &str) -> String {
-    format!("{n}::fits")
+    [n, "::fits"].concat()
 }
 
 /// `usize`'s largest value at `width` bits.
@@ -1774,7 +1826,7 @@ pub(super) fn param_renaming(st: &mut Store, types: &[(String, Ty)]) -> Vec<(Str
         out.push((model_name(a), mk::var(st, &model_name(b))));
         out.push((model_fn_name(a), mk::var(st, &model_fn_name(b))));
         out.push((layout_name(a), mk::var(st, &layout_name(b))));
-        out.push((exact_name(a), mk::var(st, &exact_name(b))));
+        out.extend(ExactAs::ALL.map(|x| (x.name(a), mk::var(st, &x.name(b)))));
     }
     out
 }
@@ -1786,19 +1838,24 @@ pub fn is_model_fn_name(x: &str) -> bool {
 
 /// A type variable's snapshot type, model type, model function layout and exact type
 /// at the pointer width `w` (`Kernel.typeVarContext`).
-fn type_var_context(st: &mut Store, w: u32, v: &str, [u, m]: [u32; 2]) -> [(String, LogicalTy); 5] {
+fn type_var_context(st: &mut Store, w: u32, v: &str, [u, m]: [u32; 2]) -> [(String, LogicalTy); 8] {
     let sort = mk::sort(st, u);
     let model_sort = mk::sort(st, m);
     let layout = super::tree::id(st, &super::layout::layout_type(w));
     let (dom, body) = (mk::var(st, v), mk::var(st, &model_name(v)));
     let f = mk::pi(st, dom, body);
     let exact = super::exact::exact_var_type(st);
+    let [e, snap, model, argument] =
+        ExactAs::ALL.map(|x| (x.name(v), LogicalTy::Ty { r#type: exact }));
     [
         (v.to_string(), LogicalTy::Ty { r#type: sort }),
         (model_name(v), LogicalTy::Ty { r#type: model_sort }),
         (model_fn_name(v), LogicalTy::Ty { r#type: f }),
         (layout_name(v), LogicalTy::Ty { r#type: layout }),
-        (exact_name(v), LogicalTy::Ty { r#type: exact }),
+        e,
+        snap,
+        model,
+        argument,
     ]
 }
 
@@ -1812,7 +1869,7 @@ fn indexed_var_context(
     v: &str,
     as_: &[Tm],
     [u, m]: [u32; 2],
-) -> [(String, LogicalTy); 5] {
+) -> [(String, LogicalTy); 8] {
     let n = as_.len() as u32;
     let pis = |st: &mut Store, body: Tm| as_.iter().rev().fold(body, |b, a| mk::pi(st, *a, b));
     let args = |st: &mut Store, lift: u32| -> Vec<Tm> {
@@ -1826,6 +1883,8 @@ fn indexed_var_context(
     let layout = pis(st, layout);
     let exact = super::exact::exact_var_type(st);
     let exact = pis(st, exact);
+    let [e, snap, model, argument] =
+        ExactAs::ALL.map(|x| (x.name(v), LogicalTy::Ty { r#type: exact }));
     let (fv, fm) = (mk::var(st, v), mk::var(st, &model_name(v)));
     let (a0, a1) = (args(st, 0), args(st, 1));
     let dom = mk::apps(st, fv, a0);
@@ -1837,7 +1896,10 @@ fn indexed_var_context(
         (model_name(v), LogicalTy::Ty { r#type: model_ty }),
         (model_fn_name(v), LogicalTy::Ty { r#type: f }),
         (layout_name(v), LogicalTy::Ty { r#type: layout }),
-        (exact_name(v), LogicalTy::Ty { r#type: exact }),
+        e,
+        snap,
+        model,
+        argument,
     ]
 }
 
@@ -1847,6 +1909,11 @@ fn bound_indices(st: &mut Store, n: usize) -> Vec<Tm> {
 }
 
 const FUEL: u32 = 64;
+
+/// No element of a tuple type names another.
+pub(super) fn apart(st: &Store, elems: &[Ty], proofs: &[usize]) -> bool {
+    proofs.is_empty() && !elems.iter().any(|t| t.names_element(st))
+}
 
 /// Where a walk from a type into the types of its fields stands
 /// (`Within`): how much deeper it may go, and the structs and enums whose
@@ -2331,8 +2398,8 @@ struct KnownTypes {
     models: OfType<Stands, Option<Tm>>,
     /// [`Kernel::model_fn_within`].
     model_fns: OfType<(Stands, Stands), Tm>,
-    /// [`Kernel::exact`].
-    exacts: OfType<(), Tm>,
+    /// [`Kernel::exact_terms`].
+    exacts: OfType<(), [Tm; 4]>,
     /// The projections replaced by what implementations give
     /// ([`Impls::norm_ty`]).
     norms: Answers<Ty, Ty>,
@@ -2895,6 +2962,7 @@ impl Ty {
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
                 ret.is_closed() && params.iter().all(Ty::is_closed)
             }
+            Ty::Logical { form, .. } => !form.any(&mut |t| !t.is_closed()),
             _ => true,
         }
     }
@@ -2971,7 +3039,7 @@ pub fn ty_params_in(st: &Store, vars: &[String], t: &Ty, out: &mut Vec<String>) 
             ty_params_in(st, vars, ret, out);
             params.iter().for_each(|t| ty_params_in(st, vars, t, out))
         }
-        Ty::Logical { ty } => {
+        Ty::Logical { ty, .. } => {
             let mut found = vec![];
             logical_names(st, vars.iter().map(String::as_str), ty, &mut found);
             out.extend(found.into_iter().map(str::to_owned))
@@ -3088,7 +3156,23 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
             unify_ty(vars, s, r, q)?;
             unify_tys(vars, s, ps, ts)
         }
+        (Ty::Logical { ty: p, form: f }, Ty::Logical { ty: t, form: g }) if p == t => {
+            unify_form(vars, s, f, g)
+        }
         _ => (a == b).then_some(()),
+    }
+}
+
+/// [`unify_ty`] on the forms of two types of the logic (`Kernel.unifyForms`).
+fn unify_form(vars: &[String], s: &mut Vec<(String, Ty)>, f: &Form, g: &Form) -> Option<()> {
+    match (f, g) {
+        (Form::Snap { ty: p }, Form::Snap { ty: t })
+        | (Form::Model { ty: p }, Form::Model { ty: t })
+        | (Form::Itself { ty: p }, Form::Itself { ty: t }) => unify_ty(vars, s, p, t),
+        (Form::Parts { forms: fs }, Form::Parts { forms: gs }) if fs.len() == gs.len() => {
+            (fs.iter().zip(gs)).try_for_each(|(f, g)| unify_form(vars, s, f, g))
+        }
+        _ => (f == g).then_some(()),
     }
 }
 
@@ -3499,8 +3583,12 @@ impl<'p> Impls<'p, '_> {
                 // the trait's indices are the bound's
                 let iota = index_names(&tr.indices, &c.indices);
                 // a binding may name the receiver's logical variables, as
-                // its snapshot type (`core.ty.assoc`)
-                let renaming = param_renaming(st, &sigma);
+                // its snapshot type (`core.ty.assoc`); most supertraits are a
+                // name alone
+                let renaming = match tr.supers.iter().all(Bound::is_name) {
+                    true => vec![],
+                    false => param_renaming(st, &sigma),
+                };
                 todo.extend(tr.supers.iter().map(|s| {
                     let mut s = s.subst_all(st, &sigma, &renaming);
                     s.indices = s.indices.iter().map(|x| x.subst(st, &iota)).collect();
@@ -3656,7 +3744,7 @@ impl<'p> Impls<'p, '_> {
         let mentions = |st: &mut Store, p: &dyn Fn(&str) -> bool| {
             bindings
                 .clone()
-                .any(|u| matches!(u, Ty::Logical { ty } if ty.any_var(st, p)))
+                .any(|u| matches!(u, Ty::Logical { .. }) && u.any_name(st, p))
         };
         // an associated type with logical parameters is a function of them
         let mut variables: Vec<(String, Ty, Vec<Ty>)> = vec![];
@@ -3718,12 +3806,21 @@ impl<'p> Impls<'p, '_> {
             // what the variable's type gives each of its logical variables
             // (`type_var_context`, `Kernel::type_terms`)
             type OfType = fn(&Kernel, &mut Store, &Ty) -> Tm;
-            let of_type: [(String, OfType); 5] = [
+            let of_type: [(String, OfType); 8] = [
                 (variable.clone(), |k, st, t| k.image(st, t)),
                 (model_name(variable), |k, st, t| k.model_image(st, t)),
                 (model_fn_name(variable), |k, st, t| k.model_fn(st, t)),
                 (layout_name(variable), |k, st, t| k.layout(st, t)),
-                (exact_name(variable), |k, st, t| k.exact(st, t)),
+                (ExactAs::Itself.name(variable), |k, st, t| k.exact(st, t)),
+                (ExactAs::Snap.name(variable), |k, st, t| {
+                    k.exact_as(st, ExactAs::Snap, t)
+                }),
+                (ExactAs::Model.name(variable), |k, st, t| {
+                    k.exact_as(st, ExactAs::Model, t)
+                }),
+                (ExactAs::Argument.name(variable), |k, st, t| {
+                    k.exact_as(st, ExactAs::Argument, t)
+                }),
             ];
             for (name, term) in of_type {
                 if !mentions(st, &|x| x == name) {
@@ -4266,6 +4363,10 @@ impl<'p> Impls<'p, '_> {
                 logicals: logicals.clone(),
                 body: Box::new(self.annotate_ev(cx, read, params, evs, body)),
             },
+            Ty::Logical { ty, form } => Ty::Logical {
+                ty: ty.clone(),
+                form: form.map(&mut |t| self.annotate_ev(cx, read, params, evs, t)),
+            },
             Ty::Assoc {
                 r#trait,
                 name,
@@ -4522,6 +4623,10 @@ impl<'p> Impls<'p, '_> {
                 logicals: logicals.clone(),
                 body: Box::new(self.norm_in(st, body, seen)),
             },
+            Ty::Logical { ty, form } => Ty::Logical {
+                ty: ty.clone(),
+                form: form::normal(self, st, form, seen),
+            },
             Ty::Assoc {
                 r#trait,
                 name,
@@ -4605,6 +4710,44 @@ impl<'p> Impls<'p, '_> {
                 None
             }
         })
+    }
+}
+
+impl form::Types for Impls<'_, '_> {
+    fn normal(&self, st: &mut Store, t: &Ty, seen: &[Ty]) -> Ty {
+        self.norm_in(st, t, seen)
+    }
+
+    fn own_form(&self, st: &mut Store, t: &Ty) -> Option<Form> {
+        let Ty::Named {
+            name,
+            args,
+            evidence,
+            ..
+        } = t
+        else {
+            return None;
+        };
+        let d = declared(&self.program.structs, name)?;
+        let form = &d.own.as_ref()?.form;
+        if *form == Form::Plain {
+            return Some(Form::Plain);
+        }
+        let k = self.shapes();
+        let types: Vec<(String, Ty)> = (d.type_params.iter().map(|a| a.name.clone()))
+            .zip(args.iter().cloned())
+            .collect();
+        let evs = evidence_for(&d.type_params, &evidence.0);
+        let params = &d.type_params;
+        let terms = k.type_terms(st, Walk::TOP, &types, params, Wanted::All, &evs);
+        let of = Ty::Logical {
+            ty: LogicalTy::None,
+            form: form.clone(),
+        };
+        match k.decl_ty_at(st, params, &types, &evs, &terms, &of) {
+            Ty::Logical { form, .. } => Some(form),
+            _ => None,
+        }
     }
 }
 
@@ -5482,7 +5625,8 @@ impl<'p> Kernel<'p> {
         let Walk { read, at } = walk;
         let vars = |st: &mut Store, out: &mut Vec<(String, Tm)>, v: String, t: &Ty| {
             let (m, f) = (model_name(&v), model_fn_name(&v));
-            let (l, x) = (layout_name(&v), exact_name(&v));
+            let l = layout_name(&v);
+            let exact = ExactAs::ALL.map(|x| (x, x.name(&v)));
             if wanted.has(&v) {
                 out.push((v, self.image_within(st, at, t)));
             }
@@ -5497,8 +5641,10 @@ impl<'p> Kernel<'p> {
             if wanted.has(&l) {
                 out.push((l, self.layout(st, t)));
             }
-            if wanted.has(&x) {
-                out.push((x, self.exact(st, t)));
+            for (x, name) in exact {
+                if wanted.has(&name) {
+                    out.push((name, self.exact_as(st, x, t)));
+                }
             }
         };
         let mut out = vec![];
@@ -5656,7 +5802,18 @@ impl<'p> Kernel<'p> {
     /// The exact type of a runtime type ([`super::exact`]). A type
     /// parameter's is its own variable, as is an associated type's of one.
     pub fn exact(&self, st: &mut Store, t: &Ty) -> Tm {
-        let find = |st: &mut Store| super::exact::exact_of(self, st, t, None);
+        self.exact_as(st, ExactAs::Itself, t)
+    }
+
+    /// The exact type that `x` says, at `t`.
+    pub fn exact_as(&self, st: &mut Store, x: ExactAs, t: &Ty) -> Tm {
+        self.exact_terms(st, t)[x as usize]
+    }
+
+    /// The exact types that [`ExactAs::ALL`] lists, at `t`
+    /// (`Kernel.exactTerms`).
+    fn exact_terms(&self, st: &mut Store, t: &Ty) -> [Tm; 4] {
+        let find = |st: &mut Store| super::exact::exact_terms(self, st, t);
         self.once(st, |k| &mut k.exacts, (), t, find)
     }
 
@@ -5845,14 +6002,17 @@ impl<'p> Kernel<'p> {
     ) -> Ty {
         // A logical field shares the declaration's level parameters. Instantiate
         // those before substituting terms from the enclosing scope.
-        if let Ty::Logical { ty } = t {
-            return Ty::Logical {
-                ty: self.subst_logical(st, params, s, ty),
-            };
-        }
+        let subst = |st: &mut Store, t: &Ty| {
+            if matches!(t, Ty::Logical { .. }) {
+                let levels = self.argument_levels(st, params, s);
+                t.subst_at(st, types, s, &levels)
+            } else {
+                t.subst(st, types, s)
+            }
+        };
         // most fields write no type that carries evidence
         if !carries_evidence(t) {
-            return t.subst(st, types, s);
+            return subst(st, t);
         }
         let impls = self.impls();
         let u = impls
@@ -5868,7 +6028,7 @@ impl<'p> Kernel<'p> {
                     .subst_ev(st, types, s, evs, params, e)
                     .unwrap_or_else(|| e.clone())
             });
-        u.subst(st, types, s)
+        subst(st, &u)
     }
 
     /// [`Kernel::decl_ty_at`] at the arguments and evidence of an instance,
@@ -6121,6 +6281,7 @@ impl<'p> Kernel<'p> {
             }
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
+                ..
             } => scalar(st, *r#type),
             Ty::Param { name } => {
                 let v = mk::var(st, name);
@@ -6354,6 +6515,7 @@ impl<'p> Kernel<'p> {
             Ty::Int { signed, .. } => Some(c(st, if *signed { "Int" } else { "Nat" }, &[])),
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
+                ..
             } => Some(*r#type),
             Ty::Param { name } => Some(mk::var(st, &model_name(name))),
             Ty::Named { name, args, .. } if at.fuel > 0 => {
@@ -6759,7 +6921,7 @@ impl<'p> Kernel<'p> {
                         xs.push(self.model_image_within(st, at, u));
                         xs.push(self.model_fn_within(st, &walk.deeper(), at, u));
                         xs.push(self.layout(st, u));
-                        xs.push(self.exact(st, u));
+                        xs.extend(self.exact_terms(st, u));
                     }
                     xs.push(mk::bound(st, 0));
                     let f = c(st, &o.r#fn, &[]);
@@ -7814,9 +7976,9 @@ impl<'p> Kernel<'p> {
                         .all(|(t, u)| self.same_skeleton(st, l, t, u, true, logical))
                     && is.iter().zip(js).all(|(a, b)| self.same(st, l, a, b))
             }
-            (Ty::Logical { ty: a }, Ty::Logical { ty: b }) => {
+            (Ty::Logical { ty: a, form: f }, Ty::Logical { ty: b, form: g }) => {
                 if part {
-                    return self.conv(st, l, a, b);
+                    return self.conv(st, l, a, b) && self.same_form(st, l, f, g);
                 }
                 if a != b {
                     *logical = true;
@@ -7824,6 +7986,23 @@ impl<'p> Kernel<'p> {
                 true
             }
             _ => t == u,
+        }
+    }
+
+    /// Two types of the logic, one to the kernel, have one form
+    /// (`core.type.logical`).
+    fn same_form(&self, st: &mut Store, l: &[(String, LogicalTy)], f: &Form, g: &Form) -> bool {
+        match (f, g) {
+            (Form::Plain, Form::Plain) => true,
+            (Form::Snap { ty: t }, Form::Snap { ty: u })
+            | (Form::Model { ty: t }, Form::Model { ty: u })
+            | (Form::Itself { ty: t }, Form::Itself { ty: u }) => {
+                self.same_skeleton(st, l, t, u, true, &mut false)
+            }
+            (Form::Parts { forms: fs }, Form::Parts { forms: gs }) => {
+                fs.len() == gs.len() && fs.iter().zip(gs).all(|(f, g)| self.same_form(st, l, f, g))
+            }
+            _ => false,
         }
     }
 
@@ -8686,6 +8865,7 @@ impl<'p> Kernel<'p> {
                 _,
                 Ty::Logical {
                     ty: LogicalTy::Ty { r#type: key },
+                    ..
                 },
             ),
             (_, storage),

@@ -83,7 +83,7 @@ said! {
         runtime_calls: restate::Calls<restate::Input>,
         witnesses: (c::TmTree, Vec<c::TmTree>),
         super_witnesses: Vec<(String, c::TmTree)>,
-        assoc_terms: Vec<(String, [c::TmTree; 5])>,
+        assoc_terms: Vec<(String, [c::TmTree; 8])>,
         logic_wheres: Vec<(String, String)>,
         field_keys: String,
         fn_proofs: (Vec<String>, Vec<c::TmTree>),
