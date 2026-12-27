@@ -789,6 +789,9 @@ struct Fcx<'c, 'r> {
     /// the explicit parameters of calls that take their defaults if the
     /// body's inference leaves them unfixed (`gen.param.default.call`)
     call_defaults: Vec<CallDefault>,
+    // Contract arguments supplied by the result. Keep the call site until
+    // later uses have constrained the variable (fn.contract.determined).
+    contract_results: Vec<(Ty, Span, String, String)>,
     /// the places that closures borrow, for which a call could not tell the
     /// type yet: the argument, its type and what the closure's interface
     /// says it is
@@ -1306,6 +1309,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             normalizations: FastMap::default(),
             filled: f.filled.clone(),
             call_defaults: Vec::new(),
+            contract_results: Vec::new(),
             closure_places: Vec::new(),
             default_notes: FastMap::default(),
             logic: false,
@@ -4374,6 +4378,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.vars[i].bound = Some(self.mk(default));
             *done = true;
         }
+        for (ty, at, function, param) in std::mem::take(&mut self.contract_results) {
+            let missing = matches!(self.kind(ty), Kind::Var(_));
+            if missing || self.index_escapes(ty, at.start, false) {
+                self.report(
+                    Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!("the call to `{function}` must supply an explicit argument for {param}"),
+                        at,
+                        if missing {
+                            "neither the arguments nor the use of the result fixes this contract argument"
+                        } else {
+                            "the lifetime required by the later use is not in scope at this call"
+                        },
+                    )
+                    .help(if missing {
+                        format!("write the generic argument {param} at this call")
+                    } else {
+                        "move the call inside the block that introduces the lifetime".into()
+                    }),
+                );
+                if missing {
+                    let error = self.error_ty();
+                    self.unify(ty, error);
+                }
+            }
+        }
         // A number can be a part of the interface that fixes these.
         for (argument, ty, expected) in std::mem::take(&mut self.closure_places) {
             let expected = Exp {
@@ -5803,13 +5833,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         t
     }
 
-    fn reject_escaping_index(
-        &mut self,
-        ty: Ty,
-        destination: u32,
-        returning: bool,
-        at: Span,
-    ) -> bool {
+    fn index_escapes(&self, ty: Ty, destination: u32, returning: bool) -> bool {
         fn escapes(f: &Fcx<'_, '_>, ty: Ty, destination: u32, returning: bool) -> bool {
             match f.kind(ty) {
                 Kind::ScopedIndex(key, _) | Kind::ScopeKey(key) => {
@@ -5860,7 +5884,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => false,
             }
         }
-        if self.lending_blocks.is_empty() || !escapes(self, ty, destination, returning) {
+        !self.lending_blocks.is_empty() && escapes(self, ty, destination, returning)
+    }
+
+    fn reject_escaping_index(
+        &mut self,
+        ty: Ty,
+        destination: u32,
+        returning: bool,
+        at: Span,
+    ) -> bool {
+        if !self.index_escapes(ty, destination, returning) {
             return false;
         }
         self.report(Diagnostic::new(
@@ -9280,7 +9314,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn generic_arguments(&mut self, n: Node<'r>, f: &FnSig, written: Option<Node<'r>>) -> Vec<Ty> {
         let mut arguments = self.instantiate(f);
         let Some(written) = written else {
-            self.call_defaults(n, f, &mut arguments, None);
+            self.call_defaults(n, f, &arguments, None);
             return arguments;
         };
         let offset = f.inherited_generics;
@@ -9413,75 +9447,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
-        self.call_defaults(n, f, &mut arguments, Some(written_count));
+        self.call_defaults(n, f, &arguments, Some(written_count));
         arguments
     }
 
-    /// The explicit parameters of a call that no written argument fixes
-    /// (`fn.contract.determined`, `gen.param.default.call`). One that a
-    /// `needs` or `gives` entry mentions takes its default now; the others
-    /// take theirs if the body's inference leaves them unfixed.
-    fn call_defaults(
-        &mut self,
-        n: Node<'r>,
-        f: &FnSig,
-        arguments: &mut [Ty],
-        written: Option<usize>,
-    ) {
+    /// Contract entries and ordinary uses share the same inference variables.
+    /// A default applies only after the body has had a chance to fix one.
+    fn call_defaults(&mut self, n: Node<'r>, f: &FnSig, arguments: &[Ty], written: Option<usize>) {
         for i in f.inherited_generics + written.unwrap_or(0)..f.generics.len() {
             let p = &f.generics[i];
             if p.kind != GenericKind::Type && !p.counts && p.opaque_index.is_none() {
                 continue;
             }
-            if self.determined(f, i) && (p.default.is_none() || p.in_contract) {
-                continue;
-            }
-            // `fn.contract.determined.gives`: check this before unifying
-            // the result with its context. An explicit list of the wrong
-            // length already has a diagnostic from generic_arguments.
             if p.in_contract
-                && p.default.is_none()
                 && written.is_none()
+                && !self.determined(f, i)
                 && Self::fixes(&self.tys, f.ret, i as u32)
                 && !self.contract_input(n, f, i as u32)
             {
-                self.report(
-                    Diagnostic::new(
-                        codes::WRONG_COUNT,
-                        format!(
-                            "the call to `{}` must supply an explicit argument for {}",
-                            f.name, p.name
-                        ),
-                        n.span(),
-                        "the ordinary parameters do not determine this contract argument",
-                    )
-                    .help(format!(
-                        "write the generic argument {} at this call",
-                        p.name
-                    )),
-                );
-                arguments[i] = self.error_ty();
-                continue;
+                self.contract_results.push((
+                    arguments[i],
+                    n.span(),
+                    f.name.clone(),
+                    p.name.clone(),
+                ));
             }
-            if p.opaque_index.is_some() {
+            if p.opaque_index.is_some() || p.default.is_none() {
                 continue;
             }
             let default =
                 (self.cx.sigs.default_of(f.file, p)).map(|ty| self.tys.subst(ty, arguments));
-            if p.in_contract
-                && let Some(default) = default
-                && !self.contract_input(n, f, i as u32)
-            {
-                arguments[i] = default;
-                let note = format!(
-                    "`{}` is `{}` of `{}`, from the default",
-                    self.show_zonked(default),
-                    p.name,
-                    f.name
-                );
-                self.default_notes.insert(n.index(), note);
-                continue;
-            }
             self.call_defaults.push(CallDefault {
                 var: arguments[i],
                 default,

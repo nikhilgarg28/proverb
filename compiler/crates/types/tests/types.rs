@@ -1130,8 +1130,8 @@ fn written_contract_arguments_take_precedence_over_defaults() {
         ("let value: bool = get() # (&x);", 0),
         ("let value: u32 = get() # (&x);", 1),
         ("let value: u32 = get() # (_);", 0),
-        ("let value: bool = get() # (_);", 1),
-        ("let value: bool = get();", 1),
+        ("let value: bool = get() # (_);", 0),
+        ("let value: bool = get();", 0),
     ] {
         let source = format!("{head} fn caller(x: &Tag<bool>) {{ {body} }}");
         let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
@@ -1148,12 +1148,7 @@ fn written_contract_arguments_take_precedence_over_defaults() {
 }
 
 #[test]
-fn expected_results_cannot_supply_a_contract_index() {
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../litmus-packages/fn-determined/expected-result-does-not-fix.reject.json"
-    ))
-    .unwrap();
-    let source = fixture["files"]["app/src/lib.prvb"].as_str().unwrap();
+fn contract_arguments_follow_the_result_and_later_uses_in_scope() {
     let check = |text: &str, missing: bool| {
         let (resolved, checked) = after_prefix(PackageSource::from_example(text));
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -1166,22 +1161,33 @@ fn expected_results_cannot_supply_a_contract_index() {
             );
         }
     };
-    check(source, true);
-    check(&source.replace("{ make() }", "{ make<k>() }"), false);
-    check(&source.replace(" gives(@(k === k))", ""), false);
-    // Neither a proof hole nor evidence on an enclosing call fixes k.
-    check(
-        &source
-            .replace(" gives(", " needs(@(true)) gives(")
-            .replace("{ make() }", "{ make() # (_) }"),
-        true,
-    );
+    for text in [
+        include_str!("../../../../litmus/fn-contract/result-index-from-context.accept.prvb"),
+        include_str!("../../../../litmus/fn-contract/needed-permission-from-context.accept.prvb"),
+        include_str!("../../../../litmus/fn-contract/result-type-from-context.accept.prvb"),
+        include_str!("../../../../litmus/fn-contract/inferred-from-a-later-use.accept.prvb"),
+        include_str!("../../../../litmus/fn-contract/default-after-context.accept.prvb"),
+    ] {
+        check(text, false);
+    }
+    for text in [
+        include_str!("../../../../litmus/fn-contract/result-index-not-from-scope.reject.prvb"),
+        include_str!("../../../../litmus/fn-contract/inferred-from-a-later-block.reject.prvb"),
+    ] {
+        check(text, true);
+    }
+    // A proof hole leaves the index to ordinary inference.
+    let source = "use std::lifetime::{Lifetime, Ref};
+        fn make<k: Lifetime>() -> Ref<k, u32> needs(@(true)) gives(@(k === k)) { loop {} }
+        fn caller<k: Lifetime>() -> Ref<k, u32> { make() # (_) }";
+    check(source, false);
+    check(&source.replace("make()", "make<k>()"), false);
     check(
         "use std::lifetime::{Lifetime, Ref};
         fn make<k: Lifetime>() -> Ref<k, u32> gives(@(k === k)) { loop {} }
         fn take<k: Lifetime>(x: Ref<k, u32>) needs(@(true)) {}
         fn pass<k: Lifetime>() { take<k>(make()) # (_); }",
-        true,
+        false,
     );
     check(
         "use std::lifetime::{Lifetime, Ref};

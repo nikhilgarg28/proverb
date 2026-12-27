@@ -62,8 +62,8 @@ pub struct Generic {
     /// declaring file.
     #[serde(default)]
     pub default: Option<u32>,
-    /// A function's parameter that a `needs` or `gives` entry mentions: a
-    /// call's inference does not fix it (`gen.param.default.call`).
+    /// A function parameter named in `needs` or `gives`. Its argument must
+    /// be known before looking up an entry (`fn.contract.determined`).
     #[serde(default)]
     pub in_contract: bool,
     /// `T: Closed`: its argument mentions no open name (`gen.any.closed`)

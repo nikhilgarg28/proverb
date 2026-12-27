@@ -10744,6 +10744,17 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
 /// Keep the manifest, root module, and executable selection intact. A
 /// library check does not ask the launcher to grant any permissions.
 #[test]
+fn contract_result_determines_the_needed_lifetime() {
+    let w = Workspace::new();
+    w.write(
+        "example.prvb",
+        include_str!("../../../../litmus/fn-contract/result-index-from-context.accept.prvb"),
+    );
+    let output = w.run(&["check", "--json", "example.prvb"]);
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+#[test]
 fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
     for (name, executable, code) in [
         (
@@ -10781,11 +10792,6 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             Some("P0902"),
         ),
         ("fn-entry/main-lists-a-proof.reject", true, Some("P0902")),
-        (
-            "fn-determined/expected-result-does-not-fix.reject",
-            false,
-            Some("P0201"),
-        ),
         (
             "unfold-term/signature-private-field.reject",
             false,

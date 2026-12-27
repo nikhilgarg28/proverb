@@ -79,6 +79,7 @@ structure BSt where
   body leaves them unfixed: the variable, the default, the call
   (`gen.param.default.call`). -/
   callDefaults : Array (Ty × Option Ty × Nat) := #[]
+  contractResults : Array (Ty × Nat) := #[]
   errors : Array (String × Nat) := #[]
   /-- the warnings (`unusedLocals`), which reject nothing -/
   warnings : Array (String × Nat) := #[]
@@ -944,32 +945,22 @@ def contractInput (n : Nat) (s : FnSig) (sc : TyScope) (i : Nat) : B Bool := do
     if occurs i (modeTy cx.w sc written).2 then return true
   return false
 
-/-- The explicit parameters of a call that no written argument fixes. One
-that a `needs` or `gives` entry mentions takes its default now; the others
-take theirs if the body leaves them unfixed (`gen.param.default.call`). One
-that an entry mentions, that has no default and that is read back only from the
-result is an error where the call writes nothing: an expected type does not fix
-it (`fn.contract.determined.gives`). -/
+/-- Result context and later uses constrain the same variables as ordinary
+arguments. Check for an unfixed contract argument after defaults, without
+looking for a permission in the caller's scope (fn.contract.determined). -/
 def callDefaults (n : Nat) (s : FnSig) (vs : Array Ty) (start : Nat) (written : Bool) :
     B (Array Ty) := do
   let cx ← read
   let sc : TyScope := {file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext}
-  let mut vs := vs
   for i in [start:s.generics.size] do
     let g := s.generics[i]!
+    let input := s.params.any (fun p => occurs i p.ty) || s.writtenReceiver.any (occurs i)
+    if input && g.default.isNone then continue
+    if g.inContract && !input && !written && occurs i s.ret && !(← contractInput n s sc i) then
+      modify fun st => { st with contractResults := st.contractResults.push (vs[i]!, n) }
     if g.kind == .logical then continue
-    if s.params.any (fun p => occurs i p.ty) || s.writtenReceiver.any (occurs i) then continue
     let read := if g.kind == .const then constArg cx.w sc else (readTy cx.w sc ·)
     let default := g.default.map fun d => (read d).subst vs
-    if g.inContract then
-      if let some d := default then
-        if !(← contractInput n s sc i) then
-          vs := vs.set! i d
-          continue
-      else if !written && occurs i s.ret && !(← contractInput n s sc i) then
-        report "P0201" n
-        vs := vs.set! i .error
-        continue
     modify fun st => { st with callDefaults := st.callDefaults.push (vs[i]!, default, n) }
   return vs
 
@@ -6742,6 +6733,10 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       | .int => bind i (.int "i32")
       | .float => bind i (.float 64)
       | .any | .evidence => pure ()
+  for (t, n) in (← get).contractResults do
+    if let .var v ← shallow t then
+      report "P0201" n
+      bind v .error
   -- `_` stands for a proof, or for the proposition expected, as in
   -- `assume!(_)` (`logic.hole`); where nothing says that a proof is
   -- expected, it stands for nothing (`types.tuple.dependent`)
