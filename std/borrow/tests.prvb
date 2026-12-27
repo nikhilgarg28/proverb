@@ -40,3 +40,19 @@ fn borrowed_into_owned() -> TestResult {
     };
     expect(copy && value)
 }
+
+// Neither the payload nor its tuple implements Eq.
+struct Payload {
+    value: u32,
+}
+
+#[test]
+fn borrowing_without_equality() -> TestResult {
+    let mut item = (Payload { value: 7 },);
+    let before = item.borrow().value;
+    {
+        let payload = &mut item.borrow_mut();
+        payload.value = 42;
+    }
+    expect(before == 7 && item.0.value == 42)
+}

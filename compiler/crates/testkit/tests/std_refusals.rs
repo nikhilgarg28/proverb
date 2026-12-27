@@ -188,3 +188,34 @@ fn borrowing_neither_splits_nor_collapses_keys() {
         }
     }
 }
+
+#[test]
+fn equality_requires_a_borrow_law_even_without_a_lookup() {
+    let (key, _) = include_str!("source-runs/borrow.prvb")
+        .split_once("impl BorrowEq<u32> for Key")
+        .unwrap();
+    let program = key.replace(
+        "impl Borrow<u32> for Key {",
+        "impl Borrow<u32> for Key { //~ error[P0225]",
+    );
+    if let Some(failure) = wrong(&program) {
+        panic!("missing BorrowEq {failure}");
+    }
+}
+
+#[test]
+fn separate_hash_bounds_do_not_supply_the_trace_law() {
+    let program = "
+use std::borrow::{Borrow, BorrowEq, BorrowHash};
+
+fn lookup<K: BorrowHash<u32>>(key: &K) -> u32 {
+    key.borrow()
+}
+
+fn separate<K: BorrowEq<u32> + Hash>(key: &K) -> u32 {
+    lookup<K>(&key) //~ error[P0225]
+}";
+    if let Some(failure) = wrong(program) {
+        panic!("missing BorrowHash bound {failure}");
+    }
+}

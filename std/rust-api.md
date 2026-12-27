@@ -106,7 +106,15 @@ APIs. They have no direct module-for-module Rust equivalent.
 
 `Borrow<Q>` identifies the exact logical view returned by `borrow`.
 `BorrowMut<Q>` also ties the final view to the final returned place.
-Choose the bound according to what the caller does with the view.
+Neither operation requires equality. The crate implementing `Borrow<Q>`
+must also prove `BorrowEq<Q>` whenever both representations implement
+`Eq`. That in turn requires `BorrowHash<Q>` when both implement `Hash`
+and `BorrowOrd<Q>` when both implement `Ord`. The compiler checks each
+obligation even if no caller uses the view.
+
+Generic callers name the evidence they need. For example, a hash lookup
+uses `K: BorrowHash<Q>` and `Q: Hash`. Separate bounds `K: Borrow<Q> + Hash`
+and `Q: Hash` do not supply the trace proof.
 
 | Operation | Required evidence |
 |---|---|
@@ -122,8 +130,10 @@ checks the law bodies when admitting each implementation. Directly calling
 the proof members through generic bounds still has compiler limitations.
 
 All twelve integer types and bool have identity views, all three compatibility
-proofs and `ToOwned`. A singleton tuple borrows its element and supports
-`BorrowEq` for an `Eq` element. General blanket implementations are unavailable.
+proofs and `ToOwned`. A singleton tuple borrows its element, including
+through a mutable reference. For `(T,)`, equality and ordering compare
+the sole field and hashing emits exactly its trace, with no tuple tag.
+General blanket implementations are unavailable.
 `ToOwned::to_owned` and `clone_into` both guarantee the original model when
 the owned result is borrowed again.
 

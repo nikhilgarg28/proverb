@@ -151,3 +151,33 @@ fn many_anchors() {
         }
     }
 }
+
+#[test]
+fn singleton_borrows_require_both_hash_and_order_proofs() {
+    // No caller requests either law. Removing just its provider must still
+    // fail at the BorrowEq implementation, for the entire generic family.
+    for law in ["BorrowHash", "BorrowOrd"] {
+        let mut packages = proverb_resolve::with_std(Vec::new());
+        let (_, text) = packages
+            .iter_mut()
+            .flat_map(|p| &mut p.files)
+            .find(|(path, _)| path.ends_with("borrow.prvb"))
+            .unwrap();
+        let source: &str = text;
+        let member = source.find(&format!(" {law}<T> for (T,)")).unwrap();
+        let start = source[..member].rfind("impl<").unwrap();
+        let end = member + source[member..].find("\n}").unwrap() + 2;
+        *text = format!("{}{}", &source[..start], &source[end..]).into();
+        let resolved = resolve(packages);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check(&resolved, 0);
+        let errors = checked.render(&resolved);
+        assert_eq!(checked.errors(), 1, "{errors}");
+        assert!(
+            errors.contains("no implementation covers")
+                && errors.contains(law)
+                && errors.contains("BorrowEq<T> for (T,)"),
+            "{errors}"
+        );
+    }
+}
