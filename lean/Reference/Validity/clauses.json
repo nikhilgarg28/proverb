@@ -395,12 +395,12 @@
     ]
   },
   "core.check.impl.founded": {
-    "open": "Ground source-world formation, determine the treatment of existential trait-value binders and bodies, and establish the remaining implementation bound rules and Core admission. Reconcile the older marked text with the accepted revisions before whole-rule review.",
+    "open": "Ground source-world formation, the remaining implementation bound rules and Core admission. Reconcile the older marked text with the accepted revisions before whole-rule review. The source head gate and overall translation of trait values are separate stages.",
     "parts": [
       {
         "rfc": "0072",
         "quote": "`ModelOf<S<B..>>` for a run-time struct or enum `S`, where no `Model` is implemented for `S` at any arguments. `B..` are any types a head may name (M3). A union's model is its snapshot, and a logical struct's is the struct itself, so neither counts.",
-        "scope": "At every position reached from a resolved implementation receiver or argument, an ordinary projection is forbidden and the structural exception requires the model language item, member, runtime nominal declaration and absence of a written replacement. The path judgment covers nominal and tuple parts, array elements, pointer and snapshot targets, logical arrows, and function-pointer parameters, contract entries and results. Success of the executable gate is equivalent to validity of every such path. A violation produces P0236 at the implementation before its bounds and members are read.",
+        "scope": "At every visited position, an ordinary projection is forbidden and the structural exception requires the model language item, member, runtime nominal declaration and absence of a written replacement. This includes nested nominal and tuple parts, array elements, pointer and snapshot targets, logical arrows, function-pointer parameters, contract entries and results, and the body and written binder types of an existential trait value. The left projection synthesized for a binder equality is a member label. The checker examines the written right side and trait arguments.",
         "proofs": [
           "HeadAdmission.replacement",
           "HeadAdmission.structural",
@@ -414,6 +414,16 @@
           "HeadAdmission.layer",
           "HeadAdmission.all_positions",
           "HeadAdmission.admits"
+        ]
+      },
+      {
+        "rfc": "0072",
+        "quote": "Anywhere in a head: the receiver or a trait argument (M5).",
+        "scope": "For resolved receiver and argument types, the actual gate accepts exactly when every position has an allowed form. A rejecting position anywhere in either forces the same declaration-located P0236 in the foundedness pass, including for unused implementations. A diagnostic from the gate always has such a witness. This does not assert that all well-formed source types translate to Core.",
+        "proofs": [
+          "HeadAdmission.admits",
+          "HeadAdmission.rejects_at",
+          "HeadAdmission.forbidden_position"
         ]
       }
     ]
@@ -1640,7 +1650,8 @@
           "SourceHead.order",
           "SourceHead.source_diagnostics",
           "SourceHead.model_overlap",
-          "HeadAdmission.reported"
+          "HeadAdmission.reported",
+          "HeadAdmission.forbidden_position"
         ]
       }
     ]

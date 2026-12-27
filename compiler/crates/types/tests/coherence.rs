@@ -128,7 +128,6 @@ fn qualified_projection_requires_unique_evidence() {
     assert!(overlapping.contains("P0219"), "{overlapping}");
 }
 
-
 #[test]
 fn projections_in_function_pointer_entries_are_checked_in_impl_heads() {
     let prefix = "trait Source { type Item; } trait Tag<F> {} struct Cell<T> { v: T }";
@@ -143,6 +142,29 @@ fn projections_in_function_pointer_entries_are_checked_in_impl_heads() {
                 assert_eq!(report.matches("error[").count(), 1, "{report}");
             } else {
                 assert!(report.is_empty(), "{clause}: {report}");
+            }
+        }
+    }
+}
+
+#[test]
+fn projections_in_trait_value_types_are_checked_in_impl_heads() {
+    let prefix =
+        "trait Source { type Item; } trait Tag<F> {} trait Bound<A> {} struct Cell<T> { v: T }";
+    for shape in [
+        "Any<|S: Source| -> (fn(S) -> u32, ENTRY)>",
+        "Any<|S: Bound<ENTRY>| -> fn(S) -> u32>",
+        "Any<|S: Source<Item = ENTRY>| -> fn(S) -> u32>",
+    ] {
+        for (entry, reject) in [("T::Item", true), ("u32", false)] {
+            let head = shape.replace("ENTRY", entry);
+            let source = format!("{prefix} impl<T: Source> Tag<{head}> for Cell<T> {{}}");
+            let report = errors(&source);
+            if reject {
+                assert!(report.contains("P0236"), "{head}: {report}");
+                assert_eq!(report.matches("error[").count(), 1, "{report}");
+            } else {
+                assert!(report.is_empty(), "{head}: {report}");
             }
         }
     }

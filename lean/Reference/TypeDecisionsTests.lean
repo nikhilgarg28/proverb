@@ -226,6 +226,21 @@ def checkStructuralHeads : IO Unit := do
         (Founded.headNamesAssociated w (pointer (.assoc model "M" [row])) == custom)
       assertThat "an ordinary projection in a contract entry is forbidden in a head"
         (Founded.headNamesAssociated w (pointer (.assoc model "Other" [row])))
+    let binder := Ty.bound 0 0
+    let slot := Ty.assoc "Source" "Item" [binder]
+    let good := Ty.int "u32"
+    let ordinary := Ty.assoc model "Other" [row]
+    let candidates := fun t => [
+      Ty.any [.hidden [] 0] (.tuple [binder, t]),
+      .any [.hidden [.trait "Bound" [t]] 0] binder,
+      .any [.hidden [.equal slot t] 0] binder,
+      .any [.hiddenValue t] binder]
+    assertThat "every written type in a trait-value head checks ordinary projections"
+      ((candidates ordinary).all (Founded.headNamesAssociated w))
+    assertThat "binder equality labels introduce no written projection"
+      (!(candidates good).any (Founded.headNamesAssociated w))
+    assertThat "the structural model exception applies in trait-value heads"
+      ((candidates (.assoc model "M" [row])).all fun t => Founded.headNamesAssociated w t == custom)
 
 
 def checkModelAtExit : IO Unit := do

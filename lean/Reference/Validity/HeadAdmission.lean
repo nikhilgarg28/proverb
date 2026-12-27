@@ -131,14 +131,14 @@ theorem reported (w : World) (tb : Founded.Tables) (ix : Nat) (inside : ix < w.i
   simp [instance_error w tb ix diag bad]
 
 /-- Positions examined by this source head-form check. A const array
-length is a value. The body and binders of an existential trait-value
-type are outside this traversal. -/
+length is a value. A trait-value binder equality contributes its written
+right-hand type. Its left projection is synthesized from the member name. -/
 -- spec: core.check.impl.founded
 def children : Ty → List Ty
-  | .tuple ts | .adt _ ts | .assoc _ _ ts => ts
-  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ | .entry e _ => [e]
+  | .tuple ts | .adt _ ts | .assoc _ _ ts | .trait _ ts | .hidden ts _ => ts
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ | .entry e _ | .hiddenValue e | .equal _ e => [e]
   | .arrow a b => [a, b]
-  | .fnPtr ps r _ => r :: ps
+  | .fnPtr ps r _ | .any ps r => r :: ps
   | _ => []
 
 /-- The form restriction at a single type position. -/
@@ -187,7 +187,7 @@ decreasing_by
     have smaller (t s : Ty) (m : s ∈ children t) : sizeOf s < sizeOf t := by
       cases t <;> simp [children] at m
       case arrow => rcases m with h | h <;> subst s <;> simp_wf <;> omega
-      case fnPtr =>
+      case fnPtr | any =>
         rcases m with h | h
         · subst s; simp_wf <;> omega
         · have bound := List.sizeOf_lt_of_mem h
@@ -237,5 +237,27 @@ def stage (w : World) : Stage TraitInstance Unit (Nat × String × Nat) where
       simp only [List.any_eq_true.mp hit, reduceCtorEq, not_false_eq_true]
     · rename_i miss
       simp only [mt List.any_eq_true.mpr miss, not_true_eq_false]
+
+/-- A concrete rejecting position can be recovered from any diagnostic
+of this gate, and every such position forces this exact diagnostic. -/
+-- spec: core.check.impl.founded
+theorem rejects_at (w : World) (i : TraitInstance) (d : Nat × String × Nat) :
+    checkHead w i = .error d ↔ d = (i.file, "P0236", i.node) ∧
+      ∃ t ∈ i.application.receiver :: i.application.arguments.toList,
+        ∃ u, Position t u ∧ ¬ Here w u := by
+  classical
+  change (stage w).check i = .error d ↔ _
+  rw [(stage w).errors]
+  change (_ ∧ ¬ Valid w i) ↔ _
+  simp only [Valid, Classical.not_forall, exists_prop]
+
+/-- Every invalid position in a registered declaration reaches the
+source diagnostics, including positions within trait arguments. -/
+-- spec: core.check.impl.founded gen.impl.no-specialization
+theorem forbidden_position (w : World) (tb : Founded.Tables) (ix : Nat) (inside : ix < w.instances.size)
+    (t u : Ty) (root : t ∈ w.instances[ix]!.application.receiver :: w.instances[ix]!.application.arguments.toList)
+    (path : Position t u) (forbidden : ¬ Here w u) :
+    (w.instances[ix]!.file, "P0236", w.instances[ix]!.node) ∈ (Founded.prepare w tb).2.toList :=
+  reported w tb ix inside _ ((rejects_at w _ _).mpr ⟨rfl, t, root, u, path, forbidden⟩)
 
 end Reference.Validity.HeadAdmission

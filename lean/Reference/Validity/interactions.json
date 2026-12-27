@@ -878,8 +878,8 @@
           "core.check.impl.founded",
           "gen.impl.no-specialization"
         ],
-        "proof": "HeadAdmission.reported",
-        "scope": "Every registered implementation whose head gate fails contributes the source diagnostic at its declaration, independent of search or use."
+        "proof": "HeadAdmission.forbidden_position",
+        "scope": "An explicit forbidden position in the receiver or any argument of any registered implementation forces the exact P0236 at that declaration, including when no call selects it. A position can cross contract entries, a trait-value body or a written binder type."
       }
     ]
   }

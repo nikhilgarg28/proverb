@@ -138,12 +138,12 @@ def headNamesAssociated (w : World) : Ty → Bool
     (structuralSource w (.assoc tr member [.adt k args])).isNone ||
       (w.adts[k]?).any (·.kind == "UnionItem") || headNamesAssociated w (.adt k args)
   | .assoc .. => true
-  | .tuple ts | .adt _ ts => ts.attach.any fun t =>
+  | .tuple ts | .adt _ ts | .trait _ ts | .hidden ts _ => ts.attach.any fun t =>
     have _ := List.sizeOf_lt_of_mem t.property
     headNamesAssociated w t.val
-  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ | .entry e _ => headNamesAssociated w e
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ | .entry e _ | .hiddenValue e | .equal _ e => headNamesAssociated w e
   | .arrow a b => headNamesAssociated w a || headNamesAssociated w b
-  | .fnPtr ps r _ =>
+  | .fnPtr ps r _ | .any ps r =>
     (ps.attach.any fun t =>
       have _ := List.sizeOf_lt_of_mem t.property
       headNamesAssociated w t.val) || headNamesAssociated w r
