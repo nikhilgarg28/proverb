@@ -5457,6 +5457,17 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
         "unknown associated type marked Copy in {}",
         t.name
     );
+    if let Some(n) = t
+        .copy_assocs
+        .iter()
+        .find(|n| t.maybe_linear_assocs.contains(n))
+    {
+        fail!(
+            Rule::CheckTrait,
+            "associated type {}::{n} is marked both Copy and ?Discard",
+            t.name
+        )
+    }
     for (m, f) in &t.defaults {
         (|st: &mut Store| -> Chk<()> {
             let Some(msig) = lookup(&t.members, m.as_str()) else {
