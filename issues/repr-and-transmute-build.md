@@ -346,3 +346,8 @@ Planned at the owner's request, after RFC 0111 was accepted.
   without later features also pass these checks, except the build-only
   P0901 for an invalid alignment argument, which the testkit does not
   reach. The driver has a separate build test for that case.
+- Proved the positional integer sum and both byte round trips in
+  `Proverb.CoreSpec.ByteOrder`, using the interpreter's `Prim.toLeBytes`
+  and `Prim.fromLeBytes` at any whole-byte width and either signedness.
+  The examples decode the same four bytes as 1 and 16777216 on opposite
+  byte orders. Exposing the law in the source language remains open.

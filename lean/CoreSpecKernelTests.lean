@@ -5,6 +5,7 @@ programs of `CoreSpec.KernelLitmus`, each against the rule it expects.
   lake env lean --run CoreSpecKernelTests.lean
 -/
 import Proverb.CoreSpec.Syntax
+import Proverb.CoreSpec.ByteOrder
 import Proverb.CoreSpec.Context
 import Proverb.CoreSpec.Rules
 import Proverb.CoreSpec.Lemmas
