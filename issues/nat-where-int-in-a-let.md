@@ -3,7 +3,7 @@
 - **Kind:** task
 - **Status:** open
 - **Blocks:** nothing
-- **Rules:** `logic.int`, `types.logical`
+- **Rules:** `types.logical`
 
 ## Goal
 

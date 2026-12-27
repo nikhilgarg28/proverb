@@ -1,0 +1,6 @@
+struct Pair { a: u32, b: u32 }
+
+// The build is for another CPU, which is the only thing to say about it.
+fn load(p: &Pair, x: u64) {
+    asm x86_64 [rsi = p.b.ptr(), rdi = x] {}
+}

@@ -55,7 +55,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let (Some(arch), Some(body)) = (arch, n.child(K::Block)) else {
             // reported where the names are looked up, or by the parser
             for value in inputs.iter().filter_map(|i| first_expr(*i)) {
-                self.check(value, None);
+                if !self.asm_pointer(value) {
+                    self.check(value, None);
+                }
             }
             return self.error_ty();
         };

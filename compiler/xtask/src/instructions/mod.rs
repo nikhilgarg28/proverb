@@ -595,7 +595,7 @@ impl Arch {
         words
     }
 
-    fn from_words(&self, words: &[u64]) -> State {
+    fn state_of(&self, words: &[u64]) -> State {
         let (registers, rest) = words.split_at(self.registers.len());
         let flag = |(_, bit): &(&str, u32)| rest[0] >> bit & 1 == 1;
         State {
@@ -744,12 +744,11 @@ fn run_in(
     let out = child.wait_with_output().map_err(io)?;
     // a program that stopped early has closed its input
     let _ = writer.join();
-    let words = out.stdout.chunks_exact(8);
-    let words = words.map(|b| u64::from_le_bytes(b.try_into().expect("8 bytes")));
-    let words: Vec<u64> = words.collect();
+    let (words, _) = out.stdout.as_chunks::<8>();
+    let words: Vec<u64> = words.iter().map(|b| u64::from_le_bytes(*b)).collect();
     let outputs: Vec<State> = words
         .chunks_exact(arch.words())
-        .map(|w| arch.from_words(w))
+        .map(|w| arch.state_of(w))
         .collect();
     if outputs.len() < inputs.len() {
         let (n, s) = inputs[outputs.len()];
