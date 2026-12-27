@@ -1,6 +1,6 @@
 # RFC 0111: Fixed layouts and transmute
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/repr-and-transmute.md
 - **Supersedes:** none
 

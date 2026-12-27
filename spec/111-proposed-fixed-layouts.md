@@ -1,8 +1,8 @@
 # 111. Proposed: fixed layouts, valid bytes and transmute (RFC 0111)
 
 **Every rule in this chapter is from
-[RFC 0111](../design/rfcs/0111-repr-and-transmute.md), proposed. None is
-on main. PR 600 builds `layout.repr.align`.** It builds on
+[RFC 0111](../design/rfcs/0111-repr-and-transmute.md), which the owner accepted on 2026-12-27. Only
+`layout.repr.align` is built on main.** It builds on
 [chapter 82](82-proposed-machine-model.md), whose `mach.value.size` (RFC 0112) gives
 the size and the alignment of every type.
 The amendments at the end say what changes in other chapters. The choices behind

@@ -1,7 +1,8 @@
 # Fixed layouts and transmute
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0111
 - **Blocks:** reading a value from bytes and writing one as bytes; wire and file
   formats; reusing memory at another type
 - **Rules:** `mach.value`, `mem.layout`, `trust.layout`
@@ -9,7 +10,7 @@
 ## Question
 
 How does a type promise where its bytes are, and when may a value of one
-type be read as a value of another? RFC 0111 proposes an answer. It needs
+type be read as a value of another? RFC 0111 is the answer. It needed
 these choices.
 
 | # | Question | Recommendation | State |
@@ -315,3 +316,6 @@ so a nested struct with a proof that never holds could be made from bytes. Every
 a derive proves that bytes are valid exactly if a value is read from them. The length of a slice is
 bounded in `fits` for the same reason. That the alignment is compared between types is now called a
 choice of scope, since RFC 0121 lets a proof speak of a slice's address.
+
+The owner accepted RFC 0111 on 2026-12-27, 00:36 UTC
+([decision](../design/decisions/rfc-0111-accepted.md)).
