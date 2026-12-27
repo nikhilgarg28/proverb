@@ -3,14 +3,14 @@ error[P0298]: two variants have the tag 1
   |
 2 | enum Repeat { A = 1, B = 0, C }
   |                   - the first variant with this tag
-  |                             ^ the same tag again
+  |                             ^ `C` has the tag 1, as `A` has
 help: give the second variant a different tag
 
 error[P0298]: this tag does not fit `i8`
  --> app/main.prvb:5:26
   |
 5 | enum Overflow { A = 127, B }
-  |                          ^ outside the tag type
+  |                          ^ 128 is not an `i8`
 help: choose a tag from -128 to 127
 
 error[P0296]: `x` and `y` may both have bytes

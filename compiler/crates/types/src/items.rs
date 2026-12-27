@@ -4686,6 +4686,19 @@ fn variant_tags(
         .filter(|v| v.kind() == K::Variant)
     {
         let written = variant.child(K::Int);
+        if decl.kind() == K::UnionItem
+            && let Some(n) = written
+        {
+            return Err(Box::new(
+                Diagnostic::new(
+                    codes::VARIANT_TAG,
+                    "a union stores no tag",
+                    n.span(),
+                    "a tag on a union variant",
+                )
+                .help("leave out the tag or use an enum with an integer representation"),
+            ));
+        }
         let Some(tag) = tag else {
             if let Some(n) = written {
                 return Err(Box::new(
@@ -4724,18 +4737,25 @@ fn variant_tags(
                     codes::VARIANT_TAG,
                     format!("this tag does not fit `{}`", tag.name()),
                     at,
-                    "outside the tag type",
+                    value.map_or_else(
+                        || "outside the tag type".to_owned(),
+                        |n| {
+                            let article = if tag.signed() { "an" } else { "a" };
+                            format!("{n} is not {article} `{}`", tag.name())
+                        },
+                    ),
                 )
                 .help(format!("choose a tag from {min} to {}", limit - 1)),
             ));
         };
-        if let Some(earlier) = used.insert(value, at) {
+        let name = variant.child(K::Ident).map_or("?", |n| n.text(text));
+        if let Some((earlier, first)) = used.insert(value, (at, name)) {
             return Err(Box::new(
                 Diagnostic::new(
                     codes::VARIANT_TAG,
                     format!("two variants have the tag {value}"),
                     at,
-                    "the same tag again",
+                    format!("`{name}` has the tag {value}, as `{first}` has"),
                 )
                 .also(earlier, "the first variant with this tag")
                 .help("give the second variant a different tag"),
