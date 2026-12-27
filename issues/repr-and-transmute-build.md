@@ -384,3 +384,19 @@ Planned at the owner's request, after RFC 0111 was accepted.
   variant-value package to P0298 for the missing integer representation.
   The existing source, the entry package and the rejection are unchanged.
   The driver reported exactly that error on the tag.
+- The first CI run through the Rust tests found one older contract
+  test and two i686 checks. Test the result type and scope separately.
+  Keep the portable C wide integer's alignment independent of the
+  Proverb table that the C assertions check. The three regressions
+  passed locally and in the next CI run. The s390x test passed too.
+- Rebuilt all 1,426 local Core examples and the prelude with no further
+  differences. On both pointer widths the layout reference comparison
+  now agrees on 29 programs, 238 types and 16 diagnostics, with three
+  unsupported checks reported separately. The layout name comparison
+  agreed on 202 names and two diagnostics.
+- Added the new productions to the independent Lean parser. The local
+  parser run reported zero differences on 34,026 texts, with 3,387
+  left to the lexer and 150 texts outside the lexer reference. All
+  1,024 configuration predicates agreed. Regenerated the two typed
+  snapshots for the extra library declaration and the logical list
+  read, whose tree no longer copies a runtime place.
