@@ -2039,12 +2039,14 @@ def builtinScalar (n : Nat) : B Bool := do
 
 /-- Whether a conversion may fail on some target (`ops.as.value`); `usize`
 and `isize` are 32 or 64 bits wide. -/
-def narrows (src dst : String) : Bool :=
+def narrows (src dst : String) : Bool := Id.run do
+  -- Two occurrences of the same word type always share a target width.
+  if src == dst then return false
   let w := fun (n : String) => if n.endsWith "size" then (32, 64)
     else ((n.drop 1).toString.toNat!, (n.drop 1).toString.toNat!)
   let fmax := (w src).2
   let tmin := (w dst).1
-  match signed src, signed dst with
+  return match signed src, signed dst with
   | false, false | true, true => tmin < fmax
   | false, true => tmin ≤ fmax
   | true, false => true
