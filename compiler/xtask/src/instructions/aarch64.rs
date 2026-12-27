@@ -22,7 +22,7 @@ pub const ARCH: Arch = Arch {
     },
     constant: |c, _| c.to_string(),
     memory: |m, _| format!("[x18, {}]", 16 * m),
-    address: |base, index| format!("[{base}, {index}, lsl 2]"),
+    address: |base, index| format!("[{base}, {index}, lsl 3]"),
     program,
     clang: &["--target=aarch64-linux-gnu", "-static", "-fuse-ld=lld"],
     emulator: match cfg!(target_arch = "aarch64") {

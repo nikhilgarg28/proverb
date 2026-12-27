@@ -412,6 +412,7 @@ impl<'p> Fx<'_, 'p> {
             }
             ("aarch64", Some((x, 1))) => format!("[{base}, {x}]"),
             ("aarch64", Some((x, k))) => format!("[{base}, {x}, lsl #{}]", k.ilog2()),
+            ("riscv64", None) => format!("{n}({base})"),
             _ => return Err(unsupported("an address of this architecture")),
         })
     }
@@ -519,6 +520,8 @@ impl<'p> Fx<'_, 'p> {
                 // the parts of 8 and 16 bits are named as those of 32 there
                 let bits = match &*register.arch {
                     "aarch64" => (*width).max(32),
+                    // a part has no name of its own there
+                    "riscv64" => 64,
                     _ => *width,
                 };
                 return part_name(register, bits)
@@ -532,7 +535,25 @@ impl<'p> Fx<'_, 'p> {
             CArg::Val {
                 o: c::Operand::Const { c },
             } => {
-                return Ok(match constant(c)? {
+                let c = constant(c)?;
+                // the sign of a constant fills the bits above the 12 that an
+                // instruction there has
+                if b.arch == "riscv64" {
+                    let signed = match c {
+                        Operand::U32(n) => i64::from(n as i32),
+                        Operand::Integer {
+                            bits,
+                            value: IntegerValue::Unsigned(n),
+                            ..
+                        } if bits <= 64 => {
+                            let above = 64 - bits;
+                            (n as i64) << above >> above
+                        }
+                        _ => return Err(unsupported("an operand of an instruction")),
+                    };
+                    return Ok(signed.to_string().into());
+                }
+                return Ok(match c {
                     Operand::U32(n) | Operand::Char(n) => n.to_string(),
                     Operand::Integer { value, .. } => value.to_string(),
                     Operand::Bool(b) => u8::from(b).to_string(),
@@ -718,6 +739,12 @@ impl<'p> Fx<'_, 'p> {
                 false => None,
             };
             if input.is_some() || changed {
+                // LLVM and Cranelift can't give the frame pointer up, and C
+                // compilers crash on it or lose what they keep in it
+                if ["rbp", "x29", "s0"].contains(&&*register.name) {
+                    let what = format!("asm code that uses `{}`", register.name);
+                    return Err(unsupported(&what));
+                }
                 registers.push(AsmRegister {
                     name: register.name.clone(),
                     input,

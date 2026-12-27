@@ -170,3 +170,11 @@ with asm code for aarch64 build with the C backend; the other two backends only 
 declared yet: `ldp` and `stp`, loads and stores that also change the address, the bitwise constants whose
 pattern repeats, and all vectors. `x18` is left out, since platforms reserve it, and
 `x29` is refused as `rbp` is: Clang 18 crashes on a block that has it, at `-O0`.
+
+### 2026-12-26, riscv64
+`foundation/arch/riscv64.template` gives 113 declarations (RFC 0172), which `cargo xtask diff-instructions`
+runs in `qemu-riscv64`. The emulator loads from any address, so it doesn't notice a missing `mem_aligned`, and it
+has all three bit extensions, so it doesn't notice a missing `Has`. Not declared yet: `add_address`, jump
+tables, `mulh` and the signed divisions, and what the RFC leaves out. `s0` is refused, as `rbp` and `x29`
+are: Clang 18 loses what a block at `-O0` keeps in it. A jump whose label is out of its reach is an
+invalid program for the backends (`verify.rs`), so the message names no place in the source.

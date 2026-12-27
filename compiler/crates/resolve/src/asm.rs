@@ -64,6 +64,14 @@ pub const ARCHES: &[Arch] = &[
         numbered: &[("x", 18, "X"), ("v", 32, "V")],
         stack_pointer: &["sp", "wsp"],
     },
+    Arch {
+        name: "riscv64",
+        // The names of the calling convention. `gp` and `tp` belong to the
+        // system. There are no flags.
+        named: &[("ra", "Ra")],
+        numbered: &[("t", 7, "T"), ("a", 8, "A"), ("s", 12, "S")],
+        stack_pointer: &["sp"],
+    },
 ];
 
 pub fn arch(name: &str) -> Option<&'static Arch> {
@@ -72,11 +80,9 @@ pub fn arch(name: &str) -> Option<&'static Arch> {
 
 /// The names of the architectures, for messages.
 pub fn names() -> String {
-    ARCHES
-        .iter()
-        .map(|a| a.name)
-        .collect::<Vec<_>>()
-        .join(" and ")
+    let names: Vec<&str> = ARCHES.iter().map(|a| a.name).collect();
+    let (last, others) = names.split_last().expect("there is one");
+    format!("{} and {last}", others.join(", "))
 }
 
 impl Arch {
@@ -121,5 +127,12 @@ mod tests {
             assert!(!arm.is_register(none), "{none}");
         }
         assert!(arm.is_register("x17") && arm.is_register("x30"));
+        let risc = arch("riscv64").unwrap();
+        for none in [
+            "zero", "sp", "gp", "tp", "fp", "x10", "t7", "a8", "s12", "flags",
+        ] {
+            assert!(!risc.is_register(none), "{none}");
+        }
+        assert_eq!(risc.register_type("s11").as_deref(), Some("S11"));
     }
 }

@@ -204,7 +204,7 @@ jobs:
           ./.lake/build/bin/export chapter13 ../litmus-chapter13
           test -z "$(git status --porcelain -- ../litmus-chapter13)"
       - name: Install an emulator and a C library for ARM64 (for diff-instructions)
-        run: sudo apt-get update && sudo apt-get install -y lld qemu-user libc6-dev-arm64-cross libgcc-13-dev-arm64-cross
+        run: sudo apt-get update && sudo apt-get install -y lld qemu-user libc6-dev-{arm64,riscv64}-cross libgcc-13-dev-{arm64,riscv64}-cross
       - name: Explicit proof terms, and the proofs of std and the examples, against Lean's kernel
         working-directory: ${{ steps.validation.outputs.root }}
         run: |

@@ -14,6 +14,7 @@
 
 mod aarch64;
 mod contract;
+mod riscv64;
 mod x86_64;
 
 use contract::{Contracts, Scope, Source, Value};
@@ -44,7 +45,8 @@ struct Arch {
     constant: fn(u64, u32) -> String,
     /// The text of one of the two operands in memory, of so many bits.
     memory: fn(usize, u32) -> String,
-    /// That of the address `base + index * 4 + 24`.
+    /// That of the address `base + index * 4 + 24`, or of another one if no
+    /// contract says something of it.
     address: fn(&str, &str) -> String,
     /// The assembly of a program for `run.c`, and the number of the line at
     /// which the first of these lines is. Each has a line of its own.
@@ -55,7 +57,7 @@ struct Arch {
     emulator: Option<&'static str>,
 }
 
-const ARCHES: [Arch; 2] = [x86_64::ARCH, aarch64::ARCH];
+const ARCHES: [Arch; 3] = [x86_64::ARCH, aarch64::ARCH, riscv64::ARCH];
 
 /// General registers and flags, in the order of the architecture's lists, and
 /// what is in memory at the two operands there.

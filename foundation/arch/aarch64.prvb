@@ -6,7 +6,7 @@
 // the upper half of its register to 0. Only the loads and stores have an operand
 // in memory.
 
-use foundation::arch::{Mem, Operand, num};
+use foundation::arch::{Address, Mem, Operand, num};
 pub use foundation::arch::{
     adjacent,
     consecutive,
@@ -1077,6 +1077,87 @@ fn ands<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(!final!(n).get() ==> final!(d).get() < 9223372036854775808),
     );
 
+// `d = a & b` with each bit of `b` the other way round. The flags are the result's.
+#[instruction("bics {d}, {a}, {b}")]
+pub trusted "Arm ARM, BICS"
+fn bics<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: &mut Negative,
+        z: &mut Zero,
+        c: &mut Carry,
+        v: &mut Overflow,
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 18446744073709551616),
+        @(matches!(final!(n), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(v), Flag::Set(_))),
+        @(!final!(c).get()),
+        @(!final!(v).get()),
+        @(final!(d).get() === bit_and(a, 18446744073709551615 - b)),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(n).get() ==> 9223372036854775808 <= final!(d).get()),
+        @(!final!(n).get() ==> final!(d).get() < 9223372036854775808),
+    );
+
+// `d = 0 - s`. The flags are the result's, and `c` says whether `s` is 0.
+#[instruction("negs {d}, {s}")]
+pub trusted "Arm ARM, NEGS"
+fn negs<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(
+        n: &mut Negative,
+        z: &mut Zero,
+        c: &mut Carry,
+        v: &mut Overflow,
+        @(unfold!(only_register(operand!(s)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 18446744073709551616),
+        @(matches!(final!(n), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(v), Flag::Set(_))),
+        @(final!(c).get() ==> s === 0),
+        @(!final!(c).get() ==> 0 < s),
+        @(final!(d).get() === (18446744073709551616 - s) % 18446744073709551616),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(n).get() ==> 9223372036854775808 <= final!(d).get()),
+        @(!final!(n).get() ==> final!(d).get() < 9223372036854775808),
+    );
+
+// Compares `a` with `0 - b`, a constant that `cmp` has no room for: the flags are
+// those of `a + b`, and `c` says whether that is 18446744073709551616 or more.
+#[instruction("cmn {a}, {b}")]
+pub trusted "Arm ARM, CMN"
+fn cmn(a: u64, b: u64)
+    needs(
+        n: &mut Negative,
+        z: &mut Zero,
+        c: &mut Carry,
+        v: &mut Overflow,
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(imm12(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(n), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(v), Flag::Set(_))),
+        @(final!(c).get() ==> 18446744073709551616 <= a + b),
+        @(!final!(c).get() ==> a + b < 18446744073709551616),
+        @(final!(z).get() ==> (a + b) % 18446744073709551616 === 0),
+        @(!final!(z).get() ==> 0 < (a + b) % 18446744073709551616),
+        @(final!(n).get() ==> 9223372036854775808 <= (a + b) % 18446744073709551616),
+        @(!final!(n).get() ==> (a + b) % 18446744073709551616 < 9223372036854775808),
+    );
+
 // Compares `a` with `b`: `c` says whether `b` is at most `a`, `z` whether they are
 // equal, and as numbers with a sign `a` is less where `n` and `v` differ.
 #[instruction("cmp {a}, {b}")]
@@ -1157,6 +1238,87 @@ fn ands32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(!final!(z).get() ==> 0 < final!(d).get()),
         @(final!(n).get() ==> 2147483648 <= final!(d).get()),
         @(!final!(n).get() ==> final!(d).get() < 2147483648),
+    );
+
+// `d = a & b` with each bit of `b` the other way round. The flags are the result's.
+#[instruction("bics {d:32}, {a}, {b}")]
+pub trusted "Arm ARM, BICS"
+fn bics32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: &mut Negative,
+        z: &mut Zero,
+        c: &mut Carry,
+        v: &mut Overflow,
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 4294967296),
+        @(matches!(final!(n), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(v), Flag::Set(_))),
+        @(!final!(c).get()),
+        @(!final!(v).get()),
+        @(final!(d).get() === bit_and(a, 4294967295 - b)),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(n).get() ==> 2147483648 <= final!(d).get()),
+        @(!final!(n).get() ==> final!(d).get() < 2147483648),
+    );
+
+// `d = 0 - s`. The flags are the result's, and `c` says whether `s` is 0.
+#[instruction("negs {d:32}, {s}")]
+pub trusted "Arm ARM, NEGS"
+fn negs32<D: General>(d: &mut Gpr<D>, s: u32)
+    needs(
+        n: &mut Negative,
+        z: &mut Zero,
+        c: &mut Carry,
+        v: &mut Overflow,
+        @(unfold!(only_register(operand!(s)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 4294967296),
+        @(matches!(final!(n), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(v), Flag::Set(_))),
+        @(final!(c).get() ==> s === 0),
+        @(!final!(c).get() ==> 0 < s),
+        @(final!(d).get() === (4294967296 - s) % 4294967296),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(n).get() ==> 2147483648 <= final!(d).get()),
+        @(!final!(n).get() ==> final!(d).get() < 2147483648),
+    );
+
+// Compares `a` with `0 - b`, a constant that `cmp` has no room for: the flags are
+// those of `a + b`, and `c` says whether that is 4294967296 or more.
+#[instruction("cmn {a}, {b}")]
+pub trusted "Arm ARM, CMN"
+fn cmn32(a: u32, b: u32)
+    needs(
+        n: &mut Negative,
+        z: &mut Zero,
+        c: &mut Carry,
+        v: &mut Overflow,
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(imm12(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(n), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(v), Flag::Set(_))),
+        @(final!(c).get() ==> 4294967296 <= a + b),
+        @(!final!(c).get() ==> a + b < 4294967296),
+        @(final!(z).get() ==> (a + b) % 4294967296 === 0),
+        @(!final!(z).get() ==> 0 < (a + b) % 4294967296),
+        @(final!(n).get() ==> 2147483648 <= (a + b) % 4294967296),
+        @(!final!(n).get() ==> (a + b) % 4294967296 < 2147483648),
     );
 
 // `bit_and` of `a` and `b`.
@@ -2132,6 +2294,38 @@ fn csinc_eq<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(!z.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the two sides are equal, or the result is 0, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, eq")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_eq<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        z: Zero,
+        @(matches!(z, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(z.get() ==> final!(d).get() === a),
+        @(!z.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the two sides are equal, or the result is 0, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, eq")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_eq<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        z: Zero,
+        @(matches!(z, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(z.get() ==> final!(d).get() === a),
+        @(!z.get() ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616),
+    );
+
 // `d = a` if the two sides are equal, or the result is 0, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, eq")]
 pub trusted "Arm ARM, CSEL"
@@ -2162,6 +2356,38 @@ fn csinc_eq32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(z.get() ==> final!(d).get() === a),
         @(!z.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the two sides are equal, or the result is 0, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, eq")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_eq32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        z: Zero,
+        @(matches!(z, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(z.get() ==> final!(d).get() === a),
+        @(!z.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the two sides are equal, or the result is 0, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, eq")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_eq32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        z: Zero,
+        @(matches!(z, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(z.get() ==> final!(d).get() === a),
+        @(!z.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if they are not equal, or the result is not 0, and 0 if not.
@@ -2218,6 +2444,38 @@ fn csinc_ne<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(z.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if they are not equal, or the result is not 0, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, ne")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_ne<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        z: Zero,
+        @(matches!(z, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!z.get() ==> final!(d).get() === a),
+        @(z.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if they are not equal, or the result is not 0, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, ne")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_ne<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        z: Zero,
+        @(matches!(z, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!z.get() ==> final!(d).get() === a),
+        @(z.get() ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616),
+    );
+
 // `d = a` if they are not equal, or the result is not 0, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, ne")]
 pub trusted "Arm ARM, CSEL"
@@ -2248,6 +2506,38 @@ fn csinc_ne32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(!z.get() ==> final!(d).get() === a),
         @(z.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if they are not equal, or the result is not 0, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, ne")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_ne32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        z: Zero,
+        @(matches!(z, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!z.get() ==> final!(d).get() === a),
+        @(z.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if they are not equal, or the result is not 0, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, ne")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_ne32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        z: Zero,
+        @(matches!(z, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!z.get() ==> final!(d).get() === a),
+        @(z.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the first side is not below the second, as numbers without a sign, and 0 if not.
@@ -2304,6 +2594,38 @@ fn csinc_hs<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(!c.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the first side is not below the second, as numbers without a sign, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, hs")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_hs<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        c: Carry,
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(c.get() ==> final!(d).get() === a),
+        @(!c.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the first side is not below the second, as numbers without a sign, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, hs")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_hs<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        c: Carry,
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(c.get() ==> final!(d).get() === a),
+        @(!c.get() ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616),
+    );
+
 // `d = a` if the first side is not below the second, as numbers without a sign, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, hs")]
 pub trusted "Arm ARM, CSEL"
@@ -2334,6 +2656,38 @@ fn csinc_hs32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(c.get() ==> final!(d).get() === a),
         @(!c.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the first side is not below the second, as numbers without a sign, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, hs")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_hs32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        c: Carry,
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(c.get() ==> final!(d).get() === a),
+        @(!c.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the first side is not below the second, as numbers without a sign, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, hs")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_hs32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        c: Carry,
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(c.get() ==> final!(d).get() === a),
+        @(!c.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the first side is below the second, and 0 if not.
@@ -2390,6 +2744,38 @@ fn csinc_lo<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(c.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the first side is below the second, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, lo")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_lo<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        c: Carry,
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!c.get() ==> final!(d).get() === a),
+        @(c.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the first side is below the second, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, lo")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_lo<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        c: Carry,
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!c.get() ==> final!(d).get() === a),
+        @(c.get() ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616),
+    );
+
 // `d = a` if the first side is below the second, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, lo")]
 pub trusted "Arm ARM, CSEL"
@@ -2420,6 +2806,38 @@ fn csinc_lo32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(!c.get() ==> final!(d).get() === a),
         @(c.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the first side is below the second, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, lo")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_lo32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        c: Carry,
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!c.get() ==> final!(d).get() === a),
+        @(c.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the first side is below the second, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, lo")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_lo32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        c: Carry,
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!c.get() ==> final!(d).get() === a),
+        @(c.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the first side is above the second, and 0 if not.
@@ -2480,6 +2898,45 @@ fn csinc_hi<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(!c.get() || z.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the first side is above the second, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, hi")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_hi<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        z: Zero,
+        c: Carry,
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(c.get() && !z.get() ==> final!(d).get() === a),
+        @(!c.get() || z.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the first side is above the second, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, hi")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_hi<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        z: Zero,
+        c: Carry,
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(c.get() && !z.get() ==> final!(d).get() === a),
+        @(
+            !c.get() || z.get()
+                ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616
+        ),
+    );
+
 // `d = a` if the first side is above the second, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, hi")]
 pub trusted "Arm ARM, CSEL"
@@ -2514,6 +2971,42 @@ fn csinc_hi32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(c.get() && !z.get() ==> final!(d).get() === a),
         @(!c.get() || z.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the first side is above the second, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, hi")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_hi32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        z: Zero,
+        c: Carry,
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(c.get() && !z.get() ==> final!(d).get() === a),
+        @(!c.get() || z.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the first side is above the second, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, hi")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_hi32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        z: Zero,
+        c: Carry,
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(c.get() && !z.get() ==> final!(d).get() === a),
+        @(!c.get() || z.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the first side is not above the second, and 0 if not.
@@ -2574,6 +3067,45 @@ fn csinc_ls<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(c.get() && !z.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the first side is not above the second, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, ls")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_ls<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        z: Zero,
+        c: Carry,
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!c.get() || z.get() ==> final!(d).get() === a),
+        @(c.get() && !z.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the first side is not above the second, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, ls")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_ls<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        z: Zero,
+        c: Carry,
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!c.get() || z.get() ==> final!(d).get() === a),
+        @(
+            c.get() && !z.get()
+                ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616
+        ),
+    );
+
 // `d = a` if the first side is not above the second, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, ls")]
 pub trusted "Arm ARM, CSEL"
@@ -2608,6 +3140,42 @@ fn csinc_ls32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(!c.get() || z.get() ==> final!(d).get() === a),
         @(c.get() && !z.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the first side is not above the second, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, ls")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_ls32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        z: Zero,
+        c: Carry,
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!c.get() || z.get() ==> final!(d).get() === a),
+        @(c.get() && !z.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the first side is not above the second, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, ls")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_ls32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        z: Zero,
+        c: Carry,
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(c, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!c.get() || z.get() ==> final!(d).get() === a),
+        @(c.get() && !z.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the highest bit of the result is 1, and 0 if not.
@@ -2664,6 +3232,38 @@ fn csinc_mi<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(!n.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the highest bit of the result is 1, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, mi")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_mi<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        @(matches!(n, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() ==> final!(d).get() === a),
+        @(!n.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the highest bit of the result is 1, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, mi")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_mi<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        @(matches!(n, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() ==> final!(d).get() === a),
+        @(!n.get() ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616),
+    );
+
 // `d = a` if the highest bit of the result is 1, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, mi")]
 pub trusted "Arm ARM, CSEL"
@@ -2694,6 +3294,38 @@ fn csinc_mi32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(n.get() ==> final!(d).get() === a),
         @(!n.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the highest bit of the result is 1, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, mi")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_mi32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        @(matches!(n, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() ==> final!(d).get() === a),
+        @(!n.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the highest bit of the result is 1, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, mi")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_mi32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        @(matches!(n, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() ==> final!(d).get() === a),
+        @(!n.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the highest bit of the result is 0, and 0 if not.
@@ -2750,6 +3382,38 @@ fn csinc_pl<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(n.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the highest bit of the result is 0, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, pl")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_pl<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        @(matches!(n, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!n.get() ==> final!(d).get() === a),
+        @(n.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the highest bit of the result is 0, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, pl")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_pl<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        @(matches!(n, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!n.get() ==> final!(d).get() === a),
+        @(n.get() ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616),
+    );
+
 // `d = a` if the highest bit of the result is 0, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, pl")]
 pub trusted "Arm ARM, CSEL"
@@ -2780,6 +3444,38 @@ fn csinc_pl32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(!n.get() ==> final!(d).get() === a),
         @(n.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the highest bit of the result is 0, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, pl")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_pl32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        @(matches!(n, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!n.get() ==> final!(d).get() === a),
+        @(n.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the highest bit of the result is 0, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, pl")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_pl32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        @(matches!(n, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!n.get() ==> final!(d).get() === a),
+        @(n.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the first side is less than the second, as numbers with a sign, and 0 if not.
@@ -2840,6 +3536,45 @@ fn csinc_lt<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(n.get() === v.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the first side is less than the second, as numbers with a sign, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, lt")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_lt<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() !== v.get() ==> final!(d).get() === a),
+        @(n.get() === v.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the first side is less than the second, as numbers with a sign, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, lt")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_lt<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() !== v.get() ==> final!(d).get() === a),
+        @(
+            n.get() === v.get()
+                ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616
+        ),
+    );
+
 // `d = a` if the first side is less than the second, as numbers with a sign, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, lt")]
 pub trusted "Arm ARM, CSEL"
@@ -2874,6 +3609,42 @@ fn csinc_lt32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(n.get() !== v.get() ==> final!(d).get() === a),
         @(n.get() === v.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the first side is less than the second, as numbers with a sign, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, lt")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_lt32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() !== v.get() ==> final!(d).get() === a),
+        @(n.get() === v.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the first side is less than the second, as numbers with a sign, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, lt")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_lt32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() !== v.get() ==> final!(d).get() === a),
+        @(n.get() === v.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the first side is not less than the second, and 0 if not.
@@ -2934,6 +3705,45 @@ fn csinc_ge<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(n.get() !== v.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the first side is not less than the second, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, ge")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_ge<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() === v.get() ==> final!(d).get() === a),
+        @(n.get() !== v.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the first side is not less than the second, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, ge")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_ge<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() === v.get() ==> final!(d).get() === a),
+        @(
+            n.get() !== v.get()
+                ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616
+        ),
+    );
+
 // `d = a` if the first side is not less than the second, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, ge")]
 pub trusted "Arm ARM, CSEL"
@@ -2968,6 +3778,42 @@ fn csinc_ge32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(n.get() === v.get() ==> final!(d).get() === a),
         @(n.get() !== v.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the first side is not less than the second, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, ge")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_ge32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() === v.get() ==> final!(d).get() === a),
+        @(n.get() !== v.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the first side is not less than the second, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, ge")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_ge32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(n.get() === v.get() ==> final!(d).get() === a),
+        @(n.get() !== v.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the first side is greater than the second, as numbers with a sign, and 0 if not.
@@ -3046,6 +3892,49 @@ fn csinc_gt<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(z.get() || n.get() !== v.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the first side is greater than the second, as numbers with a sign, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, gt")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_gt<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        z: Zero,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!z.get() && n.get() === v.get() ==> final!(d).get() === a),
+        @(z.get() || n.get() !== v.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the first side is greater than the second, as numbers with a sign, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, gt")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_gt<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        z: Zero,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!z.get() && n.get() === v.get() ==> final!(d).get() === a),
+        @(
+            z.get() || n.get() !== v.get()
+                ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616
+        ),
+    );
+
 // `d = a` if the first side is greater than the second, as numbers with a sign, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, gt")]
 pub trusted "Arm ARM, CSEL"
@@ -3084,6 +3973,46 @@ fn csinc_gt32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(!z.get() && n.get() === v.get() ==> final!(d).get() === a),
         @(z.get() || n.get() !== v.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the first side is greater than the second, as numbers with a sign, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, gt")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_gt32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        z: Zero,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!z.get() && n.get() === v.get() ==> final!(d).get() === a),
+        @(z.get() || n.get() !== v.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the first side is greater than the second, as numbers with a sign, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, gt")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_gt32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        z: Zero,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!z.get() && n.get() === v.get() ==> final!(d).get() === a),
+        @(z.get() || n.get() !== v.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the first side is not greater than the second, and 0 if not.
@@ -3162,6 +4091,49 @@ fn csinc_le<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(!z.get() && n.get() === v.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the first side is not greater than the second, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, le")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_le<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        z: Zero,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(z.get() || n.get() !== v.get() ==> final!(d).get() === a),
+        @(!z.get() && n.get() === v.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the first side is not greater than the second, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, le")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_le<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        n: Negative,
+        z: Zero,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(z.get() || n.get() !== v.get() ==> final!(d).get() === a),
+        @(
+            !z.get() && n.get() === v.get()
+                ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616
+        ),
+    );
+
 // `d = a` if the first side is not greater than the second, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, le")]
 pub trusted "Arm ARM, CSEL"
@@ -3200,6 +4172,46 @@ fn csinc_le32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(z.get() || n.get() !== v.get() ==> final!(d).get() === a),
         @(!z.get() && n.get() === v.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the first side is not greater than the second, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, le")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_le32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        z: Zero,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(z.get() || n.get() !== v.get() ==> final!(d).get() === a),
+        @(!z.get() && n.get() === v.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the first side is not greater than the second, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, le")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_le32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        n: Negative,
+        z: Zero,
+        v: Overflow,
+        @(matches!(n, Flag::Set(_))),
+        @(matches!(z, Flag::Set(_))),
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(z.get() || n.get() !== v.get() ==> final!(d).get() === a),
+        @(!z.get() && n.get() === v.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the overflow flag is set, and 0 if not.
@@ -3256,6 +4268,38 @@ fn csinc_vs<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(!v.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the overflow flag is set, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, vs")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_vs<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        v: Overflow,
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(v.get() ==> final!(d).get() === a),
+        @(!v.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the overflow flag is set, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, vs")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_vs<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        v: Overflow,
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(v.get() ==> final!(d).get() === a),
+        @(!v.get() ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616),
+    );
+
 // `d = a` if the overflow flag is set, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, vs")]
 pub trusted "Arm ARM, CSEL"
@@ -3286,6 +4330,38 @@ fn csinc_vs32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(matches!(final!(d), Gpr::Set(_))),
         @(v.get() ==> final!(d).get() === a),
         @(!v.get() ==> final!(d).get() === (b + 1) % 4294967296),
+    );
+
+// `d = a` if the overflow flag is set, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, vs")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_vs32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        v: Overflow,
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(v.get() ==> final!(d).get() === a),
+        @(!v.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the overflow flag is set, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, vs")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_vs32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        v: Overflow,
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(v.get() ==> final!(d).get() === a),
+        @(!v.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
     );
 
 // 1 if the overflow flag is not set, and 0 if not.
@@ -3342,6 +4418,38 @@ fn csinc_vc<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
         @(v.get() ==> final!(d).get() === (b + 1) % 18446744073709551616),
     );
 
+// `d = a` if the overflow flag is not set, and each bit of `b` the other way round if not.
+#[instruction("csinv {d}, {a}, {b}, vc")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_vc<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        v: Overflow,
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!v.get() ==> final!(d).get() === a),
+        @(v.get() ==> final!(d).get() + b === 18446744073709551615),
+    );
+
+// `d = a` if the overflow flag is not set, and `d = 0 - b` if not.
+#[instruction("csneg {d}, {a}, {b}, vc")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_vc<D: General>(d: &mut Gpr<D>, a: u64, b: u64)
+    needs(
+        v: Overflow,
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!v.get() ==> final!(d).get() === a),
+        @(v.get() ==> final!(d).get() === (18446744073709551616 - b) % 18446744073709551616),
+    );
+
 // `d = a` if the overflow flag is not set, and `d = b` if not.
 #[instruction("csel {d:32}, {a}, {b}, vc")]
 pub trusted "Arm ARM, CSEL"
@@ -3373,6 +4481,74 @@ fn csinc_vc32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
         @(!v.get() ==> final!(d).get() === a),
         @(v.get() ==> final!(d).get() === (b + 1) % 4294967296),
     );
+
+// `d = a` if the overflow flag is not set, and each bit of `b` the other way round if not.
+#[instruction("csinv {d:32}, {a}, {b}, vc")]
+pub trusted "Arm ARM, CSINV"
+fn csinv_vc32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        v: Overflow,
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!v.get() ==> final!(d).get() === a),
+        @(v.get() ==> final!(d).get() + b === 4294967295),
+    );
+
+// `d = a` if the overflow flag is not set, and `d = 0 - b` if not.
+#[instruction("csneg {d:32}, {a}, {b}, vc")]
+pub trusted "Arm ARM, CSNEG"
+fn csneg_vc32<D: General>(d: &mut Gpr<D>, a: u32, b: u32)
+    needs(
+        v: Overflow,
+        @(matches!(v, Flag::Set(_))),
+        @(unfold!(only_register(operand!(a)))),
+        @(unfold!(only_register(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(!v.get() ==> final!(d).get() === a),
+        @(v.get() ==> final!(d).get() === (4294967296 - b) % 4294967296),
+    );
+
+// Asks for the memory at `a` to be in the first cache, for a load soon. It reads
+// nothing that a program can see, and an address without memory is no fault.
+#[instruction("prfm pldl1keep, {a}")]
+pub trusted "Arm ARM, PRFM"
+fn prfm_pldl1keep(a: Address);
+
+// Asks for the memory at `a` to be in the first cache, for one load soon. It reads
+// nothing that a program can see, and an address without memory is no fault.
+#[instruction("prfm pldl1strm, {a}")]
+pub trusted "Arm ARM, PRFM"
+fn prfm_pldl1strm(a: Address);
+
+// Asks for the memory at `a` to be in the second cache, for a load soon. It reads
+// nothing that a program can see, and an address without memory is no fault.
+#[instruction("prfm pldl2keep, {a}")]
+pub trusted "Arm ARM, PRFM"
+fn prfm_pldl2keep(a: Address);
+
+// Asks for the memory at `a` to be in the second cache, for one load soon. It reads
+// nothing that a program can see, and an address without memory is no fault.
+#[instruction("prfm pldl2strm, {a}")]
+pub trusted "Arm ARM, PRFM"
+fn prfm_pldl2strm(a: Address);
+
+// Asks for the memory at `a` to be in the first cache, for a store soon. It reads
+// nothing that a program can see, and an address without memory is no fault.
+#[instruction("prfm pstl1keep, {a}")]
+pub trusted "Arm ARM, PRFM"
+fn prfm_pstl1keep(a: Address);
+
+// Asks for the memory at `a` to be in the first cache, for one store soon. It reads
+// nothing that a program can see, and an address without memory is no fault.
+#[instruction("prfm pstl1strm, {a}")]
+pub trusted "Arm ARM, PRFM"
+fn prfm_pstl1strm(a: Address);
 
 #[instruction("nop")]
 pub trusted "Arm ARM, NOP"

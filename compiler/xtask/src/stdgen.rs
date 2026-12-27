@@ -67,7 +67,7 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         logical_tuples(root)?,
     ));
     generated.push((root.join("foundation/cmp/int.prvb"), integer_equality()));
-    for arch in ["aarch64", "x86_64"] {
+    for arch in ["aarch64", "riscv64", "x86_64"] {
         generated.push(instructions(root, arch)?);
     }
     // Format only finished files, after all template substitutions. The

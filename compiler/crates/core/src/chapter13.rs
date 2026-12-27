@@ -1464,12 +1464,25 @@ pub struct Register {
 
 impl Register {
     /// The number that instructions encode the register by
-    /// (`core.asm.form`): the one in its name, but for eight of x86-64. A
-    /// flag has none.
+    /// (`core.asm.form`): the one in its name on aarch64, and on x86-64 but
+    /// for eight. Those of riscv64 have the names of the calling convention.
+    /// A flag has none.
     pub fn number(&self) -> Option<u32> {
         const NAMED: [&str; 8] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"];
         if self.flag {
             return None;
+        }
+        if self.arch == "riscv64" {
+            let (letter, n) = self.name.split_at_checked(1)?;
+            return match (letter, n.parse::<u32>()) {
+                ("r", _) => Some(1),
+                ("t", Ok(n @ 0..=2)) => Some(5 + n),
+                ("t", Ok(n)) => Some(25 + n),
+                ("s", Ok(n @ 0..=1)) => Some(8 + n),
+                ("s", Ok(n)) => Some(16 + n),
+                ("a", Ok(n)) => Some(10 + n),
+                _ => None,
+            };
         }
         match (0..).zip(NAMED).find(|(_, x)| *x == self.name) {
             Some((n, _)) => (self.arch == "x86_64").then_some(n),

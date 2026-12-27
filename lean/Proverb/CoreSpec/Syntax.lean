@@ -650,9 +650,18 @@ structure Register where
   deriving Repr, DecidableEq, Inhabited
 
 /-- The number that instructions encode the register by (`core.asm.form`): the
-one in its name, but for eight of x86-64. A flag has none. -/
+one in its name, but for eight of x86-64, and but for riscv64, whose registers
+have the names of the calling convention. A flag has none. -/
 def Register.number (r : Register) : Option Nat :=
   if r.flag then none else
+  if r.arch == "riscv64" then
+    match r.name.toList.head?, (r.name.drop 1).toNat? with
+    | some 'r', _ => some 1
+    | some 't', some n => some (if n < 3 then 5 + n else 25 + n)
+    | some 's', some n => some (if n < 2 then 8 + n else 16 + n)
+    | some 'a', some n => some (10 + n)
+    | _, _ => none
+  else
   match ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"].findIdx? (· == r.name) with
   | some n => if r.arch == "x86_64" then some n else none
   | none => (String.ofList (r.name.toList.dropWhile fun c => !c.isDigit)).toNat?

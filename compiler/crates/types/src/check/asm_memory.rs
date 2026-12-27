@@ -556,18 +556,47 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ),
             }
         }
-        if arm {
-            self.arm_address(m, holds);
+        match self.asm_arch {
+            Some("aarch64") => self.arm_address(m, holds),
+            Some("riscv64") => self.riscv_address(m),
+            _ => {}
         }
     }
 
-    /// What an aarch64 load or store of a `holds` has room for: a register
-    /// that counts in bytes or in elements, or a constant.
-    fn arm_address(&mut self, m: &Operand<'r>, holds: Ty) {
-        let Kind::Int(int) = self.kind(holds) else {
+    /// What a riscv64 load or store has room for: a constant of 12 bits.
+    fn riscv_address(&mut self, m: &Operand<'r>) {
+        let Some(offset) = m.offset(self.text) else {
             return;
         };
-        let size = i64::from(int.bits(self.cx.sigs.target) / 8);
+        let message = if m.index(self.text).is_some() {
+            "an address has no register to add here: `add` makes it first".to_owned()
+        } else if !(-2048..2048).contains(&offset) {
+            format!("{offset} does not fit in an address")
+        } else {
+            return;
+        };
+        let at = m.steps.last().map_or(m.base, |(name, _)| *name);
+        self.no_room(message, at);
+    }
+
+    fn no_room(&mut self, message: String, at: Node<'r>) {
+        self.report(Diagnostic::new(
+            codes::ASM_CODE,
+            message,
+            at.span(),
+            "the instruction has no room for this",
+        ));
+    }
+
+    /// What an aarch64 load or store of a `holds` has room for: a register
+    /// that counts in bytes or in elements, or a constant. An instruction
+    /// that takes an address has that of a load of 8 bytes.
+    fn arm_address(&mut self, m: &Operand<'r>, holds: Ty) {
+        let size = match self.kind(holds) {
+            Kind::Int(int) => i64::from(int.bits(self.cx.sigs.target) / 8),
+            _ if self.takes_address(holds) => 8,
+            _ => return,
+        };
         let index = m.index(self.text);
         let Some(offset) = m.offset(self.text) else {
             return;
@@ -586,12 +615,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             return;
         };
-        self.report(Diagnostic::new(
-            codes::ASM_CODE,
-            message,
-            at.span(),
-            "the instruction has no room for this",
-        ));
+        self.no_room(message, at);
     }
 
     /// A register that is part of an address: a general one.
