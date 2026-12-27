@@ -1095,3 +1095,14 @@ Planned at the owner's request, after RFC 0111 was accepted.
   in both profiles. It ignores the unused payload, rejects a bad
   boolean and an unknown tag, and verifies both bytes on each failure.
   The empty replacement std also passed the library check.
+
+### Exported layouts and array loans
+
+The model job on 2e3297a2 ran 43 Lean executables, the random layout
+comparison, the byte reader comparison and the s390x test successfully.
+The clean-tree check identified 52 pairs of stale exports. Regenerating
+all 74 declared-alignment and target-layout programs with Lean changed
+only those 52 pairs. Every verdict, error and proof fill stayed the same.
+The five new loan and view fixtures exposed a missing serde name for
+`core.check.array-loan`. After fixing it, the Rust prelude, printer and
+JSON round-trip checks passed on the 1,499 programs.

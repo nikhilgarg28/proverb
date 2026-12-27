@@ -61,6 +61,7 @@ pub enum Rule {
     CheckDropDef,
     #[serde(rename = "core.check.element")]
     CheckElement,
+    #[serde(rename = "core.check.array-loan")]
     CheckArrayLoan,
     #[serde(rename = "core.check.end")]
     CheckEnd,
