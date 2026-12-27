@@ -2133,7 +2133,7 @@ fn implementation_overlap_keeps_the_two_binder_scopes_disjoint() {
             &mut store,
             json!({
                 "trait": "Relation",
-                "witness": {"var": {"name": "w"}},
+                "witness": var_json("w"),
                 "typeParams": [{"name": binder, "bounds": []}],
                 "ty": receiver,
                 "args": [argument],
