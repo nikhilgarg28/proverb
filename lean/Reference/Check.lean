@@ -4472,7 +4472,8 @@ partial def stepChanges (n : Nat) : B Bool := do
     return true
   | .none =>
     let f ← file
-    report "P0225" (((f.child n "DotStar").orElse fun _ => f.child n "Dot").getD n)
+    let code := if from_ matches .static _ then "P0228" else "P0225"
+    report code (((f.child n "DotStar").orElse fun _ => f.child n "Dot").getD n)
     return false
   | _ => return true
 
