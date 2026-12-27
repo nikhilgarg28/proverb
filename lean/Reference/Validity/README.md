@@ -163,8 +163,11 @@ the generic ownership actions remain open. [Declaration fix](https://github.com/
 [ProjectionBinding](ProjectionBinding.lean) connects Core parameter projections
 to equalities in the receiver's bound closure. On a scope where all matches
 agree, the lookup returns an output exactly when some bound establishes it.
-Without a binding the projection stays abstract, even when concrete
-implementation evidence is attached. A binding that resolves to another
+A parameter with one bound on a trait without supertraits satisfies this
+coherence condition for all searched arguments. Without a binding the
+projection stays abstract. Replacing the entire implementation table and
+changing the evidence on a use preserves both class decisions for a free
+member. A binding that resolves to another
 parameter uses that parameter's Copy guarantee. The interpretation of
 logical indices and the proof that admitted scopes have compatible
 equalities remain open.

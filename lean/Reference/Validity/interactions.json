@@ -685,10 +685,11 @@
       {
         "rules": [
           "core.ty.assoc",
-          "gen.assoc.copy"
+          "gen.assoc.copy",
+          "gen.assoc.discard"
         ],
-        "proof": "ProjectionBinding.abstract_copy",
-        "scope": "When the accessible bounds never assign this member, a parameter receiver at canonical arguments stays abstract and only the trait declaration controls its Copy verdict, even with concrete implementation evidence present."
+        "proof": "ProjectionBinding.implementations",
+        "scope": "For a free member of a parameter receiver, replacing the entire implementation table and independently changing the evidence on the use preserves both Copy and Discard. The proof covers all ordinary arguments and logical member indices."
       },
       {
         "rules": [

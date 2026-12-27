@@ -119,7 +119,7 @@ theorem unresolved (P : Program) (seen : List Ty) (name trait member : String) (
     | some t => exact (no b m t e).elim
 
 -- spec: core.ty.assoc gen.assoc.copy
-theorem First.member {r : Kernel.Bound → Ty → Prop} (h : First r bs t) : ∃ b ∈ bs, r b t := by
+theorem first_member {r : Kernel.Bound → Ty → Prop} (h : First r bs t) : ∃ b ∈ bs, r b t := by
   induction h with
   | here h => exact ⟨_, List.mem_cons_self, h⟩
   | later _ _ ih =>
@@ -138,14 +138,14 @@ theorem established (P : Program) (seen : List Ty) (name trait member : String) 
       Established P seen name trait member args b → a = b) (t : Ty) :
     fixedBy P seen (.param name) trait member args = some t ↔ Established P seen name trait member args t := by
   constructor
-  · intro found; exact ((equality P seen name trait member args t).mp found).member
+  · intro found; exact first_member ((equality P seen name trait member args t).mp found)
   · intro witness
     cases h : fixedBy P seen (.param name) trait member args with
     | none =>
       obtain ⟨b, m, matched⟩ := witness
       exact ((unresolved P seen name trait member args).mp h b m t matched).elim
     | some a =>
-      have actual := ((equality P seen name trait member args a).mp h).member
+      have actual := first_member ((equality P seen name trait member args a).mp h)
       rw [consistent a t actual witness]
 
 -- spec: core.ty.assoc gen.assoc.copy
@@ -243,21 +243,108 @@ theorem known_atomic (P : Program) (name trait member : String) (args : List Ty)
   simp only [structuralClass, eq]
   cases leaf <;> exact ⟨rfl, rfl⟩
 
-/-- At canonical arguments, if the accessible bounds never assign this
-member, the trait declaration decides Copy for every implementation table
-and every list of supplied evidence. -/
--- spec: core.ty.assoc gen.assoc.copy
-theorem abstract_copy (P : Program) (name trait member : String) (args : List Ty)
+/-- Whenever no equality matches, the normalized argument list may change,
+but the declaration still decides both classes. This holds with arbitrary
+implementation evidence on the original projection. -/
+-- spec: core.ty.assoc gen.assoc.copy gen.assoc.discard
+theorem abstract_classes (P : Program) (name trait member : String) (args : List Ty)
     (indices : List KTm) (evidence : List Kernel.Ev) (tr : TraitDecl)
-    (found : P.traits.find? (·.name == trait) = some tr) (canonical : args.map (normTy P) = args)
+    (found : P.traits.find? (·.name == trait) = some tr) :
+    let ts := args.map (normTy P)
+    let me : Ty := .assoc trait member (.param name :: ts) indices evidence
+    let raw : Ty := .assoc trait member (.param name :: args) indices evidence
+    (¬∃ t, Established P [me] name trait member ts t) →
+      (isCopy P raw = true ↔ member ∈ tr.copyAssocs) ∧
+      (isDiscardF P 64 raw = true ↔ member ∈ tr.assocs ∧ member ∉ tr.maybeLinearAssocs) := by
+  intro ts me raw absent
+  have stay := no_equality P name trait member args indices evidence (fun b h t m =>
+    absent ⟨t, b, h, m⟩)
+  unfold isCopy
+  rw [isCopyF, isDiscardF]
+  unfold raw
+  simp [structuralClass, stay, found]
+
+-- spec: core.ty.assoc gen.assoc.copy
+theorem closure_traits (P Q : Program) (same : P.traits = Q.traits) (ty : Ty) (b : Kernel.Bound) :
+    P.closureAt ty b = Q.closureAt ty b := by
+  have walk (k : Nat) (todo seen : List Kernel.Bound) :
+      Program.closureAt.go P ty k todo seen = Program.closureAt.go Q ty k todo seen := by
+    induction k generalizing todo seen with
+    | zero => rfl
+    | succ k ih =>
+      cases todo with
+      | nil => rfl
+      | cons b rest =>
+        simp only [Program.closureAt.go, same]
+        split <;> apply ih
+  unfold Program.closureAt
+  rw [same]
+  exact walk _ _ _
+
+/-- Adding or replacing concrete implementations cannot lend a class
+guarantee to a free member. Evidence carried by the two uses may differ. -/
+-- spec: core.ty.assoc gen.assoc.copy gen.assoc.discard
+theorem implementations (P : Program) (impls : List Impl) (name trait member : String) (args : List Ty)
+    (indices : List KTm) (left right : List Kernel.Ev) (tr : TraitDecl)
+    (found : P.traits.find? (·.name == trait) = some tr)
     (free : ∀ b ∈ available P name, b.bindings.lookup member = none) :
-    isCopy P (.assoc trait member (.param name :: args) indices evidence) = true ↔
-      member ∈ tr.copyAssocs := by
-  have stay := no_equality P name trait member args indices evidence (fun b access t m => by
-    have bind := m.2.2
-    rw [free b access] at bind
-    cases bind)
-  rw [canonical] at stay
-  exact (CopyDiscard.projection P trait member _ indices evidence tr found stay).1
+    let raw := fun ev => (.assoc trait member (.param name :: args) indices ev : Ty)
+    isCopy P (raw left) = isCopy {P with impls} (raw right) ∧
+    isDiscardF P 64 (raw left) = isDiscardF {P with impls} 64 (raw right) := by
+  intro raw
+  let Q : Program := {P with impls}
+  have members : available Q name = available P name := by
+    unfold available
+    have c : Q.closureAt (.param name) = P.closureAt (.param name) := by
+      funext b; exact closure_traits Q P rfl _ b
+    rw [c]
+  have result (R : Program) (ev : List Kernel.Ev) (decl : R.traits = P.traits)
+      (scope : available R name = available P name) :
+      (isCopy R (raw ev) = true ↔ member ∈ tr.copyAssocs) ∧
+      (isDiscardF R 64 (raw ev) = true ↔ member ∈ tr.assocs ∧ member ∉ tr.maybeLinearAssocs) := by
+    apply abstract_classes R name trait member args indices ev tr (by rwa [decl])
+    rintro ⟨t, b, mem, matched⟩
+    have bind := matched.2.2
+    rw [scope] at mem
+    rw [free b mem] at bind
+    cases bind
+  obtain ⟨copy₁, discard₁⟩ := result P left rfl rfl
+  obtain ⟨copy₂, discard₂⟩ := result Q right rfl members
+  exact ⟨Bool.eq_iff_iff.mpr (copy₁.trans copy₂.symm), Bool.eq_iff_iff.mpr (discard₁.trans discard₂.symm)⟩
+
+/-- A declared bound with no supertraits contributes exactly itself. -/
+-- spec: core.ty.assoc gen.assoc.copy
+theorem direct_closure (P : Program) (ty : Ty) (b : Kernel.Bound) (tr : TraitDecl)
+    (selected : P.traits.find? (·.name == b.trait) = some tr) (root : tr.supers = []) :
+    P.closureAt ty b = [b] := by
+  have done (k : Nat) : Program.closureAt.go P ty k [] [b] = [b] := by cases k <;> rfl
+  unfold Program.closureAt
+  rw [Program.closureAt.go]
+  simpa [selected, root] using done P.traits.length
+
+-- spec: core.ty.assoc gen.assoc.copy
+theorem direct_member (P : Program) (name member : String) (q : Kernel.TyParam) (b : Kernel.Bound)
+    (decl : P.scope.filter (·.name == name) = [q]) (bound : q.bounds = [b])
+    (tr : TraitDecl) (selected : P.traits.find? (·.name == b.trait) = some tr)
+    (root : tr.supers = []) (noArgs : b.args = []) (seen : List Ty) :
+    fixedBy P seen (.param name) b.trait member [] = b.bindings.lookup member := by
+  simp [fixedBy, bindingForProjection, decl, bound, direct_closure P _ b tr selected root, noArgs,
+    List.findSome?_cons]
+  cases b.bindings.lookup member <;> rfl
+
+/-- A single direct bound gives a coherent domain for the lookup contract,
+even with arbitrary other parameter names elsewhere in the scope. -/
+-- spec: core.ty.assoc gen.assoc.copy
+theorem direct_consistent (P : Program) (name trait member : String) (q : Kernel.TyParam) (b : Kernel.Bound)
+    (decl : P.scope.filter (·.name == name) = [q]) (bound : q.bounds = [b])
+    (tr : TraitDecl) (selected : P.traits.find? (·.name == b.trait) = some tr)
+    (root : tr.supers = []) (seen args : List Ty) (t u : Ty) :
+    Established P seen name trait member args t → Established P seen name trait member args u → t = u := by
+  have list : available P name = [b] := by
+    simp [available, decl, bound, direct_closure P _ b tr selected root]
+  rintro ⟨x, hx, mt⟩ ⟨y, hy, mu⟩
+  obtain rfl : x = b := by simpa [list] using hx
+  obtain rfl : y = x := by simpa [list] using hy
+  exact Option.some.inj (mt.2.2.symm.trans mu.2.2)
 
 end Reference.Validity.ProjectionBinding

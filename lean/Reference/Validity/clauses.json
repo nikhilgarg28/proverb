@@ -1186,21 +1186,26 @@
     "parts": [
       {
         "quote": "Under an abstract bound it remains abstract unless a known type equality determines it.",
-        "scope": "For a parameter receiver, the actual normalizer chooses among the bindings in that parameter’s bound closure. Candidates must have the same trait and positionally matching normalized ordinary arguments under Core’s evidence-insensitive type comparison. The first candidate that binds this member determines the result. If all matching outputs agree, the binding lookup returns a type exactly when there is a declarative witness for it anywhere in the closure. With no such witness, normalization preserves the member, its normalized arguments, indices and evidence. A known equality recurses on the selected type. When it resolves to a parameter, the Copy query uses that parameter’s own guarantee. When it resolves to a scalar, logical, pointer or function type, Copy and Discard both hold.",
+        "scope": "For a parameter receiver, the actual normalizer chooses among the bindings in that parameter’s bound closure. Candidates must have the same trait and positionally matching normalized ordinary arguments under Core’s evidence-insensitive type comparison. The first candidate that binds this member determines the result. If all matching outputs agree, the binding lookup returns a type exactly when there is a declarative witness for it anywhere in the closure. With no such witness, normalization preserves the member, its normalized arguments, indices and evidence. A known equality recurses on the selected type. When it resolves to a parameter, the Copy query uses that parameter’s own guarantee. When it resolves to a scalar, logical, pointer or function type, Copy and Discard both hold. When no equality matches, both class queries use the declared member, even when the original arguments normalize to different types. If the accessible bounds never bind that member, changing the whole implementation table and the supplied evidence preserves both actual decisions. If the selected parameter has one bound on a trait with no supertraits, its inherited closure is exactly that bound and coherence follows for arbitrary searched arguments without an assumption about their equality. For a trait with no ordinary arguments, lookup is exactly its supplied member binding.",
         "proofs": [
           "ProjectionBinding.arguments",
           "ProjectionBinding.candidate",
           "ProjectionBinding.first",
           "ProjectionBinding.equality",
           "ProjectionBinding.unresolved",
-          "ProjectionBinding.First.member",
+          "ProjectionBinding.first_member",
           "ProjectionBinding.established",
           "ProjectionBinding.parameter",
           "ProjectionBinding.no_equality",
           "ProjectionBinding.known_equality",
           "ProjectionBinding.known_parameter",
           "ProjectionBinding.known_atomic",
-          "ProjectionBinding.abstract_copy"
+          "ProjectionBinding.abstract_classes",
+          "ProjectionBinding.implementations",
+          "ProjectionBinding.closure_traits",
+          "ProjectionBinding.direct_closure",
+          "ProjectionBinding.direct_member",
+          "ProjectionBinding.direct_consistent"
         ]
       }
     ]
@@ -1256,7 +1261,7 @@
     "parts": [
       {
         "quote": "An abstract associated type is Copy only when its declared bounds or a known type equality establish Copy.",
-        "scope": "Given the selected trait and a projection preserved by normalization, Copy is equivalent to membership of that associated name in the trait’s Copy declarations. At that same abstract type the Copy-to-Discard law is equivalent to the explicit compatibility of its two declaration flags. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. Source checking looks up Copy on a trait member exactly when the located item has a type member with the requested identifier and that member has such a resolved bound. In every accepted Core program, all names in both class lists of every original trait refer to its declared associated types. Preparation preserves the traits. Every accepted original trait has disjoint marks. Its class annotations admit one common assignment of generic guarantees over all its members. The actual source member check selects the name with both marks, and the compatibility obtained at Core admission suffices for the class implication in admitted struct, enum and function scopes. For a parameter receiver, the actual normalizer chooses among the bindings in that parameter’s bound closure. Candidates must have the same trait and positionally matching normalized ordinary arguments under Core’s evidence-insensitive type comparison. The first candidate that binds this member determines the result. If all matching outputs agree, the binding lookup returns a type exactly when there is a declarative witness for it anywhere in the closure. With no such witness, normalization preserves the member, its normalized arguments, indices and evidence. A known equality recurses on the selected type. When it resolves to a parameter, the Copy query uses that parameter’s own guarantee. When it resolves to a scalar, logical, pointer or function type, Copy and Discard both hold.",
+        "scope": "Given the selected trait and a projection preserved by normalization, Copy is equivalent to membership of that associated name in the trait’s Copy declarations. At that same abstract type the Copy-to-Discard law is equivalent to the explicit compatibility of its two declaration flags. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. Source checking looks up Copy on a trait member exactly when the located item has a type member with the requested identifier and that member has such a resolved bound. In every accepted Core program, all names in both class lists of every original trait refer to its declared associated types. Preparation preserves the traits. Every accepted original trait has disjoint marks. Its class annotations admit one common assignment of generic guarantees over all its members. The actual source member check selects the name with both marks, and the compatibility obtained at Core admission suffices for the class implication in admitted struct, enum and function scopes. For a parameter receiver, the actual normalizer chooses among the bindings in that parameter’s bound closure. Candidates must have the same trait and positionally matching normalized ordinary arguments under Core’s evidence-insensitive type comparison. The first candidate that binds this member determines the result. If all matching outputs agree, the binding lookup returns a type exactly when there is a declarative witness for it anywhere in the closure. With no such witness, normalization preserves the member, its normalized arguments, indices and evidence. A known equality recurses on the selected type. When it resolves to a parameter, the Copy query uses that parameter’s own guarantee. When it resolves to a scalar, logical, pointer or function type, Copy and Discard both hold. If the selected parameter has one bound on a trait with no supertraits, its inherited closure is exactly that bound and coherence follows for arbitrary searched arguments without an assumption about their equality. For a trait with no ordinary arguments, lookup is exactly its supplied member binding.",
         "proofs": [
           "CopyDiscard.projection",
           "CopyDiscard.projection_law",
@@ -1286,13 +1291,16 @@
           "ProjectionBinding.first",
           "ProjectionBinding.equality",
           "ProjectionBinding.unresolved",
-          "ProjectionBinding.First.member",
+          "ProjectionBinding.first_member",
           "ProjectionBinding.established",
           "ProjectionBinding.parameter",
           "ProjectionBinding.no_equality",
           "ProjectionBinding.known_equality",
           "ProjectionBinding.known_parameter",
-          "ProjectionBinding.known_atomic"
+          "ProjectionBinding.known_atomic",
+          "ProjectionBinding.direct_closure",
+          "ProjectionBinding.direct_member",
+          "ProjectionBinding.direct_consistent"
         ]
       },
       {
@@ -1307,9 +1315,11 @@
       },
       {
         "quote": "A concrete implementation's choice of a Copy type supplies no additional guarantee to a body checked with the associated type abstract.",
-        "scope": "For every Core program and arbitrary implementation table, take a parameter receiver, canonical ordinary arguments, a selected trait, and accessible bounds that do not bind the output. The real Copy query is true exactly when the trait declares the member Copy, for any supplied implementation evidence. Its abstraction now follows from lookup and normalization. Establishing the full set of bounds at a source use and completeness of the supertrait closure remain open.",
+        "scope": "For every Core program, a parameter receiver with no matching bound equality takes both class guarantees from its trait declaration. The input arguments may change under normalization. If its accessible bounds never assign the member, replacing the entire implementation table and changing the supplied evidence leaves both class answers unchanged. This includes arbitrary trait arguments and logical member indices. Establishing the source/body bound environment and its supertrait closure remains open.",
         "proofs": [
-          "ProjectionBinding.abstract_copy"
+          "ProjectionBinding.abstract_classes",
+          "ProjectionBinding.implementations",
+          "ProjectionBinding.closure_traits"
         ]
       }
     ]
@@ -1319,7 +1329,7 @@
     "parts": [
       {
         "quote": "An associated type is Discard unless declared `type N: ?Discard`.",
-        "scope": "For a selected trait and a projection that remains abstract, the actual Discard query is true exactly when the associated name is declared and absent from its ?Discard list. The same projection’s Copy query depends on its Copy mark. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. In every accepted Core program, all names in both class lists of every original trait refer to its declared associated types. Preparation preserves the traits. Every accepted original trait has disjoint marks. Its class annotations admit one common assignment of generic guarantees over all its members. The actual source member check selects the name with both marks, and the compatibility obtained at Core admission suffices for the class implication in admitted struct, enum and function scopes. A known binding on a parameter receiver whose selected output normalizes to a scalar, logical, pointer or function type passes both Copy and Discard.",
+        "scope": "For a selected trait and a projection that remains abstract, the actual Discard query is true exactly when the associated name is declared and absent from its ?Discard list. The same projection’s Copy query depends on its Copy mark. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. In every accepted Core program, all names in both class lists of every original trait refer to its declared associated types. Preparation preserves the traits. Every accepted original trait has disjoint marks. Its class annotations admit one common assignment of generic guarantees over all its members. The actual source member check selects the name with both marks, and the compatibility obtained at Core admission suffices for the class implication in admitted struct, enum and function scopes. A known binding on a parameter receiver whose selected output normalizes to a scalar, logical, pointer or function type passes both Copy and Discard. When no equality matches, both class queries use the declared member, even when the original arguments normalize to different types. If the accessible bounds never bind that member, changing the whole implementation table and the supplied evidence preserves both actual decisions.",
         "proofs": [
           "CopyDiscard.projection",
           "CopyDiscard.projection_law",
@@ -1343,7 +1353,9 @@
           "AssociatedAdmission.conflict_rejects",
           "AssociatedAdmission.copy_classes",
           "AssociatedBounds.conflict",
-          "ProjectionBinding.known_atomic"
+          "ProjectionBinding.known_atomic",
+          "ProjectionBinding.abstract_classes",
+          "ProjectionBinding.implementations"
         ]
       },
       {

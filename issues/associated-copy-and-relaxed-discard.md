@@ -2,7 +2,7 @@
 
 - **Kind:** task
 - **Status:** closed
-- **Resolution:** source and Core reject at declaration, and admission supplies the class compatibility used in the generic Discard theorem
+- **Closed by:** [PR #939](https://github.com/nikhilgarg28/proverb/pull/939) and the checked class compatibility theorem on [PR #933](https://github.com/nikhilgarg28/proverb/pull/933)
 - **Rules:** `gen.assoc`, `types.class.copy`, `gen.assoc.copy`, `gen.assoc.discard`, `core.check.trait`
 
 ## Required behavior
