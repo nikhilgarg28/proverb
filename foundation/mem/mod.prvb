@@ -2804,6 +2804,44 @@ pub logic fn code64(xs: List<Snap<u8>>) -> Nat {
 }
 
 #[cfg(target_endian = "little")]
+logic fn read_sum64(
+    xs: List<Snap<u8>>,
+    tag: Nat,
+    d0: Nat,
+    d1: Nat,
+    d2: Nat,
+    d3: Nat,
+    d4: Nat,
+    d5: Nat,
+    d6: Nat,
+    d7: Nat,
+    _val: @(
+        tag
+            === d0 + 256 * d1 + 65536 * d2 + 16777216 * d3 + 4294967296 * d4 + 1099511627776 * d5
+                + 281474976710656 * d6
+                + 72057594037927936 * d7
+    ),
+    _d0: @(d0 === digit(xs, 0)),
+    _d1: @(d1 === digit(xs, 1)),
+    _d2: @(d2 === digit(xs, 2)),
+    _d3: @(d3 === digit(xs, 3)),
+    _d4: @(d4 === digit(xs, 4)),
+    _d5: @(d5 === digit(xs, 5)),
+    _d6: @(d6 === digit(xs, 6)),
+    _d7: @(d7 === digit(xs, 7)),
+) -> @(tag === code64(xs)) {
+    let opened = prove!(code64(xs) === unfold!(code64(xs)));
+    let s1 = add_digit(_d0, 256, _d1);
+    let s2 = add_digit(s1, 65536, _d2);
+    let s3 = add_digit(s2, 16777216, _d3);
+    let s4 = add_digit(s3, 4294967296, _d4);
+    let s5 = add_digit(s4, 1099511627776, _d5);
+    let s6 = add_digit(s5, 281474976710656, _d6);
+    let s7 = add_digit(s6, 72057594037927936, _d7);
+    logical::trans(_val, logical::trans(s7, logical::sym(opened)))
+}
+
+#[cfg(target_endian = "little")]
 pub fn read_code64(b: &[u8]) -> (tag: u64)
     needs(_n: @(8 <= b.len()))
     gives(@(tag === code64(snapshots(snap!(b)))))
@@ -2837,16 +2875,28 @@ pub fn read_code64(b: &[u8]) -> (tag: u64)
     let _d5 = prove!(d5 === digit(xs, 5));
     let _d6 = prove!(d6 === digit(xs, 6));
     let _d7 = prove!(d7 === digit(xs, 7));
-    let _calc: @(
-        tag
-            === digit(xs, 0) + 256 * digit(xs, 1) + 65536 * digit(xs, 2) + 16777216 * digit(xs, 3)
-                + 4294967296 * digit(xs, 4)
-                + 1099511627776 * digit(xs, 5)
-                + 281474976710656 * digit(xs, 6)
-                + 72057594037927936 * digit(xs, 7)
-    ) = prove!(_) by |g: Goal| g.linear();
-    let _sum = prove!(tag === unfold!(code64(xs)));
-    let _value: @(tag === code64(xs)) = prove!(_) by |g: Goal| g.open(names!(code64)).check();
+    let _value =
+        read_sum64(
+            xs,
+            model!(tag),
+            model!(d0),
+            model!(d1),
+            model!(d2),
+            model!(d3),
+            model!(d4),
+            model!(d5),
+            model!(d6),
+            model!(d7),
+            _val,
+            _d0,
+            _d1,
+            _d2,
+            _d3,
+            _d4,
+            _d5,
+            _d6,
+            _d7,
+        );
     tag
 }
 
@@ -2857,6 +2907,44 @@ pub logic fn code64(xs: List<Snap<u8>>) -> Nat {
         + 1099511627776 * digit(xs, 2)
         + 281474976710656 * digit(xs, 1)
         + 72057594037927936 * digit(xs, 0)
+}
+
+#[cfg(target_endian = "big")]
+logic fn read_sum64(
+    xs: List<Snap<u8>>,
+    tag: Nat,
+    d0: Nat,
+    d1: Nat,
+    d2: Nat,
+    d3: Nat,
+    d4: Nat,
+    d5: Nat,
+    d6: Nat,
+    d7: Nat,
+    _val: @(
+        tag
+            === d7 + 256 * d6 + 65536 * d5 + 16777216 * d4 + 4294967296 * d3 + 1099511627776 * d2
+                + 281474976710656 * d1
+                + 72057594037927936 * d0
+    ),
+    _d0: @(d0 === digit(xs, 0)),
+    _d1: @(d1 === digit(xs, 1)),
+    _d2: @(d2 === digit(xs, 2)),
+    _d3: @(d3 === digit(xs, 3)),
+    _d4: @(d4 === digit(xs, 4)),
+    _d5: @(d5 === digit(xs, 5)),
+    _d6: @(d6 === digit(xs, 6)),
+    _d7: @(d7 === digit(xs, 7)),
+) -> @(tag === code64(xs)) {
+    let opened = prove!(code64(xs) === unfold!(code64(xs)));
+    let s1 = add_digit(_d7, 256, _d6);
+    let s2 = add_digit(s1, 65536, _d5);
+    let s3 = add_digit(s2, 16777216, _d4);
+    let s4 = add_digit(s3, 4294967296, _d3);
+    let s5 = add_digit(s4, 1099511627776, _d2);
+    let s6 = add_digit(s5, 281474976710656, _d1);
+    let s7 = add_digit(s6, 72057594037927936, _d0);
+    logical::trans(_val, logical::trans(s7, logical::sym(opened)))
 }
 
 #[cfg(target_endian = "big")]
@@ -2893,16 +2981,28 @@ pub fn read_code64(b: &[u8]) -> (tag: u64)
     let _d2 = prove!(d2 === digit(xs, 2));
     let _d1 = prove!(d1 === digit(xs, 1));
     let _d0 = prove!(d0 === digit(xs, 0));
-    let _calc: @(
-        tag
-            === digit(xs, 7) + 256 * digit(xs, 6) + 65536 * digit(xs, 5) + 16777216 * digit(xs, 4)
-                + 4294967296 * digit(xs, 3)
-                + 1099511627776 * digit(xs, 2)
-                + 281474976710656 * digit(xs, 1)
-                + 72057594037927936 * digit(xs, 0)
-    ) = prove!(_) by |g: Goal| g.linear();
-    let _sum = prove!(tag === unfold!(code64(xs)));
-    let _value: @(tag === code64(xs)) = prove!(_) by |g: Goal| g.open(names!(code64)).check();
+    let _value =
+        read_sum64(
+            xs,
+            model!(tag),
+            model!(d0),
+            model!(d1),
+            model!(d2),
+            model!(d3),
+            model!(d4),
+            model!(d5),
+            model!(d6),
+            model!(d7),
+            _val,
+            _d0,
+            _d1,
+            _d2,
+            _d3,
+            _d4,
+            _d5,
+            _d6,
+            _d7,
+        );
     tag
 }
 

@@ -1224,3 +1224,16 @@ report their code at their line and the Vec comparison now erases.
 The example that uses the result to coerce still needs that operation.
 The prelude, JSON and printer checks passed on 1,501 programs after
 updating the count for the new one.
+
+### Checking the integer readers in Lean
+
+On 283d9141 the comparison of the library with Lean ran out of time
+on decode128. Replacing one large arithmetic proof by a chain of
+congruences for the weighted digits got past it, then the last four
+judgements of read_code64 timed out. Prove the same chain separately
+from the code that reads the bytes. No time limit or trusted assumption
+changed. Locally, xtask diff-library accepted 4,632 definitions, 345
+inductive types and 12,049 judgements, with 13 declarations unfinished,
+and rejected both wrong definitions. Both library snapshots passed.
+The local pr-check against the stacked base reported no errors with
+the 12 expectation changes allowed.
