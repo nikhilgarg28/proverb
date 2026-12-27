@@ -1,0 +1,13 @@
+{
+  "question": "Does a value keep apart from a buffer that is written again after its last read?",
+  "spec": [
+    "fiber.frame.lent"
+  ],
+  "rfc": "0175",
+  "issue": "issues/memory-of-a-waiting-fiber.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\n\nfn wipe(key: &mut [u8; 32]) { key = [0u8; 32]; }\n\nfn sign(inbox: &mut Receiver<u8>, first: u8) -> Result<u8, Stop> needs(&mut Suspend) {\n    let mut key = [first; 32];\n    key[1] = inbox.recv()?;\n    let tag = key[0].wrapping_add(key[1]);\n    wipe(&mut key);\n    let last = inbox.recv()?;\n    Ok(tag.wrapping_add(last))\n}\n"
+  }
+}

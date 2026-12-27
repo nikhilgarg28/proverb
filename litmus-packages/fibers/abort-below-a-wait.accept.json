@@ -1,0 +1,13 @@
+{
+  "question": "May a function abort while its callers are ones that wait?",
+  "spec": [
+    "fiber.trace"
+  ],
+  "rfc": "0175",
+  "issue": "issues/memory-of-a-waiting-fiber.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\n\nfn second(inbox: &mut Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend, &Abort) {\n    let n = inbox.recv()?;\n    if n == 0 { abort(\"zero is no size\"); }\n    Ok(n)\n}\n\nfn first(inbox: &mut Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend, &Abort) {\n    let n = second(&mut inbox)?;\n    Ok(n.wrapping_add(1))\n}\n"
+  }
+}

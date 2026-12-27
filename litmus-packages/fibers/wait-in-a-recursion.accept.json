@@ -1,8 +1,7 @@
 {
   "question": "Does each call of a recursion that waits keep a frame of its own, however deep it goes?",
   "spec": [
-    "fiber.frame.grow",
-    "fiber.trace"
+    "fiber.frame.grow"
   ],
   "rfc": "0175",
   "issue": "issues/memory-of-a-waiting-fiber.md",
