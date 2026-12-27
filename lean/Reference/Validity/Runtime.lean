@@ -144,27 +144,26 @@ theorem boolean_result {i : Intrinsic} {b : Bool} (h : Boolean i args b)
     prim i .bool ins args heap = .ok ([.bool b], heap) := by
   cases h <;> first | rfl | (rename_i x y; cases x <;> cases y <;> rfl)
 
-/-- Signed division and remainder use the existing Core arithmetic lemma
-together with the exact cell interface. -/
--- spec: core.check.prim core.dyn.steps ops.int.div
-theorem division (w : Nat) (a b : Int) (nz : b ≠ 0)
-    (q : InRange true w (a.tdiv b)) (r : InRange true w (a.tmod b))
-    (allowed : ¬ (a = -(2 ^ (w - 1)) ∧ b = -1))
+/-- Both results follow from the operand types and the single source
+obligation. Neither result needs an additional range premise. -/
+-- spec: core.check.prim core.dyn.steps ops.int.div ops.by.prop
+theorem division {w : Nat} {s : Bool} {a b : Int}
+    (ha : InRange s w a) (hb : InRange s w b) (admit : DivFact s w a b)
     (size : Bool) (ins : List Kernel.Ty) (heap : Heap) :
-    prim (.arith .div .proved) (.int w true size) ins [[.int a], [.int b]] heap =
+    prim (.arith .div .proved) (.int w s size) ins [[.int a], [.int b]] heap =
       .ok ([.int (a.tdiv b)], heap) ∧
-    prim (.arith .rem .proved) (.int w true size) ins [[.int a], [.int b]] heap =
+    prim (.arith .rem .proved) (.int w s size) ins [[.int a], [.int b]] heap =
       .ok ([.int (a.tmod b)], heap) := by
   have step (operation : ArithOp) (value : Int)
-      (h : Prim.arith operation .proved w true a b = .int value) :
-      prim (.arith operation .proved) (.int w true size) ins [[.int a], [.int b]] heap =
+      (h : Prim.arith operation .proved w s a b = .int value) :
+      prim (.arith operation .proved) (.int w s size) ins [[.int a], [.int b]] heap =
         .ok ([.int value], heap) := by
-    have dispatch : prim (.arith operation .proved) (.int w true size) ins [[.int a], [.int b]] =
-        (ofPrim (Prim.arith operation .proved w true a b) >>= fun v => pure v) := by
+    have dispatch : prim (.arith operation .proved) (.int w s size) ins [[.int a], [.int b]] =
+        (ofPrim (Prim.arith operation .proved w s a b) >>= fun v => pure v) := by
       cases operation <;> rfl
     rw [dispatch, h]
     rfl
-  obtain ⟨d, m⟩ := divRem w a b nz q r allowed
+  obtain ⟨d, m⟩ := divRem ha hb admit
   exact ⟨step _ _ d, step _ _ m⟩
 
 /-- On the proved path every admitted calculation returns its mathematical

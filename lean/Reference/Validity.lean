@@ -4,6 +4,7 @@ import Reference.Validity.CastSlot
 import Reference.Validity.Configuration
 import Reference.Validity.Conversion
 import Reference.Validity.Integer
+import Reference.Validity.Obligation
 import Reference.Validity.Orphan
 import Reference.Validity.Resolution
 import Reference.Validity.Runtime

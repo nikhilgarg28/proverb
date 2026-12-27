@@ -94,14 +94,82 @@ theorem elide (w : Nat) (s : Bool) (x y : Int) (bound : InRange s w (x+y)) :
   simp [Prim.arith, Prim.byMode, (fitsRange ..).mpr bound]
   <;> rfl
 
--- On the admitted domain the primitives give truncating division and remainder.
--- Overflow of the quotient is excluded, as is the signed MIN/-1 remainder pair.
+/-- The same condition governs division and remainder, including
+signed remainder when the mathematical remainder would be zero. -/
+-- spec: ops.by.prop ops.int.div
+def DivFact (s : Bool) (w : Nat) (a b : Int) : Prop :=
+  b ≠ 0 ∧ (s = true → ¬ (a = -(2 ^ (w - 1)) ∧ b = -1))
+
+/-- Division by a divisor with magnitude greater than one strictly
+shrinks a nonzero dividend. The only possible overflow is MIN / -1. -/
+-- spec: ops.by.prop ops.int.div
+theorem divFact_iff {s : Bool} {w : Nat} {a b : Int}
+    (ha : InRange s w a) (hb : InRange s w b) :
+    DivFact s w a b ↔ b ≠ 0 ∧ InRange s w (a.tdiv b) := by
+  cases s
+  · have lo := Int.tdiv_nonneg ha.1 hb.1
+    have hi := Int.lt_of_le_of_lt (Int.tdiv_le_self b ha.1) ha.2
+    simp [DivFact, InRange, lo, hi]
+  · have pos : (0 : Int) < 2 ^ (w - 1) := Int.pow_pos (by decide)
+    have bound := Int.natAbs_tdiv_le_natAbs a b
+    simp only [InRange, DivFact, ↓reduceIte, true_implies] at *
+    by_cases unit : b = -1
+    · rw [unit, Int.tdiv_neg, Int.tdiv_one]
+      omega
+    by_cases one : b = 1
+    · rw [one, Int.tdiv_one]
+      omega
+    by_cases zero : b = 0
+    · omega
+    by_cases empty : a = 0
+    · omega
+    have smaller : (a.tdiv b).natAbs < a.natAbs := by
+      rw [Int.natAbs_tdiv]
+      exact Nat.div_lt_self (by omega) (by omega)
+    omega
+
+/-- Division identity, the strict magnitude bound on the remainder,
+and the sign of a nonzero remainder characterize truncation toward zero. -/
 -- spec: ops.int.div
-theorem divRem (w : Nat) (a b : Int) (nz : b ≠ 0)
-    (q : InRange true w (a.tdiv b)) (r : InRange true w (a.tmod b))
-    (_allowed : ¬ (a = -(2 ^ (w - 1)) ∧ b = -1)) :
-    Prim.arith .div .proved w true a b = .int (a.tdiv b) ∧
-    Prim.arith .rem .proved w true a b = .int (a.tmod b) := by
+theorem truncation (a b : Int) (nz : b ≠ 0) :
+    b * a.tdiv b + a.tmod b = a ∧ (a.tmod b).natAbs < b.natAbs ∧
+    (a.tmod b = 0 ∨ (a.tmod b < 0 ↔ a < 0)) := by
+  refine ⟨Int.mul_tdiv_add_tmod _ _, ?_, ?_⟩
+  · by_cases pos : 0 < b
+    · have := Int.tmod_lt_of_pos a pos
+      have := Int.lt_tmod_of_pos a pos
+      omega
+    · have neg : 0 < -b := by omega
+      have hi := Int.tmod_lt_of_pos a neg
+      have lo := Int.lt_tmod_of_pos a neg
+      rw [Int.tmod_neg] at hi lo
+      omega
+  · by_cases pos : 0 ≤ a
+    · have := Int.tmod_nonneg b pos
+      omega
+    · have h := Int.tmod_nonneg b (show 0 ≤ -a by omega)
+      rw [Int.neg_tmod] at h
+      omega
+
+-- spec: ops.by.prop ops.int.div
+theorem mod_fits {s : Bool} {w : Nat} {a b : Int}
+    (ha : InRange s w a) (hb : InRange s w b) (nz : b ≠ 0) :
+    InRange s w (a.tmod b) := by
+  have mag := (truncation a b nz).2.1
+  cases s
+  · have := Int.tmod_nonneg b ha.1
+    simp [InRange] at hb ⊢
+    omega
+  · simp [InRange] at hb ⊢
+    omega
+
+-- spec: ops.by.prop ops.int.div
+theorem divRem {w : Nat} {s : Bool} {a b : Int}
+    (ha : InRange s w a) (hb : InRange s w b) (admit : DivFact s w a b) :
+    Prim.arith .div .proved w s a b = .int (a.tdiv b) ∧
+    Prim.arith .rem .proved w s a b = .int (a.tmod b) := by
+  obtain ⟨nz, q⟩ := (divFact_iff ha hb).mp admit
+  have r := mod_fits ha hb nz
   simp [Prim.arith, Prim.byMode, nz, (fitsRange ..).mpr q, (fitsRange ..).mpr r]
   <;> rfl
 
