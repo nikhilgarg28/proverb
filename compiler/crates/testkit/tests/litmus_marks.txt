@@ -54,7 +54,7 @@ bytes-class/without-derive.reject.prvb:14 P0225: reported
 bytes-class/without-repr.reject.prvb:7 P0297: reported
 bytes-class/written-by-hand.reject.prvb:12 P0223: reported
 coerce/drop.reject.prvb:17 P0312: reported
-coerce/empty-arrays-say-nothing.reject.prvb:8 P0312: wrong: reports P0270
+coerce/empty-arrays-say-nothing.reject.prvb:8 P0312: reported
 coerce/empty-vec-size.reject.prvb:11 P0312: wrong: reports P0203
 coerce/newtype-mut-proof.reject.prvb:14 P0312: reported
 coerce/newtype-without-proof.reject.prvb:14 P0312: reported

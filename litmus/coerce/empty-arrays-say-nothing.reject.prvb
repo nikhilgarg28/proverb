@@ -5,7 +5,7 @@
 use foundation::mem::coerces;
 
 fn elements(h: @(coerces<[[u8; 2]; 0], [[u8; 3]; 0]>())) -> @(coerces<[u8; 2], [u8; 3]>()) {
-    prove!(_) //~ error[P0312]: cannot prove
+    _ //~ error[P0312]: cannot prove
 }
 
 fn main() {}

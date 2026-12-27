@@ -1307,3 +1307,10 @@ the intended P0312. A separate run with just `_` reached P0312.
 The owner allows a documented compile-time-change exception if the
 measurements still call for it after optimization. Keep collecting
 the stage costs and record the explanation on the pull request.
+
+### Reaching the empty-array proof obligation
+
+With the owner's approval, wrote `_` in place of the bare
+`prove!(_)` in coerce/empty-arrays-say-nothing.reject.prvb. Its claim
+and expected error P0312 are unchanged. The type checker now hands
+the goal to Core, and the marks test records P0312 as reported.
