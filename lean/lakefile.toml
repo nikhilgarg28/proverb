@@ -109,6 +109,10 @@ name = "test-aggregate-model"
 root = "AggregateModelTests"
 
 [[lean_exe]]
+name = "test-byte-cuts"
+root = "ByteCutTests"
+
+[[lean_exe]]
 name = "test-enum-model"
 root = "EnumModelTests"
 

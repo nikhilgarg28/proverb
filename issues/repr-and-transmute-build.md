@@ -938,3 +938,19 @@ Planned at the owner's request, after RFC 0111 was accepted.
   replacing the original logical fields with an empty record prevented
   the read proof. This checks the consequence of the matching rules.
   Generating those matches in the compiler remains open.
+
+### Runtime checks of borrowed runs
+
+- `Proverb.Machine.ByteCuts` cuts the source at the first aligned
+  element. The middle consists of complete groups of elements of
+  both types. The proof accounts for all source elements and proves
+  each destination read from the bytes in the original block. A
+  successful checked view gives the length, alignment and a read of
+  those same bytes. The proof assumes the checker's equivalence to
+  validity. It does not infer invalid bytes from a failed address test.
+- `python3 run-tests.py byte-cuts` passed. The test compares 8,800
+  cuts with an exhaustive search of subranges and exercises 26,400
+  combinations of runtime checks at offsets 0 through 15. Supplying
+  zero in place of the observed address made the test fail at address
+  33 for an empty slice with a two-byte stride. These are model tests.
+  Lifetime lowering and tests against native code remain to be done.
