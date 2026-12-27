@@ -130,3 +130,29 @@ fn unmarked(s: &[u32]) {
     .map(|(name, problem)| (name.to_string(), problem.map(str::to_string)));
     assert_eq!(found, expected);
 }
+
+#[test]
+fn shared_values_refuse_what_their_contracts_exclude() {
+    each_is_refused("shared.prvb");
+}
+
+/// The proofs behind an atomic step go by what an order says of itself, so
+/// nobody else may declare one, with or without the trait that seals them.
+#[test]
+fn nobody_adds_an_order_of_their_own() {
+    let order = "use foundation::corp::atomic::StepOrder;
+struct Mine {}
+impl StepOrder for Mine { //~ error[P0225]
+    logic fn releases() -> bool { true }
+    logic fn acquires() -> bool { true }
+}
+fn main() {}
+";
+    assert_eq!(wrong(order), None);
+    let seal = "use foundation::corp::atomic::known::Known; //~ error[P0103]
+struct Mine {}
+impl Known for Mine {}
+fn main() {}
+";
+    assert_eq!(wrong(seal), None);
+}

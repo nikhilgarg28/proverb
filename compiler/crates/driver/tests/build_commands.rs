@@ -5000,6 +5000,41 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     assert!(text(&out).contains("missing"), "{}", text(&out));
 }
 
+/// The proofs of `Arc` need the order that each of its steps names
+/// (`mach.atomic.step`): with a weaker one, std isn't accepted.
+#[test]
+fn a_weaker_order_in_arc_is_refused() {
+    let weaker = [
+        // what the other owners did comes before the last one drops
+        ("            Release {},", "            Relaxed {},"),
+        ("fence_acquiring(Acquire {}, more)", "acquired(more)"),
+        // a new owner sees the value that the others wrote
+        ("            Acquire {},", "            Relaxed {},"),
+    ];
+    std::thread::scope(|threads| {
+        for (order, weak) in weaker {
+            threads.spawn(move || {
+                let w = Workspace::new();
+                let std = w.0.join("std");
+                copy_sources(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/../../../std").as_ref(),
+                    &std,
+                );
+                let arc = std.join("sync/arc_impl.prvb");
+                let text = fs::read_to_string(&arc).unwrap();
+                assert_eq!(text.matches(order).count(), 1, "`{order}` in {arc:?}");
+                fs::write(&arc, text.replace(order, weak)).unwrap();
+                w.write("main.prvb", "fn main() {}\n");
+                let out = w.run(&["check", "--std", "std", "main.prvb"]);
+                let message = String::from_utf8_lossy(&out.stderr);
+                assert!(!out.status.success(), "`{weak}` is accepted");
+                assert!(message.contains("arc_impl.prvb"), "{message}");
+                assert!(message.contains("P0312"), "{message}");
+            });
+        }
+    });
+}
+
 /// A body that depends on the whole program is checked again after every
 /// edit of it. The examples use closures, scopes, loops and trait values.
 #[test]
