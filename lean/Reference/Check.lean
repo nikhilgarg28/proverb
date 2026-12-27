@@ -8822,6 +8822,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let fields := namedFields f a.node
       for (field, j) in a.fields.toList.zipIdx do
         if !unsizedType w field.ty then continue
+        -- A plain record can carry a borrowed descriptor.
+        if (field.ty matches .str | .slice _) && (g.fixedRepr decl).isNone then continue
         if (field.ty matches .str | .slice _) && j + 1 == a.fields.size &&
             (g.fixedRepr decl).any (fun p => p.1 == "transparent") then continue
         let pos := (fields[j]?.map Prod.snd).getD a.node

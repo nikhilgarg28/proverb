@@ -545,3 +545,17 @@ Planned at the owner's request, after RFC 0111 was accepted.
   reference compiler built with the new syntax.
 - The check that the test and proposition imply each other belongs to the
   derive. This syntax step alone does not establish it.
+
+### Repository test run on a0917f2d
+
+- The run reached all 1,873 Rust tests. Four of seven failures were
+  the count of exported programs, 1,460 after adding the offset cases.
+  Updated the count, retaining the independent guard against deletion.
+- The two changed litmus records from that run are both for the expected
+  P0263 on line 10 of `coerce/text-by-value`. Recorded the compiler's
+  results. The source and expected error are unchanged.
+- The remaining failure was a regression in borrowing a plain record
+  with a slice descriptor. Restrict the new tail-field check on slices
+  and text to fixed layouts, leaving the existing return-place checks
+  intact. The test for both the permitted and refused borrows is unchanged.
+  A rerun of the repository tests is due.

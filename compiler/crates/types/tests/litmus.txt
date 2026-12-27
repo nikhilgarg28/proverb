@@ -41,6 +41,7 @@ coerce/other-type.reject.prvb: P0203
 coerce/permission.reject.prvb: P0203
 coerce/same-type-untested.reject.prvb: P0203
 coerce/same-type.accept.prvb: P0203
+coerce/text-by-value.reject.prvb: P0263
 coerce/whole-vec.reject.prvb: P0203
 conservative-extern/alias-target.reject.prvb: P0222
 conservative-extern/borrow.reject.prvb: P0221

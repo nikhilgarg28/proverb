@@ -2421,6 +2421,12 @@ fn unsized_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
 fn check_representation(sigs: &Sigs, adt: &AdtSig) -> Option<(FileId, Diagnostic)> {
     for (i, field) in adt.fields.iter().enumerate() {
         let k = sigs.interner.global_kind(field.ty);
+        // Plain records can carry a borrowed slice descriptor. The
+        // existing return-place check decides whether that borrow may
+        // escape. Only a fixed layout promises storage for the fields.
+        if adt.fixed_repr.is_none() && matches!(k, Kind::Str | Kind::Slice(_)) {
+            continue;
+        }
         if unsized_kind(sigs, k)
             && !(matches!(k, Kind::Str | Kind::Slice(_))
                 && matches!(adt.fixed_repr, Some((_, _, true)))
