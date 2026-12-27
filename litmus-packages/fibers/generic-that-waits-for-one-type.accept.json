@@ -1,0 +1,13 @@
+{
+  "question": "May one generic function be used with a type whose method waits and with one whose method doesn't?",
+  "spec": [
+    "fiber.cut.which"
+  ],
+  "rfc": "0175",
+  "issue": "issues/memory-of-a-waiting-fiber.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\n\ntrait Source {\n    type NeedsMut: ?Send + ?Discard + Fungible;\n    fn next(&mut self) -> Result<u32, Stop> needs(&mut Self::NeedsMut);\n}\n\nstruct Inbox { from: Receiver<u32> }\nstruct Count { at: u32 }\n\nimpl Source for Inbox {\n    type NeedsMut = Suspend;\n    fn next(&mut self) -> Result<u32, Stop> needs(&mut Suspend) { self.from.recv() }\n}\n\nimpl Source for Count {\n    type NeedsMut = ();\n    fn next(&mut self) -> Result<u32, Stop> needs(&mut ()) {\n        self.at = self.at.wrapping_add(1);\n        Ok(self.at)\n    }\n}\n\nfn two<S: Source>(s: &mut S) -> Result<u32, Stop> needs(&mut S::NeedsMut) {\n    let a = s.next()?;\n    let b = s.next()?;\n    Ok(a.wrapping_add(b))\n}\n\nfn waits(s: &mut Inbox) -> Result<u32, Stop> needs(&mut Suspend) { two(&mut s) }\n\nfn counts(s: &mut Count) -> Result<u32, Stop> { two(&mut s) }\n"
+  }
+}
