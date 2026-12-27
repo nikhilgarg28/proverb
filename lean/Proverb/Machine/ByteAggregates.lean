@@ -93,6 +93,63 @@ def tagged (tag : Rule A) {payload : A → Type} (variant : ∀ i, Rule (payload
       rw [(variant i).correct]
       cases (variant i).read b <;> simp
 
+/-- A field can be read by a machine decoder. Verify the rule against
+the machine's decode relation, even if it discards padding. -/
+def ofReader {V : Values} {t : V.Ty} (d : Reader V t A) : Rule A where
+  valid b := ∃ v, V.decode t b d.g = some v
+  read := d.read
+  correct b := by
+    constructor
+    · rintro ⟨v, h⟩
+      obtain ⟨x, hx, _⟩ := d.of_decode h
+      exact ⟨x, hx⟩
+    · rintro ⟨x, h⟩
+      exact ⟨d.repr x, d.decodes h⟩
+
+/-- Repeated application of a reader, including at stride zero. -/
+def Rule.array (r : Rule A) (stride count : Nat) : Rule (List A) where
+  valid := ByteSequences.valid r.read stride count
+  read := ByteSequences.decode r.read stride count
+  correct := ByteSequences.valid_iff_reads r.read stride count
+
+/-- For slices, recover a bounded element count before reading. -/
+def Rule.slice (r : Rule A) (stride limit : Nat) : Rule (List A) where
+  valid b := ByteSequences.sliceFits stride limit b.length ∧
+    (r.array stride (b.length / stride)).valid b
+  read b := if 0 < stride ∧ b.length % stride = 0 ∧ b.length / stride ≤ limit then
+    (r.array stride (b.length / stride)).read b else none
+  correct b := by
+    by_cases h : 0 < stride ∧ b.length % stride = 0 ∧ b.length / stride ≤ limit
+    · rw [ite_eq_left h, (r.array _ _).correct, ByteSequences.sliceFits, and_iff_right h]
+    · rw [ite_eq_right h]
+      exact iff_of_false (fun a => h a.1) (by simp)
+
+theorem array_reads_bytes {V : Values} {t : V.Ty} (d : Reader V t A) (xs : List A) :
+    ((ofReader d).array (V.size t) xs.length).read
+      (ByteSequences.bytes (fun x => V.encode (d.repr x)) xs) = some xs :=
+  ByteSequences.reads_bytes _ d.read (V.size t)
+    (fun x => V.encode_len _ _ (d.typed x)) d.inverse xs
+
+theorem array_bytes_read {V : Values} {t : V.Ty} (d : Writer V t A)
+    (n : Nat) (b : List AByte) (xs : List A)
+    (h : ((ofReader d.toReader).array (V.size t) n).read b = some xs) :
+    ByteSequences.bytes (fun x => V.encode (d.repr x)) xs = b :=
+  ByteSequences.bytes_read _ d.read (V.size t) d.exact n b xs h
+
+theorem array_any {V : Values} {t : V.Ty} (d : Reader V t A) (total : d.Any)
+    (n : Nat) (b : List AByte) (h : b.length = n * V.size t)
+    (data : ∀ c ∈ b, c.isData) : ((ofReader d).array (V.size t) n).valid b :=
+  ByteSequences.valid_any d.read (V.size t) total n b h data
+
+theorem valid_parts (a : Rule A) (b : Rule B) (bs : List AByte)
+    (ha : a.valid bs) (hb : b.valid bs) : (pair a b).valid bs := ⟨ha, hb⟩
+
+theorem valid_guard (r : Rule A) (p : A → Prop) (test : A → Bool)
+    (sound : ∀ x, test x = true ↔ p x) (bs : List AByte) (h : r.valid bs)
+    (proof : ∀ x, r.read bs = some x → p x) : (r.guard p test sound).valid bs := by
+  obtain ⟨x, hx⟩ := (r.correct bs).mp h
+  exact ⟨x, hx, proof x hx⟩
+
 namespace Tests
 
 def impossible := unit.guard (fun _ => False) (fun _ => false) (by simp)

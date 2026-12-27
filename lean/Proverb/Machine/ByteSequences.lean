@@ -133,18 +133,28 @@ theorem bytes_read (encode : A → List AByte) (read : List AByte → Option A)
       rw [inverse _ _ hx, show List.flatMap encode _ = _ from ih _ _ ht, List.take_append_drop]
     · simp [decode, h] at r
 
+/-- Only data bytes are promised by `FromBytes`. Padding, provenance
+and uninitialized memory cannot be assumed to be data. -/
 theorem valid_any (read : List AByte → Option A) (stride : Nat)
-    (total : ∀ bs, bs.length = stride → (read bs).isSome = true)
-    (n : Nat) (bs : List AByte) (h : bs.length = n * stride) : valid read stride n bs := by
+    (total : ∀ bs, bs.length = stride → (∀ c ∈ bs, c.isData) → ∃ x, read bs = some x)
+    (n : Nat) (bs : List AByte) (h : bs.length = n * stride)
+    (data : ∀ c ∈ bs, c.isData) : valid read stride n bs := by
   induction n generalizing bs with
   | zero => simpa [valid] using h
   | succ n ih =>
     rw [Nat.succ_mul] at h
-    refine ⟨by omega, total _ ?_, ih _ ?_⟩
-    · rw [List.length_take]
-      omega
-    · rw [List.length_drop]
-      omega
+    have left : ∀ c ∈ bs.take stride, c.isData := by
+      intro c hc
+      apply data c
+      rw [← List.take_append_drop stride bs]
+      exact List.mem_append.mpr (.inl hc)
+    have right : ∀ c ∈ bs.drop stride, c.isData := by
+      intro c hc
+      apply data c
+      rw [← List.take_append_drop stride bs]
+      exact List.mem_append.mpr (.inr hc)
+    obtain ⟨x, hx⟩ := total _ (by rw [List.length_take]; omega) left
+    exact ⟨by omega, by rw [hx]; rfl, ih _ (by rw [List.length_drop]; omega) right⟩
 
 end ByteSequences
 end Proverb.Machine
