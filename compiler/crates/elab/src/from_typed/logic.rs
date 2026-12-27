@@ -4964,14 +4964,18 @@ pub(super) fn project_field(
 ) -> c::TmTree {
     use super::holes::{shift, subst_under};
     let inst: Vec<(String, c::TmTree)> = params.iter().cloned().zip(args.iter().cloned()).collect();
+    let names: Vec<String> = fields.iter().map(|(name, _)| field_var(name)).collect();
     let mut minor = c::TmTree::Bound {
         i: (fields.len() - 1 - at) as u32,
     };
-    for (name, ty) in fields.iter().rev() {
-        let body = super::trees::abstract_var(&minor, &field_var(name), 0).unwrap_or(minor);
+    for (i, (_, ty)) in fields.iter().enumerate().rev() {
+        // a field's type names earlier fields, each a binder around it
+        let domain = subst_under(ty, &inst);
+        let domain =
+            super::binding::under(domain, &names[..i]).unwrap_or_else(|| subst_under(ty, &inst));
         minor = c::TmTree::Lam {
-            domain: Box::new(subst_under(ty, &inst)),
-            body: Box::new(body),
+            domain: Box::new(domain),
+            body: Box::new(minor),
         };
     }
     let whole = t_::apps(t_::c(path, &[]), args.iter().cloned());
@@ -8720,7 +8724,13 @@ impl Types<'_> {
         if fuel == 0 {
             return Ok(());
         }
-        if let Some((name, _, args)) = spine(term) {
+        // Most applications are of neither kind. See that by the head
+        // alone, since this looks at every one in the term.
+        let head = super::trees::head_name(term);
+        if head.is_some_and(|name| {
+            name.ends_with(".interface.rec") || self.env.logic_generics.contains_key(name)
+        }) && let Some((name, _, args)) = spine(term)
+        {
             if let Some(base) = name.strip_suffix(".interface.rec")
                 && let Some(iface) = self
                     .env
@@ -8730,16 +8740,25 @@ impl Types<'_> {
                 && args.len() >= iface.params.len() + 3
             {
                 let n = iface.params.len();
-                let mut receiver = args[n + 2].clone();
-                self.specialize_large(&mut receiver, fuel - 1);
-                if let Some((ctor, _, fields)) = spine(&receiver)
-                    && ctor
-                        .strip_prefix("$semantic.")
-                        .unwrap_or(ctor)
-                        .strip_suffix(".mk")
-                        == Some(iface.name.as_str())
-                    && fields.len() == n + iface.members.len()
-                {
+                let made = |receiver: &T| {
+                    spine(receiver).is_some_and(|(ctor, _, fields)| {
+                        ctor.strip_prefix("$semantic.")
+                            .unwrap_or(ctor)
+                            .strip_suffix(".mk")
+                            == Some(iface.name.as_str())
+                            && fields.len() == n + iface.members.len()
+                    })
+                };
+                // Evidence written out already is only read, and the one
+                // member taken from it is specialized below.
+                let evidence = if made(args[n + 2]) {
+                    Some(None)
+                } else {
+                    let mut receiver = args[n + 2].clone();
+                    self.specialize_large(&mut receiver, fuel - 1);
+                    made(&receiver).then_some(Some(receiver))
+                };
+                if let Some(evidence) = evidence {
                     let mut arm = args[n + 1];
                     for _ in &iface.members {
                         let T::Lam { body, .. } = arm else {
@@ -8747,13 +8766,16 @@ impl Types<'_> {
                         };
                         arm = body;
                     }
-                    if let T::Bound { i } = arm
-                        && (*i as usize) < iface.members.len()
+                    if let T::Bound { i } = *arm
+                        && (i as usize) < iface.members.len()
                     {
-                        *term = t_::apps(
-                            fields[fields.len() - 1 - *i as usize].clone(),
-                            args[n + 3..].iter().copied().cloned(),
-                        );
+                        let whole = std::mem::replace(term, T::Bound { i: 0 });
+                        let (_, mut args) = super::trees::unapplied(whole);
+                        let rest = args.split_off(n + 3);
+                        let evidence = evidence.unwrap_or_else(|| args.swap_remove(n + 2));
+                        let (_, mut fields) = super::trees::unapplied(evidence);
+                        let member = fields.swap_remove(fields.len() - 1 - i as usize);
+                        *term = t_::apps(member, rest);
                         return self.specialize_scoped(term, fuel - 1, site);
                     }
                 }
@@ -8804,7 +8826,9 @@ impl Types<'_> {
                     let Some(f) = f else {
                         return Ok(());
                     };
-                    *term = t_::apps(f, args[n..].iter().copied().cloned());
+                    let whole = std::mem::replace(term, c::TmTree::Bound { i: 0 });
+                    let (_, args) = super::trees::unapplied(whole);
+                    *term = t_::apps(f, args.into_iter().skip(n));
                     return self.specialize_scoped(term, fuel - 1, site);
                 }
             }
