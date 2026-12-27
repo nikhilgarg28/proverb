@@ -180,7 +180,10 @@ equalities remain open.
 search follows a path of declared supertraits. Every equality chosen by Core
 has such a path from a written bound of the receiver. The search covers all
 paths exactly when its result contains the immediate successors of each bound
-it returns. Establishing that closure for every admitted hierarchy is open.
+it returns. This proof exposed an admitted hierarchy in which three branches
+shared a parent and the search omitted its last ancestor. The depth-limited
+breadth-first search covers that hierarchy. Establishing closure for every
+admitted hierarchy is open. [Independent fix and regression](https://github.com/nikhilgarg28/proverb/pull/942).
 
 ## Reading a claim
 

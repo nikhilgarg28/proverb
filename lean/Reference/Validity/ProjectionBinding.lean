@@ -267,19 +267,10 @@ theorem abstract_classes (P : Program) (name trait member : String) (args : List
 -- spec: core.ty.assoc gen.assoc.copy
 theorem closure_traits (P Q : Program) (same : P.traits = Q.traits) (ty : Ty) (b : Kernel.Bound) :
     P.closureAt ty b = Q.closureAt ty b := by
-  have walk (k : Nat) (todo seen : List Kernel.Bound) :
-      Program.closureAt.go P ty k todo seen = Program.closureAt.go Q ty k todo seen := by
-    induction k generalizing todo seen with
-    | zero => rfl
-    | succ k ih =>
-      cases todo with
-      | nil => rfl
-      | cons b rest =>
-        simp only [Program.closureAt.go, same]
-        split <;> apply ih
-  unfold Program.closureAt
-  rw [same]
-  exact walk _ _ _
+  have parents : P.superBounds ty = Q.superBounds ty := by
+    funext bound
+    simp only [Program.superBounds, same]
+  simp only [Program.closureAt, same, parents]
 
 /-- Adding or replacing concrete implementations cannot lend a class
 guarantee to a free member. Evidence carried by the two uses may differ. -/
@@ -317,10 +308,11 @@ theorem implementations (P : Program) (impls : List Impl) (name trait member : S
 theorem direct_closure (P : Program) (ty : Ty) (b : Kernel.Bound) (tr : TraitDecl)
     (selected : P.traits.find? (·.name == b.trait) = some tr) (root : tr.supers = []) :
     P.closureAt ty b = [b] := by
-  have done (k : Nat) : Program.closureAt.go P ty k [] [b] = [b] := by cases k <;> rfl
-  unfold Program.closureAt
-  rw [Program.closureAt.go]
-  simpa [selected, root] using done P.traits.length
+  have no : P.superBounds ty b = [] := by simp [Program.superBounds, selected, root]
+  rw [Program.closureAt, walkBounds]
+  simp only [id_eq, List.contains_nil, Bool.false_eq_true, ↓reduceIte, no, List.reverseAux]
+  rw [walkBounds]
+  rfl
 
 -- spec: core.ty.assoc gen.assoc.copy
 theorem direct_member (P : Program) (name member : String) (q : Kernel.TyParam) (b : Kernel.Bound)

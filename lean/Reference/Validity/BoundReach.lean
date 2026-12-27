@@ -19,69 +19,85 @@ inductive Path (P : Program) (recv : Ty) (root : Kernel.Bound) : Kernel.Bound �
   | parent : Path P recv root child → tr ∈ P.traits → tr.name = child.trait →
       sup ∈ tr.supers → Path P recv root (instantiate recv child tr sup)
 
-/-- Queue entries and previously visited entries carry their paths through
-every iteration, including iterations that exhaust the fuel or skip a
-duplicate. No uniqueness or acyclicity assumption is needed for soundness. -/
+-- spec: core.check.trait core.ty.assoc
+theorem parent_path (P : Program) (recv : Ty) (root child : Kernel.Bound) (path : Path P recv root child)
+    {sup : Kernel.Bound} (listed : sup ∈ P.superBounds recv child) : Path P recv root sup := by
+  unfold Program.superBounds at listed
+  cases found : P.traits.find? (·.name == child.trait) with
+  | none => simp [found] at listed
+  | some tr =>
+    simp only [found, List.mem_map] at listed
+    obtain ⟨decl, member, rfl⟩ := listed
+    have named : (tr.name == child.trait) = true :=
+      List.find?_some (p := fun (x : TraitDecl) => x.name == child.trait) found
+    exact .parent path (List.mem_of_find?_eq_some found) (beq_iff_eq.mp named) member
+
+/-- Both frontiers and the visited entries carry their paths through every
+step, including a duplicate in the middle of a breadth-first layer. -/
 -- spec: core.check.trait core.ty.assoc
 theorem walk (P : Program) (recv : Ty) (root : Kernel.Bound) (fuel : Nat)
-    (todo seen : List Kernel.Bound)
-    (queued : ∀ b ∈ todo, Path P recv root b) (visited : ∀ b ∈ seen, Path P recv root b) :
-    ∀ b ∈ Program.closureAt.go P recv fuel todo seen, Path P recv root b := by
-  induction fuel generalizing todo seen with
-  | zero => exact visited
-  | succ _ ih =>
-    cases todo with
-    | nil => exact visited
-    | cons b rest =>
-      rw [Program.closureAt.go]
-      have head := queued b List.mem_cons_self
-      have tail (c) (h : c ∈ rest) := queued c (List.mem_cons_of_mem _ h)
+    (todo pending seen : List Kernel.Bound)
+    (queued : ∀ b ∈ todo, Path P recv root b) (next : ∀ b ∈ pending, Path P recv root b)
+    (visited : ∀ b ∈ seen, Path P recv root b) :
+    ∀ b ∈ (walkBounds id (fun _ => false) (P.superBounds recv) fuel todo pending seen).1,
+      Path P recv root b := by
+  induction fuel generalizing todo pending seen with
+  | zero => simpa only [walkBounds, List.mem_reverse] using visited
+  | succ k ih =>
+    induction todo generalizing pending seen with
+    | nil =>
+      rw [walkBounds]
       split
-      · exact ih rest seen tail visited
-      · apply ih
-        · intro c h
-          rcases List.mem_append.mp h with hr | hs
-          · exact tail c hr
-          · cases chosen : P.traits.find? (·.name == b.trait) with
-            | none => simp [chosen] at hs
-            | some tr =>
-              simp only [chosen, List.mem_map] at hs
-              obtain ⟨sup, m, rfl⟩ := hs
-              have named : (tr.name == b.trait) = true :=
-                List.find?_some (p := fun (x : TraitDecl) => x.name == b.trait) chosen
-              exact .parent head (List.mem_of_find?_eq_some chosen) (beq_iff_eq.mp named) m
-        · intro c h
-          rcases List.mem_append.mp h with hv | last
-          · exact visited c hv
-          · obtain rfl : c = b := List.mem_singleton.mp last
-            exact head
+      · simpa only [List.mem_reverse] using visited
+      · exact ih _ [] seen (fun b m => next b (List.mem_reverse.mp m)) (by simp) visited
+    | cons child rest tail =>
+      rw [walkBounds]
+      simp only [id_eq, Bool.false_eq_true, ↓reduceIte]
+      have head := queued child List.mem_cons_self
+      have restOk (b) (m : b ∈ rest) := queued b (List.mem_cons_of_mem _ m)
+      split
+      · exact tail pending seen restOk next visited
+      · apply tail _ _ restOk
+        · intro b m
+          rcases List.mem_reverseAux.mp m with parent | later
+          · exact parent_path P recv root child head parent
+          · exact next b later
+        · intro b m
+          rcases List.mem_cons.mp m with rfl | old
+          · exact head
+          · exact visited b old
 
 -- spec: core.check.trait core.ty.assoc
 theorem sound (P : Program) (recv : Ty) (root selected : Kernel.Bound)
-    (mem : selected ∈ P.closureAt recv root) : Path P recv root selected := by
-  exact walk P recv root (P.traits.length + 1) [root] []
-    (fun b m => List.mem_singleton.mp m ▸ Path.start) (by simp) selected mem
+    (mem : selected ∈ P.closureAt recv root) : Path P recv root selected :=
+  walk P recv root (P.traits.length + 1) [root] [] []
+    (fun b m => List.mem_singleton.mp m ▸ Path.start) (by simp) (by simp) selected mem
 
 -- spec: core.check.trait core.ty.assoc
-theorem retains (P : Program) (recv : Ty) (fuel : Nat) (todo seen : List Kernel.Bound)
-    {b : Kernel.Bound} (mem : b ∈ seen) : b ∈ Program.closureAt.go P recv fuel todo seen := by
-  induction fuel generalizing todo seen with
-  | zero => exact mem
+theorem retains (P : Program) (recv : Ty) (fuel : Nat) (todo pending seen : List Kernel.Bound)
+    {b : Kernel.Bound} (mem : b ∈ seen) :
+    b ∈ (walkBounds id (fun _ => false) (P.superBounds recv) fuel todo pending seen).1 := by
+  induction fuel generalizing todo pending seen with
+  | zero => simpa only [walkBounds, List.mem_reverse] using mem
   | succ k ih =>
-    cases todo with
-    | nil => exact mem
-    | cons c cs =>
-      rw [Program.closureAt.go]
+    induction todo generalizing pending seen with
+    | nil =>
+      rw [walkBounds]
       split
-      · exact ih _ _ mem
-      · exact ih _ _ (List.mem_append_left _ mem)
+      · simpa only [List.mem_reverse] using mem
+      · exact ih _ _ seen mem
+    | cons child rest tail =>
+      rw [walkBounds]
+      simp only [id_eq, Bool.false_eq_true, ↓reduceIte]
+      split
+      · exact tail _ _ mem
+      · exact tail _ _ (List.mem_cons_of_mem _ mem)
 
 -- spec: core.check.trait core.ty.assoc
 theorem root_mem (P : Program) (recv : Ty) (root : Kernel.Bound) : root ∈ P.closureAt recv root := by
-  unfold Program.closureAt
-  rw [Program.closureAt.go]
-  simp only [List.contains_nil, Bool.false_eq_true, ↓reduceIte]
-  exact retains P recv _ _ _ List.mem_cons_self
+  rw [Program.closureAt, walkBounds]
+  simp only [id_eq, List.contains_nil, Bool.false_eq_true, ↓reduceIte]
+  exact retains P recv _ _ _ _ List.mem_cons_self
 
 /-- Exact completeness criterion for an inherited-bound lookup. After
 soundness and inclusion of the initial bound are proved, it suffices to

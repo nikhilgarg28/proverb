@@ -700,6 +700,7 @@
         "quote": "An abstract receiver uses its declared bound (including supertraits); a concrete receiver uses the independently checked unique implementation and must satisfy its bounds and logical-index constraints.",
         "scope": "For an abstract receiver, every bound reported by Core’s inherited-bound search has a derivation through instantiated supertraits from a written bound. The root is always reported. One-step closure of the returned set is necessary and sufficient for completeness. This also traces each selected associated equality to a written bound. Universal closure, method-call checking and the concrete-receiver clause remain open.",
         "proofs": [
+          "BoundReach.parent_path",
           "BoundReach.walk",
           "BoundReach.sound",
           "BoundReach.retains",
@@ -1228,6 +1229,7 @@
           "ProjectionRead.function_body",
           "ProjectionRead.operand",
           "ProjectionRead.scope",
+          "BoundReach.parent_path",
           "BoundReach.walk",
           "BoundReach.sound",
           "BoundReach.retains",
