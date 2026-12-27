@@ -7,6 +7,7 @@ struct Emit<'p> {
     depth: usize,
     next: usize,
     borrowed: Vec<bool>,
+    readers: &'p [AtomicBool],
     breaks: Vec<bool>,
 }
 impl Emit<'_> {
@@ -28,7 +29,7 @@ impl Emit<'_> {
         match i {
             Index::Literal(n) => format!("UINT64_C({n})"),
             Index::Local(id) => self.local(id),
-            Index::Deref(id) => self.place(&Place::local(id).deref()),
+            Index::Deref(id) => self.read(&Place::local(id).deref()),
         }
     }
     fn place(&self, p: &Place) -> String {
@@ -47,9 +48,53 @@ impl Emit<'_> {
         }
         out
     }
+    /// Internal calls can forward a view as a normal borrow or slice.
+    /// The pointed-to bytes may belong to a different C type even if
+    /// this function contains no cast. Keep place expressions as lvalues
+    /// for addressing, but perform the access itself with memcpy.
+    fn indirect(&self, p: &Place) -> bool {
+        if matches!(p.root, Root::Local(id) if self.borrowed[id.0]) {
+            return true;
+        }
+        let mut ty = self.p.root_ty(self.f, p.root);
+        for &proj in &p.path {
+            if matches!(proj, Proj::Deref)
+                || matches!(proj, Proj::Element(_) if matches!(self.p.types[ty.0],Type::Slice(_)))
+            {
+                return true;
+            }
+            ty = self.p.project(ty, proj).expect("verified place");
+        }
+        false
+    }
+
+    fn read(&self, p: &Place) -> String {
+        let place = self.place(p);
+        if self.indirect(p) {
+            let t = self.p.place_ty(self.f, p);
+            if !self.p.zero_sized(t) {
+                self.readers[t.0].store(true, Ordering::Relaxed);
+                return format!("pv_read{}(&({place}))", t.0);
+            }
+        }
+        place
+    }
+
+    fn write(&mut self, p: &Place, value: &str) {
+        let dst = self.place(p);
+        if self.indirect(p) {
+            let t = c_type(self.p.place_ty(self.f, p));
+            // Evaluate the RHS once, including when the regions overlap.
+            self.line(format!(
+                "{{ {t} pv_value = {value}; memcpy(&({dst}), &pv_value, sizeof pv_value); }}"
+            ));
+        } else {
+            self.line(format!("{dst} = {value};"));
+        }
+    }
     fn operand(&self, o: &Operand) -> String {
         match *o {
-            Operand::Read(ref p) => self.place(p),
+            Operand::Read(ref p) => self.read(p),
             // A zero-sized type has no C declaration; by the layout rule it
             // has size 0 and alignment 1. `layout_assertions` checks the
             // others against the rule where the C compiler lays them out.
@@ -309,7 +354,7 @@ impl Emit<'_> {
                     format!("&({})", self.place(p))
                 }
             }
-            Value::Load(id) => format!("*({})", self.local(*id)),
+            Value::Load(id) => self.read(&Place::local(*id).deref()),
             Value::PointerCast(o, t) => format!("(({})({}))", c_type(*t), self.operand(o)),
             Value::Slot(size, align) => {
                 format!("pv_slot({}, {})", self.operand(size), self.operand(align))
@@ -420,7 +465,7 @@ impl Emit<'_> {
                     self.line("{");
                     self.depth += 1;
                     for &(i, t, p) in &copies {
-                        self.line(format!("{} pv_arg{i} = {};", c_type(t), self.place(p)));
+                        self.line(format!("{} pv_arg{i} = {};", c_type(t), self.read(p)));
                     }
                 }
                 if self.p.zero_sized(self.p.place_ty(self.f, p)) {
@@ -435,8 +480,13 @@ impl Emit<'_> {
                     self.line("{");
                     self.depth += 1;
                     self.line(format!("{} pv_elem = {};", c_type(t), self.operand(o)));
+                    let put = if self.indirect(p) {
+                        format!("memcpy(&({dst}.data[pv_i]), &pv_elem, sizeof pv_elem);")
+                    } else {
+                        format!("{dst}.data[pv_i] = pv_elem;")
+                    };
                     self.line(format!(
-                        "for (uint32_t pv_i = 0; pv_i < UINT32_C({n}); ++pv_i) {dst}.data[pv_i] = pv_elem;"
+                        "for (uint32_t pv_i = 0; pv_i < UINT32_C({n}); ++pv_i) {put}"
                     ));
                     self.depth -= 1;
                     self.line("}");
@@ -446,7 +496,7 @@ impl Emit<'_> {
                     } else {
                         self.value(v)
                     };
-                    self.line(format!("{} = {value};", self.place(p)));
+                    self.write(p, &value);
                 }
                 if !copies.is_empty() {
                     self.depth -= 1;
@@ -481,6 +531,11 @@ impl Emit<'_> {
                         ));
                         (format!("pv_case{tmp}"), self.operand_ty(o))
                     }
+                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) if self.indirect(p) => {
+                        let ty = self.p.place_ty(self.f, p);
+                        self.line(format!("{} pv_case{tmp} = {};", c_type(ty), self.read(p)));
+                        (format!("pv_case{tmp}"), ty)
+                    }
                     Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
                         (format!("({})", self.place(p)), self.p.place_ty(self.f, p))
                     }
@@ -496,6 +551,12 @@ impl Emit<'_> {
                         n.null,
                         1 - n.null
                     ),
+                    None if matches!(s, Stmt::CaseShared(p,_) if self.indirect(p)) => {
+                        // Only read the tag. Borrow the payload in place.
+                        let bits = self.p.tag_bits(id);
+                        self.line(format!("uint{bits}_t pv_tag{tmp}; memcpy(&pv_tag{tmp}, &({source}.tag), sizeof pv_tag{tmp});"));
+                        format!("pv_tag{tmp}")
+                    }
                     None => format!("{source}.tag"),
                 };
                 self.line(format!("switch ({variant}) {{"));
@@ -566,7 +627,7 @@ impl Emit<'_> {
             Stmt::Store(id, o) => {
                 if !matches!(self.p.types[self.f.locals[id.0].ty.0], Type::Pointer(t) if self.p.zero_sized(t))
                 {
-                    self.line(format!("*({}) = {};", self.local(*id), self.operand(o)))
+                    self.write(&Place::local(*id).deref(), &self.operand(o))
                 }
             }
             Stmt::Free(o) => self.line(format!("free({});", self.operand(o))),
@@ -592,7 +653,7 @@ impl Emit<'_> {
         }
     }
 }
-pub(super) fn function(p: &Program, id: usize) -> String {
+pub(super) fn function(p: &Program, id: usize, readers: &[AtomicBool]) -> String {
     let f = &p.functions[id];
     let mut borrowed = vec![false; f.locals.len()];
     for p in &f.params {
@@ -612,6 +673,7 @@ pub(super) fn function(p: &Program, id: usize) -> String {
         depth: 0,
         next: 0,
         borrowed,
+        readers,
         breaks,
     };
     e.line(format!(

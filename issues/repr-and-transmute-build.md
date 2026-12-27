@@ -909,3 +909,16 @@ Planned at the owner's request, after RFC 0111 was accepted.
 - `lake build Proverb.Machine.ByteViews` passed (15 jobs). This is the
   machine argument. The core projections, source accessors and generated
   code remain to be connected to it.
+
+### Indirect access in C
+
+- The C11 backend uses `memcpy` for the value of an indirect access,
+  including a forwarded loan or a slice element. Taking an address for
+  another loan still points to the original storage. The generated file
+  needs no special aliasing flag.
+- Tested a write of a word, a write of half of it through another pointer,
+  then a read of the word through the first pointer. The compiled C must
+  give the result of the same two writes by `memcpy`. With the system C
+  compiler at `-O3 -fstrict-aliasing -fno-inline`, the new test passed.
+  Replacing the emitter by its parent version made the executable fail
+  the comparison.

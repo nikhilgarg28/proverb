@@ -6,6 +6,7 @@ pub use foreign::{header, header_prepared, namespace_types};
 use proverb_codegen::{Reference, references};
 use proverb_erase::*;
 use std::fmt::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use proverb_codegen::{Binding, Options, Prepared, Result};
 
@@ -461,12 +462,15 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         let fixed = if p.writes_static(s) { "" } else { "const " };
         writeln!(out, "static {fixed}{} pv_static{i} = {init};", c_type(s.ty)).unwrap();
     }
+    // A borrowed argument may point into an object of another effective
+    // type. Emit a reader only for types actually loaded through a loan.
+    let readers: Vec<_> = (0..p.types.len()).map(|_| AtomicBool::new(false)).collect();
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];
         if !prepared.emits(id) {
             Ok(String::new())
         } else if f.body.is_some() {
-            Ok(emit::function(p, id))
+            Ok(emit::function(p, id, &readers))
         } else {
             let binding = options
                 .bindings
@@ -475,6 +479,12 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             trusted(p, id, binding, has_wide_integer)
         }
     });
+    for (i, used) in readers.into_iter().enumerate() {
+        if used.into_inner() {
+            let t = c_type(TypeId(i));
+            writeln!(out, "static inline {t} pv_read{i}(const void *p) {{ {t} x; memcpy(&x, p, sizeof x); return x; }}").unwrap();
+        }
+    }
     for body in bodies {
         out.push_str(&body?);
     }
