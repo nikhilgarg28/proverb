@@ -162,6 +162,44 @@
       }
     ]
   },
+  "core.check.literal": {
+    "open": "Prove target admission on malformed annotations after the width fix. Check the actual lowering path, reachability in the whole checker, proof synthesis and runtime metadata.",
+    "parts": [
+      {
+        "proofs": [
+          "Constant.payload",
+          "Constant.classify",
+          "Constant.payload_iff",
+          "Constant.observe",
+          "Constant.result",
+          "Constant.accepts",
+          "Constant.errors",
+          "Constant.declarative",
+          "Constant.agrees",
+          "Literal.annotation",
+          "Literal.fits",
+          "Operands.constants"
+        ],
+        "quote": "An integer constant carries a supported resolved integer type and a value in that type's representable range.",
+        "scope": "For every integer spelling on 32- and 64-bit targets the expected annotation is supported. The operand check on resolved constants has exactly the declarative successes with unchanged state and generator. Absence of a permitted result implies rejection, with core.check.literal on bad integer payloads. The range premise for signed zero width is excluded by resolution."
+      },
+      {
+        "proofs": [
+          "Literal.source",
+          "Literal.range_error"
+        ],
+        "quote": "The core validates both independently of the source type checker",
+        "scope": "For a supported annotation, source literal admission coincides with successful checking of the corresponding Core operand and permission to negate. The source range diagnostic predicate coincides with Core range rejection under the same operator restriction. Width validation itself remains open here."
+      },
+      {
+        "proofs": [
+          "Literal.cells"
+        ],
+        "quote": "The annotation requires no runtime conversion or metadata.",
+        "scope": "The operand's constant cells have exactly one mathematical integer, independently of its width, signedness or word marker."
+      }
+    ]
+  },
   "core.check.prim": {
     "open": "Finish signature shapes and declaration checks, proof checking, operand evaluation and erasure, agreement of snapshots with evaluated arguments, bit operations and the remaining primitives.",
     "parts": [
@@ -281,6 +319,23 @@
       }
     ]
   },
+  "core.ctx.unsized": {
+    "open": "Verify the place and declaration restrictions, move, copy, held parameters, length stability and string projection.",
+    "parts": [
+      {
+        "proofs": [
+          "Constant.observe",
+          "Constant.result",
+          "Constant.sized",
+          "Constant.accepts",
+          "Constant.errors",
+          "Operands.constants"
+        ],
+        "quote": "A place of type `[T]` or `str` is never declared by `var`, is never the operand of `move` or `copy`, the target of `:=`, a field, or an argument by value.",
+        "scope": "At the constant operand boundary, a string accepted by the shared payload helper is rejected as unsized. All declaratively valid constant operands are sized. This covers no place projections or call dispatch."
+      }
+    ]
+  },
   "core.dyn.state": {
     "open": "Model frames and control. Prove that the value representation, statics, machine blocks and call substitutions fit the specified state. Check identifier choices are unobservable wherever relevant.",
     "parts": [
@@ -396,6 +451,38 @@
       }
     ]
   },
+  "core.syntax.places": {
+    "open": "Verify place projections, copies, moves, function addresses, arguments and the enclosing statement checker.",
+    "parts": [
+      {
+        "proofs": [
+          "Constant.result",
+          "Constant.sized",
+          "Constant.accepts",
+          "Constant.declarative",
+          "Constant.agrees",
+          "Operands.constants"
+        ],
+        "quote": "o ::= copy p | move p | c operands; c a constant",
+        "scope": "For every resolved constant the real operand checker agrees with OperandOk on the type, content and final state and preserves the generator. This also supplies the single-operand premise of the list traversal."
+      }
+    ]
+  },
+  "core.syntax.statements": {
+    "open": "Establish the single-operand hypotheses for the remaining inputs, allow fresh generation, and cover enclosing statement checking. First-error selection is an observation of the checker, with no claim of a mandated diagnostic priority.",
+    "parts": [
+      {
+        "proofs": [
+          "Operands.cons",
+          "Operands.accepts",
+          "Operands.bind_error",
+          "Operands.errors"
+        ],
+        "quote": "op(o..; t..) a primitive operation",
+        "scope": "The actual operand traversal agrees with OperandsOk whenever each local decision agrees with OperandOk and preserves the generator. A rejection has a valid prefix and the same rule ID as its first failure. All resolved constant lists satisfy the hypotheses. The theorem concerns the operand list alone."
+      }
+    ]
+  },
   "core.syntax.types": {
     "open": "Prove constant proof synthesis and kernel checking, layout, target width selection, identity and the other Core type forms.",
     "parts": [
@@ -404,10 +491,22 @@
           "Character.scalar",
           "Character.snapshot",
           "Character.constant",
-          "Character.constant_snapshot"
+          "Character.constant_snapshot",
+          "Constant.payload",
+          "Constant.classify",
+          "Constant.payload_iff",
+          "Constant.errors"
         ],
         "quote": "`char` is a Unicode scalar value whose snapshot is that value, a `Nat`, with the proof that it is at most `0x10FFFF` and either at most `0xD7FF` or at least `0xE000`.",
-        "scope": "Opening the actual character snapshot predicate at any natural number yields exactly the Unicode scalar domain. The declarative constant rule agrees. The logical constant and the interpreter cell use the same number, with a separately generated logical proof."
+        "scope": "Opening the actual character snapshot predicate at any natural number yields exactly the Unicode scalar domain. The declarative constant rule agrees. The logical constant and the interpreter cell use the same number, with a separately generated logical proof. The common payload helper agrees with the declarative rule on characters. A non-scalar is rejected with core.check.literal by the operand checker."
+      },
+      {
+        "proofs": [
+          "Literal.annotation",
+          "Literal.cells"
+        ],
+        "quote": "An integer constant carries the same mark.",
+        "scope": "For the expected annotation, both word-sized spellings carry the marker and the concrete target width. The constant cell omits that marker."
       }
     ]
   },
@@ -970,10 +1069,12 @@
         "proofs": [
           "Integer.accepts",
           "Integer.rangeError",
-          "Integer.correct"
+          "Integer.correct",
+          "Literal.source",
+          "Literal.range_error"
         ],
         "quote": "Bare unary `-` rejects a runtime unsigned integer operand, including `usize` and the literal `0u32`, regardless of available proofs.",
-        "scope": "Resolved unsigned literals never satisfy the negative literal test. The separate range diagnostic is suppressed for that case."
+        "scope": "Resolved unsigned literals never satisfy the negative literal test. The separate range diagnostic is suppressed for that case. The source operator condition remains necessary in addition to Core payload admission, including for zero."
       }
     ]
   },
@@ -1217,23 +1318,40 @@
       }
     ]
   },
+  "text.lit.str": {
+    "open": "Check UTF-8, spelling, escapes, construction of a static place and its byte model, and availability in evaluation.",
+    "parts": [
+      {
+        "proofs": [
+          "Constant.payload",
+          "Constant.classify",
+          "Constant.payload_iff"
+        ],
+        "quote": "`\"hello\"` is a constant place of type `str`.",
+        "scope": "The shared Core payload helper types every string constant as str. It is the only case accepted in addition to the declarative constant operands."
+      }
+    ]
+  },
   "types.literal.range": {
     "open": "Prove parsing, literal collection and type resolution, and that the reporting site reaches every out-of-range literal.",
     "parts": [
       {
         "proofs": [
           "Integer.accepts",
-          "Integer.correct"
+          "Integer.correct",
+          "Literal.fits",
+          "Literal.source"
         ],
         "quote": "Once an integer literal's type is resolved, its mathematical value must fit that type.",
-        "scope": "For resolved integer types the mathematical range and permission to negate are jointly necessary and sufficient."
+        "scope": "For resolved integer types the mathematical range and permission to negate are jointly necessary and sufficient. On both supported targets this is also necessary and sufficient for checking the corresponding Core operand with the operator condition."
       },
       {
         "proofs": [
-          "Integer.rangeError"
+          "Integer.rangeError",
+          "Literal.range_error"
         ],
         "quote": "The source type checker reports a value outside the range",
-        "scope": "Characterize the exact body range diagnostic predicate, with unsigned negation handled separately."
+        "scope": "Characterize the exact body range diagnostic predicate, with unsigned negation handled separately. On the expected annotation this coincides with Core payload rejection when negation is permitted."
       },
       {
         "proofs": [
@@ -1274,10 +1392,11 @@
       },
       {
         "proofs": [
-          "Integer.layout"
+          "Integer.layout",
+          "Literal.annotation"
         ],
         "quote": "`usize` and `isize` have the selected compilation target's pointer width, never the compiler host's width. Fixed-width primitive types keep their written widths.",
-        "scope": "The supplied pointer width controls both target-sized names and leaves fixed widths unchanged."
+        "scope": "The supplied pointer width controls both target-sized names and leaves fixed widths unchanged. The corresponding Core annotations distinguish fixed and target-sized integers on 32- and 64-bit targets."
       }
     ]
   },

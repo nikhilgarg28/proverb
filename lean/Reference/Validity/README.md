@@ -73,6 +73,22 @@ explicitly replaces it with `#[test(ignore)]`. That spelling also appears
 in `syntax.attr`. The [filter theorem](Testing.lean) starts with an ignore
 bit. It says nothing about which source tokens produce that bit.
 
+### Following a constant
+
+The shared payload checker accepts `str` for a static initializer. A string
+is unsized, so the operand checker rejects it with `core.ctx.unsized`.
+[Constant](Constant.lean) separates those judgments. The stage keeps the
+rule ID of failures and checks both states on success, including the
+counter used for fresh names. [Operands](Operands.lean) instantiates the
+list theorem with this stage's single-step guarantees.
+
+[Literal](Literal.lean) relates `literalFits` to the actual operand
+checker on the expected annotation. For example `-0u32` has a
+representable mathematical value. The comparison separately requires
+permission to negate, which fails here. The proof would fail if that
+condition were dropped. The domain requires resolved widths, so a
+malformed annotation still needs a separate target validation theorem.
+
 ### Following a proof obligation
 
 For unsigned subtraction the source table says `b <= a`. In
@@ -116,6 +132,8 @@ decisions before claiming a rule is fully specified.
 | Module | Checked claim | Outside the claim |
 | --- | --- | --- |
 | [Integer](Integer.lean) | All integer spellings, target width, signedness, literal admission and the body range diagnostic condition | Parsing the magnitude, inferring its type, collecting all literals and rendering diagnostics |
+| [Constant](Constant.lean) and [Literal](Literal.lean) | For resolved constants the real operand checker and `OperandOk` agree, including state, generator and rejection rule. For expected annotations on 32- and 64-bit targets the two integer literal checks agree subject to the source operator restriction | Malformed widths, generating annotations in the actual compiler and checking kernel proofs |
+| [Operands](Operands.lean) | Soundness and completeness for the real traversal against `OperandsOk` with a correct single step preserving the generator. Rejection records a successful prefix and the first failure. Instantiated on arbitrary lists of resolved constants | Other operand forms, generator changes, call sites and any requirement to prefer one diagnostic |
 | [Arithmetic](Arithmetic.lean) | Exact conversion and truncation, including the unique in-range representative of the low bits at any positive width. Selected arithmetic and comparison results | Selection of operations, discharge of the source preconditions and the rest of the interpreter |
 | [Conversion](Conversion.lean) and [CastSlot](CastSlot.lean) | All five cast propositions, containment and interpreter result at a selected width. The frontend classifier for distinct integer names and fixed-width identities across targets | Word-sized identity casts, resolution of operands, generating the proof terms and connecting portable slot selection to target-dependent obligations |
 | [Obligation](Obligation.lean) and [Arithmetic](Arithmetic.lean) | Exact arithmetic proof conditions, quotient and remainder bounds, division identity, sign and the signed exceptional pair | Proof checking and source coverage |

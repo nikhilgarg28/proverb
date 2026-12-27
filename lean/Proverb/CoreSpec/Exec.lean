@@ -745,6 +745,7 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     pure (rp.push .any, U, c)
 
 /-- `OperandOk`. -/
+-- spec: core.syntax.places core.check.literal core.ctx.unsized core.check.copy core.check.move core.check.fn-address
 def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
   | .copy p => do
     let (rp, T, c) ← place S p
@@ -789,6 +790,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
 end
 
 /-- `OperandsOk`. -/
+-- spec: core.syntax.statements
 def operands (S : State Tm LT) : List (Operand Tm LT) →
     M Tm LT (List (CTy Tm LT) × List Tm × State Tm LT)
   | [] => pure ([], [], S)
