@@ -1206,3 +1206,21 @@ the returned proof. The bool rejection now reports P0225 at its mark.
 The six directories have 119 positive examples, still with 25 gaps,
 and 173 checked marks with no regression. Clippy passed on all targets
 of the workspace before adding the driver tests.
+
+### Structural type identity
+
+The same_type intrinsic compares the same tree of keys as typeid.
+This distinguishes a signed from an unsigned word, names from each
+other even on records with identical fields, and lengths and const
+arguments from each other. The logical term for an array or a const
+argument was missing the key of its length. Generic callers that pass
+open arguments to the intrinsic specialize, including through calls
+to other generic functions. A shared layout witness alone would lose
+the distinction.
+
+The new model program agreed before and after erasure and in all six
+native runs. The three driver tests passed. Two more reject marks
+report their code at their line and the Vec comparison now erases.
+The example that uses the result to coerce still needs that operation.
+The prelude, JSON and printer checks passed on 1,501 programs after
+updating the count for the new one.
