@@ -1,6 +1,8 @@
 import Lean.Util.CollectAxioms
 import Reference.Validity.Arithmetic
+import Reference.Validity.CastSlot
 import Reference.Validity.Configuration
+import Reference.Validity.Conversion
 import Reference.Validity.Integer
 import Reference.Validity.Orphan
 import Reference.Validity.Resolution
