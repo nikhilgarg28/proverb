@@ -282,3 +282,25 @@ fn a_signature_has_no_cfg() {
     assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
     assert!(parsed.tree.dump(text).contains("IfExpr"));
 }
+
+#[test]
+fn fixed_layouts_are_checked_on_the_declaration() {
+    let text = "#[repr(C)] union U { Byte(u8), Word(u32) }
+        #[repr(transparent)] struct Id { value: u32 }
+        #[repr(C, align(A))] struct Row<const A: usize> { key: Id }";
+    let parsed = select(parse(text), text, &configuration(&[]));
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    assert!(parsed.tree.dump(text).contains("ReprAlign"));
+    for bad in [
+        "#[repr(C)] #[repr(transparent)] struct Row { key: u32 }",
+        "#[repr(align(4))] #[repr(C)] struct Row { key: u32 }",
+        "#[repr(transparent)] union U { Word(u32) }",
+        "#[repr(C, align(4))] union U { Word(u32) }",
+        "#[repr(C)] enum Tag { A, B }",
+        "#[repr(C, packed)] struct Row { key: u32 }",
+    ] {
+        let parsed = select(parse(bad), bad, &configuration(&[]));
+        assert_eq!(parsed.diags.len(), 1, "{bad}: {:?}", parsed.diags);
+        assert_eq!(parsed.diags[0].code, proverb_syntax::codes::REPR);
+    }
+}

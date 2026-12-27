@@ -107,6 +107,16 @@ def text (f : SFile) (i : Nat) : String :=
   let e := f.elems[i]!
   String.fromUTF8! (f.bytes.extract e.start e.stop)
 
+/-- Name and source location of a fixed representation after selection. -/
+def fixedRepr (f : SFile) (decl : Nat) : Option (String × Nat) :=
+  ((f.nodes decl).filter (f.kind · == "Attr")).findSome? fun a => do
+    let names := (f.children a).filter (f.kind · == "Ident")
+    guard (names.size >= 2 && f.text names[0]! == "repr")
+    let name := f.text names[1]!
+    guard (name == "C" || name == "transparent")
+    return (name, a)
+
+
 /-- The line, from 1, of an element's start. -/
 def line (f : SFile) (i : Nat) : Nat := Id.run do
   let pos := f.elems[i]!.start

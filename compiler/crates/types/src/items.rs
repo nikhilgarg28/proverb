@@ -126,6 +126,10 @@ pub struct AdtSig {
     /// The const argument of `#[repr(align(n))]` (`layout.repr.align`).
     #[serde(default)]
     pub align: Option<Ty>,
+    /// Fixed representation, with the site of the attribute in the spec
+    /// when a declaration has a separate implementation.
+    #[serde(default)]
+    pub fixed_repr: Option<(FileId, Span, bool)>,
     /// declared `: Copy`, `: !Discard`, `: Logical`
     pub copy: bool,
     pub not_discard: bool,
@@ -4684,6 +4688,14 @@ fn data(
     let class_decl = reader.node(class_file, class_node);
     derive_arguments(reader, class_file, class_decl, &mut sigs.diags);
     let align = proverb_syntax::declared_align(class_decl);
+    let class_text = reader.text(class_file);
+    let fixed_repr = proverb_syntax::fixed_repr(class_decl, class_text).map(|name| {
+        (
+            class_file,
+            name.span(),
+            name.text(class_text) == "transparent",
+        )
+    });
     let spec_generics = (align.is_some() && class_file != file)
         .then(|| read_generics(reader, class_file, class_decl, &[]));
     let args: Vec<Ty> = (0..generics.len() as u32)
@@ -4846,6 +4858,7 @@ fn data(
             fields,
             variants,
             align,
+            fixed_repr,
             copy,
             not_discard,
             logical,

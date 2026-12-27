@@ -2796,7 +2796,15 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .named n args _ es =>
       match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
       | some d, _ =>
-        let fields := struct (all (d.fields.map fun f => P.partTyAt d.typeParams args es f.2))
+        -- One field preserves its pointer marker. Two or more identical
+        -- fields have an array's stride, size limit and empty layout.
+        let parts := (all (d.fields.map fun f => P.partTyAt d.typeParams args es f.2)).filter (· != zero)
+        let fields := match parts with
+          | [x] => x
+          | x :: xs => if xs.all (· == x) then
+              apps (c "Layout.array") [max, x, .nat parts.length]
+            else struct parts
+          | [] => zero
         match d.align with
         | some n => match P.partTyAt d.typeParams args es (.const n) with
           | .const n => apps (c "Layout.aligned") [max, lenTm n, fields]

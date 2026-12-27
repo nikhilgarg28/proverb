@@ -2300,6 +2300,99 @@ pub(crate) fn snap_reduce<S: ty::Store>(
     }
 }
 
+/// The fields that count toward a transparent representation. Look up
+/// declarations after collection so forward references work too.
+fn repr_bytes(sigs: &Sigs, t: Ty, seen: &mut Vec<ItemId>) -> bool {
+    let types = &sigs.interner;
+    match types.global_kind(t) {
+        Kind::Tuple(parts) => types
+            .global_list(parts)
+            .iter()
+            .any(|&t| repr_bytes(sigs, t, seen)),
+        Kind::Array(elem, n) => {
+            !matches!(types.global_kind(n), Kind::Numeral(0)) && repr_bytes(sigs, elem, seen)
+        }
+        Kind::Adt(id, _) => {
+            let Some(adt) = sigs.adts.get(&id) else {
+                return true;
+            };
+            if adt.logical || adt.phantom {
+                return false;
+            }
+            if seen.contains(&id) {
+                return true;
+            }
+            seen.push(id);
+            let bytes = match adt.kind {
+                AdtKind::Enum => true,
+                AdtKind::Struct => adt
+                    .fields
+                    .iter()
+                    .any(|f| !f.logical && repr_bytes(sigs, f.ty, seen)),
+                AdtKind::Union => adt
+                    .variants
+                    .iter()
+                    .flat_map(|v| &v.payload)
+                    .any(|&t| repr_bytes(sigs, t, seen)),
+            };
+            seen.pop();
+            bytes
+        }
+        _ => !logical_value(sigs, t),
+    }
+}
+
+fn check_representation(sigs: &Sigs, adt: &AdtSig) -> Option<(FileId, Diagnostic)> {
+    let (file, at, transparent) = adt.fixed_repr?;
+    let (message, reason, help) = if adt.foreign && adt.kind == AdtKind::Struct {
+        (
+            format!("`{}` is an `extern struct` with C's layout", adt.name),
+            "the layout is already fixed",
+            "remove the attribute",
+        )
+    } else if adt.logical {
+        (
+            format!("`{}` is logical", adt.name),
+            "a logical type has no run-time layout",
+            "remove the attribute",
+        )
+    } else if transparent {
+        let mut seen = Vec::new();
+        let mut fields = adt
+            .fields
+            .iter()
+            .filter(|f| !f.logical && repr_bytes(sigs, f.ty, &mut seen));
+        let first = fields.next()?;
+        let second = fields.next()?;
+        let msg = if adt.generics.is_empty() {
+            format!("`{}` has two fields with bytes", adt.name)
+        } else {
+            format!("`{}` and `{}` may both have bytes", first.name, second.name)
+        };
+        let mut d = Diagnostic::new(
+            codes::REPR,
+            msg,
+            at,
+            "a transparent struct has at most one field with bytes",
+        );
+        if adt.file == file {
+            d = d
+                .also(first.span, "the first field")
+                .also(second.span, "another field");
+        }
+        return Some((
+            file,
+            d.help("use `#[repr(C)]` to keep both fields in declaration order"),
+        ));
+    } else {
+        return None;
+    };
+    Some((
+        file,
+        Diagnostic::new(codes::REPR, message, at, reason).help(help),
+    ))
+}
+
 /// Whether a logical field's type is a value that holds nothing at run
 /// time and is copied freely: a logical number, proposition, function or
 /// snapshot, a declared logical type, or a model (`types.logical.model`);
@@ -2905,6 +2998,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = copy_parameters(reader, lists);
     for adt in adts {
         let _row = sigs.report_reads.note(Row::Adt(adt.item));
+        out.extend(check_representation(sigs, adt));
         out.extend(phantom_parts(reader, sigs, adt));
         out.extend(literal_parts(reader, sigs, adt));
         // The caller must be able to write the empty constructor and

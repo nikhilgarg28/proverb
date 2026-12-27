@@ -57,7 +57,9 @@ file        = shebang? frontmatter? item*
 item        = attr* vis? ( use | function | trait | impl | const | static | module
                          | `extern`? (struct | enum | type-item | prop) )
 attr        = `#` `[` `derive` `(` list(derive-entry) `)` `]`   -- at most one
+            | `#` `[` `repr` `(` layout `)` `]`
             | `#` `[` tokens `]`
+layout      = `C` | `transparent` | (`C` `,`)? `align` `(` expr `)`
 derive-entry = `!`? type (`(` list(name (`(` list(derive-entry) `)`)? ) `)`)?
 
 -- Explicit modules. An impl mod has no visibility.
@@ -378,6 +380,16 @@ struct Buffer<T, const N: usize = 4> {
     ..,
 }
 
+#[repr(transparent)]
+struct Meters<T> {
+    value: T,
+}
+
+#[repr(C, align(16))]
+struct Block {
+    data: [u8; 16],
+}
+
 #[repr(align(ALIGN))]
 struct Aligned<T, const ALIGN: usize> {
     value: T,
@@ -388,6 +400,7 @@ enum Maybe<T> {
     Yes(T),
 }
 
+#[repr(C)]
 union Bits {
     Byte(u8),
     Word(u32),

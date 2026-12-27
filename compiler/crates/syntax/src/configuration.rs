@@ -501,26 +501,22 @@ impl Selector<'_> {
                     "path" if active && !position.is_module_declaration() => {
                         return Err("path applies to a module".into());
                     }
-                    "repr" if !align_argument(tokens.text, payload) => {
-                        self.diags.push(
-                            Diagnostic::new(
-                                REPR,
-                                "`repr` takes `align(n)` and nothing else",
-                                name_span,
-                                "no other layout can be asked for",
-                            )
-                            .help("write `#[repr(align(n))]`, with a power of two for `n`"),
-                        );
-                        return Ok(true);
-                    }
-                    "repr" if active && position != Kind::StructItem => {
-                        self.diags.push(Diagnostic::new(
-                            REPR,
-                            "`repr` is for a struct",
-                            name_span,
-                            "not on a struct",
-                        ));
-                        return Ok(true);
+                    "repr" => {
+                        if let Err((message, help)) = representation(tokens.text, payload, position)
+                        {
+                            if active {
+                                self.diags.push(
+                                    Diagnostic::new(
+                                        REPR,
+                                        message,
+                                        name_span,
+                                        "this layout does not fit the declaration",
+                                    )
+                                    .help(help),
+                                );
+                            }
+                            return Ok(true);
+                        }
                     }
                     _ => {}
                 }
@@ -751,20 +747,23 @@ impl Selector<'_> {
                     // read it, an expression over the parameters
                     // (`logic.fn.total`), `#[decidable(p)]` its name, and
                     // `#[repr(align(e))]` its alignment (`layout.repr.align`)
+                    if self.elems.len() > start
+                        && child
+                            .child(Kind::Ident)
+                            .is_some_and(|c| c.text(self.text) == "repr")
+                        && std::mem::replace(&mut saw_repr, true)
+                    {
+                        self.diags.push(
+                            Diagnostic::new(
+                                REPR,
+                                "a declaration has one `repr`",
+                                attr_span,
+                                "the second one",
+                            )
+                            .help("combine the layout and alignment in a single attribute"),
+                        );
+                    }
                     if self.elems.len() > start && child.children().any(|c| !c.is_token()) {
-                        if child.child(Kind::ReprAlign).is_some()
-                            && std::mem::replace(&mut saw_repr, true)
-                        {
-                            self.diags.push(
-                                Diagnostic::new(
-                                    REPR,
-                                    "a struct has one `repr`",
-                                    attr_span,
-                                    "the second one",
-                                )
-                                .help("remove one of the two"),
-                            );
-                        }
                         self.elems.truncate(start);
                         self.node(child, selected, Some(node.kind()), parent);
                     }
@@ -981,14 +980,65 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
     }
 }
 
-/// Whether `repr` has the argument `(align(..))` (`layout.repr.align`).
+/// Validate the outer shape here. Field sizes and visibility belong to
+/// the type checker and may depend on declarations in other files.
+fn representation(
+    text: &str,
+    payload: &[Tok],
+    position: Kind,
+) -> Result<(), (&'static str, &'static str)> {
+    let word = |t: &Tok| &text[t.start as usize..t.end as usize];
+    let forms = "use `#[repr(C)]`, `#[repr(transparent)]` or `#[repr(align(n))]` on a struct";
+    let [open, args @ .., end] = payload else {
+        return Err(("`repr` needs a layout", forms));
+    };
+    if open.kind != Kind::LParen || end.kind != Kind::RParen {
+        return Err(("`repr` needs a layout in parentheses", forms));
+    }
+    if args.first().is_some_and(|t| word(t) == "packed")
+        || args
+            .windows(2)
+            .any(|ts| ts[0].kind == Kind::Comma && word(&ts[1]) == "packed")
+    {
+        return Err((
+            "`packed` would leave fields unaligned",
+            "store each unaligned field as an array of bytes",
+        ));
+    }
+    match args {
+        [c] if word(c) == "C" => match position {
+            Kind::StructItem | Kind::UnionItem => Ok(()),
+            Kind::EnumItem => Err((
+                "an enum with `repr(C)` needs the type of the tag",
+                "write the tag type, for example `#[repr(C, u8)]`",
+            )),
+            _ => Err((
+                "`repr(C)` is for a struct or union",
+                "remove this attribute",
+            )),
+        },
+        [t] if word(t) == "transparent" && position == Kind::StructItem => Ok(()),
+        [c, comma, rest @ ..]
+            if word(c) == "C"
+                && comma.kind == Kind::Comma
+                && align_argument(text, rest)
+                && position == Kind::StructItem =>
+        {
+            Ok(())
+        }
+        _ if align_argument(text, args) && position == Kind::StructItem => Ok(()),
+        _ => Err(("invalid `repr` for this declaration", forms)),
+    }
+}
+
+/// Whether the remaining arguments are `align(..)` (`layout.repr.align`).
 fn align_argument(text: &str, payload: &[Tok]) -> bool {
-    let [open, word, inner, .., close, end] = payload else {
+    let [word, inner, .., close] = payload else {
         return false;
     };
     // the first `(` inside is closed by the `)` before the last one
     let mut depth = 0;
-    let closed_early = payload[2..payload.len() - 2].iter().any(|t| {
+    let closed_early = payload[1..payload.len() - 1].iter().any(|t| {
         match t.kind {
             Kind::LParen => depth += 1,
             Kind::RParen => depth -= 1,
@@ -996,11 +1046,9 @@ fn align_argument(text: &str, payload: &[Tok]) -> bool {
         }
         depth == 0
     });
-    open.kind == Kind::LParen
-        && &text[word.start as usize..word.end as usize] == "align"
+    &text[word.start as usize..word.end as usize] == "align"
         && inner.kind == Kind::LParen
         && close.kind == Kind::RParen
-        && end.kind == Kind::RParen
         && !closed_early
 }
 

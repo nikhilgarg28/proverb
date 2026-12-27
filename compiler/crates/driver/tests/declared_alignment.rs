@@ -131,3 +131,41 @@ fn a_struct_of_a_spec_is_aligned_as_the_spec_says() {
         "in the spec",
     );
 }
+
+#[test]
+fn fixed_layouts_reduce_in_proofs_and_in_shared_code() {
+    runs(
+        r#"
+use foundation::mem::{align_of, layout_align, layout_size, size_of};
+#[repr(transparent)]
+struct Wrapper<T> { inner: T }
+#[repr(C)]
+struct Rgb<T> { r: T, g: T, b: T }
+#[repr(C, align(16))]
+struct Packet { values: Rgb<u8> }
+#[repr(C)]
+union Word { Number(u32), Bytes([u8; 6]) }
+
+logic fn same<T>() -> @(layout_size<Wrapper<T>>() === layout_size<T>()
+    && layout_align<Wrapper<T>>() === layout_align<T>()) { _ }
+logic fn triple<T>() -> @(layout_size<Rgb<T>>() === layout_size<[T; 3]>()) { _ }
+logic fn word() -> @(layout_size<Word>() === 8 && layout_align<Word>() === 4) { _ }
+fn width<T>() -> usize { size_of<Wrapper<Rgb<T>>>() }
+fn main() -> u32 {
+    if width<u8>() != 3 || width<u64>() != 24 { return 1; }
+    if size_of<Packet>() != 16 || align_of<Packet>() != 16 { return 2; }
+    if size_of<Word>() != 8 { return 3; }
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn two_fields_that_may_have_bytes_cannot_be_transparent() {
+    refused(
+        "#[repr(transparent)] struct Pair<T, U> { x: T, y: U } fn main() {}",
+        "P0296",
+        "may both have bytes",
+    );
+}

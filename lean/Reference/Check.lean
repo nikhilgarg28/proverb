@@ -8641,6 +8641,13 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
     let g := w.files[si]!.src
     let leftOut := (f.child a.node "FieldList").any (f.has · "Elided")
+    if let some (name, attr) := if leftOut then none else g.fixedRepr decl then
+      let fields := a.fields.filter fun field =>
+        !field.logical && field.ty != .tuple [] &&
+          !(field.ty matches .array _ (.number 0))
+      if f.has a.node "Extern" || hasClass w a.file a.node "Logical" ||
+          (name == "transparent" && fields.size > 1) then
+        out := out.modify si fun r => { r with errors := r.errors.push ("P0296", g.line attr) }
     if let some n := if leftOut then none else g.declaredAlign decl then
       let sc : TyScope := { file := si, generics := genericsOf w si decl, selfTy := none }
       let wrong := f.has a.node "Extern" || a.fields.all (·.logical) ||

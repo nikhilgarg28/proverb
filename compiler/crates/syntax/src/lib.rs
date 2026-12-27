@@ -230,6 +230,22 @@ pub fn decreases_measure(attr: Node<'_>) -> Option<Node<'_>> {
         .find(|c| !c.is_token() && !matches!(c.kind(), Kind::Decidable | Kind::ReprAlign))
 }
 
+/// The fixed layout in a selected declaration. An alignment alone
+/// leaves the representation unspecified.
+pub fn fixed_repr<'a>(decl: Node<'a>, text: &SourceText) -> Option<Node<'a>> {
+    decl.children()
+        .filter(|c| c.kind() == Kind::Attr)
+        .find_map(|a| {
+            let mut words = a.children().filter(|c| c.kind() == Kind::Ident);
+            if words.next()?.text(text) != "repr" {
+                return None;
+            }
+            words
+                .next()
+                .filter(|w| matches!(w.text(text), "C" | "transparent"))
+        })
+}
+
 /// The alignment that a declaration asks for with `#[repr(align(e))]`
 /// (`layout.repr.align`).
 pub fn declared_align(decl: Node<'_>) -> Option<Node<'_>> {

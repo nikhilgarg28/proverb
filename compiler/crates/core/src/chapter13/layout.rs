@@ -316,6 +316,29 @@ impl Rule {
         }
     }
 
+    /// Preserve an open field layout verbatim for a newtype. The pointer
+    /// marker belongs to the single field only. Multiple identical fields
+    /// use the array rule, including its check on the total size.
+    fn record(self, mut fields: Vec<Layout>) -> Layout {
+        if fields.iter().any(|l| matches!(l, Layout::Open(_))) {
+            fields.retain(|l| !matches!(l, Layout::Known { count: 0, .. }));
+            if let [Layout::Open(first), rest @ ..] = &fields[..]
+                && rest
+                    .iter()
+                    .all(|l| matches!(l, Layout::Open(t) if t == first))
+            {
+                let n = fields.len() as u64;
+                let field = fields.pop().unwrap();
+                return if n == 1 {
+                    field
+                } else {
+                    self.array(field, &Len::Lit { n })
+                };
+            }
+        }
+        self.r#struct(fields)
+    }
+
     fn r#struct(self, fields: impl IntoIterator<Item = Layout>) -> Layout {
         self.whole(
             fields
@@ -369,7 +392,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         depth: u32,
         ts: impl IntoIterator<Item = &'a Ty>,
         at: Option<At<'_>>,
-    ) -> Option<Layout> {
+    ) -> Option<Vec<Layout>> {
         let ls = ts
             .into_iter()
             .filter(|t| !matches!(t, Ty::Logical { .. }))
@@ -381,7 +404,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 of(w, depth, t)
             })
             .collect::<Option<Vec<_>>>()?;
-        Some(Rule(w.d.width()).r#struct(ls))
+        Some(ls)
     }
     Some(match t {
         // a hidden type of a trait value around it has no layout here
@@ -401,7 +424,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             let l = of(w, depth, *elem)?;
             rule.array(l, &len)
         }
-        Ty::Tuple { elems, .. } => fields(w, depth, &elems, None)?,
+        Ty::Tuple { elems, .. } => rule.r#struct(fields(w, depth, &elems, None)?),
         t @ Ty::Named { .. } => {
             let phantom = w.d.phantom(&t);
             let Ty::Named {
@@ -419,7 +442,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             if let Some(s) = w.d.r#struct(&name) {
                 let types = types(&s.type_params);
                 let at = (&s.type_params[..], &types[..], &evidence.0[..]);
-                let l = fields(w, depth, s.fields.iter().map(|f| &f.1), Some(at))?;
+                let l = rule.record(fields(w, depth, s.fields.iter().map(|f| &f.1), Some(at))?);
                 return Some(match &s.align {
                     Some(n) => rule.aligned(n.subst(&types), l),
                     None => l,
@@ -435,7 +458,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             let mut variants = e
                 .variants
                 .iter()
-                .map(|(_, ts)| fields(w, depth, ts, Some(at)))
+                .map(|(_, ts)| fields(w, depth, ts, Some(at)).map(|ls| rule.r#struct(ls)))
                 .collect::<Option<Vec<_>>>()?;
             if !e.union && variants.len() == 2 {
                 let b = variants.pop().expect("two variants");

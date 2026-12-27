@@ -399,13 +399,19 @@ impl P<'_> {
         }
         // `#[repr(align(e))]`: a const argument, an expression of the
         // struct's const parameters (layout.repr.align)
+        let align_at = if self.at_word(2, "C") && self.nth(3) == Comma {
+            4
+        } else {
+            2
+        };
         if self.at_word(0, "repr")
             && self.nth(1) == LParen
-            && self.at_word(2, "align")
-            && self.nth(3) == LParen
+            && self.at_word(align_at, "align")
+            && self.nth(align_at + 1) == LParen
         {
-            self.bump();
-            self.bump();
+            for _ in 0..align_at {
+                self.bump();
+            }
             let align = self.open();
             self.bump();
             self.bump();
