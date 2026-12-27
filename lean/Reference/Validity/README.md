@@ -148,6 +148,10 @@ Discard query at every type form, given compatible associated declarations.
 For a projection that stays abstract, the proof identifies exactly which
 flags that implication needs on its selected trait. Deriving those flags
 from admission and relating derived Drop to source remain open.
+[AssociatedBounds](AssociatedBounds.lean) grounds the source query for both
+flags in the resolved names on an actual member declaration. It also
+characterizes the lookup the source checker uses on an abstract projection.
+Class declaration admission and the transfer into Core are separate steps.
 
 ## Reading a claim
 

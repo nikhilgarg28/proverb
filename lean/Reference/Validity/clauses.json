@@ -1194,10 +1194,17 @@
     "parts": [
       {
         "quote": "An abstract associated type is Copy only when its declared bounds or a known type equality establish Copy.",
-        "scope": "Given the selected trait and a projection preserved by normalization, Copy is equivalent to membership of that associated name in the trait’s Copy declarations. At that same abstract type the Copy-to-Discard law is equivalent to the explicit compatibility of its two declaration flags.",
+        "scope": "Given the selected trait and a projection preserved by normalization, Copy is equivalent to membership of that associated name in the trait’s Copy declarations. At that same abstract type the Copy-to-Discard law is equivalent to the explicit compatibility of its two declaration flags. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered. Source checking looks up Copy on a trait member exactly when the located item has a type member with the requested identifier and that member has such a resolved bound.",
         "proofs": [
           "CopyDiscard.projection",
-          "CopyDiscard.projection_law"
+          "CopyDiscard.projection_law",
+          "AssociatedBounds.loop",
+          "AssociatedBounds.marked",
+          "AssociatedBounds.transition",
+          "AssociatedBounds.all_bounds",
+          "AssociatedBounds.query",
+          "AssociatedBounds.compatible",
+          "AssociatedBounds.member_lookup"
         ]
       }
     ]
@@ -1207,10 +1214,16 @@
     "parts": [
       {
         "quote": "An associated type is Discard unless declared `type N: ?Discard`.",
-        "scope": "For a selected trait and a projection that remains abstract, the actual Discard query is true exactly when the associated name is declared and absent from its ?Discard list. The same projection’s Copy query depends on its Copy mark.",
+        "scope": "For a selected trait and a projection that remains abstract, the actual Discard query is true exactly when the associated name is declared and absent from its ?Discard list. The same projection’s Copy query depends on its Copy mark. The independent source judgment requires a bound resolving to the built-in or planned class. The actual query returns Copy exactly when some such bound names Copy, and Discard exactly when no bound names Discard with a question mark. Duplicate bounds, ordering and unrelated resolved names are covered.",
         "proofs": [
           "CopyDiscard.projection",
-          "CopyDiscard.projection_law"
+          "CopyDiscard.projection_law",
+          "AssociatedBounds.loop",
+          "AssociatedBounds.marked",
+          "AssociatedBounds.transition",
+          "AssociatedBounds.all_bounds",
+          "AssociatedBounds.query",
+          "AssociatedBounds.compatible"
         ]
       }
     ]

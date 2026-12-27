@@ -629,6 +629,14 @@
           "core.ctx.own.cell"
         ],
         "scope": "For every projection remaining abstract with a selected trait, the class implication holds exactly when the selected member’s declarations agree. Both sides quantify over the same trait, member, arguments, indices and evidence."
+      },
+      {
+        "proof": "AssociatedBounds.compatible",
+        "rules": [
+          "gen.assoc.copy",
+          "gen.assoc.discard"
+        ],
+        "scope": "On the same source declaration, the queried Copy flag implies the Discard flag exactly when the written bounds do not contain both a resolved Copy and a relaxed Discard. Applies for any bound order or multiplicity. It does not decide admission of a declaration with conflicting marks."
       }
     ]
   }
