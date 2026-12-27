@@ -11,6 +11,7 @@ import Proverb.SharedProjection
 import Proverb.MutablePayload
 import Proverb.Machine
 import Proverb.AsmLabel
+import Proverb.FiberFrame
 
 import Proverb.Identity
 
