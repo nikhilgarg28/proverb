@@ -2284,11 +2284,15 @@ pub struct Kernel<'p> {
     context: RefCell<Option<ScopeContext>>,
 }
 
+type ScopeVariables = Rc<[(String, LogicalTy)]>;
+
 /// The logical variables of a kernel's `scope`, and the store that their
 /// types were made in.
 struct ScopeContext {
+    /// Snapshot and model binders of the same bounds as the variables.
+    level_params: u32,
     lineage: Vec<proverb_store::terms::Layer>,
-    variables: Rc<[(String, LogicalTy)]>,
+    variables: ScopeVariables,
 }
 
 /// Answers by the hash of their question, so that asking again does not
@@ -4848,6 +4852,7 @@ impl<'p> Kernel<'p> {
             phantom: false,
         }])
         .find_scope_context(st)
+        .0
     }
 
     /// Keep the admitted declarations, with a fresh telescope. No
@@ -6896,17 +6901,23 @@ impl<'p> Kernel<'p> {
     /// (`Kernel.scopeContext`). What is asked in a context is asked with
     /// these before it. They are found once for a store and those over it.
     pub fn scope_context(&self, st: &mut Store) -> Rc<[(String, LogicalTy)]> {
+        self.scope_with_levels(st).0
+    }
+
+    fn scope_with_levels(&self, st: &mut Store) -> (ScopeVariables, u32) {
         if let Some(kept) = &*self.context.borrow()
             && proverb_store::terms::keeps_all(&kept.lineage, &st.lineage())
         {
-            return Rc::clone(&kept.variables);
+            return (Rc::clone(&kept.variables), kept.level_params);
         }
-        let variables: Rc<[_]> = self.find_scope_context(st).into();
+        let (entries, level_params) = self.find_scope_context(st);
+        let variables: Rc<[_]> = entries.into();
         *self.context.borrow_mut() = Some(ScopeContext {
             lineage: st.lineage(),
             variables: Rc::clone(&variables),
+            level_params,
         });
-        variables
+        (variables, level_params)
     }
 
     /// Each free marked type introduces independent snapshot and model
@@ -7036,7 +7047,7 @@ impl<'p> Kernel<'p> {
         super::levels::instantiate(st, t.interface, &us)
     }
 
-    fn find_scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
+    fn find_scope_context(&self, st: &mut Store) -> (Vec<(String, LogicalTy)>, u32) {
         let vars = self.level_vars(st);
         let levels = |st: &mut Store, x: &str| {
             let Some(i) = vars.iter().position(|v| v == x) else {
@@ -7134,6 +7145,7 @@ impl<'p> Kernel<'p> {
                 *prefix.context.borrow_mut() = Some(ScopeContext {
                     lineage: st.lineage(),
                     variables: out.clone().into(),
+                    level_params: 2 * vars.len() as u32,
                 });
                 prefix
                     .interface_at(st, t, &models, &[])
@@ -7144,7 +7156,7 @@ impl<'p> Kernel<'p> {
             let ty = apps(st, interface, models.into_iter().chain(supers));
             out.push((name, LogicalTy::Ty { r#type: ty }));
         }
-        out
+        (out, 2 * vars.len() as u32)
     }
 
     fn with_env<T>(
@@ -7191,8 +7203,8 @@ impl<'p> Kernel<'p> {
         f: impl FnOnce(&Scope, &mut Ids, &mut CheckedLogicEnv) -> Result<T, String>,
     ) -> Result<T, String> {
         let program = self.program;
-        let arity = self.definition_levels + 2 * self.level_vars(st).len() as u32;
-        let scope = self.scope_context(st);
+        let (scope, levels) = self.scope_with_levels(st);
+        let arity = self.definition_levels + levels;
         let wanted = scope.iter().chain(l);
         let mut tele = self.tele.borrow_mut();
         let tele = &mut *tele;
@@ -7222,8 +7234,7 @@ impl<'p> Kernel<'p> {
         let types = program.types();
         let mut bad = false;
         let result = self.with_env(st, |env| {
-            env.set_level_params(arity);
-            env.set_telescope(keep, &[])?;
+            env.keep_telescope(keep, arity)?;
             for (x, a) in wanted.skip(p) {
                 // an entry is lowered under those before it, as `telescope`
                 let (scope, ids) = tele.scope(types);

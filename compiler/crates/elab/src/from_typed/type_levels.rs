@@ -828,6 +828,16 @@ pub(super) fn check(table: &Table, d: &t::TypedDecl) -> super::R<()> {
     if matches!(&d.kind, D::Impl(i) if i.r#trait.is_none()) {
         return Ok(());
     }
+    // Only a parameter, an associated type or a record can make
+    // parts report a level above the ordinary one. Every type in a
+    // signature or body has an entry in this declaration's type table.
+    if !d.tys.iter().any(|ty| match ty {
+        Ty::Param(_) | Ty::Assoc { .. } => true,
+        Ty::Adt { path, .. } => table.get(d.path_of(*path)).is_some_and(|sig| sig.record),
+        _ => false,
+    }) {
+        return Ok(());
+    }
     let mut walk = Walk {
         d,
         table,

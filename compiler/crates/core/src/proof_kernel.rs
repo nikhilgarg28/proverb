@@ -3835,9 +3835,12 @@ impl CheckedLogicEnv {
         self.extend_telescope(keep, more, |k, context, id| k.take(context, *id))
     }
 
-    pub(crate) fn set_level_params(&mut self, arity: u32) {
-        self.own();
+    /// Restore the common prefix before setting its level context.
+    /// Switching stores can discard a telescope, including its arity.
+    pub(crate) fn keep_telescope(&mut self, keep: usize, arity: u32) -> Result<()> {
+        self.set_telescope(keep, &[])?;
         self.telescope.level_params = arity;
+        Ok(())
     }
 
     fn extend_telescope<T>(
