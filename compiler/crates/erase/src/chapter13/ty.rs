@@ -1141,7 +1141,7 @@ impl<'p> Cx<'p> {
     /// a key, a `Slot<T>` and a `Slot<bool>` (`Kernel::static_mut_of`).
     pub(crate) fn static_mut_of(&self, t: &Ty) -> Option<Ty> {
         let nat = |key: &Ty| {
-            matches!(key, Ty::Logical { ty: LogicalTy::Ty { r#type } }
+            matches!(key, Ty::Logical { ty: LogicalTy::Ty { r#type }, .. }
                 if matches!(self.st.tm_view(*r#type), View::Const { name, .. }
                     if self.st.name(name) == "Nat"))
         };

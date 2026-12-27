@@ -293,15 +293,7 @@ fn random_aggregate_layouts() {
                         }
                         writeln!(c, "}} {n};").unwrap();
                         if shape == WithEmpty {
-                            fields.insert(
-                                1,
-                                (
-                                    "proof".into(),
-                                    Ty::Logical {
-                                        ty: LogicalTy::None,
-                                    },
-                                ),
-                            );
+                            fields.insert(1, ("proof".into(), Ty::logical(LogicalTy::None)));
                         }
                         types.push(nominal);
                         structs.push(StructDecl {

@@ -464,3 +464,7 @@ Planned at the owner's request, after RFC 0111 was accepted.
   width. Workspace Clippy passed with warnings denied.
 - The driver test for P0300 passed. Its message now identifies the
   unsupported alignment expression.
+- CI on a417edbd stopped in the lint build. The base now includes
+  RFC 0166 step 4 (#908), which added a form to logical types. Synced
+  the draft with a0ee53b7 and used its Ty::logical constructor for the
+  generated proof field. Rustfmt checked the updated test.

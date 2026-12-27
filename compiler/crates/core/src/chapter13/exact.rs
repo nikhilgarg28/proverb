@@ -11,15 +11,18 @@
 //! parts around the parameter.
 
 use super::any::{any_skeleton, unknown_of};
-use super::kernel::{apps, c, exact_name, len_term, unit_ty};
-use super::terms::{bind_names, mk, shift, subst};
-use super::{Len, LogicalTy, Mode, Tm, Ty, any_binder_depth};
+use super::kernel::{ExactAs, apps, c, exact_name, len_term, unit_ty};
+use super::terms::{Terms, View, bind_names, mk, shift, subst};
+use super::{Form, Len, LogicalTy, Mode, Tm, Ty, any_binder_depth};
 use proverb_store::terms::Store;
 
 /// What computing an exact type reads.
 pub trait Declarations {
     /// `t` with its associated types resolved where they are known.
     fn normal(&self, st: &mut Store, t: &Ty) -> Ty;
+    /// The form `f` with what `Snap` and `ModelOf` do at known types done
+    /// ([`super::form::normal`]).
+    fn normal_form(&self, st: &mut Store, f: &Form) -> Form;
     /// The type variable that the associated type `t` of a type parameter is
     /// ([`super::kernel::assoc_name`]).
     fn assoc_var(&self, st: &mut Store, t: &Ty) -> Option<String>;
@@ -257,13 +260,13 @@ impl<D: Declarations> Walk<'_, D> {
                 self.head(Head::ExternFn, is)
             }
             // a type of the logic is told apart by which type it is to the
-            // kernel
-            Ty::Logical { ty } => match as_term(self.st, ty) {
-                Some(a) if !a.any_var(self.st, &is_part) => {
+            // kernel, and by its form where that is not all
+            Ty::Logical { ty, form } => match as_term(self.st, ty) {
+                Some(a) if !t.any_name(self.st, &is_part) => {
                     let of = Around::of(a);
                     let (unit, star) = (unit_ty(self.st), c(self.st, "PUnit.unit", &[1]));
-                    let a = self.value(&of, unit, star);
-                    self.head(Head::Logical, [a])
+                    let is = [self.value(&of, unit, star), self.form(around, form)];
+                    self.head(Head::Logical, is)
                 }
                 _ => self.unknown(t),
             },
@@ -303,6 +306,37 @@ impl<D: Declarations> Walk<'_, D> {
 
     fn unknown(&mut self, t: &Ty) -> Tm {
         unknown_of(self.st, "the exact type", t)
+    }
+
+    /// The exact type of a form that [`Declarations::normal_form`] gives
+    /// (`core.type.logical`).
+    fn form(&mut self, around: &Around, f: &Form) -> Tm {
+        if let Some(of) = form_variable(self.d, self.st, f) {
+            return apps(self.st, of, [around.holds]);
+        }
+        match f {
+            Form::Plain => self.name(0),
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => {
+                let of = self.of(around, ty);
+                self.form_of(f, of)
+            }
+            Form::Parts { forms } => {
+                let is: Vec<Tm> = forms.iter().map(|f| self.form(around, f)).collect();
+                let head = self.name(4);
+                self.apply(head, is)
+            }
+        }
+    }
+
+    /// The exact type of the form `f`, one of a single type, whose exact type
+    /// is `of`.
+    fn form_of(&mut self, f: &Form, of: Tm) -> Tm {
+        let head = self.name(match f {
+            Form::Snap { .. } => 1,
+            Form::Model { .. } => 2,
+            _ => 3,
+        });
+        self.apply(head, [of])
     }
 
     /// Each part after a number that says whether the type that holds the
@@ -379,7 +413,7 @@ fn names_part(d: &impl Declarations, st: &Store, x: &str, t: &Ty) -> bool {
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
             any(params) || names_part(d, st, x, ret)
         }
-        Ty::Logical { ty } => ty.any_var(st, &is),
+        Ty::Logical { .. } => t.any_name(st, &is),
         Ty::Any {
             binders,
             logicals,
@@ -415,6 +449,30 @@ pub(super) fn parts_named(
         .collect()
 }
 
+/// The type variable that `t` is, a type parameter or an associated type of
+/// one, with its arguments that are values.
+fn variable<'t>(d: &impl Declarations, st: &mut Store, t: &'t Ty) -> Option<(String, &'t [Tm])> {
+    match t {
+        Ty::Param { name } if any_binder_depth(name).is_none() => Some((name.clone(), &[])),
+        Ty::Assoc { indices, .. } => Some((d.assoc_var(st, t)?, indices)),
+        _ => None,
+    }
+}
+
+/// The variable that the exact type of the form `f` is where the type in it is
+/// not known yet, a function as [`exact_of`]'s is.
+fn form_variable(d: &impl Declarations, st: &mut Store, f: &Form) -> Option<Tm> {
+    let (x, t) = match f {
+        Form::Plain | Form::Parts { .. } => return None,
+        Form::Snap { ty } => (ExactAs::Snap, ty),
+        Form::Model { ty } => (ExactAs::Model, ty),
+        Form::Itself { ty } => (ExactAs::Argument, ty),
+    };
+    let (a, indices) = variable(d, st, t)?;
+    let of = mk::var(st, &x.name(&a));
+    Some(apps(st, of, indices.iter().copied()))
+}
+
 /// The exact type of `t`, a function of the type that holds the parts of the
 /// tuple types around it, of which `t` mentions none (`Kernel.exactTerm`).
 /// `unnamed` stands for that of an associated type of another, which no
@@ -422,12 +480,7 @@ pub(super) fn parts_named(
 pub fn exact_of(d: &impl Declarations, st: &mut Store, t: &Ty, unnamed: Option<Tm>) -> Tm {
     let t = &d.normal(st, t);
     // a variable is that function itself
-    let variable = match t {
-        Ty::Param { name } if any_binder_depth(name).is_none() => Some((name.clone(), &[][..])),
-        Ty::Assoc { indices, .. } => d.assoc_var(st, t).map(|x| (x, &indices[..])),
-        _ => None,
-    };
-    if let Some((x, indices)) = variable {
+    if let Some((x, indices)) = variable(d, st, t) {
         let x = mk::var(st, &exact_name(&x));
         return apps(st, x, indices.iter().copied());
     }
@@ -435,6 +488,45 @@ pub fn exact_of(d: &impl Declarations, st: &mut Store, t: &Ty, unnamed: Option<T
     let of = Walk { d, st, unnamed }.of(&around, t);
     let types = mk::sort(st, 1);
     lam_name(st, OUTER, types, of)
+}
+
+/// The exact type of the form `f`, as [`exact_of`] gives a type's
+/// (`core.type.logical`, `Kernel.exactForm`). `known` is a type with what
+/// [`exact_of`] gives for it: `f` is mostly a form of that type.
+fn exact_form(d: &impl Declarations, st: &mut Store, f: &Form, known: (&Ty, Tm)) -> Tm {
+    let f = &d.normal_form(st, f);
+    // as in [`exact_of`]: a variable is that function itself
+    if let Some(x) = form_variable(d, st, f) {
+        return x;
+    }
+    let (types, unnamed) = (mk::sort(st, 1), None);
+    if let Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } = f
+        && **ty == *known.0
+        && let View::Lam { body, .. } = st.tm_view(known.1)
+    {
+        let of = Walk { d, st, unnamed }.form_of(f, body);
+        return mk::lam(st, types, of);
+    }
+    let around = Around::of(mk::var(st, OUTER));
+    let of = Walk { d, st, unnamed }.form(&around, f);
+    lam_name(st, OUTER, types, of)
+}
+
+/// The exact types that [`ExactAs::ALL`] lists, at the type `t`
+/// (`Kernel.exactTerms`).
+pub fn exact_terms(d: &impl Declarations, st: &mut Store, t: &Ty) -> [Tm; 4] {
+    let t = &d.normal(st, t);
+    let itself = exact_of(d, st, t, None);
+    ExactAs::ALL.map(|x| {
+        let ty = || Box::new(t.clone());
+        let form = match x {
+            ExactAs::Itself => return itself,
+            ExactAs::Snap => Form::Snap { ty: ty() },
+            ExactAs::Model => Form::Model { ty: ty() },
+            ExactAs::Argument => Form::Itself { ty: ty() },
+        };
+        exact_form(d, st, &form, (t, itself))
+    })
 }
 
 /// Whether nothing in `t` can keep it from having an exact type, by its form
