@@ -12264,11 +12264,15 @@ fn an_asm_block_uses_instructions_that_need_a_cpu_feature() {
     w.write(
         "main.prvb",
         "use foundation::arch::x86_64::{Bmi2, Has, Popcnt, add, mulx, popcnt};
+use foundation::logical::count_finite;
 use \"stdlib.h\" {
     trusted \"the test asks the CPU before it runs this\"
     fn abs(x: i32) -> i32 gives(@Has(Popcnt), @Has(Bmi2));
 }
-fn ones(x: u64) -> (r: u64) needs(@Has(Popcnt)) gives(@(r <= 64)) {
+fn ones(x: u64) -> (r: u64)
+    needs(@Has(Popcnt))
+    gives(@(r === count_finite(x, 64)), @(r <= 64))
+{
     asm x86_64 [rcx = x] { popcnt(&mut rax, rcx); rax.get() }
 }
 fn mul_add(x: u64, y: u64, z: u64) -> (r: u64)
@@ -12283,9 +12287,10 @@ fn mul_add(x: u64, y: u64, z: u64) -> (r: u64)
 }
 fn main() -> u32 {
     let _one = abs(1);
-    let n = ones(255);
+    let counts = (ones(0), ones(9223372036854775808), ones(18446744073709551615));
+    let counted = counts.0 == 0 && counts.1 == 1 && counts.2 == 64;
     let m = mul_add(3, 4, 5);
-    if n == 8 && m == 17 { 42 } else { 1 }
+    if counted && m == 17 { 42 } else { 1 }
 }
 ",
     );

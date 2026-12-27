@@ -136,7 +136,7 @@ pub use foundation::arch::{
     adjacent, consecutive, mem_aligned, no_constant, no_memory, only_constant, only_memory, only_register, signed, swap16, swap32,
     swap64,
 };
-use foundation::logical::{bit, bit_and, bit_or, bit_xor, pow};
+use foundation::logical::{bit, bit_and, bit_or, bit_xor, count_finite, pow};
 
 // What a CPU of this architecture may have beyond the baseline, named as
 // `cfg(target_feature = ..)` names it.
@@ -950,6 +950,7 @@ fn popcnt$S<D: General>(d: &mut Gpr<D>, s: u$W)
     )
     gives(
         @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() === count_finite(s, $W)),
         @(final!(d).get() <= $W),
         @(matches!(final!(z), Flag::Set(_))),
         @(final!(z).get() ==> s === 0),

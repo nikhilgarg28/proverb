@@ -92,10 +92,6 @@ and falls short of a rule or an example.
    the source, which needs a map from the lines of a block to its statements.
 12. **The table's tests.** What an emulator does wrong passes for what the CPU does: `ctzw` of RISC-V
    differs between versions 7.2 and 10.0 of QEMU. The run does not record which version it used.
-13. **What `popcnt` counts.** Its contract bounds the count and says when it is 0, not which number it
-   is. That is true, but too weak for a proof of a population count. It needs a logical bit count that
-   proofs can work with. The table's tests check a contract as it is, so they don't notice what it
-   leaves out; a contract weaker than the instruction's meaning should say so where it is declared.
 
 ## Verification
 
@@ -200,5 +196,6 @@ assignments of elements too.
 A review of pull request 922 found five things that the rules refuse and the compiler took, and a wrong
 jump that the table's tests let pass. They are fixed: calls inside arguments, fields and proofs of a
 block; registers in structs, variables, type arguments and associated types; a second error in a block for
-another CPU; and facts about a place written through an address. What is left of the review is in 11,
-12 and 13.
+another CPU; and facts about a place written through an address. What is left of the review is in 11
+and 12. `popcnt` and `cpop` now say which number they count, `count_finite` of `foundation::logical`,
+where the contract used to give only its bounds.

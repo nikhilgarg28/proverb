@@ -7632,7 +7632,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
     if isLabelType w t then report "P0299" at_
     if ← containsRegister t then report "P0299" at_
   let ((), faults) := (refused { w, fi := s.file, sig := s, sc, project }).run {}
-  if !faults.errors.isEmpty then return .ok { errors := faults.errors }
+  if faults.errors.any (·.1 == "P0299") then return .ok { errors := faults.errors }
   let run : B Unit := do
     impliedWhereBounds
     for p in s.params do

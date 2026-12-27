@@ -21,7 +21,7 @@ pub use foundation::arch::{
     swap32,
     swap64,
 };
-use foundation::logical::{bit, bit_and, bit_or, bit_xor, pow};
+use foundation::logical::{bit, bit_and, bit_or, bit_xor, count_finite, pow};
 
 // One empty struct for each register, so each has a type of its own.
 pub mod names {
@@ -805,6 +805,7 @@ fn cpop<D: General>(d: &mut Gpr<D>, s: u64)
     needs(@Has(Zbb), @(unfold!(only_register(operand!(s)))))
     gives(
         @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() === count_finite(s, 64)),
         @(final!(d).get() <= 64),
         @(s === 0 ==> final!(d).get() === 0),
         @(0 < s ==> 0 < final!(d).get()),
@@ -990,6 +991,7 @@ fn cpopw<D: General>(d: &mut Gpr<D>, s: u32)
     needs(@Has(Zbb), @(unfold!(only_register(operand!(s)))))
     gives(
         @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() === count_finite(s, 32)),
         @(final!(d).get() <= 32),
         @(s === 0 ==> final!(d).get() === 0),
         @(0 < s ==> 0 < final!(d).get()),

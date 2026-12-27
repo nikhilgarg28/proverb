@@ -20,7 +20,7 @@ pub use foundation::arch::{
     swap32,
     swap64,
 };
-use foundation::logical::{bit, bit_and, bit_or, bit_xor, pow};
+use foundation::logical::{bit, bit_and, bit_or, bit_xor, count_finite, pow};
 
 // What a CPU of this architecture may have beyond the baseline, named as
 // `cfg(target_feature = ..)` names it.
@@ -4442,6 +4442,7 @@ fn popcnt<D: General>(d: &mut Gpr<D>, s: u64)
     )
     gives(
         @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() === count_finite(s, 64)),
         @(final!(d).get() <= 64),
         @(matches!(final!(z), Flag::Set(_))),
         @(final!(z).get() ==> s === 0),
@@ -4655,6 +4656,7 @@ fn popcnt32<D: General>(d: &mut Gpr<D>, s: u32)
     )
     gives(
         @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() === count_finite(s, 32)),
         @(final!(d).get() <= 32),
         @(matches!(final!(z), Flag::Set(_))),
         @(final!(z).get() ==> s === 0),

@@ -288,6 +288,7 @@ impl<'a> Contracts<'a> {
             ("bit_or", &[a, b]) => Some(a | b),
             ("bit_xor", &[a, b]) => Some(a ^ b),
             ("bit", &[a, n]) if n < 128 => return Ok(Value::Bool(a >> n & 1 == 1)),
+            ("count_finite", &[a, w]) if w < 128 => Some((a & ((1 << w) - 1)).count_ones().into()),
             ("bit_not", &[a, w]) if w < 128 => Some(!a & ((1 << w) - 1)),
             _ => return Err(format!("nothing is known of `{name}`")),
         };
