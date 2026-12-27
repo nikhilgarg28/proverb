@@ -1,6 +1,5 @@
 //~ question: Can a reference to an unaligned run of bytes yield an aligned middle and both ends?
 //~ spec: transmute.view.try
-//~ rfc: 0111
 
 use std::lifetime::{Alive, Lifetime, Ref, cut_model};
 
