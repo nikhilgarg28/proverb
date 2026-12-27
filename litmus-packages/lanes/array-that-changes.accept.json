@@ -1,0 +1,13 @@
+{
+  "question": "Does a loop over an array go over the elements from before the loop?",
+  "spec": [
+    "ops.for.array"
+  ],
+  "rfc": "0167",
+  "issue": "issues/lanes.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn total() -> u32 {\n    let mut a = [1u32, 2, 3, 4];\n    let mut sum = 0u32;\n    for x in a { a[3] = 0; sum = sum.wrapping_add(x); }\n    sum                                                       // 10, and not 6\n}\n"
+  }
+}

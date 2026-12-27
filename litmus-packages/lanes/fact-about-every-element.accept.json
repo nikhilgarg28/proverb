@@ -2,15 +2,14 @@
   "question": "May a packed loop give a proof about the elements that it changes?",
   "spec": [
     "across.own",
-    "pack.value",
-    "pack.steps"
+    "pack.value"
   ],
   "rfc": "0167",
   "issue": "issues/lanes.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn clip(xs: &mut [u8]) gives(@(forall |j: Nat| j < final!(xs).len() ==> final!(xs)[j] < 16)) {\n    let n = xs.len();\n    let _h = pack for k in 0..n across lanes {\n        xs[k] = xs[k] % 16;\n        let h: @(xs[k] < 16) = _;\n        h\n    };\n}\n"
+    "app/src/lib.prvb": "fn clip(xs: &mut [u8; 32]) gives(@(forall |j: Nat| j < 32 ==> final!(xs)[j] < 16)) {\n    let _h = pack for k in 0..32 across lanes {\n        xs[k] = xs[k] % 16;\n        let h: @(xs[k] < 16) = _;\n        h\n    };\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0167 loops are not parsed yet; this is paper source."

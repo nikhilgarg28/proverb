@@ -43,7 +43,7 @@ These are open. RFC 0167 takes the recommended answer in each:
 3. **What does such a loop become in the core?** Recommended: a statement of its own, with a proof in Lean that it
    equals the plain loop. The alternative, a loop with its proof, adds nothing to the core, and costs more checking
    time per use.
-4. **Which types can lanes have?** Recommended: integers of up to 64 bits, floats and `bool`, through a trait `Lane`
+4. **Which types can lanes have?** Recommended: integers of up to 64 bits, floats and `bool`, through traits
    that only `foundation` implements. A step across lanes that gives a struct is an error at first.
 5. **May an array stand in the head of a `for`?** Recommended: yes, for `Copy` elements, so that `pack for x in a`
    and `for x in a` both work. The decision of 2026-12-20 on [loop heads](../design/decisions/explicit-lending.md)
