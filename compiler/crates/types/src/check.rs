@@ -3805,6 +3805,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             || self.stands_for(x, y)
                     })
             }
+            // A sequence on the left of `===` can set the expected type
+            // before the right operand supplies its logical list model.
+            (Kind::Adt(..), Kind::Array(..) | Kind::Slice(_)) => self
+                .model_projection(expected)
+                .is_some_and(|model| self.unify(found, model)),
             (Kind::Adt(id, _), _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
             (Kind::Param(i), Kind::Param(j)) => {
                 let logical = |p: u32| self.f.generics.get(p as usize).is_some_and(|g| g.logical);
@@ -12143,7 +12148,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .and_then(|m| m.get(name));
         let receiver = Some(self.mk(kind));
         let mut candidates = methods.cloned().unwrap_or_default();
-        if let Kind::Tuple(_) | Kind::Std(..) = kind {
+        if let Kind::Tuple(_) | Kind::Std(..) | Kind::Slice(_) | Kind::Array(..) = kind {
             let receiver = self.mk(kind);
             let receiver = self.zonk(receiver);
             let sigs = self.cx.sigs;

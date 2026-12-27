@@ -5516,9 +5516,10 @@ impl Sigs {
             | Kind::Str
             | Kind::Never
             | Kind::Tuple(_)
-            | Kind::Std(..) => true,
-            Kind::Array(..) | Kind::Slice(_) => imp.interface.is_none(),
-            Kind::Adt(..) => true,
+            | Kind::Std(..)
+            | Kind::Array(..)
+            | Kind::Slice(_)
+            | Kind::Adt(..) => true,
             _ => false,
         };
         if !known {
