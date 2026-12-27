@@ -8,6 +8,7 @@ use proverb_syntax::{
     Code, Diagnostic, Span, Tree,
     hash::{FastMap, FastSet},
 };
+use std::collections::hash_map::Entry;
 
 /// Where a declaration stands.
 type Site = (FileId, u32);
@@ -382,8 +383,8 @@ fn leads_back(leads: &FastMap<ItemId, Vec<ItemId>>, id: ItemId) -> Option<Vec<It
                 path.reverse();
                 return Some(path);
             }
-            if !from.contains_key(&to) {
-                from.insert(to, at);
+            if let Entry::Vacant(new) = from.entry(to) {
+                new.insert(at);
                 todo.push_back(to);
             }
         }
