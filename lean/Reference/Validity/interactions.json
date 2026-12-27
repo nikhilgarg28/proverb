@@ -431,7 +431,9 @@
       "core.syntax.statements",
       "core.check.move",
       "core.check.assign",
-      "erase.phantom"
+      "erase.phantom",
+      "gen.assoc.copy",
+      "gen.assoc.discard"
     ],
     "open": "Discharge generic call admission, source-to-Core binding and the remaining forms of structural Copy. Confirm classifier agreement over all well-founded declarations.",
     "evidence": [
@@ -582,6 +584,51 @@
           "erase.phantom"
         ],
         "scope": "For the same abstract non-Copy argument, a direct parameter field fails Copy while its snapshot and model fields are Copy and erase."
+      },
+      {
+        "proof": "CopyDeclaration.copy_record",
+        "rules": [
+          "types.class.copy",
+          "types.class.copy.param",
+          "core.ctx.own.cell"
+        ],
+        "scope": "In any accepted Core program a Copy application selects a record marked plain, with linear false and no concrete drop function in its header. An argument-specific class decision and the declaration restrictions apply to the same declaration."
+      },
+      {
+        "proof": "CopyDeclaration.copy_variants",
+        "rules": [
+          "types.class.copy",
+          "types.class.copy.param",
+          "core.ctx.own.cell"
+        ],
+        "scope": "In any accepted Core program a Copy application selects a enum or union marked plain, with linear false and no concrete drop function in its header. An argument-specific class decision and the declaration restrictions apply to the same declaration."
+      },
+      {
+        "proof": "CopyPlain.whole",
+        "rules": [
+          "types.class.copy",
+          "core.ctx.own.cell"
+        ],
+        "scope": "Across all Core type forms and scopes in an accepted program, the same positive Copy decision makes a whole value discardable with no action. This includes unions, hidden binders, and resolved or abstract projections."
+      },
+      {
+        "proof": "CopyDiscard.header",
+        "rules": [
+          "types.class.copy",
+          "types.class.copy.param",
+          "core.ctx.own.cell"
+        ],
+        "scope": "Given compatible associated-type declarations, every Copy query in an admitted generic header implies both plain and the generic Discard judgment at the same type. Union payloads use plain and existential binders preserve compatibility."
+      },
+      {
+        "proof": "CopyDiscard.projection_law",
+        "rules": [
+          "gen.assoc.copy",
+          "gen.assoc.discard",
+          "types.class.copy",
+          "core.ctx.own.cell"
+        ],
+        "scope": "For every projection remaining abstract with a selected trait, the class implication holds exactly when the selected member’s declarations agree. Both sides quantify over the same trait, member, arguments, indices and evidence."
       }
     ]
   }

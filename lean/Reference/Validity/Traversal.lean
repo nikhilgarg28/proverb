@@ -15,6 +15,22 @@ theorem bind_ok (x : Except E I) (f : I → Except E O) (y : O) :
     x >>= f = Except.ok y ↔ ∃ i, x = .ok i ∧ f i = .ok y := by
   cases x <;> simp [Bind.bind, Except.bind]
 
+/-- Successful traversal visits every element when the body never
+breaks out of the loop. Errors can still terminate the traversal. -/
+theorem visits {A E : Type} (xs : List A)
+    (step : A → PUnit → Except E (ForInStep PUnit))
+    (continues : ∀ x ∈ xs, step x () ≠ .ok (.done ()))
+    (ok : forIn xs () step = .ok ()) :
+    ∀ x ∈ xs, step x () = .ok (.yield ()) := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.forIn_cons, bind_ok] at ok
+    obtain ⟨s, head, rest⟩ := ok
+    cases s with
+    | done => exact (continues x (by simp) head).elim
+    | yield => exact List.forall_mem_cons.mpr ⟨head, ih (fun y m => continues y (by simp [m])) rest⟩
+
 theorem map_ok (f : I → O) (x : Except E I) (y : O) :
     (f <$> x) = .ok y ↔ ∃ i, x = .ok i ∧ f i = y := by
   cases x <;> simp [Functor.map, Except.map, eq_comm]

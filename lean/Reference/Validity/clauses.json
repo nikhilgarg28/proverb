@@ -809,6 +809,45 @@
           "LogicalField.unbounded",
           "LogicalField.repeated"
         ]
+      },
+      {
+        "quote": "a program that declares a struct or enum `Copy` and `!Discard`, or `Copy` with a `Drop` implementation",
+        "scope": "Any struct, enum or union in an accepted original Core program with the Copy mark must be plain, must allow Discard, and must have no concrete drop function in its header. A conflicting declaration anywhere rules out acceptance even if another diagnostic takes precedence. If an actual named application is classified Copy, these restrictions hold for its selected declaration at any arguments. Translating derived and own Drop from source and the diagnostic selected in the presence of competing errors are separate obligations.",
+        "proofs": [
+          "CopyDeclaration.flags",
+          "CopyDeclaration.drops",
+          "CopyDeclaration.data_preserved",
+          "CopyDeclaration.program",
+          "CopyDeclaration.incompatible",
+          "CopyDeclaration.copy_record",
+          "CopyDeclaration.copy_variants"
+        ]
+      },
+      {
+        "quote": "A Copy type has no cleanup",
+        "scope": "For every accepted Core program, every type, every function scope and every value, a positive Copy decision implies plain, and a whole local of that type passes the actual discardability test without a cleanup. This includes nominal types, projection normalization and opening Any binders. The implication holds at every expansion budget. It does not require completeness of the Copy classifier. The generic Discard classifier also accepts every Copy type at every depth when the type binders are compatible, the nominal class marks are lawful, and every associated type marked Copy is declared and permits Discard. Accepted program headers discharge the first two requirements. The last is vacuous for traits with no Copy-associated types. The proof covers union payloads, existential binders and arbitrary projection normalization.",
+        "proofs": [
+          "CopyPlain.structural",
+          "CopyPlain.at_depth",
+          "CopyPlain.accepted",
+          "CopyPlain.whole",
+          "CopyDiscard.opened",
+          "CopyDiscard.at_depth",
+          "CopyDiscard.header",
+          "CopyDiscard.no_abstract_copy",
+          "CopyDiscard.projection",
+          "CopyDiscard.projection_law"
+        ]
+      },
+      {
+        "quote": "A type parameter is plain only when it is bounded `Copy`.",
+        "scope": "For any program, scope and parameter name, the kernel plain decision is true exactly when the independent lookup derivation finds a Copy declaration. A missing declaration gives false. The result agrees with the same scope used by the Copy classifier.",
+        "proofs": [
+          "CopyPlain.parameter",
+          "CopyBound.parameter",
+          "CopyBound.lookup"
+        ],
+        "exhaustive": "The equivalence quantifies over all Core programs, scope entries and names. It discharges both outcomes of the parameter plain-class query for every input in the quoted clause."
       }
     ]
   },
@@ -1146,6 +1185,32 @@
           "LogicalField.unbounded",
           "LogicalField.position",
           "LogicalField.repeated"
+        ]
+      }
+    ]
+  },
+  "gen.assoc.copy": {
+    "open": "Prove that normalization uses exactly the available equality or evidence, implementation satisfaction, source declaration admission, and which projections are kept abstract in generic bodies.",
+    "parts": [
+      {
+        "quote": "An abstract associated type is Copy only when its declared bounds or a known type equality establish Copy.",
+        "scope": "Given the selected trait and a projection preserved by normalization, Copy is equivalent to membership of that associated name in the trait’s Copy declarations. At that same abstract type the Copy-to-Discard law is equivalent to the explicit compatibility of its two declaration flags.",
+        "proofs": [
+          "CopyDiscard.projection",
+          "CopyDiscard.projection_law"
+        ]
+      }
+    ]
+  },
+  "gen.assoc.discard": {
+    "open": "Prove selection and normalization, implementation admission and preservation of ownership at all generic uses. Establish the compatibility of associated Copy and Discard declarations on every admitted input.",
+    "parts": [
+      {
+        "quote": "An associated type is Discard unless declared `type N: ?Discard`.",
+        "scope": "For a selected trait and a projection that remains abstract, the actual Discard query is true exactly when the associated name is declared and absent from its ?Discard list. The same projection’s Copy query depends on its Copy mark.",
+        "proofs": [
+          "CopyDiscard.projection",
+          "CopyDiscard.projection_law"
         ]
       }
     ]
@@ -1984,7 +2049,7 @@
     ]
   },
   "types.class.copy": {
-    "open": "Validate declaration admission under the all-parameters-Copy hypothesis, permissions, the prohibition on an own Drop and !Discard, derived Drop at non-Copy arguments, and Discard where an instance is Copy. These obligations follow the accepted amendments in Chapter 162. Establish reachability from source uses.",
+    "open": "Validate declaration admission under the all-parameters-Copy hypothesis, permissions, the source-to-Core distinction between own and derived Drop at non-Copy arguments, and Discard where an instance is Copy. These obligations follow the accepted amendments in Chapter 162. Establish reachability from source uses.",
     "parts": [
       {
         "quote": "A type declared `Copy` may be used by value any number of times.",
@@ -1995,7 +2060,7 @@
       },
       {
         "quote": "A `Copy` type is `Discard`",
-        "scope": "For any finite nesting of tuples and arrays, an implication from Copy to Discard for the component types gives that same implication for the enclosing type. Discharging it at every nonstructural type is open. The implication is discharged outright for Boolean, integer, character, float and pointer or function types and any array or tuple built from them. Every admitted parameter scope from a checked Core header gives both plain and Discard for its Copy parameters. A shared theorem composes the result for arbitrary mixtures and nesting of those leaves in an original program header.",
+        "scope": "For any finite nesting of tuples and arrays, an implication from Copy to Discard for the component types gives that same implication for the enclosing type. Discharging it at every nonstructural type is open. The implication is discharged outright for Boolean, integer, character, float and pointer or function types and any array or tuple built from them. Every admitted parameter scope from a checked Core header gives both plain and Discard for its Copy parameters. A shared theorem composes the result for arbitrary mixtures and nesting of those leaves in an original program header. For every accepted Core program, every type, every function scope and every value, a positive Copy decision implies plain, and a whole local of that type passes the actual discardability test without a cleanup. This includes nominal types, projection normalization and opening Any binders. The implication holds at every expansion budget. It does not require completeness of the Copy classifier. The generic Discard classifier also accepts every Copy type at every depth when the type binders are compatible, the nominal class marks are lawful, and every associated type marked Copy is declared and permits Discard. Accepted program headers discharge the first two requirements. The last is vacuous for traits with no Copy-associated types. The proof covers union payloads, existential binders and arbitrary projection normalization.",
         "proofs": [
           "CopyDepth.copy_discard",
           "CopyDepth.atomic",
@@ -2003,7 +2068,18 @@
           "CopyParameters.in_scope",
           "CopyParameters.admitted",
           "CopyParameters.checked_program",
-          "CopyParameters.checked_aggregate"
+          "CopyParameters.checked_aggregate",
+          "CopyPlain.structural",
+          "CopyPlain.at_depth",
+          "CopyPlain.accepted",
+          "CopyPlain.whole",
+          "CopyPlain.parameter",
+          "CopyDiscard.opened",
+          "CopyDiscard.at_depth",
+          "CopyDiscard.header",
+          "CopyDiscard.no_abstract_copy",
+          "CopyDiscard.projection",
+          "CopyDiscard.projection_law"
         ]
       },
       {
@@ -2019,6 +2095,19 @@
           "CopyParameters.headers",
           "CopyParameters.conflict_rejects",
           "CopyParameters.singleton"
+        ]
+      },
+      {
+        "quote": "declaring a type `Copy` and `!Discard`, or `Copy` with a `Drop` implementation, is an error",
+        "scope": "Any struct, enum or union in an accepted original Core program with the Copy mark must be plain, must allow Discard, and must have no concrete drop function in its header. A conflicting declaration anywhere rules out acceptance even if another diagnostic takes precedence. If an actual named application is classified Copy, these restrictions hold for its selected declaration at any arguments. Translating derived and own Drop from source and the diagnostic selected in the presence of competing errors are separate obligations.",
+        "proofs": [
+          "CopyDeclaration.flags",
+          "CopyDeclaration.drops",
+          "CopyDeclaration.data_preserved",
+          "CopyDeclaration.program",
+          "CopyDeclaration.incompatible",
+          "CopyDeclaration.copy_record",
+          "CopyDeclaration.copy_variants"
         ]
       }
     ]
@@ -2045,7 +2134,7 @@
       },
       {
         "quote": "A struct, enum or union declared `Copy` is `Copy` for exactly the arguments at which each of its fields is.",
-        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. Nested nominal fields may still exhaust the declaration budget. For any struct, enum or union described by its written fields or payloads, Copy requires the mark and evidence for all used parameter occurrences. The proof follows every scalar and pointer leaf, parameter lookup, tuple, array and actual operand result. The supplied arguments may themselves be aggregates of scalars, pointers and parameters. It covers repeated or unused binders and all tuple arities. Projection resolution, recursively named fields and source translation remain open. A generic record containing its single parameter has an independent derivation at every finite nesting over Bool. The checker agrees whenever the number of wrappers is below its nominal expansion budget.",
+        "scope": "A named Core type has one selected declaration. Its flag and every instantiated field or payload decide Copy. For fields built from the supported scalar, pointer and parameter leaves the checker agrees in both directions with independent Copy derivations. An unmarked declaration always fails. A fieldless declaration, including a union of nullary variants, returns exactly its flag for all arguments. Nested nominal fields may still exhaust the declaration budget. For any struct, enum or union described by its written fields or payloads, Copy requires the mark and evidence for all used parameter occurrences. The proof follows every scalar and pointer leaf, parameter lookup, tuple, array and actual operand result. The supplied arguments may themselves be aggregates of scalars, pointers and parameters. It covers repeated or unused binders and all tuple arities. Projection resolution, recursively named fields and source translation remain open. A generic record containing its single parameter has an independent derivation at every finite nesting over Bool. The checker agrees whenever the number of wrappers is below its nominal expansion budget. At any arguments where a named type is Copy in an accepted program, its selected declaration allows Discard and has no concrete drop function in its header. On all Core types in an admitted header, Copy entails generic Discard under compatibility of the associated-type declarations.",
         "proofs": [
           "NominalCopy.field_copy",
           "NominalCopy.unique",
@@ -2071,7 +2160,11 @@
           "NominalDepth.derivable",
           "NominalDepth.normalized",
           "NominalDepth.wrap",
-          "NominalDepth.sufficient"
+          "NominalDepth.sufficient",
+          "CopyDeclaration.copy_record",
+          "CopyDeclaration.copy_variants",
+          "CopyDiscard.header",
+          "CopyDiscard.no_abstract_copy"
         ]
       },
       {
@@ -2174,14 +2267,15 @@
     "parts": [
       {
         "quote": "A parameter bounded `T: Copy` accepts only Copy types and permits repeated by-value uses of its values.",
-        "scope": "The abstract parameter class is exactly the first matching declaration’s Copy flag. For an initialized, readable local of a Copy type, every finite sequence of copies yields the same content and leaves the store and generator unchanged. Call admission is open.",
+        "scope": "The abstract parameter class is exactly the first matching declaration’s Copy flag. For an initialized, readable local of a Copy type, every finite sequence of copies yields the same content and leaves the store and generator unchanged. Call admission is open. The plain decision agrees with the same bound derivation.",
         "proofs": [
           "CopyBound.lookup",
           "CopyBound.abstract",
           "CopyBound.parameter",
           "CopyBound.local_copy",
           "CopyBound.repeat_reads",
-          "CopyBound.witnesses"
+          "CopyBound.witnesses",
+          "CopyPlain.parameter"
         ]
       },
       {

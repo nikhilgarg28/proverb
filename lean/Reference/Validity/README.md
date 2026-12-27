@@ -136,6 +136,19 @@ requires its Copy bound. The same substitution into a field of type
 `Snap<T>` or `ModelOf<T>` needs no bound. Inserting any logical field
 leaves the index of the next runtime tuple component unchanged.
 
+[CopyDeclaration](CopyDeclaration.lean) follows the accepted whole program
+back to each original struct, enum and union header. A named instance
+classified Copy always selects a declaration marked plain and non-linear
+with an empty Core drop slot. [CopyPlain](CopyPlain.lean) uses these
+declaration facts to show that **every** type the checker accepts as Copy
+is plain and passes the whole-local discardability check. The argument
+covers all type forms and does not assume that the classifier found every
+Copy type. [CopyDiscard](CopyDiscard.lean) proves the separate generic
+Discard query at every type form, given compatible associated declarations.
+For a projection that stays abstract, the proof identifies exactly which
+flags that implication needs on its selected trait. Deriving those flags
+from admission and relating derived Drop to source remain open.
+
 ## Reading a claim
 
 For each proof, the [clause index](clauses.json) quotes the part of a rule
