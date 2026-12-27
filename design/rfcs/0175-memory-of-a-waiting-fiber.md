@@ -74,6 +74,10 @@ A frame is on the fiber's block from its call to its return, and never moves. Th
 small size. A function whose frame doesn't fit gets a further block at its call, and its return goes through a piece that gives the block back.
 The compiler leaves the test out where it knows that the block is big enough.
 
+A loop whose calls cross the end of a block would take and give back a block each time. Go left its segmented stacks for that
+reason. So a fiber that runs keeps the last block it is done with, and the next call that needs one takes it. At a wait, a
+block that is kept in this way and not used is given back, so a waiting fiber holds only what its frames need.
+
 Two variables may share bytes if they are never needed at once. A mistake here would quietly corrupt a value, so the compiler doesn't trust its own layout. Each one is
 checked by a small checker, whose rules are proved in Lean to be enough (`sound` in the model of PR 111). A rule that only looks at calls would be
 wrong:
@@ -111,7 +115,7 @@ of a 4-core virtual machine.
 | Rust `async`, boxed | 17.2 ns | 272 B | 8.3 ns |
 | Go | 512 ns | 2,755 B | not comparable |
 
-- A block that is too small, so that another is fetched and given back in each round, adds 7 ns.
+- A block that is too small, so that another is fetched and given back in each round, adds 7 ns. The kept block, which avoids this, was not part of the trial.
 - A CPU predicts returns with a small stack of its own, which these jumps don't use. It matters only for functions that may wait and are called from many places in no
   regular order: one called from 64 places at random took 22 ns in place of 15.
 - Not measured: ARM (the code was read, not run), several threads, real I/O.
@@ -120,6 +124,7 @@ of a 4-core virtual machine.
 
 | Rule | Examples |
 |---|---|
+| `fiber.memory` (changed: a block may be kept until the next wait) | `litmus-packages/fibers/deep-calls-that-wait.accept.json` |
 | `fiber.cut` | `litmus-packages/fibers/value-kept-across-a-wait.accept.json` |
 | `fiber.cut.which` | `litmus-packages/fibers/wait-behind-a-function-pointer.accept.json` |
 | `fiber.frame` | `litmus-packages/fibers/value-kept-across-a-wait.accept.json` |
@@ -167,12 +172,14 @@ function of its own and gets nothing but its arguments. What stays trusted:
 - Compilers for Scheme and ML cut functions in this way, as "continuation-passing style". Chicken Scheme and Standard ML of New Jersey do so for all functions.
 - LLVM's coroutines have a "returned continuation" form for Swift, whose `async` functions are cut at each wait and keep their frames in a block that belongs to the task. This is the closest
   relative.
-- Go has a stack for each goroutine and copies it to a larger one when it is full, which moves variables. Lent variables in Proverb must not move.
+- GHC compiles Haskell in this way too: a thread's stack is a chain of blocks on the heap, and its LLVM code is split at each point a call returns to.
+- Go has a stack for each goroutine and copies it to a larger one when it is full, which moves variables. Lent variables in Proverb must not move. Before that, Go
+  had stacks of several segments, and gave them up because of loops at the end of a segment.
 - Checking a compiler's result in place of proving the compiler is known as translation validation, and CompCert does it for register allocation.
 
 ## Unresolved questions
 
-The choice between cutting, copying and full stacks is in `issues/memory-of-a-waiting-fiber.md`. I recommend cutting. It blocks the build of fibers.
+None that blocks the build. The owner chose cutting over copying and full stacks on 2026-12-27 (`issues/memory-of-a-waiting-fiber.md`).
 
 The size of the first block isn't fixed here. It will be set by measurements on real programs.
 

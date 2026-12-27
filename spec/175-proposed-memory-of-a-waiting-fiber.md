@@ -23,8 +23,8 @@ The frame of a function that may wait lies in the block of the fiber or thread t
 next piece, and each variable that is live after a waiting call or lent at one. Waiting changes nothing in it.
 
 r[fiber.frame.grow]
-A callee's frame starts after the part of the caller's frame that is still needed. If it doesn't fit in the block, a further block is taken for it, which is given back when the callee
-returns.
+A callee's frame starts after the part of the caller's frame that is still needed. If it doesn't fit in the block, a further block is taken for it. When the callee returns, the block is
+given back or kept for a later call. A fiber keeps at most one block that no frame uses, and none while it waits.
 
 r[fiber.frame.write]
 Where a variable is written, it shares no byte with another that is live after the write.
