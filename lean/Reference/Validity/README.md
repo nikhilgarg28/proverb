@@ -168,7 +168,11 @@ coherence condition for all searched arguments. Without a binding the
 projection stays abstract. Replacing the entire implementation table and
 changing the evidence on a use preserves both class decisions for a free
 member. A binding that resolves to another
-parameter uses that parameter's Copy guarantee. The interpretation of
+parameter uses that parameter's Copy guarantee. [ProjectionRead](ProjectionRead.lean)
+follows that free-member decision into a generic function's checker. For an
+initialized readable whole local, the member's mark determines the exact
+returned contents and preserved state, or the copy error. This assumes the
+body opens fresh names for the receiver. The interpretation of
 logical indices and the proof that admitted scopes have compatible
 equalities remain open.
 

@@ -90,19 +90,7 @@ theorem local_copy (P : Program) (S : State KTm KTy) (g : Gen KTm KTy) (name : S
     {x : String} (normal : normTy P T = .param x) :
     Operands.one (logic P) (decls P) (oracle P) S g (.copy (.loc name)) = .ok ((T,t,S),g) ↔
       Bound x P.scope ∧ T.unsized = false ∧ S.canRead (logic P) ⟨.loc name, []⟩ := by
-  rw [Copy.kernel, abstract P T normal]
-  simp only [true_and]
-  apply and_congr_right
-  intro _
-  apply and_congr_right
-  intro _
-  constructor
-  · rintro ⟨rp, ok, read⟩
-    rw [place, found] at ok
-    cases ok
-    exact read
-  · intro read
-    exact ⟨_, by rw [place, found]; rfl, read⟩
+  rw [Copy.whole_local P S g name found, abstract P T normal]
 
 -- spec: types.param.copy types.class.copy core.check.copy core.syntax.statements
 theorem repeat_reads (P : Program) (S : State KTm KTy) (g : Gen KTm KTy) (name : String)
@@ -123,11 +111,8 @@ theorem repeat_reads (P : Program) (S : State KTm KTy) (g : Gen KTm KTy) (name :
 theorem no_bound (P : Program) (S : State KTm KTy) (g : Gen KTm KTy) (name x : String)
     {a t} (found : S.lookup name = some ⟨.param x, a, .whole t⟩) (absent : ¬ Bound x P.scope) :
     Operands.one (logic P) (decls P) (oracle P) S g (.copy (.loc name)) = .error "core.check.copy" := by
-  have missing : (oracle P).copy (.param x) = false :=
-    Bool.eq_false_iff.mpr (fun h => absent ((parameter P x).mp h))
-  rw [Read.copy_run, place, found]
-  change Read.copyResult (logic P) (oracle P) S ((⟨.loc name, []⟩, .param x, .whole t), g) = _
-  simp [Read.copyResult, missing]
+  apply Copy.class_error P S g name found
+  exact Bool.eq_false_iff.mpr fun h => absent ((parameter P x).mp h)
 
 /-- Both outcomes occur for the very same local syntax, type and store.
 The sole scope entry differs in its declared Copy flag. -/

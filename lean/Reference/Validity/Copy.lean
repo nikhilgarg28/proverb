@@ -51,6 +51,36 @@ theorem kernel (P : Program) (S : State KTm KTy) (p : Place KTm KTy)
         S.canRead (logic P) rp :=
   checked _ _ _ _ _ _ _ _ _ _ (fun _ => Iff.rfl)
 
+open Kernel in
+-- spec: core.check.copy core.ctx.unsized core.check.hold
+theorem whole_local (P : Program) (S : State KTm KTy) (g : Gen KTm KTy) (name : String)
+    {T : Ty} {a t} (found : S.lookup name = some ⟨T, a, .whole t⟩) :
+    Operands.one (logic P) (decls P) (oracle P) S g (.copy (.loc name)) = .ok ((T,t,S),g) ↔
+      isCopy P T = true ∧ T.unsized = false ∧ S.canRead (logic P) ⟨.loc name, []⟩ := by
+  rw [kernel]
+  simp only [true_and]
+  apply and_congr_right
+  intro _
+  apply and_congr_right
+  intro _
+  constructor
+  · rintro ⟨rp, ok, read⟩
+    rw [place, found] at ok
+    cases ok
+    exact read
+  · intro read
+    exact ⟨_, by rw [place, found]; rfl, read⟩
+
+open Kernel in
+-- spec: core.check.copy
+theorem class_error (P : Program) (S : State KTm KTy) (g : Gen KTm KTy) (name : String)
+    {T : Ty} {a t} (found : S.lookup name = some ⟨T, a, .whole t⟩) (missing : isCopy P T = false) :
+    Operands.one (logic P) (decls P) (oracle P) S g (.copy (.loc name)) = .error "core.check.copy" := by
+  rw [Read.copy_run, place, found]
+  change Read.copyResult (logic P) (oracle P) S ((⟨.loc name, []⟩, T, .whole t), g) = _
+  change (oracle P).copy T = false at missing
+  simp [Read.copyResult, missing]
+
 -- spec: core.check.copy core.syntax.places
 theorem lookup_error {e : CoreError} (bad : (place K D O S p).run g = .error e) :
     Operands.one K D O S g (.copy p) = .error e.rule := by

@@ -699,6 +699,15 @@
         ],
         "proof": "ProjectionBinding.known_atomic",
         "scope": "A parameter receiver whose known binding normalizes to a scalar, logical, pointer or function type passes both actual class queries regardless of the member’s declared marks."
+      },
+      {
+        "rules": [
+          "core.ty.assoc",
+          "gen.assoc.copy",
+          "core.check.copy"
+        ],
+        "proof": "ProjectionRead.function_body",
+        "scope": "The actual function checker uses one environment where every readable whole local of a free member type returns its contents and preserves state when copied exactly if the member is marked Copy, with core.check.copy on the opposite declaration. Opened binders must be fresh for the receiver."
       }
     ]
   }

@@ -26,6 +26,7 @@
     "fn-pointer/fn-pointer-contract.reject.prvb": "reject",
     "fn-result/key-beside-place.reject.prvb": "reject",
     "gen-assoc/abstract-in-generic.reject.prvb": "reject",
+    "gen-assoc/conflicting-class-bounds.reject.prvb": "reject",
     "gen-assoc/copy-item-not-copy.reject.prvb": "reject",
     "gen-assoc/definition-names-itself.reject.prvb": "reject",
     "gen-assoc/two-bounds-two-types.reject.prvb": "reject",

@@ -35,6 +35,7 @@ import Reference.Validity.Place
 import Reference.Validity.Primitive
 import Reference.Validity.Projection
 import Reference.Validity.ProjectionBinding
+import Reference.Validity.ProjectionRead
 import Reference.Validity.Read
 import Reference.Validity.Resolution
 import Reference.Validity.Retention

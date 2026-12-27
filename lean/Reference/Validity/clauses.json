@@ -314,10 +314,14 @@
           "ParameterMove.after_move",
           "ParameterMove.choice",
           "FieldArguments.local_read",
-          "LogicalField.repeated"
+          "LogicalField.repeated",
+          "Copy.whole_local",
+          "Copy.class_error",
+          "ProjectionRead.operand",
+          "ProjectionRead.function_body"
         ],
         "quote": "G(p) = t T is Copy ---------------------------------------------- copy p has value t, and leaves G unchanged",
-        "scope": "Conditional on resolution and Copy agreement, the real copy branch is equivalent to OperandOk, including the exact value and unchanged store and generator. Its rejection rule is determined by prior resolution, wholeness, Copy, sizedness and read access. Discharged for all local and static roots, including a previously moved local. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. The same local can be read any finite number of times. Opposite bound declarations give both acceptance and the copy diagnostic in an explicit store. Repeated readable logical locals retain the store and holds, and their Core types erase."
+        "scope": "Conditional on resolution and Copy agreement, the real copy branch is equivalent to OperandOk, including the exact value and unchanged store and generator. Its rejection rule is determined by prior resolution, wholeness, Copy, sizedness and read access. Discharged for all local and static roots, including a previously moved local. For every syntactic place, both the declarative operand judgment and the concrete kernel copy branch require a whole value, Copy membership, a sized type and readable access. Copy returns precisely that value and the original store. The executable statement carries through the generator produced by lookup. The same local can be read any finite number of times. Opposite bound declarations give both acceptance and the copy diagnostic in an explicit store. Repeated readable logical locals retain the store and holds, and their Core types erase. For a free associated member in a generic function, a readable initialized whole local has both possible results characterized directly by the declaration, given fresh opened names."
       }
     ]
   },
@@ -1257,7 +1261,7 @@
     ]
   },
   "gen.assoc.copy": {
-    "open": "Establish the source/body bound environment, inherited closure completeness, logical argument identity, coherent equalities in all reachable scopes, and the general class judgment after normalization. Tie source lowering to the checked associated implementations.",
+    "open": "Establish source-to-Core bound transfer and freshness for every body, inherited closure completeness, logical argument identity, coherent equalities in all reachable scopes, and the general class judgment after normalization. Tie source lowering to the checked associated implementations.",
     "parts": [
       {
         "quote": "An abstract associated type is Copy only when its declared bounds or a known type equality establish Copy.",
@@ -1315,11 +1319,14 @@
       },
       {
         "quote": "A concrete implementation's choice of a Copy type supplies no additional guarantee to a body checked with the associated type abstract.",
-        "scope": "For every Core program, a parameter receiver with no matching bound equality takes both class guarantees from its trait declaration. The input arguments may change under normalization. If its accessible bounds never assign the member, replacing the entire implementation table and changing the supplied evidence leaves both class answers unchanged. This includes arbitrary trait arguments and logical member indices. Establishing the source/body bound environment and its supertrait closure remains open.",
+        "scope": "For every Core program, a parameter receiver with no matching bound equality takes both class guarantees from its trait declaration. The input arguments may change under normalization. If its accessible bounds never assign the member, replacing the entire implementation table and changing the supplied evidence leaves both class answers unchanged. This includes arbitrary trait arguments and logical member indices. The function checker uses its own signature plus the body's opened binders. If the opened names are fresh for the receiver, they add no equalities for it. For a free member in this scope, the actual copy operand on an initialized readable local returns its contents with the same state and generator exactly when the member is marked Copy. Otherwise it returns core.check.copy. Establishing freshness and the source-to-Core environment generally remains open.",
         "proofs": [
           "ProjectionBinding.abstract_classes",
           "ProjectionBinding.implementations",
-          "ProjectionBinding.closure_traits"
+          "ProjectionBinding.closure_traits",
+          "ProjectionRead.scope",
+          "ProjectionRead.operand",
+          "ProjectionRead.function_body"
         ]
       }
     ]
