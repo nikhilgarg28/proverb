@@ -9,7 +9,6 @@ coerce/newtype-shared-proof.accept.prvb P0100
 coerce/newtype.accept.prvb P0100
 coerce/regroup-arrays.accept.prvb P0100
 coerce/regroup.accept.prvb P0100
-coerce/same-type-vec.accept.prvb P0100
 coerce/same-type.accept.prvb P0100
 coerce/slice.accept.prvb P0100
 coerce/text.accept.prvb P0100

@@ -56,6 +56,9 @@ def memSig (op : MemOp) : Sg :=
     { typeParams := [{ name := "T" }, { name := "U" }]
       params := [("x", .shr, T)], ret := .owned (.param "U")
       intrinsic := some (.mem .transmute) }
+  | .sameType =>
+    { typeParams := [{name := "T"}, {name := "U"}], params := [], ret := .owned .bool
+      intrinsic := some (.mem .sameType) }
   | .ptrAddress => one [("p", .val, ptr)] (.owned usize)
   | .ptrCast =>
     { typeParams := [{ name := "T" }, { name := "U" }]
@@ -419,7 +422,24 @@ def addresses (base : Program) : Program :=
   { P with fns := P.fns ++ [("advance", memSig .offset), ("address", memSig .ptrAddress),
                             ("subSize", sizeOp .sub)] }
 
+/-- Compare through a generic caller. Neither size nor alignment
+distinguishes a signed from an unsigned word. -/
+def sameTypes (base : Program) : Program :=
+  let isWord : Sg := { typeParams := [{name := "T"}], params := [], ret := .owned .bool }
+  let test := let_ "b" .bool (call "same" [T, u32] []) <| .ret (.copy (loc "b")) []
+  let no : S := .ret (int 1 32 false) []
+  let yes : S := .ret (int 42 32 false) []
+  let body := let_ "x" .bool (call "isWord" [u32] []) <|
+    let_ "y" .bool (call "isWord" [.int 32 true false] []) <|
+    .case (.copy (loc "x")) "hx" [("true", none,
+      .case (.copy (loc "y")) "hy" [("true", none, no), ("false", none, yes)]), ("false", none, no)]
+  { base with
+    fns := base.fns ++ [("same", memSig .sameType), ("isWord", isWord),
+                        ("main", { params := [], ret := .owned u32 })]
+    bodies := base.bodies ++ [("isWord", test), ("main", body)] }
+
 def programs (base : Program) : List (String × Program) :=
+  ("memory runs, type keys distinguish signed words", sameTypes base) ::
   ("memory runs, addresses count bytes", addresses base) ::
   ("memory runs, array loan in a subrange", arrayLoans base) ::
   ("memory runs, nested views of a zero value", views base) ::

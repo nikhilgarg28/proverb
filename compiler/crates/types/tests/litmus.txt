@@ -38,6 +38,7 @@ coerce/newtype-without-proof.reject.prvb: P0203
 coerce/newtype.accept.prvb: P0203 P0203 P0203
 coerce/other-type.reject.prvb: P0203
 coerce/permission.reject.prvb: P0203
+coerce/same-type-lifetime.reject.prvb: P0225
 coerce/same-type-untested.reject.prvb: P0203
 coerce/same-type.accept.prvb: P0203
 coerce/text-by-value.reject.prvb: P0263

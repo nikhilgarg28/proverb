@@ -9424,6 +9424,7 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.take" => c::MemOp::Take,
         "mem.store" => c::MemOp::Store,
         "mem.size_of" => c::MemOp::SizeOf,
+        "marker.same_type" => c::MemOp::SameType,
         "mem.view_stride" => c::MemOp::ViewStride,
         "mem.align_of" => c::MemOp::AlignOf,
         _ => return None,

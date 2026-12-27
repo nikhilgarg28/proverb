@@ -459,6 +459,7 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     ptr T p && phantom claim && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
   | .viaMut, T :: _, [(.val, p), (.mut, claim)] =>
     ptr T p && phantom claim && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+  | .sameType, [_, _], [] => (sig.ret matches .owned .bool)
   | .sizeOf, [_], [] | .alignOf, [_], [] | .viewStride, [_], [] =>
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false

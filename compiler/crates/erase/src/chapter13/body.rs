@@ -820,6 +820,26 @@ impl Fx<'_, '_> {
         ) {
             return self.representation(&types, args, None).map(Some);
         }
+        if sig.intrinsic
+            == Some(c::Intrinsic::Mem {
+                op: c::MemOp::SameType,
+            })
+        {
+            let [a, b] = types.as_slice() else {
+                return Err(unsupported("a type comparison needs two types"));
+            };
+            // Compare the very keys used by the logic. Comparing the
+            // IR types loses nominal identity, and comparing unmodified
+            // Core types would also compare implementation evidence.
+            let key = |ty: &Ty| {
+                if !c::typeid::typed_by(&|_| false, ty) {
+                    return Err(unsupported("a type without a closed key"));
+                }
+                c::typeid::type_id_of(&|x| c::tree::var(x), ty)
+                    .ok_or_else(|| unsupported("a type without a key"))
+            };
+            return Ok(Some(Value::Use(Operand::Bool(key(a)? == key(b)?))));
+        }
         // `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
         // layout; a type with no runtime part has size 0 and alignment 1.
         if let Some(c::Intrinsic::Mem {

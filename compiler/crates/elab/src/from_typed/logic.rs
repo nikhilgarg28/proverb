@@ -3686,6 +3686,9 @@ impl Types<'_> {
                 .map(|u| self.type_key(node, tr, *u))
                 .collect::<R<Vec<_>>>()
         };
+        // Use the same constructors as Kernel.typeIdOf. Lengths
+        // are atoms, const type arguments carry their own tag.
+        let number = |n: &t::LenKey| c::tree::app(c::tree::c("TypeId.Atom", &[]), len_tm(n));
         let flag = |b: bool| atom(b as u64);
         Ok(match self.d.ty(ty) {
             t::Ty::Param(a) => {
@@ -3712,6 +3715,10 @@ impl Types<'_> {
             t::Ty::Str => atom(6),
             t::Ty::Never => atom(7),
             t::Ty::Ptr(u) => spine(8, vec![self.type_key(node, tr, *u)?]),
+            t::Ty::Array { elem, len } => {
+                spine(9, vec![self.type_key(node, tr, *elem)?, number(len)])
+            }
+            t::Ty::Const(n) => spine(12, vec![number(n)]),
             t::Ty::Slice(u) => spine(10, vec![self.type_key(node, tr, *u)?]),
             t::Ty::Tuple(ts) => spine(11, keys(ts)?),
             _ => return unsupported(node, "the key of this type"),

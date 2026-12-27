@@ -20,10 +20,8 @@ coerce/regroup-inner-empty.reject.prvb: foundation::mem
 coerce/regroup-proofs.reject.prvb: foundation::mem
 coerce/regroup-rest.reject.prvb: foundation::mem
 coerce/regroup.accept.prvb: foundation::mem
-coerce/same-type-lifetime.reject.prvb: foundation::marker
 coerce/same-type-untested.reject.prvb: foundation::mem
-coerce/same-type-vec.accept.prvb: foundation::marker
-coerce/same-type.accept.prvb: foundation::marker foundation::mem
+coerce/same-type.accept.prvb: foundation::mem
 coerce/slice.accept.prvb: foundation::mem
 coerce/text.accept.prvb: foundation::mem
 coerce/whole-vec.reject.prvb: foundation::mem

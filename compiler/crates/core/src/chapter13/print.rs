@@ -1092,6 +1092,7 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",
+            MemOp::SameType => "same_type",
             MemOp::ViewStride => "view_stride",
             MemOp::AlignOf => "align_of",
         }

@@ -1565,6 +1565,8 @@ pub enum MemOp {
     /// Element stride of a slice. One for other sources, which do not
     /// have the zero-stride ambiguity of a slice.
     ViewStride,
+    /// Equality of the two structural type keys (types.same).
+    SameType,
     /// Observe the address of a pointer, or of the first byte of a slice.
     PtrAddress,
 }

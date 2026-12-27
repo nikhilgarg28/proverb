@@ -3573,6 +3573,16 @@ impl Requirement {
 
 fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     let sig = cx.signature(name)?;
+    // Size and alignment do not determine a type key. Propagate the
+    // need for concrete types up calls with open arguments, as for
+    // other operations without a shared implementation.
+    if sig.intrinsic
+        == Some(c::Intrinsic::Mem {
+            op: c::MemOp::SameType,
+        })
+    {
+        return Some(Requirement::concrete());
+    }
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {
         return None;
     }

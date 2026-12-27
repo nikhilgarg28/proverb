@@ -1005,6 +1005,11 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     return .ret [.ptr l.block l.off]
   -- The layout of `T` (`mach.value`): the machine's own, whatever the
   -- cells of a value are.
+  if op == .sameType then
+    let [a, b] := types | stuck "a type comparison needs two types"
+    let some x := TypeKey.genc ktmKeys a | stuck "the first type has no key"
+    let some y := TypeKey.genc ktmKeys b | stuck "the second type has no key"
+    return .ret [.bool (x == y)]
   if op == .viewStride then
     let .slice elem := T | return .ret [.int 1]
     return .ret [.int (← bytesM P elem).1]

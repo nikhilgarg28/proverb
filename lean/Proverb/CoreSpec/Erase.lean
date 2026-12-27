@@ -1229,7 +1229,10 @@ partial def forcedSpecialize : List String :=
       if !forced.contains n && targets.any (needsSpecializing P forced) then some n else none
     if more.isEmpty then forced else go (forced ++ more)
   let required := P.fns.filterMap fun (n, sig) =>
-    if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
+    -- A size and an alignment do not determine a type. Propagate
+    -- specialization to callers with open arguments to same_type.
+    if sig.intrinsic matches some (.mem .sameType) then some n
+    else if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
     else if hasAccessorTable P sig || returnsDescriptor P sig.ret ||
         sig.typeParams.any (·.byteExtent) ||
         sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) then some n
@@ -3163,6 +3166,11 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
   -- layout; a type with no runtime part has size 0 and alignment 1.
   if let some (.mem op) := i then
     if op == .transmute || op == .zeroed then return some (← transmute P types as none)
+    if op == .sameType then
+      let [a, b] := types | throwE (unsupported "a type comparison needs two types")
+      let some x := TypeKey.genc ktmKeys a | throwE (unsupported "the first type has no key")
+      let some y := TypeKey.genc ktmKeys b | throwE (unsupported "the second type has no key")
+      return some (.use (.bool (x == y)))
     if op matches .sizeOf | .alignOf | .viewStride then
       let [t] := types | throwE (unsupported "a layout query without its type")
       if op == .viewStride && (viewElement t).isNone then return some (.use (← liftM (wordC 1)))

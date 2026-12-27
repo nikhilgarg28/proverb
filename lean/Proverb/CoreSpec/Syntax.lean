@@ -563,6 +563,8 @@ inductive MemOp where
   | sizeOf | alignOf
   /-- Element stride of a slice, one for every other kind of source. -/
   | viewStride
+  /-- The structural type keys are equal (types.same). -/
+  | sameType
   /-- Copy the source representation into fresh storage of the target
   type. The source can be a byte slice and need not be aligned for the
   target. Validity and equal byte lengths are foundation's premises. -/
