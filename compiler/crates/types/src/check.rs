@@ -12332,10 +12332,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if found.is_empty() {
             // RFC 0003 conversions and universal place/static accessors are
             // outside this stage's concrete declaration coverage.
-            if matches!(
-                name,
-                "truncate" | "narrow" | "try_from" | "lend" | "lend_mut" | "acquire" | "release"
-            ) {
+            let sequence = matches!(kind, Kind::Array(..) | Kind::Slice(_) | Kind::Str);
+            if matches!(name, "lend" | "lend_mut" | "acquire" | "release")
+                || !sequence && matches!(name, "truncate" | "narrow" | "try_from")
+            {
                 return Method::Unknown;
             }
             self.report(Diagnostic::new(
@@ -12417,7 +12417,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             self.check(head, None)
         };
-        self.absorb(receiver);
         // a range whose ends nothing has fixed yet steps by its ends' type
         // (`ops.range`: each integer type implements `Iterator` for a
         // `Range` of it), which the body's uses of the item or the default
@@ -12429,6 +12428,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // otherwise the iterator is chosen at the head: a number whose type
         // nothing has fixed by then takes its default (`types.primitive`)
         self.settle_numbers(receiver);
+        self.absorb(receiver);
         let receiver = self.zonk(receiver);
         let found = crate::queries::iteration_item(
             &self.cx.reader,
@@ -12768,21 +12768,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.payload_args(n, &args, &[], "`to_bits`", None);
                 self.mk(Kind::Int(if w == 32 { IntTy::U32 } else { IntTy::U64 }))
             }
-            kind @ (Kind::Array(..) | Kind::Slice(_))
-                if !self
-                    .cx
-                    .sigs
-                    .primitive_methods
-                    .get(&kind.method_key())
-                    .is_some_and(|m| m.contains_key(&name)) =>
-            {
-                self.absorb(rty);
-                self.unchecked_args(&args)
-            }
             kind @ (Kind::Int(_)
             | Kind::Bool
             | Kind::Char
             | Kind::Float(_)
+            | Kind::Str
             | Kind::Tuple(_)
             | Kind::Array(..)
             | Kind::Slice(_)) => {

@@ -10304,6 +10304,9 @@ std/test.prvb:
   56:24 report: Report
   59:24 failure: TestFailure
   64:15 condition: bool
+std/vec.prvb:
+  157:20 p: Snap<Vec<T, A>>
+  157:35 v: Snap<[T]>
 std/alloc_impl.prvb:
   7:38 p: Ptr<u8>
   7:54 raw: Raw<a, n>
@@ -28688,3 +28691,7 @@ std/vec_impl.prvb:
   3996:13 counted: @(..)
   3997:13 spare: Nat
   3998:13 run: LiveRun<T, a, c, l>
+  4025:15 self: Vec<T, A>, held by `&`
+  4025:25 r: [T]
+  4034:23 self: Vec<T, A>, held by `&mut`
+  4034:33 r: [T]
