@@ -235,7 +235,12 @@ theorem model_pattern (w : World) (traitName member name : String) (args : List 
       if (structuralSource w (.assoc traitName member [.adt name args])).isSome then
         (headPatternFor w .coherence (.adt name args)).map fun p => .node "structural-model" [p]
       else none := by
-  conv_lhs => unfold headPatternFor
+  first
+  | rw [headPatternFor.eq_def w .coherence (.assoc traitName member [.adt name args])]
+  | conv => lhs; unfold headPatternFor
+  change (do
+    guard (structuralSource w (.assoc traitName member [.adt name args])).isSome
+    return Pattern.node "structural-model" [← headPatternFor w .coherence (.adt name args)]) = _
   cases (structuralSource w (.assoc traitName member [.adt name args])).isSome <;>
     cases headPatternFor w .coherence (.adt name args) <;> rfl
 
