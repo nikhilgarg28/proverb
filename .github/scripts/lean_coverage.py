@@ -1,0 +1,269 @@
+"""Audit the joins between rules, Lean declarations, witnesses and stage runs."""
+import argparse
+from collections import Counter, defaultdict
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = 'lean/source.json'
+MODEL = ('lean/Reference/', 'lean/Proverb/CoreSpec/', 'lean/SourceRunMain.lean')
+DEF = re.compile(r"^\s*(?:(?:private|protected|noncomputable|partial|unsafe|public)\s+)*def\s+([^\s(\[{:=]+)")
+NOTE = re.compile(r'^- Lean (pending|reviewed) `([^ `]+)` — (\S.*)$', re.M)
+
+
+def require(test, why):
+    if not test:
+        raise ValueError(why)
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), 'duplicate JSON key')
+    return obj
+
+
+def read(path):
+    return json.loads((ROOT / path).read_text(), object_pairs_hook=unique)
+
+
+def rules(text):
+    """Like xtask's repo::rules, ignore examples of markers in code fences."""
+    result, fence = {}, False
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith('```'):
+            fence = not fence
+        match = re.fullmatch(r'r\[([^\]]+)\]', line)
+        if match and not fence:
+            key = match[1]
+            require(key not in result, f'duplicate rule {key}')
+            body = []
+            for part in lines[i+1:]:
+                if part.startswith(('r[', '#')):
+                    break
+                body.extend(part.split())
+            result[key] = ' '.join(body)
+    return result
+
+
+def declarations(text):
+    """Lint explicit annotations on named definitions, not a Lean parser."""
+    previous = ''
+    for line in text.splitlines():
+        match = DEF.match(line)
+        if match:
+            yield match[1], previous
+        previous = line.strip()
+
+
+def links(text, required, ids, path):
+    seen = defaultdict(list)
+    for name, note in declarations(text):
+        if note.startswith('-- spec: '):
+            refs = note.removeprefix('-- spec: ').split()
+            require(refs and set(refs) <= ids, f'{path} {name}: unknown spec link {refs}')
+            for rule in refs:
+                seen[rule].append(f'{path}#{name}')
+        elif name in required:
+            require(re.fullmatch(r'-- plumbing: \S.*', note),
+                    f'{path} {name}: add -- spec: <rule ids> or -- plumbing: <reason>')
+    return seen
+
+
+def git(*args):
+    return subprocess.check_output(['git', '-C', ROOT, *args], text=True)
+
+
+def changes(base):
+    """The checkout can be a PR merge commit. Compare to the common ancestor."""
+    if not base:
+        return {}
+    base = git('merge-base', base, 'HEAD').strip()
+    paths = git('diff', '--no-renames', '--name-status', '-z', base, 'HEAD').split('\0')
+    return {path: ('' if kind == 'A' else git('show', f'{base}:{path}'))
+            for kind, path in zip(paths[::2], paths[1::2])
+            if path.startswith((*MODEL, 'issues/', 'spec/', 'litmus/', MANIFEST))
+            and path.endswith(('.lean', '.md', '.prvb', '.json'))}
+
+
+def notes(changed):
+    result = {}
+    for path, before in changed.items():
+        if path.startswith('issues/') and (ROOT / path).exists():
+            after = (ROOT / path).read_text()
+            for status, key, _ in set(NOTE.findall(after)) - set(NOTE.findall(before)):
+                result[key] = status
+    return result
+
+
+def automatic(text):
+    errors = re.findall(r'//~\^* error(?:\[(\w+)\])?:', text)
+    return (len(errors) == 1 and errors[0].startswith('P00')
+            and not re.search(r'^// file: ', text, re.M))
+
+
+def check_boundary(changed, evidence):
+    """A design PR can record pending work without changing any Lean code."""
+    reviewed = notes(changed)
+    old, new = {}, {}
+    for path, before in changed.items():
+        after = (ROOT / path).read_text() if (ROOT / path).exists() else ''
+        if path.startswith('spec/'):
+            old.update(rules(before))
+            new.update(rules(after))
+        elif path == MANIFEST and before:
+            previous = json.loads(before)
+            for k in ('litmus', 'steps'):
+                lost = set(previous[k]) - set(evidence[k])
+                require(not lost, f'lost source {k}: {sorted(lost)}')
+        elif path.startswith('litmus/') and path.endswith(('.accept.prvb', '.reject.prvb')):
+            if path[7:] in evidence['litmus'] or reviewed.get(path) == 'pending':
+                continue
+            if path.endswith('.reject.prvb') and automatic(after):
+                continue
+            # An additional run is new evidence even in an old file.
+            def runs(text):
+                return Counter(re.findall(r'//~ run:.*', text))
+
+            if runs(after) - runs(before) or (not before and path.endswith('.reject.prvb')):
+                require(False, f'{path}: add a source witness or record a Lean pending note in issues/')
+    for key, body in new.items():
+        if key not in old:
+            require(reviewed.get(key) == 'pending', f'{key}: record Lean pending in issues/')
+        elif old[key] != body:
+            require(key in reviewed, f'{key}: record Lean pending or reviewed in issues/')
+
+
+def inventory(changed):
+    index = {}
+    for path in sorted((ROOT / 'spec').rglob('*.md')):
+        for key in rules(path.read_text()):
+            require(key not in index, f'duplicate rule {key}')
+            index[key] = {'spec': str(path.relative_to(ROOT)), 'definitions': [], 'steps': [], 'litmus': []}
+    ids = set(index)
+    for line in (ROOT / 'lean/RULES.tsv').read_text().splitlines():
+        if line and not line.startswith('#'):
+            key, status, where = line.split('\t')
+            require(key in ids and 'index' not in index[key], f'unknown or repeated RULES.tsv entry {key}')
+            index[key]['index'] = [status, where]
+    paths = [ROOT / MODEL[-1]]
+    for directory in MODEL[:-1]:
+        paths.extend((ROOT / directory).rglob('*.lean'))
+    for path in sorted(paths):
+        rel = str(path.relative_to(ROOT))
+        text = path.read_text()
+        required = set()
+        if rel in changed or rel in ('lean/Reference/Source.lean', 'lean/SourceRunMain.lean'):
+            required = {name for name, _ in declarations(text)}
+            if rel not in ('lean/Reference/Source.lean', 'lean/SourceRunMain.lean'):
+                required -= {name for name, note in declarations(changed[rel])
+                             if not note.startswith(('-- spec: ', '-- plumbing: '))}
+        for key, defs in links(text, required, ids, rel).items():
+            index[key]['definitions'].extend(defs)
+    evidence = read(MANIFEST)
+    check_boundary(changed, evidence)
+    for step, refs in evidence['steps'].items():
+        require(isinstance(refs, list) and refs and set(refs) <= ids, f'{step}: invalid rule links {refs}')
+        for key in refs:
+            require(index[key]['definitions'], f'{step}: no Lean declaration cites {key}')
+            index[key]['steps'].append(step)
+    selected = set(evidence['litmus'])
+    selected.update(str(p.relative_to(ROOT / 'litmus')) for p in (ROOT / 'litmus').rglob('*.reject.prvb')
+                    if automatic(p.read_text()))
+    for case in sorted(selected):
+        path = ROOT / 'litmus' / case
+        require(path.resolve().is_relative_to(ROOT / 'litmus') and path.is_file(), f'missing {case}')
+        refs = set(re.findall(r'//~ spec: (.*)', path.read_text()))
+        refs = {ref.strip() for group in refs for ref in group.split(',')}
+        require(refs and refs <= ids, f'{case}: invalid rule witness {refs}')
+        for key in refs:
+            index[key]['litmus'].append(case)
+    return index
+
+
+def stage_check(stage, data, gaps):
+    cases = data['cases']
+    require(cases and data['uses'] and not data['disagreements'], f'{stage}: empty or failed comparison')
+    require(len(cases) == len({row['case'] for row in cases}), f'{stage}: duplicate cases')
+    extra = set(data['missing']) - set(gaps[stage])
+    require(not extra, f'{stage}: uncovered diagnostics {sorted(extra)}')
+    skipped = Counter()
+    for row in cases:
+        require(not row['unsupported'], f"{stage}: skipped program {row['case']}")
+        for _, _, _, _, why in row['regions']:
+            reason = re.sub(r'source implementation \d+:\d+', 'source implementation *', why)
+            skipped[reason] += 1
+    budget = Counter(gaps['regions']) if stage == 'types' else Counter()
+    require(not skipped - budget, f'{stage}: additional skipped regions {dict(skipped - budget)}')
+    return f"{len(cases)} programs, {data['uses']} facts, {data['errors']} diagnostic occurrences, " \
+           f"{len(data['missing'])}/{data['codes']} codes outside the comparison, {sum(skipped.values())} regions skipped"
+
+
+def dashboard(index):
+    gaps = read('lean/reference-gaps.json')
+    parse = read('compiler/target/reference/parse-coverage.json')
+    lex, tree = parse['lex'], parse['parse']
+    require(lex['agree'] and not lex['differ'] and lex['uncovered'] <= gaps['lex'], f'lexer drift {lex}')
+    require(tree['trees'] and tree['rejections'] and not tree['differ'], f'parser drift {tree}')
+    lines = [f"Lexer | {lex['agree']} agreements, {lex['uncovered']} unsupported",
+             f"Parser | {tree['trees']} trees, {tree['rejections']} rejections, {tree['uncovered']} left to lexer"]
+    reports = Path('compiler/target/lean-compare')
+    for stage, width in [('resolve',64), ('types',32), ('types',64)]:
+        data = read(reports / f'{stage}-{width}-coverage.json')
+        lines.append(f'{stage} {width} | {stage_check(stage, data, gaps)}')
+    src = read(reports / 'source-coverage.json')
+    require(src['runs'] and src['rejects'], 'empty source comparison')
+    selected = {case for rule in index.values() for case in rule['litmus']}
+    actual = {name.removeprefix('litmus/').split(' run ')[0]
+              for name in src['cases'] if name.startswith('litmus/')}
+    require(actual == selected, f'source selection drift {sorted(actual ^ selected)}')
+    for rule in index.values():
+        rule['observations'] = sorted(name for name, case in src['cases'].items()
+                                      if set(rule['steps']).intersection(case.get('steps', []))
+                                      or name.removeprefix('litmus/').split(' run ')[0] in rule['litmus'])
+    for ext in ['accept', 'reject']:
+        files = [p for p in (ROOT / 'litmus').rglob(f'*.{ext}.prvb')
+                 if ext == 'reject' or '//~ run:' in p.read_text()]
+        covered = sum(str(p.relative_to(ROOT / 'litmus')) in selected for p in files)
+        label = 'Accepted files with run lines' if ext == 'accept' else 'Rejected files'
+        lines.append(f'{label} | {covered}/{len(files)} selected for independent comparison')
+    lines.append(f"From source | {src['runs']} executions, {src['rejects']} rejections, "
+                 f"{src['names']} names, {src['types']} type facts")
+    return ['Stage | Compared', '--- | ---', *lines]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--base')
+    parser.add_argument('--runs', action='store_true')
+    parser.add_argument('--out', type=Path)
+    args = parser.parse_args()
+    index = inventory(changes(args.base))
+    counts = Counter(field for row in index.values() for field in row if row[field])
+    unlinked = sum(not (row.get('index') or row['definitions'] or row['litmus'])
+                   for row in index.values())
+    lines = ['### Lean reference coverage', '',
+             f"{len(index)} rules including proposals. {counts['index']} in RULES.tsv, "
+             f"{counts['definitions']} with explicitly linked definitions, "
+             f"{counts['steps']} linked to translation steps, {counts['litmus']} cited by selected litmus files.",
+             f'These sets overlap. {unlinked} lack an explicit link in this inventory.',
+             'Links record partial evidence, never proof of the entire rule.', '']
+    if args.runs:
+        lines += dashboard(index)
+    if args.out:
+        args.out.write_text(json.dumps(index, indent=2, sort_keys=True) + '\n')
+    print('\n'.join(lines))
+    if 'GITHUB_STEP_SUMMARY' in os.environ:
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+            print('\n'.join(lines), file=summary)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, KeyError, OSError) as e:
+        sys.exit(f'Lean coverage: {e}')

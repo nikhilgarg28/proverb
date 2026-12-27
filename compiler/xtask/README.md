@@ -294,3 +294,57 @@ It does not run these objects or compare their behavior with Lean.
 Duplicate, missing and unexpected results fail the comparison, as does an
 empty selection. The fixtures share a sealed prelude. Each gets its own
 term store, released after its three comparisons.
+
+## From source through both pipelines
+
+Build with `(cd lean && lake build source-run)` from the repository root.
+Run `cargo xtask lean-compare source` in `compiler/` with the same native
+backend dependencies as `diff-run`. For one side alone, from `lean/`,
+`.lake/build/bin/source-run requests.json 3` reads a JSON array of objects
+with string fields `name` and `source`. Give a successful program a
+parameterless `main` returning a scalar. The number is the specialization
+threshold.
+
+The joined comparison complements the isolated stage tests. An isolated
+test gives both implementations the same input to localize a difference.
+Here only the source and case name go to Lean. Each side lexes, parses,
+resolves and checks a single module with no implicit library files. Compare
+the selected program's name bindings, signatures, local and expression
+types before execution. Each side elaborates its own Core program. Lean
+checks its translation, runs it, erases it three ways and runs the IR.
+Rust checks and erases its translation and executes each distinct IR with
+C, Cranelift and LLVM in two profiles each. Compare all results with the
+litmus result or the generator's independent expectation. A rejection
+must agree on stage and diagnostic code and match the expected code.
+A partial check, missing answer, panic, invalid Core or stuck execution
+fails the selected case.
+
+The first subset covers ordinary scalar functions, by-value parameters,
+decimal integers, booleans, immutable bindings, calls, comparisons and
+tail conditionals including short-circuit operators. There is no package
+loader, expansion, std, generics, trait evidence, ownership translation or
+contract translation on this path yet. The facts compared here are the
+ones exposed by the resolution and typing references. Comparing all typed
+tree decisions, including implicit operations, and exact logical terms
+remains work for the individual references.
+
+### Extend the comparison
+
+* Add the relative path below `litmus/` to `lean/source.json`. For a
+  successful file list the scalar return type of each `//~ run:` call in
+  order, separated by spaces. The harness appends a fresh `main` returning
+  the actual call result. The expected value stays in the harness.
+  For a single rejection use `reject`. Single-file cases with one
+  `P00xx` error enter automatically.
+* Link the definition to the rules it interprets. Record each new
+  translation choice with `mark` and add its rule IDs to `steps`.
+  The comparison requires the observed step set to equal the declared
+  one. A step records translation, including branches a particular call
+  may never take. Include inputs on both sides of the decision and
+  deliberately weaken the translation to confirm the comparison fails.
+* If the English rule leaves a choice open, raise a decision issue. Keep
+  unsupported cases visible. Never silently use the Rust result to resolve
+  the choice in Lean.
+
+See [the coverage checks](../../.github/scripts/README.md#lean-coverage)
+for CI reports and the process for changes landing in separate PRs.

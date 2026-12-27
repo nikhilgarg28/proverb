@@ -46,3 +46,53 @@ disabled, the package builds use `--frozen`, and an invalid ambient `CC`
 would catch a fallback. The check executes both programs and compares their
 executable bytes and lockfiles. The result records the toolchain image,
 compiler, lockfile and executable digests.
+
+## Lean coverage
+
+Run `python3 .github/scripts/lean_coverage.py --base origin/main` on committed
+changes and `python3 .github/scripts/test_lean_coverage.py` for its controls.
+The scope job checks the proposed tree even on design-only changes.
+
+* In `lean/Reference/`, `lean/Proverb/CoreSpec/` and `lean/SourceRunMain.lean`,
+  precede new named Lean definitions with `-- spec: types.primitive` (one
+  or more space-separated rule IDs) or `-- plumbing: encode a JSON result`
+  (explain the nonsemantic work). Existing unannotated definitions are
+  grandfathered outside the new source path. The lint recognizes ordinary
+  `def` lines. It cannot detect a new choice inside an existing definition
+  or tell whether a citation justifies the code. Reviewers should check
+  these choices against the linked English and examples.
+* New rules need an explicit pending note in the log of a relevant file
+  in `issues/`. This allows a design PR to precede the build PR. Changed
+  rules need a new pending note or a review note explaining why the model
+  already agrees. New single-source rejection files and new run lines
+  must enter the source comparison or get a pending note. Use the full
+  path for an example. For instance, a log could contain
+
+  ```text
+  - Lean pending `some.rule` — model the new form of call
+  - Lean reviewed `existing.rule` — the clarified scope is checked by resolveBlock
+  - Lean pending `litmus/topic/case.reject.prvb` — needs package loading
+  ```
+
+  Each note must be new in the range. A pending entry never grants coverage.
+  Record the follow-up in the issue when adding the witness.
+* The model job runs the [independent source comparison](../../compiler/xtask/README.md#from-source-through-both-pipelines)
+  alongside the isolated comparisons. After full `lean-compare parse`,
+  `resolve`, `types` and `source` runs, use
+  `python3 .github/scripts/lean_coverage.py --runs --out rules.json`.
+  Filtered runs cannot supply the full reports. CI publishes
+  `lean-coverage` with per-case skipped regions, omitted diagnostic counts,
+  source observations and a rule index that includes unlinked rules.
+  The historical `lean/RULES.tsv` claims, linked definitions, instrumented
+  translations and cited tests are separate. An absent link means missing
+  inventory evidence. A link alone establishes neither implementation of
+  the entire rule nor a proof.
+* `lean/reference-gaps.json` bounds lexer exclusions, diagnostic gaps
+  (including warnings in each stage's `ALL`) and type regions skipped per
+  reason and target width. Whole skipped programs fail. The initial type
+  limits come from the [main model run](https://github.com/nikhilgarg28/proverb/actions/runs/52038929620/job/160903077472).
+  Changing file and node coordinates under the same reason is permitted.
+  A new omission and a repaired one in the same category can cancel out.
+  Inspect the per-case artifact, reduce limits as gaps close and explain any
+  new exception in review. Parser cases left to the lexer include invalid
+  generated input. Clean ASCII inputs must always reach the parser.

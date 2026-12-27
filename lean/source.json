@@ -1,0 +1,37 @@
+{
+  "litmus": {
+    "name-binding/nearest-value.accept.prvb": "u32",
+    "name-binding/nearest-call.reject.prvb": "reject",
+    "name-binding/generic-outside.reject.prvb": "reject",
+    "types-primitive/number-fixed-by-use.accept.prvb": "u64",
+    "types-primitive/unfixed-number-out-of-i32.reject.prvb": "reject",
+    "ops-precedence/comparisons-joined.accept.prvb": "bool bool",
+    "name-binding/block-scope-ended.reject.prvb": "reject",
+    "name-binding/contract-output.reject.prvb": "reject",
+    "name-binding/let-later.reject.prvb": "reject",
+    "name-binding/named-result-body.reject.prvb": "reject",
+    "name-binding/namespace-wrong-kind.reject.prvb": "reject",
+    "name-binding/parameter-later.reject.prvb": "reject",
+    "core-semantics/integer-out-of-range.reject.prvb": "reject",
+    "core-semantics/typed-integer-boundaries.accept.prvb": "u64 i8 u8"
+  },
+  "steps": {
+    "function": ["fn.decl", "core.syntax.functions"],
+    "return": ["core.check.return"],
+    "negative": ["types.literal.range", "core.check.literal"],
+    "integer": ["types.primitive", "syntax.lex.numbers"],
+    "boolean": ["types.primitive"],
+    "read": ["mod.names.lookup", "core.check.copy"],
+    "let": ["values.local", "values.local.scope", "core.check.assign"],
+    "call": ["fn.decl", "core.check.call"],
+    "compare <": ["core.check.prim"],
+    "compare <=": ["core.check.prim"],
+    "compare >": ["core.check.prim"],
+    "compare >=": ["core.check.prim"],
+    "compare ==": ["core.check.prim"],
+    "compare !=": ["core.check.prim"],
+    "if": ["syntax.expr.if", "core.check.case"],
+    "and": ["ops.precedence.chain", "logic.facts.flow", "core.check.case"],
+    "or": ["logic.facts.flow", "core.check.case"]
+  }
+}

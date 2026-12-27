@@ -75,7 +75,7 @@ pub fn fuzz(root: &Path, seed: u64, count: u64) -> bool {
     verdicts && rejects && runs
 }
 
-fn compare_runs(corpus: &Path, bytes: &[u8]) -> Result<bool, String> {
+pub(crate) fn compare_runs(corpus: &Path, bytes: &[u8]) -> Result<bool, String> {
     use crate::chapter13_corpus::Model;
     use proverb_erase::chapter13 as ch13;
     let (mut ran, mut skipped, mut bad, mut through_shared) = (0, 0, 0, 0);
