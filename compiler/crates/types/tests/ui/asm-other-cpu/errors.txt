@@ -1,0 +1,7 @@
+error[P0100]: this code is for x86_64, and this build is for aarch64
+ --> app/main.prvb:5:9
+  |
+5 |     asm x86_64 [rsi = p.b.ptr(), rdi = x] {}
+  |         ^^^^^^ for another architecture
+help: put it under `#[cfg(target_arch = "x86_64")]`, or in a branch of `if cfg!(target_arch = "x86_64")`
+
