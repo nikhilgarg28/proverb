@@ -376,6 +376,11 @@ fn lineages_say_what_ids_keep_their_meaning() {
     // the same store, grown, keeps all it has
     let before = a.lineage();
     let new = made(&mut a, "4");
+    let mut refreshed = before.clone();
+    assert!(!b.refresh_lineage(&mut refreshed));
+    assert_eq!(refreshed, before);
+    assert!(a.refresh_lineage(&mut refreshed));
+    assert_eq!(refreshed, a.lineage());
     assert_eq!(kept(&before, &a.lineage()), a.counts());
     assert!(keeps_all(&before, &a.lineage()));
     assert!(!new.reach().within(before[1].counts) && new.reach().within(a.counts()));

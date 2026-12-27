@@ -7070,7 +7070,8 @@ impl<'p> Kernel<'p> {
 
     fn scope_with_levels(&self, st: &mut Store) -> (ScopeVariables, u32) {
         if let Some(kept) = &*self.context.borrow()
-            && proverb_store::terms::keeps_all(&kept.lineage, &st.lineage())
+            && (kept.lineage.last().is_some_and(|l| l.serial == st.serial())
+                || proverb_store::terms::keeps_all(&kept.lineage, &st.lineage()))
         {
             return (Rc::clone(&kept.variables), kept.level_params);
         }
@@ -7380,10 +7381,22 @@ impl<'p> Kernel<'p> {
         let wanted = scope.iter().chain(l);
         let mut tele = self.tele.borrow_mut();
         let tele = &mut *tele;
-        let lineage = st.lineage();
-        // an entry made in a store that is gone names other terms now
-        if !proverb_store::terms::keeps_all(&tele.lineage, &lineage) {
-            *tele = Telescope::default();
+        if !st.refresh_lineage(&mut tele.lineage) {
+            let lineage = st.lineage();
+            // an entry made in a store that is gone names other terms now
+            if !proverb_store::terms::keeps_all(&tele.lineage, &lineage) {
+                *tele = Telescope::default();
+            }
+            if !proverb_store::terms::grown(&tele.lineage, &lineage) {
+                // what the store's new lineage keeps of the old keeps its id
+                let kept = proverb_store::terms::kept(&tele.lineage, &lineage);
+                let memo = Memo::default();
+                for (_, ids) in &mut tele.ids {
+                    (ids.taken).retain(|t, id| t.0.reach().within(kept) && id.reach().within(kept));
+                    ids.memo = memo.beside();
+                }
+            }
+            tele.lineage = lineage;
         }
         let p = tele
             .full
@@ -7393,16 +7406,6 @@ impl<'p> Kernel<'p> {
             .count();
         let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
         tele.cut(p, keep);
-        if !proverb_store::terms::grown(&tele.lineage, &lineage) {
-            // what the store's new lineage keeps of the old keeps its id
-            let kept = proverb_store::terms::kept(&tele.lineage, &lineage);
-            let memo = Memo::default();
-            for (_, ids) in &mut tele.ids {
-                (ids.taken).retain(|t, id| t.0.reach().within(kept) && id.reach().within(kept));
-                ids.memo = memo.beside();
-            }
-        }
-        tele.lineage = lineage;
         let types = program.types();
         let mut bad = false;
         let result = self.with_env(st, |env| {
@@ -7435,7 +7438,9 @@ impl<'p> Kernel<'p> {
                 }
             }
             // the variables just bound are terms of the store as it is now
-            tele.lineage = env.store().lineage();
+            if !env.store().refresh_lineage(&mut tele.lineage) {
+                tele.lineage = env.store().lineage();
+            }
             let (scope, ids) = tele.scope(types);
             f(&scope, ids, env)
         });
