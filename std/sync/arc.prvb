@@ -1,0 +1,93 @@
+// A value with several owners (`std.sync.own`): the spec. The bodies are in
+// arc_impl.prvb.
+//
+// An `Arc<T>` is one handle to a block from `Malloc` that holds a `T` and
+// two counts. `clone` makes one more owner, `downgrade` a `Weak<T>`, which
+// keeps the block but not the value. No owner can change the value: what may
+// change lies behind an `Atomic<T>` in it.
+
+use foundation::logical::Snap;
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+
+// One of the owners. Linear until `Drop` may take `needs` (RFC 0049): then
+// `drop` ends a handle, and the last one drops the value.
+#[derive(!Discard)]
+pub struct Arc<T: ?Discard + ?Send> {
+    ..,
+}
+
+// A handle that doesn't keep the value.
+#[derive(!Discard)]
+pub struct Weak<T: ?Discard + ?Send> {
+    ..,
+}
+
+impl<T: ?Discard + ?Send> Arc<T> {
+    // The value that all its owners share.
+    pub logic fn value(self: Snap<Self>) -> Snap<T>;
+
+    // `value` in a block of its own, or `value` back if there is no memory.
+    pub fn new(value: T) -> (r: Result<Arc<T>, T>)
+        needs(&Heap, m: &mut Malloc)
+        gives(
+            @(
+                match snap!(r) {
+                    Result::Ok(a) => Self::value(a) === snap!(value),
+                    Result::Err(v) => v === snap!(value),
+                }
+            ),
+        );
+
+    // The value, read in place.
+    pub fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self))));
+
+    // One more owner. With half of all counts in use the program ends.
+    pub fn clone(&self) -> (r: Arc<T>)
+        needs(&Abort)
+        gives(@(Self::value(snap!(r)) === Self::value(snap!(self))));
+
+    // One more handle that doesn't keep the value.
+    pub fn downgrade(&self) -> (r: Weak<T>)
+        needs(&Abort)
+        gives(@(Weak::value(snap!(r)) === Self::value(snap!(self))));
+
+    // One owner less. The last one gets the value.
+    pub fn into_inner(self) -> (r: Option<T>)
+        needs(&Heap, m: &mut Malloc)
+        gives(
+            @(
+                match snap!(r) {
+                    Option::Some(x) => x === Self::value(snap!(self)),
+                    Option::None => true,
+                }
+            ),
+        );
+
+    // How many owners there were a moment ago.
+    pub fn strong_count(&self) -> usize;
+}
+
+impl<T: ?Discard + ?Send> Weak<T> {
+    // The value that the owners share while there are any.
+    pub logic fn value(self: Snap<Self>) -> Snap<T>;
+
+    pub fn clone(&self) -> (r: Weak<T>)
+        needs(&Abort)
+        gives(@(Self::value(snap!(r)) === Self::value(snap!(self))));
+
+    // One more owner, unless the last one is gone.
+    pub fn upgrade(&self) -> (r: Option<Arc<T>>)
+        needs(&Abort)
+        gives(
+            @(
+                match snap!(r) {
+                    Option::Some(a) => Arc::value(a) === Self::value(snap!(self)),
+                    Option::None => true,
+                }
+            ),
+        );
+
+    // One handle less. The last one of all gives the block back.
+    pub fn release(self) needs(&Heap, m: &mut Malloc);
+}

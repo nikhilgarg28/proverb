@@ -9,15 +9,41 @@
 use foundation::bytes::Block;
 use foundation::corp::atomic::known::Known;
 use foundation::corp::{Corp, Holding, View, exchanges, view, view_recs_at};
-use foundation::logical::{Exists, Model, Nat, Snap, bit_and, bit_or, bit_xor, funext, integer_bits, pow, subst, to_nat, trans};
+use foundation::logical::{
+    Exists,
+    Model,
+    Nat,
+    Snap,
+    bit_and,
+    bit_or,
+    bit_xor,
+    funext,
+    integer_bits,
+    pow,
+    subst,
+    to_nat,
+    trans,
+};
 use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, id_eq, id_eq_of, typeid};
 use foundation::mem::{Ptr, layout_size};
 use foundation::option::Option;
 use foundation::perm::Charter;
 use foundation::proof::Goal;
 use foundation::typed::{
-    Loc, Mem, Rec, Word, after_store, after_store_at, atomic_rec, clearable, fits,
-    keep_record, rec_of, same, same_other, with_rec,
+    Loc,
+    Mem,
+    Rec,
+    Word,
+    after_store,
+    after_store_at,
+    atomic_rec,
+    clearable,
+    fits,
+    keep_record,
+    rec_of,
+    same,
+    same_other,
+    with_rec,
 };
 
 #[path = "seen.prvb"]
@@ -189,11 +215,17 @@ pub logic fn anchored<K: ?Send + Corp>() -> Prop {
                                 (
                                     forall |v: View|
                                         forall |rest: <K as Corp>::Stake|
-                                            K::books(v, <<K as Corp>::Stake as Charter>::join(d, rest)) ==> K::owns(rest, l)
+                                            K::books(
+                                                v,
+                                                <<K as Corp>::Stake as Charter>::join(d, rest),
+                                            )
+                                                ==> K::owns(rest, l)
                                 )
                                     && (
                                         forall |b: Loc|
-                                            forall |u: Word| forall |o: <K as Corp>::Stake| K::brings(b, u, o) ==> !K::owns(o, l)
+                                            forall |u: Word|
+                                                forall |o: <K as Corp>::Stake|
+                                                    K::brings(b, u, o) ==> !K::owns(o, l)
                                     )
                             )
                     )
@@ -205,12 +237,16 @@ pub logic fn may_lie<K: ?Send + Corp>(d: <K as Corp>::Stake) -> Prop {
     bare<K>(d) || anchored<K>()
 }
 
-pub logic fn bare_may<K: ?Send + Corp>(d: <K as Corp>::Stake, h: @(bare<K>(d))) -> @(may_lie<K>(d)) {
+pub logic fn bare_may<K: ?Send + Corp>(d: <K as Corp>::Stake, h: @(bare<K>(d))) -> @(
+    may_lie<K>(d)
+) {
     let opened: @(unfold!(may_lie<K>(d))) = _;
     opened
 }
 
-pub logic fn anchored_may<K: ?Send + Corp>(d: <K as Corp>::Stake, h: @(anchored<K>())) -> @(may_lie<K>(d)) {
+pub logic fn anchored_may<K: ?Send + Corp>(d: <K as Corp>::Stake, h: @(anchored<K>())) -> @(
+    may_lie<K>(d)
+) {
     let opened: @(unfold!(may_lie<K>(d))) = _;
     opened
 }
@@ -230,20 +266,27 @@ pub logic fn step<K: ?Send + Corp>(
     w: Word,
     e: <K as Corp>::Stake,
 ) -> Prop {
-    K::brings(a, w, left)
-        && may_lie<K>(left)
+    K::brings(a, w, left) && may_lie<K>(left)
         && exchanges<K>(
             <<K as Corp>::Stake as Charter>::join(s, d),
-            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(free, late), left),
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(free, late),
+                left,
+            ),
         )
         && (
             free === <<K as Corp>::Stake as Charter>::empty()
                 || (
-                    (exists |u: Word| K::brings(a, u, e))
-                        && (K::overwritten(a) ==> e === d)
+                    (exists |u: Word| K::brings(a, u, e)) && (K::overwritten(a) ==> e === d)
                         && exchanges<K>(
-                            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d),
-                            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, free), e),
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(x, s),
+                                d,
+                            ),
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(x, free),
+                                e,
+                            ),
                         )
                 )
         )
@@ -269,15 +312,31 @@ pub logic fn steps<K: ?Send + Corp>(
                         ==> K::books(
                             m,
                             <<K as Corp>::Stake as Charter>::join(
-                                <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d),
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(x, s),
+                                    d,
+                                ),
                                 rest,
                             ),
                         )
-                        ==> step<K>(a, x, s, d, free, late(v)(d), left(v)(d), Word::Bits(next(v)), e(v)(d))
+                            ==> step<K>(
+                                a,
+                                x,
+                                s,
+                                d,
+                                free,
+                                late(v)(d),
+                                left(v)(d),
+                                Word::Bits(next(v)),
+                                e(v)(d),
+                            )
 }
 
 // These rules from what they say, for Corps outside this module.
-pub logic fn bare_of<K: ?Send + Corp>(d: <K as Corp>::Stake, h: @(forall |l: Loc| !K::owns(d, l))) -> @(bare<K>(d)) {
+pub logic fn bare_of<K: ?Send + Corp>(
+    d: <K as Corp>::Stake,
+    h: @(forall |l: Loc| !K::owns(d, l)),
+) -> @(bare<K>(d)) {
     h
 }
 
@@ -309,9 +368,22 @@ pub logic fn step_late<K: ?Send + Corp>(
     e: <K as Corp>::Stake,
     there: @(K::brings(a, w, left)),
     owns: @(may_lie<K>(left)),
-    all: @(exchanges<K>(<<K as Corp>::Stake as Charter>::join(s, d), <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::empty(), late), left))),
+    all: @(
+        exchanges<K>(
+            <<K as Corp>::Stake as Charter>::join(s, d),
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(
+                    <<K as Corp>::Stake as Charter>::empty(),
+                    late,
+                ),
+                left,
+            ),
+        )
+    ),
 ) -> @(step<K>(a, x, s, d, <<K as Corp>::Stake as Charter>::empty(), late, left, w, e)) {
-    let opened: @(unfold!(step<K>(a, x, s, d, <<K as Corp>::Stake as Charter>::empty(), late, left, w, e))) = _;
+    let opened: @(
+        unfold!(step<K>(a, x, s, d, <<K as Corp>::Stake as Charter>::empty(), late, left, w, e))
+    ) = _;
     opened
 }
 
@@ -329,10 +401,26 @@ pub logic fn step_free<K: ?Send + Corp>(
     u: Word,
     there: @(K::brings(a, w, left)),
     owns: @(may_lie<K>(left)),
-    all: @(exchanges<K>(<<K as Corp>::Stake as Charter>::join(s, d), <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(free, late), left))),
+    all: @(
+        exchanges<K>(
+            <<K as Corp>::Stake as Charter>::join(s, d),
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(free, late),
+                left,
+            ),
+        )
+    ),
     after: @(K::brings(a, u, e)),
     same: @(K::overwritten(a) ==> e === d),
-    alone: @(exchanges<K>(<<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d), <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, free), e))),
+    alone: @(
+        exchanges<K>(
+            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d),
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(x, free),
+                e,
+            ),
+        )
+    ),
 ) -> @(step<K>(a, x, s, d, free, late, left, w, e)) {
     let some: @(exists |u: Word| K::brings(a, u, e)) = Exists::Witness(u) @ after;
     let opened: @(unfold!(step<K>(a, x, s, d, free, late, left, w, e))) = _;
@@ -354,8 +442,27 @@ pub logic fn steps_of<K: ?Send + Corp>(
                 forall |m: View|
                     forall |rest: <K as Corp>::Stake|
                         K::brings(a, Word::Bits(v), d)
-                            ==> K::books(m, <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d), rest))
-                            ==> step<K>(a, x, s, d, free, late(v)(d), left(v)(d), Word::Bits(next(v)), e(v)(d))
+                            ==> K::books(
+                                m,
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(
+                                        <<K as Corp>::Stake as Charter>::join(x, s),
+                                        d,
+                                    ),
+                                    rest,
+                                ),
+                            )
+                                ==> step<K>(
+                                    a,
+                                    x,
+                                    s,
+                                    d,
+                                    free,
+                                    late(v)(d),
+                                    left(v)(d),
+                                    Word::Bits(next(v)),
+                                    e(v)(d),
+                                )
     ),
 ) -> @(steps<K>(a, x, s, free, late, left, e, next)) {
     h
@@ -376,7 +483,18 @@ pub logic fn steps_at_value<K: ?Send + Corp>(
     m: View,
     rest: <K as Corp>::Stake,
     lies: @(K::brings(a, Word::Bits(v), d)),
-    kept: @(K::books(m, <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d), rest))),
+    kept: @(
+        K::books(
+            m,
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(
+                    <<K as Corp>::Stake as Charter>::join(x, s),
+                    d,
+                ),
+                rest,
+            ),
+        )
+    ),
 ) -> @(step<K>(a, x, s, d, free, late(v)(d), left(v)(d), Word::Bits(next(v)), e(v)(d))) {
     let opened: @(unfold!(steps<K>(a, x, s, free, late, left, e, next))) = all;
     opened(v)(d)(m)(rest)(lies)(kept)
@@ -406,20 +524,22 @@ pub logic fn back(v: Nat, n: Nat, m: Nat) -> Nat {
 
 pub logic fn back_from(v: Nat, n: Nat, m: Nat, h: @(n <= v)) -> @(back(v, n, m) + n === v) {
     if d: decide!(n <= v) {
-        let e: @(back(v, n, m) === to_nat(v - n) # (apart(n, v, d))) =
-            prove!(_) by |g: Goal| g.simplify(names!(back)).check();
+        let e: @(back(v, n, m) === to_nat(v - n) # (apart(n, v, d))) = prove!(_)
+            by |g: Goal| g.simplify(names!(back)).check();
         _
     } else {
         unreachable(_)
     }
 }
 
-pub logic fn back_round(v: Nat, n: Nat, m: Nat, low: @(v < n), h: @(n <= v + m)) -> @(back(v, n, m) + n === v + m) {
+pub logic fn back_round(v: Nat, n: Nat, m: Nat, low: @(v < n), h: @(n <= v + m)) -> @(
+    back(v, n, m) + n === v + m
+) {
     if decide!(n <= v) {
         unreachable(_)
     } else if d: decide!(n <= v + m) {
-        let e: @(back(v, n, m) === to_nat(v + m - n) # (apart(n, v + m, d))) =
-            prove!(_) by |g: Goal| g.simplify(names!(back)).check();
+        let e: @(back(v, n, m) === to_nat(v + m - n) # (apart(n, v + m, d))) = prove!(_)
+            by |g: Goal| g.simplify(names!(back)).check();
         _
     } else {
         unreachable(_)
@@ -429,16 +549,21 @@ pub logic fn back_round(v: Nat, n: Nat, m: Nat, low: @(v < n), h: @(n <= v + m))
 // The order of the step itself is enough, or nothing was taken.
 #[attr(Erase)]
 pub trusted "An acquire step sees what was finished before the claim was left"
-fn acquired<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder, x: S>(t: Taken<S, K, O, x>) -> Holding<S, K, x>
+fn acquired<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder, x: S>(
+    t: Taken<S, K, O, x>,
+) -> Holding<S, K, x>
     needs(@(O::acquires() === true || x === S::empty()));
 
 // A fence after the step.
 #[attr(Lang { item: "atomic.fence" })]
 pub trusted "A backend makes a fence of it that has this order"
-fn fence_acquiring<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder, F: StepOrder, x: S>(
-    order: F,
-    t: Taken<S, K, O, x>,
-) -> Holding<S, K, x>
+fn fence_acquiring<
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    F: StepOrder,
+    x: S,
+>(order: F, t: Taken<S, K, O, x>) -> Holding<S, K, x>
     needs(@(F::acquires() === true));
 
 // The integers that steps compute with, each as the number that its bits
@@ -611,19 +736,19 @@ fn fetch_add<
     late: Nat -> S -> S,
     left: Nat -> S -> S,
     e: Nat -> S -> S,
-) -> (
-    l: S,
-    d: S,
-    old: T,
-    got: Holding<S, K, free>,
-    more: Taken<S, K, O, l>,
-)
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
     needs(
         here: @(steps_at<K, T>(S::join(x, s), p.loc())),
         sends: @(s === S::empty() || O::releases() === true),
         ok: @(
             steps<K>(
-                p.loc(), x, s, free, late, left, e,
+                p.loc(),
+                x,
+                s,
+                free,
+                late,
+                left,
+                e,
                 |v: Nat| (v + T::number(snap!(n))) % T::modulus(),
             )
         ),
@@ -652,19 +777,19 @@ fn fetch_sub<
     late: Nat -> S -> S,
     left: Nat -> S -> S,
     e: Nat -> S -> S,
-) -> (
-    l: S,
-    d: S,
-    old: T,
-    got: Holding<S, K, free>,
-    more: Taken<S, K, O, l>,
-)
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
     needs(
         here: @(steps_at<K, T>(S::join(x, s), p.loc())),
         sends: @(s === S::empty() || O::releases() === true),
         ok: @(
             steps<K>(
-                p.loc(), x, s, free, late, left, e,
+                p.loc(),
+                x,
+                s,
+                free,
+                late,
+                left,
+                e,
                 |v: Nat| back(v, T::number(snap!(n)), T::modulus()),
             )
         ),
@@ -709,21 +834,12 @@ fn fetch_and<
     late: Nat -> S -> S,
     left: Nat -> S -> S,
     e: Nat -> S -> S,
-) -> (
-    l: S,
-    d: S,
-    old: T,
-    got: Holding<S, K, free>,
-    more: Taken<S, K, O, l>,
-)
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
     needs(
         here: @(steps_at<K, T>(S::join(x, s), p.loc())),
         sends: @(s === S::empty() || O::releases() === true),
         ok: @(
-            steps<K>(
-                p.loc(), x, s, free, late, left, e,
-                |v: Nat| bit_and(v, T::number(snap!(n))),
-            )
+            steps<K>(p.loc(), x, s, free, late, left, e, |v: Nat| bit_and(v, T::number(snap!(n))))
         ),
     )
     gives(
@@ -750,21 +866,12 @@ fn fetch_or<
     late: Nat -> S -> S,
     left: Nat -> S -> S,
     e: Nat -> S -> S,
-) -> (
-    l: S,
-    d: S,
-    old: T,
-    got: Holding<S, K, free>,
-    more: Taken<S, K, O, l>,
-)
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
     needs(
         here: @(steps_at<K, T>(S::join(x, s), p.loc())),
         sends: @(s === S::empty() || O::releases() === true),
         ok: @(
-            steps<K>(
-                p.loc(), x, s, free, late, left, e,
-                |v: Nat| bit_or(v, T::number(snap!(n))),
-            )
+            steps<K>(p.loc(), x, s, free, late, left, e, |v: Nat| bit_or(v, T::number(snap!(n))))
         ),
     )
     gives(
@@ -791,21 +898,12 @@ fn fetch_xor<
     late: Nat -> S -> S,
     left: Nat -> S -> S,
     e: Nat -> S -> S,
-) -> (
-    l: S,
-    d: S,
-    old: T,
-    got: Holding<S, K, free>,
-    more: Taken<S, K, O, l>,
-)
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
     needs(
         here: @(steps_at<K, T>(S::join(x, s), p.loc())),
         sends: @(s === S::empty() || O::releases() === true),
         ok: @(
-            steps<K>(
-                p.loc(), x, s, free, late, left, e,
-                |v: Nat| bit_xor(v, T::number(snap!(n))),
-            )
+            steps<K>(p.loc(), x, s, free, late, left, e, |v: Nat| bit_xor(v, T::number(snap!(n))))
         ),
     )
     gives(
@@ -832,21 +930,12 @@ fn fetch_min<
     late: Nat -> S -> S,
     left: Nat -> S -> S,
     e: Nat -> S -> S,
-) -> (
-    l: S,
-    d: S,
-    old: T,
-    got: Holding<S, K, free>,
-    more: Taken<S, K, O, l>,
-)
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
     needs(
         here: @(steps_at<K, T>(S::join(x, s), p.loc())),
         sends: @(s === S::empty() || O::releases() === true),
         ok: @(
-            steps<K>(
-                p.loc(), x, s, free, late, left, e,
-                |v: Nat| lesser<T>(v, T::number(snap!(n))),
-            )
+            steps<K>(p.loc(), x, s, free, late, left, e, |v: Nat| lesser<T>(v, T::number(snap!(n))))
         ),
     )
     gives(
@@ -873,19 +962,19 @@ fn fetch_max<
     late: Nat -> S -> S,
     left: Nat -> S -> S,
     e: Nat -> S -> S,
-) -> (
-    l: S,
-    d: S,
-    old: T,
-    got: Holding<S, K, free>,
-    more: Taken<S, K, O, l>,
-)
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
     needs(
         here: @(steps_at<K, T>(S::join(x, s), p.loc())),
         sends: @(s === S::empty() || O::releases() === true),
         ok: @(
             steps<K>(
-                p.loc(), x, s, free, late, left, e,
+                p.loc(),
+                x,
+                s,
+                free,
+                late,
+                left,
+                e,
                 |v: Nat| greater<T>(v, T::number(snap!(n))),
             )
         ),
@@ -899,49 +988,21 @@ fn fetch_max<
 // Orders of a load and of a store
 // ---------------------------------------------------------------------
 
-pub trait LoadOrder: Known {
-    logic fn acquires() -> bool;
-}
+pub trait LoadOrder: StepOrder {}
 
-impl LoadOrder for Relaxed {
-    logic fn acquires() -> bool {
-        false
-    }
-}
+impl LoadOrder for Relaxed {}
 
-impl LoadOrder for Acquire {
-    logic fn acquires() -> bool {
-        true
-    }
-}
+impl LoadOrder for Acquire {}
 
-impl LoadOrder for SeqCst {
-    logic fn acquires() -> bool {
-        true
-    }
-}
+impl LoadOrder for SeqCst {}
 
-pub trait StoreOrder: Known {
-    logic fn releases() -> bool;
-}
+pub trait StoreOrder: StepOrder {}
 
-impl StoreOrder for Relaxed {
-    logic fn releases() -> bool {
-        false
-    }
-}
+impl StoreOrder for Relaxed {}
 
-impl StoreOrder for Release {
-    logic fn releases() -> bool {
-        true
-    }
-}
+impl StoreOrder for Release {}
 
-impl StoreOrder for SeqCst {
-    logic fn releases() -> bool {
-        true
-    }
-}
+impl StoreOrder for SeqCst {}
 
 // ---------------------------------------------------------------------
 // What lies at a place for atomic steps
@@ -1034,19 +1095,20 @@ pub logic fn begins<K: ?Send + Corp, T: Typed>(
     d: <K as Corp>::Stake,
     y: <K as Corp>::Stake,
 ) -> Prop {
-    K::brings(a, w, d)
-        && may_lie<K>(d)
+    K::brings(a, w, d) && may_lie<K>(d)
         && (
             forall |m: Mem|
                 forall |rest: <K as Corp>::Stake|
                     K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                         ==> (
-                            (m.tags)(a.addr().blk) === typeid<K>()
-                                && fits<T>(m, a)
+                            (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
                                 && clearable(m, a, layout_size<T>())
                                 && K::books(
                                     view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
-                                    <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(y, d), rest),
+                                    <<K as Corp>::Stake as Charter>::join(
+                                        <<K as Corp>::Stake as Charter>::join(y, d),
+                                        rest,
+                                    ),
                                 )
                         )
         )
@@ -1061,18 +1123,20 @@ pub logic fn begins_of<K: ?Send + Corp, T: Typed>(
     lies: @(K::brings(a, w, d)),
     owns: @(may_lie<K>(d)),
     h: @(
-            forall |m: Mem|
-                forall |rest: <K as Corp>::Stake|
-                    K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
-                        ==> (
-                            (m.tags)(a.addr().blk) === typeid<K>()
-                                && fits<T>(m, a)
-                                && clearable(m, a, layout_size<T>())
-                                && K::books(
-                                    view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
-                                    <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(y, d), rest),
-                                )
-                        )
+        forall |m: Mem|
+            forall |rest: <K as Corp>::Stake|
+                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                            && clearable(m, a, layout_size<T>())
+                            && K::books(
+                                view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(y, d),
+                                    rest,
+                                ),
+                            )
+                    )
     ),
 ) -> @(begins<K, T>(x, a, w, d, y)) {
     let opened: @(unfold!(begins<K, T>(x, a, w, d, y))) = _;
@@ -1093,17 +1157,22 @@ pub logic fn ends<K: ?Send + Corp, T: Typed + Atom>(
                     K::brings(a, T::word(v), d)
                         ==> K::books(
                             view(m, typeid<K>()),
-                            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, d), rest),
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(x, d),
+                                rest,
+                            ),
                         )
-                        ==> (
-                            (m.tags)(a.addr().blk) === typeid<K>()
-                                && fits<T>(m, a)
-                                && (m.recs)(a) === Option::Some(atomic_rec<T>())
-                                && K::books(
-                                    view(with_rec(m, a, Option::None), typeid<K>()),
-                                    <<K as Corp>::Stake as Charter>::join(y(T::word(v))(d), rest),
-                                )
-                        )
+                            ==> (
+                                (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                                    && (m.recs)(a) === Option::Some(atomic_rec<T>())
+                                    && K::books(
+                                        view(with_rec(m, a, Option::None), typeid<K>()),
+                                        <<K as Corp>::Stake as Charter>::join(
+                                            y(T::word(v))(d),
+                                            rest,
+                                        ),
+                                    )
+                            )
 }
 
 pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
@@ -1111,24 +1180,29 @@ pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
     a: Loc,
     y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
     h: @(
-    forall |v: Snap<T>|
-        forall |d: <K as Corp>::Stake|
-            forall |m: Mem|
-                forall |rest: <K as Corp>::Stake|
-                    K::brings(a, T::word(v), d)
-                        ==> K::books(
-                            view(m, typeid<K>()),
-                            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, d), rest),
-                        )
-                        ==> (
-                            (m.tags)(a.addr().blk) === typeid<K>()
-                                && fits<T>(m, a)
-                                && (m.recs)(a) === Option::Some(atomic_rec<T>())
-                                && K::books(
-                                    view(with_rec(m, a, Option::None), typeid<K>()),
-                                    <<K as Corp>::Stake as Charter>::join(y(T::word(v))(d), rest),
+        forall |v: Snap<T>|
+            forall |d: <K as Corp>::Stake|
+                forall |m: Mem|
+                    forall |rest: <K as Corp>::Stake|
+                        K::brings(a, T::word(v), d)
+                            ==> K::books(
+                                view(m, typeid<K>()),
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(x, d),
+                                    rest,
+                                ),
+                            )
+                                ==> (
+                                    (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                                        && (m.recs)(a) === Option::Some(atomic_rec<T>())
+                                        && K::books(
+                                            view(with_rec(m, a, Option::None), typeid<K>()),
+                                            <<K as Corp>::Stake as Charter>::join(
+                                                y(T::word(v))(d),
+                                                rest,
+                                            ),
+                                        )
                                 )
-                        )
     ),
 ) -> @(ends<K, T>(x, a, y)) {
     h
@@ -1152,7 +1226,10 @@ fn finish<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>
     left: Word -> S -> S,
 ) -> (d: S, y: S, v: T, got: Holding<S, K, y>)
     needs(@(ends<K, T>(x, p.loc(), left)))
-    gives(came: @(y === left(T::word(snap!(v)))(d)), seen: @(K::brings(p.loc(), T::word(snap!(v)), d)));
+    gives(
+        came: @(y === left(T::word(snap!(v)))(d)),
+        seen: @(K::brings(p.loc(), T::word(snap!(v)), d)),
+    );
 
 // ---------------------------------------------------------------------
 // The other steps
@@ -1177,11 +1254,14 @@ pub logic fn step_from<K: ?Send + Corp>(
                     ==> K::books(
                         m,
                         <<K as Corp>::Stake as Charter>::join(
-                            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d),
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(x, s),
+                                d,
+                            ),
                             rest,
                         ),
                     )
-                    ==> step<K>(a, x, s, d, free, late(u)(d), left(u)(d), w, e(u)(d))
+                        ==> step<K>(a, x, s, d, free, late(u)(d), left(u)(d), w, e(u)(d))
 }
 
 pub logic fn step_from_of<K: ?Send + Corp>(
@@ -1199,8 +1279,17 @@ pub logic fn step_from_of<K: ?Send + Corp>(
             forall |m: View|
                 forall |rest: <K as Corp>::Stake|
                     K::brings(a, u, d)
-                        ==> K::books(m, <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d), rest))
-                        ==> step<K>(a, x, s, d, free, late(u)(d), left(u)(d), w, e(u)(d))
+                        ==> K::books(
+                            m,
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(x, s),
+                                    d,
+                                ),
+                                rest,
+                            ),
+                        )
+                            ==> step<K>(a, x, s, d, free, late(u)(d), left(u)(d), w, e(u)(d))
     ),
 ) -> @(step_from<K>(a, x, s, free, late, left, e, u, w)) {
     h
@@ -1221,12 +1310,16 @@ pub logic fn loads<K: ?Send + Corp>(
                 K::brings(a, u, d)
                     ==> K::books(
                         m,
-                        <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, copied(u)(d)), rest),
+                        <<K as Corp>::Stake as Charter>::join(
+                            <<K as Corp>::Stake as Charter>::join(x, copied(u)(d)),
+                            rest,
+                        ),
                     )
-                    ==> (
-                        <<K as Corp>::Stake as Charter>::join(d, copied(u)(d)) === d
-                            && <<K as Corp>::Stake as Charter>::join(copied(u)(d), copied(u)(d)) === copied(u)(d)
-                    )
+                        ==> (
+                            <<K as Corp>::Stake as Charter>::join(d, copied(u)(d)) === d
+                                && <<K as Corp>::Stake as Charter>::join(copied(u)(d), copied(u)(d))
+                                    === copied(u)(d)
+                        )
 }
 
 pub logic fn loads_of<K: ?Send + Corp>(
@@ -1239,11 +1332,21 @@ pub logic fn loads_of<K: ?Send + Corp>(
             forall |m: View|
                 forall |rest: <K as Corp>::Stake|
                     K::brings(a, u, d)
-                        ==> K::books(m, <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, copied(u)(d)), rest))
-                        ==> (
-                            <<K as Corp>::Stake as Charter>::join(d, copied(u)(d)) === d
-                                && <<K as Corp>::Stake as Charter>::join(copied(u)(d), copied(u)(d)) === copied(u)(d)
+                        ==> K::books(
+                            m,
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(x, copied(u)(d)),
+                                rest,
+                            ),
                         )
+                            ==> (
+                                <<K as Corp>::Stake as Charter>::join(d, copied(u)(d)) === d
+                                    && <<K as Corp>::Stake as Charter>::join(
+                                        copied(u)(d),
+                                        copied(u)(d),
+                                    )
+                                        === copied(u)(d)
+                            )
     ),
 ) -> @(loads<K>(a, x, copied, u)) {
     h
@@ -1258,10 +1361,23 @@ pub logic fn overwrites<K: ?Send + Corp>(
     left: <K as Corp>::Stake,
     w: Word,
 ) -> Prop {
-    K::overwritten(a)
-        && K::brings(a, w, left)
-        && may_lie<K>(left)
+    K::overwritten(a) && K::brings(a, w, left) && may_lie<K>(left)
         && exchanges<K>(s, <<K as Corp>::Stake as Charter>::join(free, left))
+}
+
+pub logic fn overwrites_of<K: ?Send + Corp>(
+    a: Loc,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    left: <K as Corp>::Stake,
+    w: Word,
+    may: @(K::overwritten(a)),
+    there: @(K::brings(a, w, left)),
+    owns: @(may_lie<K>(left)),
+    all: @(exchanges<K>(s, <<K as Corp>::Stake as Charter>::join(free, left))),
+) -> @(overwrites<K>(a, s, free, left, w)) {
+    let opened: @(unfold!(overwrites<K>(a, s, free, left, w))) = _;
+    opened
 }
 
 #[attr(Lang { item: "atomic.load" })]
@@ -1272,12 +1388,25 @@ fn load<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, 
     by: &Holding<S, K, x>,
     copied: Word -> S -> S,
 ) -> (c: S, d: S, v: T, more: Taken<S, K, O, c>)
-    needs(here: @(steps_at<K, T>(x, p.loc())), ok: @(forall |v: Snap<T>| loads<K>(p.loc(), x, copied, T::word(v))))
-    gives(came: @(c === copied(T::word(snap!(v)))(d)), seen: @(K::brings(p.loc(), T::word(snap!(v)), d)));
+    needs(
+        here: @(steps_at<K, T>(x, p.loc())),
+        ok: @(forall |v: Snap<T>| loads<K>(p.loc(), x, copied, T::word(v))),
+    )
+    gives(
+        came: @(c === copied(T::word(snap!(v)))(d)),
+        seen: @(K::brings(p.loc(), T::word(snap!(v)), d)),
+    );
 
 #[attr(Lang { item: "atomic.store" })]
 pub trusted "A backend makes one instruction of it that has this order"
-fn store<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StoreOrder, x: S, s: S>(
+fn store<
+    T: Atom + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StoreOrder,
+    x: S,
+    s: S,
+>(
     p: Ptr<T>,
     v: T,
     order: O,
@@ -1294,7 +1423,14 @@ fn store<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>,
 
 #[attr(Lang { item: "atomic.swap" })]
 pub trusted "A backend makes one instruction of it that has this order"
-fn swap<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder, x: S, s: S>(
+fn swap<
+    T: Atom + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
     p: Ptr<T>,
     v: T,
     order: O,
@@ -1308,9 +1444,15 @@ fn swap<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, 
     needs(
         here: @(steps_at<K, T>(S::join(x, s), p.loc())),
         sends: @(s === S::empty() || O::releases() === true),
-        ok: @(forall |u: Snap<T>| step_from<K>(p.loc(), x, s, free, late, left, e, T::word(u), T::word(snap!(v)))),
+        ok: @(
+            forall |u: Snap<T>|
+                step_from<K>(p.loc(), x, s, free, late, left, e, T::word(u), T::word(snap!(v)))
+        ),
     )
-    gives(came: @(l === late(T::word(snap!(old)))(d)), seen: @(K::brings(p.loc(), T::word(snap!(old)), d)));
+    gives(
+        came: @(l === late(T::word(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), T::word(snap!(old)), d)),
+    );
 
 // Writes `v` if the place holds `expected`, and only loads if it doesn't.
 // Then `give` comes back, and what is taken has the order `F`.
@@ -1351,11 +1493,36 @@ fn compare_exchange<
     needs(
         here: @(steps_at<K, T>(S::join(x, s), p.loc())),
         sends: @(s === S::empty() || O::releases() === true),
-        ok: @(step_from<K>(p.loc(), x, s, free, late, left, e, T::word(snap!(expected)), T::word(snap!(v)))),
+        ok: @(
+            step_from<K>(
+                p.loc(),
+                x,
+                s,
+                free,
+                late,
+                left,
+                e,
+                T::word(snap!(expected)),
+                T::word(snap!(v)),
+            )
+        ),
         not: @(forall |u: Snap<T>| loads<K>(p.loc(), S::join(x, s), copied, T::word(u))),
     )
     gives(
         seen: @(K::brings(p.loc(), T::word(snap!(old)), d)),
-        same: @(done ==> (T::word(snap!(old)) === T::word(snap!(expected)) && g === free && l === late(T::word(snap!(old)))(d) && c === S::empty())),
-        other: @(!done ==> (T::word(snap!(old)) !== T::word(snap!(expected)) && g === s && l === S::empty() && c === copied(T::word(snap!(old)))(d))),
+        same: @(
+            done
+                ==> (
+                    T::word(snap!(old)) === T::word(snap!(expected)) && g === free
+                        && l === late(T::word(snap!(old)))(d)
+                        && c === S::empty()
+                )
+        ),
+        other: @(
+            !done
+                ==> (
+                    T::word(snap!(old)) !== T::word(snap!(expected)) && g === s && l === S::empty()
+                        && c === copied(T::word(snap!(old)))(d)
+                )
+        ),
     );
