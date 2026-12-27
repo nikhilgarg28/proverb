@@ -2106,6 +2106,18 @@ def staticCases : List TraitCase := [
     body := .hold "h" false (.stat "%str0") [] (.release "h" [] (retBool true)), expect := "ok" },
   { name := "a string literal's static held by &mut", statics := [hello], sig := callerSig,
     body := .hold "h" true (.stat "%str0") [] (.release "h" [] (retBool true)), expect := "core.check.static" },
+  { name := "a wrapper around text passed by value",
+    structs := [{ name := "Path", fields := [("text", .str)] }]
+    sig := { callerSig with params := [("p", .val, .named "Path" [] [] [])] }
+    body := retBool true, expect := "core.ctx.unsized" },
+  { name := "a wrapper around a slice as a local",
+    structs := [{ name := "Bytes", fields := [("xs", .slice (.int 8 false false))] }]
+    sig := callerSig, body := .var "xs" (.named "Bytes" [] [] []) (retBool true)
+    expect := "core.ctx.unsized" },
+  { name := "a wrapper around text passed by borrow",
+    structs := [{ name := "Path", fields := [("text", .str)] }]
+    sig := { callerSig with params := [("p", .shr, .named "Path" [] [] [])] }
+    body := retBool true, expect := "ok" },
   { name := "a string constant as an operand", sig := callerSig,
     body := .ret (.const (.str "hello")) [], expect := "core.ctx.unsized" }]
 

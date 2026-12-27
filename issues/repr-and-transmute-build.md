@@ -490,3 +490,21 @@ Planned at the owner's request, after RFC 0111 was accepted.
   release on C, LLVM and Cranelift. In the new core program the offsets
   at u8 and u64 sum to 9. Lean's run and its three erasures returned 9,
   with 12 matching backend runs and no skipped or blocked cases.
+
+### Unsized tails
+
+- A transparent record ending in text or a slice can be passed by
+  borrow. The source checker rejects a value parameter, result or local
+  of the wrapper with P0263. Named fields reject a misplaced slice or
+  text tail. This uses the existing borrowed descriptor in erasure.
+  A test of text and mutable slice accessors built on C, and the
+  original `coerce/text-by-value` example now reports P0263 at line 10.
+  The conversion that makes a wrapper borrow still belongs to milestone 5.
+- The core checks the last field for a place, including parameters and
+  results. Its length operation still needs the slice or text itself.
+  Lean exported a borrowed parameter as accepted and both a local
+  and a by-value parameter as rejected. The erasures of both accepted
+  examples in this batch agree in all three policies.
+- A test of eight source declarations passed. The UI run also found
+  a regression for the existing `let label = "done"` example. The local
+  check now tests the named wrapper, leaving text literals alone.

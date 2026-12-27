@@ -1720,7 +1720,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(k.copy(self.st, &t), Rule::CheckCopy, "the type is not Copy");
                 need!(
-                    !t.unsized_(),
+                    !k.unsized_place(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized place is not copied"
                 );
@@ -1738,7 +1738,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
-                    !t.unsized_(),
+                    !k.unsized_place(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized place is not moved"
                 );
@@ -1767,7 +1767,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Operand::Const { c } => {
                 let t = const_ty(c)?;
                 need!(
-                    !t.unsized_(),
+                    !k.unsized_place(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized constant is not an operand"
                 );
@@ -3493,7 +3493,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         &c,
                     ));
                 };
-                need!(!t.unsized_(), Rule::CheckReplace, "the place is unsized");
+                need!(
+                    !k.unsized_place(self.st, &t),
+                    Rule::CheckReplace,
+                    "the place is unsized"
+                );
                 need!(
                     !t.is_logical(),
                     Rule::CheckReplace,
@@ -4131,7 +4135,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the name {x} is not fresh"
                 );
                 need!(
-                    !ty.unsized_(),
+                    !k.unsized_place(self.st, ty),
                     Rule::CtxUnsized,
                     "a local of an unsized type"
                 );
@@ -5283,6 +5287,14 @@ fn check_pass<'k>(
     body: &Stmt,
     search: Option<&'k dyn Search>,
 ) -> Chk<BodyResult> {
+    need!(
+        sig.params
+            .iter()
+            .all(|(_, (mode, ty))| *mode != Mode::Val || !k.unsized_place(st, ty))
+            && !matches!(&sig.ret, FnResult::Owned { ty } if k.unsized_place(st, ty)),
+        Rule::CtxUnsized,
+        "an unsized argument or result by value"
+    );
     if sig.erased {
         erase::erased_sig(k, st, sig)?;
         erase::erased_body(k, st, body)?;

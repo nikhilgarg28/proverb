@@ -2270,6 +2270,18 @@ private def reprBytes (w : World) (t : Ty) :
   if t.subst #[] != t then return true
   storedBytes w #[] t
 
+/-- Text and slices can be the last field of a transparent record.
+Such a record may be borrowed, but not passed by value. -/
+private def unsizedType (w : World) (t : Ty) : Bool := Id.run do
+  match t with
+  | .str | .slice _ => return true
+  | .adt key _ =>
+    let some a := w.adts[key]? | return false
+    let (i, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+    let some ("transparent", _) := w.files[i]!.src.fixedRepr decl | return false
+    return a.fields.back?.any (fun field => field.ty matches .str | .slice _)
+  | _ => return false
+
 mutual
 
 /-- An expression against what it is expected to be. -/
@@ -3556,6 +3568,8 @@ partial def letStmt (n : Nat) : B Bool := do
     t ← match annTy with
       | some a => pure a
       | none => fresh
+  if mode == .val && (t matches .adt ..) && unsizedType cx.w t then
+    report "P0263" ((ann <|> pat).getD n)
   -- `let p = e else { b };` (`ops.match.let-else`): `b` must not finish
   let otherwise := ((f.children n).toList.dropWhile (fun c => f.kind c != "Else")).find?
     (fun c => !f.isToken c)
@@ -7319,7 +7333,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0298", "P0327", "P0329", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0263", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0298", "P0327", "P0329", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -8732,6 +8746,14 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     out := out.modify s.file fun r => { r with uses := r.uses.push (s.node, s.text) }
     for at_ in foreignPermissions w sc s do
       out := out.modify s.file fun r => {r with errors := r.errors.push ("P0290", f.line at_)}
+    let mut values := (s.params.filter (·.mode == .val)).map fun p => (p.ty, p.decl)
+    if let some (.val, tok) := s.receiver then
+      if let some ty := s.writtenReceiver <|> s.owner then values := values.push (ty, tok)
+    if s.retMode == .val then
+      if let some r := f.child s.node "Ret" then values := values.push (s.ret, r)
+    for (ty, tok) in values do
+      if unsizedType w ty then
+        out := out.modify s.file fun r => { r with errors := r.errors.push ("P0263", f.line tok) }
     -- the errors of the types the signature writes
     let written := ((f.child s.node "Params").map (fun ps => (f.nodes ps).flatMap (f.nodes ·))).getD #[] ++
       ((f.child s.node "Ret").map (fun r => (f.nodes r) ++
@@ -8796,6 +8818,15 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
     let g := w.files[si]!.src
     let leftOut := (f.child a.node "FieldList").any (f.has · "Elided")
+    if !leftOut then
+      let fields := namedFields f a.node
+      for (field, j) in a.fields.toList.zipIdx do
+        if !unsizedType w field.ty then continue
+        if (field.ty matches .str | .slice _) && j + 1 == a.fields.size &&
+            (g.fixedRepr decl).any (fun p => p.1 == "transparent") then continue
+        let pos := (fields[j]?.map Prod.snd).getD a.node
+        out := out.modify a.file fun r => { r with errors := r.errors.push ("P0263", f.line pos) }
+        break
     if let some (name, attr) := if leftOut then none else g.fixedRepr decl then
       let fields := a.fields.filterM fun field =>
         if field.logical then pure false else reprBytes w field.ty

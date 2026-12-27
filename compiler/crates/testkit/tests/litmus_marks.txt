@@ -68,7 +68,6 @@ coerce/regroup-rest.reject.prvb:8 P0312: stopped: P0100 on line 5
 coerce/same-type-lengths.reject.prvb:8 P0312: not yet: the key of this type
 coerce/same-type-lifetime.reject.prvb:11 P0225: stopped: P0100 on line 5
 coerce/same-type-untested.reject.prvb:9 P0312: wrong: reports P0203
-coerce/text-by-value.reject.prvb:10 P0263: not yet: dropping a value of this type
 coerce/whole-vec.reject.prvb:15 P0312: wrong: reports P0203
 conservative-extern/alias-target.reject.prvb:6 P0222: reported
 conservative-extern/borrow.reject.prvb:4 P0221: reported

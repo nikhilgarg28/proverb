@@ -685,6 +685,21 @@ def Decls.fieldsOf (D : Decls Tm LT) (T : CTy Tm LT) : Option (List (String × C
     | .tuple Us .. => some (Us.mapIdx fun i U => (toString i, U))
     | _ => none
 
+/-- An unsized place is text, a slice, or a record with one of these
+as its final field (`layout.repr.transparent`). Only the field itself
+supports the length operation. -/
+def Decls.unsized (D : Decls Tm LT) (T : CTy Tm LT) : Bool :=
+  match T with
+  | .named .. => ((D.fields T).bind List.getLast?).any (fun f => f.2.unsized)
+  | _ => T.unsized
+
+/-- An unsized argument or result is passed by a borrow. -/
+def Decls.sizedSignature (D : Decls Tm LT) (sig : FnSig Tm LT) : Bool :=
+  sig.params.all (fun (_, m, t) => m != .val || !D.unsized t) &&
+    match sig.ret with
+    | .owned t => !D.unsized t
+    | _ => true
+
 /-! ## Contexts (`core.ctx`) -/
 
 /-- `core.ctx.content`. An open place records each field's type, which for a
@@ -1296,10 +1311,10 @@ whole value is not either: `Writes` moves out only a local or a field of an
 open place. -/
 inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → State Tm LT → Prop
   | copy {S p rp T t} :
-      PlaceOk S p rp T (.whole t) → D.copy T → T.unsized = false → S.canRead K rp →
+      PlaceOk S p rp T (.whole t) → D.copy T → D.unsized T = false → S.canRead K rp →
       OperandOk S (.copy p) T t S
   | move {S S' p rp T t} :
-      PlaceOk S p rp T (.whole t) → ¬ D.copy T → T.unsized = false → T.isLogical = false →
+      PlaceOk S p rp T (.whole t) → ¬ D.copy T → D.unsized T = false → T.isLogical = false →
       S.canWrite K rp → Writes K D S rp .moved S' →
       OperandOk S (.move p) T t S'
   | const {S c T} : ConstOk c T → OperandOk S (.const c) T (K.const c) S

@@ -2365,7 +2365,75 @@ fn stored_bytes(sigs: &Sigs, t: Ty, args: &[bool], seen: &mut StoredFields) -> b
     }
 }
 
+/// A transparent wrapper around text or a slice is itself unsized.
+/// The tail must be declared that way, independently of type arguments.
+fn unsized_kind(sigs: &Sigs, k: Kind) -> bool {
+    match k {
+        Kind::Str | Kind::Slice(_) => true,
+        Kind::Adt(id, _) => sigs.adts.get(&id).is_some_and(|a| {
+            matches!(a.fixed_repr, Some((_, _, true)))
+                && a.fields.last().is_some_and(|f| {
+                    matches!(sigs.interner.global_kind(f.ty), Kind::Str | Kind::Slice(_))
+                })
+        }),
+        _ => false,
+    }
+}
+
+fn unsized_value(name: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        codes::UNSIZED_VALUE,
+        format!("`{name}` is unsized"),
+        at,
+        "the size of this value is known only through a borrow",
+    )
+    .help(format!("use `&{name}` or `&mut {name}` to borrow it"))
+}
+
+fn unsized_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    for i in sigs.pending_ids() {
+        let f = &sigs.fns[i];
+        let _row = sigs.report_reads.note(Row::Function(i));
+        let mut check = |ty, at| {
+            if unsized_kind(sigs, sigs.interner.global_kind(ty)) {
+                let name = show(reader, sigs, &f.generics, ty);
+                out.push((f.file, unsized_value(&name, at)));
+            }
+        };
+        if let (Some((Mode::Val, _)), Some(ty)) = (f.receiver, f.written_receiver.or(f.self_ty)) {
+            check(ty, f.name_span);
+        }
+        for p in &f.params {
+            if p.mode == Mode::Val {
+                check(p.ty, p.span);
+            }
+        }
+        if f.ret_mode == Mode::Val
+            && let Some(at) = f.ret_span
+        {
+            check(f.ret, at);
+        }
+    }
+    out
+}
+
 fn check_representation(sigs: &Sigs, adt: &AdtSig) -> Option<(FileId, Diagnostic)> {
+    for (i, field) in adt.fields.iter().enumerate() {
+        let k = sigs.interner.global_kind(field.ty);
+        if unsized_kind(sigs, k)
+            && !(matches!(k, Kind::Str | Kind::Slice(_))
+                && matches!(adt.fixed_repr, Some((_, _, true)))
+                && i + 1 == adt.fields.len())
+        {
+            return Some((adt.file, Diagnostic::new(
+                codes::UNSIZED_VALUE,
+                format!("the field `{}` is unsized", field.name),
+                field.span,
+                "this field cannot be stored by value",
+            ).help("only the last field of a `#[repr(transparent)]` struct can be `str` or a slice")));
+        }
+    }
     let (file, at, transparent) = adt.fixed_repr?;
     let (message, reason, help) = if adt.foreign && adt.kind == AdtKind::Struct {
         (
@@ -3049,6 +3117,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         .chain(impls.map(|i| (i.file, &i.generics)))
         .chain(sigs.pending_functions().map(|f| (f.file, &f.generics)));
     let mut out = copy_parameters(reader, lists);
+    out.extend(unsized_signatures(reader, sigs));
     for adt in adts {
         let _row = sigs.report_reads.note(Row::Adt(adt.item));
         out.extend(check_representation(sigs, adt));

@@ -339,3 +339,19 @@ fn a_generic_offset_is_neither_constant_nor_exempt_from_the_size_limit() {
         );
     }
 }
+
+#[test]
+fn transparent_text_and_slice_tails_can_be_borrowed() {
+    runs(
+        "#[repr(transparent)] struct Path { text: str }
+         #[repr(transparent)] struct Data<T> { items: [T] }
+         fn text(p: &Path) -> &str { &p.text }
+         fn bytes(data: &mut Data<u8>) -> &mut [u8] { &mut data.items }
+         fn main() -> u32 { 42 }",
+    );
+    refused(
+        include_str!("../../../../litmus/coerce/text-by-value.reject.prvb"),
+        "P0263",
+        "`Path` is unsized",
+    );
+}

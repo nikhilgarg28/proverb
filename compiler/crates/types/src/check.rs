@@ -6579,6 +6579,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             (ty, mode, diverges)
         };
+        // A name bound to a text literal or a slice already names a
+        // place. A transparent wrapper needs an explicit borrow.
+        if mode == Mode::Val
+            && let k @ Kind::Adt(..) = self.kind(ty)
+            && crate::unsized_kind(self.cx.sigs, k)
+        {
+            let name = self.show(ty);
+            self.report(crate::unsized_value(
+                &name,
+                annot.or(pat).unwrap_or(s).span(),
+            ));
+        }
         // `let p = e else { b };` (`ops.match.let-else`): `b` must not finish
         let otherwise = s
             .children()

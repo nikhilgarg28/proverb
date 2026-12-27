@@ -95,6 +95,8 @@ pub const LITERAL_FIELD: Code = Code(260);
 /// RFC 0052 `const.item`, `static.class`: a constant or a static of a type
 /// that is not `Literal`
 pub const NOT_LITERAL: Code = Code(262);
+/// `types.static`, `layout.repr.transparent`: an unsized type used by value.
+pub const UNSIZED_VALUE: Code = Code(263);
 /// `const.expr`: an initializer that is not a constant expression
 pub const NOT_CONSTANT: Code = Code(330);
 /// RFC 0080 `types.class.phantom`: `Phantom` derived for a type with a

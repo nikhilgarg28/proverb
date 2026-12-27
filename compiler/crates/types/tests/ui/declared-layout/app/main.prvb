@@ -14,3 +14,8 @@ struct Row { count: u32 }
 
 fn first() -> usize { offset_of!(Even, h) }
 fn second() -> usize { offset_of!(Row, count) }
+
+#[repr(transparent)]
+struct Path { text: str }
+
+fn take(path: Path) {}

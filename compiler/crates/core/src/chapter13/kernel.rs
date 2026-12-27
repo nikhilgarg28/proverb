@@ -8461,6 +8461,24 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// The unsized places of `Decls.unsized`. Avoid instantiating the
+    /// record's fields unless its tail could be a type parameter.
+    pub fn unsized_place(&self, st: &mut Store, t: &Ty) -> bool {
+        let Ty::Named { name, .. } = t else {
+            return t.unsized_();
+        };
+        let Some((_, last)) = declared(&self.program.structs, name).and_then(|d| d.fields.last())
+        else {
+            return false;
+        };
+        if matches!(last, Ty::Param { .. } | Ty::Assoc { .. }) {
+            return self
+                .fields_of_named(st, t)
+                .is_some_and(|fs| fs.last().is_some_and(|(_, t)| t.unsized_()));
+        }
+        last.unsized_()
+    }
+
     /// The fields of a struct type, or the components of a tuple by position.
     pub fn fields_of(&self, st: &mut Store, t: &Ty) -> Option<Vec<(String, Ty)>> {
         match t {

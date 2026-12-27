@@ -2989,3 +2989,40 @@ fn alignment_follows_only_parts_stored_by_value() {
         }
     }
 }
+
+#[test]
+fn unsized_wrappers_are_places() {
+    let declarations = "
+        #[repr(transparent)] struct Path { text: str }
+        #[repr(transparent)] struct Buffer<T> { data: [T] }
+    ";
+    for (source, accepted) in [
+        ("fn text(p: &Path) -> &str { &p.text }", true),
+        (
+            "fn bytes(b: &mut Buffer<u8>) -> &mut [u8] { &mut b.data }",
+            true,
+        ),
+        ("fn take(p: Path) {}", false),
+        ("fn give(p: &Buffer<u8>) -> Buffer<u8> { p }", false),
+        ("fn local(p: &Path) { let x = p; }", false),
+        ("struct Entry { bytes: [u8] }", false),
+        ("struct Entry { path: Path }", false),
+        (
+            "#[repr(transparent)] struct Bad { text: str, marker: () }",
+            false,
+        ),
+    ] {
+        let source = format!("{declarations}\n{source}");
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(
+            checked.errors(),
+            usize::from(!accepted),
+            "{source}\n{shown}"
+        );
+        if !accepted {
+            assert!(shown.contains("P0263"), "{source}\n{shown}");
+        }
+    }
+}

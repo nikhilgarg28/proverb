@@ -37,3 +37,19 @@ error[P0329]: `count` has no known offset
    |                        ^^^^^^^^^^^^^^^^^^^^^^ the struct does not have a fixed layout
 help: choose a visible field with bytes in a struct with a fixed layout
 
+warning[W0002]: the parameter `path` is never used
+  --> app/main.prvb:21:9
+   |
+21 | fn take(path: Path) {}
+   |         ^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+21 | fn take(_path: Path) {}
+
+error[P0263]: `Path` is unsized
+  --> app/main.prvb:21:15
+   |
+21 | fn take(path: Path) {}
+   |               ^^^^ the size of this value is known only through a borrow
+help: use `&Path` or `&mut Path` to borrow it
+

@@ -746,21 +746,21 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.copy" "the place is not whole")
     need (O.copy T) (err "core.check.copy" "the type is not Copy")
-    need (!T.unsized) (err "core.ctx.unsized" "an unsized place is not copied")
+    need (!D.unsized T) (err "core.ctx.unsized" "an unsized place is not copied")
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
     pure (T, t, S)
   | .move p => do
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.move" "the place is not whole")
     need (!O.copy T) (err "core.check.move" "the type is Copy")
-    need (!T.unsized) (err "core.ctx.unsized" "an unsized place is not moved")
+    need (!D.unsized T) (err "core.ctx.unsized" "an unsized place is not moved")
     need (!T.isLogical) (err "core.check.put" "a place of permission type is not moved")
     need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not the function's to move")
     let S' ← writes K D O S rp .moved
     pure (T, t, S')
   | .const c => do
     let T ← constTy c
-    need (!T.unsized) (err "core.ctx.unsized" "an unsized constant is not an operand")
+    need (!D.unsized T) (err "core.ctx.unsized" "an unsized constant is not an operand")
     pure (T, K.const c, S)
   | .param n => do
     let T : CTy Tm LT := .int D.usize false true
@@ -1377,7 +1377,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let (U, t, S1) ← operand K D O S o
     let (rp, T, c) ← place K D O S1 p
     let .whole t0 := c | throw (err "core.check.replace" "the place is not whole")
-    need (!T.unsized) (err "core.check.replace" "the place is unsized")
+    need (!D.unsized T) (err "core.check.replace" "the place is unsized")
     need (!T.isLogical) (err "core.check.replace" "the place holds a permission or logical value")
     need (canWrite K S1 rp) (err "core.check.hold" "the place replaced is held, or is not exclusive")
     need (O.convTy S1.logic [] U T) (err "core.check.replace" "the value has another type")
@@ -1650,7 +1650,7 @@ def inChild (i : Nat) (m : M Tm LT Unit) : M Tm LT Unit := tryCatch m fun e => t
 def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm LT → M Tm LT Unit
   | .var x T s => do
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
-    need (!T.unsized) (err "core.ctx.unsized" "a local of an unsized type")
+    need (!D.unsized T) (err "core.ctx.unsized" "a local of an unsized type")
     inRest <| checkStmt sig J (S.addLocal x { ty := T, content := .moved }) s
   | .assign p r s => do
     let (rp, T, c) ← place K D O S p
@@ -2107,12 +2107,14 @@ it as `checkFn` does, resolving each where it stands, and list what each
 id resolved to. Elaboration writes these in, and the program it then
 gives is checked with none left. -/
 def fillFn (sig : FnSig Tm LT) (body : Stmt Tm LT) : Chk (List (Nat × Tm)) := do
+  need (D.sizedSignature sig) (err "core.ctx.unsized" "an unsized argument or result by value")
   let ((), g) ← (checkStmt K D O sig [] (entryState K sig) body).run { filling := true }
     |>.mapError CoreError.here
   pure g.fills
 
 /-- `FnChecks`. -/
 def checkFn (sig : FnSig Tm LT) (body : Stmt Tm LT) : Chk Unit := do
+  need (D.sizedSignature sig) (err "core.ctx.unsized" "an unsized argument or result by value")
   if sig.erased then
     erasedSig O sig
     erasedBody D O body
