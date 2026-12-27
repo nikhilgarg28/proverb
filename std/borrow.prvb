@@ -7,6 +7,7 @@ use std::logical::{
     subst,
     List,
     length,
+    splice_list,
     snapshots,
     project,
     sym,
@@ -409,6 +410,17 @@ pub fn borrowed<k: Lifetime, T: ToOwned>(x: Ref<k, T>) -> (r: Cow<Ref<k, T>, T::
     Cow::Borrowed(x)
 }
 
+logic fn restore_view<X: Logical + Copy, M: Logical + Copy>(
+    old: List<X>,
+    xs: List<X>,
+    n: Nat,
+    f: X -> M,
+    size: @(length(old) === n),
+    full: @(length(xs) === length(old)),
+) -> @(project(xs, f) === project(splice_list(old, 0, n, xs), f)) {
+    congr(sym(splice_whole(old, xs, n, size, full)), |l: List<X>| project(l, f))
+}
+
 // The release proof receives the future snapshot of this exact range.
 // Its length is fixed, so overwriting the entire array restores the view.
 impl<T: ?Discard + Model, const N: usize> BorrowMut<[T]> for [T; N] {
@@ -424,9 +436,13 @@ impl<T: ?Discard + Model, const N: usize> BorrowMut<[T]> for [T; N] {
         self[..]
             # (
                 _,
-                |x: Snap<[T]>| congr(
-                    sym(splice_whole(xs, snapshots<T>(x), model!(n), size, _)),
-                    |l: List<Snap<T>>| project(l, |v: Snap<T>| T::model(v)),
+                |x: Snap<[T]>| restore_view(
+                    xs,
+                    snapshots<T>(x),
+                    model!(n),
+                    |v: Snap<T>| T::model(v),
+                    size,
+                    _,
                 ),
             )
     }
