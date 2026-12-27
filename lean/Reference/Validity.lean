@@ -8,6 +8,7 @@ import Reference.Validity.Obligation
 import Reference.Validity.Orphan
 import Reference.Validity.Resolution
 import Reference.Validity.Runtime
+import Reference.Validity.Shift
 import Reference.Validity.Stage
 import Reference.Validity.Testing
 import Reference.Validity.Traversal

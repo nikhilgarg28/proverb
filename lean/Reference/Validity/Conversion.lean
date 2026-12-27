@@ -24,7 +24,7 @@ def Narrow (s : Bool) (w : Nat) (t : Bool) (d : Nat) : Prop :=
   | true, false => True
 
 -- spec: ops.by.prop ops.as.value
-private theorem powMono {a b : Nat} (h : a ≤ b) : (2 : Int) ^ a ≤ 2 ^ b := by
+theorem powMono {a b : Nat} (h : a ≤ b) : (2 : Int) ^ a ≤ 2 ^ b := by
   rcases Nat.eq_or_lt_of_le h with rfl | h
   · exact Int.le_refl _
   · exact Int.le_of_lt (Int.pow_lt_pow_of_lt (by decide) h)

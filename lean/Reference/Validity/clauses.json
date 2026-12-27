@@ -177,10 +177,12 @@
           "Runtime.execution_iff",
           "Runtime.comparison",
           "Runtime.boolean_result",
-          "Runtime.division"
+          "Runtime.division",
+          "Shift.left_step",
+          "Shift.right_step"
         ],
         "quote": "A primitive | Compute: a proved one the mathematical result, a wrapping one the result modulo `2^W`, an overflowing one that and whether it differs",
-        "scope": "For five integer operations and all three modes the interpreter returns exactly the specified result cells, in order, and preserves the entire heap. Proved mode needs fit. Also cover integer and character comparisons, Boolean operations and comparisons and division and remainder of in-range signed and unsigned operands given the source proof-slot condition."
+        "scope": "For five integer operations and all three modes the interpreter returns exactly the specified result cells, in order, and preserves the entire heap. Proved mode needs fit. Also cover integer and character comparisons, Boolean operations and comparisons and division and remainder of in-range signed and unsigned operands given the source proof-slot condition. For positive widths through 256 both shifts agree with unbounded counts, with proved left shift conditional on fit."
       }
     ]
   },
@@ -418,6 +420,14 @@
         ],
         "quote": "`x as T`, where `T` does not hold every value of the source type",
         "scope": "For positive integer widths some source value fails to fit exactly in the four narrowing cases. The actual frontend classifier tests that possibility across supported targets, excluding the two word-sized identity casts. Inclusion suffices for execution without an additional fact."
+      },
+      {
+        "proofs": [
+          "Shift.left_iff",
+          "Shift.left_proved"
+        ],
+        "quote": "`a << n` on integers",
+        "scope": "The signed and unsigned shift formulas are equivalent to exact fit. Each suffices for an unchanged heap and exact result through width 256."
       }
     ]
   },
@@ -520,6 +530,14 @@
         ],
         "quote": "| `a % b` | `b != 0` | `b != 0 && !(a == -pow2(W - 1) && b == -1)` |",
         "scope": "For in-range operands the exact table condition amounts to a nonzero divisor and a fitting quotient. Both interpreter results follow. This excludes MIN and −1 together even though their remainder alone fits."
+      },
+      {
+        "proofs": [
+          "Shift.left_iff",
+          "Shift.left_proved"
+        ],
+        "quote": "| `a << n` | `a * pow2(n) < pow2(W)` | `-pow2(W - 1) <= a * pow2(n) && a * pow2(n) < pow2(W - 1)` |",
+        "scope": "The signed and unsigned shift formulas are equivalent to exact fit. Each suffices for an unchanged heap and exact result through width 256."
       }
     ]
   },
@@ -534,6 +552,37 @@
         "quote": "The compiler may omit an overflow check that `linear` proves cannot fail.",
         "revisedBy": "ops.no-test",
         "scope": "Legacy checked mode only. Addition agrees across checked and proved modes given a fit fact. Wrapping conversion also preserves a fitting value."
+      }
+    ]
+  },
+  "ops.int.bits": {
+    "open": "Prove count admission, compound updates, operand evaluation, bitwise operations and the source translation. Reconcile the checked-abort wording with the later proof slot and Core mode rules.",
+    "parts": [
+      {
+        "proofs": [
+          "Shift.left_limit",
+          "Shift.left_prim",
+          "Shift.left_step"
+        ],
+        "quote": "`x << n` is `x * 2^n`",
+        "scope": "For every natural count and positive width through 256, the interpreter computes the exact multiplication in proved mode given fit. Its internal cap leaves all three modes unchanged."
+      },
+      {
+        "proofs": [
+          "Shift.right_fits",
+          "Shift.right_step"
+        ],
+        "quote": "`x >> n` is `floor(x / 2^n)`, which always fits",
+        "scope": "For each in-range signed or unsigned input, floor division by the positive power always fits. The actual interpreter uses this result through width 256 for every count, even above the cap."
+      },
+      {
+        "proofs": [
+          "Shift.bounds",
+          "Shift.right_far",
+          "Shift.left_far"
+        ],
+        "quote": "A count of `W` or more is not an error: it shifts every bit out, so `x >> n` is `0` or `-1`, and `x << n` is `0` for `x == 0` and does not fit otherwise.",
+        "scope": "For every positive width the right result is selected by the sign. The left result fits exactly for zero and its low bits are always zero."
       }
     ]
   },
@@ -607,6 +656,30 @@
         ],
         "quote": "Bare unary `-` rejects a runtime unsigned integer operand, including `usize` and the literal `0u32`, regardless of available proofs.",
         "scope": "Resolved unsigned literals never satisfy the negative literal test. The separate range diagnostic is suppressed for that case."
+      }
+    ]
+  },
+  "ops.int.shift-methods": {
+    "open": "Connect the primitive result to the method declarations and bodies. Prove checked methods return the appropriate Option and the three right-shift methods satisfy their contracts. Check the count and return types.",
+    "parts": [
+      {
+        "proofs": [
+          "Shift.left_far",
+          "Shift.left_limit",
+          "Shift.left_prim",
+          "Shift.left_step"
+        ],
+        "quote": "`wrapping_shl(n)` returns `D_W(U_W(x * 2^n))`, which is `0` once `n >= W`.",
+        "scope": "The interpreter returns the unique in-range representative of the low bits. At or past a positive width the only representative is zero. The step proof covers widths through 256."
+      },
+      {
+        "proofs": [
+          "Shift.left_limit",
+          "Shift.left_prim",
+          "Shift.left_step"
+        ],
+        "quote": "`overflowing_shl(n)` pairs that wrapping result with whether `x * 2^n` does not fit.",
+        "scope": "The interpreter returns the wrapped value and a flag for difference from the exact result in that order, for every natural count and positive width through 256."
       }
     ]
   },
