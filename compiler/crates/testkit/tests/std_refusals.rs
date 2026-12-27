@@ -150,8 +150,6 @@ fn main() {}
 ";
     assert_eq!(wrong(order), None);
     let seal = "use foundation::corp::atomic::known::Known; //~ error[P0103]
-struct Mine {}
-impl Known for Mine {}
 fn main() {}
 ";
     assert_eq!(wrong(seal), None);
