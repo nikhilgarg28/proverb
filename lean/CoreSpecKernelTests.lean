@@ -449,9 +449,15 @@ def main : IO UInt32 := do
     for width in [32, 64] do
       let test := sliceLengthAt width
       let program := traitProgram { P with pointerWidth? := some target } test
-      let ok := match program.check with
+      -- Admission rejects a malformed usize before body checking. Exercise
+      -- the assignment rule independently, even when admission fails.
+      let admission := match program.check with
+        | .ok _ => target == width
+        | .error e => target != width && e.rule == "core.syntax.types"
+      let body := match checkFn program.withSnapshots test.sig test.body with
         | .ok _ => target == width
         | .error e => target != width && e.rule == "core.check.assign"
+      let ok := admission && body
       unless ok do bad := bad + 1
       IO.println s!"{if ok then "ok  " else "FAIL"} {test.name} on a {target}-bit target"
   let split : Sig := { params := [("a", .mut, .array u32 (.lit 4))]
