@@ -4357,7 +4357,25 @@ def layoutCases : List TraitCase :=
   let alignFits := natLe align (.app (c "Nat.succ") max)
   -- one byte more than the largest value
   let over := apps (c "Layout.make") [max, .nat 0, .nat (2 ^ 63)]
-  [case "the alignment is a power of two" (eqN align (.app (c "pow2") (apps (c "Layout.log") [max, A]))) (refl (c "Nat") align) "ok",
+  let valid (l : KTm) := apps (c "Layout.in_range") [max, l]
+  let good := refl (c "Bool") (c "Bool.true")
+  let empty := apps (c "Layout.zero") [max]
+  let array := apps (c "Layout.array") [max, over, .nat 0]
+  let placed := apps (c "Layout.placed") [.nat 1, .nat 0, c "Bool.false"]
+  let record := apps (c "Layout.whole") [max, apps (c "Layout.field") [max, placed, over]]
+  let tagged := apps (c "Layout.tagged") [max, apps (c "Layout.variant") [max, placed, over]]
+  let low (n : Nat) := apps (c "PSigma.fst" [1, 0]) [c "Nat", c (fitsName 8 false), .app (c "Bytes.octet") (.nat n)]
+  [case "low byte, the upper limit" (eqN (low 255) (.nat 255)) (refl (c "Nat") (.nat 255)) "ok",
+   case "low byte, the next digit" (eqN (low 257) (.nat 1)) (refl (c "Nat") (.nat 1)) "ok",
+   case "low byte, the whole number" (eqN (low 257) (.nat 257)) (refl (c "Nat") (.nat 257)) "core.check.join",
+   case "layout fits, the empty type" (valid empty) good "ok",
+   case "layout fits, the largest value" (valid (apps (c "Layout.make") [max, .nat 0, max])) good "ok",
+   case "layout fits, a parameter needs a premise" (valid A) good "core.check.join",
+   case "layout fits, overflow differs from empty" (valid over) good "core.check.join",
+   case "layout fits, an empty array still has an element type" (valid array) good "core.check.join",
+   case "layout fits, an oversized field inside a small record" (valid record) good "core.check.join",
+   case "layout fits, an oversized payload of a variant" (valid tagged) good "core.check.join",
+   case "the alignment is a power of two" (eqN align (.app (c "pow2") (apps (c "Layout.log") [max, A]))) (refl (c "Nat") align) "ok",
    case "the size fits the target" sizeFits (apps (c "And.left") [sizeFits, alignFits, fits]) "ok",
    case "the alignment fits the target" alignFits (apps (c "And.right") [sizeFits, alignFits, fits]) "ok",
    case "a type parameter's size is not known" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",

@@ -263,9 +263,15 @@ impl Rule<'_> {
     /// Keep the build decision separate from that reduction.
     fn oversized(self) -> Layout {
         if let Some(exceeded) = self.1 {
+            // Offsets keep this information out of band so they can
+            // still fold the empty extent and diagnose a runtime use.
             exceeded.set(true);
+            Layout::ZERO
+        } else {
+            // This value has extent zero, but is not a valid zero-sized
+            // type. Keep that fact even inside an array of length zero.
+            Layout::Open(self.call("Layout.overflow", []))
         }
-        Layout::ZERO
     }
 
     fn call(self, name: &str, args: impl IntoIterator<Item = Tm>) -> Tm {

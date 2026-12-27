@@ -647,3 +647,16 @@ Planned at the owner's request, after RFC 0111 was accepted.
   slice field to be rejected after da140598 restored that case. Split
   it into an accepted ordinary record and a rejected C record. The
   wrapper test and both byte-derive unit tests passed locally.
+
+### Milestone 2, bounds in the proof kernel
+
+- Layouts carry the result of the size check separately from their
+  extent. Overflow still has size zero in proofs. A field, array
+  element or variant that exceeds the limit makes the whole layout
+  fail the check, including an element under a repeat count of zero.
+  The compiler's fast layout reduction preserves the distinction.
+- Added a checked low byte operation using the bound on a remainder.
+  The 17 focused Lean layout cases passed, including the ten new cases
+  for bounds and low bytes. The compiler driver accepted the largest
+  legal size and the empty layout, proved negations for oversized
+  layouts and rejected a proof of the opposite.
