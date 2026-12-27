@@ -228,7 +228,13 @@ receiver and its trait arguments. A derivation from the resolved receiver
 and arguments enumerates the actual const slots in order and preserves
 repeated occurrences. A fixed array length always fails this
 check. Two fresh lengths produce the same array coherence pattern. The
-formation of all source const slots and Core agreement remain open.
+[source argument proof](CountSource.lean) follows a bare parameter to
+its resolver token and scope index. The [unsigned evaluator](CountEval.lean)
+agrees in both directions with finite arithmetic derivations, including its
+diagnostic codes. A closed expression at a written array root that evaluates
+to a number reaches the implementation's diagnostic location. The remaining
+formation cases include nominal const arguments, type aliases and associated
+constants. Core agreement and member selection remain open.
 The earlier [array chapter](../../../spec/array.md#const-lengths-in-implementation-heads)
 distinguishes fixed array types and discusses overlap with a fixed length.
 For source declarations, [RFC 0138](../../../spec/138-proposed-constants.md#const-parameters)

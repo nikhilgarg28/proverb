@@ -114,6 +114,30 @@
       }
     ]
   },
+  "const.eval": {
+    "open": "The accepted revision in chapter 138 also requires operation and operand details on errors, conditional and parametric proofs, target semantics for all constant types, and value-size limits. Cover these, all remaining syntax and agreement with runtime for the entire language.",
+    "parts": [
+      {
+        "quote": "The initializer is evaluated when the program is compiled, with the meaning it would have at run time.",
+        "scope": "For source usize constants, finite evaluation follows resolved named initializers across files and has the exact mathematical result of ten checked binary operations on bounded natural numbers. Values and source diagnostic codes agree with the executable evaluator. In an array impl head a computed numeral is then rejected regardless of its value.",
+        "proofs": [
+          "CountSource.numeral",
+          "CountSource.binary",
+          "CountSource.named_value",
+          "CountEval.operation",
+          "CountEval.bounded",
+          "CountEval.in_range",
+          "CountEval.runs",
+          "CountEval.derives",
+          "CountEval.checked",
+          "CountEval.diagnostic",
+          "CountSource.evaluated",
+          "CountSource.array_literal",
+          "CountSource.rejected"
+        ]
+      }
+    ]
+  },
   "core.any.held": {
     "open": "Prove the home and transfer restrictions, the classification of the body, Discard and linearity, snapshot interpretation and all logical-context effects.",
     "parts": [
@@ -1586,11 +1610,11 @@
     ]
   },
   "gen.impl.const": {
-    "open": "Prove formation of every resolved slot from the written source, including correct const-parameter ownership, aliases and constant expressions. Establish independent Core admission and value-independent member selection. An ordinary function taking a concrete array or nominal type is outside the head restriction.",
+    "open": "Ground nominal slots and type aliases in their written forms, the construction of the enclosing generic scope, and parameterized associated constants. Connect independent Core admission and member selection. Ordinary functions with a fixed parameter type are outside the head restriction.",
     "parts": [
       {
         "quote": "In the head of an `impl`, every const argument is a const parameter of the `impl`, and each is written there once.",
-        "scope": "A derivation over the resolved receiver and argument types enumerates every array length and nominal const slot in written order, preserving repetitions through every type constructor. On positions resolved to literals or parameter identities, the production declaration check succeeds exactly for a derivation using fresh parameters throughout. Its final state is the reversed list of identities followed by the initial history. The source stage and its rejection locations are checked. Zero is treated like every other literal.",
+        "scope": "A derivation over the resolved receiver and argument types enumerates every array length and nominal const slot in written order, preserving repetitions through every type constructor. On positions resolved to literals or parameter identities, the production declaration check succeeds exactly for a derivation using fresh parameters throughout. Its final state is the reversed list of identities followed by the initial history. The source stage and its rejection locations are checked. Zero is treated like every other literal. A lone parameter carries the in-scope identity selected by its resolved token. For a source array at a receiver or trait-argument root, a finite derivation of a closed usize length implies that the declaration reports that component. The result holds for every element type and preceding component.",
         "proofs": [
           "ConstHead.layer",
           "ConstHead.sound",
@@ -1607,7 +1631,17 @@
           "ConstHead.array",
           "ConstHead.reported",
           "ConstHead.fixed_length",
-          "ConstHead.fresh_lengths"
+          "ConstHead.fresh_lengths",
+          "CountSource.parameter",
+          "CountSource.number",
+          "CountSource.formed",
+          "CountSource.array_type",
+          "CountSource.literal_fails",
+          "CountSource.literal_report",
+          "CountSource.evaluated",
+          "CountSource.array_literal",
+          "CountSource.rejected",
+          "CountSource.array_parameter"
         ]
       },
       {
@@ -2160,18 +2194,20 @@
         "proofs": [
           "Shift.left_limit",
           "Shift.left_prim",
-          "Shift.left_step"
+          "Shift.left_step",
+          "CountEval.operation"
         ],
         "quote": "`x << n` is `x * 2^n`",
-        "scope": "For every natural count and positive width through 256, the interpreter computes the exact multiplication in proved mode given fit. Its internal cap leaves all three modes unchanged."
+        "scope": "For every natural count and positive width through 256, the interpreter computes the exact multiplication in proved mode given fit. Its internal cap leaves all three modes unchanged. For source usize constants, the same mathematical result determines the checked operator at every width on in-range operands."
       },
       {
         "proofs": [
           "Shift.right_fits",
-          "Shift.right_step"
+          "Shift.right_step",
+          "CountEval.operation"
         ],
         "quote": "`x >> n` is `floor(x / 2^n)`, which always fits",
-        "scope": "For each in-range signed or unsigned input, floor division by the positive power always fits. The actual interpreter uses this result through width 256 for every count, even above the cap."
+        "scope": "For each in-range signed or unsigned input, floor division by the positive power always fits. The actual interpreter uses this result through width 256 for every count, even above the cap. For source usize constants, the same mathematical result determines the checked operator at every width on in-range operands."
       },
       {
         "proofs": [
@@ -2510,6 +2546,50 @@
         ],
         "quote": "`\"hello\"` is a constant place of type `str`.",
         "scope": "The shared Core payload helper types every string constant as str. It is the only case accepted in addition to the declarative constant operands."
+      }
+    ]
+  },
+  "types.arg.const": {
+    "open": "Prove that resolution constructs each enclosing scope correctly, the grammar admits exactly the listed written forms, and all associated and non-usize const arguments have the specified type. Cover cfg in signatures and expression forms beyond the current unsigned evaluator.",
+    "parts": [
+      {
+        "quote": "a const parameter in scope, alone;",
+        "scope": "The source wrapper normalizes exactly along single-child paths. A path resolving to a generic token selects the first matching slot. Successful usize parameter formation returns precisely that identity. A parameter read as an arithmetic operand gives P0294.",
+        "proofs": [
+          "CountSource.wrapper",
+          "CountSource.unwrap",
+          "CountSource.name",
+          "CountSource.selected",
+          "CountSource.parameter",
+          "CountSource.generic_operand"
+        ]
+      },
+      {
+        "quote": "a constant expression that names no generic parameter.",
+        "scope": "On the supported unsigned forms, finite evaluations characterize each value and diagnostic of the production reader. Closed literals and references to declared usize constants use source tokens, the resolver and the initializer in its declaring file. Nested operator evaluation preserves order and range.",
+        "proofs": [
+          "CountSource.number",
+          "CountSource.numeral",
+          "CountSource.binary",
+          "CountSource.named_value",
+          "CountEval.in_range",
+          "CountEval.runs",
+          "CountEval.derives",
+          "CountEval.checked",
+          "CountEval.diagnostic",
+          "CountSource.evaluated"
+        ]
+      },
+      {
+        "quote": "An array length and a count are const arguments of type `usize`, and may be any expression without braces.",
+        "scope": "A successfully read const is a parameter or a numeral. An array uses the count at its actual second child. A closed evaluated length reaches the impl-head rejection at the written receiver or trait-argument position.",
+        "proofs": [
+          "CountSource.formed",
+          "CountSource.array_type",
+          "CountSource.array_literal",
+          "CountSource.rejected",
+          "CountSource.array_parameter"
+        ]
       }
     ]
   },

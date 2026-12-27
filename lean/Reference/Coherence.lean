@@ -294,13 +294,17 @@ def constGroupErrors (seen : List Nat) : List (Nat × List Ty) → List Nat
     if ok then constGroupErrors next rest else pos :: constGroupErrors next rest
 
 -- spec: gen.impl.const
-def writtenConstRoots (w : World) (fi n : Nat) : List (Nat × List Ty) :=
+def writtenConstSites (w : World) (fi n : Nat) : List (Nat × List Nat) :=
   let f := w.files[fi]!.src
-  let sc : TyScope := { file := fi, generics := genericsOf w fi n, selfTy := none }
   let heads := (f.nodes n).filter (fun c => isType (f.kind c))
   heads.toList.zipIdx.reverse.map fun (head, i) =>
     let types := if f.has n "For" && i == 0 then (argNodes f (segments f head).2).toList else [head]
-    (head, types.map fun t => readTy w sc t)
+    (head, types)
+
+-- spec: gen.impl.const
+def writtenConstRoots (w : World) (fi n : Nat) : List (Nat × List Ty) :=
+  let sc : TyScope := { file := fi, generics := genericsOf w fi n, selfTy := none }
+  (writtenConstSites w fi n).map fun (head, sites) => (head, sites.map fun t => readTy w sc t)
 
 -- spec: gen.impl.const
 def writtenConstGroups (w : World) (fi n : Nat) : List (Nat × List Ty) :=

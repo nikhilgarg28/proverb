@@ -206,6 +206,36 @@ def checkDeclaredEvidence : IO Unit := do
   assertThat "explicit equality on a scalar" (explicit .bool == some true)
   assertThat "no implicit equality on a function" (explicit (.fnPtr [] .bool false) == some false)
 
+/-- Exercise the source declaration entry point with numerals, names and
+computed lengths. The resolver token is shared across both dimensions. -/
+-- spec: types.arg.const const.eval gen.impl.const
+def checkWrittenCounts : IO Unit := do
+  let array (t n : Tree) := node "ArrayType" [t, tok "Semi" ";", n]
+  let bin (a : Tree) (op : String) (b : Tree) := node "BinExpr" [a, tok "Op" op, b]
+  let u := ty "u16"
+  let param := node "Generics" [node "ConstParam" [tok "Ident" "N", ty "usize"]]
+  let decl := node "ConstItem" [tok "Ident" "LIMIT", ty "usize", tok "Eq" "=", lit "3"]
+  for (t, expected) in [(array u (path "N"), []), (array u (block [stmt (path "N")]), []),
+      (array u (lit "4"), [0]), (array u (bin (path "LIMIT") "+" (lit "1")), [0]),
+      (array (array u (path "N")) (path "N"), [0]), (array (array u (lit "0")) (path "N"), [0])] do
+    let h := node "ImplItem" [param, t, node "ItemList" []]
+    let f := sourceFile [decl,h]
+    let items := f.src.nodes 0
+    let head := items[1]!
+    let paramName := (genericsIn f.src head)[0]!.decl
+    let f := named (named f "LIMIT" (.item (keyOf f items[0]!))) "N" (.loc paramName "generic")
+    let w := build #[f]
+    let arraySite := (f.src.child head "ArrayType").get!
+    assertThat "const head declaration diagnostic"
+      ((constHeadErrors w).toList == expected.map (fun _ => (0, arraySite)))
+  let source := sourceFile [bin (lit "1") "<<" (lit "200"), bin (lit "0") "<<" (lit "200"),
+    bin (lit "1") "/" (lit "0")]
+  let w := build #[source]
+  let ns := source.src.nodes 0
+  assertThat "nonfitting left shift" (countValue w 0 ns[0]! matches .error (some "P0207"))
+  assertThat "zero shifted by a large count" (countValue w 0 ns[1]! matches .ok 0)
+  assertThat "division by zero" (countValue w 0 ns[2]! matches .error (some "P0207"))
+
 def checkStructuralHeads : IO Unit := do
   let trait := node "TraitItem" [tok "Ident" "Model",
     node "ItemList" [node "TypeItem" [tok "Ident" "M"]]]
@@ -287,6 +317,7 @@ def run : IO Unit := do
   checkFinalInResult
   checkDeclaredEvidence
   checkStructuralHeads
+  checkWrittenCounts
   let count := Ty.param 0
   let indexed := Ty.array (.int "u16") count
   let nested := Ty.fnPtr [.entry (.lent indexed false) false] (.array indexed (.number 4)) false

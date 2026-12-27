@@ -20,6 +20,8 @@ import Reference.Validity.CopyDepth
 import Reference.Validity.CopyDiscard
 import Reference.Validity.CopyParameters
 import Reference.Validity.CopyPlain
+import Reference.Validity.CountEval
+import Reference.Validity.CountSource
 import Reference.Validity.FieldArguments
 import Reference.Validity.FieldMove
 import Reference.Validity.Formula

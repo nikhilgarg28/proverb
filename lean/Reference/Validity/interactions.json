@@ -890,5 +890,42 @@
         "scope": "An explicit forbidden position in the receiver or any argument of any registered implementation forces the exact P0236 at that declaration, including when no call selects it. A position can cross contract entries, a trait-value body or a written binder type."
       }
     ]
+  },
+  "Const arguments in implementation heads": {
+    "rules": [
+      "const.eval",
+      "types.arg.const",
+      "gen.impl.const",
+      "ops.int.bits"
+    ],
+    "open": "Extend the written-source formation and declaration proofs to nominal and associated const arguments and connect the language-wide argument forms and target arithmetic to Core.",
+    "evidence": [
+      {
+        "proof": "CountSource.evaluated",
+        "rules": [
+          "const.eval",
+          "types.arg.const",
+          "gen.impl.const"
+        ],
+        "scope": "A numerical slot requires the absence of a selected generic and a finite derivation of exactly that source value."
+      },
+      {
+        "proof": "CountSource.rejected",
+        "rules": [
+          "const.eval",
+          "types.arg.const",
+          "gen.impl.const"
+        ],
+        "scope": "A closed array length with a finite value at a receiver or trait-argument root reaches its position in the actual implementation-head diagnostic table."
+      },
+      {
+        "proof": "CountEval.operation",
+        "rules": [
+          "const.eval",
+          "ops.int.bits"
+        ],
+        "scope": "For in-range usize operands the two checked source shifts agree with multiplication and floor division by powers of two for all widths and counts."
+      }
+    ]
   }
 }
