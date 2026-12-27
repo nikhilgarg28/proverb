@@ -1,0 +1,15 @@
+{
+  "question": "Does the implicit Discard bound on the guard reduce through a field?",
+  "spec": [
+    "gen.whenever.regions"
+  ],
+  "rfc": "0173",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Base {}\ntrait Mark {}\ntrait Extra: Base whenever Self: Mark {}\nstruct Bag<T: ?Discard> { x: T }\nstruct Cup<T: ?Discard> { x: T }\nimpl<T> Mark for Cup<T> {}\nimpl<U: ?Discard> Base for Cup<Bag<U>> {}\nimpl<U> Extra for Cup<Bag<U>> {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The whenever clause awaits parser support."
+  }
+}
