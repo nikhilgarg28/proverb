@@ -326,3 +326,8 @@ Planned at the owner's request, after RFC 0111 was accepted.
   reader counts elements even at stride zero. The reverse round trip
   requires exact element reads and does not apply to ignored padding.
   The external layout oracle test also passed under Cargo.
+- In `Proverb.Machine.ByteAggregates`, composed readers for records,
+  proofs and tagged variants and proved the validity and uniqueness
+  properties. The tests contrast a selected variant with an impossible
+  zero-byte payload and another variant without that obligation. These
+  are model results. The compiler derives and runtime checks are pending.
