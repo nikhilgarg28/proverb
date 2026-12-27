@@ -12,7 +12,7 @@ directly to ask how to state, compose and audit the rules.
 
 ## What was tried
 
-[The review index](Rules.md) links **51 different English rules** to 51
+[The review index](Rules.md) links **54 different English rules** to 55
 specific theorem statements. A row means that the stated claim has been
 proved. Many rules contain several more requirements. For example, the
 assertion trace theorem checks evaluation order and when a message runs.
@@ -25,11 +25,12 @@ It does not check permission handling or the lifetime of borrowed inputs.
 | [Numeric typing and primitives](Numbers.lean) | 11 | Existing source literal admission, Core checker, Core judgment and primitive computations |
 | [Ownership](Ownership.lean) and [composition](Contract.lean) | 15 | A new executable fragment, independent derivations of acceptance and rejection, Core checks and erasure simulation |
 | [Integer type admission](Widths.lean) | 1 | A proposed stronger predicate and an executable counterexample to the current boundary |
+| [Multiple locals and control flow](Branch.lean) | 3 more | Joins, the resulting occupancy and conditional values. A second claim for linearity also covers transfers |
 
 The first 35 exercise existing functions. Some are small boundary claims,
 such as the choice between two method candidates. Others cover arbitrary
-inputs of a recursive type. The last 16 concern new code in this directory.
-The 51 IDs measure breadth. They are neither a count of fully implemented
+inputs of a recursive type. The remaining claims concern new code here.
+The 54 IDs measure breadth. They are neither a count of fully implemented
 rules nor a random sample from which to estimate the rest of the compiler.
 
 ## Proposed inputs and outputs
@@ -83,6 +84,14 @@ Three boundaries deserve particular care.
   before passing an output along. A pair of matching timeouts proves nothing.
 
 ## How much of the proposed contract works?
+
+A stage fixes an input domain, an output type, an error type and a checker.
+Inside the stage, each rule can use the shape of evidence it needs.
+A straight-line block uses a sequence of steps. A branch needs two
+subderivations from the same starting state and a separate join judgment.
+The algorithm computes the resulting state and code. The proof constructs
+the derivation in Lean's logic. A pass such as lexical lookup can use
+induction on the scope stack directly.
 
 `Stage I O E` has independent `valid : I → O → Prop` and
 `rejects : I → E → Prop` relations and a total `check : I → Except E O`.
@@ -139,6 +148,131 @@ not be assigned a second time. Core needs only empty or full. The erased
 runtime needs just the payload. The simulation explains why each loss of
 information is legitimate.
 
+### Multiple locals and nested joins
+
+[Branch.lean](Branch.lean) replaces the one slot with a state indexed by
+`Fin n`. A transfer checks the source, destination and class together. A
+move invalidates the source and a copy leaves it live. Each conditional
+checks both arms from the same state. The result summarizes what every
+continuation may assume, independently of the runtime choice.
+
+| Incoming states of one local | State after the join | Work on the incoming edges |
+|---|---|---|
+| Both fresh | Fresh | None |
+| Both live | Live | Keep the value chosen by the guard |
+| Neither live, at least one spent | Spent | None |
+| Only one live, plain or Copy | Spent | Forget the live value |
+| Only one live, managed | Spent | Drop on the live edge only |
+| Only one live, linear | Rejection | Identify a local whose obligation differs |
+
+An initially unassigned immutable local is a useful test. If just one
+branch assigns it, a later read fails because one path has no value. A
+second assignment also fails because the first path already assigned it.
+A single available/unavailable bit loses this distinction.
+
+Consider three managed slots in declaration order. Initialize slot 2 to 55.
+On the outer true arm initialize slot 0 to 11, then either move it into
+slot 1 or just read it. On the outer false arm read slot 2. At the inner
+join either slot 1 or slot 0 drops 11. On the outer false path neither
+does. Slot 2 always drops 55 at exit. [BranchTests.lean](BranchTests.lean)
+checks all three traces, plus a case where two simultaneous drops must
+run newest first. There are no runtime availability flags.
+
+[BranchSemantics.lean](BranchSemantics.lean) proves the independent
+instruction checker accepts the generated code. It can track just
+occupancy. The source denotation describes effects without invoking the
+checker. `throughErasure` relates it to an interpreter over raw memory for
+all guard choices and all initial memory contents. `branchValue` relates the
+payload of each live merged slot to the conditional of the source values.
+The instruction language here is a small model. A refinement into the
+full Chapter 13 join, jump, logical arguments and proof terms remains open.
+
+[Conservation.lean](Conservation.lean) gives a second, global proof for
+`types.class.discard`. Fix an arbitrary payload. For any subprogram, its
+initial live count plus introductions along the selected route equals its
+final live count plus transfers to the sink. An internal transfer between
+slots changes neither total. Exit disallows outstanding linear values, so
+`linearCount` equates introductions in the source and transfers in the
+erased trace. Repeated equal payloads are counted with multiplicity. This
+is a counting theorem. Distinguishing identities with equal payloads
+would require an additional identity in the model.
+
+[Correspondence.lean](Correspondence.lean) states the whole source
+property without mentioning the checker or even the target language.
+`Legal k p` means there is a derivation of the source meaning from fresh
+slots and no outstanding linear obligation at exit. The end-to-end results
+for this input domain are
+
+```lean
+(∃ c, (compile k).check p = .ok c)    ↔ Legal k p
+(∃ e, (compile k).check p = .error e) ↔ ¬ Legal k p
+```
+
+In particular the meaning of the program can be reviewed independently
+of the algorithm chosen to decide it. Both use the same formal rules for
+a step and a join. Checking those rules against the English is a human
+review obligation.
+
+### What scaled
+
+| Experiment | Lean lines | What was proved |
+|---|---:|---|
+| Single local and reusable stage contract | 508 | Class assignment, acceptance, rejection, instruction checks and erasure |
+| Additional multiple-local model | 242 | Transfer, arbitrary nested joins, success and rejection in both directions, scope exit |
+| Additional instruction and runtime semantics | 249 | Instruction legality, branch value and event preservation |
+| Additional global invariant | 117 | Linear payload conservation across moves and joins |
+| Source legality and correspondence | 36 | Acceptance and rejection against the source meaning alone |
+
+The extension adds 644 lines of model and proof plus 99 lines of tests
+and measurement. It reuses `Kind`, `Stage` and `thenDo`. The input already
+has field classes and correct local indices. There is no new proof of
+class inference or name resolution in these counts. The number of locals
+and the nesting depth are parameters to one proof, so adding a local
+requires no new theorem. The hard new parts were relating the two incoming
+states, expressing cleanup on just one edge and showing that changing the
+slot of an obligation preserves its count.
+
+[Scale.lean](Scale.lean) varies locals and consecutive two-way branches
+with a shared continuation. With 128 of each there are 2^128 possible
+routes. The proof quantifies over them. The timing harness runs two
+concrete routes and checks their entire cleanup traces. On this shared
+machine the first instruction checker took 7.14 seconds on that input.
+It repeatedly evaluated previous occupancy masks. Materializing the mask
+at each join took 0.45–0.60 seconds over three subsequent runs, with
+0.18–0.22 seconds for the source checker. `saved_eq` proves that looking
+up the saved mask gives the same function. These interpreted Lean timings
+are sensitive to machine load. The merge
+still scans every local. It need not enumerate paths.
+
+### What would make a stage authoritative?
+
+Separate the following questions in any progress report.
+
+1. **Rule coverage.** Which clauses of each English rule have an
+   independently reviewable formal statement? One rule may have several
+   statements across stages. Conversely a single invariant may depend on
+   several rules. The index records selected claims, not whole rules.
+2. **Derivation coverage.** Does every constructor of the formal relation
+   have a justification? Can a derivation drop a subtree or finish with
+   an unresolved obligation? For example, all individual moves in a
+   program that leaks a linear value can be legal. The final-state rule
+   and conservation theorem are separate obligations.
+3. **Implementation coverage.** On a declared input domain, prove that
+   every result or rejection is justified and every required case is
+   handled. Show that each stage produces inputs the next one supports.
+   Prove any adapter preserves the relevant meaning. A proof checker
+   and a proof searcher have different completeness obligations.
+4. **Independent checks.** Run decided litmus cases against the formal
+   semantics and compare the executable implementations. This can catch
+   a poor translation of English. Agreement on examples leaves untested
+   inputs open. The Lean proofs here say nothing directly about Rust.
+
+A complete formal semantics could itself define the language if adopted
+as normative. A proof that an algorithm realizes it is an additional
+result. Counting a link for every English rule establishes neither. The
+English spec remains normative. This experiment is outside the production
+coverage inventory and uses the existing reference functions where stated.
+
 ## A successful proof exposed an incomplete specification in Lean
 
 `constant` proves both directions between the actual `constTy` function and
@@ -153,14 +287,14 @@ but carrying width 32. Lean also accepts width 7. Rust rejects width 7 later
 during IR validation. Both reject 256 as a `u8` during Core checking.
 
 `targetWidth` proves an alternative against a separate width relation and
-`ConstOk`. The new check rejects both malformed types. The production checkers
-are unchanged. See the [issue](../../issues/core-integer-annotation-admission.md).
+`ConstOk`. The new check rejects both malformed types. The fix is tracked separately in the
+[Core admission issue](https://github.com/nikhilgarg28/proverb/blob/ed31ca2a4e34e986b31fed2a53452afcee72774f/issues/core-integer-annotation-admission.md).
 This concerns direct Core admission. It establishes no failure of source
 elaboration.
 
 ## Cost and recommendation
 
-The existing-function experiments took 440 Lean lines. The new ownership
+In the initial experiment the existing-function proofs took 440 Lean lines. The new ownership
 model and stage contract took 508, of which the executable lowering
 (`lower`, `finish`, `check`) occupies about 22. Interfaces, executable tests
 and the width experiment add 330. These are physical lines including comments.
@@ -172,10 +306,10 @@ Start production work with a narrow typed boundary and an independently
 reviewable relation. For each observable decision link the exact claim,
 make the success and error domains explicit, prove both directions where
 appropriate, and test that changing the implementation invalidates the proof.
-Keep Rust differential tests. Next try two interacting locals and a branch
-join with different initialization states. That tests whether the state
-relation and the proof of cleanup remain local. Delay a universal proof
-requirement until that experiment has run.
+Keep Rust differential tests. The next risk is refining the branch model into real
+Core instructions with logical parameters and places. Test that boundary
+before requiring proofs everywhere. Borrowed places, partial moves, loops,
+early exits and divergence remain outside this experiment.
 
 ## Reproduce
 
@@ -184,17 +318,17 @@ available, run
 
 ```sh
 python3 check.py
-python3 check.py --mutations --rust /path/to/proverb
+python3 check.py --scale --mutations --rust /path/to/proverb
 ```
 
-The second command adds six deliberate changes in temporary copies and five
+The second command adds a scaling run, ten deliberate changes in temporary copies and five
 direct Core comparisons. The Rust probes report current behavior, so repairing
 the two defects will change the report. The Lean controls enforce the expected
 answers of the new check. No test requires retaining the defects.
 
-The runner builds Lean dependencies, checks all eight local modules with
-warnings treated as errors, runs 35 guards and the interpreter comparison,
-and inspects the axioms of 63 named theorems.
+The runner builds Lean dependencies, checks all 14 local modules with
+warnings treated as errors, runs 60 guards and the interpreter comparison,
+and inspects the axioms of 83 named declarations.
 It allows Lean's standard `propext`, `Classical.choice` and `Quot.sound`.
 It checks the review index against the English text and theorem statements.
 After reviewing a changed rule, run `python3 check.py --write-index` and

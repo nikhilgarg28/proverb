@@ -12,11 +12,16 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 LEAN = ROOT / 'lean'
-FILES = ['Selection', 'Resolution', 'Numbers', 'Ownership', 'Contract', 'Interfaces', 'Widths', 'Tests']
+FILES = ['Selection', 'Resolution', 'Numbers', 'Ownership', 'Contract', 'Interfaces', 'Widths', 'Tests',
+         'Branch', 'BranchSemantics', 'Conservation', 'Correspondence', 'BranchTests', 'Scale']
 # Helpers used in composition, in addition to every rule's entry point.
 BRIDGES = ['crosses', 'Local.correct', 'Local.complete', 'Local.sound', 'Local.reject_sound',
            'Local.reject_complete', 'Local.disjoint', 'Local.preserves', 'Local.pipeline',
-           'Local.classes', 'Local.checkedThroughErasure', 'Stage.total', 'Stage.exclusive']
+           'Local.classes', 'Local.checkedThroughErasure', 'Stage.total', 'Stage.exclusive',
+           'Branch.advance_iff', 'Branch.conflict_iff', 'Branch.correct', 'Branch.complete',
+           'Branch.reject_complete', 'Branch.stage', 'Branch.close', 'Branch.verified',
+           'Branch.action_sim', 'Branch.seal_events', 'Branch.simulation', 'Branch.throughErasure',
+           'Branch.balance', 'Branch.lowerable', 'Branch.acceptance', 'Branch.rejection']
 
 
 def require(cond, message):
@@ -64,13 +69,15 @@ def inventory():
                 if not prior.startswith('-- '):
                     break
                 scope.insert(0, prior[3:])
-            name = ('Local.' if file == 'Ownership' else '') + match[1]
+            prefix = {'Ownership': 'Local.', 'Branch': 'Branch.', 'BranchSemantics': 'Branch.',
+                      'Conservation': 'Branch.'}
+            name = prefix.get(file, '') + match[1]
             # Include the theorem statement, so weakening its hypotheses or
             # conclusion also requests review. Bodies are checked by Lean.
             signature = '\n'.join(lines[i+1:]).split(':=', 1)[0].strip()
             digest = hashlib.sha256(signature.encode()).hexdigest()[:16]
             rows.append((key, file, i + 2, name, ' '.join(scope), *rules[key], digest))
-    require(len(rows) == len({row[0] for row in rows}) == 51, 'expected 51 distinct rules')
+    require(len(rows) == 55 and len({r[0] for r in rows}) == 54, 'expected 55 claims for 54 rules')
     require(len({row[3] for row in rows}) == len(rows), 'theorem counted twice')
     return rows
 
@@ -96,7 +103,7 @@ def run(args, cwd, env=None, fail=False):
 
 def audit(tmp, env, rows):
     names = {'Ground.' + n for n in [r[3] for r in rows] + BRIDGES}
-    (tmp / 'Audit.lean').write_text('import Tests\n' +
+    (tmp / 'Audit.lean').write_text('import Tests\nimport BranchTests\nimport Conservation\nimport Correspondence\n' +
         ''.join(f'#print axioms {n}\n' for n in sorted(names)))
     output = run(['lean', 'Audit.lean'], tmp, env)
     seen = set()
@@ -105,7 +112,7 @@ def audit(tmp, env, rows):
         require(not extra, f'{name} uses {extra}')
         seen.add(name)
     require(seen == names, f'missing or unexpected proofs {seen ^ names}')
-    print(f'{len(rows)} rules, {len(names)} audited theorems including composition')
+    print(f'{len({r[0] for r in rows})} rules, {len(rows)} claims, {len(names)} audited declarations')
 
 
 # Each substitution must compile as an implementation change and then actually
@@ -121,6 +128,14 @@ MUTANTS = [
      '| .full _, .linear => .error .unconsumed', '| .full _, .linear => .ok [.endLocal]'),
     (None, 'Ownership', 'erasure',
      '| .drop :: xs => .cleanup :: erase xs', '| .drop :: xs => erase xs'),
+    (None, 'Branch', 'phase',
+     '| .fresh, .fresh => .fresh', '| .fresh, _ => .fresh'),
+    (None, 'Branch', 'conflict_iff',
+     'decide (k i = .linear) &&', 'decide (k i = .managed) &&'),
+    (None, 'BranchSemantics', 'action_sim',
+     'put b j (b i)', 'put b j (b j)'),
+    (None, 'BranchSemantics', 'seal_events',
+     '.reverse.filter fun i => r i', '.filter fun i => r i'),
     (None, 'Widths', 'targetWidth',
      '(!size || width == target)', '(size || width == target)'),
 ]
@@ -172,6 +187,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--write-index', action='store_true')
     parser.add_argument('--mutations', action='store_true')
+    parser.add_argument('--scale', action='store_true')
     parser.add_argument('--rust', type=Path, help='path to the proverb binary for direct Core probes')
     args = parser.parse_args()
     rows = inventory()
@@ -197,6 +213,8 @@ def main():
             print(f'{file}: {time.monotonic() - start:.2f}s', flush=True)
         audit(tmp, env, rows)
         print(run(['lean', '--run', 'Widths.lean'], HERE, env), end='')
+        if args.scale:
+            print(run(['lean', '--run', 'Scale.lean'], HERE, env), end='')
         if args.rust:
             rust_probes(tmp, args.rust.resolve())
         if args.mutations:
