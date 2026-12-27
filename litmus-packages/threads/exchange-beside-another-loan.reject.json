@@ -1,0 +1,17 @@
+{
+  "question": "May an exchange that is right beside one claim be made beside another one?",
+  "spec": [
+    "corp.trait"
+  ],
+  "rfc": "0174",
+  "issue": "issues/steps-of-claims.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::corp::{Holding, exchange_beside, exchanges};\nuse foundation::perm::Charter;\nuse std::heap::HeapStake;\nuse std::perm::Heap;\n\n#[attr(Erase)]\nfn beside<b: HeapStake, c: HeapStake, x: HeapStake>(\n    other: &Holding<HeapStake, Heap, c>,\n    h: Holding<HeapStake, Heap, x>,\n    y: HeapStake,\n    ok: @(exchanges<Heap>(<HeapStake as Charter>::join(b, x), <HeapStake as Charter>::join(b, y))),\n) -> Holding<HeapStake, Heap, y> {\n    exchange_beside(&other, h, y, ok)\n}\n\nfn main() -> u32 {\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected logical type"
+  }
+}
